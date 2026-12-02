@@ -45,15 +45,18 @@ impl Transport {
         command.process_group(0);
         let mut child = command.spawn().map_err(|_| fail(Failure::Spawn))?;
         if let Some(pid) = child.id()
-            && let Err(error) = crate::resources::child(application, run, pid).await
+            && let Err(error) =
+                crate::resources::child(application, run, pid).await
         {
             kill_group(&child);
             let _ = child.kill().await;
             let _ = child.wait().await;
             return Err(error);
         }
-        let input = child.stdin.take().ok_or_else(|| fail(Failure::Protocol))?;
-        let output = child.stdout.take().ok_or_else(|| fail(Failure::Protocol))?;
+        let input =
+            child.stdin.take().ok_or_else(|| fail(Failure::Protocol))?;
+        let output =
+            child.stdout.take().ok_or_else(|| fail(Failure::Protocol))?;
         Ok(Self {
             child,
             input,
@@ -81,7 +84,11 @@ impl Transport {
         self.send(json!({"jsonrpc":"2.0", "method":method, "params":params}))
             .await
     }
-    pub async fn request(&mut self, method: &str, params: Value) -> Result<u64> {
+    pub async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<u64> {
         self.next_id = self
             .next_id
             .checked_add(1)
@@ -112,7 +119,8 @@ impl Transport {
             if line == b"\r\n" {
                 break;
             }
-            let line = std::str::from_utf8(&line).map_err(|_| fail(Failure::Protocol))?;
+            let line = std::str::from_utf8(&line)
+                .map_err(|_| fail(Failure::Protocol))?;
             let (key, value) = line
                 .split_once(':')
                 .ok_or_else(|| fail(Failure::Protocol))?;
@@ -137,7 +145,8 @@ impl Transport {
             .read_exact(&mut bytes)
             .await
             .map_err(|_| fail(Failure::Crashed))?;
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| fail(Failure::Protocol))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| fail(Failure::Protocol))?;
         if value["jsonrpc"] != "2.0" {
             return Err(fail(Failure::Protocol));
         }

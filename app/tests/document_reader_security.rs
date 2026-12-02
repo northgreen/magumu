@@ -25,9 +25,11 @@ async fn authorized_bytes_only_and_atomic_reload_keep_old_snapshots() {
             fs::write(project.join("AGENTS.rst"), [0xff]).unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            let instance = app.install::<Formats>(FormatsInputs {}).await.unwrap();
+            let instance =
+                app.install::<Formats>(FormatsInputs {}).await.unwrap();
             let reader = Reader::connect(&app).await.unwrap();
-            let untrusted = ProjectScope::discover(&project, &project, false).unwrap();
+            let untrusted =
+                ProjectScope::discover(&project, &project, false).unwrap();
             let safe = InstructionStore::open_async(
                 InstructionLoader {
                     global: global.clone(),
@@ -44,7 +46,8 @@ async fn authorized_bytes_only_and_atomic_reload_keep_old_snapshots() {
                 format!("{:x}", Sha256::digest(original.as_bytes()))
             );
             fs::write(project.join("AGENTS.rst"), "project").unwrap();
-            let trusted = ProjectScope::discover(&project, &project, true).unwrap();
+            let trusted =
+                ProjectScope::discover(&project, &project, true).unwrap();
             let store = InstructionStore::open_async(
                 InstructionLoader {
                     global: global.clone(),
@@ -85,7 +88,11 @@ async fn authorized_bytes_only_and_atomic_reload_keep_old_snapshots() {
             let pp = project.join(".magumu/skills/project/SKILL.rst");
             for (path, name) in [(&gp, "global"), (&pp, "project")] {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, format!(":name: {name}\n:description: 描述\n\n正文")).unwrap();
+                fs::write(
+                    path,
+                    format!(":name: {name}\n:description: 描述\n\n正文"),
+                )
+                .unwrap();
             }
             let skills = SkillCatalog::open_async(
                 global.clone(),
@@ -132,7 +139,9 @@ async fn authorized_bytes_only_and_atomic_reload_keep_old_snapshots() {
                     SourceErrorKind::OutsideTrustedRoot
                 );
                 fs::remove_file(&global_path).unwrap();
-                let cpath = std::ffi::CString::new(global_path.as_os_str().as_bytes()).unwrap();
+                let cpath =
+                    std::ffi::CString::new(global_path.as_os_str().as_bytes())
+                        .unwrap();
                 // SAFETY: 创建隔离临时目录内的FIFO，路径有效且无共享资源。
                 assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
                 assert_eq!(

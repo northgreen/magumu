@@ -80,7 +80,8 @@ pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
         budget: budget::Budget::default(),
         error: None,
     };
-    let mut serializer = rmp_serde::Serializer::new(&mut writer).with_struct_map();
+    let mut serializer =
+        rmp_serde::Serializer::new(&mut writer).with_struct_map();
     if let Err(error) = value.serialize(&mut serializer) {
         return Err(writer
             .error

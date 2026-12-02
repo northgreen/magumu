@@ -5,8 +5,8 @@
 use super::document::{Document, DocumentExt};
 use crate::{BufferKind, Ui, framework::BufferId};
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, InterfaceId, ObjectRef, Value as Wire,
-    component_interface,
+    Contract, Effect, ExportObject, GuestContext, InterfaceId, ObjectRef,
+    Value as Wire, component_interface,
 };
 use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
@@ -25,8 +25,12 @@ impl ContentSource {
         self.token.cancelled().await;
         Ok(())
     }
-    pub fn read(&self, query: Read) -> composition_compat::Result<Result<ReadReply>> {
-        if self.token.is_cancelled() || *self.changes.borrow() != self.revision {
+    pub fn read(
+        &self,
+        query: Read,
+    ) -> composition_compat::Result<Result<ReadReply>> {
+        if self.token.is_cancelled() || *self.changes.borrow() != self.revision
+        {
             return Err(foreign("内容快照已过期"));
         }
         Ok(read(&self.state.borrow(), query))
@@ -68,14 +72,16 @@ impl ContentProvider {
                 return Err(foreign("内容准备批次已过期"));
             }
             let projection = crate::render::project_buffer(&state, buffer.id);
-            let slot = slot.map(|slot| (slot.document.clone(), slot.cancel.clone()));
+            let slot =
+                slot.map(|slot| (slot.document.clone(), slot.cancel.clone()));
             (projection, slot)
         };
         if let Some((slot, cancel)) = slot {
             let history = self.kind == BufferKind::Conversation;
             // 同目标只留下最新等待项；旧运行批次按块退出，名额仍由真实工作持有。
             self.latest.borrow_mut().retain(|id, token| {
-                let live = self.state.borrow().desktop.buffer(BufferId(*id)).is_some();
+                let live =
+                    self.state.borrow().desktop.buffer(BufferId(*id)).is_some();
                 if !live {
                     token.cancel();
                 }
@@ -154,7 +160,8 @@ struct PreparedContent {
 }
 impl PreparedContent {
     fn accepts(&self, state: &Ui) -> bool {
-        state.content_generation == self.generation && self.preparation.accepts()
+        state.content_generation == self.generation
+            && self.preparation.accepts()
     }
 }
 impl Drop for NativeDelivery {
@@ -216,7 +223,8 @@ mod contract_tests {
         };
         use composition_compat::ComponentValue;
         source.interface.major = 2;
-        source.methods.get_mut("read").unwrap().arguments = vec![Read::shape(&mut source.types)];
+        source.methods.get_mut("read").unwrap().arguments =
+            vec![Read::shape(&mut source.types)];
         source.methods.get_mut("read").unwrap().output =
             Result::<ReadReply>::shape(&mut source.types);
         assert_eq!(
@@ -237,7 +245,10 @@ mod contract_tests {
                 methods: BTreeMap::from([(
                     "project".into(),
                     Method {
-                        arguments: vec![Shape::String, Shape::Object(source_id.clone())],
+                        arguments: vec![
+                            Shape::String,
+                            Shape::Object(source_id.clone()),
+                        ],
                         output: Shape::String,
                     },
                 )]),
@@ -315,7 +326,9 @@ pub struct Read {
     /// 最大记录数，实际读取受该section上限约束
     pub limit: usize,
 }
-#[derive(Clone, Copy, serde::Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Copy, serde::Deserialize, composition_compat::ComponentValue,
+)]
 #[component_value(name = "ui.content.section", version = 2)]
 /// 内容源可读取的业务快照分区
 pub enum Section {
@@ -405,7 +418,9 @@ async fn initialize_content(
         Box::pin(async move {
             Ok(Effect::new(
                 Wire::Null,
-                Box::new(move |context| Box::pin(detach_content(desktop, context))),
+                Box::new(move |context| {
+                    Box::pin(detach_content(desktop, context))
+                }),
             ))
         })
     })?;
@@ -496,7 +511,9 @@ async fn declare_content_groups(
 }
 fn read(state: &Ui, request: Read) -> Result<ReadReply> {
     if request.limit == 0 || request.limit > 100 {
-        return Err(Error::InvalidArguments("内容读取limit必须为1..100".into()));
+        return Err(Error::InvalidArguments(
+            "内容读取limit必须为1..100".into(),
+        ));
     }
     match request.section {
         Section::Agents => Ok(ReadReply::Agents(
@@ -524,7 +541,9 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
                 .snapshot
                 .interactions
                 .values()
-                .filter(|interaction| !interaction.expired && interaction.answer.is_none())
+                .filter(|interaction| {
+                    !interaction.expired && interaction.answer.is_none()
+                })
                 .skip(request.offset)
                 .take(request.limit)
                 .cloned()
@@ -559,11 +578,9 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
             let run = state
                 .snapshot
                 .runs
-                .get(
-                    &request
-                        .id
-                        .ok_or_else(|| Error::InvalidArguments("run需要id".into()))?,
-                )
+                .get(&request.id.ok_or_else(|| {
+                    Error::InvalidArguments("run需要id".into())
+                })?)
                 .ok_or_else(|| Error::Unknown("run".into()))?;
             Ok(ReadReply::Run(Box::new(run.clone())))
         }
@@ -583,7 +600,8 @@ pub(super) async fn prepare(
     if let Some(appearance) = appearance
         && let Err(error) = appearance.refresh_source(application, root).await
     {
-        state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
+        state.borrow_mut().message =
+            format!("配色更新失败（保留原主题）：{error}");
     }
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
     // 工具展示会推进正文generation；先完成依赖，再捕获Markdown投影批次。
@@ -594,7 +612,9 @@ pub(super) async fn prepare(
     let generation = state.borrow().content_generation;
     // 批次租约保护大正文和本批被淘汰的结果；结束投影即释放，不残留在全局缓存
     let source_detail = state.borrow().diagram_source_detail;
-    let preparation = crate::diagram::Preparation::new(state.borrow().diagram_preparation.clone());
+    let preparation = crate::diagram::Preparation::new(
+        state.borrow().diagram_preparation.clone(),
+    );
     let _markdown = crate::diagram::prepare_markdown(
         application,
         root,
@@ -685,11 +705,9 @@ pub(super) async fn prepare(
                 | BufferKind::Inbox
         );
         if cacheable
-            && state
-                .borrow()
-                .projection_cache
-                .get(&buffer)
-                .is_some_and(|stamp| stamp == &(generation, provider, query.clone()))
+            && state.borrow().projection_cache.get(&buffer).is_some_and(
+                |stamp| stamp == &(generation, provider, query.clone()),
+            )
         {
             continue;
         }
@@ -725,7 +743,9 @@ pub(super) async fn prepare(
         .map_err(|_| Error::Protocol("内容提供者超过250ms绘制预算".into()))
         .and_then(|result| result);
         // 过期批次既不能提交文档，也不能把新快照标成内容提供者故障。
-        if state.borrow().content_generation != generation || !preparation.accepts() {
+        if state.borrow().content_generation != generation
+            || !preparation.accepts()
+        {
             return Ok(());
         }
         match result {
@@ -782,9 +802,10 @@ pub(super) async fn prepare(
                 target.content.error = None;
                 target.revision = target.revision.saturating_add(1);
                 if cacheable {
-                    state
-                        .projection_cache
-                        .insert(buffer, (generation, owner.identity(), cache_query));
+                    state.projection_cache.insert(
+                        buffer,
+                        (generation, owner.identity(), cache_query),
+                    );
                 }
             }
             Err(error) => offline(state, changes, buffer, &error.to_string()),
@@ -794,11 +815,17 @@ pub(super) async fn prepare(
     crate::render::scene_jobs::prepare(state, area).await?;
     Ok(())
 }
-fn offline(state: &Rc<RefCell<Ui>>, changes: &watch::Sender<u64>, id: BufferId, error: &str) {
+fn offline(
+    state: &Rc<RefCell<Ui>>,
+    changes: &watch::Sender<u64>,
+    id: BufferId,
+    error: &str,
+) {
     let mut state = state.borrow_mut();
     let mut dirty = false;
     if let Some(buffer) = state.desktop.buffer_mut(id) {
-        dirty = !buffer.content.offline || buffer.content.error.as_deref() != Some(error);
+        dirty = !buffer.content.offline
+            || buffer.content.error.as_deref() != Some(error);
         buffer.content.offline = true;
         buffer.content.error = Some(error.into());
     }
@@ -836,7 +863,8 @@ async fn project(
     .export(&application.executor(), scope.context())
     .map_err(bridge)?;
     let result = async {
-        let owner = scope.context().provider_owner(name).await.map_err(bridge)?;
+        let owner =
+            scope.context().provider_owner(name).await.map_err(bridge)?;
         let object = scope.require(name).await.map_err(bridge)?;
         let slot = Rc::new(RefCell::new(None));
         let delivery = NativeDelivery {
@@ -854,7 +882,8 @@ async fn project(
         );
         let expected = object.contract().interface.clone();
         let client =
-            ContentProviderClient::new_at(object, scope.context(), expected).map_err(bridge)?;
+            ContentProviderClient::new_at(object, scope.context(), expected)
+                .map_err(bridge)?;
         let output = client
             .project(request, ObjectRef::new(source).map_err(bridge)?)
             .await
@@ -865,7 +894,11 @@ async fn project(
             document?
         } else {
             output
-                .ok_or_else(|| Error::InvalidOutput("外部内容提供者没有返回Document".into()))?
+                .ok_or_else(|| {
+                    Error::InvalidOutput(
+                        "外部内容提供者没有返回Document".into(),
+                    )
+                })?
                 .native()?
         };
         Ok((document, owner))

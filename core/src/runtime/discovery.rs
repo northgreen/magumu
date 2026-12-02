@@ -33,9 +33,10 @@ impl Driver {
             if candidate.state != FiberState::Active
                 || candidate.retired
                 || !candidate.target_matches_committed()
-                || !candidate
-                    .bindings
-                    .contains_key(&Slot(change.key.0, candidate.view.realm(change.key.0)))
+                || !candidate.bindings.contains_key(&Slot(
+                    change.key.0,
+                    candidate.view.realm(change.key.0),
+                ))
             {
                 return Err(Error::StaleActivation);
             }

@@ -26,10 +26,9 @@ fn card_and_table_tabs_expand_without_losing_following_wide_text() {
     let source = Line::raw("a\t界\tZ");
     for width in 2..20 {
         let rows = wrap_card_line(&source, width);
-        assert!(
-            rows.iter()
-                .all(|row| { row.iter().map(|span| span.content.width()).sum::<usize>() <= width })
-        );
+        assert!(rows.iter().all(|row| {
+            row.iter().map(|span| span.content.width()).sum::<usize>() <= width
+        }));
         let rendered = rows
             .iter()
             .flatten()
@@ -41,7 +40,8 @@ fn card_and_table_tabs_expand_without_losing_following_wide_text() {
     assert_eq!(source.to_string(), "a\t界\tZ");
 }
 #[test]
-fn card_and_table_adapters_do_not_split_graphemes_at_semantic_style_boundaries() {
+fn card_and_table_adapters_do_not_split_graphemes_at_semantic_style_boundaries()
+{
     let line = Line::from(vec![
         Span::styled("👩", Style::group("ui.accent")),
         Span::styled("‍💻中文", Style::group("ui.muted")),
@@ -62,7 +62,10 @@ fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
     for width in [1, 2, 3, 8, 15, 60] {
         let lines = layout_block(&block, width);
         let padding = 1u16.min(width.saturating_sub(1) / 2);
-        let expected = wrap_card_line(&block.lines[0], (width - padding * 2) as usize).len() + 2;
+        let expected =
+            wrap_card_line(&block.lines[0], (width - padding * 2) as usize)
+                .len()
+                + 2;
         assert_eq!(lines.len(), expected);
         let area = Rect::new(0, 0, width, lines.len() as u16);
         let mut layout = crate::render::wrapped::WrappedLines::default();
@@ -179,9 +182,16 @@ fn tables_wrap_columns_and_fall_back_to_fields_without_losing_cells() {
             .join("");
         let text = text
             .chars()
-            .filter(|c| !c.is_whitespace() && *c != '│' && *c != '─' && *c != '┼' && *c != ':')
+            .filter(|c| {
+                !c.is_whitespace()
+                    && *c != '│'
+                    && *c != '─'
+                    && *c != '┼'
+                    && *c != ':'
+            })
             .collect::<String>();
-        for value in ["名称", "value", "中文👩‍💻", "alphabetagamma"] {
+        for value in ["名称", "value", "中文👩‍💻", "alphabetagamma"]
+        {
             assert!(text.contains(value), "{width}: {text}");
         }
         if width < 9 {
@@ -232,7 +242,8 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
     for _ in 0..8 {
         block = serde_json::json!({"kind":"card","blocks":[block]});
     }
-    let deep: Document = serde_json::from_value(serde_json::json!({"blocks":[block]})).unwrap();
+    let deep: Document =
+        serde_json::from_value(serde_json::json!({"blocks":[block]})).unwrap();
     assert!(deep.native().is_err());
     for (columns, rows) in [(33, 1), (1, 4097)] {
         let heading = serde_json::json!({"spans":[{"text":"cell"}]});
@@ -242,7 +253,8 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
             "rows": vec![vec![heading; columns]; rows],
         });
         let document: Document =
-            serde_json::from_value(serde_json::json!({"blocks":[table]})).unwrap();
+            serde_json::from_value(serde_json::json!({"blocks":[table]}))
+                .unwrap();
         assert!(document.native().is_err(), "columns={columns}, rows={rows}");
     }
 }

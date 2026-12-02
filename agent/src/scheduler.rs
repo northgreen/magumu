@@ -26,17 +26,18 @@ impl Engine {
                 let Some(execution) = self.snapshot.execution(*id) else {
                     return false;
                 };
-                matches!(execution.state, TaskState::Queued | TaskState::Blocked)
-                    && self.snapshot.tasks.get(id).is_none_or(|task| {
-                        // 依赖缺失按未完成处理：任务继续阻塞等待人工
-                        // 澄清，调度器不因悬空依赖而崩溃。
-                        task.dependencies.iter().all(|dep| {
-                            self.snapshot
-                                .tasks
-                                .get(dep)
-                                .is_some_and(|dep| dep.state == TaskState::Completed)
+                matches!(
+                    execution.state,
+                    TaskState::Queued | TaskState::Blocked
+                ) && self.snapshot.tasks.get(id).is_none_or(|task| {
+                    // 依赖缺失按未完成处理：任务继续阻塞等待人工
+                    // 澄清，调度器不因悬空依赖而崩溃。
+                    task.dependencies.iter().all(|dep| {
+                        self.snapshot.tasks.get(dep).is_some_and(|dep| {
+                            dep.state == TaskState::Completed
                         })
                     })
+                })
             });
             let Some(task) = task else {
                 continue;
@@ -60,7 +61,9 @@ impl Engine {
                 .agents
                 .values()
                 .filter(|a| {
-                    a.current.is_some() && a.model == agent.model && a.backend == agent.backend
+                    a.current.is_some()
+                        && a.model == agent.model
+                        && a.backend == agent.backend
                 })
                 .count()
                 >= self.config.max_per_model
@@ -69,7 +72,9 @@ impl Engine {
             }
             // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他
             // 写入并发。角色缺失按“可能写入”处理，宁可少调度一次。
-            let writes = |role: &str| self.snapshot.roles.get(role).is_none_or(|role| role.write);
+            let writes = |role: &str| {
+                self.snapshot.roles.get(role).is_none_or(|role| role.write)
+            };
             let write = writes(&agent.role);
             if self.snapshot.agents.values().any(|other| {
                 other.current.is_some()
@@ -189,7 +194,9 @@ impl Engine {
                 .snapshot
                 .sessions
                 .get(&a.session)
-                .map_or_else(String::new, |session| session.recovery.project.id.clone()),
+                .map_or_else(String::new, |session| {
+                    session.recovery.project.id.clone()
+                }),
             resource_lease: lease,
             run: id,
             agent: a,
@@ -197,15 +204,14 @@ impl Engine {
             client: self.client.clone(),
             tools: self.tools.clone(),
             tool_execution: self.config.tool_execution,
-            max_steps: self
-                .snapshot
-                .tasks
-                .get(&task)
-                .map_or(self.config.max_steps, |task| {
+            max_steps: self.snapshot.tasks.get(&task).map_or(
+                self.config.max_steps,
+                |task| {
                     task.budget
                         .max_model_requests
                         .and_then(|steps| usize::try_from(steps).ok())
-                }),
+                },
+            ),
             cancel,
             stop,
         };
@@ -223,7 +229,13 @@ impl Engine {
             async move {
                 worker.execute().await;
             }
-            .instrument(tracing::info_span!("run", run = id, agent, task, lease)),
+            .instrument(tracing::info_span!(
+                "run",
+                run = id,
+                agent,
+                task,
+                lease
+            )),
         );
         tokio::task::spawn_local(async move {
             if let Err(error) = task.await {
@@ -231,7 +243,9 @@ impl Engine {
                     .tx
                     .send(Input::Worker(crate::runner::WorkerEvent::Done {
                         run: id,
-                        result: Err(Error::Protocol(format!("worker panicked: {error}"))),
+                        result: Err(Error::Protocol(format!(
+                            "worker panicked: {error}"
+                        ))),
                     }))
                     .await;
             }

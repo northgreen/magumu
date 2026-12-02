@@ -71,7 +71,9 @@ impl Context {
     /// 请求所属子实例退役，不等待清理；拒绝过期代次或非直属子实例
     pub async fn retire_child(&self, child: FiberId) -> Result<()> {
         self.runtime
-            .request(|reply| Command::RetireChild(self.who, child, self.cleanup, reply))
+            .request(|reply| {
+                Command::RetireChild(self.who, child, self.cleanup, reply)
+            })
             .await
     }
     /// 获取代码代次的租约签发者，不附带本上下文的依赖权限
@@ -82,9 +84,14 @@ impl Context {
         }
     }
     /// 从已提交绑定查询真实提供者，依赖未声明或代次无效时返回错误
-    pub async fn service_owner(&self, key: crate::ServiceKey) -> Result<ActivationOwner> {
+    pub async fn service_owner(
+        &self,
+        key: crate::ServiceKey,
+    ) -> Result<ActivationOwner> {
         self.runtime
-            .request(|reply| Command::ServiceOwner(self.who, key.0, self.cleanup, reply))
+            .request(|reply| {
+                Command::ServiceOwner(self.who, key.0, self.cleanup, reply)
+            })
             .await
     }
 
@@ -128,16 +135,31 @@ impl Context {
     /// 在本代次填充已声明服务槽；未声明、重复或过期时失败
     ///
     /// 激活阶段填充不立即发布，只有Active提供者的已填充槽才参与发现
-    pub async fn provide<S: Send + Sync + 'static>(&self, key: Key<S>, service: S) -> Result<()> {
+    pub async fn provide<S: Send + Sync + 'static>(
+        &self,
+        key: Key<S>,
+        service: S,
+    ) -> Result<()> {
         self.runtime
-            .request(|reply| Command::Provide(self.who, key.erased(), Arc::new(service), reply))
+            .request(|reply| {
+                Command::Provide(
+                    self.who,
+                    key.erased(),
+                    Arc::new(service),
+                    reply,
+                )
+            })
             .await
     }
 
     /// 在指定视图创建受管子实例，并立即登记请求子实例退役的逆操作
     ///
     /// 父代次失效则拒绝插入；所有权树不替代决定排空顺序的依赖图
-    pub async fn spawn(&self, component: Component, view: View) -> Result<FiberId> {
+    pub async fn spawn(
+        &self,
+        component: Component,
+        view: View,
+    ) -> Result<FiberId> {
         self.runtime
             .request(|reply| Command::Insert {
                 component,
@@ -152,7 +174,11 @@ impl Context {
     ///
     /// 访问、目标或类型校验失败返回对应Error。接受后即使取消等待，
     /// 内核仍完成获取及回执登记，不将服务引用交给调用者
-    pub async fn call<S, O>(&self, key: Key<S>, operation: O) -> Result<O::Output>
+    pub async fn call<S, O>(
+        &self,
+        key: Key<S>,
+        operation: O,
+    ) -> Result<O::Output>
     where
         S: Send + Sync + 'static,
         O: Operation<S>,
@@ -194,12 +220,18 @@ impl Context {
     }
 
     /// 原生与动态适配共用原服务槽，不返回可在记账范围外使用的服务引用
-    pub async fn call_owned<S, M, T, F>(&self, key: Key<S>, invoke: F) -> Result<T>
+    pub async fn call_owned<S, M, T, F>(
+        &self,
+        key: Key<S>,
+        invoke: F,
+    ) -> Result<T>
     where
         S: Send + Sync + 'static,
         M: crate::Metadata,
         T: Send + Sync + 'static,
-        F: FnOnce(Arc<S>, M) -> crate::BoxFuture<'static, Result<Effect<T>>> + Send + 'static,
+        F: FnOnce(Arc<S>, M) -> crate::BoxFuture<'static, Result<Effect<T>>>
+            + Send
+            + 'static,
     {
         let call = Box::new(
             move |value: Value,
@@ -240,7 +272,11 @@ impl Context {
     /// 在运行时所有权下执行无服务键的资源获取，以label标记清理回执
     ///
     /// 接受后取消等待不会中止获取；获取返回Err必须不遗留未登记资源
-    pub async fn effect<T, F, Fut>(&self, label: impl Into<String>, acquire: F) -> Result<T>
+    pub async fn effect<T, F, Fut>(
+        &self,
+        label: impl Into<String>,
+        acquire: F,
+    ) -> Result<T>
     where
         T: Send + Sync + 'static,
         F: FnOnce() -> Fut + Send + 'static,
@@ -275,5 +311,6 @@ fn take_output<T: Any + Send + Sync>(value: Value) -> Result<T> {
     let typed = value
         .downcast::<T>()
         .map_err(|_| Error::TypeMismatch("operation output"))?;
-    Arc::try_unwrap(typed).map_err(|_| Error::TypeMismatch("operation output ownership"))
+    Arc::try_unwrap(typed)
+        .map_err(|_| Error::TypeMismatch("operation output ownership"))
 }

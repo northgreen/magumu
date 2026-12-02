@@ -1,17 +1,20 @@
 //! 外部Rust调用者通过生成客户端使用公开能力，不需要手写方法名、Value解构或内部Authority
 use magumu_agent::{
-    Application, Config, DemoModel, Journal, Model, Snapshot, Tools, start_in_application,
+    Application, Config, DemoModel, Journal, Model, Snapshot, Tools,
+    start_in_application,
 };
 use magumu_tui::{
     Bindings,
     components::{
-        BufferClient, DesktopClient, DesktopSession, SurfaceClient, WindowClient, desktop_contract,
+        BufferClient, DesktopClient, DesktopSession, SurfaceClient,
+        WindowClient, desktop_contract,
     },
 };
 use std::{collections::BTreeMap, rc::Rc};
 
 #[tokio::test]
-async fn public_typed_clients_preserve_the_content_owner_and_reject_retired_capabilities() {
+async fn public_typed_clients_preserve_the_content_owner_and_reject_retired_capabilities()
+ {
     tokio::task::LocalSet::new()
         .run_until(typed_desktop_roundtrip())
         .await;
@@ -20,7 +23,8 @@ async fn public_typed_clients_preserve_the_content_owner_and_reject_retired_capa
 async fn typed_desktop_roundtrip() {
     let application = Application::new();
     application.start().await.unwrap();
-    let models = BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+    let models =
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
     let client = start_in_application(
         application.clone(),
         Config::demo(),
@@ -41,8 +45,11 @@ async fn typed_desktop_roundtrip() {
         .await
         .unwrap();
     let context = caller.context();
-    let desktop =
-        DesktopClient::new(caller.require(&interface).await.unwrap(), context.clone()).unwrap();
+    let desktop = DesktopClient::new(
+        caller.require(&interface).await.unwrap(),
+        context.clone(),
+    )
+    .unwrap();
     let handle = desktop
         .attach("typed.example".into(), "类型化面板".into())
         .await

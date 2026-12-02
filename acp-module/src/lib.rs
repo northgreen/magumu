@@ -60,11 +60,16 @@ impl Protocol for Implementation {
     ) -> LocalFuture<Result<()>> {
         let attachments = self.attachments.clone();
         Box::pin(async move {
-            let session = CoordinatorSessionClient::new(session.object, context.clone())
-                .map_err(io::foreign)?;
+            let session =
+                CoordinatorSessionClient::new(session.object, context.clone())
+                    .map_err(io::foreign)?;
             let lane = Rc::new(tokio::sync::Mutex::new(()));
-            let (bridge, broker) =
-                bridge::Bridge::new(context.clone(), session.clone(), attachments, lane.clone());
+            let (bridge, broker) = bridge::Bridge::new(
+                context.clone(),
+                session.clone(),
+                attachments,
+                lane.clone(),
+            );
             let (sdk, pipe) = tokio::io::duplex(65536);
             let (read, write) = tokio::io::split(sdk);
             let stream = agent_client_protocol::ByteStreams::new(
@@ -79,11 +84,12 @@ impl Protocol for Implementation {
                 stream,
             );
             let stop = CancellationToken::new();
-            let exchange = io::pump(context, endpoint, pipe, lane.clone(), stop.clone());
+            let exchange =
+                io::pump(context, endpoint, pipe, lane.clone(), stop.clone());
             let logic = async {
-                let result = connection
-                    .await
-                    .map_err(|_| magumu_agent::Error::Protocol("ACP服务连接结束".into()));
+                let result = connection.await.map_err(|_| {
+                    magumu_agent::Error::Protocol("ACP服务连接结束".into())
+                });
                 stop.cancel();
                 let closed = {
                     let _turn = lane.lock().await;
@@ -113,9 +119,17 @@ impl Protocol for Implementation {
                 write.compat_write(),
                 transport::LimitedRead::strict(read.compat()),
             );
-            let exchange = io::pump(context.clone(), endpoint, pipe, lane.clone(), stop.clone());
+            let exchange = io::pump(
+                context.clone(),
+                endpoint,
+                pipe,
+                lane.clone(),
+                stop.clone(),
+            );
             let logic = async {
-                let result = remote::run(context, input, observer, images, stream, lane).await;
+                let result =
+                    remote::run(context, input, observer, images, stream, lane)
+                        .await;
                 stop.cancel();
                 result
             };

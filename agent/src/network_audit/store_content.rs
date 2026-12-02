@@ -1,9 +1,12 @@
 //! 内容块归对应元数据记录所有；回收时一并删除。
 use super::*;
-use crate::network_audit::{BodyPage, BodyPart, CaptureMode, Direction, Purpose};
+use crate::network_audit::{
+    BodyPage, BodyPart, CaptureMode, Direction, Purpose,
+};
 impl Store {
     pub fn captures(&self, purpose: Purpose) -> bool {
-        self.settings.capture.enabled && self.settings.capture.purposes.contains(&purpose)
+        self.settings.capture.enabled
+            && self.settings.capture.purposes.contains(&purpose)
     }
     pub fn capture_mode(&self) -> CaptureMode {
         self.settings.capture.mode
@@ -22,20 +25,33 @@ impl Store {
         secrets.push(secret);
         Ok(())
     }
-    pub fn capture_stream(&mut self, id: u64, frames: Vec<Vec<u8>>) -> Result<(), Failure> {
-        let purpose = self.records.get(&id).ok_or(Failure::Stale)?.start.purpose;
+    pub fn capture_stream(
+        &mut self,
+        id: u64,
+        frames: Vec<Vec<u8>>,
+    ) -> Result<(), Failure> {
+        let purpose =
+            self.records.get(&id).ok_or(Failure::Stale)?.start.purpose;
         let (value, secrets) =
-            match crate::network_audit::stream_capture::assemble(purpose, &frames) {
+            match crate::network_audit::stream_capture::assemble(
+                purpose, &frames,
+            ) {
                 Ok(value) => value,
                 Err(failure) => {
                     self.content_gap(id)?;
                     return Err(failure);
                 }
             };
-        let bytes = serde_json::to_vec(&value).map_err(|_| Failure::InvalidMetadata)?;
+        let bytes =
+            serde_json::to_vec(&value).map_err(|_| Failure::InvalidMetadata)?;
         self.capture_inner(id, Direction::Response, &bytes, &secrets)
     }
-    pub fn capture(&mut self, id: u64, direction: Direction, bytes: &[u8]) -> Result<(), Failure> {
+    pub fn capture(
+        &mut self,
+        id: u64,
+        direction: Direction,
+        bytes: &[u8],
+    ) -> Result<(), Failure> {
         self.capture_inner(id, direction, bytes, &[])
     }
     fn capture_inner(
@@ -50,9 +66,14 @@ impl Store {
             return Ok(());
         }
         let projected = if self.capture_mode() == CaptureMode::Body {
-            let mut secrets = self.secrets.read().map_err(|_| Failure::Storage)?.clone();
+            let mut secrets =
+                self.secrets.read().map_err(|_| Failure::Storage)?.clone();
             secrets.extend_from_slice(extra);
-            crate::network_audit::content::project_body(bytes, record.start.purpose, &secrets)
+            crate::network_audit::content::project_body(
+                bytes,
+                record.start.purpose,
+                &secrets,
+            )
         } else {
             crate::network_audit::content::project(bytes)
         };
@@ -75,7 +96,8 @@ impl Store {
         let total: u64 = self.records.values().map(|r| r.body_bytes).sum();
         let parts = json.len().div_ceil(15997).max(1) as u32;
         if record.body_parts + parts > 256
-            || record.body_bytes + json.len() as u64 > self.settings.capture.max_bytes
+            || record.body_bytes + json.len() as u64
+                > self.settings.capture.max_bytes
             || total + json.len() as u64 > self.settings.capture.max_total_bytes
         {
             self.content_gap(id)?;
@@ -129,7 +151,8 @@ impl Store {
         let directory = parent.join(id.to_string());
         private_directory(&directory)?;
         let bytes = serde_json::to_vec(part).map_err(|_| Failure::Storage)?;
-        let mut file = private_file(&directory.join(part.index.to_string()), true)?;
+        let mut file =
+            private_file(&directory.join(part.index.to_string()), true)?;
         file.write_all(&bytes).map_err(|_| Failure::Storage)?;
         file.sync_all().map_err(|_| Failure::Storage)?;
         #[cfg(unix)]
@@ -172,7 +195,8 @@ impl Store {
                 .join("bodies")
                 .join(id.to_string())
                 .join(index.to_string());
-            let metadata = fs::symlink_metadata(&path).map_err(|_| Failure::Storage)?;
+            let metadata =
+                fs::symlink_metadata(&path).map_err(|_| Failure::Storage)?;
             if !metadata.file_type().is_file() || metadata.len() > 32768 {
                 return Err(Failure::Storage);
             }

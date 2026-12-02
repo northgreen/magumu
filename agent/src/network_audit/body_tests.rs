@@ -4,7 +4,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 #[test]
-fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() {
+fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains()
+{
     let raw = serde_json::json!({
         "access_token": "OAUTH_ACCESS", "refresh_token": "OAUTH_REFRESH",
         "code": "OAUTH_CODE", "client_secret": "CLIENT_SECRET",
@@ -16,8 +17,12 @@ fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() 
         "unknown_token": "UNKNOWN_TOKEN",
         "image": "IMAGE_BYTES", "opaque": "OPAQUE_BYTES",
     });
-    let body =
-        content::project_body(&serde_json::to_vec(&raw).unwrap(), Purpose::OAuth, &[]).unwrap();
+    let body = content::project_body(
+        &serde_json::to_vec(&raw).unwrap(),
+        Purpose::OAuth,
+        &[],
+    )
+    .unwrap();
     for secret in [
         "OAUTH_ACCESS",
         "OAUTH_REFRESH",
@@ -40,7 +45,14 @@ fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() 
     ] {
         assert!(body.contains(ordinary));
     }
-    assert!(content::project_body(b"{\"unrecognized\":\"secret\"}", Purpose::OAuth, &[]).is_err());
+    assert!(
+        content::project_body(
+            b"{\"unrecognized\":\"secret\"}",
+            Purpose::OAuth,
+            &[]
+        )
+        .is_err()
+    );
     assert!(
         content::project_body(
             br#"{"access_token":"one","access_token":"two"}"#,
@@ -52,7 +64,8 @@ fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() 
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn explicit_body_mode_preserves_normal_text_and_complete_tool_arguments() {
+async fn explicit_body_mode_preserves_normal_text_and_complete_tool_arguments()
+{
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let app = Application::new();

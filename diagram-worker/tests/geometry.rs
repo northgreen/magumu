@@ -56,13 +56,16 @@ fn reverse_direction_forks_retain_the_source_connection() {
 #[test]
 fn independently_directed_subgraph_forks_enter_each_target_normally() {
     for outer in ["TD", "BT", "LR", "RL"] {
-        for (inner, arrow) in [("TD", '▼'), ("BT", '▲'), ("LR", '▶'), ("RL", '◀')] {
+        for (inner, arrow) in
+            [("TD", '▼'), ("BT", '▲'), ("LR", '▶'), ("RL", '◀')]
+        {
             let source = format!(
                 "flowchart {outer}\n subgraph g[Group]\n \
                  direction {inner}\n A --> B\n A --> C\n end"
             );
             let text = render(&source);
-            let arrows: Vec<_> = text.chars().filter(|c| "▲▼◀▶".contains(*c)).collect();
+            let arrows: Vec<_> =
+                text.chars().filter(|c| "▲▼◀▶".contains(*c)).collect();
             assert_eq!(arrows, [arrow, arrow], "{outer}/{inner}\n{text}");
         }
     }

@@ -3,7 +3,9 @@ use super::*;
 use crate::mcp;
 use composition_compat::ExportObject;
 use magumu_agent::{Application, Error, Tools, capability, network_audit};
-use magumu_mcp_protocol::{Connection, Lifecycle, ServerSettings, Settings, StdioSettings};
+use magumu_mcp_protocol::{
+    Connection, Lifecycle, ServerSettings, Settings, StdioSettings,
+};
 use std::{path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 #[path = "../../../mcp-protocol/tests/external/model.rs"]
@@ -51,8 +53,11 @@ fn settings(root: &Path) -> Settings {
 async fn application(root: &Path) -> (Application, Tools) {
     let app = Application::new();
     app.start().await.unwrap();
-    let directory =
-        capability::Directory::with_external(&model::groups(), &["mcp.model".into()]).unwrap();
+    let directory = capability::Directory::with_external(
+        &model::groups(),
+        &["mcp.model".into()],
+    )
+    .unwrap();
     capability::service::install(&app, directory.clone())
         .await
         .unwrap();
@@ -69,7 +74,11 @@ async fn application(root: &Path) -> (Application, Tools) {
     .unwrap();
     (app, tools)
 }
-async fn commands(app: &Application, mcp: &McpServiceClient, client: magumu_agent::Client) {
+async fn commands(
+    app: &Application,
+    mcp: &McpServiceClient,
+    client: magumu_agent::Client,
+) {
     let scope = app
         .scope_root("trusted.mcp.commands", vec![])
         .await
@@ -80,7 +89,8 @@ async fn commands(app: &Application, mcp: &McpServiceClient, client: magumu_agen
     })
     .export(&app.executor(), scope.context())
     .unwrap();
-    let handler = registry::CommandHandlerClient::new(object, scope.context()).unwrap();
+    let handler =
+        registry::CommandHandlerClient::new(object, scope.context()).unwrap();
     for (text, expected) in [
         ("/mcp list", "local"),
         ("/mcp open local", "generation=0"),
@@ -104,7 +114,8 @@ async fn commands(app: &Application, mcp: &McpServiceClient, client: magumu_agen
             .await
             .unwrap()
             .unwrap();
-        let (registry::Execution::Notice(value) | registry::Execution::UserText(value)) = result
+        let (registry::Execution::Notice(value)
+        | registry::Execution::UserText(value)) = result
         else {
             panic!("MCP管理命令不得产生无关业务动作");
         };
@@ -134,7 +145,9 @@ async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
             .await;
         if mode == "image" {
             let output = result.unwrap();
-            let magumu_agent::ContentBlock::Image { image } = &output.content[0] else {
+            let magumu_agent::ContentBlock::Image { image } =
+                &output.content[0]
+            else {
                 panic!("图片必须通过唯一宿主附件库");
             };
             assert_eq!((image.width, image.height), (2, 1));

@@ -24,7 +24,8 @@ pub(super) fn declarations(
     portable_descriptions: &[TokenStream],
 ) -> TokenStream {
     let root = self::identity(identity);
-    let full = contract(quote!(contract), &root, descriptions, !identity.portable);
+    let full =
+        contract(quote!(contract), &root, descriptions, !identity.portable);
     let portable = contract(
         quote!(portable_contract),
         &root,

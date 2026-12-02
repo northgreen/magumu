@@ -25,7 +25,8 @@ impl Module {
                 contract
                     .check_arguments(&method, &values)
                     .map_err(|e| e.to_string())?;
-                let result = object.dispatch_portable(method.clone(), values).await;
+                let result =
+                    object.dispatch_portable(method.clone(), values).await;
                 let output = result
                     .and_then(|value| {
                         contract.check_output(&method, &value)?;
@@ -50,7 +51,9 @@ pub(crate) fn decode(value: Wire) -> Result<Value> {
         Wire::Float(_) => return Err(Error::ValueType("finite float")),
         Wire::String(v) => Value::String(v),
         Wire::Bytes(v) => Value::Bytes(v),
-        Wire::List(v) => Value::List(v.into_iter().map(decode).collect::<Result<_>>()?),
+        Wire::List(v) => {
+            Value::List(v.into_iter().map(decode).collect::<Result<_>>()?)
+        }
         Wire::Map(v) => Value::Map(
             v.into_iter()
                 .map(|(k, v)| Ok((k, decode(v)?)))
@@ -89,7 +92,9 @@ pub(crate) fn encode(value: Value) -> Result<Wire> {
         Value::Float(_) => return Err(Error::ValueType("finite float")),
         Value::String(v) => Wire::String(v),
         Value::Bytes(v) => Wire::Bytes(v),
-        Value::List(v) => Wire::List(v.into_iter().map(encode).collect::<Result<_>>()?),
+        Value::List(v) => {
+            Wire::List(v.into_iter().map(encode).collect::<Result<_>>()?)
+        }
         Value::Map(v) => Wire::Map(
             v.into_iter()
                 .map(|(k, v)| Ok((k, encode(v)?)))

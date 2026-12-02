@@ -1,5 +1,6 @@
 use composition_compat::{
-    ComponentValue, Contract, Definition, ExportObject, InterfaceId, Loader, Method,
+    ComponentValue, Contract, Definition, ExportObject, InterfaceId, Loader,
+    Method,
 };
 use composition_core::View;
 use magumu_agent::{Application, protocol::PathValue, vcs};

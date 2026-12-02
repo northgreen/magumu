@@ -41,7 +41,10 @@ async fn run(client: &Client, agent: Id) -> Id {
         .await
         .unwrap()
 }
-async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
@@ -120,7 +123,10 @@ async fn tool_default_denies_before_effect_and_user_override_allows_once() {
             config.agent.roles[0].tools.push("test.counter".into());
             let client = start(
                 config,
-                BTreeMap::from([("test".into(), Rc::new(script) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(script) as Rc<dyn Model>,
+                )]),
                 tools,
                 Journal::memory(),
                 Snapshot::default(),
@@ -220,7 +226,9 @@ fn sample(schema: &Value) -> Value {
                 .map(|_| sample(&schema["items"]))
                 .collect(),
         ),
-        "integer" | "number" => schema.get("minimum").cloned().unwrap_or(json!(1)),
+        "integer" | "number" => {
+            schema.get("minimum").cloned().unwrap_or(json!(1))
+        }
         "boolean" => json!(false),
         "null" => Value::Null,
         _ => json!("x"),
@@ -238,7 +246,8 @@ async fn every_builtin_and_special_entry_is_reviewed_even_with_yolo() {
             // 预算边界由context测试覆盖，此处保留全部工具及其完整Schema。
             config.context_limit = 131072;
             let expected = config.roles[0].tools.clone();
-            config.permissions = expected.iter().map(|tool| deny(tool)).collect();
+            config.permissions =
+                expected.iter().map(|tool| deny(tool)).collect();
             let client = start(
                 config,
                 BTreeMap::from([(
@@ -346,13 +355,9 @@ async fn pending_approval_revocation_is_typed_and_durable() {
             let (journal, restored) = Journal::open(&path).unwrap();
             assert_eq!(restored.approval.revision, revision);
             assert_eq!(restored.approval.agents[&agent].permissions.len(), 1);
-            assert!(
-                restored
-                    .approval
-                    .audit
-                    .iter()
-                    .any(|audit| { audit.tool == "fs.patch" && audit.decision == "deny" })
-            );
+            assert!(restored.approval.audit.iter().any(|audit| {
+                audit.tool == "fs.patch" && audit.decision == "deny"
+            }));
             let tools = Tools::default();
             let _restored_registrations = tools.builtins().unwrap();
             let reopened = start(
@@ -384,7 +389,8 @@ async fn pending_approval_revocation_is_typed_and_durable() {
         .await;
 }
 #[tokio::test]
-async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules() {
+async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
@@ -430,11 +436,9 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
                     .any(|t| t.name == "fs.read" && t.error.is_none())
             );
             assert!(
-                snapshot
-                    .approval
-                    .audit
-                    .iter()
-                    .any(|a| a.tool == "fs.read" && a.source == "agent" && a.decision == "allow")
+                snapshot.approval.audit.iter().any(|a| a.tool == "fs.read"
+                    && a.source == "agent"
+                    && a.decision == "allow")
             );
             let query = json!({"query": "before"});
             client
@@ -442,16 +446,11 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
                 .await
                 .unwrap();
             assert!(
-                client
-                    .snapshot()
-                    .await
-                    .unwrap()
-                    .approval
-                    .audit
-                    .iter()
-                    .any(|a| a.tool == "ctx_search"
+                client.snapshot().await.unwrap().approval.audit.iter().any(
+                    |a| a.tool == "ctx_search"
                         && a.source == "default"
-                        && a.decision == "allow")
+                        && a.decision == "allow"
+                )
             );
             client
                 .command(Command::ReplacePermissions {

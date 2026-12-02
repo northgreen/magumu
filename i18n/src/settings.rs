@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// 界面语言和明确选择的本地资源；修改只影响界面表达。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     /// 界面语言；省略使用zh-CN，不更改角色、提示词或模型参数。
@@ -22,7 +24,9 @@ pub struct Settings {
 pub struct ResourceFile {
     /// 被覆盖的组件命名空间；如ui，禁止用文件内容推断归属。
     #[schemars(length(min = 1, max = 128))]
-    #[schemars(regex(pattern = "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$"))]
+    #[schemars(regex(
+        pattern = "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$"
+    ))]
     pub namespace: String,
     /// 本文件包含的语言，与文件名分开声明。
     pub language: Locale,

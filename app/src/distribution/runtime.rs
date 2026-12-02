@@ -59,7 +59,9 @@ fn open_lease(path: &Path) -> Result<File, Error> {
 fn lock(file: &File, path: &Path) -> Result<(), Error> {
     use std::os::fd::AsRawFd;
     // SAFETY: 文件描述符在整个 RuntimeLease 生命周期内保持有效。
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) }
+        != 0
+    {
         let source = std::io::Error::last_os_error();
         if source.kind() == std::io::ErrorKind::WouldBlock {
             return Err(Error::BusyInstallation(path.into()));

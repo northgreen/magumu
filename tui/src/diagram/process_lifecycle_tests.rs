@@ -109,7 +109,9 @@ fn blocked_input_timeout_and_cancel_are_bounded_and_reaped() {
         #[cfg(unix)]
         // SAFETY:只检查已由Worker回收的本测试子进程
         assert_eq!(
-            unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) },
+            unsafe {
+                libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG)
+            },
             -1
         );
         #[cfg(windows)]

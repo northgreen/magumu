@@ -20,7 +20,8 @@ impl Motion {
     }
     pub fn retarget(&mut self, delta: i32, limit: u32) {
         let previous = self.target;
-        self.target = (i64::from(previous) + i64::from(delta)).clamp(0, i64::from(limit)) as u32;
+        self.target = (i64::from(previous) + i64::from(delta))
+            .clamp(0, i64::from(limit)) as u32;
         if (i64::from(previous) - i64::from(self.current)).signum()
             != (i64::from(self.target) - i64::from(self.current)).signum()
         {
@@ -43,12 +44,14 @@ impl Motion {
             .min(Duration::from_millis(50))
             .as_secs_f64();
         self.last = now;
-        let distance = f64::from(self.target) - f64::from(self.current) - self.remainder;
+        let distance =
+            f64::from(self.target) - f64::from(self.current) - self.remainder;
         let speed = 10.0 + 10.0 * distance.abs().powf(0.9);
         let step = (speed * dt).min(distance.abs()) * distance.signum();
         let progress = self.remainder + step;
         let integer = progress.trunc() as i64;
-        self.current = (i64::from(self.current) + integer).clamp(0, i64::from(limit)) as u32;
+        self.current = (i64::from(self.current) + integer)
+            .clamp(0, i64::from(limit)) as u32;
         self.remainder = progress - integer as f64;
         if self.current == self.target {
             self.remainder = 0.0;

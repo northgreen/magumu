@@ -13,9 +13,11 @@ use tokio::sync::{Notify, mpsc};
 fn builtin_patch_and_process_allow_parallel_without_changing_permissions() {
     let directory = tempfile::tempdir().unwrap();
     let tools = Tools::default();
-    let _registrations = tools.builtins_with_attachments(
-        AttachmentStore::new(directory.path().join("attachments")),
-    ).unwrap();
+    let _registrations = tools
+        .builtins_with_attachments(AttachmentStore::new(
+            directory.path().join("attachments"),
+        ))
+        .unwrap();
     let snapshot = tools.snapshot();
     for (name, permission) in [
         ("fs.patch", Permission::Write),

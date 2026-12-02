@@ -23,7 +23,9 @@ pub(crate) fn buffer(events: &mut Vec<Event>, mut event: Event) -> bool {
             .collect();
     }
     let bytes = events.iter().map(event_bytes).sum::<usize>();
-    if events.len() >= 4096 || bytes.saturating_add(event_bytes(&event)) > 8 * 1024 * 1024 {
+    if events.len() >= 4096
+        || bytes.saturating_add(event_bytes(&event)) > 8 * 1024 * 1024
+    {
         return false;
     }
     events.push(event);
@@ -33,16 +35,21 @@ fn event_bytes(event: &Event) -> usize {
     std::mem::size_of::<Event>()
         + match &event.kind {
             EventKind::TextDelta { text, .. } => text.capacity(),
-            EventKind::ToolProgress { call, text } => call.capacity() + text.capacity(),
+            EventKind::ToolProgress { call, text } => {
+                call.capacity() + text.capacity()
+            }
             _ => 0,
         }
 }
 
 /// 事件只携带调用 ID；跨 Run 复用时要求唯一在途 owner，否则回读快照。
 fn progress_target(ui: &Ui, call: &str) -> Option<usize> {
-    let mut targets = ui.snapshot.tools.iter().enumerate().filter(|(_, tool)| {
-        tool.id == call && tool.finished_ms.is_none() && tool.state == "running"
-    });
+    let mut targets =
+        ui.snapshot.tools.iter().enumerate().filter(|(_, tool)| {
+            tool.id == call
+                && tool.finished_ms.is_none()
+                && tool.state == "running"
+        });
     let (index, _) = targets.next()?;
     targets.next().is_none().then_some(index)
 }
@@ -55,8 +62,12 @@ pub(super) fn apply(ui: &mut Ui, events: Vec<Event>) -> Result<()> {
             continue;
         }
         let valid = match &event.kind {
-            EventKind::TextDelta { run, .. } => ui.snapshot.runs.contains_key(run),
-            EventKind::ToolProgress { call, .. } => progress_target(ui, call).is_some(),
+            EventKind::TextDelta { run, .. } => {
+                ui.snapshot.runs.contains_key(run)
+            }
+            EventKind::ToolProgress { call, .. } => {
+                progress_target(ui, call).is_some()
+            }
             _ => false,
         };
         if event.sequence != sequence.saturating_add(1) || !valid {
@@ -74,7 +85,9 @@ pub(super) fn apply(ui: &mut Ui, events: Vec<Event>) -> Result<()> {
         }
         match event.kind {
             EventKind::TextDelta { run, text } => {
-                let Some(agent) = ui.snapshot.runs.get(&run).map(|run| run.agent) else {
+                let Some(agent) =
+                    ui.snapshot.runs.get(&run).map(|run| run.agent)
+                else {
                     continue;
                 };
                 if !text.is_empty() {
@@ -202,14 +215,20 @@ mod tests {
         let mut ui = Ui::new(snapshot);
         let result = dispatch(
             &mut ui,
-            InputAction::TextDeltas(vec![progress(1, "first"), progress(3, "gap")]),
+            InputAction::TextDeltas(vec![
+                progress(1, "first"),
+                progress(3, "gap"),
+            ]),
         );
         assert!(result.is_err());
         assert_eq!(ui.snapshot.sequence, 0);
         assert!(ui.snapshot.tools[0].progress.is_empty());
         dispatch(
             &mut ui,
-            InputAction::TextDeltas(vec![progress(1, "first"), progress(2, " last")]),
+            InputAction::TextDeltas(vec![
+                progress(1, "first"),
+                progress(2, " last"),
+            ]),
         )
         .unwrap();
         assert_eq!(ui.snapshot.sequence, 2);
@@ -242,7 +261,11 @@ mod tests {
             }
             let mut ui = Ui::new(snapshot);
             assert!(
-                dispatch(&mut ui, InputAction::TextDeltas(vec![progress(1, "stale")]),).is_err()
+                dispatch(
+                    &mut ui,
+                    InputAction::TextDeltas(vec![progress(1, "stale")]),
+                )
+                .is_err()
             );
             assert_eq!(ui.snapshot.sequence, 0);
             assert!(ui.snapshot.tools[0].progress.is_empty());

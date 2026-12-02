@@ -22,7 +22,10 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let child = tokio::process::Command::new("python3")
             .arg("-B")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oauth_server.py"))
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/oauth_server.py"),
+            )
             .arg(root.path())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -36,7 +39,8 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let base = std::fs::read_to_string(root.path().join("address")).unwrap();
+        let base =
+            std::fs::read_to_string(root.path().join("address")).unwrap();
         Self {
             root,
             child,
@@ -165,7 +169,8 @@ async fn real_pkce_exchange_refresh_and_authenticated_mcp_never_replays_401() {
         fixture
             .events()
             .iter()
-            .filter(|event| event["event"] == "mcp" && event["method"] == "tools/call")
+            .filter(|event| event["event"] == "mcp"
+                && event["method"] == "tools/call")
             .count(),
         2
     );
@@ -178,7 +183,9 @@ async fn real_pkce_exchange_refresh_and_authenticated_mcp_never_replays_401() {
             .extension()
             .is_some_and(|value| value == "json")
     }));
-    let events = std::fs::read_to_string(fixture.root.path().join("events.jsonl")).unwrap();
+    let events =
+        std::fs::read_to_string(fixture.root.path().join("events.jsonl"))
+            .unwrap();
     for secret in ["local-code-once", "ACCESS_SENTINEL", "REFRESH_SENTINEL"] {
         assert!(!events.contains(secret));
     }
@@ -218,9 +225,12 @@ async fn cancel_releases_loopback_listener_and_never_exchanges_code() {
         Err(Error::Cancelled)
     ));
     assert!(
-        tokio::net::TcpStream::connect((url.host_str().unwrap(), url.port().unwrap()))
-            .await
-            .is_err()
+        tokio::net::TcpStream::connect((
+            url.host_str().unwrap(),
+            url.port().unwrap()
+        ))
+        .await
+        .is_err()
     );
     assert!(
         !fixture
@@ -237,7 +247,8 @@ fn broad_permission_or_symlink_store_is_rejected() {
     let root = tempfile::tempdir().unwrap();
     let broad = root.path().join("broad");
     std::fs::create_dir(&broad).unwrap();
-    std::fs::set_permissions(&broad, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&broad, std::fs::Permissions::from_mode(0o755))
+        .unwrap();
     assert!(oauth::store::FileStore::new(broad.clone(), "test").is_err());
     let link: PathBuf = root.path().join("link");
     symlink(broad, &link).unwrap();

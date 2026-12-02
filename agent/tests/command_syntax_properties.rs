@@ -1,6 +1,7 @@
 //! 普通参数、选项基数和RawTail组合的生成不变量，保持执行/补全共用语法。
 use magumu_agent::command_syntax::{
-    ArgumentKind, ArgumentSpec, CommandSyntax, OptionPlacement, OptionSpec, Route, quote_value,
+    ArgumentKind, ArgumentSpec, CommandSyntax, OptionPlacement, OptionSpec,
+    Route, quote_value,
 };
 use proptest::prelude::*;
 
@@ -12,7 +13,11 @@ fn printable() -> impl Strategy<Value = String> {
     .prop_map(|chars| chars.into_iter().collect())
 }
 
-fn syntax(placement: OptionPlacement, repeatable: bool, exclusive: bool) -> CommandSyntax {
+fn syntax(
+    placement: OptionPlacement,
+    repeatable: bool,
+    exclusive: bool,
+) -> CommandSyntax {
     CommandSyntax {
         routes: vec![Route {
             arguments: vec![ArgumentSpec::required("path", ArgumentKind::Text)],

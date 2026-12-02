@@ -65,16 +65,19 @@ fn contract() -> BoxedStrategy<Contract> {
             prop_oneof![Just(8u8), Just(16), Just(32), Just(64)]
         )
             .prop_map(|(signed, bits)| Shape::Integer { signed, bits }),
-        prop_oneof![Just(32u8), Just(64)].prop_map(|bits| Shape::Float { bits }),
+        prop_oneof![Just(32u8), Just(64)]
+            .prop_map(|bits| Shape::Float { bits }),
     ]
     .prop_recursive(3, 48, 4, |inner| {
         prop_oneof![
             inner.clone().prop_map(|shape| Shape::List(Box::new(shape))),
             inner.clone().prop_map(|shape| Shape::Map(Box::new(shape))),
-            proptest::collection::vec(inner.clone(), 0..4).prop_map(Shape::Tuple),
+            proptest::collection::vec(inner.clone(), 0..4)
+                .prop_map(Shape::Tuple),
             proptest::collection::btree_map("[a-z]{1,8}", inner.clone(), 0..4)
                 .prop_map(Shape::Record),
-            proptest::collection::btree_map("[a-z]{1,8}", inner, 0..4).prop_map(Shape::Variant),
+            proptest::collection::btree_map("[a-z]{1,8}", inner, 0..4)
+                .prop_map(Shape::Variant),
         ]
     });
     (
@@ -117,27 +120,35 @@ fn wire() -> BoxedStrategy<Wire> {
         .prop_map(Wire::Float),
         ".{0,32}".prop_map(Wire::String),
         proptest::collection::vec(any::<u8>(), 0..64).prop_map(Wire::Bytes),
-        any::<u64>().prop_map(|id| Wire::Host(Capability { id, contract: None })),
-        any::<u64>().prop_map(|id| Wire::Guest(Capability { id, contract: None })),
-        (any::<u64>(), contract()).prop_map(|(id, contract)| Wire::Host(Capability {
-            id,
-            contract: Some(contract),
-        })),
-        (any::<u64>(), contract()).prop_map(|(id, contract)| Wire::Guest(Capability {
-            id,
-            contract: Some(contract),
-        })),
+        any::<u64>()
+            .prop_map(|id| Wire::Host(Capability { id, contract: None })),
+        any::<u64>()
+            .prop_map(|id| Wire::Guest(Capability { id, contract: None })),
+        (any::<u64>(), contract()).prop_map(|(id, contract)| Wire::Host(
+            Capability {
+                id,
+                contract: Some(contract),
+            }
+        )),
+        (any::<u64>(), contract()).prop_map(|(id, contract)| Wire::Guest(
+            Capability {
+                id,
+                contract: Some(contract),
+            }
+        )),
     ];
     leaf.prop_recursive(4, 96, 6, |inner| {
         prop_oneof![
             proptest::collection::vec(inner.clone(), 0..6).prop_map(Wire::List),
-            proptest::collection::btree_map("[a-z]{1,8}", inner.clone(), 0..6).prop_map(Wire::Map),
-            proptest::collection::btree_map("[a-z]{1,8}", inner.clone(), 0..6).prop_map(|fields| {
-                Wire::Record {
-                    type_name: "Record/v2".into(),
-                    fields,
-                }
-            }),
+            proptest::collection::btree_map("[a-z]{1,8}", inner.clone(), 0..6)
+                .prop_map(Wire::Map),
+            proptest::collection::btree_map("[a-z]{1,8}", inner.clone(), 0..6)
+                .prop_map(|fields| {
+                    Wire::Record {
+                        type_name: "Record/v2".into(),
+                        fields,
+                    }
+                }),
             inner.prop_map(|value| Wire::Variant {
                 type_name: "Variant/v2".into(),
                 case: "Some".into(),
@@ -157,20 +168,24 @@ fn request() -> BoxedStrategy<Request> {
             ".{0,16}",
             proptest::collection::vec(wire(), 0..4)
         )
-            .prop_map(|(request, target, method, arguments)| Request::Start {
-                request,
-                target,
-                method,
-                arguments,
+            .prop_map(|(request, target, method, arguments)| {
+                Request::Start {
+                    request,
+                    target,
+                    method,
+                    arguments,
+                }
             }),
         any::<u64>().prop_map(|request| Request::Poll { request }),
         (any::<u64>(), wire()).prop_map(|(request, value)| Request::Resume {
             request,
             result: Ok(value),
         }),
-        (any::<u64>(), ".{0,16}").prop_map(|(request, error)| Request::Resume {
-            request,
-            result: Err(error),
+        (any::<u64>(), ".{0,16}").prop_map(|(request, error)| {
+            Request::Resume {
+                request,
+                result: Err(error),
+            }
         }),
         (any::<u64>(), any::<u64>())
             .prop_map(|(request, receipt)| Request::Undo { request, receipt }),
@@ -180,7 +195,9 @@ fn request() -> BoxedStrategy<Request> {
 }
 
 // 首先直接比较原值与解码值；二次编码相等仅补充表示稳定性检查。
-fn roundtrip<T: Serialize + ProtocolDecode + PartialEq + std::fmt::Debug>(value: &T) {
+fn roundtrip<T: Serialize + ProtocolDecode + PartialEq + std::fmt::Debug>(
+    value: &T,
+) {
     let bytes = encode(value).unwrap();
     let decoded: T = decode(&bytes).unwrap();
     assert_eq!(&decoded, value);

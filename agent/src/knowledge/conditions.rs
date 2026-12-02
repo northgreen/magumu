@@ -3,7 +3,9 @@ use super::*;
 use crate::config::retrieval::ConditionBinding;
 use composition_compat::{ExportObject, ObjectRef};
 use futures_util::future::LocalBoxFuture;
-use knowledge::{Condition, ConditionChecker, ConditionObservation, ConditionServiceClient};
+use knowledge::{
+    Condition, ConditionChecker, ConditionObservation, ConditionServiceClient,
+};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -36,14 +38,17 @@ impl ConditionChecker for Conditions {
                 interval_ms: 3_600_000,
             };
             let binding = binding
-                .or_else(|| (condition.checker == "file_exists").then_some(&default))
+                .or_else(|| {
+                    (condition.checker == "file_exists").then_some(&default)
+                })
                 .ok_or(knowledge::Error::Denied)?;
             let work = async {
                 if binding.interface == "builtin" {
                     let evidence = self.builtin(&condition, binding).await?;
                     Ok(ConditionObservation {
                         evidence,
-                        next_check_ms: crate::now_ms().saturating_add(binding.interval_ms),
+                        next_check_ms: crate::now_ms()
+                            .saturating_add(binding.interval_ms),
                     })
                 } else {
                     self.external(condition.clone(), binding).await
@@ -80,19 +85,27 @@ impl Conditions {
             .map_err(component_error)?;
         let cancel = CancellationToken::new();
         let guard = CancelCondition(cancel.clone());
-        let control = Rc::new(knowledge::ConditionCancellation { token: cancel })
-            .export(&self.application.executor(), scope.context())
-            .map_err(component_error)?;
+        let control =
+            Rc::new(knowledge::ConditionCancellation { token: cancel })
+                .export(&self.application.executor(), scope.context())
+                .map_err(component_error)?;
         let result = async {
             let object = scope
                 .require(&binding.interface)
                 .await
                 .map_err(component_error)?;
             let identity = object.contract().interface.clone();
-            let client = ConditionServiceClient::new_at(object, scope.context(), identity)
-                .map_err(component_error)?;
+            let client = ConditionServiceClient::new_at(
+                object,
+                scope.context(),
+                identity,
+            )
+            .map_err(component_error)?;
             client
-                .check(condition, ObjectRef::new(control).map_err(component_error)?)
+                .check(
+                    condition,
+                    ObjectRef::new(control).map_err(component_error)?,
+                )
                 .await
                 .map_err(component_error)?
         }
@@ -126,11 +139,16 @@ impl Conditions {
                 let root = tokio::fs::canonicalize(&self.root)
                     .await
                     .map_err(|_| knowledge::Error::Denied)?;
-                let path = match tokio::fs::canonicalize(root.join(relative)).await {
-                    Ok(path) => path,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                    Err(_) => return Err(knowledge::Error::Denied),
-                };
+                let path =
+                    match tokio::fs::canonicalize(root.join(relative)).await {
+                        Ok(path) => path,
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::NotFound =>
+                        {
+                            return Ok(None);
+                        }
+                        Err(_) => return Err(knowledge::Error::Denied),
+                    };
                 if !path.starts_with(&root) {
                     return Err(knowledge::Error::Denied);
                 }
@@ -160,7 +178,9 @@ impl Conditions {
                     .stderr(std::process::Stdio::null())
                     .kill_on_drop(true)
                     .spawn()
-                    .map_err(|_| knowledge::Error::Invalid("Git不可用".into()))?;
+                    .map_err(|_| {
+                        knowledge::Error::Invalid("Git不可用".into())
+                    })?;
                 let mut bytes = Vec::new();
                 child
                     .stdout
@@ -171,23 +191,26 @@ impl Conditions {
                     .await
                     .map_err(|_| knowledge::Error::Cancelled)?;
                 if bytes.len() > 128 {
-                    return Err(knowledge::Error::Invalid("Git条件输出过大".into()));
+                    return Err(knowledge::Error::Invalid(
+                        "Git条件输出过大".into(),
+                    ));
                 }
                 let success = child
                     .wait()
                     .await
                     .map_err(|_| knowledge::Error::Cancelled)?
                     .success();
-                Ok(
-                    (success && String::from_utf8_lossy(&bytes).trim() == expected)
-                        .then(|| format!("Git引用{reference}已指向{expected}")),
-                )
+                Ok((success
+                    && String::from_utf8_lossy(&bytes).trim() == expected)
+                    .then(|| format!("Git引用{reference}已指向{expected}")))
             }
             "http_status" => {
                 keys(condition, &["url", "status"])?;
                 grant(binding, "http.head")?;
                 let url = reqwest::Url::parse(argument(condition, "url")?)
-                    .map_err(|_| knowledge::Error::Invalid("HTTP条件URL".into()))?;
+                    .map_err(|_| {
+                        knowledge::Error::Invalid("HTTP条件URL".into())
+                    })?;
                 if !binding
                     .http_origins
                     .contains(&url.origin().ascii_serialization())
@@ -197,21 +220,24 @@ impl Conditions {
                 {
                     return Err(knowledge::Error::Denied);
                 }
-                let status: u16 = argument(condition, "status")?
-                    .parse()
-                    .map_err(|_| knowledge::Error::Invalid("HTTP条件status".into()))?;
+                let status: u16 =
+                    argument(condition, "status")?.parse().map_err(|_| {
+                        knowledge::Error::Invalid("HTTP条件status".into())
+                    })?;
                 if !(100..=599).contains(&status) {
-                    return Err(knowledge::Error::Invalid("HTTP条件status范围".into()));
+                    return Err(knowledge::Error::Invalid(
+                        "HTTP条件status范围".into(),
+                    ));
                 }
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
-                    .map_err(|_| knowledge::Error::Invalid("HTTP客户端".into()))?;
-                let response = client
-                    .head(url)
-                    .send()
-                    .await
-                    .map_err(|_| knowledge::Error::Invalid("HTTP条件传输失败".into()))?;
+                    .map_err(|_| {
+                        knowledge::Error::Invalid("HTTP客户端".into())
+                    })?;
+                let response = client.head(url).send().await.map_err(|_| {
+                    knowledge::Error::Invalid("HTTP条件传输失败".into())
+                })?;
                 Ok((response.status().as_u16() == status)
                     .then(|| format!("受限HTTP HEAD已观测状态{status}")))
             }
@@ -240,11 +266,16 @@ fn keys(condition: &Condition, expected: &[&str]) -> knowledge::Result<()> {
             .iter()
             .any(|key| !condition.arguments.contains_key(*key))
     {
-        return Err(knowledge::Error::Invalid("condition参数集合不匹配".into()));
+        return Err(knowledge::Error::Invalid(
+            "condition参数集合不匹配".into(),
+        ));
     }
     Ok(())
 }
-fn argument<'a>(condition: &'a Condition, key: &str) -> knowledge::Result<&'a str> {
+fn argument<'a>(
+    condition: &'a Condition,
+    key: &str,
+) -> knowledge::Result<&'a str> {
     condition
         .arguments
         .get(key)

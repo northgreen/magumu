@@ -43,7 +43,9 @@ impl Harness {
             progress: tokio::sync::mpsc::channel(1).0,
         };
         self.tools
-            .execute_content_checked(&spec, context, args, || Box::pin(async { Ok(()) }))
+            .execute_content_checked(&spec, context, args, || {
+                Box::pin(async { Ok(()) })
+            })
             .await
     }
     async fn read(&self, args: Value) -> Value {
@@ -105,7 +107,8 @@ async fn pages_reconstruct_unicode_crlf_long_lines_and_exact_line_ranges() {
 }
 
 #[tokio::test]
-async fn absolute_paths_versions_invalid_ranges_and_image_conflicts_are_explicit() {
+async fn absolute_paths_versions_invalid_ranges_and_image_conflicts_are_explicit()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let harness = Harness::new();
@@ -202,7 +205,8 @@ fn path_normalization_preserves_symlink_semantics_and_classifies_failures() {
     #[cfg(unix)]
     {
         let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("link"))
+            .unwrap();
         assert!(matches!(
             resolve(root.path(), "link/new", true),
             Err(Error::FileAccess {
@@ -210,7 +214,11 @@ fn path_normalization_preserves_symlink_semantics_and_classifies_failures() {
                 ..
             })
         ));
-        std::os::unix::fs::symlink(root.path().join("inside"), root.path().join("safe")).unwrap();
+        std::os::unix::fs::symlink(
+            root.path().join("inside"),
+            root.path().join("safe"),
+        )
+        .unwrap();
         assert_eq!(
             resolve(root.path(), "safe/../text", false).unwrap(),
             root.path().join("text")

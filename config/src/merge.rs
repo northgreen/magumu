@@ -42,10 +42,13 @@ impl MergePolicy {
                         .get("additionalProperties")
                         .filter(|node| node.is_object())
                 });
-            if child.is_some_and(|child| self.atomic_path(child, tail, depth + 1, remaining)) {
+            if child.is_some_and(|child| {
+                self.atomic_path(child, tail, depth + 1, remaining)
+            }) {
                 return true;
             }
-        } else if schema.get("oneOf").is_some() || schema.get("anyOf").is_some() {
+        } else if schema.get("oneOf").is_some() || schema.get("anyOf").is_some()
+        {
             return true;
         }
         // allOf可能同时包含引用与额外约束，不能因此把选择分支误当成普通Map。
@@ -53,9 +56,9 @@ impl MergePolicy {
             .get("allOf")
             .and_then(Value::as_array)
             .is_some_and(|branches| {
-                branches
-                    .iter()
-                    .any(|branch| self.atomic_path(branch, segments, depth + 1, remaining))
+                branches.iter().any(|branch| {
+                    self.atomic_path(branch, segments, depth + 1, remaining)
+                })
             })
     }
     /// 合成一个文件层；显式null不会被当成缺省值或自动恢复成默认值。
@@ -67,7 +70,9 @@ impl MergePolicy {
             *base = layer;
             return;
         }
-        if let (Some(base), Some(layer)) = (base.as_object_mut(), layer.as_object()) {
+        if let (Some(base), Some(layer)) =
+            (base.as_object_mut(), layer.as_object())
+        {
             for (key, value) in layer {
                 let segment = key.replace('~', "~0").replace('/', "~1");
                 self.merge_at(
@@ -83,9 +88,11 @@ impl MergePolicy {
     fn resolve<'a>(&'a self, mut schema: &'a Value) -> Option<&'a Value> {
         // 编译入口已拒绝远程/悬空引用；预算同时防止递归别名在来源跟踪时无限展开。
         for _ in 0..64 {
-            if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
+            {
                 schema = self.schema.pointer(reference.strip_prefix('#')?)?;
-            } else if let Some(branches) = schema.get("allOf").and_then(Value::as_array)
+            } else if let Some(branches) =
+                schema.get("allOf").and_then(Value::as_array)
                 && branches.len() == 1
                 && schema.get("properties").is_none()
                 && schema.get("additionalProperties").is_none()

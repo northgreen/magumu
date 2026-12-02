@@ -16,7 +16,8 @@ pub struct Position {
 impl Position {
     /// 从有效 UTF-8 前缀计算末尾坐标；CR、LF、CRLF 使用同一换行规则。
     pub fn after(prefix: &str) -> Self {
-        let (offset, line, column, _) = advance(prefix, prefix.len(), (0, 1, 1, false));
+        let (offset, line, column, _) =
+            advance(prefix, prefix.len(), (0, 1, 1, false));
         Self {
             offset,
             line,
@@ -108,7 +109,11 @@ impl ParsedDocument {
         serde_json::from_value(self.value.clone())
     }
     /// 为 Schema 错误补充原位置；缺失属性定位最近存在的父节点。
-    pub fn error(&self, pointer: &str, reason: impl Into<String>) -> DocumentError {
+    pub fn error(
+        &self,
+        pointer: &str,
+        reason: impl Into<String>,
+    ) -> DocumentError {
         let mut parent = pointer;
         let position = loop {
             if let Some(position) = self.positions.get(parent) {
@@ -172,7 +177,9 @@ impl Parser<'_> {
                 self.at += rest.find(['\r', '\n']).unwrap_or(rest.len());
             } else if let Some(comment) = rest.strip_prefix("/*") {
                 let Some(end) = comment.find("*/") else {
-                    return Err(self.error(pointer, "unterminated block comment"));
+                    return Err(
+                        self.error(pointer, "unterminated block comment")
+                    );
                 };
                 self.at += end + 4;
             } else {
@@ -180,7 +187,11 @@ impl Parser<'_> {
             }
         }
     }
-    fn value(&mut self, pointer: &str, depth: usize) -> Result<Value, DocumentError> {
+    fn value(
+        &mut self,
+        pointer: &str,
+        depth: usize,
+    ) -> Result<Value, DocumentError> {
         self.space(pointer)?;
         if depth > 128 {
             return Err(self.error(pointer, "nesting limit"));
@@ -210,7 +221,8 @@ impl Parser<'_> {
                             .take(error.line().saturating_sub(1))
                             .map(str::len)
                             .sum();
-                        let local = (preceding + error.column()).saturating_sub(1);
+                        let local =
+                            (preceding + error.column()).saturating_sub(1);
                         let mut offset = start + local.min(fragment.len());
                         while !self.text.is_char_boundary(offset) {
                             offset -= 1;
@@ -234,16 +246,22 @@ impl Parser<'_> {
     }
     fn scalar(&mut self, pointer: &str) -> Result<Value, DocumentError> {
         let start = self.at;
-        while self
-            .byte()
-            .is_some_and(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b'/'))
-        {
+        while self.byte().is_some_and(|b| {
+            !matches!(
+                b,
+                b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b'/'
+            )
+        }) {
             self.at += 1;
         }
         serde_json::from_str(&self.text[start..self.at])
             .map_err(|_| self.error(pointer, "invalid JSON value"))
     }
-    fn object(&mut self, pointer: &str, depth: usize) -> Result<Value, DocumentError> {
+    fn object(
+        &mut self,
+        pointer: &str,
+        depth: usize,
+    ) -> Result<Value, DocumentError> {
         self.at += 1;
         let mut object = Map::new();
         self.space(pointer)?;
@@ -272,7 +290,11 @@ impl Parser<'_> {
             }
         }
     }
-    fn array(&mut self, pointer: &str, depth: usize) -> Result<Value, DocumentError> {
+    fn array(
+        &mut self,
+        pointer: &str,
+        depth: usize,
+    ) -> Result<Value, DocumentError> {
         self.at += 1;
         let mut array = Vec::new();
         self.space(pointer)?;
@@ -287,7 +309,11 @@ impl Parser<'_> {
             }
         }
     }
-    fn end(&mut self, closing: u8, pointer: &str) -> Result<bool, DocumentError> {
+    fn end(
+        &mut self,
+        closing: u8,
+        pointer: &str,
+    ) -> Result<bool, DocumentError> {
         self.space(pointer)?;
         if self.take(closing) {
             return Ok(true);

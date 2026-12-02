@@ -75,7 +75,8 @@ impl Session {
             .stderr(Stdio::from(slave));
         unsafe {
             command.pre_exec(|| {
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0
+                {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -104,7 +105,13 @@ impl Session {
         let io = session.master.try_clone()?;
         let flags = unsafe { libc::fcntl(io.as_raw_fd(), libc::F_GETFL) };
         if flags < 0
-            || unsafe { libc::fcntl(io.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+            || unsafe {
+                libc::fcntl(
+                    io.as_raw_fd(),
+                    libc::F_SETFL,
+                    flags | libc::O_NONBLOCK,
+                )
+            } < 0
         {
             return Err(std::io::Error::last_os_error());
         }
@@ -113,7 +120,9 @@ impl Session {
         session.worker = Some(
             std::thread::Builder::new()
                 .name("terminal-pty".into())
-                .spawn(move || transport(io, receiver, parser, stop, changed, stats))?,
+                .spawn(move || {
+                    transport(io, receiver, parser, stop, changed, stats)
+                })?,
         );
         Ok(session)
     }
@@ -128,11 +137,19 @@ impl Session {
             let mut master = &self.master;
             match master.write(&bytes) {
                 Ok(1) => return Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    return Err(std::io::Error::other("terminal raw input backpressure"));
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    return Err(std::io::Error::other(
+                        "terminal raw input backpressure",
+                    ));
                 }
                 Err(error) => return Err(error),
-                _ => return Err(std::io::Error::other("terminal interrupt write failed")),
+                _ => {
+                    return Err(std::io::Error::other(
+                        "terminal interrupt write failed",
+                    ));
+                }
             }
         }
         if bytes.len() > 262_144 {
@@ -142,7 +159,11 @@ impl Session {
             .as_ref()
             .ok_or_else(|| std::io::Error::other("terminal closed"))?
             .try_send(bytes)
-            .map_err(|e| std::io::Error::other(format!("terminal input backpressure: {e}")))
+            .map_err(|e| {
+                std::io::Error::other(format!(
+                    "terminal input backpressure: {e}"
+                ))
+            })
     }
     pub fn resize(&self, rows: u16, cols: u16) -> std::io::Result<()> {
         let size = libc::winsize {
@@ -151,7 +172,10 @@ impl Session {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        if unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
+        if unsafe {
+            libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size)
+        } < 0
+        {
             return Err(std::io::Error::last_os_error());
         }
         self.screen
@@ -166,11 +190,16 @@ impl Session {
     }
     fn interrupt_foreground(&self) -> std::io::Result<bool> {
         let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
-        if unsafe { libc::tcgetattr(self.master.as_raw_fd(), attributes.as_mut_ptr()) } < 0 {
+        if unsafe {
+            libc::tcgetattr(self.master.as_raw_fd(), attributes.as_mut_ptr())
+        } < 0
+        {
             return Err(std::io::Error::last_os_error());
         }
         let attributes = unsafe { attributes.assume_init() };
-        if attributes.c_lflag & libc::ISIG == 0 || attributes.c_cc[libc::VINTR] != 3 {
+        if attributes.c_lflag & libc::ISIG == 0
+            || attributes.c_cc[libc::VINTR] != 3
+        {
             return Ok(false);
         }
         let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
@@ -243,7 +272,9 @@ fn transport(
                     {
                         let mut parser = parser.lock().unwrap();
                         parser.process(&bytes[..n]);
-                        pending.extend(std::mem::take(&mut parser.callbacks_mut().0));
+                        pending.extend(std::mem::take(
+                            &mut parser.callbacks_mut().0,
+                        ));
                         debug_assert!(pending.len() <= MAX_PENDING);
                     }
                     changed.send_modify(|v| *v = v.wrapping_add(1));
@@ -272,8 +303,10 @@ fn terminate_session(pid: u32) {
         let processes = entries
             .flatten()
             .filter_map(|entry| {
-                let member = entry.file_name().to_string_lossy().parse::<i32>().ok()?;
-                let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+                let member =
+                    entry.file_name().to_string_lossy().parse::<i32>().ok()?;
+                let stat =
+                    std::fs::read_to_string(entry.path().join("stat")).ok()?;
                 let (_, fields) = stat.rsplit_once(") ")?;
                 let mut fields = fields.split_whitespace();
                 fields.next()?;
@@ -286,7 +319,9 @@ fn terminate_session(pid: u32) {
             let before = owned.len();
             for &(member, parent) in &processes {
                 // Also includes jobs that deliberately detach into another session.
-                if owned.contains(&parent) || unsafe { libc::getsid(member) } == pid as i32 {
+                if owned.contains(&parent)
+                    || unsafe { libc::getsid(member) } == pid as i32
+                {
                     owned.insert(member);
                     unsafe {
                         libc::kill(member, libc::SIGSTOP);

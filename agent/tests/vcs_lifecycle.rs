@@ -1,6 +1,8 @@
 #![cfg(unix)]
 use magumu_agent::{Application, Error, vcs};
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
+use std::{
+    os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 #[path = "fixtures/vcs_provider.rs"]
 mod vcs_provider;
@@ -27,7 +29,8 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 #[tokio::test]
-async fn live_creation_cancel_and_failed_acknowledgement_reap_process_and_workspace() {
+async fn live_creation_cancel_and_failed_acknowledgement_reap_process_and_workspace()
+ {
     if let Ok(mode) = std::env::var("MAGUMU_VCS_CHILD_MODE") {
         tokio::task::LocalSet::new()
             .run_until(child_scenario(&mode))
@@ -61,7 +64,8 @@ else:
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
+        .unwrap();
     let path = std::env::join_paths(
         std::iter::once(wrappers).chain(std::env::split_paths(&original_path)),
     )
@@ -105,7 +109,9 @@ async fn child_scenario(mode: &str) {
     let destination = temp.path().join("cancel child");
     let operation = client.create(&root, &destination, &cancel);
     tokio::pin!(operation);
-    let marker = std::path::PathBuf::from(std::env::var_os("MAGUMU_VCS_MARKER").unwrap());
+    let marker = std::path::PathBuf::from(
+        std::env::var_os("MAGUMU_VCS_MARKER").unwrap(),
+    );
     let result = if mode == "cancel" {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -154,10 +160,10 @@ async fn child_scenario(mode: &str) {
             .iter()
             .all(|fiber| (!fiber.retired || fiber.pending_effects == 0)
                 && fiber.failed_effect.is_none()
-                && !fiber
-                    .blockers
-                    .iter()
-                    .any(|blocker| matches!(blocker, composition_core::Blocker::InFlight { .. })))
+                && !fiber.blockers.iter().any(|blocker| matches!(
+                    blocker,
+                    composition_core::Blocker::InFlight { .. }
+                )))
     );
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);

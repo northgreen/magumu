@@ -12,7 +12,12 @@ pub struct Directory {
     #[input]
     backend: Rc<dyn Backend>,
 }
-#[component_interface(namespace = "vcs", name = "directory", version = 1, portable)]
+#[component_interface(
+    namespace = "vcs",
+    name = "directory",
+    version = 1,
+    portable
+)]
 impl Directory {
     /// 探测目录当前身份；无仓库为 None，工具故障保留稳定 Failure。
     pub async fn probe(
@@ -32,7 +37,8 @@ impl Directory {
         &self,
         caller: CallContext,
         path: PathValue,
-    ) -> composition_compat::Result<Result<Option<ServiceRef<Repository>>>> {
+    ) -> composition_compat::Result<Result<Option<ServiceRef<Repository>>>>
+    {
         let path = path.try_into()?;
         let backend = match self.backend.open(path).await {
             Ok(Some(backend)) => backend,
@@ -48,7 +54,12 @@ impl Directory {
 pub struct Repository {
     backend: Rc<dyn RepositoryBackend>,
 }
-#[component_interface(namespace = "vcs", name = "repository", version = 1, portable)]
+#[component_interface(
+    namespace = "vcs",
+    name = "repository",
+    version = 1,
+    portable
+)]
 impl Repository {
     /// 可取消状态读取；取消观察使用与写操作相同的受管对象。
     pub async fn status_cancellable(
@@ -56,7 +67,8 @@ impl Repository {
         caller: CallContext,
         control: ServiceRef<control::Probe>,
     ) -> composition_compat::Result<Result<Status>> {
-        let control = control::ProbeClient::new(control.object, caller.clone())?;
+        let control =
+            control::ProbeClient::new(control.object, caller.clone())?;
         let cancel = CancellationToken::new();
         let operation = self.backend.status_with_cancel(cancel.clone());
         Ok(cancellable(operation, control, caller, cancel).await)
@@ -66,7 +78,9 @@ impl Repository {
         Ok(self.backend.status().await)
     }
     /// 返回同仓库的已登记工作区。
-    pub async fn list(&self) -> composition_compat::Result<Result<Vec<Workspace>>> {
+    pub async fn list(
+        &self,
+    ) -> composition_compat::Result<Result<Vec<Workspace>>> {
         Ok(self.backend.list().await)
     }
 }
@@ -77,14 +91,21 @@ pub struct WritableDirectory {
     #[input]
     backend: Rc<dyn Backend>,
 }
-#[component_interface(namespace = "vcs", name = "writable_directory", version = 1, portable)]
+#[component_interface(
+    namespace = "vcs",
+    name = "writable_directory",
+    version = 1,
+    portable
+)]
 impl WritableDirectory {
     /// 取得限于此根的写句柄；调用者必须具有写目录能力。
     pub async fn open(
         &self,
         caller: CallContext,
         path: PathValue,
-    ) -> composition_compat::Result<Result<Option<ServiceRef<WritableRepository>>>> {
+    ) -> composition_compat::Result<
+        Result<Option<ServiceRef<WritableRepository>>>,
+    > {
         let path = path.try_into()?;
         let backend = match self.backend.open(path).await {
             Ok(Some(backend)) => backend,
@@ -100,7 +121,12 @@ impl WritableDirectory {
 pub struct WritableRepository {
     backend: Rc<dyn RepositoryBackend>,
 }
-#[component_interface(namespace = "vcs", name = "writable_repository", version = 1, portable)]
+#[component_interface(
+    namespace = "vcs",
+    name = "writable_repository",
+    version = 1,
+    portable
+)]
 impl WritableRepository {
     /// 创建隔离工作区，取消完成前检查并回收安全的部分创建。
     pub async fn create(
@@ -110,7 +136,8 @@ impl WritableRepository {
         control: ServiceRef<control::Probe>,
     ) -> composition_compat::Result<Result<Workspace>> {
         let destination = destination.try_into()?;
-        let control = control::ProbeClient::new(control.object, caller.clone())?;
+        let control =
+            control::ProbeClient::new(control.object, caller.clone())?;
         let cancel = CancellationToken::new();
         let operation = self.backend.create(destination, cancel.clone());
         Ok(cancellable(operation, control, caller, cancel).await)
@@ -122,7 +149,8 @@ impl WritableRepository {
         message: String,
         control: ServiceRef<control::Probe>,
     ) -> composition_compat::Result<Result<Status>> {
-        let control = control::ProbeClient::new(control.object, caller.clone())?;
+        let control =
+            control::ProbeClient::new(control.object, caller.clone())?;
         let cancel = CancellationToken::new();
         let operation = self.backend.commit(message, cancel.clone());
         Ok(cancellable(operation, control, caller, cancel).await)
@@ -134,7 +162,8 @@ impl WritableRepository {
         workspace: Workspace,
         control: ServiceRef<control::Probe>,
     ) -> composition_compat::Result<Result<()>> {
-        let control = control::ProbeClient::new(control.object, caller.clone())?;
+        let control =
+            control::ProbeClient::new(control.object, caller.clone())?;
         let cancel = CancellationToken::new();
         let operation = self.backend.retire(workspace, cancel.clone());
         Ok(cancellable(operation, control, caller, cancel).await)
@@ -205,10 +234,14 @@ pub async fn install_backend(
 ) -> crate::Result<()> {
     // 所有既有契约先完整验证，再装配缺少的服务，避免混入半套提供者。
     for expected in [Directory::contract(), WritableDirectory::contract()] {
-        if let Ok(previous) = application.interfaces().describe(&expected.interface.key())
-            && previous.fingerprint().map_err(bridge)? != expected.fingerprint().map_err(bridge)?
+        if let Ok(previous) =
+            application.interfaces().describe(&expected.interface.key())
+            && previous.fingerprint().map_err(bridge)?
+                != expected.fingerprint().map_err(bridge)?
         {
-            return Err(crate::Error::Configuration("VCS 契约指纹不匹配".into()));
+            return Err(crate::Error::Configuration(
+                "VCS 契约指纹不匹配".into(),
+            ));
         }
     }
     if application.interfaces().describe(DIRECTORY).is_err() {
@@ -240,7 +273,10 @@ pub async fn install(application: &Application) -> crate::Result<()> {
 
 struct UnavailableBackend;
 impl Backend for UnavailableBackend {
-    fn open(&self, _: PathBuf) -> LocalBoxFuture<'_, Result<Option<Rc<dyn RepositoryBackend>>>> {
+    fn open(
+        &self,
+        _: PathBuf,
+    ) -> LocalBoxFuture<'_, Result<Option<Rc<dyn RepositoryBackend>>>> {
         Box::pin(async {
             Err(Failure::MissingExecutable(
                 "OfficialVcsModuleMissing".into(),

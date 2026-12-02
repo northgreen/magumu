@@ -11,7 +11,9 @@ pub(super) fn dim(buffer: &mut Buffer, area: Rect, style: Style) {
             let cell = &mut buffer[(x, y)];
             // 终端DIM强度因实现而异；降级模式仅撤下强调，保留可读对比。
             cell.modifier.remove(Modifier::BOLD | Modifier::DIM);
-            if let (Color::Rgb(r, g, b), Some(Color::Rgb(tr, tg, tb))) = (cell.fg, style.fg) {
+            if let (Color::Rgb(r, g, b), Some(Color::Rgb(tr, tg, tb))) =
+                (cell.fg, style.fg)
+            {
                 cell.fg = Color::Rgb(blend(r, tr), blend(g, tg), blend(b, tb));
             }
         }

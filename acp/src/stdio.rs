@@ -25,7 +25,10 @@ mod unix {
             }
             let fd = unsafe { OwnedFd::from_raw_fd(raw) };
             let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-            if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+            if flags < 0
+                || unsafe {
+                    libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK)
+                } < 0
             {
                 return Err(io::Error::last_os_error());
             }
@@ -59,7 +62,11 @@ mod unix {
                 let bytes = output.initialize_unfilled();
                 match ready.try_io(|fd| {
                     let count = unsafe {
-                        libc::read(fd.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len())
+                        libc::read(
+                            fd.as_raw_fd(),
+                            bytes.as_mut_ptr().cast(),
+                            bytes.len(),
+                        )
                     };
                     if count < 0 {
                         Err(io::Error::last_os_error())
@@ -83,10 +90,16 @@ mod unix {
             bytes: &[u8],
         ) -> Poll<io::Result<usize>> {
             loop {
-                let mut ready = std::task::ready!(self.fd.poll_write_ready(cx))?;
+                let mut ready =
+                    std::task::ready!(self.fd.poll_write_ready(cx))?;
                 match ready.try_io(|fd| {
-                    let count =
-                        unsafe { libc::write(fd.as_raw_fd(), bytes.as_ptr().cast(), bytes.len()) };
+                    let count = unsafe {
+                        libc::write(
+                            fd.as_raw_fd(),
+                            bytes.as_ptr().cast(),
+                            bytes.len(),
+                        )
+                    };
                     if count < 0 {
                         Err(io::Error::last_os_error())
                     } else {
@@ -98,10 +111,16 @@ mod unix {
                 }
             }
         }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
         }
-        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        fn poll_shutdown(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
         }
     }
@@ -146,7 +165,8 @@ mod tests {
                 assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
                 let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
                 let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
-                let flags = unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) };
+                let flags =
+                    unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) };
                 let app = magumu_agent::Application::new();
                 app.start().await.unwrap();
                 let endpoint = crate::endpoint::Endpoint::streams(
@@ -159,9 +179,10 @@ mod tests {
                     tokio::task::yield_now().await;
                     app.shutdown().await.unwrap();
                 };
-                let (packet, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                    tokio::join!(exchanged, close)
-                })
+                let (packet, ()) = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    async { tokio::join!(exchanged, close) },
+                )
                 .await
                 .unwrap();
                 assert!(packet.unwrap().eof);

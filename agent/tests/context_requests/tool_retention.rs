@@ -117,13 +117,18 @@ async fn observe_retention(historian: bool, keep_a: bool) {
             .unwrap();
         let published = wait_historian(&client).await;
         // 在下一次Prepare前检查发布状态，防止Prepare掩盖Historian漏接线。
-        assert_retention(&published.sessions[&2], keep_a, "historian_publication");
+        assert_retention(
+            &published.sessions[&2],
+            keep_a,
+            "historian_publication",
+        );
     }
     let snapshot = run_turn(&client).await;
-    let requests = tokio::time::timeout(std::time::Duration::from_secs(10), server)
-        .await
-        .unwrap()
-        .unwrap();
+    let requests =
+        tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
     client.shutdown().await.unwrap();
     let messages = requests.last().unwrap()["messages"].as_array().unwrap();
     let body = serde_json::to_string(messages).unwrap();
@@ -179,7 +184,10 @@ fn assert_retention(session: &Session, keep_a: bool, reason: &str) {
             operation.status
         );
         if !retained {
-            assert!(matches!(operation.status, ProjectionStatus::Applied { .. }));
+            assert!(matches!(
+                operation.status,
+                ProjectionStatus::Applied { .. }
+            ));
         }
     }
 }
@@ -206,7 +214,8 @@ async fn historian_publication_uses_retention_before_next_prepare_http() {
 }
 
 #[tokio::test]
-async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal_originals() {
+async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal_originals()
+ {
     tokio::task::LocalSet::new().run_until(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

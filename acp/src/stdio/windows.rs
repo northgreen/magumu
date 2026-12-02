@@ -29,7 +29,8 @@ impl AsyncRead for Reader {
             return Poll::Ready(Ok(()));
         }
         if self.offset == self.bytes.len() {
-            let completed = std::task::ready!(self.worker.poll(cx, || Request::Read))?;
+            let completed =
+                std::task::ready!(self.worker.poll(cx, || Request::Read))?;
             let Completed::Read(bytes) = completed else {
                 return Poll::Ready(Err(io::Error::other("ACP读回执类型错误")));
             };
@@ -59,10 +60,16 @@ impl AsyncWrite for Writer {
         };
         Poll::Ready(Ok(count))
     }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
 }

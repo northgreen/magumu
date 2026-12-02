@@ -167,8 +167,14 @@ async fn reject_invalid_candidates(manager: &Manager, root: &Path) {
     assert!(manager.reload("configured").await.is_err());
 }
 
-async fn reject_failed_activation(application: &Application, manager: &Manager, root: &Path) {
-    use composition_host::configuration::{CATALOG, ConfigurationCatalogClient};
+async fn reject_failed_activation(
+    application: &Application,
+    manager: &Manager,
+    root: &Path,
+) {
+    use composition_host::configuration::{
+        CATALOG, ConfigurationCatalogClient,
+    };
     let observer = application
         .scope_root("test.schema.failure", vec![CATALOG.into()])
         .await

@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
@@ -35,32 +38,36 @@ async fn low_capacity_asks_despite_yolo_and_single_call_approval_is_durable() {
 async fn scenario(answer: &str) {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
-    let (journal, recovered) = Journal::open(&state.path().join("journal")).unwrap();
+    let (journal, recovered) =
+        Journal::open(&state.path().join("journal")).unwrap();
     let application = Application::new();
     let tools = Tools::in_application(application.clone());
     let _registered = tools.builtins().unwrap();
-    let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
-        Ok(vec![
-            ModelEvent::Call(ToolCall {
-                id: "risk-write".into(),
-                name: "fs.patch".into(),
-                arguments: json!({
-                    "path": "proof", "expected": "", "replacement": "approved",
+    let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(
+        VecDeque::from([
+            Ok(vec![
+                ModelEvent::Call(ToolCall {
+                    id: "risk-write".into(),
+                    name: "fs.patch".into(),
+                    arguments: json!({
+                        "path": "proof", "expected": "", "replacement": "approved",
+                    }),
                 }),
-            }),
-            ModelEvent::Finished,
+                ModelEvent::Finished,
+            ]),
+            Ok(vec![
+                ModelEvent::Call(ToolCall {
+                    id: "resource-complete".into(),
+                    name: "task_complete".into(),
+                    arguments: json!({"summary": "done"}),
+                }),
+                ModelEvent::Finished,
+            ]),
         ]),
-        Ok(vec![
-            ModelEvent::Call(ToolCall {
-                id: "resource-complete".into(),
-                name: "task_complete".into(),
-                arguments: json!({"summary": "done"}),
-            }),
-            ModelEvent::Finished,
-        ]),
-    ]))));
+    )));
     let mut config = Config::demo();
-    config.agent.resources.filesystem_floor_bytes = NonZeroU64::new(u64::MAX).unwrap();
+    config.agent.resources.filesystem_floor_bytes =
+        NonZeroU64::new(u64::MAX).unwrap();
     config.agent.roles[0].confirm_write = false;
     let client = start_in_application(
         application.clone(),
@@ -105,10 +112,9 @@ async fn scenario(answer: &str) {
         .await
         .unwrap();
     let pending = wait(&client, |snapshot| {
-        snapshot
-            .interactions
-            .values()
-            .any(|interaction| interaction.answer.is_none() && !interaction.expired)
+        snapshot.interactions.values().any(|interaction| {
+            interaction.answer.is_none() && !interaction.expired
+        })
     })
     .await;
     assert!(!root.path().join("proof").exists());
@@ -161,7 +167,8 @@ async fn scenario(answer: &str) {
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
-    let (_journal, recovered) = Journal::open(&state.path().join("journal")).unwrap();
+    let (_journal, recovered) =
+        Journal::open(&state.path().join("journal")).unwrap();
     assert!(recovered.resources.values().all(|status| status.released));
     if answer != "cancel" {
         assert_eq!(

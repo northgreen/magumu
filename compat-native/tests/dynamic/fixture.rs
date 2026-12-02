@@ -27,7 +27,9 @@ impl Fixture {
             directory: tempfile::tempdir().unwrap(),
             target: std::env::var_os("CARGO_TARGET_DIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target")),
+                .unwrap_or_else(|| {
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target")
+                }),
             packages: Vec::new(),
             hash: Sha256::digest(std::fs::read(&host).unwrap()).to_vec(),
             host,
@@ -49,8 +51,13 @@ impl Fixture {
         dependencies: &str,
     ) -> (PathBuf, String) {
         // 随机临时目录名给包和库建立独有前缀，不会清理其他测试的模块。
-        let suffix = self.directory.path().file_name().unwrap().to_string_lossy();
-        let package = format!("native_review_{}_{}", suffix.trim_start_matches('.'), label);
+        let suffix =
+            self.directory.path().file_name().unwrap().to_string_lossy();
+        let package = format!(
+            "native_review_{}_{}",
+            suffix.trim_start_matches('.'),
+            label
+        );
         self.packages.push(package.clone());
         let directory = self.directory.path().join(label);
         std::fs::create_dir(&directory).unwrap();
@@ -109,7 +116,8 @@ impl Drop for Fixture {
         // 调用者先等待隔离子进程退出，确保没有仍加载的库；失败构建同样回收。
         // 依赖 .rlib/.rmeta 和共享 build/ 不属于本 fixture，不能按时间批量删除。
         for directory in ["debug", "debug/deps", "debug/.fingerprint"] {
-            let Ok(entries) = std::fs::read_dir(self.target.join(directory)) else {
+            let Ok(entries) = std::fs::read_dir(self.target.join(directory))
+            else {
                 continue;
             };
             for entry in entries {
@@ -118,8 +126,9 @@ impl Drop for Fixture {
                 let name = name.to_string_lossy();
                 let owned = self.packages.iter().any(|package| {
                     let name = name.strip_prefix("lib").unwrap_or(&name);
-                    name.strip_prefix(package)
-                        .is_some_and(|tail| tail.starts_with('.') || tail.starts_with('-'))
+                    name.strip_prefix(package).is_some_and(|tail| {
+                        tail.starts_with('.') || tail.starts_with('-')
+                    })
                 });
                 if !owned {
                     continue;
@@ -131,7 +140,10 @@ impl Drop for Fixture {
                     std::fs::remove_file(&path)
                 };
                 if let Err(error) = result {
-                    eprintln!("无法回收本次动态测试产物 {}: {error}", path.display());
+                    eprintln!(
+                        "无法回收本次动态测试产物 {}: {error}",
+                        path.display()
+                    );
                 }
             }
         }

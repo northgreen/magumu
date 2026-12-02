@@ -21,7 +21,10 @@ impl Default for Directory {
     }
 }
 impl Directory {
-    pub fn compile(&mut self, commands: &[crate::SlashCommand]) -> Result<Keymaps> {
+    pub fn compile(
+        &mut self,
+        commands: &[crate::SlashCommand],
+    ) -> Result<Keymaps> {
         let mut config = super::defaults();
         let mut sources = vec![config.clone()];
         for (_, contribution) in self.local.values() {
@@ -34,11 +37,17 @@ impl Directory {
             if let Some(shortcut) = &command.shortcut {
                 let keys = vec![shortcut.clone()];
                 if !config.global.iter().any(|binding| {
-                    binding.keys.starts_with(&keys) || keys.starts_with(&binding.keys)
+                    binding.keys.starts_with(&keys)
+                        || keys.starts_with(&binding.keys)
                 }) {
-                    let mut binding =
-                        Binding::action(&[shortcut], &format!("command:{}", command.name));
-                    binding.origin = format!("command:{}@{}", command.name, command.generation);
+                    let mut binding = Binding::action(
+                        &[shortcut],
+                        &format!("command:{}", command.name),
+                    );
+                    binding.origin = format!(
+                        "command:{}@{}",
+                        command.name, command.generation
+                    );
                     config.global.push(binding);
                 }
             }
@@ -65,11 +74,11 @@ mod tests {
         directory.user.tag("user");
         directory.user.normalize_contribution().unwrap();
         let compiled = directory.compile(&[]).unwrap();
-        let rows = compiled.binding_entries(&super::super::InputState::default());
-        assert!(
-            rows.iter()
-                .any(|r| r.binding.hint == "用户退出" && r.binding.origin == "user")
-        );
+        let rows =
+            compiled.binding_entries(&super::super::InputState::default());
+        assert!(rows.iter().any(
+            |r| r.binding.hint == "用户退出" && r.binding.origin == "user"
+        ));
         assert!(rows.iter().any(|r| r.binding.keys == ["Ctrl+d"]
             && r.binding.origin == "builtin"
             && matches!(r.status, super::super::BindingStatus::Shadowed(_))));

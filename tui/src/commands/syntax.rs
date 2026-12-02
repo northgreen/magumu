@@ -1,7 +1,7 @@
 //! 内置命令语法声明；执行和候选均不从usage字符串反解析
 use crate::command_syntax::{
-    ArgumentKind as K, ArgumentSpec as A, CommandSyntax as S, Entity as E, OptionPlacement,
-    OptionSpec, PathBase, Route,
+    ArgumentKind as K, ArgumentSpec as A, CommandSyntax as S, Entity as E,
+    OptionPlacement, OptionSpec, PathBase, Route,
 };
 fn literal(value: &str) -> A {
     A::required(value, K::Literal(value.into()))
@@ -29,15 +29,36 @@ pub(super) fn builtin(name: &str) -> S {
     let arguments = match name {
         "/interject" => vec![raw("用户正文")],
         "/btw" => vec![raw("旁路问题")],
-        "/withdraw" => vec![A::required("ID", K::Integer {
-            min: 1, max: u64::MAX,
-        }).optional()],
-        "/inputs" => vec![A::required("ID", K::Integer {
-            min: 1, max: u64::MAX,
-        }).optional()],
-        "/input-edit" => vec![A::required("ID", K::Integer {
-            min: 1, max: u64::MAX,
-        }), raw("用户正文")],
+        "/withdraw" => vec![
+            A::required(
+                "ID",
+                K::Integer {
+                    min: 1,
+                    max: u64::MAX,
+                },
+            )
+            .optional(),
+        ],
+        "/inputs" => vec![
+            A::required(
+                "ID",
+                K::Integer {
+                    min: 1,
+                    max: u64::MAX,
+                },
+            )
+            .optional(),
+        ],
+        "/input-edit" => vec![
+            A::required(
+                "ID",
+                K::Integer {
+                    min: 1,
+                    max: u64::MAX,
+                },
+            ),
+            raw("用户正文"),
+        ],
         "/ctx" => vec![
             values("操作", &["memory", "note", "search", "expand", "reduce"]),
             raw("JSON参数"),
@@ -129,7 +150,10 @@ pub(super) fn builtin(name: &str) -> S {
                     route(vec![literal("select"), entity("主题", E::Theme)]),
                     route(vec![literal("reload")]),
                     route(vec![literal("snapshot")]),
-                    route(vec![literal("group"), entity("高亮组", E::HighlightGroup)]),
+                    route(vec![
+                        literal("group"),
+                        entity("高亮组", E::HighlightGroup),
+                    ]),
                 ],
             };
         }
@@ -155,13 +179,20 @@ pub(super) fn builtin(name: &str) -> S {
             return S {
                 routes: vec![
                     Route::default(),
-                    route(vec![literal("default"), values("等级", &levels).optional()]),
+                    route(vec![
+                        literal("default"),
+                        values("等级", &levels).optional(),
+                    ]),
                     route(vec![values("等级", &levels)]),
                 ],
             };
         }
-        "/assign" | "/handoff" => vec![entity("任务ID", E::Task), entity("agentID", E::Agent)],
-        "/pause" | "/resume" | "/cancel" | "/accept" => vec![entity("任务ID", E::Task)],
+        "/assign" | "/handoff" => {
+            vec![entity("任务ID", E::Task), entity("agentID", E::Agent)]
+        }
+        "/pause" | "/resume" | "/cancel" | "/accept" => {
+            vec![entity("任务ID", E::Task)]
+        }
         "/taskdep" => vec![entity("依赖任务ID", E::Task), raw("任务文本")],
         "/rework" => vec![entity("任务ID", E::Task), raw("返工要求")],
         "/answer" => vec![
@@ -189,7 +220,9 @@ pub(super) fn builtin(name: &str) -> S {
                 ],
             };
         }
-        "/which-key" => vec![values("状态", &["on", "off", "toggle"]).optional()],
+        "/which-key" => {
+            vec![values("状态", &["on", "off", "toggle"]).optional()]
+        }
         _ => vec![],
     };
     S::sequence(arguments)

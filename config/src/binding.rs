@@ -2,8 +2,8 @@
 use crate::{
     Definition, JsonSchema,
     protocol::{
-        ConfigurationBinder, ConfigurationBinderClient, ConfigurationReaderClient,
-        ConfigurationSnapshot,
+        ConfigurationBinder, ConfigurationBinderClient,
+        ConfigurationReaderClient, ConfigurationSnapshot,
     },
 };
 use composition_compat::{
@@ -42,8 +42,10 @@ impl<T> ConfigBinding<T> {
 impl<T: JsonSchema + DeserializeOwned> ConfigBinding<T> {
     /// 只能在真实组件owner建立后解析；不要传临时安装Scope。
     pub async fn resolve(&self, owner: &GuestContext) -> Result<ConfigRef<T>> {
-        let binder = ConfigurationBinderClient::new(self.binder.clone(), owner.clone())?;
-        let mut reference = ConfigRef::activate(binder, owner.clone().into()).await?;
+        let binder =
+            ConfigurationBinderClient::new(self.binder.clone(), owner.clone())?;
+        let mut reference =
+            ConfigRef::activate(binder, owner.clone().into()).await?;
         reference.local_reads = true;
         Ok(reference)
     }
@@ -81,7 +83,10 @@ pub struct ConfigSnapshot<T> {
 }
 impl<T: JsonSchema + DeserializeOwned> ConfigRef<T> {
     /// 手动及portable装配入口；只接受已授予的单段Binder客户端。
-    pub async fn activate(binder: ConfigurationBinderClient, context: CallContext) -> Result<Self> {
+    pub async fn activate(
+        binder: ConfigurationBinderClient,
+        context: CallContext,
+    ) -> Result<Self> {
         let granted = binder.activate().await?;
         let reader = ConfigurationReaderClient::new(granted.object, context)?;
         let snapshot = reader.read().await?;
@@ -95,7 +100,11 @@ impl<T: JsonSchema + DeserializeOwned> ConfigRef<T> {
         decode::<T>(snapshot.clone())?;
         Ok(Self {
             reader,
-            identity: (snapshot.definition, snapshot.fingerprint, snapshot.revision),
+            identity: (
+                snapshot.definition,
+                snapshot.fingerprint,
+                snapshot.revision,
+            ),
             local_reads: false,
             marker: PhantomData,
         })
@@ -115,11 +124,17 @@ impl<T: JsonSchema + DeserializeOwned> ConfigRef<T> {
     ///
     /// 跨ABI调用通道只在当前请求有效，不能复用激活时的CallContext。
     /// 更换通道不会更换Reader固定的消费代次或签发来源。
-    pub async fn read_in(&self, context: impl Into<CallContext>) -> Result<ConfigSnapshot<T>> {
+    pub async fn read_in(
+        &self,
+        context: impl Into<CallContext>,
+    ) -> Result<ConfigSnapshot<T>> {
         self.decode_snapshot(self.reader.in_context(context).read().await?)
     }
 
-    fn decode_snapshot(&self, snapshot: ConfigurationSnapshot) -> Result<ConfigSnapshot<T>> {
+    fn decode_snapshot(
+        &self,
+        snapshot: ConfigurationSnapshot,
+    ) -> Result<ConfigSnapshot<T>> {
         if (
             &snapshot.definition,
             &snapshot.fingerprint,
@@ -131,12 +146,15 @@ impl<T: JsonSchema + DeserializeOwned> ConfigRef<T> {
         decode(snapshot)
     }
 }
-fn decode<T: DeserializeOwned>(snapshot: ConfigurationSnapshot) -> Result<ConfigSnapshot<T>> {
+fn decode<T: DeserializeOwned>(
+    snapshot: ConfigurationSnapshot,
+) -> Result<ConfigSnapshot<T>> {
     let json = snapshot
         .value
         .into_json()
         .map_err(|_| invalid("configuration-data"))?;
-    let value = serde_json::from_value(json).map_err(|_| invalid("typed-decode"))?;
+    let value =
+        serde_json::from_value(json).map_err(|_| invalid("typed-decode"))?;
     Ok(ConfigSnapshot {
         definition: snapshot.definition,
         fingerprint: snapshot.fingerprint,

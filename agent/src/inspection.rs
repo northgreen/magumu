@@ -18,7 +18,10 @@ pub struct ContextInspectionRequest {
 }
 /// 不含额外历史副本的物化检查信息。
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "agent.context_inspection_materialization", version = 1)]
+#[component_value(
+    name = "agent.context_inspection_materialization",
+    version = 1
+)]
 pub struct InspectionMaterialization {
     /// 如果真正提交该候选，会采用的代次。
     pub epoch: u64,
@@ -85,12 +88,17 @@ pub(crate) async fn inspect(
             .map_err(|error| Error::Protocol(error.to_string()))?
             .is_none()
         {
-            return Err(Error::Model("目标模型能力尚未激活，无法准备检视".into()));
+            return Err(Error::Model(
+                "目标模型能力尚未激活，无法准备检视".into(),
+            ));
         }
         let deletions = knowledge_deletions(&seed)?;
-        let report = project_copy(&seed, &projector, request.draft.clone()).await?;
+        let report =
+            project_copy(&seed, &projector, request.draft.clone()).await?;
         let current = client.raw_inspection_seed(request.agent).await?;
-        if unchanged(&seed, &current) && deletions == knowledge_deletions(&current)? {
+        if unchanged(&seed, &current)
+            && deletions == knowledge_deletions(&current)?
+        {
             return Ok(report);
         }
     }
@@ -133,10 +141,13 @@ fn unchanged(before: &InspectionSeed, after: &InspectionSeed) -> bool {
             == after.session.recovery.materialization_epoch
         && before.session.recovery.project == after.session.recovery.project
         && before.session.recovery.revision == after.session.recovery.revision
-        && before.session.recovery.next_operation == after.session.recovery.next_operation
-        && before.session.recovery.next_message == after.session.recovery.next_message
+        && before.session.recovery.next_operation
+            == after.session.recovery.next_operation
+        && before.session.recovery.next_message
+            == after.session.recovery.next_message
         && before.session.recovery.restored == after.session.recovery.restored
-        && before.session.recovery.deleted_sources == after.session.recovery.deleted_sources
+        && before.session.recovery.deleted_sources
+            == after.session.recovery.deleted_sources
         && before.task == after.task
         && before.lease == after.lease
         && before.run == after.run
@@ -154,17 +165,26 @@ async fn project_copy(
     draft: Option<String>,
 ) -> Result<ContextInspection> {
     let mut session = seed.session.clone();
-    let mut warnings = vec!["只读快照；实际发送前仍会重新检查规则、权限和预算".into()];
+    let mut warnings =
+        vec!["只读快照；实际发送前仍会重新检查规则、权限和预算".into()];
     if seed.task.is_none() {
-        warnings.push("当前无活动任务；未来Task/lease/Run ID尚未创建，不猜测其值".into());
+        warnings.push(
+            "当前无活动任务；未来Task/lease/Run ID尚未创建，不猜测其值".into(),
+        );
     } else {
-        warnings.push("使用当前活动任务；尚未提交的流式正文和在途工具结果不在历史中".into());
+        warnings.push(
+            "使用当前活动任务；尚未提交的流式正文和在途工具结果不在历史中"
+                .into(),
+        );
     }
     if !seed.durable {
-        warnings.push("存在未确认检查点；实际发送会等待落盘，回收尚不能确定".into());
+        warnings.push(
+            "存在未确认检查点；实际发送会等待落盘，回收尚不能确定".into(),
+        );
     }
     if !seed.agent.enabled {
-        warnings.push("当前agent已停用；检视不会启用它，也不代表可立即发送".into());
+        warnings
+            .push("当前agent已停用；检视不会启用它，也不代表可立即发送".into());
     }
     if session.recovery.project.id.is_empty() {
         // session_workspace会分配带时间/序列的持久域，检视不能冒充分配它。
@@ -173,9 +193,12 @@ async fn project_copy(
     let draft_ordinal = draft.as_ref().map(|_| session.messages.len());
     if let Some(draft) = draft {
         session.messages.push(Message::text("user", draft));
-        warnings.push("临时user消息仅加入此副本，不创建真实Task，也不保留其来源ID".into());
+        warnings.push(
+            "临时user消息仅加入此副本，不创建真实Task，也不保留其来源ID".into(),
+        );
     }
-    synchronize(&mut session).map_err(|error| Error::Protocol(format!("检视来源：{error:?}")))?;
+    synchronize(&mut session)
+        .map_err(|error| Error::Protocol(format!("检视来源：{error:?}")))?;
     if let Some(runtime) = &seed.knowledge
         && !session.recovery.project.id.is_empty()
     {
@@ -248,10 +271,9 @@ async fn project_copy(
             }
         };
         if seed.durable
-            && projected
-                .materialization
-                .as_ref()
-                .is_some_and(|view| view.reason != MaterializationReason::PrefixReplay)
+            && projected.materialization.as_ref().is_some_and(|view| {
+                view.reason != MaterializationReason::PrefixReplay
+            })
         {
             let previous = session.recovery.revision;
             session.recovery.rebuild(
@@ -261,7 +283,8 @@ async fn project_copy(
                 true,
                 "inspection_simulation",
             );
-            output.would_apply = applied_operations(&session).saturating_sub(applied);
+            output.would_apply =
+                applied_operations(&session).saturating_sub(applied);
             if session.recovery.revision != previous {
                 continue;
             }
@@ -269,7 +292,8 @@ async fn project_copy(
         output.tokens = Some(projected.tokens);
         output.instructions = projected.instructions;
         if projected.messages.is_empty() {
-            output.problem = Some(Error::Protocol("上下文投影返回空消息集".into()));
+            output.problem =
+                Some(Error::Protocol("上下文投影返回空消息集".into()));
             return Ok(output);
         }
         if projected.tokens > output.input_budget {
@@ -278,10 +302,9 @@ async fn project_copy(
             return Ok(output);
         }
         output.would_compress = projected.tokens > output.input_budget * 4 / 5
-            && projected
-                .materialization
-                .as_ref()
-                .is_none_or(|view| view.reason != MaterializationReason::PrefixReplay);
+            && projected.materialization.as_ref().is_none_or(|view| {
+                view.reason != MaterializationReason::PrefixReplay
+            });
         // 原文坐标由物化器冻结，临时输入不能按相似正文寻找。
         let draft_index = projected.materialization.as_ref().and_then(|view| {
             view.entries
@@ -289,16 +312,21 @@ async fn project_copy(
                 .position(|entry| Some(entry.ordinal) == draft_ordinal)
                 .map(|index| index + 3)
         });
-        output.materialization = projected
-            .materialization
-            .map(|view| InspectionMaterialization {
-                epoch: view.epoch,
-                reason: view.reason,
-            });
+        output.materialization =
+            projected
+                .materialization
+                .map(|view| InspectionMaterialization {
+                    epoch: view.epoch,
+                    reason: view.reason,
+                });
         output.request = Some(ModelRequest {
             audit: None,
             thinking: seed.thinking.clone(),
-            cache_key: prompt_cache_scope(&session.recovery.project.id, session.id, "conversation"),
+            cache_key: prompt_cache_scope(
+                &session.recovery.project.id,
+                session.id,
+                "conversation",
+            ),
             messages: projected.messages,
             tools: seed.tools.clone(),
             output_limit: seed.output_limit,
@@ -331,6 +359,8 @@ fn applied_operations(session: &Session) -> usize {
         .recovery
         .operations
         .iter()
-        .filter(|operation| matches!(operation.status, ProjectionStatus::Applied { .. }))
+        .filter(|operation| {
+            matches!(operation.status, ProjectionStatus::Applied { .. })
+        })
         .count()
 }

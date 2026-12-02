@@ -22,7 +22,13 @@ pub struct NativeApi {
     /// 创建模块所有的独占实例，失败返回空指针；成功实例由同表 destroy 回收
     pub create: unsafe extern "C" fn() -> *mut c_void,
     /// 借用实例与输入，成功返回 0 并同步输出完整帧；非 0 表示 ABI 故障
-    pub step: unsafe extern "C" fn(*mut c_void, *const u8, usize, Writer, *mut c_void) -> i32,
+    pub step: unsafe extern "C" fn(
+        *mut c_void,
+        *const u8,
+        usize,
+        Writer,
+        *mut c_void,
+    ) -> i32,
     /// 恰好销毁一次 create 返回的实例；调用前必须排空对该实例的访问
     pub destroy: unsafe extern "C" fn(*mut c_void),
 }

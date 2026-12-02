@@ -3,8 +3,8 @@ mod backend;
 use super::desktop::DesktopSession;
 use backend::QuietBackend;
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, Value as Wire,
-    component_interface,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object,
+    Value as Wire, component_interface,
 };
 use crossterm::{
     event::{DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
@@ -58,9 +58,12 @@ impl ResumeTerminal {
             // Fullscreen resize invalidates both frame buffers without a DSR cursor
             // query competing with Crossterm's event reader after suspension.
             let size = terminal.terminal.size()?;
-            terminal
-                .terminal
-                .resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))?;
+            terminal.terminal.resize(ratatui::layout::Rect::new(
+                0,
+                0,
+                size.width,
+                size.height,
+            ))?;
         }
         self.active = false;
         Ok(())
@@ -71,14 +74,19 @@ impl Drop for ResumeTerminal {
         let _ = self.resume();
     }
 }
-#[component_interface(namespace = "ui", name = "external_editor_terminal", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "external_editor_terminal",
+    version = 1
+)]
 impl ExternalEditorService {
     pub async fn edit(
         &self,
         argv: Vec<String>,
         text: String,
-    ) -> composition_compat::Result<std::result::Result<String, crate::external_editor::Failure>>
-    {
+    ) -> composition_compat::Result<
+        std::result::Result<String, crate::external_editor::Failure>,
+    > {
         use crate::external_editor::{Failure, Temporary};
         use crossterm::{
             event::DisableBracketedPaste,
@@ -87,7 +95,8 @@ impl ExternalEditorService {
         if self.terminal.borrow().is_none() {
             return Err(composition_compat::Error::Closed);
         }
-        let Some(program) = argv.first().filter(|p| !p.trim().is_empty()) else {
+        let Some(program) = argv.first().filter(|p| !p.trim().is_empty())
+        else {
             return Ok(Err(Failure::InvalidFile));
         };
         let draft = match Temporary::create(&text) {
@@ -95,11 +104,12 @@ impl ExternalEditorService {
             Err(error) => return Ok(Err(error)),
         };
         #[cfg(unix)]
-        let mut interrupt =
-            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
-                Ok(signal) => signal,
-                Err(error) => return Ok(Err(Failure::Io(error.to_string()))),
-            };
+        let mut interrupt = match tokio::signal::unix::signal(
+            tokio::signal::unix::SignalKind::interrupt(),
+        ) {
+            Ok(signal) => signal,
+            Err(error) => return Ok(Err(Failure::Io(error.to_string()))),
+        };
         let mut resume = ResumeTerminal {
             terminal: self.terminal.clone(),
             mouse: self.mouse_capture.get(),
@@ -200,8 +210,8 @@ impl TerminalService {
         if slot.is_none() {
             return Err(composition_compat::Error::Closed);
         }
-        let sequence =
-            super::clipboard::terminal::sequence(&text).map_err(|error| error.to_string());
+        let sequence = super::clipboard::terminal::sequence(&text)
+            .map_err(|error| error.to_string());
         Ok(sequence.and_then(|sequence| {
             let mut output = stdout().lock();
             output
@@ -232,9 +242,11 @@ impl TerminalService {
             .terminal
             .draw(|frame| {
                 crate::render::render(frame, &ui);
-                state
-                    .graphics
-                    .paint(frame, &places, crate::render::theme(&ui).style("ui.muted"));
+                state.graphics.paint(
+                    frame,
+                    &places,
+                    crate::render::theme(&ui).style("ui.muted"),
+                );
             })
             .map_err(foreign)?;
         Ok(())
@@ -343,12 +355,16 @@ impl TerminalClient {
     pub async fn mount(desktop: &DesktopSession) -> Result<Self> {
         let application = desktop.application();
         let state = desktop.state();
-        let graphics = crate::images::terminal::Graphics::for_ui(&state.borrow());
+        let graphics =
+            crate::images::terminal::Graphics::for_ui(&state.borrow());
         let changed = graphics.subscribe();
         let graphics = Rc::new(RefCell::new(Some(graphics)));
         let root = desktop.root_context();
         let service = application
-            .install_in::<TerminalAssembly>(&root, TerminalAssemblyInputs { state, graphics })
+            .install_in::<TerminalAssembly>(
+                &root,
+                TerminalAssemblyInputs { state, graphics },
+            )
             .await
             .map_err(bridge)?;
         let scope = application
@@ -360,7 +376,8 @@ impl TerminalClient {
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = TerminalServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = TerminalServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         let editor = ExternalEditorServiceClient::new(
             scope.require(EDITOR_INTERFACE).await.map_err(bridge)?,
             scope.context(),
@@ -390,7 +407,8 @@ impl TerminalClient {
         &self,
         argv: Vec<String>,
         text: String,
-    ) -> Result<std::result::Result<String, crate::external_editor::Failure>> {
+    ) -> Result<std::result::Result<String, crate::external_editor::Failure>>
+    {
         self.editor.edit(argv, text).await.map_err(bridge)
     }
     /// 先关客户端Scope再退役终端服务，Drop恢复终端模式和光标
@@ -407,7 +425,8 @@ mod tests {
     #[test]
     fn generated_terminal_documents_clipboard_and_mouse_contract() {
         let mut types = BTreeMap::new();
-        let clipboard_output = std::result::Result::<(), String>::shape(&mut types);
+        let clipboard_output =
+            std::result::Result::<(), String>::shape(&mut types);
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),

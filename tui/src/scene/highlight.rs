@@ -11,7 +11,13 @@ use std::{
     sync::Arc,
 };
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.highlight.declaration", version = 2)]
 #[serde(deny_unknown_fields)]
@@ -148,7 +154,11 @@ impl ResolvedTheme {
         }
     }
     /// 降色只变换解析后的样式，绝不进入树、Markdown或布局缓存键
-    pub fn with_color_mode(mut self, mode: ColorMode, terminal: &TerminalColors) -> Self {
+    pub fn with_color_mode(
+        mut self,
+        mode: ColorMode,
+        terminal: &TerminalColors,
+    ) -> Self {
         let mode = terminal.resolve(mode);
         for (group, style) in Arc::make_mut(&mut self.styles) {
             *style = capability::quantize(*style, mode);
@@ -159,7 +169,8 @@ impl ResolvedTheme {
                     || group.ends_with(".focused")
                     || group.ends_with(".error")
                 {
-                    *style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                    *style = style
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
                 }
             }
         }
@@ -265,11 +276,9 @@ impl Theme {
                     return Err(invalid("高亮组链接循环或超过64层"));
                 }
                 path.push(current);
-                match self
-                    .groups
-                    .get(current)
-                    .ok_or_else(|| invalid(format!("高亮组链接目标不存在：{current}")))?
-                {
+                match self.groups.get(current).ok_or_else(|| {
+                    invalid(format!("高亮组链接目标不存在：{current}"))
+                })? {
                     Assignment::Link { group } => {
                         if !valid_name(group) {
                             return Err(invalid("高亮组链接名称无效"));
@@ -296,12 +305,14 @@ impl Theme {
                         if let Some(value) = background {
                             style = style.bg(resolve(value)?);
                         }
-                        let add = add
-                            .iter()
-                            .fold(Modifier::empty(), |all, e| all | e.modifier());
-                        let remove = remove
-                            .iter()
-                            .fold(Modifier::empty(), |all, e| all | e.modifier());
+                        let add =
+                            add.iter().fold(Modifier::empty(), |all, e| {
+                                all | e.modifier()
+                            });
+                        let remove =
+                            remove.iter().fold(Modifier::empty(), |all, e| {
+                                all | e.modifier()
+                            });
                         if add.intersects(remove) {
                             return Err(invalid("主题文字效果同时添加与移除"));
                         }
@@ -321,11 +332,14 @@ impl Theme {
     }
 }
 fn color(value: &str) -> Result<Color> {
-    Color::from_str(value).map_err(|_| invalid(format!("无效主题颜色：{value}")))
+    Color::from_str(value)
+        .map_err(|_| invalid(format!("无效主题颜色：{value}")))
 }
 
 /// 配置中的重复键必须报错，不能由Map静默保留最后一项
-fn unique_map<'de, D, V>(deserializer: D) -> std::result::Result<BTreeMap<String, V>, D::Error>
+fn unique_map<'de, D, V>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, V>, D::Error>
 where
     D: serde::Deserializer<'de>,
     V: Deserialize<'de>,
@@ -333,7 +347,10 @@ where
     struct Unique<V>(std::marker::PhantomData<V>);
     impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
         type Value = BTreeMap<String, V>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn expecting(
+            &self,
+            f: &mut std::fmt::Formatter<'_>,
+        ) -> std::fmt::Result {
             f.write_str("无重复键的主题对象")
         }
         fn visit_map<A: serde::de::MapAccess<'de>>(
@@ -343,7 +360,9 @@ where
             let mut output = BTreeMap::new();
             while let Some((key, value)) = map.next_entry::<String, V>()? {
                 if output.insert(key.clone(), value).is_some() {
-                    return Err(serde::de::Error::custom(format!("重复主题键：{key}")));
+                    return Err(serde::de::Error::custom(format!(
+                        "重复主题键：{key}"
+                    )));
                 }
             }
             Ok(output)

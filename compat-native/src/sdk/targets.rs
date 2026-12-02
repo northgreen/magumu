@@ -55,7 +55,8 @@ impl Drop for LocalTarget {
 impl Host {
     pub(crate) fn local_target(&self, target: u64) -> Arc<LocalTarget> {
         let mut targets = self.3.borrow_mut();
-        if let Some(lease) = targets.local.get(&target).and_then(Weak::upgrade) {
+        if let Some(lease) = targets.local.get(&target).and_then(Weak::upgrade)
+        {
             return lease;
         }
         let lease = Arc::new(LocalTarget {
@@ -102,7 +103,8 @@ impl super::Module {
         targets.local.remove(&target);
         drop(targets);
         // handler 析构可能产生新的 Collect；始终在结束表借用后析构
-        let removed: Option<Handler> = self.objects.borrow_mut().remove(&target);
+        let removed: Option<Handler> =
+            self.objects.borrow_mut().remove(&target);
         drop(removed);
     }
 }

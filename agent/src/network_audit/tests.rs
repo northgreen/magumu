@@ -81,7 +81,8 @@ async fn actual_chat_http_matches_one_complete_audit_record() {
     }).await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn required_storage_failure_rejects_before_future_and_best_effort_reports_gap() {
+async fn required_storage_failure_rejects_before_future_and_best_effort_reports_gap()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in [Mode::Required, Mode::BestEffort] {
@@ -136,7 +137,8 @@ async fn accepted_begin_is_finalized_when_scope_closes() {
                 .await
                 .unwrap();
             let object = scope.require(INTERFACE).await.unwrap();
-            let client = NetworkAuditClient::new(object, scope.context()).unwrap();
+            let client =
+                NetworkAuditClient::new(object, scope.context()).unwrap();
             client
                 .begin(Start {
                     purpose: Purpose::Mcp,

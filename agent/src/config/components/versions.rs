@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 仅补全可由声明唯一确定的引用；同名多个 major 必须显式选择。
 /// 生产者的目标版本属于协议身份，默认值由各工厂合同定义。
 pub fn resolve(document: &mut Value) -> Result<()> {
-    let Some(components) = document.get_mut("components").and_then(Value::as_array_mut) else {
+    let Some(components) =
+        document.get_mut("components").and_then(Value::as_array_mut)
+    else {
         return Ok(());
     };
     let mut available = BTreeMap::<String, BTreeSet<u32>>::new();
@@ -15,9 +17,11 @@ pub fn resolve(document: &mut Value) -> Result<()> {
         if target["kind"] == "backend"
             && let Some(name) = target["language"].as_str()
         {
-            let major = target.get("version").and_then(Value::as_u64).unwrap_or(1);
-            let major = u32::try_from(major)
-                .map_err(|_| Error::Configuration("Backend major 超界".into()))?;
+            let major =
+                target.get("version").and_then(Value::as_u64).unwrap_or(1);
+            let major = u32::try_from(major).map_err(|_| {
+                Error::Configuration("Backend major 超界".into())
+            })?;
             available.entry(name.into()).or_default().insert(major);
         }
     }

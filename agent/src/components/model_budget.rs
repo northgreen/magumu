@@ -1,6 +1,8 @@
 //! 配额属于宿主，不属于实现语言；生成和压缩在同一个模型槽中排队
 use crate::*;
-use composition_compat::{GuestContext, ObjectRef, TypedEffect, component_interface};
+use composition_compat::{
+    GuestContext, ObjectRef, TypedEffect, component_interface,
+};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 /// 每模型实际请求配额服务的固定接口身份
 pub const INTERFACE: &str = "agent.model_budget/v2";
@@ -31,12 +33,15 @@ impl ModelBudget {
         if alias.is_empty() || alias.len() > 256 {
             return Err(foreign("无效模型配额身份"));
         }
-        let observer = super::model::ModelObserverClient::new(observer.object, context)?;
+        let observer =
+            super::model::ModelObserverClient::new(observer.object, context)?;
         let semaphore = self
             .slots
             .borrow_mut()
             .entry(alias)
-            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(self.limit)))
+            .or_insert_with(|| {
+                Arc::new(tokio::sync::Semaphore::new(self.limit))
+            })
             .clone();
         let permit = tokio::select! {
             biased;

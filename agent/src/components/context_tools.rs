@@ -27,7 +27,11 @@ impl ContextTools {
             "search" => ContextTool::Search,
             "expand" => ContextTool::Expand,
             "reduce" => ContextTool::Reduce,
-            _ => return Ok(Err(Error::InvalidArguments("未知ctx子命令".into()))),
+            _ => {
+                return Ok(Err(Error::InvalidArguments(
+                    "未知ctx子命令".into(),
+                )));
+            }
         };
         let arguments = arguments.into_json()?;
         let result = self.client.context_tool(agent, tool, arguments).await;
@@ -38,7 +42,10 @@ impl ContextTools {
     }
 }
 
-pub(crate) async fn install(application: &crate::Application, client: Client) -> Result<()> {
+pub(crate) async fn install(
+    application: &crate::Application,
+    client: Client,
+) -> Result<()> {
     application
         .install::<ContextTools>(ContextToolsInputs { client })
         .await

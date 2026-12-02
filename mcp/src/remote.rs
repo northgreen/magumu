@@ -6,8 +6,8 @@ use magumu_agent::module_capabilities::{
     cancellation::StopSignal,
     capabilities::{CandidateSession, CandidateSessionClient},
     tools::{
-        Ticket, ToolCallback, ToolControlClient, ToolRegistrationClient, ToolSession,
-        ToolSessionClient,
+        Ticket, ToolCallback, ToolControlClient, ToolRegistrationClient,
+        ToolSession, ToolSessionClient,
     },
 };
 use magumu_agent::{Error, Result, ToolOutput, ToolSpec};
@@ -55,10 +55,18 @@ impl Host {
         self.published.borrow().contains(server)
     }
     fn candidates(&self) -> Result<CandidateSessionClient> {
-        CandidateSessionClient::new(self.candidates.object.clone(), self.context()).map_err(edge)
+        CandidateSessionClient::new(
+            self.candidates.object.clone(),
+            self.context(),
+        )
+        .map_err(edge)
     }
     /// 显式批准目录，只注册回调，执行与审批仍由宿主 Tools 处理。
-    pub async fn approve(&self, server: &str, bridge: &Bridge) -> Result<Vec<ToolSpec>> {
+    pub async fn approve(
+        &self,
+        server: &str,
+        bridge: &Bridge,
+    ) -> Result<Vec<ToolSpec>> {
         let (slot, revision, candidates, audit) = {
             let servers = bridge.servers.borrow();
             let connected = servers
@@ -77,7 +85,8 @@ impl Host {
             return Err(Error::InvalidTransition("MCP候选目录已失效".into()));
         }
         let client =
-            ToolSessionClient::new(self.tools.object.clone(), self.context()).map_err(edge)?;
+            ToolSessionClient::new(self.tools.object.clone(), self.context())
+                .map_err(edge)?;
         for (remote, spec) in candidates {
             if self
                 .registrations
@@ -93,66 +102,85 @@ impl Host {
             let identity = server.to_owned();
             let name = remote.clone();
             let audit = audit.clone();
-            let callback = ToolCallback::new(Rc::new(move |context, input, control| {
-                let slot = slot.clone();
-                let revision = revision.clone();
-                let store = store.clone();
-                let identity = identity.clone();
-                let name = name.clone();
-                let audit = audit.clone();
-                Box::pin(async move {
-                    let cancel = CancellationToken::new();
-                    let token = cancel.clone();
-                    let signal = context
-                        .publish(Rc::new(StopSignal::new(move || {
-                            token.cancel();
-                        })))
-                        .map_err(edge)?;
-                    let control =
-                        ToolControlClient::new(control.object, context.clone()).map_err(edge)?;
-                    control
-                        .subscribe_cancel(ServiceRef::new(signal).map_err(edge)?)
-                        .await
-                        .map_err(edge)?;
-                    let guard = slot.read().await;
-                    let session = guard.as_ref().ok_or(Error::Interrupted)?;
-                    if session.catalog_revision() != revision.get() {
-                        return Err(Error::ToolUnavailable("MCP目录已失效".into()));
-                    }
-                    let arguments = input.arguments.into_json().map_err(edge)?;
-                    let args = arguments
-                        .as_object()
-                        .cloned()
-                        .ok_or_else(|| Error::InvalidArguments("MCP参数须为对象".into()))?;
-                    let _audit = match audit {
-                        Some(port) => {
-                            let correlation = magumu_agent::network_audit::Correlation {
-                                agent: Some(input.agent),
-                                task: Some(input.task),
-                                run: Some(input.run),
-                                ..Default::default()
-                            };
-                            Some(tokio::select! {
-                                _ = cancel.cancelled() => return Err(Error::Cancelled),
-                                lease = port.correlate(name.clone(), correlation) => lease,
-                            })
-                        }
-                        None => None,
-                    };
-                    let result = session
-                        .call(
-                            rmcp::model::CallToolRequestParams::new(name).with_arguments(args),
-                            &cancel,
+            let callback = ToolCallback::new(Rc::new(
+                move |context, input, control| {
+                    let slot = slot.clone();
+                    let revision = revision.clone();
+                    let store = store.clone();
+                    let identity = identity.clone();
+                    let name = name.clone();
+                    let audit = audit.clone();
+                    Box::pin(async move {
+                        let cancel = CancellationToken::new();
+                        let token = cancel.clone();
+                        let signal = context
+                            .publish(Rc::new(StopSignal::new(move || {
+                                token.cancel();
+                            })))
+                            .map_err(edge)?;
+                        let control = ToolControlClient::new(
+                            control.object,
+                            context.clone(),
                         )
-                        .await
-                        .map_err(protocol)?;
-                    convert(result, store.in_context(context), &identity).await
-                })
-            }));
-            let callback =
-                ServiceRef::new(self.context().publish(Rc::new(callback)).map_err(edge)?)
-                    .map_err(edge)?;
-            let ticket = client.register(spec, callback).await.map_err(edge)??;
+                        .map_err(edge)?;
+                        control
+                            .subscribe_cancel(
+                                ServiceRef::new(signal).map_err(edge)?,
+                            )
+                            .await
+                            .map_err(edge)?;
+                        let guard = slot.read().await;
+                        let session =
+                            guard.as_ref().ok_or(Error::Interrupted)?;
+                        if session.catalog_revision() != revision.get() {
+                            return Err(Error::ToolUnavailable(
+                                "MCP目录已失效".into(),
+                            ));
+                        }
+                        let arguments =
+                            input.arguments.into_json().map_err(edge)?;
+                        let args = arguments.as_object().cloned().ok_or_else(
+                            || {
+                                Error::InvalidArguments(
+                                    "MCP参数须为对象".into(),
+                                )
+                            },
+                        )?;
+                        let _audit = match audit {
+                            Some(port) => {
+                                let correlation =
+                                    magumu_agent::network_audit::Correlation {
+                                        agent: Some(input.agent),
+                                        task: Some(input.task),
+                                        run: Some(input.run),
+                                        ..Default::default()
+                                    };
+                                Some(tokio::select! {
+                                    _ = cancel.cancelled() => return Err(Error::Cancelled),
+                                    lease = port.correlate(name.clone(), correlation) => lease,
+                                })
+                            }
+                            None => None,
+                        };
+                        let result = session
+                            .call(
+                                rmcp::model::CallToolRequestParams::new(name)
+                                    .with_arguments(args),
+                                &cancel,
+                            )
+                            .await
+                            .map_err(protocol)?;
+                        convert(result, store.in_context(context), &identity)
+                            .await
+                    })
+                },
+            ));
+            let callback = ServiceRef::new(
+                self.context().publish(Rc::new(callback)).map_err(edge)?,
+            )
+            .map_err(edge)?;
+            let ticket =
+                client.register(spec, callback).await.map_err(edge)??;
             self.registrations
                 .borrow_mut()
                 .entry(server.into())
@@ -164,10 +192,16 @@ impl Host {
             .borrow()
             .get(server)
             .into_iter()
-            .flat_map(|entries| entries.values().map(|ticket| ticket.spec.clone()))
+            .flat_map(|entries| {
+                entries.values().map(|ticket| ticket.spec.clone())
+            })
             .collect())
     }
-    pub(crate) async fn publish_group(&self, server: &str, bridge: &Bridge) -> Result<u64> {
+    pub(crate) async fn publish_group(
+        &self,
+        server: &str,
+        bridge: &Bridge,
+    ) -> Result<u64> {
         let members = bridge
             .servers
             .borrow()
@@ -175,7 +209,9 @@ impl Host {
             .ok_or_else(|| Error::Unknown("MCP服务器".into()))?
             .candidates
             .values()
-            .map(|spec| magumu_agent::capability::Member::Tool(spec.name.clone()))
+            .map(|spec| {
+                magumu_agent::capability::Member::Tool(spec.name.clone())
+            })
             .collect();
         let revision = self
             .candidates()?
@@ -204,7 +240,8 @@ impl Host {
                 .filter_map(|(remote, ticket)| {
                     let mut expected = ticket.spec.clone();
                     expected.generation = 0;
-                    (candidates.get(remote) != Some(&expected)).then(|| remote.clone())
+                    (candidates.get(remote) != Some(&expected))
+                        .then(|| remote.clone())
                 })
                 .collect();
             removed

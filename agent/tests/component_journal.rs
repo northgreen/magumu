@@ -16,7 +16,8 @@ async fn stalled_journal(
 ) {
     application
         .provide(components::journal::contract(), move |owner, executor| {
-            let (blocked, entered, gate) = (blocked.clone(), entered.clone(), gate.clone());
+            let (blocked, entered, gate) =
+                (blocked.clone(), entered.clone(), gate.clone());
             Box::pin(async move {
                 Object::export(
                     &executor,
@@ -41,7 +42,8 @@ async fn stalled_journal(
         .unwrap();
 }
 #[tokio::test]
-async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_success() {
+async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_success()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             // 准备：真实调用链使用有门闩的结构化 Journal，写入命令必须等待回执。
@@ -50,11 +52,17 @@ async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_s
             let blocked = Rc::new(Cell::new(false));
             let gate = CancellationToken::new();
             let entered = Rc::new(tokio::sync::Notify::new());
-            stalled_journal(&application, blocked.clone(), entered.clone(), gate.clone()).await;
+            stalled_journal(
+                &application,
+                blocked.clone(),
+                entered.clone(),
+                gate.clone(),
+            )
+            .await;
             let tools = Tools::in_application(application.clone());
             let _builtins = tools.builtins().unwrap();
-            let model = Rc::new(ScriptedModel(std::cell::RefCell::new(VecDeque::from([
-                Ok(vec![
+            let model = Rc::new(ScriptedModel(std::cell::RefCell::new(
+                VecDeque::from([Ok(vec![
                     ModelEvent::Call(ToolCall {
                         id: "write".into(),
                         name: "fs.patch".into(),
@@ -65,8 +73,8 @@ async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_s
                         }),
                     }),
                     ModelEvent::Finished,
-                ]),
-            ])))) as Rc<dyn Model>;
+                ])]),
+            ))) as Rc<dyn Model>;
             let root = tempfile::tempdir().unwrap();
             let client = start_in_application(
                 application.clone(),
@@ -169,7 +177,8 @@ async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_s
 }
 
 #[tokio::test]
-async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot() {
+async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             for round in 0..16 {
@@ -181,7 +190,10 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                 let client = start_in_application(
                     application.clone(),
                     Config::demo(),
-                    BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                    BTreeMap::from([(
+                        "demo".into(),
+                        Rc::new(DemoModel) as Rc<dyn Model>,
+                    )]),
                     Tools::in_application(application.clone()),
                     journal,
                     snapshot,
@@ -216,7 +228,8 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                     loop {
                         let status = application.status().await.unwrap();
                         if status.fibers.iter().any(|fiber| {
-                            fiber.name == "journal.checkpoint" || fiber.name == "journal.append"
+                            fiber.name == "journal.checkpoint"
+                                || fiber.name == "journal.append"
                         }) {
                             break;
                         }
@@ -225,10 +238,13 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                 })
                 .await
                 .expect("必须观察到真实检查点短Scope");
-                tokio::time::timeout(Duration::from_secs(5), application.shutdown())
-                    .await
-                    .unwrap()
-                    .unwrap_or_else(|error| panic!("round {round}: {error}"));
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    application.shutdown(),
+                )
+                .await
+                .unwrap()
+                .unwrap_or_else(|error| panic!("round {round}: {error}"));
                 let _ = pending.await.unwrap();
 
                 // 断言：Closed事件有持久化回执，最终序号与文件一致且能重新加锁。
@@ -246,10 +262,9 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                 let final_snapshot = snapshots.last().unwrap();
                 assert_eq!(Some(final_snapshot.sequence), closed_sequence);
                 assert!(
-                    final_snapshot
-                        .tasks
-                        .values()
-                        .any(|task| { task.title == "accepted before shutdown" })
+                    final_snapshot.tasks.values().any(|task| {
+                        task.title == "accepted before shutdown"
+                    })
                 );
                 assert!(
                     snapshots
@@ -289,7 +304,10 @@ async fn long_snapshot_root_retire_flushes_closed_and_releases_storage() {
             let client = start_in_application(
                 application.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(application.clone()),
                 journal,
                 snapshot,

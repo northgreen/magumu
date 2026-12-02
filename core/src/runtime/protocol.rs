@@ -2,7 +2,8 @@
 //!
 //! 接受的Command拥有工作和回复；租约等所有权必须随回复传递以覆盖等待取消
 use crate::{
-    BindingId, Component, Context, Effect, FiberId, Result, Snapshot, Step, View,
+    BindingId, Component, Context, Effect, FiberId, Result, Snapshot, Step,
+    View,
     coeffect::{Policy, Value},
     effect::BoxFuture,
     key::ErasedKey,
@@ -11,8 +12,13 @@ use crate::{
 use tokio::sync::oneshot;
 
 pub(crate) type Reply<T> = oneshot::Sender<Result<T>>;
-pub(crate) type Invoke =
-    Box<dyn FnOnce(Value, Option<Policy>) -> BoxFuture<'static, Result<Effect<Value>>> + Send>;
+pub(crate) type Invoke = Box<
+    dyn FnOnce(
+            Value,
+            Option<Policy>,
+        ) -> BoxFuture<'static, Result<Effect<Value>>>
+        + Send,
+>;
 
 pub(crate) enum Command {
     DiscoveryRevision(Reply<u64>),

@@ -56,7 +56,9 @@ impl Budget {
                     if used == width {
                         let length = header[..width]
                             .iter()
-                            .fold(0usize, |value, byte| (value << 8) | usize::from(*byte));
+                            .fold(0usize, |value, byte| {
+                                (value << 8) | usize::from(*byte)
+                            });
                         self.header(marker, length)?;
                     } else {
                         self.stage = Stage::Header {
@@ -108,10 +110,9 @@ impl Budget {
     }
     fn value_node(&mut self) -> Result<()> {
         // 映射键受字符串长度限制，但不计值节点，与输入 scanner 的口径一致
-        let key = self
-            .containers
-            .last()
-            .is_some_and(|container| container.map && container.remaining % 2 == 0);
+        let key = self.containers.last().is_some_and(|container| {
+            container.map && container.remaining % 2 == 0
+        });
         if !key {
             self.nodes += 1;
             if self.nodes > MAX_NODES {
@@ -149,8 +150,12 @@ impl Budget {
                 self.body(usize::from(marker & 0x1f));
                 return Ok(());
             }
-            0x90..=0x9f => return self.container(usize::from(marker & 0x0f), false),
-            0x80..=0x8f => return self.container(usize::from(marker & 0x0f), true),
+            0x90..=0x9f => {
+                return self.container(usize::from(marker & 0x0f), false);
+            }
+            0x80..=0x8f => {
+                return self.container(usize::from(marker & 0x0f), true);
+            }
             0xcc | 0xd0 => {
                 self.body(1);
                 return Ok(());

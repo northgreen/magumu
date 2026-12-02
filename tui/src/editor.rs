@@ -127,7 +127,9 @@ impl Editor {
         };
         self.cursor = target;
         for _ in 0..column {
-            if self.text[self.cursor..].starts_with('\n') || self.cursor == self.text.len() {
+            if self.text[self.cursor..].starts_with('\n')
+                || self.cursor == self.text.len()
+            {
                 break;
             }
             self.right();
@@ -155,7 +157,9 @@ fn wrap(text: &str, width: usize) -> (Vec<String>, usize) {
         }
         let visible = if grapheme == "\t" {
             "    "
-        } else if grapheme.chars().any(char::is_control) || grapheme.width() > width {
+        } else if grapheme.chars().any(char::is_control)
+            || grapheme.width() > width
+        {
             "�"
         } else {
             grapheme

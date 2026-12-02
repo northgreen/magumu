@@ -43,7 +43,8 @@ fn same_component_runs_builtin_and_late_compiled_ffi() {
         "composition_dual_components={{path={:?}}}\n",
         root.join("dual-components"),
     );
-    let (path, _) = fixture.build_with_dependencies("shared", &source, &dependency);
+    let (path, _) =
+        fixture.build_with_dependencies("shared", &source, &dependency);
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "isolated_shared", "--ignored", "--nocapture"])
         .env("SHARED_MODULE", path)
@@ -66,7 +67,8 @@ fn isolated_shared() {
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(async {
             let path = std::env::var_os("SHARED_MODULE").unwrap();
-            let library = unsafe { NativeLibrary::open_versioned(path) }.unwrap();
+            let library =
+                unsafe { NativeLibrary::open_versioned(path) }.unwrap();
             for external in [false, true] {
                 exercise(&library, external).await;
                 initialization_failure(&library, external).await;
@@ -101,20 +103,28 @@ async fn prepared(
     })
     .await
     .unwrap();
-    let name = composition_compat::portable::factory::ComponentModule::interface_id().key();
+    let name =
+        composition_compat::portable::factory::ComponentModule::interface_id()
+            .key();
     let scope = app
         .scope_root("module-prepare", vec![name.clone()])
         .await
         .unwrap();
     let object = scope.require(&name).await.unwrap();
     let prepared = app
-        .prepare_component_module(object, scope.context(), inputs.into_value().unwrap())
+        .prepare_component_module(
+            object,
+            scope.context(),
+            inputs.into_value().unwrap(),
+        )
         .await
         .unwrap();
     scope.close().await.unwrap();
     prepared
 }
-async fn echo_client(app: &Application) -> (composition_host::Scope, EchoClient) {
+async fn echo_client(
+    app: &Application,
+) -> (composition_host::Scope, EchoClient) {
     let scope = app
         .scope_root("echo-observer", vec![Echo::interface_id().key()])
         .await
@@ -211,7 +221,8 @@ async fn exercise(library: &NativeLibrary, external: bool) {
     callbacks(&app, &scope, &client).await;
     revoke(&app, &scope).await;
     let reference: ServiceRef<Counter> = client.counter().await.unwrap();
-    let Value::Object(counter_object) = reference.object.clone().into_value() else {
+    let Value::Object(counter_object) = reference.object.clone().into_value()
+    else {
         panic!("宿主必须把外部能力恢复为真实Object");
     };
     assert_eq!(counter_object.owner_identity(), business_owner);
@@ -223,10 +234,12 @@ async fn exercise(library: &NativeLibrary, external: bool) {
         business_owner
     };
     assert!(counter_object.originates_from(&app.runtime(), code_owner));
-    let counter = CounterClient::new(reference.object, scope.context()).unwrap();
+    let counter =
+        CounterClient::new(reference.object, scope.context()).unwrap();
     assert_eq!(counter.live().await.unwrap(), 2);
     let denied = app.scope_root("no-authority", vec![]).await.unwrap();
-    let denied_client = GreeterClient::new(object.clone(), denied.context()).unwrap();
+    let denied_client =
+        GreeterClient::new(object.clone(), denied.context()).unwrap();
     // 显式句柄是委托，不能把未声明目录查询当作已授予能力
     assert!(denied.require(&Echo::interface_id().key()).await.is_err());
     denied.close().await.unwrap();
@@ -336,8 +349,13 @@ async fn revoke(app: &Application, scope: &composition_host::Scope) {
     );
     assert_eq!(nested.live().await, Err(Error::CapabilityRevoked));
 }
-async fn callbacks(app: &Application, scope: &composition_host::Scope, client: &GreeterClient) {
-    let context = CallContext::local(scope.context(), scope.context(), app.executor());
+async fn callbacks(
+    app: &Application,
+    scope: &composition_host::Scope,
+    client: &GreeterClient,
+) {
+    let context =
+        CallContext::local(scope.context(), scope.context(), app.executor());
     let callback = Callback::publish(&context, |_, value| {
         Box::pin(async move {
             Ok(composition_compat::portable::CallEffect::read(
@@ -351,7 +369,8 @@ async fn callbacks(app: &Application, scope: &composition_host::Scope, client: &
         "callback:hello"
     );
     let returned = client.callback().await.unwrap();
-    let output: String = returned.call(&context, "hello".to_string()).await.unwrap();
+    let output: String =
+        returned.call(&context, "hello".to_string()).await.unwrap();
     assert_eq!(output, "returned:hello");
 }
 async fn initialization_failure(library: &NativeLibrary, external: bool) {

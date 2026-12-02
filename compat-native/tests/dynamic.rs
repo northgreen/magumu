@@ -11,7 +11,11 @@ mod revocation;
 #[path = "dynamic/scenarios.rs"]
 mod scenarios;
 
-fn definition(name: &str, inject: Vec<String>, provide: Vec<String>) -> Definition {
+fn definition(
+    name: &str,
+    inject: Vec<String>,
+    provide: Vec<String>,
+) -> Definition {
     Definition {
         name: name.into(),
         backend: "native-dynamic".into(),
@@ -22,10 +26,13 @@ fn definition(name: &str, inject: Vec<String>, provide: Vec<String>) -> Definiti
 }
 
 #[test]
-fn fixed_host_loads_later_compiled_unknown_component_and_calls_lua_both_directions() {
+fn fixed_host_loads_later_compiled_unknown_component_and_calls_lua_both_directions()
+ {
     let mut fixture = fixture::Fixture::new();
-    let (path, _) = fixture.build("service", include_str!("fixtures/module.rs"));
-    let (automatic, package) = fixture.build("automatic", include_str!("fixtures/portable.rs"));
+    let (path, _) =
+        fixture.build("service", include_str!("fixtures/module.rs"));
+    let (automatic, package) =
+        fixture.build("automatic", include_str!("fixtures/portable.rs"));
     let directory = fixture.directory().to_owned();
     // Faulted 会话按契约保留代码到进程退出。父进程等待退出后才回收库文件，
     // 从而同时覆盖失败清理和真实卸载，不能强清故障会话来凑资源归零。
@@ -60,13 +67,18 @@ fn fixed_host_loads_later_compiled_unknown_component_and_calls_lua_both_directio
 #[test]
 #[ignore = "由固定宿主测试在隔离子进程调用"]
 fn isolated_dynamic_scenarios() {
-    let path = PathBuf::from(std::env::var_os("NATIVE_REVIEW_SERVICE").unwrap());
-    let automatic = PathBuf::from(std::env::var_os("NATIVE_REVIEW_AUTOMATIC").unwrap());
+    let path =
+        PathBuf::from(std::env::var_os("NATIVE_REVIEW_SERVICE").unwrap());
+    let automatic =
+        PathBuf::from(std::env::var_os("NATIVE_REVIEW_AUTOMATIC").unwrap());
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
-        .block_on(tokio::task::LocalSet::new().run_until(run_scenarios(path, automatic)));
+        .block_on(
+            tokio::task::LocalSet::new()
+                .run_until(run_scenarios(path, automatic)),
+        );
 }
 
 const LUA: &str = r#"return function(ctx)
@@ -99,7 +111,11 @@ end"#;
 
 type Saved = Rc<RefCell<Option<(GuestContext, Object, Value, Value)>>>;
 
-fn client(ctx: GuestContext, saved: Saved, name: String) -> LocalFuture<Result<Effect>> {
+fn client(
+    ctx: GuestContext,
+    saved: Saved,
+    name: String,
+) -> LocalFuture<Result<Effect>> {
     Box::pin(async move {
         let request = Value::Record {
             type_name: "LateRequest".into(),
@@ -119,7 +135,8 @@ fn client(ctx: GuestContext, saved: Saved, name: String) -> LocalFuture<Result<E
 async fn run_scenarios(path: PathBuf, automatic_path: PathBuf) {
     revocation::check(&path).await;
     let library = unsafe { NativeLibrary::open_versioned(&path) }.unwrap();
-    let automatic_library = unsafe { NativeLibrary::open_versioned(automatic_path) }.unwrap();
+    let automatic_library =
+        unsafe { NativeLibrary::open_versioned(automatic_path) }.unwrap();
     let interfaces = Interfaces::default();
     let name = interfaces
         .declare_contract(library.contract().clone())
@@ -137,7 +154,8 @@ async fn run_scenarios(path: PathBuf, automatic_path: PathBuf) {
     loader.backend("lua", composition_lua::LuaJit).unwrap();
     let runtime = Runtime::new_local();
 
-    let mut automatic = definition("automatic-provider", vec![], vec![automatic_name.clone()]);
+    let mut automatic =
+        definition("automatic-provider", vec![], vec![automatic_name.clone()]);
     automatic.backend = "automatic".into();
     runtime
         .insert(loader.load(automatic).unwrap(), View::default())
@@ -171,7 +189,11 @@ async fn run_scenarios(path: PathBuf, automatic_path: PathBuf) {
     let service = name.clone();
     let component = loader
         .native(
-            definition("client", vec![name.clone(), "lua.proxy/v1".into()], vec![]),
+            definition(
+                "client",
+                vec![name.clone(), "lua.proxy/v1".into()],
+                vec![],
+            ),
             move |ctx, _| client(ctx, slot.clone(), service.clone()),
         )
         .unwrap();
@@ -188,7 +210,8 @@ async fn run_scenarios(path: PathBuf, automatic_path: PathBuf) {
     let (ctx, object, value, acquired) = saved.borrow().clone().unwrap();
     scenarios::binary_and_capabilities(&ctx, &object).await;
     scenarios::dynamic_objects_and_effects(&ctx, &object).await;
-    let auto = scenarios::automatic_record(&automatic_library, &executor, &ctx).await;
+    let auto =
+        scenarios::automatic_record(&automatic_library, &executor, &ctx).await;
     assert_eq!(value.string().unwrap(), "Lua:new module");
     assert!(matches!(acquired, Value::Unsigned(1)));
     assert!(library.clone().try_close().is_err(), "活对象不能卸载库");

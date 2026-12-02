@@ -1,8 +1,12 @@
 //! 独立配色实现；内容组件只引用组名，不从这个模块导入颜色常量
-use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, Result, component_interface,
+};
 use composition_host::Application;
 mod builtin;
-pub use builtin::{BUILTINS, builtin_theme, complete_theme, theme_from_palette};
+pub use builtin::{
+    BUILTINS, builtin_theme, complete_theme, theme_from_palette,
+};
 /// 仅支持全量快照的来源接口
 pub const INTERFACE: &str = "ui.theme_provider/v2";
 /// 支持轻量revision检查的来源接口
@@ -147,7 +151,8 @@ pub fn host_legacy_style(
     let name = color.to_string().to_lowercase();
     if !LEGACY_COLORS.contains(&name.as_str()) {
         return Err(magumu_agent::Error::InvalidOutput(
-            "Document绝对RGB/Indexed颜色不受支持，请使用groups与独立主题".into(),
+            "Document绝对RGB/Indexed颜色不受支持，请使用groups与独立主题"
+                .into(),
         ));
     }
     let group = if background {

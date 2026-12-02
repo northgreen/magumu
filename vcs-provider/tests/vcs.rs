@@ -43,7 +43,10 @@ fn jj(root: &Path, args: &[&str]) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-async fn open(backend: &ProcessBackend, root: &Path) -> Rc<dyn RepositoryBackend> {
+async fn open(
+    backend: &ProcessBackend,
+    root: &Path,
+) -> Rc<dyn RepositoryBackend> {
     backend.open(root.to_owned()).await.unwrap().unwrap()
 }
 fn token() -> CancellationToken {
@@ -155,7 +158,8 @@ async fn empty_directory_replacement_preserves_reserved_and_ready_paths() {
         if reserved {
             let ledger = root.join(".git/magumu-vcs-workspaces.json");
             let mut data: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+                serde_json::from_slice(&std::fs::read(&ledger).unwrap())
+                    .unwrap();
             let directory = data[0]["state"]["Ready"]["directory"].clone();
             data[0]["state"] = serde_json::json!({"Reserved": directory});
             std::fs::write(ledger, serde_json::to_vec(&data).unwrap()).unwrap();
@@ -261,7 +265,8 @@ async fn unix_non_utf8_paths_survive_restart_and_retirement() {
         let destination = temp
             .path()
             .join(std::ffi::OsString::from_vec(b"workspace-\xff".to_vec()));
-        let workspace = repo.create(destination.clone(), token()).await.unwrap();
+        let workspace =
+            repo.create(destination.clone(), token()).await.unwrap();
         drop(repo);
         drop(backend);
         let fresh = ProcessBackend::default();
@@ -409,7 +414,8 @@ async fn jj_colocation_change_identity_dirty_and_ignored_files_are_explicit() {
 }
 
 #[tokio::test]
-async fn cancelled_creation_existing_paths_and_foreign_retirement_have_no_side_effects() {
+async fn cancelled_creation_existing_paths_and_foreign_retirement_have_no_side_effects()
+ {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("repo");
     std::fs::create_dir(&root).unwrap();

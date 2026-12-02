@@ -48,7 +48,8 @@ pub(super) fn find(id: &str, fingerprint: &str) -> Option<CompiledDefinition> {
     CACHE.with(|cache| {
         let cache = cache.borrow();
         cache.entries.iter().find_map(|(_, entry)| {
-            (entry.id() == id && entry.fingerprint() == fingerprint).then(|| entry.clone())
+            (entry.id() == id && entry.fingerprint() == fingerprint)
+                .then(|| entry.clone())
         })
     })
 }
@@ -58,7 +59,9 @@ pub(super) fn insert(bytes: usize, definition: &CompiledDefinition) {
         if cache.depth == 0 || bytes > MAX_SCHEMA_BYTES {
             return;
         }
-        while cache.entries.len() >= MAX_ENTRIES || cache.bytes + bytes > MAX_SCHEMA_BYTES {
+        while cache.entries.len() >= MAX_ENTRIES
+            || cache.bytes + bytes > MAX_SCHEMA_BYTES
+        {
             let (bytes, _) = cache.entries.remove(0);
             cache.bytes -= bytes;
         }

@@ -7,7 +7,9 @@ use tokio::net::TcpListener;
 async fn provider_retries_reserve_cost_per_attempt_and_publication() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for (allowed, cancelled) in [(false, false), (true, false), (true, true)] {
+            for (allowed, cancelled) in
+                [(false, false), (true, false), (true, true)]
+            {
                 scenario(allowed, cancelled).await;
             }
         })
@@ -31,11 +33,13 @@ async fn scenario(allowed: bool, cancelled: bool) {
         socket.write_all(response.as_bytes()).await.unwrap();
         drop(socket);
         if allowed {
-            let (mut socket, _) =
-                tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept())
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let (mut socket, _) = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                listener.accept(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(read(&mut socket).await["model"], "verify");
             if cancelled {
                 socket
@@ -50,20 +54,25 @@ async fn scenario(allowed: bool, cancelled: bool) {
                     .unwrap();
                 active.send(()).unwrap();
                 let mut byte = [0];
-                let drained =
-                    tokio::time::timeout(std::time::Duration::from_secs(2), socket.read(&mut byte))
-                        .await
-                        .unwrap()
-                        .unwrap();
+                let drained = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    socket.read(&mut byte),
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 assert_eq!(drained, 0, "取消须关闭已经计费的HTTP尝试");
             } else {
                 reply(&mut socket, json!({"actions": []}).to_string()).await;
             }
         }
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(80), listener.accept())
-                .await
-                .is_err(),
+            tokio::time::timeout(
+                std::time::Duration::from_millis(80),
+                listener.accept()
+            )
+            .await
+            .is_err(),
             "超额或成功后又发起了请求"
         );
     });

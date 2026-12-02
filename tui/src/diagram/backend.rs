@@ -11,10 +11,16 @@ pub(super) fn render_cancel(
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Reply {
     if let Err(failure) = validate(request) {
-        return Reply::failed(request, failure, "Mermaid输入或预算不受支持，保留源码");
+        return Reply::failed(
+            request,
+            failure,
+            "Mermaid输入或预算不受支持，保留源码",
+        );
     }
     match super::process::run(request, cancel) {
         Ok(text) => magumu_diagram_protocol::validate_grid(request, text),
-        Err(failure) => Reply::failed(request, failure, "Mermaid隔离后端失败，保留源码"),
+        Err(failure) => {
+            Reply::failed(request, failure, "Mermaid隔离后端失败，保留源码")
+        }
     }
 }

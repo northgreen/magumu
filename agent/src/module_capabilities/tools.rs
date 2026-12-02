@@ -1,6 +1,8 @@
 //! 宿主工具目录的可移植注册边缘；执行仍走 Tools 的完整受管链。
 pub use super::tool_session::{ToolSession, ToolSessionClient};
-use crate::{Registration, Result, Tool, ToolContext, ToolOutput, ToolSpec, Tools};
+use crate::{
+    Registration, Result, Tool, ToolContext, ToolOutput, ToolSpec, Tools,
+};
 use composition_compat::{
     ComponentValue, LocalFuture, component_interface,
     portable::{CallContext, CallEffect, ServiceRef},
@@ -90,7 +92,10 @@ impl ToolControl {
         Ok(())
     }
     /// 发送有界进度；结束后的发送明确返回 Closed。
-    pub async fn progress(&self, text: String) -> composition_compat::Result<()> {
+    pub async fn progress(
+        &self,
+        text: String,
+    ) -> composition_compat::Result<()> {
         if self.finished.is_cancelled() {
             return Err(composition_compat::Error::Closed);
         }
@@ -137,7 +142,12 @@ pub struct ToolRegistry {
     #[input]
     tools: Tools,
 }
-#[component_interface(namespace = "agent", name = "module_tools", version = 1, portable)]
+#[component_interface(
+    namespace = "agent",
+    name = "module_tools",
+    version = 1,
+    portable
+)]
 impl ToolRegistry {
     /// 组件初始化时建立受管注册容器，供后续短命管理请求使用。
     pub fn open(
@@ -174,7 +184,9 @@ impl ToolRegistry {
                 Box::pin(async move {
                     cleanup.borrow_mut().take();
                     tools.ready().await.map_err(|error| {
-                        composition_compat::Error::InvalidOperation(error.to_string())
+                        composition_compat::Error::InvalidOperation(
+                            error.to_string(),
+                        )
                     })
                 })
             })),
@@ -225,7 +237,10 @@ pub(super) struct RemoteTool {
     callback: ServiceRef<ToolCallback>,
 }
 impl RemoteTool {
-    pub(super) fn new(publisher: CallContext, callback: ServiceRef<ToolCallback>) -> Self {
+    pub(super) fn new(
+        publisher: CallContext,
+        callback: ServiceRef<ToolCallback>,
+    ) -> Self {
         Self {
             publisher,
             callback,
@@ -255,8 +270,10 @@ impl Tool for RemoteTool {
         let publisher = self.publisher.clone();
         let callback = self.callback.clone();
         Box::pin(async move {
-            let caller = crate::components::tool::current_scope()
-                .ok_or_else(|| crate::Error::Protocol("缺少受管工具调用".into()))?;
+            let caller =
+                crate::components::tool::current_scope().ok_or_else(|| {
+                    crate::Error::Protocol("缺少受管工具调用".into())
+                })?;
             let finished = CancellationToken::new();
             let _finish = Finish(finished.clone());
             let input = crate::components::tool::Invocation {
@@ -284,9 +301,9 @@ pub async fn install(
     application: &crate::Application,
     tools: Tools,
 ) -> composition_compat::Result<()> {
-    tools
-        .attach(application.clone())
-        .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
+    tools.attach(application.clone()).map_err(|error| {
+        composition_compat::Error::InvalidOperation(error.to_string())
+    })?;
     application
         .install::<ToolRegistry>(ToolRegistryInputs { tools })
         .await?;
@@ -329,10 +346,14 @@ mod tests {
                 };
                 let old = tools.register(spec.clone(), Noop).unwrap();
                 let old = Rc::new(RefCell::new(Some(old)));
-                let scope = app.scope_root("stale-ticket", vec![]).await.unwrap();
+                let scope =
+                    app.scope_root("stale-ticket", vec![]).await.unwrap();
                 let registry = ToolRegistry::new(tools.clone());
-                let ticket =
-                    registry.ticket(scope.context().into(), "module.generation", old.clone());
+                let ticket = registry.ticket(
+                    scope.context().into(),
+                    "module.generation",
+                    old.clone(),
+                );
                 tokio::pin!(ticket);
                 assert!(
                     futures_util::poll!(&mut ticket).is_pending(),
@@ -341,7 +362,10 @@ mod tests {
                 old.borrow_mut().take();
                 let current = tools.register(spec, Noop).unwrap();
                 let result = ticket.await;
-                assert!(matches!(result, Err(crate::Error::ToolUnavailable(_))));
+                assert!(matches!(
+                    result,
+                    Err(crate::Error::ToolUnavailable(_))
+                ));
                 let live = tools
                     .snapshot()
                     .into_iter()

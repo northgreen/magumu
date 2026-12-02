@@ -71,7 +71,8 @@ impl PageWriter {
             }
             self.total = self.total.saturating_add(end);
             self.used += end;
-            self.breaks += text[..end].bytes().filter(|byte| *byte == b'\n').count();
+            self.breaks +=
+                text[..end].bytes().filter(|byte| *byte == b'\n').count();
             text = &text[end..];
         }
         Ok(())
@@ -98,12 +99,14 @@ pub(super) fn localized_page(
     view: &crate::localization::View,
 ) -> Result<Vec<Line<'static>>> {
     let mut writer = PageWriter::new(wanted);
-    let task = report
-        .task
-        .map_or_else(|| view.label("inspect-undetermined"), |id| id.to_string());
-    let run = report
-        .run
-        .map_or_else(|| view.label("inspect-undetermined"), |id| id.to_string());
+    let task = report.task.map_or_else(
+        || view.label("inspect-undetermined"),
+        |id| id.to_string(),
+    );
+    let run = report.run.map_or_else(
+        || view.label("inspect-undetermined"),
+        |id| id.to_string(),
+    );
     let tokens = report.tokens.map_or_else(
         || view.label("inspect-unavailable"),
         |count| count.to_string(),
@@ -164,14 +167,16 @@ pub(super) fn localized_page(
                         "capacity",
                         format!(
                             "{:.1}",
-                            status.used as f64 * 100.0 / status.capacity.max(1) as f64
+                            status.used as f64 * 100.0
+                                / status.capacity.max(1) as f64
                         )
                     ),
                     (
                         "budget",
                         format!(
                             "{:.1}",
-                            status.used as f64 * 100.0 / status.input_budget.max(1) as f64
+                            status.used as f64 * 100.0
+                                / status.input_budget.max(1) as f64
                         )
                     ),
                 ]
@@ -182,7 +187,8 @@ pub(super) fn localized_page(
             writer.print(format_args!("{}", "█".repeat(cells)))?;
         }
         writer.group = "ui.muted";
-        writer.print(format_args!("\n{}\n", view.label("inspect-composition")))?;
+        writer
+            .print(format_args!("\n{}\n", view.label("inspect-composition")))?;
         for part in &status.parts {
             writer.group = part.group();
             writer.print(format_args!(
@@ -215,7 +221,8 @@ pub(super) fn localized_page(
     }
     if report.would_compress {
         writer.group = "diagnostic.warning";
-        writer.print(format_args!("{}\n", view.label("inspect-compression")))?;
+        writer
+            .print(format_args!("{}\n", view.label("inspect-compression")))?;
     }
     if let Some(error) = &report.problem {
         writer.group = "diagnostic.error";
@@ -258,14 +265,19 @@ pub(super) fn localized_page(
                     " · M0"
                 }
                 2 if report.materialization.is_some()
-                    && message.content.starts_with("<session-history-since>") =>
+                    && message
+                        .content
+                        .starts_with("<session-history-since>") =>
                 {
                     " · M1"
                 }
                 _ => "",
             };
             writer.group = "ui.title";
-            writer.print(format_args!("\n▎ [{index}] {}{section}\n", message.role))?;
+            writer.print(format_args!(
+                "\n▎ [{index}] {}{section}\n",
+                message.role
+            ))?;
             writer.group = match message.role.as_str() {
                 "system" => "ui.text",
                 "user" => "user.surface",
@@ -329,7 +341,8 @@ pub(super) fn localized_page(
         }
     } else {
         writer.group = "diagnostic.warning";
-        writer.print(format_args!("{}\n", view.label("inspect-no-candidate")))?;
+        writer
+            .print(format_args!("{}\n", view.label("inspect-no-candidate")))?;
     }
     if let Some(inventory) = &report.instructions {
         writer.group = "ui.muted";

@@ -22,7 +22,8 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         "providers": []
     });
     let fixture: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&model.config).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(&model.config).unwrap())
+            .unwrap();
     config["providers"] = fixture["providers"].clone();
     std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
     std::fs::write(
@@ -50,7 +51,8 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    let turn: magumu_agent::ConversationTurn =
+        serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
     assert!(
         turn.execution
@@ -83,10 +85,12 @@ fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
     }
 }
 #[test]
-fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_terminal() {
+fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_terminal()
+ {
     let directory = tempfile::tempdir().unwrap();
     std::fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("components/model.lua"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("components/model.lua"),
         directory.path().join("model.lua"),
     )
     .unwrap();
@@ -134,7 +138,8 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    let turn: magumu_agent::ConversationTurn =
+        serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
     assert_eq!(
         turn.execution.result.as_deref(),

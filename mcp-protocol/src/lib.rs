@@ -6,4 +6,7 @@ pub mod material;
 pub mod oauth;
 pub mod service;
 mod settings;
-pub use settings::{Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings};
+pub use settings::{
+    Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
+    StdioSettings,
+};

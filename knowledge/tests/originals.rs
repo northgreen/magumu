@@ -35,7 +35,8 @@ fn original(message: u64, dependencies: Vec<SourceRef>) -> Original {
     }
 }
 #[test]
-fn archive_source_selection_precedes_pagination_and_does_not_leak_revoked_commits() {
+fn archive_source_selection_precedes_pagination_and_does_not_leak_revoked_commits()
+ {
     let authority = Rc::new(Authority(Cell::new(true)));
     let store = KnowledgeStore::open(
         std::path::Path::new(":memory:"),
@@ -50,12 +51,24 @@ fn archive_source_selection_precedes_pagination_and_does_not_leak_revoked_commit
     commit.source.session = "git_commit".into();
     store.index_original(&commit).unwrap();
     let hits = store
-        .search_originals_selected("reader", "子字符串", 1, &[], Some(ArchiveKind::GitCommit))
+        .search_originals_selected(
+            "reader",
+            "子字符串",
+            1,
+            &[],
+            Some(ArchiveKind::GitCommit),
+        )
         .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].source, commit.source);
     let messages = store
-        .search_originals_selected("reader", "子字符串", 3, &[], Some(ArchiveKind::Message))
+        .search_originals_selected(
+            "reader",
+            "子字符串",
+            3,
+            &[],
+            Some(ArchiveKind::Message),
+        )
         .unwrap();
     assert_eq!(messages.len(), 3);
     assert!(
@@ -66,17 +79,25 @@ fn archive_source_selection_precedes_pagination_and_does_not_leak_revoked_commit
     authority.0.set(false);
     assert!(
         store
-            .search_originals_selected("reader", "子字符串", 1, &[], Some(ArchiveKind::GitCommit))
+            .search_originals_selected(
+                "reader",
+                "子字符串",
+                1,
+                &[],
+                Some(ArchiveKind::GitCommit)
+            )
             .unwrap()
             .is_empty()
     );
 }
 #[test]
-fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart() {
+fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart()
+ {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("knowledge.sqlite3");
     let authority = Rc::new(Authority(Cell::new(true)));
-    let store = KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
+    let store =
+        KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
     let root = original(901, vec![]);
     let recovered = original(902, vec![source(901)]);
     let derived = original(903, vec![source(902)]);
@@ -152,7 +173,8 @@ fn schema_one_migration_keeps_fact_identity_revision_and_original_indexes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("knowledge.sqlite3");
     let authority = Rc::new(Authority(Cell::new(true)));
-    let store = KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
+    let store =
+        KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
     let entry = store
         .write(
             "reader",
@@ -180,7 +202,8 @@ fn schema_one_migration_keeps_fact_identity_revision_and_original_indexes() {
     );
     let raw = rusqlite::Connection::open(&path).unwrap();
     assert_eq!(
-        raw.pragma_query_value(None, "user_version", |row| row.get::<_, u64>(0))
+        raw.pragma_query_value(None, "user_version", |row| row
+            .get::<_, u64>(0))
             .unwrap(),
         3
     );
@@ -191,7 +214,8 @@ fn existing_schema_three_backfills_incremental_inventory_without_payloads() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("db");
     let authority = Rc::new(Authority(Cell::new(true)));
-    let store = KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
+    let store =
+        KnowledgeStore::open(&path, project(), authority.clone()).unwrap();
     store.index_original(&original(901, vec![])).unwrap();
     drop(store);
     let raw = rusqlite::Connection::open(&path).unwrap();

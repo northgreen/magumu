@@ -3,7 +3,10 @@ use crate::Ui;
 use magumu_agent::{Command, Error, Result, thinking};
 
 impl Ui {
-    pub(crate) fn thinking_command(&mut self, arguments: Vec<&str>) -> Result<Option<Command>> {
+    pub(crate) fn thinking_command(
+        &mut self,
+        arguments: Vec<&str>,
+    ) -> Result<Option<Command>> {
         let (default, value) = match arguments.as_slice() {
             [] => (false, None),
             ["default"] => (true, None),

@@ -7,7 +7,9 @@ const TOOL_BG: &str = "tool.surface";
 
 pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     let Some(agent) = ui.snapshot.agents.get(&agent) else {
-        return vec![text(styled_text("Create an agent with /agent NAME ROLE"))];
+        return vec![text(styled_text(
+            "Create an agent with /agent NAME ROLE",
+        ))];
     };
     let index = ToolIndex::new(ui, agent.id);
     let mut blocks = history(ui, agent.session, &index);
@@ -38,9 +40,13 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         };
         blocks.push(text(vec![Line::styled(label, Style::group(ACCENT))]));
         blocks.extend(
-            crate::render::markdown::ready(&run.text, true, ui.diagram_cache_owner)
-                .iter()
-                .cloned(),
+            crate::render::markdown::ready(
+                &run.text,
+                true,
+                ui.diagram_cache_owner,
+            )
+            .iter()
+            .cloned(),
         );
     }
     for mail in ui.snapshot.mail.iter().filter(|mail| mail.to == agent.id) {
@@ -49,12 +55,9 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             mail.id, mail.from, mail.text
         ))));
     }
-    for item in ui
-        .snapshot
-        .interjections
-        .iter()
-        .filter(|item| item.agent == agent.id && !item.delivered && !item.withdrawn)
-    {
+    for item in ui.snapshot.interjections.iter().filter(|item| {
+        item.agent == agent.id && !item.delivered && !item.withdrawn
+    }) {
         blocks.push(text(styled_text(&format!(
             "插话 #{} · {}：{}",
             item.id,
@@ -96,22 +99,25 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     }
     if let Some(run) = latest {
         if let Some(error) = &run.error {
-            let archived = ui
-                .snapshot
-                .sessions
-                .get(&agent.session)
-                .is_some_and(|session| {
-                    session.messages.iter().rev().any(|message| {
-                        message.role == "assistant"
-                            && message.run == Some(run.id)
-                            && message.content == run.text
-                    })
-                });
+            let archived =
+                ui.snapshot.sessions.get(&agent.session).is_some_and(
+                    |session| {
+                        session.messages.iter().rev().any(|message| {
+                            message.role == "assistant"
+                                && message.run == Some(run.id)
+                                && message.content == run.text
+                        })
+                    },
+                );
             if !run.text.is_empty() && !archived {
                 blocks.extend(
-                    crate::render::markdown::ready(&run.text, false, ui.diagram_cache_owner)
-                        .iter()
-                        .cloned(),
+                    crate::render::markdown::ready(
+                        &run.text,
+                        false,
+                        ui.diagram_cache_owner,
+                    )
+                    .iter()
+                    .cloned(),
                 );
             }
             blocks.push(text(vec![Line::styled(
@@ -128,7 +134,10 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
                     magumu_agent::ExecutionSubject::ConversationTurn(_) => {
                         format!("本轮会话已完成 · Run #{}", run.id)
                     }
-                    _ => format!("本次任务执行已完成 · 任务 #{} · 待人工验收", run.task),
+                    _ => format!(
+                        "本次任务执行已完成 · 任务 #{} · 待人工验收",
+                        run.task
+                    ),
                 },
                 Style::group(ACCENT),
             )]));
@@ -168,10 +177,9 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
             .iter()
             .filter(|message| message.role == "assistant")
             .flat_map(|message| {
-                message
-                    .calls
-                    .iter()
-                    .filter_map(|call| index.find(message.run, &call.id, Some(&call.name)))
+                message.calls.iter().filter_map(|call| {
+                    index.find(message.run, &call.id, Some(&call.name))
+                })
             })
             .map(|source| (source.run, source.id.as_str()))
             .collect::<std::collections::BTreeSet<_>>()
@@ -211,7 +219,9 @@ fn message_blocks(
             .call_id
             .as_deref()
             .and_then(|id| index.find(message.run, id, None))
-            .is_some_and(|source| paired.contains(&(source.run, source.id.as_str())))
+            .is_some_and(|source| {
+                paired.contains(&(source.run, source.id.as_str()))
+            })
     {
         return vec![];
     }
@@ -226,7 +236,11 @@ fn message_blocks(
             let description = match part {
                 magumu_agent::ContentBlock::Image { image } => format!(
                     "图片 {}×{} {} · {}字节 · {}",
-                    image.width, image.height, image.mime, image.bytes, image.source,
+                    image.width,
+                    image.height,
+                    image.mime,
+                    image.bytes,
+                    image.source,
                 ),
                 magumu_agent::ContentBlock::Text { text } => text.clone(),
             };
@@ -252,9 +266,13 @@ fn message_blocks(
                 Style::group(ACCENT).add_modifier(Modifier::BOLD),
             )]));
             blocks.extend(
-                crate::render::markdown::ready(&message.content, false, cache_owner)
-                    .iter()
-                    .cloned(),
+                crate::render::markdown::ready(
+                    &message.content,
+                    false,
+                    cache_owner,
+                )
+                .iter()
+                .cloned(),
             );
         }
         for call in &message.calls {
@@ -270,7 +288,10 @@ fn message_blocks(
                             "等待执行"
                         }
                     )),
-                    Line::styled(arguments(&call.arguments), Style::group(MUTED)),
+                    Line::styled(
+                        arguments(&call.arguments),
+                        Style::group(MUTED),
+                    ),
                 ],
                 TOOL_BG,
             );
@@ -315,7 +336,12 @@ impl<'a> ToolIndex<'a> {
         }
         Self { exact, legacy }
     }
-    fn find(&self, run: Option<Id>, id: &str, name: Option<&str>) -> Option<&'a ToolExecution> {
+    fn find(
+        &self,
+        run: Option<Id>,
+        id: &str,
+        name: Option<&str>,
+    ) -> Option<&'a ToolExecution> {
         let source = if let Some(run) = run {
             self.exact.get(&(run, id)).copied()
         } else {
@@ -449,11 +475,16 @@ fn arguments(value: &serde_json::Value) -> String {
     fn sample(value: &serde_json::Value, depth: usize) -> serde_json::Value {
         use serde_json::Value;
         match value {
-            Value::String(text) => Value::String(if text.chars().take(181).count() > 180 {
-                format!("{}…", safe(&text.chars().take(180).collect::<String>()))
-            } else {
-                safe(text)
-            }),
+            Value::String(text) => {
+                Value::String(if text.chars().take(181).count() > 180 {
+                    format!(
+                        "{}…",
+                        safe(&text.chars().take(180).collect::<String>())
+                    )
+                } else {
+                    safe(text)
+                })
+            }
             Value::Array(items) if depth < 3 => Value::Array(
                 items
                     .iter()

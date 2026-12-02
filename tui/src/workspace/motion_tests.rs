@@ -27,7 +27,9 @@ fn wheel_is_immediate_reversible_and_has_no_animation_tail() {
     }
     ui.scroll_at(x, y, -3);
     assert_eq!(ui.viewport().scroll, 9);
-    assert!(!ui.advance_scroll(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+    assert!(!ui.advance_scroll(
+        std::time::Instant::now() + std::time::Duration::from_secs(1)
+    ));
     assert_eq!(ui.viewport().scroll, 9);
 }
 
@@ -81,7 +83,12 @@ fn returning_to_cached_width_preserves_scroll_target_source() {
     let buffer = ui.desktop.window(window).unwrap().buffer;
     let content = &mut ui.desktop.buffer_mut(buffer).unwrap().content;
     content.lines = (0..300)
-        .map(|i| crate::scene::text::Line::raw(format!("LINE_{i:03} {}", "a".repeat(92))))
+        .map(|i| {
+            crate::scene::text::Line::raw(format!(
+                "LINE_{i:03} {}",
+                "a".repeat(92)
+            ))
+        })
         .collect();
     ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
     crate::prepare(&mut ui, Rect::new(0, 0, 120, 35));

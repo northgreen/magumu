@@ -3,7 +3,8 @@ use composition_compat::Error;
 use composition_core::Error as CoreError;
 use composition_host::Application;
 use magumu_tui::components::clipboard::{
-    Clipboard, ClipboardClient, ClipboardError, ClipboardInputs, INTERFACE, MAX_TEXT_BYTES,
+    Clipboard, ClipboardClient, ClipboardError, ClipboardInputs, INTERFACE,
+    MAX_TEXT_BYTES,
 };
 
 #[tokio::test]
@@ -25,7 +26,9 @@ async fn clipboard_replacement_rejects_old_clients_and_releases_endpoints() {
                     .await
                     .unwrap();
                 let object = scope.require(INTERFACE).await.unwrap();
-                let client = ClipboardClient::new(object.clone(), scope.context()).unwrap();
+                let client =
+                    ClipboardClient::new(object.clone(), scope.context())
+                        .unwrap();
                 assert_eq!(
                     client
                         .write_text("x".repeat(MAX_TEXT_BYTES + 1))

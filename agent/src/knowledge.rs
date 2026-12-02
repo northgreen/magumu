@@ -82,12 +82,21 @@ pub struct KnowledgeRuntime {
 }
 impl KnowledgeRuntime {
     /// path由宿主选择state目录，绝不从模型参数读取。
-    pub fn open(path: &Path, project: knowledge::ProjectIdentity) -> Result<Self> {
+    pub fn open(
+        path: &Path,
+        project: knowledge::ProjectIdentity,
+    ) -> Result<Self> {
         let authority = Rc::new(Authority::default());
-        let store = knowledge::KnowledgeStore::open(path, project.clone(), authority.clone())
-            .map_err(bridge)?;
+        let store = knowledge::KnowledgeStore::open(
+            path,
+            project.clone(),
+            authority.clone(),
+        )
+        .map_err(bridge)?;
         let runtime = Self {
-            capabilities: Rc::new(RefCell::new(crate::capability::Directory::new(&[])?)),
+            capabilities: Rc::new(RefCell::new(
+                crate::capability::Directory::new(&[])?,
+            )),
             source_cursor: Default::default(),
             semantic: Default::default(),
             store,
@@ -158,7 +167,10 @@ impl KnowledgeRuntime {
     pub fn source(&self, source: &SourceRef) -> Result<knowledge::SourceRef> {
         Ok(knowledge::SourceRef {
             project: self.project.clone(),
-            session: serde_json::to_string(&(source.project.clone(), source.session))?,
+            session: serde_json::to_string(&(
+                source.project.clone(),
+                source.session,
+            ))?,
             message: source.message.to_string(),
             part: Some(serde_json::to_string(&source.part)?),
             call: source
@@ -173,7 +185,10 @@ impl KnowledgeRuntime {
     /// 将同项目 revision=1 的知识来源无损转回 agent 稳定来源，不授予读取权限
     ///
     /// 跨项目/版本为 PermissionDenied，非法消息/分部/digest 为参数或编码错误
-    pub fn agent_source(&self, source: &knowledge::SourceRef) -> Result<SourceRef> {
+    pub fn agent_source(
+        &self,
+        source: &knowledge::SourceRef,
+    ) -> Result<SourceRef> {
         if source.project != self.project || source.revision != 1 {
             return Err(Error::PermissionDenied("来源项目或revision".into()));
         }
@@ -186,10 +201,9 @@ impl KnowledgeRuntime {
                 .parse()
                 .map_err(|_| Error::InvalidArguments("来源message".into()))?,
             part: serde_json::from_str(
-                source
-                    .part
-                    .as_deref()
-                    .ok_or_else(|| Error::InvalidArguments("来源part".into()))?,
+                source.part.as_deref().ok_or_else(|| {
+                    Error::InvalidArguments("来源part".into())
+                })?,
             )?,
             call: source
                 .call
@@ -204,7 +218,9 @@ impl KnowledgeRuntime {
     pub(crate) fn ingest(&self, snapshot: &Snapshot) -> Result<()> {
         self.refresh_inventory()?;
         for session in snapshot.sessions.values() {
-            let Some(agent) = snapshot.agents.values().find(|a| a.session == session.id) else {
+            let Some(agent) =
+                snapshot.agents.values().find(|a| a.session == session.id)
+            else {
                 continue;
             };
             for entry in &session.recovery.sources {
@@ -225,17 +241,22 @@ impl KnowledgeRuntime {
                     .map_err(|error| Error::Protocol(format!("{error:?}")))?;
                 let message = &session.messages[entry.ordinal];
                 // 恢复副本保留精确分页能力，但不重新进入检索；血缘使遗忘覆盖副本。
-                let context_result = message.call_id.as_ref().is_some_and(|id| {
-                    session.messages[..entry.ordinal].iter().rev().any(|owner| {
-                        owner.run == message.run
-                            && owner
-                                .calls
-                                .iter()
-                                .any(|call| &call.id == id && call.name.starts_with("ctx_"))
-                    })
-                });
+                let context_result =
+                    message.call_id.as_ref().is_some_and(|id| {
+                        session.messages[..entry.ordinal].iter().rev().any(
+                            |owner| {
+                                owner.run == message.run
+                                    && owner.calls.iter().any(|call| {
+                                        &call.id == id
+                                            && call.name.starts_with("ctx_")
+                                    })
+                            },
+                        )
+                    });
                 let mut dependencies = Vec::new();
-                if context_result && let Ok(value) = serde_json::from_str(&message.content) {
+                if context_result
+                    && let Ok(value) = serde_json::from_str(&message.content)
+                {
                     collect_sources(&value, &mut dependencies);
                 }
                 let original = knowledge::Original {
@@ -292,7 +313,8 @@ impl KnowledgeRuntime {
             }
         }
         for task in snapshot.executions() {
-            let Some(agent) = task.assigned.and_then(|id| snapshot.subject(id)) else {
+            let Some(agent) = task.assigned.and_then(|id| snapshot.subject(id))
+            else {
                 continue;
             };
             if active.get(&agent.id) != Some(&task.id) {
@@ -318,22 +340,24 @@ impl KnowledgeRuntime {
                 .iter()
                 .filter(|(_, original)| {
                     original.owner == owner(&agent.workspace, agent.id)
-                        || original.task.as_ref() == Some(&owner(&agent.workspace, task.id))
+                        || original.task.as_ref()
+                            == Some(&owner(&agent.workspace, task.id))
                 })
                 .map(|(key, _)| key.clone())
                 .collect();
             let mut allowed: BTreeSet<knowledge::SourceRef> = allowed;
             // Git档案仍遵循原仓库检索许可；共享事实证据只授予事实门面。
-            if tools
-                .iter()
-                .any(|name| matches!(name.as_str(), "ctx_search" | "ctx_memory"))
-            {
+            if tools.iter().any(|name| {
+                matches!(name.as_str(), "ctx_search" | "ctx_memory")
+            }) {
                 allowed.extend(
                     self.authority
                         .originals
                         .borrow()
                         .iter()
-                        .filter(|(_, original)| original.owner == "repository:git_commit")
+                        .filter(|(_, original)| {
+                            original.owner == "repository:git_commit"
+                        })
                         .map(|(key, _)| key.clone()),
                 );
                 let mut facts = allowed.clone();
@@ -380,12 +404,16 @@ fn fact_principal(agent: &Agent, task: &Execution) -> String {
 fn bridge(error: knowledge::Error) -> Error {
     Error::Knowledge(error)
 }
-fn collect_sources(value: &serde_json::Value, sources: &mut Vec<knowledge::SourceRef>) {
+fn collect_sources(
+    value: &serde_json::Value,
+    sources: &mut Vec<knowledge::SourceRef>,
+) {
     if value.as_object().is_some_and(|fields| {
         fields.contains_key("project")
             && fields.contains_key("digest")
             && fields.contains_key("revision")
-    }) && let Ok(source) = serde_json::from_value::<knowledge::SourceRef>(value.clone())
+    }) && let Ok(source) =
+        serde_json::from_value::<knowledge::SourceRef>(value.clone())
     {
         if !sources.contains(&source) {
             sources.push(source);
@@ -417,10 +445,12 @@ impl crate::coordinator::Engine {
                 .get_mut(&agent.session)
                 .ok_or(Error::Interrupted)?;
             if session.recovery.project.id.is_empty() {
-                session.recovery.project = ProjectIdentity::session_workspace(&agent.workspace);
+                session.recovery.project =
+                    ProjectIdentity::session_workspace(&agent.workspace);
             }
             let before = session.recovery.sources.len();
-            synchronize(session).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+            synchronize(session)
+                .map_err(|error| Error::Protocol(format!("{error:?}")))?;
             changed |= before != session.recovery.sources.len();
         }
         if changed {

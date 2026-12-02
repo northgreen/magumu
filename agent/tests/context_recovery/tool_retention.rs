@@ -22,14 +22,24 @@ fn stamp_pair(session: &mut Session) {
     }
 }
 
-fn rebuild(session: &mut Session, policy: &ProjectionProtection, durable: usize, allowed: bool) {
-    session
-        .recovery
-        .rebuild(&session.messages, durable, policy, allowed, "unit");
+fn rebuild(
+    session: &mut Session,
+    policy: &ProjectionProtection,
+    durable: usize,
+    allowed: bool,
+) {
+    session.recovery.rebuild(
+        &session.messages,
+        durable,
+        policy,
+        allowed,
+        "unit",
+    );
 }
 
 #[test]
-fn retained_pending_releases_after_newer_call_and_never_bypasses_commit_barriers() {
+fn retained_pending_releases_after_newer_call_and_never_bypasses_commit_barriers()
+ {
     let mut session = session(
         [
             tool_pair("OLD_RETAINED"),
@@ -180,7 +190,9 @@ fn per_tool_count_selects_exactly_the_last_n_distinct_owner_arcs() {
                 .unwrap();
         }
         rebuild(&mut session, &policy(count), 7, true);
-        for (ordinal, operation) in session.recovery.operations.iter().enumerate() {
+        for (ordinal, operation) in
+            session.recovery.operations.iter().enumerate()
+        {
             assert_eq!(
                 operation.status == ProjectionStatus::Pending,
                 ordinal >= 6 - count * 2,

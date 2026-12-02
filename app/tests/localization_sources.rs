@@ -1,5 +1,7 @@
 //! 本地化路径沿用真实配置分层；合成HOME之外的文件不参与测试。
-use magumu::sources::{self, ConfigSelection, SourceErrorKind, UserDirectories};
+use magumu::sources::{
+    self, ConfigSelection, SourceErrorKind, UserDirectories,
+};
 use magumu_i18n::{Locale, Settings};
 use serde_json::json;
 use std::{fs, path::Path};
@@ -45,7 +47,8 @@ fn resource_paths_follow_the_layer_that_declared_the_array() {
 
     let loaded = sources::load_config(&selection).unwrap();
     let settings: Settings =
-        serde_json::from_value(loaded.document["localization"].clone()).unwrap();
+        serde_json::from_value(loaded.document["localization"].clone())
+            .unwrap();
     assert_eq!(settings.language, Locale::Chinese);
     assert!(
         settings.resources[0]
@@ -86,7 +89,8 @@ fn malformed_ftl_is_rejected_even_when_the_component_namespace_is_inactive() {
     );
     let loaded = sources::load_config(&selection).unwrap();
     let settings: Settings =
-        serde_json::from_value(loaded.document["localization"].clone()).unwrap();
+        serde_json::from_value(loaded.document["localization"].clone())
+            .unwrap();
     assert_eq!(
         sources::localization::load(&loaded, &settings)
             .unwrap_err()
@@ -105,9 +109,14 @@ fn translation_symlinks_cannot_escape_the_approved_configuration_root() {
     }).to_string());
     let outside = directory.path().join("outside.ftl");
     write(&outside, "no-agent = Outside\n");
-    std::os::unix::fs::symlink(&outside, selection.directories.config.join("escape.ftl")).unwrap();
+    std::os::unix::fs::symlink(
+        &outside,
+        selection.directories.config.join("escape.ftl"),
+    )
+    .unwrap();
     let loaded = sources::load_config(&selection).unwrap();
     let settings: Settings =
-        serde_json::from_value(loaded.document["localization"].clone()).unwrap();
+        serde_json::from_value(loaded.document["localization"].clone())
+            .unwrap();
     assert!(sources::localization::load(&loaded, &settings).is_err());
 }

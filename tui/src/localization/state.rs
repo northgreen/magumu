@@ -74,7 +74,10 @@ impl Localization {
         })
     }
 
-    pub(crate) fn view_for(&self, caller: &GuestContext) -> Result<View, Error> {
+    pub(crate) fn view_for(
+        &self,
+        caller: &GuestContext,
+    ) -> Result<View, Error> {
         if caller
             .view()
             .publication()
@@ -96,7 +99,11 @@ impl Localization {
         })
     }
 
-    pub(crate) fn select(&self, expected: u64, language: Locale) -> Result<u64, Error> {
+    pub(crate) fn select(
+        &self,
+        expected: u64,
+        language: Locale,
+    ) -> Result<u64, Error> {
         let mut state = self.state.borrow_mut();
         state.refresh()?;
         if expected != state.revision {
@@ -236,7 +243,8 @@ impl State {
             append(&mut builder, entry, false)?;
         }
         for entry in overrides {
-            if entry.namespace == "ui" || entries.contains_key(&entry.namespace) {
+            if entry.namespace == "ui" || entries.contains_key(&entry.namespace)
+            {
                 append(&mut builder, entry, true)?;
             }
         }
@@ -244,7 +252,11 @@ impl State {
     }
 }
 
-fn append(builder: &mut CatalogBuilder, entry: &Registration, replace: bool) -> Result<(), Error> {
+fn append(
+    builder: &mut CatalogBuilder,
+    entry: &Registration,
+    replace: bool,
+) -> Result<(), Error> {
     for resource in &entry.resources {
         if replace {
             builder.override_resource(
@@ -253,7 +265,11 @@ fn append(builder: &mut CatalogBuilder, entry: &Registration, replace: bool) -> 
                 resource.text.clone(),
             )?;
         } else {
-            builder.register(&entry.namespace, resource.language, resource.text.clone())?;
+            builder.register(
+                &entry.namespace,
+                resource.language,
+                resource.text.clone(),
+            )?;
         }
     }
     Ok(())

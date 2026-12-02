@@ -4,6 +4,8 @@
 //! 公开 Client 是可信用户管理入口；模型只能获得实时授权后的工具能力
 //! Journal 保存原始事实，上下文摘要与回收仅改变模型投影，不删除原文
 mod approval;
+mod btw;
+mod btw_snapshot;
 /// 显式工具组目录、统一展开与可信候选发布。
 pub mod capability;
 mod checkpoint;
@@ -11,13 +13,14 @@ mod checkpoint;
 pub mod command_syntax;
 pub mod components;
 mod config;
+mod input_queue;
 pub mod permission;
 mod run_control;
-mod input_queue;
-mod btw;
-mod btw_snapshot;
 pub mod subagent;
-pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings, ApprovalSource};
+pub use approval::{
+    ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings,
+    ApprovalSource,
+};
 pub mod attachments;
 pub mod clipboard;
 mod context;
@@ -39,13 +42,13 @@ pub mod runtime_prompt;
 pub use attachments::{AttachmentStore, ContentBlock, ImageRef, ToolOutput};
 mod model;
 pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};
+/// 面向落盘文件的受管语言服务器与 agent 工具。
+pub mod lsp;
 mod model_diagnostics;
 pub mod model_selection;
 mod model_timeouts;
 /// 可靠、独立的网络请求生命周期审计。
 pub mod network_audit;
-/// 面向落盘文件的受管语言服务器与 agent 工具。
-pub mod lsp;
 mod prompt_cache;
 mod retry_failure;
 pub mod thinking;
@@ -53,15 +56,16 @@ pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 pub mod json_order;
-mod runner;
 mod role_updates;
+mod runner;
 mod scheduler;
 mod task_budget;
 mod task_completion;
 #[cfg(test)]
 mod task_completion_tests;
 pub use task_budget::{
-    TaskBudget, TaskBudgetDimension, TaskCompletion, TaskCompletionRejection, TaskUsage,
+    TaskBudget, TaskBudgetDimension, TaskCompletion, TaskCompletionRejection,
+    TaskUsage,
 };
 /// 自包含工具Schema的注册和调用边缘校验。
 pub mod schema;
@@ -75,7 +79,9 @@ pub use composition_host::Application;
 pub use config::*;
 pub use context::*;
 pub use coordinator::*;
-pub use inspection::{ContextInspection, ContextInspectionRequest, InspectionMaterialization};
+pub use inspection::{
+    ContextInspection, ContextInspectionRequest, InspectionMaterialization,
+};
 pub use journal::*;
 pub use lua::*;
 pub use model::*;
@@ -281,7 +287,9 @@ impl Error {
             Self::Unknown(_) => "Unknown",
             Self::Conflict { .. } => "Conflict",
             Self::InvalidTransition(_) => "InvalidTransition",
-            Self::PermissionDenied(_) | Self::PermissionRejected(_) => "PermissionDenied",
+            Self::PermissionDenied(_) | Self::PermissionRejected(_) => {
+                "PermissionDenied"
+            }
             Self::ToolUnavailable(_) => "ToolUnavailable",
             Self::InvalidArguments(_) => "InvalidArguments",
             Self::InvalidOutput(_) => "InvalidOutput",
@@ -316,8 +324,8 @@ impl From<serde_json::Error> for Error {
         Self::Configuration(e.to_string())
     }
 }
-pub mod knowledge;
 pub mod credentials;
+pub mod knowledge;
 pub mod model_catalog;
 /// 资源额度、共享监测与受管模型工具。
 pub mod resources;

@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Names are process-unique opaque identities, never addresses or reusable slots.
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn fresh() -> u64 {
-    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        .expect("composition identity space exhausted")
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        n.checked_add(1)
+    })
+    .expect("composition identity space exhausted")
 }
 
 /// 实例注册身份；移除后不复用

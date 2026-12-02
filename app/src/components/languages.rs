@@ -40,16 +40,18 @@ pub(super) async fn resolve_reference(
     Ok(())
 }
 
-fn selected_major(name: &str, majors: &std::collections::BTreeSet<u32>) -> Result<u32> {
+fn selected_major(
+    name: &str,
+    majors: &std::collections::BTreeSet<u32>,
+) -> Result<u32> {
     if majors.len() > 1 {
         return Err(Error::Configuration(format!(
             "Backend {name} 存在多个major；请明确 backend_version"
         )));
     }
-    majors
-        .first()
-        .copied()
-        .ok_or_else(|| Error::Configuration(format!("UnknownBackend：{name} 尚未发布")))
+    majors.first().copied().ok_or_else(|| {
+        Error::Configuration(format!("UnknownBackend：{name} 尚未发布"))
+    })
 }
 /// 在短Scope中校验Backend契约、Description和语言身份，不准备业务脚本
 /// 成功或失败都关闭Scope，候选错误不能触发旧工厂重激活
@@ -58,7 +60,9 @@ pub(super) async fn preflight(
     prepared: &Prepared,
     instances: &[ComponentConfig],
 ) -> Result<()> {
-    let ComponentTarget::Backend { language, version } = &prepared.config.target else {
+    let ComponentTarget::Backend { language, version } =
+        &prepared.config.target
+    else {
         return Ok(());
     };
     let scope = application
@@ -66,7 +70,8 @@ pub(super) async fn preflight(
         .await
         .map_err(bridge)?;
     let result = async {
-        let context = scope.context().with_interfaces(prepared.interfaces.clone());
+        let context =
+            scope.context().with_interfaces(prepared.interfaces.clone());
         let object = if let Some(library) = &prepared.library {
             library
                 .object_async(&application.executor(), context.clone())
@@ -75,16 +80,17 @@ pub(super) async fn preflight(
         } else {
             let value = context
                 .invoke(
-                    prepared
-                        .probe
-                        .clone()
-                        .ok_or_else(|| Error::Configuration("语言组件缺少工厂".into()))?,
+                    prepared.probe.clone().ok_or_else(|| {
+                        Error::Configuration("语言组件缺少工厂".into())
+                    })?,
                     Wire::Null,
                 )
                 .await
                 .map_err(bridge)?;
             let Wire::Object(object) = value else {
-                return Err(Error::Configuration("语言组件须返回自描述对象".into()));
+                return Err(Error::Configuration(
+                    "语言组件须返回自描述对象".into(),
+                ));
             };
             object
         };
@@ -95,16 +101,19 @@ pub(super) async fn preflight(
         {
             return Err(Error::Configuration("语言组件契约不匹配".into()));
         }
-        let backend = composition_compat::language::BackendInterfaceClient::new_at(
-            object,
-            context,
-            composition_compat::language::identity(language, *version),
-        )
-        .map_err(bridge)?;
+        let backend =
+            composition_compat::language::BackendInterfaceClient::new_at(
+                object,
+                context,
+                composition_compat::language::identity(language, *version),
+            )
+            .map_err(bridge)?;
         let descriptor = backend.describe().await.map_err(bridge)?;
         descriptor.validate().map_err(bridge)?;
         if descriptor.name != *language {
-            return Err(Error::Configuration("语言描述与目标名称不匹配".into()));
+            return Err(Error::Configuration(
+                "语言描述与目标名称不匹配".into(),
+            ));
         }
         for instance in instances {
             check_instance(
@@ -128,14 +137,18 @@ fn check_instance(
     schema: Option<&composition_config::Definition>,
     instance: &ComponentConfig,
 ) -> Result<()> {
-    if instance.backend.as_str() == descriptor.name && instance.backend_version == version {
+    if instance.backend.as_str() == descriptor.name
+        && instance.backend_version == version
+    {
         configuration::discovery::check_backend_options(instance, schema)?;
         descriptor
             .check(&composition_compat::language::Prepare {
                 name: instance.name.clone(),
                 source: String::new(),
-                options: composition_compat::Data::from_json(instance.backend_options.clone())
-                    .map_err(bridge)?,
+                options: composition_compat::Data::from_json(
+                    instance.backend_options.clone(),
+                )
+                .map_err(bridge)?,
                 limits: instance.limits.clone(),
             })
             .map_err(bridge)?;
@@ -188,9 +201,13 @@ mod tests {
     #[test]
     fn published_backend_selection_rejects_missing_and_ambiguous_majors() {
         assert!(selected_major("lua", &Default::default()).is_err());
-        assert!(selected_major("lua", &std::collections::BTreeSet::from([1, 2])).is_err());
+        assert!(
+            selected_major("lua", &std::collections::BTreeSet::from([1, 2]))
+                .is_err()
+        );
         assert_eq!(
-            selected_major("lua", &std::collections::BTreeSet::from([2])).unwrap(),
+            selected_major("lua", &std::collections::BTreeSet::from([2]))
+                .unwrap(),
             2
         );
     }
@@ -222,11 +239,22 @@ mod tests {
             )
             .unwrap()
         };
-        assert!(check_instance(&descriptor, 2, Some(&schema("string")), &instance).is_err());
-        descriptor.options =
-            OptionsSchema::Record(BTreeMap::from([("size".into(), OptionsSchema::String)]));
-        assert!(check_instance(&descriptor, 2, Some(&schema("integer")), &instance).is_err());
+        assert!(
+            check_instance(&descriptor, 2, Some(&schema("string")), &instance)
+                .is_err()
+        );
+        descriptor.options = OptionsSchema::Record(BTreeMap::from([(
+            "size".into(),
+            OptionsSchema::String,
+        )]));
+        assert!(
+            check_instance(&descriptor, 2, Some(&schema("integer")), &instance)
+                .is_err()
+        );
         descriptor.options = OptionsSchema::Dynamic;
-        assert!(check_instance(&descriptor, 2, Some(&schema("integer")), &instance).is_ok());
+        assert!(
+            check_instance(&descriptor, 2, Some(&schema("integer")), &instance)
+                .is_ok()
+        );
     }
 }

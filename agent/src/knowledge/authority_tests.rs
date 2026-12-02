@@ -59,7 +59,10 @@ pub(super) fn fixture() -> (Agent, Session, Task, Snapshot) {
     let snapshot = Snapshot {
         agents: BTreeMap::from([(1, agent.clone())]),
         sessions: BTreeMap::from([(2, session.clone())]),
-        tasks: BTreeMap::from([(3, running.clone()), (5, task(5, TaskState::Queued))]),
+        tasks: BTreeMap::from([
+            (3, running.clone()),
+            (5, task(5, TaskState::Queued)),
+        ]),
         roles: Config::demo()
             .agent
             .roles
@@ -80,7 +83,8 @@ pub(super) fn project() -> knowledge::ProjectIdentity {
 
 #[test]
 fn queued_task_cannot_replace_the_running_tasks_source_principal() {
-    let runtime = KnowledgeRuntime::open(Path::new(":memory:"), project()).unwrap();
+    let runtime =
+        KnowledgeRuntime::open(Path::new(":memory:"), project()).unwrap();
     let (agent, session, running, snapshot) = fixture();
     runtime.ingest(&snapshot).unwrap();
     let reference = runtime
@@ -131,7 +135,9 @@ fn another_connection_publishes_shared_fact_without_reopening_the_reader() {
         .write(
             "maintenance",
             knowledge::Draft {
-                kind: knowledge::EntryKind::Memory(knowledge::Category::Architecture),
+                kind: knowledge::EntryKind::Memory(
+                    knowledge::Category::Architecture,
+                ),
                 content: "live shared fact".into(),
                 sources: vec![source.clone()],
             },

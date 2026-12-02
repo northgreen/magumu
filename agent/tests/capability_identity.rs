@@ -54,7 +54,8 @@ impl Model for ReplacingModel {
             observed.borrow_mut().push(request.tools);
             if first {
                 drop(registration.borrow_mut().take());
-                *registration.borrow_mut() = Some(tools.register(spec(), Counter(effects))?);
+                *registration.borrow_mut() =
+                    Some(tools.register(spec(), Counter(effects))?);
                 tools.ready().await?;
                 events
                     .send(ModelEvent::Call(ToolCall {
@@ -105,7 +106,10 @@ async fn inflight_run_never_transfers_to_new_same_named_tool() {
                 }];
                 let client = start(
                     config,
-                    BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+                    BTreeMap::from([(
+                        "test".into(),
+                        Rc::new(model) as Rc<dyn Model>,
+                    )]),
                     tools.clone(),
                     Journal::memory(),
                     Snapshot::default(),
@@ -151,7 +155,10 @@ async fn inflight_run_never_transfers_to_new_same_named_tool() {
                     assert_eq!(observed.len(), 2);
                     assert_eq!(observed[0].len(), 1);
                     assert!(observed[1].is_empty());
-                    assert_ne!(observed[0][0].generation, tools.snapshot()[0].generation);
+                    assert_ne!(
+                        observed[0][0].generation,
+                        tools.snapshot()[0].generation
+                    );
                 }
                 assert!(matches!(
                     &snapshot.tools[0].error,

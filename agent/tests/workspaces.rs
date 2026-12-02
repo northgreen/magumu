@@ -103,8 +103,11 @@ async fn real_jujutsu_workspace_creation_uses_jj_when_present() {
 }
 
 #[tokio::test]
-async fn coordinator_workspace_command_uses_the_same_directory_and_ownership_ledger() {
-    use magumu_agent::{Command as AgentCommand, Config, Journal, Snapshot, Tools};
+async fn coordinator_workspace_command_uses_the_same_directory_and_ownership_ledger()
+ {
+    use magumu_agent::{
+        Command as AgentCommand, Config, Journal, Snapshot, Tools,
+    };
     tokio::task::LocalSet::new()
         .run_until(async {
             let temp = tempfile::tempdir().unwrap();

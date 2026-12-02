@@ -85,7 +85,8 @@ fn personalized_openrouter_cache_replaces_catalog_without_last_modified() {
     assert_eq!(import_pi(&discovery).unwrap().catalog.entries.len(), 2);
 }
 #[test]
-fn custom_definitions_keep_missing_capabilities_unknown_and_overrides_are_partial() {
+fn custom_definitions_keep_missing_capabilities_unknown_and_overrides_are_partial()
+ {
     let directory = tempfile::tempdir().unwrap();
     let mut discovery = sources(directory.path());
     discovery.custom = Some(directory.path().join("models.json"));

@@ -72,7 +72,10 @@ async fn completed(client: &Client, turn: Id) -> Snapshot {
             match snapshot.turns[&turn].execution.state {
                 TaskState::Completed => return snapshot,
                 TaskState::Failed => {
-                    panic!("turn failed: {:?}", snapshot.turns[&turn].execution.error)
+                    panic!(
+                        "turn failed: {:?}",
+                        snapshot.turns[&turn].execution.error
+                    )
                 }
                 _ => {
                     events.recv().await.unwrap();
@@ -92,8 +95,12 @@ async fn install_prompt_host(
     config: &ConfigSnapshot,
 ) {
     let scope = ProjectScope::discover(project, project, true).unwrap();
-    let model_prompts =
-        sources::model_prompts::ModelPrompts::new(global.into(), scope.clone(), config).unwrap();
+    let model_prompts = sources::model_prompts::ModelPrompts::new(
+        global.into(),
+        scope.clone(),
+        config,
+    )
+    .unwrap();
     sources::service::install(
         app,
         store.with_model_prompts(model_prompts),
@@ -104,9 +111,12 @@ async fn install_prompt_host(
     )
     .await
     .unwrap();
-    let skills =
-        sources::skills::SkillCatalog::open(global.into(), scope.clone(), Default::default())
-            .unwrap();
+    let skills = sources::skills::SkillCatalog::open(
+        global.into(),
+        scope.clone(),
+        Default::default(),
+    )
+    .unwrap();
     sources::skills::service::install(app, skills)
         .await
         .unwrap();
@@ -226,9 +236,10 @@ async fn default_request() {
     assert_eq!(body.matches(RUNTIME_RULES).count(), 1);
     assert!(body.contains(&role.system_prompt));
     assert!(body.contains("[模型专属规则：gpt-4.1]"));
-    let runtime = request["messages"].as_array().unwrap().last().unwrap()["content"]
-        .as_str()
-        .unwrap();
+    let runtime =
+        request["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap();
     for value in ["1970-01-01", "en-US", "gpt-4.1", "default-provider"] {
         assert!(runtime.contains(value));
     }
@@ -290,7 +301,8 @@ async fn actual_requests(file_role: bool) {
     let app = Application::new();
     app.start().await.unwrap();
     let mut config = Config::demo();
-    config.agent.runtime_time = Some(std::time::UNIX_EPOCH + Duration::from_secs(1_796_006_400));
+    config.agent.runtime_time =
+        Some(std::time::UNIX_EPOCH + Duration::from_secs(1_796_006_400));
     config.roles.truncate(1);
     config.roles[0].name = "custom-interactive".into();
     config.roles[0].system_prompt = "ROLE_SECTION".into();
@@ -389,8 +401,15 @@ async fn actual_requests(file_role: bool) {
     let tools = Tools::in_application(app.clone());
     let journal_path = temp.path().join("state/journal.jsonl");
     let (journal, initial) = Journal::open(&journal_path).unwrap();
-    let client =
-        start_in_application(app.clone(), config, models, tools, journal, initial).unwrap();
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        tools,
+        journal,
+        initial,
+    )
+    .unwrap();
     let agent = client
         .command(Command::CreateAgent {
             name: "synthetic".into(),
@@ -453,13 +472,15 @@ async fn actual_requests(file_role: bool) {
         .await
         .unwrap()
         .unwrap();
-    let old_system = first["messages"][0]["content"].as_str().unwrap().to_owned();
+    let old_system =
+        first["messages"][0]["content"].as_str().unwrap().to_owned();
     assert_eq!(&old_system, preview_system);
     assert!(old_system.contains(expected_model_layer));
     assert!(!old_system.contains("GLOBAL_MODEL_SHADOWED"));
-    let runtime = first["messages"].as_array().unwrap().last().unwrap()["content"]
-        .as_str()
-        .unwrap();
+    let runtime =
+        first["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap();
     assert!(runtime.contains("en-US"));
     assert!(runtime.contains("local-test"));
     assert!(runtime.contains("loopback"));
@@ -500,7 +521,8 @@ async fn actual_requests(file_role: bool) {
         .unwrap()
         .iter()
         .find(|message| {
-            message["role"] == "user" && message["content"].as_str() == Some("TASK_DATA_ONLY")
+            message["role"] == "user"
+                && message["content"].as_str() == Some("TASK_DATA_ONLY")
         })
         .unwrap()["content"]
         .as_str()
@@ -535,7 +557,9 @@ async fn actual_requests(file_role: bool) {
     let old_run = old_snapshot
         .runs
         .values()
-        .find(|run| run.subject == ExecutionSubject::ConversationTurn(first_turn))
+        .find(|run| {
+            run.subject == ExecutionSubject::ConversationTurn(first_turn)
+        })
         .unwrap();
     assert_eq!(old_run.requests[0].system_prompt, old_system);
     let provenance = old_run.requests[0].instructions.as_ref().unwrap();
@@ -543,7 +567,9 @@ async fn actual_requests(file_role: bool) {
         provenance
             .sources
             .iter()
-            .filter(|source| { source.path == "embedded:agent/prompts/runtime.md" })
+            .filter(|source| {
+                source.path == "embedded:agent/prompts/runtime.md"
+            })
             .count(),
         1
     );
@@ -586,7 +612,9 @@ async fn actual_requests(file_role: bool) {
     let second_record = &second_snapshot
         .runs
         .values()
-        .find(|run| run.subject == ExecutionSubject::ConversationTurn(second_turn))
+        .find(|run| {
+            run.subject == ExecutionSubject::ConversationTurn(second_turn)
+        })
         .unwrap()
         .requests[0];
     assert_eq!(second_record.instructions.as_ref().unwrap().generation, 2);
@@ -596,10 +624,12 @@ async fn actual_requests(file_role: bool) {
     );
     verify_recovery_adapter(&app, &project).await;
     // 有效UI快照覆盖headless启动语言，下一次准备实时读取，稳定前缀沿用。
-    let desktop =
-        magumu_tui::components::DesktopSession::mount(&client, magumu_tui::Bindings::default())
-            .await
-            .unwrap();
+    let desktop = magumu_tui::components::DesktopSession::mount(
+        &client,
+        magumu_tui::Bindings::default(),
+    )
+    .await
+    .unwrap();
     let locale_scope = app
         .scope_root(
             "runtime.locale.test",
@@ -615,7 +645,8 @@ async fn actual_requests(file_role: bool) {
         locale_scope.context(),
     )
     .unwrap();
-    for language in [magumu_i18n::Locale::English, magumu_i18n::Locale::Chinese] {
+    for language in [magumu_i18n::Locale::English, magumu_i18n::Locale::Chinese]
+    {
         let status = locale.status().await.unwrap().unwrap();
         locale
             .select(status.revision, language)
@@ -640,7 +671,8 @@ async fn actual_requests(file_role: bool) {
     // 同内容重载可以推进审计代次，但不能改变模型系统正文或M0/M1。
     let reloaded = sources.reload_instructions().await.unwrap().unwrap();
     assert!(reloaded.generation > 2);
-    let mut changed_role = client.snapshot().await.unwrap().roles[&role].clone();
+    let mut changed_role =
+        client.snapshot().await.unwrap().roles[&role].clone();
     changed_role.system_prompt = format!("NEXT_{role_marker}");
     client
         .command(Command::UpdateRole(changed_role))
@@ -703,7 +735,9 @@ async fn actual_requests(file_role: bool) {
     let third_record = &final_snapshot
         .runs
         .values()
-        .find(|run| run.subject == ExecutionSubject::ConversationTurn(third_turn))
+        .find(|run| {
+            run.subject == ExecutionSubject::ConversationTurn(third_turn)
+        })
         .unwrap()
         .requests[0];
     assert_eq!(
@@ -721,7 +755,9 @@ async fn actual_requests(file_role: bool) {
         final_snapshot
             .runs
             .values()
-            .find(|r| r.subject == ExecutionSubject::ConversationTurn(first_turn))
+            .find(
+                |r| r.subject == ExecutionSubject::ConversationTurn(first_turn)
+            )
             .unwrap()
             .requests[0]
             .system_prompt,
@@ -759,7 +795,8 @@ async fn actual_requests(file_role: bool) {
             .await
             .unwrap();
     }
-    verify_skill_revocation(&scope, &client, agent, &project, &mut requests).await;
+    verify_skill_revocation(&scope, &client, agent, &project, &mut requests)
+        .await;
     // 断言：另一工作树只收到全局规则，不继承已批准项目的正文或信任。
     fs::create_dir_all(other.join(".jj")).unwrap();
     write(&other.join("AGENTS.md"), "OTHER_UNTRUSTED_PROJECT");
@@ -772,7 +809,8 @@ async fn actual_requests(file_role: bool) {
         })
         .await
         .unwrap();
-    let fourth_turn = send_message(&client, other_agent, "OTHER_TASK_DATA").await;
+    let fourth_turn =
+        send_message(&client, other_agent, "OTHER_TASK_DATA").await;
     let fourth = requests.recv().await.unwrap();
     let other_system = fourth["messages"][0]["content"].as_str().unwrap();
     assert!(other_system.contains("GLOBAL_NEW"));
@@ -826,9 +864,11 @@ async fn actual_requests(file_role: bool) {
         restored,
     )
     .unwrap();
-    let restored_turn = send_message(&restored_client, agent, "RESTORED_DATA").await;
+    let restored_turn =
+        send_message(&restored_client, agent, "RESTORED_DATA").await;
     let restored_request = requests.recv().await.unwrap();
-    let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
+    let restored_system =
+        restored_request["messages"][0]["content"].as_str().unwrap();
     assert!(
         restored_request["messages"]
             .as_array()
@@ -878,7 +918,8 @@ async fn verify_skill_revocation(
         .unwrap()
         .unwrap_err();
     assert_eq!(denied.kind, SourceErrorKind::OutsideTrustedRoot);
-    let turn = send_message(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
+    let turn =
+        send_message(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
     let request = requests.recv().await.unwrap();
     let system = request["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("GLOBAL_SKILL_METADATA"));
@@ -927,9 +968,11 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
         .scope("adapter_recovery", vec![INTERFACE.into()])
         .await
         .unwrap();
-    let context =
-        ContextServiceClient::new(scope.require(INTERFACE).await.unwrap(), scope.context())
-            .unwrap();
+    let context = ContextServiceClient::new(
+        scope.require(INTERFACE).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let output = context
         .project(Projection {
             role: None,

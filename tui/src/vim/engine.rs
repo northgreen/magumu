@@ -5,7 +5,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl State {
     /// 返回 true 只表示明确提交；字素操作始终修改唯一 Editor。
-    pub(super) fn feed(&mut self, editor: &mut Editor, undo: &mut Undo, key: KeyEvent) -> bool {
+    pub(super) fn feed(
+        &mut self,
+        editor: &mut Editor,
+        undo: &mut Undo,
+        key: KeyEvent,
+    ) -> bool {
         if key.code == KeyCode::Char('.') && self.mode == Mode::Normal {
             self.repeat(editor, undo);
             return false;
@@ -14,12 +19,21 @@ impl State {
             self.recording.push(Input::Key(key));
         }
         let submit = self.step(editor, undo, key);
-        if self.mode == Mode::Normal && self.pending.is_none() && !self.goto && self.count == 0 {
+        if self.mode == Mode::Normal
+            && self.pending.is_none()
+            && !self.goto
+            && self.count == 0
+        {
             self.finish();
         }
         submit
     }
-    pub(super) fn paste(&mut self, editor: &mut Editor, undo: &mut Undo, text: &str) {
+    pub(super) fn paste(
+        &mut self,
+        editor: &mut Editor,
+        undo: &mut Undo,
+        text: &str,
+    ) {
         undo.split();
         editor.insert(text);
         self.changed = true;
@@ -52,7 +66,10 @@ impl State {
             for c in count.to_string().chars().rev() {
                 inputs.insert(
                     0,
-                    Input::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)),
+                    Input::Key(KeyEvent::new(
+                        KeyCode::Char(c),
+                        KeyModifiers::NONE,
+                    )),
                 );
             }
         }
@@ -66,8 +83,11 @@ impl State {
                 Input::Paste(text) => self.paste(editor, undo, &text),
                 Input::Completed { left, right, text } => {
                     super::completion::replay(editor, left, right, &text);
-                    self.insert_keys
-                        .push(Input::Completed { left, right, text });
+                    self.insert_keys.push(Input::Completed {
+                        left,
+                        right,
+                        text,
+                    });
                 }
             }
         }
@@ -90,7 +110,9 @@ impl State {
                             }
                             Input::Paste(text) => e.insert(text),
                             Input::Completed { left, right, text } => {
-                                super::completion::replay(e, *left, *right, text);
+                                super::completion::replay(
+                                    e, *left, *right, text,
+                                );
                             }
                         }
                     }
@@ -113,7 +135,9 @@ impl State {
         if key.code == KeyCode::Enter {
             return self.mode == Mode::Normal;
         }
-        if key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.code == KeyCode::Char('r')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+        {
             for _ in 0..self.take_count() {
                 undo.restore(e, true);
             }
@@ -177,7 +201,9 @@ impl State {
     }
     fn normal(&mut self, e: &mut Editor, undo: &mut Undo, c: char) {
         if c.is_ascii_digit() && (c != '0' || self.count > 0) {
-            self.count = (self.count.saturating_mul(10) + (c as usize - '0' as usize)).min(10000);
+            self.count = (self.count.saturating_mul(10)
+                + (c as usize - '0' as usize))
+                .min(10000);
             return;
         }
         if c == 'g' && !self.goto {
@@ -217,7 +243,13 @@ impl State {
         }
         self.command(e, undo, c, count);
     }
-    fn command(&mut self, e: &mut Editor, undo: &mut Undo, c: char, count: usize) {
+    fn command(
+        &mut self,
+        e: &mut Editor,
+        undo: &mut Undo,
+        c: char,
+        count: usize,
+    ) {
         match c {
             'i' | 'a' | 'I' | 'A' | 'o' | 'O' => {
                 match c {
@@ -280,19 +312,28 @@ impl State {
             _ => self.reset_pending(),
         }
     }
-    fn operator(&mut self, e: &mut Editor, op: Operator, c: char, count: usize, counted: bool) {
+    fn operator(
+        &mut self,
+        e: &mut Editor,
+        op: Operator,
+        c: char,
+        count: usize,
+        counted: bool,
+    ) {
         let count = op.count.saturating_mul(count).min(10000);
         if c == op.key {
             self.operate(e, op.key, motion::lines(e, count), true);
             return;
         }
         let start = e.cursor;
-        let motion_key =
-            if op.key == 'c' && c == 'w' && !e.text[e.cursor..].starts_with(char::is_whitespace) {
-                'e'
-            } else {
-                c
-            };
+        let motion_key = if op.key == 'c'
+            && c == 'w'
+            && !e.text[e.cursor..].starts_with(char::is_whitespace)
+        {
+            'e'
+        } else {
+            c
+        };
         if matches!(c, 'g' | 'G') {
             if c == 'g' || counted || op.count > 1 {
                 motion::absolute_line(e, count);
@@ -350,7 +391,8 @@ impl State {
         }
         e.cursor = range.start;
         if op != 'y' {
-            let replacement = if op == 'c' && lines && range.end < e.text.len() {
+            let replacement = if op == 'c' && lines && range.end < e.text.len()
+            {
                 "\n"
             } else {
                 ""

@@ -9,7 +9,9 @@ use std::{
 mod tests;
 
 /// 受信外部编辑器；参数直接传给进程，正文路径作为最后一个参数。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// 显式argv优先于VISUAL、EDITOR和平台发现；空数组表示自动发现。
@@ -41,7 +43,9 @@ impl Settings {
             || self.argv.iter().any(|a| a.contains('\0') || a.len() > 4096)
             || self.argv.first().is_some_and(|a| a.trim().is_empty())
         {
-            return Err(Error::Configuration("external_editor.argv 无效".into()));
+            return Err(Error::Configuration(
+                "external_editor.argv 无效".into(),
+            ));
         }
         Ok(())
     }
@@ -86,7 +90,8 @@ impl Settings {
             }
         }
         Err(Error::Configuration(
-            "未发现外部编辑器；设置 external_editor.argv、VISUAL 或 EDITOR".into(),
+            "未发现外部编辑器；设置 external_editor.argv、VISUAL 或 EDITOR"
+                .into(),
         ))
     }
 }
@@ -159,8 +164,11 @@ impl Temporary {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
-                .map_err(io_failure)?;
+            std::fs::set_permissions(
+                directory.path(),
+                std::fs::Permissions::from_mode(0o700),
+            )
+            .map_err(io_failure)?;
         }
         let path = directory.path().join("draft.md");
         let mut options = std::fs::OpenOptions::new();
@@ -179,7 +187,8 @@ impl Temporary {
         })
     }
     pub fn read(&self) -> std::result::Result<String, Failure> {
-        let metadata = std::fs::symlink_metadata(&self.path).map_err(io_failure)?;
+        let metadata =
+            std::fs::symlink_metadata(&self.path).map_err(io_failure)?;
         if !metadata.is_file() {
             return Err(Failure::InvalidFile);
         }
@@ -233,12 +242,16 @@ pub(crate) enum Target {
 }
 impl crate::Ui {
     pub(crate) fn report_editor_failure(&mut self, failure: Failure) {
-        self.message = self
-            .translation
-            .fields(failure.message_id(), [("diagnostic", failure.to_string())]);
+        self.message = self.translation.fields(
+            failure.message_id(),
+            [("diagnostic", failure.to_string())],
+        );
         self.editor_failure = Some(failure);
     }
-    pub(crate) fn request_external_editor(&mut self, role: Option<&str>) -> Result<()> {
+    pub(crate) fn request_external_editor(
+        &mut self,
+        role: Option<&str>,
+    ) -> Result<()> {
         if self.editor_request.is_some() {
             return Err(Error::InvalidTransition("外部编辑器已在等待".into()));
         }
@@ -248,37 +261,38 @@ impl crate::Ui {
             .ok_or_else(|| Error::Unknown("Window".into()))?;
         let buffer = self.desktop.window(window).unwrap().buffer;
         let revision = self.desktop.buffer(buffer).unwrap().revision;
-        let (text, target) = if let Some(name) = role {
-            let original = self
-                .snapshot
-                .roles
-                .get(name)
-                .cloned()
-                .ok_or_else(|| Error::Unknown(format!("role:{name}")))?;
-            (
-                original.system_prompt.clone(),
-                Target::Role {
-                    window,
-                    buffer,
-                    revision,
-                    original,
-                },
-            )
-        } else {
-            if !self.focused_editable() {
-                return Err(Error::InvalidTransition("当前窗口没有可编辑草稿".into()));
-            }
-            let original = self.pane().editor.text.clone();
-            (
-                original.clone(),
-                Target::Draft {
-                    window,
-                    buffer,
-                    revision,
-                    original,
-                },
-            )
-        };
+        let (text, target) =
+            if let Some(name) = role {
+                let original =
+                    self.snapshot.roles.get(name).cloned().ok_or_else(
+                        || Error::Unknown(format!("role:{name}")),
+                    )?;
+                (
+                    original.system_prompt.clone(),
+                    Target::Role {
+                        window,
+                        buffer,
+                        revision,
+                        original,
+                    },
+                )
+            } else {
+                if !self.focused_editable() {
+                    return Err(Error::InvalidTransition(
+                        "当前窗口没有可编辑草稿".into(),
+                    ));
+                }
+                let original = self.pane().editor.text.clone();
+                (
+                    original.clone(),
+                    Target::Draft {
+                        window,
+                        buffer,
+                        revision,
+                        original,
+                    },
+                )
+            };
         self.editor_request = Some(Request {
             argv: self.editor_settings.command()?,
             text,
@@ -345,11 +359,13 @@ impl crate::Ui {
                 self.message = self.translation.label("editor-applied");
                 Ok(None)
             }
-            Target::Role { original, .. } => Ok(Some(magumu_agent::Command::UpdateRolePrompt {
-                role: original.name.clone(),
-                expected: original,
-                prompt: text,
-            })),
+            Target::Role { original, .. } => {
+                Ok(Some(magumu_agent::Command::UpdateRolePrompt {
+                    role: original.name.clone(),
+                    expected: original,
+                    prompt: text,
+                }))
+            }
         }
     }
 }

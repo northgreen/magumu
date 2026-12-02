@@ -27,7 +27,9 @@ pub fn type_name(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     parse_identity(attributes[0])
 }
 
-fn parse_identity(attribute: &Attribute) -> syn::Result<proc_macro2::TokenStream> {
+fn parse_identity(
+    attribute: &Attribute,
+) -> syn::Result<proc_macro2::TokenStream> {
     let mut name = None;
     let mut version = None;
     attribute.parse_nested_meta(|meta| {
@@ -46,8 +48,10 @@ fn parse_identity(attribute: &Attribute) -> syn::Result<proc_macro2::TokenStream
         }
         Ok(())
     })?;
-    let name = name.ok_or_else(|| syn::Error::new_spanned(attribute, "缺少 name"))?;
-    let version = version.ok_or_else(|| syn::Error::new_spanned(attribute, "缺少 version"))?;
+    let name =
+        name.ok_or_else(|| syn::Error::new_spanned(attribute, "缺少 name"))?;
+    let version = version
+        .ok_or_else(|| syn::Error::new_spanned(attribute, "缺少 version"))?;
     let text = name.value();
     if text.is_empty()
         || !text
@@ -80,7 +84,9 @@ fn reject_nested_attributes(input: &DeriveInput) -> syn::Result<()> {
             }
             Ok(())
         }
-        Data::Union(data) => reject_fields(&syn::Fields::Named(data.fields.clone())),
+        Data::Union(data) => {
+            reject_fields(&syn::Fields::Named(data.fields.clone()))
+        }
     }
 }
 

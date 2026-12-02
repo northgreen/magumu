@@ -1,5 +1,7 @@
 //! Keymap定义服务；只发布已编译规则，输入状态仍由Desktop单写者维护
-use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, component_interface,
+};
 use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
 /// 已编译键位定义的只读接口；文件配置仍为version1
@@ -45,7 +47,9 @@ struct KeymapService {
 }
 #[component_interface(namespace = "ui", name = "keymaps", version = 2)]
 impl KeymapService {
-    pub fn snapshot(&self) -> composition_compat::Result<crate::keymap::Config> {
+    pub fn snapshot(
+        &self,
+    ) -> composition_compat::Result<crate::keymap::Config> {
         Ok(self.directory.borrow().compiled.config.clone())
     }
 }

@@ -87,7 +87,9 @@ impl ConfigSnapshot {
 ///
 /// 显式选择不叠加全局/项目文件；自动模式忽略缺失层并记录未信任层
 /// 重复键、未知字段、版本、路径边界或提示词读取失败返回 SourceError
-pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> {
+pub fn load_config(
+    selection: &ConfigSelection,
+) -> SourceResult<ConfigSnapshot> {
     let _compilation = composition_config::CompilationScope::enter();
     let mut state = ConfigSnapshot::demo();
     let merge_policy = builtin_merge_policy();
@@ -95,7 +97,8 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
         .explicit
         .as_ref()
         .or(selection.environment.as_ref());
-    let mut merged = serde_json::to_value(Config::demo()).expect("demo serializes");
+    let mut merged =
+        serde_json::to_value(Config::demo()).expect("demo serializes");
     if let Some(path) = explicit {
         let base = path
             .parent()
@@ -104,14 +107,20 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
         merged = load_layer(path, base, &mut state, merge_policy)?;
     } else {
         apply_optional(
-            &super::selection::standard(&selection.directories.config, "config")?,
+            &super::selection::standard(
+                &selection.directories.config,
+                "config",
+            )?,
             &selection.directories.config,
             &mut merged,
             &mut state,
             merge_policy,
         )?;
         if selection.project_trusted {
-            let path = super::selection::standard(&selection.project.join(".magumu"), "config")?;
+            let path = super::selection::standard(
+                &selection.project.join(".magumu"),
+                "config",
+            )?;
             apply_optional(
                 &path,
                 &selection.project,
@@ -163,8 +172,11 @@ fn apply_optional(
     let mut candidate = merged.clone();
     policy.merge(&mut candidate, layer);
     validate_document(&candidate, false, state)?;
-    let _: Config = serde_json::from_value(discovery::startup_document(&candidate))
-        .map_err(|_| source_failure(state, "", "typed configuration decode failed"))?;
+    let _: Config =
+        serde_json::from_value(discovery::startup_document(&candidate))
+            .map_err(|_| {
+                source_failure(state, "", "typed configuration decode failed")
+            })?;
     *merged = candidate;
     Ok(())
 }
@@ -175,8 +187,10 @@ fn load_layer(
     policy: &composition_config::MergePolicy,
 ) -> SourceResult<Value> {
     let (text, canonical) = read_raw_text(path, root)?;
-    let parsed = composition_config::ParsedDocument::parse(&text)
-        .map_err(|error| SourceError::document(SourceErrorKind::InvalidJson, path, error))?;
+    let parsed =
+        composition_config::ParsedDocument::parse(&text).map_err(|error| {
+            SourceError::document(SourceErrorKind::InvalidJson, path, error)
+        })?;
     let mut layer = parsed.value().clone();
     if !layer.is_object() {
         return Err(SourceError::document(
@@ -242,10 +256,15 @@ fn load_layer(
     Ok(layer)
 }
 fn decode(value: &Value, state: &ConfigSnapshot) -> SourceResult<Config> {
-    Config::from_document(discovery::startup_document(value))
-        .map_err(|_| source_failure(state, "", "typed configuration validation failed"))
+    Config::from_document(discovery::startup_document(value)).map_err(|_| {
+        source_failure(state, "", "typed configuration validation failed")
+    })
 }
-fn source_failure(state: &ConfigSnapshot, pointer: &str, reason: &str) -> SourceError {
+fn source_failure(
+    state: &ConfigSnapshot,
+    pointer: &str,
+    reason: &str,
+) -> SourceError {
     if let Some(source) = state
         .sources
         .iter()
@@ -261,9 +280,14 @@ fn source_failure(state: &ConfigSnapshot, pointer: &str, reason: &str) -> Source
     }
     SourceError::new(SourceErrorKind::InvalidConfig, Path::new("<builtin>"))
 }
-fn validate_document(value: &Value, final_layer: bool, state: &ConfigSnapshot) -> SourceResult<()> {
-    let catalog = discovery::catalog(value)
-        .map_err(|_| source_failure(state, "", "configuration discovery failed"))?;
+fn validate_document(
+    value: &Value,
+    final_layer: bool,
+    state: &ConfigSnapshot,
+) -> SourceResult<()> {
+    let catalog = discovery::catalog(value).map_err(|_| {
+        source_failure(state, "", "configuration discovery failed")
+    })?;
     let definition = if final_layer {
         catalog.compile()
     } else {
@@ -292,18 +316,27 @@ fn validate_document(value: &Value, final_layer: bool, state: &ConfigSnapshot) -
 }
 
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
-    if let Some(providers) = layer.get_mut("providers").and_then(Value::as_array_mut) {
+    if let Some(providers) =
+        layer.get_mut("providers").and_then(Value::as_array_mut)
+    {
         for provider in providers {
-            if let Some(models) = provider.get_mut("models").and_then(Value::as_array_mut) {
+            if let Some(models) =
+                provider.get_mut("models").and_then(Value::as_array_mut)
+            {
                 for model in models {
                     if let Some(path) = model.get_mut("prompt_file")
                         && let Some(text) = path.as_str()
                         && Path::new(text).is_relative()
                     {
                         let resolved = base.join(text);
-                        *path = Value::from(resolved.to_str().ok_or_else(|| {
-                            SourceError::new(SourceErrorKind::InvalidEncoding, base)
-                        })?);
+                        *path = Value::from(resolved.to_str().ok_or_else(
+                            || {
+                                SourceError::new(
+                                    SourceErrorKind::InvalidEncoding,
+                                    base,
+                                )
+                            },
+                        )?);
                     }
                 }
             }
@@ -318,15 +351,18 @@ fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
                 && Path::new(text).is_relative()
             {
                 if text.is_empty() {
-                    return Err(SourceError::new(SourceErrorKind::InvalidConfig, base));
+                    return Err(SourceError::new(
+                        SourceErrorKind::InvalidConfig,
+                        base,
+                    ));
                 }
-                let resolved = std::path::absolute(base.join(text))
-                    .map_err(|_| SourceError::new(SourceErrorKind::InvalidScope, base))?;
-                *path = Value::from(
-                    resolved
-                        .to_str()
-                        .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidEncoding, base))?,
-                );
+                let resolved =
+                    std::path::absolute(base.join(text)).map_err(|_| {
+                        SourceError::new(SourceErrorKind::InvalidScope, base)
+                    })?;
+                *path = Value::from(resolved.to_str().ok_or_else(|| {
+                    SourceError::new(SourceErrorKind::InvalidEncoding, base)
+                })?);
             }
         }
     }
@@ -336,7 +372,9 @@ fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
         ("/catalogs", "path"),
         ("/localization/resources", "path"),
     ] {
-        let Some(entries) = layer.pointer_mut(array).and_then(Value::as_array_mut) else {
+        let Some(entries) =
+            layer.pointer_mut(array).and_then(Value::as_array_mut)
+        else {
             continue;
         };
         for entry in entries {
@@ -345,9 +383,9 @@ fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
                 && Path::new(text).is_relative()
             {
                 let resolved = base.join(text);
-                let resolved = resolved
-                    .to_str()
-                    .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidEncoding, base))?;
+                let resolved = resolved.to_str().ok_or_else(|| {
+                    SourceError::new(SourceErrorKind::InvalidEncoding, base)
+                })?;
                 *path = Value::from(resolved);
             }
         }
@@ -364,7 +402,10 @@ fn load_prompts(state: &mut ConfigSnapshot) -> SourceResult<()> {
                 .unwrap_or(Path::new("."));
             let (text, _) = read_text(path, root)?;
             if text.trim().is_empty() {
-                return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
+                return Err(SourceError::new(
+                    SourceErrorKind::InvalidConfig,
+                    path,
+                ));
             }
             role.system_prompt = text;
         }
@@ -386,7 +427,13 @@ fn record_winners(
     if let Some(object) = value.as_object() {
         for (name, value) in object {
             let name = name.replace('~', "~0").replace('/', "~1");
-            record_winners(value, &format!("{key}/{name}"), path, winners, policy);
+            record_winners(
+                value,
+                &format!("{key}/{name}"),
+                path,
+                winners,
+                policy,
+            );
         }
     } else {
         winners.insert(key.into(), path.into());

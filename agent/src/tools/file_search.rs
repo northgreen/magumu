@@ -82,9 +82,9 @@ async fn inventory(ctx: &ToolContext, root: PathBuf) -> Result<Vec<PathBuf>> {
             continue;
         }
         if !meta.is_dir()
-            || path
-                .file_name()
-                .is_some_and(|name| name == ".git" || name == ".jj" || name == "target")
+            || path.file_name().is_some_and(|name| {
+                name == ".git" || name == ".jj" || name == "target"
+            })
         {
             continue;
         }
@@ -108,7 +108,11 @@ fn cancelled(ctx: &ToolContext) -> Result<()> {
     }
     Ok(())
 }
-async fn stamp(ctx: &ToolContext, files: &[PathBuf], args: &Args) -> Result<String> {
+async fn stamp(
+    ctx: &ToolContext,
+    files: &[PathBuf],
+    args: &Args,
+) -> Result<String> {
     let mut hash = Sha256::new();
     hash.update(args.path.as_bytes());
     hash.update([0]);
@@ -118,14 +122,17 @@ async fn stamp(ctx: &ToolContext, files: &[PathBuf], args: &Args) -> Result<Stri
         cancelled(ctx)?;
         hash.update(path.as_os_str().as_encoded_bytes());
         hash.update([0]);
-        hash.update(super::file_read::version(&tokio::fs::metadata(path).await?).as_bytes());
+        hash.update(
+            super::file_read::version(&tokio::fs::metadata(path).await?)
+                .as_bytes(),
+        );
     }
     Ok(format!("{:x}", hash.finalize()))
 }
 
 pub(super) async fn search(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let args: Args =
-        serde_json::from_value(args).map_err(|error| Error::InvalidArguments(error.to_string()))?;
+    let args: Args = serde_json::from_value(args)
+        .map_err(|error| Error::InvalidArguments(error.to_string()))?;
     if args.query.is_empty()
         || args.query.contains(['\r', '\n'])
         || args.query.len() > 4096
@@ -135,7 +142,12 @@ pub(super) async fn search(ctx: &ToolContext, args: Value) -> Result<Value> {
     {
         return Err(Error::InvalidArguments("搜索参数超出literal范围".into()));
     }
-    let root = crate::components::workspace::resolve_tool(ctx, args.path.clone(), false).await?;
+    let root = crate::components::workspace::resolve_tool(
+        ctx,
+        args.path.clone(),
+        false,
+    )
+    .await?;
     let files = inventory(ctx, root).await?;
     let version = stamp(ctx, &files, &args).await?;
     let mut cursor = args.cursor.clone().unwrap_or(Cursor {
@@ -226,7 +238,8 @@ fn scan_lines(
     matches: &mut Vec<Value>,
 ) {
     let context = args.context.unwrap_or(0);
-    while cursor.line < lines.len() && matches.len() < args.limit.unwrap_or(50) {
+    while cursor.line < lines.len() && matches.len() < args.limit.unwrap_or(50)
+    {
         let line = cursor.line;
         cursor.line += 1;
         if !lines[line].contains(&args.query) {

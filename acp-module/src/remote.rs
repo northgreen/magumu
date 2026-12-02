@@ -34,12 +34,13 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
     let stopped = cancellation.clone();
     let signal = context
         .publish(std::rc::Rc::new(
-            magumu_agent::module_capabilities::cancellation::StopSignal::new(move || {
-                stopped.cancel()
-            }),
+            magumu_agent::module_capabilities::cancellation::StopSignal::new(
+                move || stopped.cancel(),
+            ),
         ))
         .map_err(foreign)?;
-    let observer = ObserverClient::new(observer.object, context).map_err(foreign)?;
+    let observer =
+        ObserverClient::new(observer.object, context).map_err(foreign)?;
     {
         let _turn = lane.lock().await;
         observer
@@ -57,7 +58,8 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
     let cancelled = cancellation.clone();
     let pending = crate::callbacks::Pending::default();
     let permission_pending = pending.clone();
-    let session_owner = std::sync::Arc::new(std::sync::Mutex::new(None::<SessionId>));
+    let session_owner =
+        std::sync::Arc::new(std::sync::Mutex::new(None::<SessionId>));
     let update_owner = session_owner.clone();
     let permission_owner = session_owner.clone();
     let connection =
@@ -211,9 +213,13 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
         {
             match event {
                 Event::InvalidSession => {
-                    return Err(Error::Protocol("ACP更新引用了其他会话".into()));
+                    return Err(Error::Protocol(
+                        "ACP更新引用了其他会话".into(),
+                    ));
                 }
-                Event::Update(notification) => update(&observer, notification).await?,
+                Event::Update(notification) => {
+                    update(&observer, notification).await?
+                }
                 Event::Permission(request, answer) => {
                     let observer = observer.clone();
                     pending.push(Box::pin(async move {
@@ -222,11 +228,16 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                             .kind
                             .map(|kind| format!("{kind:?}"))
                             .unwrap_or_else(|| "Other".into());
-                        let input =
-                            Data::from_json(fields.raw_input.unwrap_or(serde_json::Value::Null));
+                        let input = Data::from_json(
+                            fields.raw_input.unwrap_or(serde_json::Value::Null),
+                        );
                         let allowed = match input {
                             Ok(input) => observer
-                                .permission(request.tool_call.tool_call_id.to_string(), kind, input)
+                                .permission(
+                                    request.tool_call.tool_call_id.to_string(),
+                                    kind,
+                                    input,
+                                )
                                 .await
                                 .ok()
                                 .and_then(|result| result.ok())
@@ -277,11 +288,16 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
     driver.await
 }
 
-async fn update(observer: &Observed, notification: SessionNotification) -> Result<()> {
+async fn update(
+    observer: &Observed,
+    notification: SessionNotification,
+) -> Result<()> {
     match notification.update {
         SessionUpdate::AgentMessageChunk(chunk) => {
             let ContentBlock::Text(text) = chunk.content else {
-                return Err(Error::Protocol("外部Agent输出了未支持的内容".into()));
+                return Err(Error::Protocol(
+                    "外部Agent输出了未支持的内容".into(),
+                ));
             };
             observer.text(text.text).await.map_err(foreign)??;
         }
@@ -290,8 +306,10 @@ async fn update(observer: &Observed, notification: SessionNotification) -> Resul
                 id: call.tool_call_id.to_string(),
                 title: call.title,
                 status: status(call.status),
-                input: Data::from_json(call.raw_input.unwrap_or_default()).map_err(foreign)?,
-                output: Data::from_json(call.raw_output.unwrap_or_default()).map_err(foreign)?,
+                input: Data::from_json(call.raw_input.unwrap_or_default())
+                    .map_err(foreign)?,
+                output: Data::from_json(call.raw_output.unwrap_or_default())
+                    .map_err(foreign)?,
             };
             observer.report(report).await.map_err(foreign)??;
         }
@@ -300,10 +318,14 @@ async fn update(observer: &Observed, notification: SessionNotification) -> Resul
                 id: call.tool_call_id.to_string(),
                 title: call.fields.title.unwrap_or_else(|| "远端操作".into()),
                 status: status(call.fields.status.unwrap_or_default()),
-                input: Data::from_json(call.fields.raw_input.unwrap_or_default())
-                    .map_err(foreign)?,
-                output: Data::from_json(call.fields.raw_output.unwrap_or_default())
-                    .map_err(foreign)?,
+                input: Data::from_json(
+                    call.fields.raw_input.unwrap_or_default(),
+                )
+                .map_err(foreign)?,
+                output: Data::from_json(
+                    call.fields.raw_output.unwrap_or_default(),
+                )
+                .map_err(foreign)?,
             };
             observer.report(report).await.map_err(foreign)??;
         }
@@ -347,11 +369,17 @@ fn poll_permissions(
     }
 }
 impl Observed {
-    async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
+    async fn text(
+        &self,
+        text: String,
+    ) -> composition_compat::Result<Result<()>> {
         let _turn = self.lane.lock().await;
         self.client.text(text).await
     }
-    async fn report(&self, report: execution::Report) -> composition_compat::Result<Result<()>> {
+    async fn report(
+        &self,
+        report: execution::Report,
+    ) -> composition_compat::Result<Result<()>> {
         let _turn = self.lane.lock().await;
         self.client.report(report).await
     }

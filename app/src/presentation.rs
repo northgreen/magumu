@@ -13,6 +13,8 @@ pub async fn configure(ui: &DesktopSession, config: ThemeConfig) -> Result<()> {
     appearance
         .configure(appearance.theme().revision, config.into())
         .await
-        .map_err(|error| Error::Configuration(format!("主题配置失败：{error}")))?;
+        .map_err(|error| {
+            Error::Configuration(format!("主题配置失败：{error}"))
+        })?;
     Ok(())
 }

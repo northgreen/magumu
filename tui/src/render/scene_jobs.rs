@@ -54,7 +54,11 @@ impl Job {
             cache.layout.clone()
         } else {
             let offsets = self.key.offsets.iter().copied().collect();
-            Arc::new(Arc::make_mut(&mut engine).layout(&self.tree, self.key.area, &offsets)?)
+            Arc::new(Arc::make_mut(&mut engine).layout(
+                &self.tree,
+                self.key.area,
+                &offsets,
+            )?)
         };
         let mut cells = Buffer::empty(self.key.area);
         paint::paint(&self.tree, &layout, &self.theme, &mut cells)?;
@@ -115,8 +119,9 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
             .filter(|buffer| buffer.content.scene.is_some())
             .map(|buffer| buffer.id)
             .collect::<std::collections::BTreeSet<_>>();
-        ui.scene_views
-            .retain(|(window, buffer), _| windows.contains(window) && buffers.contains(buffer));
+        ui.scene_views.retain(|(window, buffer), _| {
+            windows.contains(window) && buffers.contains(buffer)
+        });
         let visible = ui
             .desktop
             .arrange(area)
@@ -158,10 +163,9 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                     key,
                     tree,
                     theme: Arc::new(
-                        ui.appearance
-                            .as_ref()?
-                            .theme()
-                            .with_focus(ui.desktop.focused() == Some(window.id)),
+                        ui.appearance.as_ref()?.theme().with_focus(
+                            ui.desktop.focused() == Some(window.id),
+                        ),
                     ),
                     previous: ui.scene_frames.get(&window.id).cloned(),
                 })
@@ -196,7 +200,8 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
         let Some(area) = geometry.get(&window) else {
             continue;
         };
-        if key(&ui, window, view.content_rect(*area)).as_ref() != Some(&attempt) {
+        if key(&ui, window, view.content_rect(*area)).as_ref() != Some(&attempt)
+        {
             continue;
         }
         let mut cached = match result {
@@ -207,7 +212,8 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                 continue;
             }
         };
-        if let Some(view) = ui.scene_views.get_mut(&(window, cached.key.buffer)) {
+        if let Some(view) = ui.scene_views.get_mut(&(window, cached.key.buffer))
+        {
             view.offsets.retain(|id, offset| {
                 let Some(bounds) = cached.layout.scroll_bounds.get(id) else {
                     return false;
@@ -245,7 +251,12 @@ pub(crate) fn current_layout(ui: &Ui, window: WindowId) -> Option<Arc<Layout>> {
     }
     Some(cached.layout.clone())
 }
-pub(crate) fn draw(frame: &mut ratatui::Frame, ui: &Ui, window: WindowId, area: Rect) {
+pub(crate) fn draw(
+    frame: &mut ratatui::Frame,
+    ui: &Ui,
+    window: WindowId,
+    area: Rect,
+) {
     if let Some(cached) = ui.scene_frames.get(&window)
         && cached.cells.area == area
     {

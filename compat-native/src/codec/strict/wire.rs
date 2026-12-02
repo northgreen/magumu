@@ -13,7 +13,9 @@ struct CapabilityFields {
     contract: Option<composition_compat::Contract>,
 }
 impl<'de> Deserialize<'de> for Capability {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
         let fields: CapabilityFields = object(deserializer)?;
         Ok(Self {
             id: fields.id,
@@ -54,7 +56,9 @@ struct VariantFields {
 }
 
 impl<'de> Deserialize<'de> for Wire {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
         let fields: WireFields = object(deserializer)?;
         Ok(fields.into())
     }

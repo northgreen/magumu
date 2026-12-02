@@ -23,7 +23,8 @@ mod schema;
 mod schema_tests;
 pub mod theme;
 pub use components::{
-    ComponentBackend, ComponentConfig, ComponentTarget, resolve_component_versions,
+    ComponentBackend, ComponentConfig, ComponentTarget,
+    resolve_component_versions,
 };
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
 use schemars::JsonSchema;
@@ -122,7 +123,8 @@ impl Role {
         }
         if self.name.trim().is_empty()
             || self.name.chars().any(char::is_control)
-            || (self.system_prompt.trim().is_empty() && self.system_prompt_file.is_none())
+            || (self.system_prompt.trim().is_empty()
+                && self.system_prompt_file.is_none())
         {
             return Err(Error::Configuration(
                 "role name/prompt must not be empty".into(),
@@ -195,13 +197,15 @@ impl<'de> serde::Deserialize<'de> for Config {
                 agent.insert(key.clone(), value);
             }
         }
-        let agent =
-            serde_json::from_value(serde_json::Value::Object(agent)).map_err(D::Error::custom)?;
+        let agent = serde_json::from_value(serde_json::Value::Object(agent))
+            .map_err(D::Error::custom)?;
         if object.contains_key("version") {
             return Err(D::Error::custom("请删除应用配置根字段 version"));
         }
         let theme = match object.remove("theme") {
-            Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
+            Some(value) => {
+                serde_json::from_value(value).map_err(D::Error::custom)?
+            }
             None => theme::ThemeConfig::default(),
         };
         let network_audit = object
@@ -217,12 +221,15 @@ impl<'de> serde::Deserialize<'de> for Config {
             .map_err(D::Error::custom)?
             .unwrap_or_default();
         let knowledge = match object.remove("knowledge") {
-            Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
+            Some(value) => {
+                serde_json::from_value(value).map_err(D::Error::custom)?
+            }
             None => magumu_knowledge::MaintenanceConfig::default(),
         };
-        let components =
-            serde_json::from_value(object.remove("components").unwrap_or(serde_json::json!([])))
-                .map_err(D::Error::custom)?;
+        let components = serde_json::from_value(
+            object.remove("components").unwrap_or(serde_json::json!([])),
+        )
+        .map_err(D::Error::custom)?;
         if let Some(key) = object.keys().next() {
             return Err(D::Error::custom(format!("unknown field `{key}`")));
         }
@@ -309,10 +316,9 @@ impl Config {
     /// 从已通过重复键检查的配置边界构造启动类型。
     pub fn from_document(value: serde_json::Value) -> Result<Self> {
         let c: Self = serde_json::from_value(value)?;
-        if c.roles
-            .iter()
-            .any(|r| r.system_prompt_file.is_some() && !r.system_prompt.is_empty())
-        {
+        if c.roles.iter().any(|r| {
+            r.system_prompt_file.is_some() && !r.system_prompt.is_empty()
+        }) {
             return Err(Error::Configuration(
                 "choose system_prompt or system_prompt_file, not both".into(),
             ));
@@ -324,9 +330,12 @@ impl Config {
     ///
     /// 不负责自动发现/项目信任；文件错误为 Io，格式/大小/空提示词为 Configuration
     pub fn load(path: &Path) -> Result<Self> {
-        let mut document = composition_config::ParsedDocument::parse(&read_config_text(path)?)
-            .map_err(|error| Error::Configuration(format!("{}:{error}", path.display())))?
-            .into_value();
+        let mut document =
+            composition_config::ParsedDocument::parse(&read_config_text(path)?)
+                .map_err(|error| {
+                    Error::Configuration(format!("{}:{error}", path.display()))
+                })?
+                .into_value();
         if let Some(catalogs) = document
             .get_mut("catalogs")
             .and_then(serde_json::Value::as_array_mut)
@@ -354,13 +363,19 @@ impl Config {
             if let Some(file) = &role.system_prompt_file {
                 if !role.system_prompt.is_empty() {
                     return Err(Error::Configuration(
-                        "choose system_prompt or system_prompt_file, not both".into(),
+                        "choose system_prompt or system_prompt_file, not both"
+                            .into(),
                     ));
                 }
-                let text = read_config_text(&path.parent().unwrap_or(Path::new(".")).join(file))?;
-                role.system_prompt = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
+                let text = read_config_text(
+                    &path.parent().unwrap_or(Path::new(".")).join(file),
+                )?;
+                role.system_prompt =
+                    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
                 if role.system_prompt.trim().is_empty() {
-                    return Err(Error::Configuration("empty prompt file".into()));
+                    return Err(Error::Configuration(
+                        "empty prompt file".into(),
+                    ));
                 }
             }
         }
@@ -378,8 +393,10 @@ impl Config {
         self.agent.validate()?;
         self.theme.validate()?;
         self.retrieval.validate_project_budget(&self.knowledge)?;
-        magumu_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
-            .map_err(|error| Error::Configuration(error.to_string()))?;
+        magumu_knowledge::MaintenanceConfig::parse_json(
+            &serde_json::to_string(&self.knowledge)?,
+        )
+        .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;
         let provider_models = self
             .providers
@@ -417,7 +434,10 @@ impl Config {
     }
     /// 启动时投影知识所需输入，不让后台持有全局配置。
     pub fn knowledge_settings(&self) -> crate::knowledge::KnowledgeSettings {
-        crate::knowledge::KnowledgeSettings::new(self.knowledge.clone(), &self.agent)
+        crate::knowledge::KnowledgeSettings::new(
+            self.knowledge.clone(),
+            &self.agent,
+        )
     }
 }
 
@@ -452,8 +472,8 @@ fn read_config_text(path: &Path) -> Result<String> {
     if bytes.len() as u64 > LIMIT {
         return Err(Error::Configuration("配置来源超过 2 MiB".into()));
     }
-    let text =
-        String::from_utf8(bytes).map_err(|_| Error::Configuration("配置来源不是 UTF-8".into()))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Error::Configuration("配置来源不是 UTF-8".into()))?;
     Ok(text)
 }
 /// 工作区输入值；实际访问边界由 workspace_root/resolve 规范化校验

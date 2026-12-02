@@ -21,7 +21,9 @@ pub(crate) fn copy_cells(source: &Buffer, target: &mut Buffer, clip: Rect) {
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
             let cell = &source[(x, y)];
-            if usize::from(x) + cell.symbol().width() <= usize::from(area.right()) {
+            if usize::from(x) + cell.symbol().width()
+                <= usize::from(area.right())
+            {
                 target[(x, y)] = cell.clone();
             }
         }
@@ -40,8 +42,8 @@ pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
             if old_width <= new_width {
                 continue;
             }
-            for trailing in
-                x.saturating_add(new_width)..x.saturating_add(old_width).min(area.right())
+            for trailing in x.saturating_add(new_width)
+                ..x.saturating_add(old_width).min(area.right())
             {
                 let cell = &mut next[(trailing, y)];
                 // 缓存会跨帧复制此格：AlwaysUpdate 会让相同画面持续写终端。
@@ -63,7 +65,8 @@ pub fn paint(
     buffer: &mut Buffer,
 ) -> Result<Vec<String>> {
     super::statistics::paint();
-    if tree.revision() != layout.revision || !std::sync::Arc::ptr_eq(&tree.identity, &layout.scene)
+    if tree.revision() != layout.revision
+        || !std::sync::Arc::ptr_eq(&tree.identity, &layout.scene)
     {
         return Err(invalid("显示树与布局版本不一致"));
     }
@@ -105,7 +108,8 @@ pub fn paint(
                 let Some(rows) = layout.text.get(&node.id) else {
                     continue;
                 };
-                let first = (i64::from(visible.y) - placement.region.y).max(0) as usize;
+                let first =
+                    (i64::from(visible.y) - placement.region.y).max(0) as usize;
                 let end = first
                     .saturating_add(usize::from(visible.height))
                     .min(rows.len());
@@ -120,23 +124,34 @@ pub fn paint(
                         let style = fragment
                             .highlight
                             .as_ref()
-                            .map_or(style, |group| resolve(theme, group, &mut missing, style));
-                        let style = fragment.groups.iter().fold(style, |style, group| {
-                            resolve(theme, group, &mut missing, style)
-                        });
+                            .map_or(style, |group| {
+                                resolve(theme, group, &mut missing, style)
+                            });
+                        let style = fragment.groups.iter().fold(
+                            style,
+                            |style, group| {
+                                resolve(theme, group, &mut missing, style)
+                            },
+                        );
                         for glyph in fragment.text.graphemes(true) {
                             let width = glyph.width() as i64;
                             if x >= i64::from(visible.x)
                                 && x + width <= i64::from(visible.right())
                                 && width > 0
                             {
-                                buffer[(x as u16, y)].set_symbol(glyph).set_style(style);
+                                buffer[(x as u16, y)]
+                                    .set_symbol(glyph)
+                                    .set_style(style);
                                 // Ratatui重置宽字占位格，必须恢复背景，不能在Box内出现样式孔洞
-                                for column in 1..width.min(i64::from(visible.right()) - x) {
+                                for column in
+                                    1..width.min(i64::from(visible.right()) - x)
+                                {
                                     buffer[((x + column) as u16, y)].reset();
-                                    buffer[((x + column) as u16, y)].set_style(inherited);
+                                    buffer[((x + column) as u16, y)]
+                                        .set_style(inherited);
                                     if let Some(background) = style.bg {
-                                        buffer[((x + column) as u16, y)].set_bg(background);
+                                        buffer[((x + column) as u16, y)]
+                                            .set_bg(background);
                                     }
                                 }
                             }
@@ -145,7 +160,9 @@ pub fn paint(
                     }
                 }
             }
-            Content::Box { border: true, .. } => border(buffer, placement.region, visible, style),
+            Content::Box { border: true, .. } => {
+                border(buffer, placement.region, visible, style)
+            }
             _ => {}
         }
     }
@@ -179,7 +196,12 @@ fn border(buffer: &mut Buffer, region: Region, clip: Rect, style: Style) {
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
             let (px, py) = (i64::from(x), i64::from(y));
-            let symbol = match (px == region.x, px == right, py == region.y, py == bottom) {
+            let symbol = match (
+                px == region.x,
+                px == right,
+                py == region.y,
+                py == bottom,
+            ) {
                 (true, _, true, _) => "┌",
                 (_, true, true, _) => "┐",
                 (true, _, _, true) => "└",

@@ -3,7 +3,10 @@ use base64::Engine;
 use magumu_agent::{ContentBlock, Error, ImageRef, Result, ToolOutput};
 use rmcp::model::CallToolResult;
 
-pub(crate) async fn convert<F, Fut>(result: CallToolResult, mut import: F) -> Result<ToolOutput>
+pub(crate) async fn convert<F, Fut>(
+    result: CallToolResult,
+    mut import: F,
+) -> Result<ToolOutput>
 where
     F: FnMut(Vec<u8>) -> Fut,
     Fut: std::future::Future<Output = Result<ImageRef>>,
@@ -30,9 +33,10 @@ where
         if encoded.len() > 12 * 1024 * 1024 {
             return Err(Error::InvalidOutput("MCP图片超过配额".into()));
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|_| Error::InvalidOutput("MCP图片编码无效".into()))?;
+        let bytes =
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| Error::InvalidOutput("MCP图片编码无效".into()))?;
         let image = import(bytes).await?;
         if item["mimeType"] != image.mime {
             return Err(Error::InvalidOutput("MCP图片MIME与内容矛盾".into()));

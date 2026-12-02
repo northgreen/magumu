@@ -18,7 +18,8 @@ impl KnowledgeStore {
         now_ms: u64,
     ) -> Result<()> {
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing: Option<String> = tx
             .query_row(
                 "SELECT payload FROM publications WHERE job=?1 AND generation=?2",
@@ -42,7 +43,9 @@ impl KnowledgeStore {
                 "Historian不能发布空摘要或多个覆盖候选".into(),
             ));
         }
-        if publication.lease.job != kind.key() || publication.actions.len() > 100 {
+        if publication.lease.job != kind.key()
+            || publication.actions.len() > 100
+        {
             return Err(Error::Invalid("任务类型或发布数量无效".into()));
         }
         self.authorize(&tx, principal, &publication.sources)?;
@@ -93,7 +96,9 @@ impl KnowledgeStore {
                 },
             ) => {
                 let entry = self.checked(tx, principal, *id, *revision)?;
-                if entry.state != EntryState::Pending || *next_check_ms > i64::MAX as u64 {
+                if entry.state != EntryState::Pending
+                    || *next_check_ms > i64::MAX as u64
+                {
                     return Err(Error::Conflict);
                 }
                 Ok(())
@@ -120,13 +125,16 @@ impl KnowledgeStore {
                 self.checked(tx, principal, *id, *revision)?;
                 require_evidence(reason)
             }
-            (JobKind::Deduplicate, MaintenanceAction::Deduplicate { originals, draft }) => {
-                self.validate_merge(tx, principal, originals, draft)
-            }
+            (
+                JobKind::Deduplicate,
+                MaintenanceAction::Deduplicate { originals, draft },
+            ) => self.validate_merge(tx, principal, originals, draft),
             (JobKind::ExtractPrimer, MaintenanceAction::Primer(draft)) => {
                 if !matches!(&draft.kind, EntryKind::Primer { question } if !question.trim().is_empty())
                 {
-                    return Err(Error::Invalid("primer需问题和证据锚点".into()));
+                    return Err(Error::Invalid(
+                        "primer需问题和证据锚点".into(),
+                    ));
                 }
                 self.validate_draft(tx, principal, draft)
             }
@@ -243,21 +251,35 @@ impl KnowledgeStore {
                 entry.revision += 1;
                 persist(tx, &entry)
             }
-            MaintenanceAction::Primer(draft) => insert_draft(tx, draft).map(|_| ()),
+            MaintenanceAction::Primer(draft) => {
+                insert_draft(tx, draft).map(|_| ())
+            }
             MaintenanceAction::Deduplicate { originals, draft } => {
-                merge_in_transaction(self, tx, principal, originals, draft.clone()).map(|_| ())
+                merge_in_transaction(
+                    self,
+                    tx,
+                    principal,
+                    originals,
+                    draft.clone(),
+                )
+                .map(|_| ())
             }
             MaintenanceAction::History { .. } => Ok(()),
         }
     }
 }
 
-fn action_sources(db: &rusqlite::Connection, action: &MaintenanceAction) -> Result<Vec<SourceRef>> {
+fn action_sources(
+    db: &rusqlite::Connection,
+    action: &MaintenanceAction,
+) -> Result<Vec<SourceRef>> {
     match action {
         MaintenanceAction::Verify { id, .. }
         | MaintenanceAction::ScheduleCondition { id, .. }
         | MaintenanceAction::Expire { id, .. }
-        | MaintenanceAction::Surface { id, .. } => Ok(crate::store::load(db, *id)?.sources),
+        | MaintenanceAction::Surface { id, .. } => {
+            Ok(crate::store::load(db, *id)?.sources)
+        }
         MaintenanceAction::Deduplicate { originals, draft } => {
             let mut sources = draft.sources.clone();
             for (id, _) in originals {
@@ -276,7 +298,10 @@ fn require_evidence(evidence: &str) -> Result<()> {
     }
     Ok(())
 }
-fn validate_history(prefix: &ClosedPrefix, compartments: &[Compartment]) -> Result<()> {
+fn validate_history(
+    prefix: &ClosedPrefix,
+    compartments: &[Compartment],
+) -> Result<()> {
     if prefix.sources.is_empty()
         || prefix.text.trim().is_empty()
         || prefix.text.len() > 1_048_576

@@ -7,7 +7,8 @@ use magumu_tui::{
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 #[tokio::test]
-async fn typing_and_resize_reuse_content_but_snapshot_and_provider_changes_invalidate() {
+async fn typing_and_resize_reuse_content_but_snapshot_and_provider_changes_invalidate()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();

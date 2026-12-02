@@ -1,7 +1,10 @@
 //! Git/JJ 机器输出解析；空提交、进程故障和 dirty 保留独立语义。
 use super::*;
 impl ProcessRepository {
-    pub(super) async fn read_status(&self, cancel: &CancellationToken) -> Result<Status> {
+    pub(super) async fn read_status(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Status> {
         match self.kind {
             Kind::Git => self.git_status(cancel).await,
             Kind::Jujutsu => self.jj_status(cancel).await,

@@ -56,8 +56,10 @@ pub(super) fn render_completion(
             .highlight_symbol("▸ ")
             .highlight_style(theme(ui).style("ui.selected")),
         Rect::new(inner.x, inner.y, inner.width, inner.height - 1),
-        &mut ListState::default()
-            .with_selected((completion.active || candidates[0].edit.is_none()).then_some(selected)),
+        &mut ListState::default().with_selected(
+            (completion.active || candidates[0].edit.is_none())
+                .then_some(selected),
+        ),
     );
     let command = &candidates[selected];
     frame.render_widget(
@@ -83,7 +85,8 @@ fn candidate_line(ui: &Ui, item: &crate::commands::MenuItem) -> Line<'static> {
         spans.push(Span::styled(
             item.name[range.clone()].to_owned(),
             theme(ui).style("ui.accent").add_modifier(
-                ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED,
+                ratatui::style::Modifier::BOLD
+                    | ratatui::style::Modifier::UNDERLINED,
             ),
         ));
         start = range.end;
@@ -93,7 +96,9 @@ fn candidate_line(ui: &Ui, item: &crate::commands::MenuItem) -> Line<'static> {
         theme(ui).style("ui.accent"),
     ));
     let padding = 12usize
-        .saturating_sub(unicode_width::UnicodeWidthStr::width(item.name.as_str()))
+        .saturating_sub(unicode_width::UnicodeWidthStr::width(
+            item.name.as_str(),
+        ))
         .max(1);
     spans.push(Span::raw(" ".repeat(padding)));
     spans.push(Span::raw(
@@ -145,7 +150,12 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 10)).unwrap();
         terminal
             .draw(|frame| {
-                render_completion(frame, &ui, Rect::new(0, 0, 100, 8), Default::default());
+                render_completion(
+                    frame,
+                    &ui,
+                    Rect::new(0, 0, 100, 8),
+                    Default::default(),
+                );
             })
             .unwrap();
         let text = terminal

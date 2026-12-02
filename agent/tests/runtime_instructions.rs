@@ -55,10 +55,22 @@ fn changing_effective_tools_preserves_system_and_strict_budget() {
         default_policy: None,
     }];
     let (before, _) = builder
-        .build_instructions(&session, &prompt, "runtime-before", &[], &DemoModel)
+        .build_instructions(
+            &session,
+            &prompt,
+            "runtime-before",
+            &[],
+            &DemoModel,
+        )
         .unwrap();
     let (after, tokens) = builder
-        .build_instructions(&session, &prompt, "runtime-after", &tools, &DemoModel)
+        .build_instructions(
+            &session,
+            &prompt,
+            "runtime-after",
+            &tools,
+            &DemoModel,
+        )
         .unwrap();
     assert_eq!(before[0], after[0]);
     assert!(tokens <= builder.budget().unwrap());

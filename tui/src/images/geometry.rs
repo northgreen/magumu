@@ -46,7 +46,8 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
         if let Some(pane) = &buffer.content.pane {
             let count = pane.attachments.len().min(8) as u16;
             let width = inner.width / count.max(1);
-            let height = super::PREVIEW_ROWS.min(inner.height.saturating_sub(2));
+            let height =
+                super::PREVIEW_ROWS.min(inner.height.saturating_sub(2));
             if height == 0 {
                 continue;
             }
@@ -64,22 +65,27 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
         } else {
             let wraps = ui.wrap_cache.borrow();
             let blocks = ui.block_layouts.borrow();
-            let Some(wrap) =
-                wraps.get(&(window.buffer, inner.width.max(1), window.viewport.selection))
+            let Some(wrap) = wraps.get(&(
+                window.buffer,
+                inner.width.max(1),
+                window.viewport.selection,
+            )) else {
+                continue;
+            };
+            let Some(block) = blocks.get(&(window.buffer, inner.width.max(1)))
             else {
                 continue;
             };
-            let Some(block) = blocks.get(&(window.buffer, inner.width.max(1))) else {
-                continue;
-            };
-            if !block.current(buffer.revision) || !wrap.current(buffer.revision) {
+            if !block.current(buffer.revision) || !wrap.current(buffer.revision)
+            {
                 continue;
             }
             for image in block.images() {
                 let row = wrap.screen_line(image.row);
                 let scroll = usize::from(window.viewport.scroll);
                 if row < scroll
-                    || row + usize::from(super::PREVIEW_ROWS) > scroll + usize::from(inner.height)
+                    || row + usize::from(super::PREVIEW_ROWS)
+                        > scroll + usize::from(inner.height)
                 {
                     continue;
                 }
@@ -100,9 +106,9 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
         output.extend(images.into_iter().filter(|image| {
             !image.area.is_empty()
                 && inner.intersection(image.area) == image.area
-                && !windows[index + 1..]
-                    .iter()
-                    .any(|upper| !image.area.intersection(upper.area).is_empty())
+                && !windows[index + 1..].iter().any(|upper| {
+                    !image.area.intersection(upper.area).is_empty()
+                })
         }));
     }
     output

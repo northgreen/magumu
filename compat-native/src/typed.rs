@@ -106,7 +106,10 @@ impl Host {
     /// 发布只读类型化回调；参数/结果转换失败返回错误，不产生逆操作
     ///
     /// handler 及捕获由模块对象表持有，直到 Release、forget_guest 或实例销毁
-    pub fn publish_typed_callback<T: NativeValue + 'static, U: NativeValue + 'static>(
+    pub fn publish_typed_callback<
+        T: NativeValue + 'static,
+        U: NativeValue + 'static,
+    >(
         &self,
         handler: impl Fn(Host, T) -> NativeFuture<U> + 'static,
     ) -> NativeResult<PublishedCallback> {
@@ -120,12 +123,16 @@ impl Host {
         })
     }
     /// 发布对象的类型化分派；契约无效返回错误，value 随对象表条目保留
-    pub fn publish<T: NativeExport>(&self, value: Rc<T>) -> NativeResult<PublishedObject> {
-        PublishedObject::from_wire(
-            self.object(T::native_contract(), move |host, method, args| {
+    pub fn publish<T: NativeExport>(
+        &self,
+        value: Rc<T>,
+    ) -> NativeResult<PublishedObject> {
+        PublishedObject::from_wire(self.object(
+            T::native_contract(),
+            move |host, method, args| {
                 value.clone().native_dispatch(host, method, args)
-            })?,
-        )
+            },
+        )?)
     }
     /// 发布可产生 NativeEffect 的回调，保留业务结果失败时的逆操作回执
     pub fn publish_callback(

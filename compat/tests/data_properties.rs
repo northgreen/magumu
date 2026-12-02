@@ -23,7 +23,8 @@ fn data() -> impl Strategy<Value = Data> {
     leaf.prop_recursive(4, 64, 8, |inner| {
         prop_oneof![
             proptest::collection::vec(inner.clone(), 0..8).prop_map(Data::List),
-            proptest::collection::btree_map(".{0,12}", inner, 0..8).prop_map(Data::Map),
+            proptest::collection::btree_map(".{0,12}", inner, 0..8)
+                .prop_map(Data::Map),
         ]
     })
 }
@@ -32,12 +33,14 @@ fn exactly_equal(left: &Data, right: &Data) -> bool {
     match (left, right) {
         (Data::Float(a), Data::Float(b)) => a.to_bits() == b.to_bits(),
         (Data::List(a), Data::List(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| exactly_equal(a, b))
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| exactly_equal(a, b))
         }
         (Data::Map(a), Data::Map(b)) => {
             a.len() == b.len()
-                && a.iter()
-                    .all(|(key, a)| b.get(key).is_some_and(|b| exactly_equal(a, b)))
+                && a.iter().all(|(key, a)| {
+                    b.get(key).is_some_and(|b| exactly_equal(a, b))
+                })
         }
         _ => left == right,
     }
@@ -47,7 +50,9 @@ fn exactly_equal(left: &Data, right: &Data) -> bool {
 fn json_expected(value: &Data) -> Option<Data> {
     Some(match value {
         Data::Integer(value) if *value >= 0 => Data::Unsigned(*value as u64),
-        Data::List(values) => Data::List(values.iter().map(json_expected).collect::<Option<_>>()?),
+        Data::List(values) => {
+            Data::List(values.iter().map(json_expected).collect::<Option<_>>()?)
+        }
         Data::Map(values) => {
             let mut output = BTreeMap::new();
             for (key, value) in values {

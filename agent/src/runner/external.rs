@@ -86,8 +86,10 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
         guidance,
     };
     let result = async {
-        let object = scope.require(execution::INTERFACE).await.map_err(foreign)?;
-        let client = execution::ExecutionClient::new(object, scope.context()).map_err(foreign)?;
+        let object =
+            scope.require(execution::INTERFACE).await.map_err(foreign)?;
+        let client = execution::ExecutionClient::new(object, scope.context())
+            .map_err(foreign)?;
         client
             .execute(input, ObjectRef::new(observer).map_err(foreign)?)
             .await
@@ -134,14 +136,19 @@ impl crate::coordinator::Engine {
         {
             return Err(Error::Cancelled);
         }
-        let mut selection = self.capabilities.resolve(self.role_of(&agent.role)?)?;
+        let mut selection =
+            self.capabilities.resolve(self.role_of(&agent.role)?)?;
         selection.tools.retain(|tool| tool.name == "acp.bridge");
         let bridge = selection
             .contains("acp.bridge")
             .then(execution_observer::bridge_spec);
         let tools: Vec<_> = bridge.iter().cloned().collect();
         let system = self.context_system(agent, &agent.model, &tools);
-        let live = self.context_runtime(agent, self.snapshot.tasks.get(&execution.task), Some(run));
+        let live = self.context_runtime(
+            agent,
+            self.snapshot.tasks.get(&execution.task),
+            Some(run),
+        );
         let builder = self.builder(&agent.model);
         let control = self.controls.get_mut(&run).unwrap();
         control.selection = selection;
@@ -150,7 +157,8 @@ impl crate::coordinator::Engine {
                 .generations
                 .insert(spec.name.clone(), spec.generation);
         }
-        self.snapshot.runs.get_mut(&run).unwrap().tools = bridge.iter().cloned().collect();
+        self.snapshot.runs.get_mut(&run).unwrap().tools =
+            bridge.iter().cloned().collect();
         Ok(Preparation {
             bridge,
             system,

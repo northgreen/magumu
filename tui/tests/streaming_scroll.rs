@@ -6,14 +6,18 @@ use magumu_tui::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test]
-async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation() {
+async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -34,12 +38,13 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 .unwrap();
             let mut state = client.snapshot().await.unwrap();
             let session = state.agents[&agent].session;
-            state.sessions.get_mut(&session).unwrap().messages = vec![Message::text(
-                "assistant",
-                (0..500)
-                    .map(|i| format!("HISTORY_{i:03} 中文 👩‍💻\n"))
-                    .collect::<String>(),
-            )];
+            state.sessions.get_mut(&session).unwrap().messages =
+                vec![Message::text(
+                    "assistant",
+                    (0..500)
+                        .map(|i| format!("HISTORY_{i:03} 中文 👩‍💻\n"))
+                        .collect::<String>(),
+                )];
             state.runs.insert(
                 500,
                 Run {
@@ -72,9 +77,13 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 })
                 .await
                 .unwrap();
-            let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
-            let view = |terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
+            let mut terminal = ratatui::Terminal::new(
+                ratatui::backend::TestBackend::new(120, 35),
+            )
+            .unwrap();
+            let view = |terminal: &mut ratatui::Terminal<
+                ratatui::backend::TestBackend,
+            >| {
                 terminal.draw(|f| desktop.draw(f)).unwrap();
                 terminal
                     .backend()
@@ -105,7 +114,9 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 .unwrap();
             let now = std::time::Instant::now();
             for frame in 1..40 {
-                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+                desktop.advance_scroll(
+                    now + std::time::Duration::from_millis(frame * 33),
+                );
                 desktop
                     .dispatch(InputAction::Prepare {
                         width: 120,
@@ -191,7 +202,9 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 .unwrap();
             let now = std::time::Instant::now();
             for frame in 1..40 {
-                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+                desktop.advance_scroll(
+                    now + std::time::Duration::from_millis(frame * 33),
+                );
             }
             desktop
                 .dispatch(InputAction::Prepare {
@@ -207,7 +220,8 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
             state.sequence = sequence + 1;
             state.sessions.get_mut(&session).unwrap().messages[0].content =
                 "CHANGED_HISTORY_SAME_REVISION".into();
-            state.runs.get_mut(&500).unwrap().text = "authoritative snapshot".into();
+            state.runs.get_mut(&500).unwrap().text =
+                "authoritative snapshot".into();
             state.agents.get_mut(&agent).unwrap().name = "RENAMED_AGENT".into();
             desktop
                 .dispatch(InputAction::Snapshot(Box::new(state)))
@@ -227,7 +241,9 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 })
                 .await
                 .unwrap();
-            assert!(view(&mut terminal).contains("CHANGED_HISTORY_SAME_REVISION"));
+            assert!(
+                view(&mut terminal).contains("CHANGED_HISTORY_SAME_REVISION")
+            );
             let buffer = terminal.backend().buffer();
             let mut left = String::new();
             for y in 0..35 {

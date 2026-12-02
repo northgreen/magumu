@@ -13,11 +13,14 @@ fn start() -> Start {
     }
 }
 #[tokio::test(flavor = "current_thread")]
-async fn bounded_admission_reports_all_rejections_and_drains_accepted_records() {
+async fn bounded_admission_reports_all_rejections_and_drains_accepted_records()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
-            let store = Shared::new(store::Store::open(Settings::default(), None));
-            let held = store.slots.clone().acquire_many_owned(32).await.unwrap();
+            let store =
+                Shared::new(store::Store::open(Settings::default(), None));
+            let held =
+                store.slots.clone().acquire_many_owned(32).await.unwrap();
             let service = std::rc::Rc::new(NetworkAudit {
                 store,
                 mode: Mode::BestEffort,
@@ -66,7 +69,8 @@ async fn bounded_admission_reports_all_rejections_and_drains_accepted_records() 
         .await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn real_http_timeout_and_cancel_preserve_terminal_phase_and_close_socket() {
+async fn real_http_timeout_and_cancel_preserve_terminal_phase_and_close_socket()
+{
     tokio::task::LocalSet::new().run_until(async {
         for cancel_request in [false, true] {
             let app = Application::new();
@@ -129,7 +133,8 @@ fn real_enospc_on_shared_writer_marks_gap_and_recovers_pending_disk_record() {
         .unwrap();
     assert_eq!(full.write(b"test").unwrap_err().raw_os_error(), Some(28));
     let root = tempfile::tempdir().unwrap();
-    let mut store = store::Store::open(Settings::default(), Some(root.path().into()));
+    let mut store =
+        store::Store::open(Settings::default(), Some(root.path().into()));
     let id = store.begin(start()).unwrap();
     store.fail_full = true;
     assert_eq!(
@@ -140,7 +145,8 @@ fn real_enospc_on_shared_writer_marks_gap_and_recovers_pending_disk_record() {
     assert!(record.gap);
     assert_eq!(store.page(0, 10).unwrap().gaps, 1);
     drop(store);
-    let mut recovered = store::Store::open(Settings::default(), Some(root.path().into()));
+    let mut recovered =
+        store::Store::open(Settings::default(), Some(root.path().into()));
     let record = recovered.record(id).unwrap();
     assert_eq!(record.outcome, Some(Outcome::Interrupted));
     assert!(record.gap);
@@ -150,10 +156,19 @@ fn real_enospc_on_shared_writer_marks_gap_and_recovers_pending_disk_record() {
 fn actual_directory_permission_denial_rejects_begin_without_record() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
-    let mut store = store::Store::open(Settings::default(), Some(root.path().into()));
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let mut store =
+        store::Store::open(Settings::default(), Some(root.path().into()));
+    std::fs::set_permissions(
+        root.path(),
+        std::fs::Permissions::from_mode(0o500),
+    )
+    .unwrap();
     let result = store.begin(start());
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(
+        root.path(),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     assert_eq!(result, Err(Failure::Storage));
     assert!(store.page(0, 10).unwrap().records.is_empty());
 }

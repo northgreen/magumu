@@ -10,7 +10,11 @@ use composition_host::{
 use magumu_agent::{Command, Config, Journal, Snapshot, Tools};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-pub fn definition(name: &str, source: &str, provides: Vec<Contract>) -> AssemblyDefinition {
+pub fn definition(
+    name: &str,
+    source: &str,
+    provides: Vec<Contract>,
+) -> AssemblyDefinition {
     AssemblyDefinition {
         name: name.into(),
         factory: AssemblyFactory {
@@ -27,7 +31,11 @@ pub fn definition(name: &str, source: &str, provides: Vec<Contract>) -> Assembly
         children: vec![],
     }
 }
-pub fn migration_inputs(version: &str, fail_import: bool, service: &str) -> Value {
+pub fn migration_inputs(
+    version: &str,
+    fail_import: bool,
+    service: &str,
+) -> Value {
     Value::Map(
         BTreeMap::from([
             ("authority".into(), Value::String("late_scheduler".into())),
@@ -54,7 +62,9 @@ pub async fn assert_drained(app: &Application, instance: u64) {
     );
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
-    eprintln!("OPENNESS instance={instance} scopes=0 endpoints=0 code_owners=0");
+    eprintln!(
+        "OPENNESS instance={instance} scopes=0 endpoints=0 code_owners=0"
+    );
 }
 
 #[derive(Component)]
@@ -73,7 +83,11 @@ impl Audit {
 }
 
 struct CallbackProbe;
-#[component_interface(namespace = "plugin", name = "callback_probe", version = 1)]
+#[component_interface(
+    namespace = "plugin",
+    name = "callback_probe",
+    version = 1
+)]
 impl CallbackProbe {
     pub fn capture(&self) -> composition_compat::Result<Value> {
         // 仅定义跨语言契约；测试中的实际实现由外部Lua提供
@@ -118,27 +132,32 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     // 完整原生ContextService在稳定owner上提供基线；Lua只装饰，不复制恢复实现
-    let baseline = magumu_agent::components::context::ContextService::contract_at(
-        composition_compat::InterfaceId {
-            namespace: "test".into(),
-            name: "context_baseline".into(),
-            major: 3,
-        },
-    );
+    let baseline =
+        magumu_agent::components::context::ContextService::contract_at(
+            composition_compat::InterfaceId {
+                namespace: "test".into(),
+                name: "context_baseline".into(),
+                major: 3,
+            },
+        );
     let baseline_id = baseline.interface.clone();
     let baseline_app = app.clone();
     app.provide(baseline.clone(), move |owner, executor| {
-        let source = Rc::new(magumu_agent::components::context::ContextService::new(
-            baseline_app.clone(),
-        ));
+        let source =
+            Rc::new(magumu_agent::components::context::ContextService::new(
+                baseline_app.clone(),
+            ));
         let identity = baseline_id.clone();
-        Box::pin(async move { source.export_owned(&executor, owner.core_owner(), identity) })
+        Box::pin(async move {
+            source.export_owned(&executor, owner.core_owner(), identity)
+        })
     })
     .await
     .unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(owner.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, owner.context()).unwrap();
+    let graph =
+        GraphControlClient::new(grant.control.object, owner.context()).unwrap();
     let provides = vec![
         magumu_agent::components::policy::contract(),
         magumu_agent::components::context::contract(),
@@ -146,9 +165,10 @@ pub async fn check_product_contracts() {
         CallbackProbe::contract(),
     ];
     let mut old = BTreeMap::new();
-    let control_name = magumu_agent::components::policy::PermissionControl::contract()
-        .interface
-        .key();
+    let control_name =
+        magumu_agent::components::policy::PermissionControl::contract()
+            .interface
+            .key();
     let original_control = app.provider(&control_name).await.unwrap();
     assert!(original_control.is_some());
     for contract in &provides {
@@ -185,8 +205,11 @@ pub async fn check_product_contracts() {
     let context = caller.context();
     let source = context.require_object("agent.context/v6").await.unwrap();
     let context_client =
-        magumu_agent::components::context::ContextServiceClient::new(source, context.clone())
-            .unwrap();
+        magumu_agent::components::context::ContextServiceClient::new(
+            source,
+            context.clone(),
+        )
+        .unwrap();
     let found = context_client
         .search(magumu_agent::components::context::HistorySearch {
             session,
@@ -206,7 +229,9 @@ pub async fn check_product_contracts() {
                 output_reserve: 1000,
                 margin: 512,
             },
-            system: magumu_agent::PromptInstructions::for_role(&before.roles["reviewer"]),
+            system: magumu_agent::PromptInstructions::for_role(
+                &before.roles["reviewer"],
+            ),
             live: "LUA_RUNTIME_DATA".into(),
             tools: vec![],
             model: "demo".into(),
@@ -255,12 +280,11 @@ pub async fn check_product_contracts() {
         .invoke(&context, "authorize", vec![request.into_value().unwrap()])
         .await
         .unwrap();
-    let result =
-        <magumu_agent::Result<magumu_agent::components::policy::AuthorizationReply>>::from_value(
-            result,
-        )
-        .unwrap()
-        .unwrap();
+    let result = <magumu_agent::Result<
+        magumu_agent::components::policy::AuthorizationReply,
+    >>::from_value(result)
+    .unwrap()
+    .unwrap();
     assert!(matches!(
         result,
         magumu_agent::components::policy::AuthorizationReply::Allowed

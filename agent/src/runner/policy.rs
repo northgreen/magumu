@@ -10,7 +10,11 @@ use tokio::sync::oneshot;
 
 impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
-    pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+    pub(crate) fn check_tool_authority(
+        &self,
+        run: Id,
+        spec: &ToolSpec,
+    ) -> Result<()> {
         if spec.name == "agent.handoff" {
             self.handoff_task(run)?;
         }
@@ -27,7 +31,9 @@ impl Engine {
         }
         if spec.name == "task_complete" {
             self.check_task_completion(run)?;
-            if *spec != crate::task_completion::spec() || !self.run_of(run)?.tools.contains(spec) {
+            if *spec != crate::task_completion::spec()
+                || !self.run_of(run)?.tools.contains(spec)
+            {
                 return Err(Error::TaskCompletionRejected(
                     TaskCompletionRejection::Stale,
                 ));
@@ -69,14 +75,16 @@ impl Engine {
             }
             ancestor = domain.parent_run;
         }
-        if spec.name == "subagent" && self.snapshot.supervisors.contains(&a.id) {
-            return Err(Error::PermissionDenied("主管身份禁止内部 subagent".into()));
+        if spec.name == "subagent" && self.snapshot.supervisors.contains(&a.id)
+        {
+            return Err(Error::PermissionDenied(
+                "主管身份禁止内部 subagent".into(),
+            ));
         }
         if !live.retains(&control.selection, &spec.name)
-            || !r
-                .tools
-                .iter()
-                .any(|frozen| frozen.name == spec.name && frozen.generation == spec.generation)
+            || !r.tools.iter().any(|frozen| {
+                frozen.name == spec.name && frozen.generation == spec.generation
+            })
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::Stale,
@@ -102,9 +110,9 @@ impl Engine {
             || t.authority
                 .as_ref()
                 .is_some_and(|v| !v.contains(&spec.name))
-            || t.ceiling
-                .as_ref()
-                .is_some_and(|c| !self.role_allows(c, &spec.name, &spec.permission))
+            || t.ceiling.as_ref().is_some_and(|c| {
+                !self.role_allows(c, &spec.name, &spec.permission)
+            })
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::HardBoundary,
@@ -164,11 +172,14 @@ impl Engine {
         if let crate::permission::Decision::Deny(denial) = decision {
             return Err(Error::PermissionRejected(denial));
         }
-        let policy_allowed = matches!(decision, crate::permission::Decision::Allow { .. });
+        let policy_allowed =
+            matches!(decision, crate::permission::Decision::Allow { .. });
         // 任一祖先要求确认时，实际写入和特殊写工具均须等待同一批准门。
-        let needs_confirmation =
-            needs_confirmation || matches!(decision, crate::permission::Decision::Ask);
-        if needs_confirmation && let crate::permission::Decision::Allow { source, rule } = &decision
+        let needs_confirmation = needs_confirmation
+            || matches!(decision, crate::permission::Decision::Ask);
+        if needs_confirmation
+            && let crate::permission::Decision::Allow { source, rule } =
+                &decision
         {
             self.record_auto_grant(
                 run,
@@ -196,8 +207,12 @@ impl Engine {
         let approved = if let Some(source) = source {
             let (label, rule) = match &source {
                 ApprovalSource::Yolo { .. } => ("yolo", None),
-                ApprovalSource::Rule { id, .. } => ("legacy", Some(id.to_string())),
-                ApprovalSource::Policy { source, rule, .. } => (source.as_str(), rule.clone()),
+                ApprovalSource::Rule { id, .. } => {
+                    ("legacy", Some(id.to_string()))
+                }
+                ApprovalSource::Policy { source, rule, .. } => {
+                    (source.as_str(), rule.clone())
+                }
             };
             self.audit_permission_approval(run, &call.id, label, rule);
             self.record_auto_grant(run, &call.id, &spec.name, source);
@@ -205,7 +220,10 @@ impl Engine {
         } else {
             policy_allowed || (approved && !was_auto)
         };
-        if approved && !policy_allowed && !self.auto_grants.contains_key(&(run, call.id.clone())) {
+        if approved
+            && !policy_allowed
+            && !self.auto_grants.contains_key(&(run, call.id.clone()))
+        {
             self.audit_permission_approval(run, &call.id, "human", None);
         }
         let r = self.run_of(run)?.clone();
@@ -229,8 +247,8 @@ impl Engine {
                 return self.approval_interaction(run, spec, call);
             }
             "subagent" => return self.start_subagent(run, &call),
-            "component.load" | "component.retire" | "agent.create" | "agent.delegate"
-            | "agent.handoff"
+            "component.load" | "component.retire" | "agent.create"
+            | "agent.delegate" | "agent.handoff"
                 if !approved =>
             {
                 return self.approval_interaction(run, spec, call);
@@ -245,18 +263,14 @@ impl Engine {
                     .get(&target)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
                 let target_role = self.role_of(&target_agent.role)?;
-                if self
-                    .capabilities
-                    .resolve(target_role)?
-                    .names()
-                    .iter()
-                    .any(|tool| {
+                if self.capabilities.resolve(target_role)?.names().iter().any(
+                    |tool| {
                         !self
                             .capabilities
                             .resolve(role)
                             .is_ok_and(|s| s.contains(tool))
-                    })
-                    || (target_role.write && !role.write)
+                    },
+                ) || (target_role.write && !role.write)
                     || (target_role.execute && !role.execute)
                     || (target_role.manage && !role.manage)
                 {
@@ -295,37 +309,45 @@ impl Engine {
                     }
                 }
                 result?;
-                return Ok(Authorization::Special(json!({"handoff_requested":target})));
+                return Ok(Authorization::Special(
+                    json!({"handoff_requested":target}),
+                ));
             }
             "component.load" => {
-                let definition: LuaToolDefinition = serde_json::from_value(call.arguments.clone())?;
+                let definition: LuaToolDefinition =
+                    serde_json::from_value(call.arguments.clone())?;
                 crate::tools::validate_spec(&definition.spec())?;
                 let client = self.client.clone();
                 let (reply, wait) = oneshot::channel();
                 tokio::task::spawn_local(async move {
-                    let result: Result<crate::components::policy::Answer> = async {
-                        let compiled = LuaTools::prepare(
-                            &client.application(),
-                            &definition.name,
-                            definition.source.clone(),
-                        )
-                        .await?;
-                        let (reply, response) = oneshot::channel();
-                        let prepared = crate::coordinator::PreparedLua {
-                            definition,
-                            compiled,
-                            reply,
-                            origin: Some((run, spec, call)),
-                        };
-                        client
-                            .tx
-                            .send(crate::coordinator::Input::PreparedLua(Box::new(prepared)))
-                            .await
-                            .map_err(|_| Error::Interrupted)?;
-                        response.await.map_err(|_| Error::Interrupted)??;
-                        Ok(crate::components::policy::Answer::PreparedLua)
-                    }
-                    .await;
+                    let result: Result<crate::components::policy::Answer> =
+                        async {
+                            let compiled = LuaTools::prepare(
+                                &client.application(),
+                                &definition.name,
+                                definition.source.clone(),
+                            )
+                            .await?;
+                            let (reply, response) = oneshot::channel();
+                            let prepared = crate::coordinator::PreparedLua {
+                                definition,
+                                compiled,
+                                reply,
+                                origin: Some((run, spec, call)),
+                            };
+                            client
+                                .tx
+                                .send(crate::coordinator::Input::PreparedLua(
+                                    Box::new(prepared),
+                                ))
+                                .await
+                                .map_err(|_| Error::Interrupted)?;
+                            response
+                                .await
+                                .map_err(|_| Error::Interrupted)??;
+                            Ok(crate::components::policy::Answer::PreparedLua)
+                        }
+                        .await;
                     let _ = reply.send(result);
                 });
                 return Ok(Authorization::Pending(wait));
@@ -336,7 +358,13 @@ impl Engine {
                 })?;
                 return Ok(Authorization::Special(json!({"retired":true})));
             }
-            "tools.list" => return self.tool_directory(&a, &t, catalog.unwrap_or_default()),
+            "tools.list" => {
+                return self.tool_directory(
+                    &a,
+                    &t,
+                    catalog.unwrap_or_default(),
+                );
+            }
             "tools.capabilities" => {
                 return self.tool_capabilities(
                     run,
@@ -353,18 +381,14 @@ impl Engine {
                     .roles
                     .get(name)
                     .ok_or_else(|| Error::Unknown("role".into()))?;
-                if self
-                    .capabilities
-                    .resolve(target)?
-                    .names()
-                    .iter()
-                    .any(|tool| {
+                if self.capabilities.resolve(target)?.names().iter().any(
+                    |tool| {
                         !self
                             .capabilities
                             .resolve(role)
                             .is_ok_and(|s| s.contains(tool))
-                    })
-                    || (target.write && !role.write)
+                    },
+                ) || (target.write && !role.write)
                     || (target.execute && !role.execute)
                     || (target.manage && !role.manage)
                 {
@@ -376,7 +400,10 @@ impl Engine {
                 let id = self.command_internal(Command::CreateAgent {
                     name: call.arguments["name"].as_str().unwrap_or("").into(),
                     role: name.into(),
-                    model: call.arguments["model"].as_str().unwrap_or("").into(),
+                    model: call.arguments["model"]
+                        .as_str()
+                        .unwrap_or("")
+                        .into(),
                     workspace: std::path::PathBuf::from(
                         call.arguments["workspace"].as_str().unwrap_or(""),
                     ),
@@ -391,7 +418,13 @@ impl Engine {
                 return self.knowledge_tool(&a, &t, &spec.name, call.arguments);
             }
             "ctx_reduce" | "ctx_expand" | "ctx_search" => {
-                return self.context_tool(run, &a, &t, &spec.name, call.arguments);
+                return self.context_tool(
+                    run,
+                    &a,
+                    &t,
+                    &spec.name,
+                    call.arguments,
+                );
             }
             "agent.send" => {
                 let to = call.arguments["to"]
@@ -414,8 +447,14 @@ impl Engine {
                     return Err(Error::Unknown("delegate target".into()));
                 }
                 let id = self.command_internal(Command::CreateTask {
-                    title: call.arguments["title"].as_str().unwrap_or("").into(),
-                    acceptance: call.arguments["acceptance"].as_str().unwrap_or("").into(),
+                    title: call.arguments["title"]
+                        .as_str()
+                        .unwrap_or("")
+                        .into(),
+                    acceptance: call.arguments["acceptance"]
+                        .as_str()
+                        .unwrap_or("")
+                        .into(),
                     parent: Some(t.id),
                     dependencies: vec![],
                 })?;
@@ -437,7 +476,10 @@ impl Engine {
                 return self.interaction(
                     run,
                     InteractionKind::Question {
-                        question: call.arguments["question"].as_str().unwrap_or("").into(),
+                        question: call.arguments["question"]
+                            .as_str()
+                            .unwrap_or("")
+                            .into(),
                         options: vec![],
                     },
                 );
@@ -447,13 +489,16 @@ impl Engine {
                     || spec.generation != 0
                     || spec.permission != Permission::Execute
                 {
-                    return Err(Error::PermissionDenied("外部权限桥主体无效".into()));
+                    return Err(Error::PermissionDenied(
+                        "外部权限桥主体无效".into(),
+                    ));
                 }
                 if !approved && needs_confirmation {
                     return self.approval_interaction(run, spec, call);
                 }
                 // 这是宿主权限决定，不能制造本地工具执行证明。
-                self.snapshot.execution_mut(t.id).unwrap().state = TaskState::Running;
+                self.snapshot.execution_mut(t.id).unwrap().state =
+                    TaskState::Running;
                 self.publish(EventKind::Changed);
                 return Ok(Authorization::Allowed);
             }
@@ -470,9 +515,14 @@ impl Engine {
             .any(|t| t.run == run && t.id == call.id)
         {
             self.snapshot.tools.push(ToolExecution {
-                tool_session: Some(self.client.application().instance_id().into()),
+                tool_session: Some(
+                    self.client.application().instance_id().into(),
+                ),
                 tool_generation: spec.generation,
-                approval: self.auto_grants.get(&(run, call.id.clone())).cloned(),
+                approval: self
+                    .auto_grants
+                    .get(&(run, call.id.clone()))
+                    .cloned(),
                 id: call.id.clone(),
                 run,
                 agent: a.id,
@@ -486,7 +536,8 @@ impl Engine {
                 finished_ms: None,
             });
         }
-        self.snapshot.runs.get_mut(&run).unwrap().state = RunState::ExecutingTools;
+        self.snapshot.runs.get_mut(&run).unwrap().state =
+            RunState::ExecutingTools;
         tracing::debug!(event="tool_authorized",run,agent=a.id,task=t.id,tool=%spec.name,approved,"工具权限检查");
         if !approved && confirm {
             if let Some(execution) = self
@@ -528,7 +579,11 @@ impl Engine {
         self.waiting_approvals.insert(id, (spec, call));
         Ok(result)
     }
-    pub(crate) fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
+    pub(crate) fn interaction(
+        &mut self,
+        run: Id,
+        kind: InteractionKind,
+    ) -> Result<Authorization> {
         let r = self.run_of(run)?.clone();
         let id = self.id();
         let (tx, rx) = oneshot::channel();
@@ -556,8 +611,10 @@ impl Engine {
             },
         );
         self.answers.insert(id, tx);
-        self.snapshot.execution_mut(r.task).unwrap().state = TaskState::AwaitingInput;
-        self.snapshot.runs.get_mut(&run).unwrap().state = RunState::AwaitingInput;
+        self.snapshot.execution_mut(r.task).unwrap().state =
+            TaskState::AwaitingInput;
+        self.snapshot.runs.get_mut(&run).unwrap().state =
+            RunState::AwaitingInput;
         self.publish(EventKind::Changed);
         Ok(if question {
             Authorization::Question(rx)

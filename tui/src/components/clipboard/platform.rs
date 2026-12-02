@@ -52,10 +52,12 @@ pub(super) async fn write(text: String) -> Result<()> {
     operate(false, Some(text)).await.map(|_| ())
 }
 pub(super) async fn read() -> Result<String> {
-    String::from_utf8(operate(true, None).await?).map_err(|_| Error::InvalidUtf8)
+    String::from_utf8(operate(true, None).await?)
+        .map_err(|_| Error::InvalidUtf8)
 }
 async fn operate(read: bool, text: Option<String>) -> Result<Vec<u8>> {
-    let result = run_with_output(command(read, false)?, text.clone(), read).await;
+    let result =
+        run_with_output(command(read, false)?, text.clone(), read).await;
     let fallback = cfg!(target_os = "linux")
         && std::env::var_os("WAYLAND_DISPLAY").is_some()
         && std::env::var_os("DISPLAY").is_some();
@@ -90,16 +92,18 @@ async fn run_with_output(
     let stdout = child.stdout.take();
     let operation = async {
         // 双向管道必须同时推进；先写满stdin再读stdout会互相等待。
-        let ((), bytes) = tokio::try_join!(write_input(stdin, text), read_output(stdout))?;
+        let ((), bytes) =
+            tokio::try_join!(write_input(stdin, text), read_output(stdout))?;
         let status = child.wait().await.map_err(io_error)?;
         if !status.success() {
             return Err(Error::BackendFailed(status.to_string()));
         }
         Ok(bytes)
     };
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), operation)
-        .await
-        .unwrap_or(Err(Error::Timeout));
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(2), operation)
+            .await
+            .unwrap_or(Err(Error::Timeout));
     if result.is_err() {
         let _ = child.kill().await;
         let _ = child.wait().await;
@@ -107,14 +111,19 @@ async fn run_with_output(
     result
 }
 
-async fn write_input(mut stdin: tokio::process::ChildStdin, text: Option<String>) -> Result<()> {
+async fn write_input(
+    mut stdin: tokio::process::ChildStdin,
+    text: Option<String>,
+) -> Result<()> {
     if let Some(text) = text {
         stdin.write_all(text.as_bytes()).await.map_err(io_error)?;
     }
     stdin.shutdown().await.map_err(io_error)
 }
 
-async fn read_output(stdout: Option<tokio::process::ChildStdout>) -> Result<Vec<u8>> {
+async fn read_output(
+    stdout: Option<tokio::process::ChildStdout>,
+) -> Result<Vec<u8>> {
     let Some(stdout) = stdout else {
         return Ok(vec![]);
     };
@@ -137,7 +146,10 @@ fn io_error(error: std::io::Error) -> Error {
 mod tests {
     use super::*;
 
-    async fn run(command: tokio::process::Command, text: Option<String>) -> Result<Vec<u8>> {
+    async fn run(
+        command: tokio::process::Command,
+        text: Option<String>,
+    ) -> Result<Vec<u8>> {
         run_with_output(command, text, true).await
     }
     #[tokio::test]

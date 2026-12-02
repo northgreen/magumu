@@ -3,7 +3,9 @@ use composition_compat::{
     ComponentValue, ExportObject, Value,
     portable::{CallContext, factory::ComponentModule},
 };
-use composition_dual_components::{DeploymentInputs, Echo, EchoClient, EchoInputs, GreeterInputs};
+use composition_dual_components::{
+    DeploymentInputs, Echo, EchoClient, EchoInputs, GreeterInputs,
+};
 use composition_host::Application;
 use composition_native::NativeLibrary;
 use std::rc::Rc;
@@ -32,7 +34,8 @@ fn rejected_delegation_after_callback_revocation_releases_online() {
          composition_native::sdk::Module::from_shared(\n\
          std::rc::Rc::new(lease::LeaseService::default()))\n\
          }}\ncomposition_native::export_module!(module);",
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lifetime_service.rs"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lifetime_service.rs"),
     );
     let (path, _) = fixture.build("revoked_return", &source);
     // SAFETY: 本地编译且只用于测试的可信模块
@@ -88,12 +91,18 @@ fn rejected_delegation_after_callback_revocation_releases_online() {
             drop(nested);
             let calls = Rc::new(Cell::new(0));
             let observed = calls.clone();
-            let context = CallContext::local(caller.clone(), caller.clone(), app.executor());
+            let context = CallContext::local(
+                caller.clone(),
+                caller.clone(),
+                app.executor(),
+            );
             let callback = Callback::publish(&context, move |_, _| {
                 observed.set(observed.get() + 1);
                 live.store(false, Ordering::Release);
                 let returned = returned.clone();
-                Box::pin(async move { Ok(CallEffect::read(returned.into_value()?)) })
+                Box::pin(
+                    async move { Ok(CallEffect::read(returned.into_value()?)) },
+                )
             })
             .unwrap();
             assert_eq!(
@@ -130,7 +139,8 @@ fn local_views_and_saved_nested_capabilities_match_both_deployments() {
          composition_native::sdk::Module::from_shared(\n\
          std::rc::Rc::new(lease::LeaseService::default()))\n\
          }}\ncomposition_native::export_module!(module);",
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lifetime_service.rs"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lifetime_service.rs"),
     );
     let (path, _) = fixture.build("nested_leases", &source);
     // SAFETY: 仅加载本测试本地编译的可信薄入口
@@ -152,9 +162,14 @@ fn local_views_and_saved_nested_capabilities_match_both_deployments() {
                             if external {
                                 return native.object(&executor, owner);
                             }
-                            let context = CallContext::local(owner.clone(), owner, executor);
+                            let context = CallContext::local(
+                                owner.clone(),
+                                owner,
+                                executor,
+                            );
                             let service = lease::LeaseService::default();
-                            let value = context.publish(Rc::new(service))?.into_value();
+                            let value =
+                                context.publish(Rc::new(service))?.into_value();
                             let Value::Object(object) = value else {
                                 panic!("builtin object")
                             };
@@ -218,12 +233,15 @@ async fn host_issued_nested_roundtrip(
     scope: &composition_host::Scope,
     client: &lease::LeaseServiceClient,
 ) {
-    use composition_compat::portable::{CallContext, CallEffect, Callback, ServiceRef};
+    use composition_compat::portable::{
+        CallContext, CallEffect, Callback, ServiceRef,
+    };
     use std::{cell::Cell, rc::Rc};
 
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();
-    let context = CallContext::local(scope.context(), scope.context(), app.executor());
+    let context =
+        CallContext::local(scope.context(), scope.context(), app.executor());
     let callback = Callback::publish(&context, move |_, value| {
         observed.set(observed.get() + 1);
         Box::pin(async move {
@@ -246,14 +264,18 @@ async fn host_issued_nested_roundtrip(
     assert_eq!(calls.get(), 2);
     assert_eq!(returned.callbacks.len(), 2);
     assert!(returned.callbacks[0].is_none());
-    for callback in [&returned.callback, returned.callbacks[1].as_ref().unwrap()] {
+    for callback in
+        [&returned.callback, returned.callbacks[1].as_ref().unwrap()]
+    {
         let result: String = callback
             .call(&context, "after-return".to_owned())
             .await
             .unwrap();
         assert_eq!(result, "host:after-return");
     }
-    let counter = lease::LeaseCounterClient::new(returned.object.object, context).unwrap();
+    let counter =
+        lease::LeaseCounterClient::new(returned.object.object, context)
+            .unwrap();
     assert_eq!(counter.bump().await.unwrap(), 2);
     assert_eq!(calls.get(), 4);
     eprintln!("host nested roundtrip: callbacks=2+2 counter=1+1");
@@ -287,21 +309,34 @@ fn same_instance_roundtrip_releases_while_application_runs() {
             let mut generations = std::collections::BTreeSet::new();
             for generation in 0..20 {
                 // SAFETY: 仅加载本测试从正式薄入口本地编译的可信模块
-                let library = unsafe { NativeLibrary::open_versioned(&path) }.unwrap();
-                let image = library.image_path().unwrap().to_string_lossy().into_owned();
+                let library =
+                    unsafe { NativeLibrary::open_versioned(&path) }.unwrap();
+                let image = library
+                    .image_path()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
                 assert!(generations.insert(image.clone()), "每代映像路径唯一");
                 #[cfg(target_os = "linux")]
                 assert!(images().contains(&image), "本代映像必须实际加载");
                 let source = library.clone();
                 let service = app
-                    .provide(library.contract().clone(), move |owner, executor| {
-                        let source = source.clone();
-                        Box::pin(async move { source.object(&executor, owner) })
-                    })
+                    .provide(
+                        library.contract().clone(),
+                        move |owner, executor| {
+                            let source = source.clone();
+                            Box::pin(
+                                async move { source.object(&executor, owner) },
+                            )
+                        },
+                    )
                     .await
                     .unwrap();
                 let name = ComponentModule::interface_id().key();
-                let preparation = app.scope_root("prepare", vec![name.clone()]).await.unwrap();
+                let preparation = app
+                    .scope_root("prepare", vec![name.clone()])
+                    .await
+                    .unwrap();
                 let prepared = app
                     .prepare_component_module(
                         preparation.require(&name).await.unwrap(),
@@ -324,7 +359,9 @@ fn same_instance_roundtrip_releases_while_application_runs() {
                 let callback = echo.callback().await.unwrap();
                 for text in ["first", "second"] {
                     assert_eq!(
-                        echo.relay(callback.clone(), text.into()).await.unwrap(),
+                        echo.relay(callback.clone(), text.into())
+                            .await
+                            .unwrap(),
                         format!("returned:{text}")
                     );
                 }
@@ -388,8 +425,11 @@ async fn revoked_roundtrip(
     )
     .unwrap();
     let nested = guarded.nested().await.unwrap();
-    let counter =
-        lease::LeaseCounterClient::new(nested.object.object.clone(), scope.context()).unwrap();
+    let counter = lease::LeaseCounterClient::new(
+        nested.object.object.clone(),
+        scope.context(),
+    )
+    .unwrap();
     client.remember(nested).await.unwrap();
     // 同实例回传不能折叠掉原授权链，消费者和组件仍然保持开放。
     live.store(false, Ordering::Release);

@@ -3,7 +3,9 @@
 //! 依赖管理服务、命令目录与 Desktop；模块/信任状态仍由 Manager 管理
 //! 清单 Buffer 归命令组件，跨服务调用保留实际 caller 的资源身份
 use super::*;
-use composition_compat::{ExportObject, LocalExecutor, ObjectRef, component_interface};
+use composition_compat::{
+    ExportObject, LocalExecutor, ObjectRef, component_interface,
+};
 use magumu_tui::components::command_registry;
 
 struct CommandDefinition {
@@ -81,7 +83,11 @@ struct ComponentCommands {
     #[inject]
     desktop: magumu_tui::components::DesktopClient,
 }
-#[component_interface(namespace = "app", name = "component_commands", version = 1)]
+#[component_interface(
+    namespace = "app",
+    name = "component_commands",
+    version = 1
+)]
 impl ComponentCommands {
     /// 注册完成后的就绪标记；不读取或修改模块清单
     pub fn ready(&self) -> composition_compat::Result<()> {
@@ -95,18 +101,25 @@ struct ManagementCommand {
 struct ManagementCompleter {
     manager: super::service::ManagerServiceClient,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl ManagementCompleter {
     pub async fn complete(
         &self,
         request: command_registry::CompleteInput,
-    ) -> composition_compat::Result<Result<Vec<command_registry::CompleteValue>>> {
+    ) -> composition_compat::Result<Result<Vec<command_registry::CompleteValue>>>
+    {
         Ok(self.manager.list().await?.map(|inventory| {
             if request.parameter == "Provider名" {
                 return inventory
                     .providers
                     .into_iter()
-                    .filter(|provider| provider.name.starts_with(&request.prefix))
+                    .filter(|provider| {
+                        provider.name.starts_with(&request.prefix)
+                    })
                     .take(100)
                     .map(|provider| command_registry::CompleteValue {
                         revision: match provider.state {
@@ -129,7 +142,10 @@ impl ManagementCompleter {
                     revision: module.epoch.unwrap_or(0),
                     value: module.name.clone(),
                     label: module.name,
-                    description: format!("组件 · {:?} · {}", module.state, module.id),
+                    description: format!(
+                        "组件 · {:?} · {}",
+                        module.state, module.id
+                    ),
                 })
                 .collect()
         }))
@@ -191,7 +207,12 @@ fn format_inventory(inventory: inventory::Inventory) -> String {
             .map_or_else(|| "无".into(), |value| value.to_string());
         lines.push(format!(
             "{} | {} | {} | {:?} | epoch={} | native_instances={}",
-            module.name, module.interface, module.id, module.state, epoch, module.native_instances,
+            module.name,
+            module.interface,
+            module.id,
+            module.state,
+            epoch,
+            module.native_instances,
         ));
     }
     lines.push("保留代码租约".into());
@@ -243,8 +264,12 @@ async fn activate(
             "受管组件与代码租约".into(),
         )
         .await?;
-    let inventory = magumu_tui::components::BufferClient::new(buffer.object, owner.clone())?;
-    let handler = export_handler(&executor, &owner, instance.manager.clone(), inventory)?;
+    let inventory = magumu_tui::components::BufferClient::new(
+        buffer.object,
+        owner.clone(),
+    )?;
+    let handler =
+        export_handler(&executor, &owner, instance.manager.clone(), inventory)?;
     let completer = Rc::new(ManagementCompleter {
         manager: instance.manager.clone(),
     })
@@ -259,7 +284,8 @@ fn export_handler(
     manager: super::service::ManagerServiceClient,
     inventory: magumu_tui::components::BufferClient,
 ) -> composition_compat::Result<Object> {
-    Rc::new(ManagementCommand { manager, inventory }).export(executor, owner.clone())
+    Rc::new(ManagementCommand { manager, inventory })
+        .export(executor, owner.clone())
 }
 
 async fn register_commands(
@@ -300,7 +326,8 @@ struct ParsedCommand {
 
 fn command_syntax(name: &str) -> magumu_tui::command_syntax::CommandSyntax {
     use magumu_tui::command_syntax::{
-        ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, PathBase, Route,
+        ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, PathBase,
+        Route,
     };
     let routes = COMMANDS
         .iter()
@@ -309,7 +336,10 @@ fn command_syntax(name: &str) -> magumu_tui::command_syntax::CommandSyntax {
             let sub = subcommand(command);
             let mut arguments = vec![A::required(sub, K::Literal(sub.into()))];
             if !command.usage.is_empty() {
-                let kind = if matches!(command.method, "load" | "trust" | "provider-load") {
+                let kind = if matches!(
+                    command.method,
+                    "load" | "trust" | "provider-load"
+                ) {
                     K::Path {
                         base: PathBase::Cwd,
                         directories: false,
@@ -350,7 +380,9 @@ impl ParsedCommand {
         let command = COMMANDS
             .iter()
             .find(|command| command.name == name && subcommand(command) == sub)
-            .ok_or_else(|| Error::InvalidArguments("未知组件管理命令".into()))?;
+            .ok_or_else(|| {
+                Error::InvalidArguments("未知组件管理命令".into())
+            })?;
         let parsed = command_syntax(name)
             .parse(text)
             .map_err(Error::InvalidArguments)?;
@@ -392,7 +424,9 @@ mod tests {
         };
         let text = format_inventory(inventory);
         assert!(text.contains("module | test.module/v1 | opaque-id | Faulted"));
-        assert!(text.contains(&format!("epoch={} | native_instances=2", u64::MAX)));
+        assert!(
+            text.contains(&format!("epoch={} | native_instances=2", u64::MAX))
+        );
         assert!(text.contains("保留代码租约\nold-module | native_instances=3"));
         assert!(!text.contains("{\""));
     }
@@ -424,7 +458,8 @@ mod tests {
     }
 
     #[test]
-    fn registered_commands_parse_to_their_methods_without_splitting_the_argument() {
+    fn registered_commands_parse_to_their_methods_without_splitting_the_argument()
+     {
         for command in COMMANDS {
             if command.method == "list" {
                 assert!(ParsedCommand::parse("/component list extra").is_err());
@@ -439,7 +474,8 @@ mod tests {
             assert_eq!(parsed.method, command.method);
             assert_eq!(parsed.argument, "路径 with spaces/配置.json");
         }
-        let parsed = ParsedCommand::parse("/component load\t清单.json").unwrap();
+        let parsed =
+            ParsedCommand::parse("/component load\t清单.json").unwrap();
         assert_eq!(parsed.argument, "清单.json");
         assert_eq!(
             ParsedCommand::parse("/component list").unwrap().argument,
@@ -459,9 +495,13 @@ mod tests {
         ] {
             assert!(ParsedCommand::parse(name).is_err());
         }
-        for command in COMMANDS.iter().filter(|command| !command.usage.is_empty()) {
+        for command in
+            COMMANDS.iter().filter(|command| !command.usage.is_empty())
+        {
             assert!(ParsedCommand::parse(command.name).is_err());
-            assert!(ParsedCommand::parse(&format!("{} \t ", command.name)).is_err());
+            assert!(
+                ParsedCommand::parse(&format!("{} \t ", command.name)).is_err()
+            );
         }
     }
 }

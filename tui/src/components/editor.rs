@@ -1,7 +1,8 @@
 //! 编辑策略是纯数据组件，文本/光标最终由Desktop按版本提交
 use crate::{BufferKind, Editor};
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, Value as Wire, component_interface,
+    Contract, Effect, ExportObject, GuestContext, Value as Wire,
+    component_interface,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_agent::{Application, Error, Result};
@@ -35,8 +36,10 @@ mod contract_tests {
         use composition_compat::ComponentValue;
         previous.interface.major = 2;
         let mut types = BTreeMap::new();
-        previous.methods.get_mut("key").unwrap().arguments = vec![EditorRequest::shape(&mut types)];
-        previous.methods.get_mut("key").unwrap().output = Result::<EditorReply>::shape(&mut types);
+        previous.methods.get_mut("key").unwrap().arguments =
+            vec![EditorRequest::shape(&mut types)];
+        previous.methods.get_mut("key").unwrap().output =
+            Result::<EditorReply>::shape(&mut types);
         previous.types = types;
         assert_eq!(
             contract().fingerprint().unwrap(),
@@ -95,9 +98,13 @@ impl EditorPolicy {
         let ctrl = request.key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = request.key.modifiers.contains(KeyModifiers::ALT);
         match request.key.code {
-            KeyCode::Enter if alt || !request.submit_on_enter => request.editor.insert("\n"),
+            KeyCode::Enter if alt || !request.submit_on_enter => {
+                request.editor.insert("\n")
+            }
             KeyCode::Enter => submit = Some(request.editor.take()),
-            KeyCode::Char(character) if !ctrl => request.editor.insert(&character.to_string()),
+            KeyCode::Char(character) if !ctrl => {
+                request.editor.insert(&character.to_string())
+            }
             KeyCode::Backspace => request.editor.backspace(),
             KeyCode::Delete => request.editor.delete(),
             KeyCode::Left => request.editor.left(),
@@ -137,7 +144,8 @@ impl EditorPolicy {
                         .map_err(bridge)?;
                     if let Some(value) = output? {
                         let cut = request.editor.text.len() - prefix.len();
-                        request.editor.text = format!("{}{}", &request.editor.text[..cut], value);
+                        request.editor.text =
+                            format!("{}{}", &request.editor.text[..cut], value);
                         request.editor.cursor = request.editor.text.len();
                     }
                 }
@@ -159,7 +167,9 @@ pub(crate) fn semantic_event(
 ) -> Result<KeyEvent> {
     let code = match action {
         "edit.submit" => KeyCode::Enter,
-        "edit.newline" => return Ok(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        "edit.newline" => {
+            return Ok(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        }
         "edit.backspace" => KeyCode::Backspace,
         "edit.delete" => KeyCode::Delete,
         "edit.left" => KeyCode::Left,
@@ -168,8 +178,12 @@ pub(crate) fn semantic_event(
         "edit.end" => KeyCode::End,
         "edit.up" => KeyCode::Up,
         "edit.down" => KeyCode::Down,
-        "edit.history.previous" => return Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)),
-        "edit.history.next" => return Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)),
+        "edit.history.previous" => {
+            return Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        }
+        "edit.history.next" => {
+            return Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+        }
         "edit.complete" => KeyCode::Tab,
         "edit.insert" => {
             let text = args
@@ -178,7 +192,8 @@ pub(crate) fn semantic_event(
                 .ok_or_else(|| Error::InvalidArguments("insert.text".into()))?;
             if text.chars().count() != 1 {
                 return Err(Error::InvalidArguments(
-                    "键事件编辑策略只支持单字符动作，批量文本请使用Paste".into(),
+                    "键事件编辑策略只支持单字符动作，批量文本请使用Paste"
+                        .into(),
                 ));
             }
             KeyCode::Char(text.chars().next().unwrap())
@@ -281,7 +296,8 @@ pub(super) async fn external_key(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = EditorPolicyClient::new(object, scope.context()).map_err(bridge)?;
+        let client =
+            EditorPolicyClient::new(object, scope.context()).map_err(bridge)?;
         let reply = client.key(request.clone()).await.map_err(bridge)??;
         validate(&reply.editor)?;
         validate_reply(&request, &reply)?;
@@ -348,7 +364,8 @@ fn validate_reply(request: &EditorRequest, reply: &EditorReply) -> Result<()> {
         ));
     }
     let appended = reply.submit.as_ref().filter(|text| !text.trim().is_empty());
-    let expected = request.editor.history.len() + usize::from(appended.is_some());
+    let expected =
+        request.editor.history.len() + usize::from(appended.is_some());
     if reply.editor.history.len() != expected
         || !reply
             .editor
@@ -356,7 +373,8 @@ fn validate_reply(request: &EditorRequest, reply: &EditorReply) -> Result<()> {
             .iter()
             .take(request.editor.history.len())
             .eq(request.editor.history.iter())
-        || appended.is_some_and(|text| reply.editor.history.last() != Some(text))
+        || appended
+            .is_some_and(|text| reply.editor.history.last() != Some(text))
     {
         return Err(Error::InvalidOutput(
             "编辑策略不能删除或改写输入历史".into(),

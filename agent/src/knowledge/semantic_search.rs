@@ -86,7 +86,10 @@ impl KnowledgeRuntime {
                 .await
                 .map_err(|error| Error::Protocol(error.to_string()))?;
             let identity = knowledge::VectorIdentity {
-                model: format!("{}:{}:{binding:?}", config.provider, config.model),
+                model: format!(
+                    "{}:{}:{binding:?}",
+                    config.provider, config.model
+                ),
                 dimensions: config.dimensions,
                 generation: config.generation,
             };
@@ -138,9 +141,19 @@ impl KnowledgeRuntime {
                 self.same_provider(semantic, &config.interface, binding)
                     .await?;
                 self.check_search(principal)?;
-                let vector: Vec<_> = reply.vector.into_iter().map(|value| value as f32).collect();
+                let vector: Vec<_> = reply
+                    .vector
+                    .into_iter()
+                    .map(|value| value as f32)
+                    .collect();
                 self.store
-                    .index_vector(principal, entry.id, entry.revision, &identity, &vector)
+                    .index_vector(
+                        principal,
+                        entry.id,
+                        entry.revision,
+                        &identity,
+                        &vector,
+                    )
                     .map_err(bridge)?;
             }
             let reply = semantic
@@ -154,10 +167,17 @@ impl KnowledgeRuntime {
                 .await?;
             self.same_provider(semantic, &config.interface, binding)
                 .await?;
-            let vector = reply.vector.into_iter().map(|value| value as f32).collect();
+            let vector =
+                reply.vector.into_iter().map(|value| value as f32).collect();
             page.entries = self
                 .store
-                .search_vector_async(principal, query.clone(), identity, vector, cancel.clone())
+                .search_vector_async(
+                    principal,
+                    query.clone(),
+                    identity,
+                    vector,
+                    cancel.clone(),
+                )
                 .await
                 .map_err(bridge)?
                 .into_iter()
@@ -166,8 +186,9 @@ impl KnowledgeRuntime {
             self.same_provider(semantic, &config.interface, binding)
                 .await?;
         }
-        page.entries
-            .retain(|entry| query.selection.permits(entry) && !query.visible.contains(&entry.id));
+        page.entries.retain(|entry| {
+            query.selection.permits(entry) && !query.visible.contains(&entry.id)
+        });
         if let Some(config) = &semantic.config.rerank
             && !page.entries.is_empty()
         {
@@ -187,13 +208,20 @@ impl KnowledgeRuntime {
                 .map(|entry| entry.content.clone())
                 .collect();
             let reply = semantic
-                .rerank_checked(&self.store, config, query.text, documents, cancel, || {
-                    self.check_search(principal)?;
-                    for entry in &page.entries {
-                        self.check_entry(principal, entry)?;
-                    }
-                    Ok(())
-                })
+                .rerank_checked(
+                    &self.store,
+                    config,
+                    query.text,
+                    documents,
+                    cancel,
+                    || {
+                        self.check_search(principal)?;
+                        for entry in &page.entries {
+                            self.check_entry(principal, entry)?;
+                        }
+                        Ok(())
+                    },
+                )
                 .await?;
             self.same_provider(semantic, &config.interface, binding)
                 .await?;
@@ -208,8 +236,9 @@ impl KnowledgeRuntime {
                 .get(principal, entry.id)
                 .is_ok_and(|now| now == *entry)
         });
-        page.hits
-            .retain(|hit| self.store.original(original_principal, &hit.source).is_ok());
+        page.hits.retain(|hit| {
+            self.store.original(original_principal, &hit.source).is_ok()
+        });
         self.check_search(principal)?;
         Ok(())
     }
@@ -230,7 +259,11 @@ impl KnowledgeRuntime {
         }
         Ok(())
     }
-    fn check_entry(&self, principal: &str, entry: &knowledge::Entry) -> Result<()> {
+    fn check_entry(
+        &self,
+        principal: &str,
+        entry: &knowledge::Entry,
+    ) -> Result<()> {
         let current = self.store.get(principal, entry.id).map_err(bridge)?;
         if current != *entry {
             return Err(Error::Knowledge(knowledge::Error::Conflict));

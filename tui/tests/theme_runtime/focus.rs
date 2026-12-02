@@ -9,7 +9,8 @@ use magumu_tui::{
 use ratatui::{buffer::Buffer, style::Color};
 
 #[tokio::test]
-async fn shared_buffer_selection_and_borders_follow_each_windows_focus_at_paint() {
+async fn shared_buffer_selection_and_borders_follow_each_windows_focus_at_paint()
+ {
     let _serial = super::fixture::SERIAL.lock().await;
     tokio::task::LocalSet::new().run_until(check_focus()).await;
 }

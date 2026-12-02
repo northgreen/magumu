@@ -74,7 +74,9 @@ async fn register_probe(
                 let contract = contract.clone();
                 let probe = probe.clone();
                 Box::pin(async move {
-                    let registry = owner.require_object(action_registry::INTERFACE).await?;
+                    let registry = owner
+                        .require_object(action_registry::INTERFACE)
+                        .await?;
                     let handler = Object::export(
                         &executor,
                         owner.clone(),
@@ -85,7 +87,9 @@ async fn register_probe(
                                 probe.calls.set(probe.calls.get() + 1);
                                 probe.entered.notify_one();
                                 probe.release.notified().await;
-                                Ok(Effect::read(Value::String("外部动作完成".into())))
+                                Ok(Effect::read(Value::String(
+                                    "外部动作完成".into(),
+                                )))
                             })
                         },
                     )?;
@@ -102,7 +106,10 @@ async fn register_probe(
                         .invoke(
                             &owner,
                             "register",
-                            vec![descriptor.into_value()?, Value::Object(handler)],
+                            vec![
+                                descriptor.into_value()?,
+                                Value::Object(handler),
+                            ],
                         )
                         .await?;
                     Object::export(&executor, owner, contract, |_, _, _| {
@@ -126,7 +133,10 @@ async fn register_probe(
     service
 }
 
-async fn key(desktop: &DesktopSession, name: &str) -> Result<magumu_tui::components::InputReply> {
+async fn key(
+    desktop: &DesktopSession,
+    name: &str,
+) -> Result<magumu_tui::components::InputReply> {
     desktop.dispatch(InputAction::Key(parse_key(name)?)).await
 }
 
@@ -150,7 +160,8 @@ async fn wait_entered(probe: &Probe) {
 }
 
 #[tokio::test]
-async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy() {
+async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
@@ -180,10 +191,13 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
 
             key(&desktop, "F2").await.unwrap();
             wait_entered(&probe).await;
-            tokio::time::timeout(Duration::from_millis(100), key(&desktop, "a"))
-                .await
-                .unwrap()
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_millis(100),
+                key(&desktop, "a"),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert!(key(&desktop, "F2").await.is_err());
             probe.release.notify_one();
             wait_message(&desktop, "外部动作完成").await;
@@ -227,7 +241,8 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
 }
 
 #[tokio::test]
-async fn late_action_result_is_rejected_after_focus_moves_and_retirement_removes_handler() {
+async fn late_action_result_is_rejected_after_focus_moves_and_retirement_removes_handler()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
@@ -240,7 +255,10 @@ async fn late_action_result_is_rejected_after_focus_moves_and_retirement_removes
             key(&desktop, "v").await.unwrap();
             probe.release.notify_one();
             wait_message(&desktop, "结果未提交").await;
-            assert_ne!(desktop.inspect().await.unwrap().message, "外部动作完成");
+            assert_ne!(
+                desktop.inspect().await.unwrap().message,
+                "外部动作完成"
+            );
             assert_eq!(probe.calls.get(), 1);
 
             app.retire(service.component).await.unwrap();

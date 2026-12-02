@@ -4,8 +4,8 @@ pub mod store;
 pub mod transport;
 use crate::{Error, HttpSettings};
 use rmcp::transport::auth::{
-    AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
-    OAuthHttpClient,
+    AuthorizationManager, AuthorizationRequest, AuthorizationSession,
+    CredentialStore, OAuthHttpClient,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use store::FileStore;
@@ -33,7 +33,8 @@ impl Pending {
         network: Arc<dyn OAuthHttpClient>,
     ) -> Result<Self, Error> {
         crate::http::endpoint(settings)?;
-        let store = FileStore::new(root, domain).map_err(|_| Error::CredentialStorage)?;
+        let store = FileStore::new(root, domain)
+            .map_err(|_| Error::CredentialStorage)?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|_| Error::Callback)?;
@@ -57,7 +58,9 @@ impl Pending {
                 return Err(Error::Authentication);
             }
             let metadata = resolution.metadata;
-            for url in [&metadata.authorization_endpoint, &metadata.token_endpoint] {
+            for url in
+                [&metadata.authorization_endpoint, &metadata.token_endpoint]
+            {
                 secure(url)?;
             }
             if let Some(url) = &metadata.registration_endpoint {
@@ -66,12 +69,15 @@ impl Pending {
             if !metadata
                 .code_challenge_methods_supported
                 .as_ref()
-                .is_some_and(|methods| methods.iter().any(|method| method == "S256"))
+                .is_some_and(|methods| {
+                    methods.iter().any(|method| method == "S256")
+                })
             {
                 return Err(Error::Authentication);
             }
             manager.set_metadata(metadata);
-            let mut request = AuthorizationRequest::new(redirect).with_scopes(oauth.scopes.clone());
+            let mut request = AuthorizationRequest::new(redirect)
+                .with_scopes(oauth.scopes.clone());
             if let Some(id) = &oauth.client_id {
                 request = request.with_preregistered_client(id.clone());
             }
@@ -95,7 +101,10 @@ impl Pending {
         self.session.get_authorization_url()
     }
     /// 最多等待120秒的本地回调；取消释放listener、state和未完成token请求。
-    pub async fn finish(self, cancel: &CancellationToken) -> Result<Arc<Authorized>, Error> {
+    pub async fn finish(
+        self,
+        cancel: &CancellationToken,
+    ) -> Result<Arc<Authorized>, Error> {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
@@ -104,15 +113,16 @@ impl Pending {
         }
     }
     async fn receive(self) -> Result<Arc<Authorized>, Error> {
-        let (mut socket, address) = self.listener.accept().await.map_err(|_| Error::Callback)?;
+        let (mut socket, address) =
+            self.listener.accept().await.map_err(|_| Error::Callback)?;
         if !address.ip().is_loopback() {
             return Err(Error::Callback);
         }
         let local = self.listener.local_addr().map_err(|_| Error::Callback)?;
         let request = header(&mut socket).await?;
         let url = callback(&request, &local.to_string())?;
-        let expected =
-            reqwest013::Url::parse(self.authorization_url()).map_err(|_| Error::Callback)?;
+        let expected = reqwest013::Url::parse(self.authorization_url())
+            .map_err(|_| Error::Callback)?;
         let expected = expected
             .query_pairs()
             .find(|(key, _)| key == "state")
@@ -159,7 +169,8 @@ impl Authorized {
         network: Arc<dyn OAuthHttpClient>,
         cancel: &CancellationToken,
     ) -> Result<Option<Arc<Self>>, Error> {
-        let store = FileStore::new(root, domain).map_err(|_| Error::CredentialStorage)?;
+        let store = FileStore::new(root, domain)
+            .map_err(|_| Error::CredentialStorage)?;
         if store
             .load()
             .await
@@ -236,7 +247,8 @@ impl Authorized {
     }
 }
 fn secure(value: &str) -> Result<(), Error> {
-    let url = reqwest013::Url::parse(value).map_err(|_| Error::Authentication)?;
+    let url =
+        reqwest013::Url::parse(value).map_err(|_| Error::Authentication)?;
     let loopback = url.host_str().is_some_and(|host| {
         host == "localhost"
             || host
@@ -258,7 +270,8 @@ async fn header(socket: &mut TcpStream) -> Result<String, Error> {
     let mut bytes = Vec::new();
     loop {
         let mut chunk = [0; 1024];
-        let size = socket.read(&mut chunk).await.map_err(|_| Error::Callback)?;
+        let size =
+            socket.read(&mut chunk).await.map_err(|_| Error::Callback)?;
         if size == 0 || bytes.len() + size > 8192 {
             return Err(Error::Callback);
         }
@@ -290,8 +303,8 @@ fn callback(request: &str, host: &str) -> Result<reqwest013::Url, Error> {
     if hosts != [host] {
         return Err(Error::Callback);
     }
-    let url =
-        reqwest013::Url::parse(&format!("http://{host}{target}")).map_err(|_| Error::Callback)?;
+    let url = reqwest013::Url::parse(&format!("http://{host}{target}"))
+        .map_err(|_| Error::Callback)?;
     let mut seen = std::collections::BTreeSet::new();
     for (key, _) in url.query_pairs() {
         if !seen.insert(key.into_owned()) {

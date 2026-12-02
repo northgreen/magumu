@@ -21,8 +21,11 @@ async fn graph_retirement_keeps_faulted_instance_and_explicit_failure_kind() {
             runtime::install(&app).await;
             let owner = app.scope_root("fault-observer", vec![]).await.unwrap();
             let authority = GraphAuthority::new(app.clone());
-            let grant = authority.approve_graph_control(owner.context()).unwrap();
-            let graph = GraphControlClient::new(grant.control.object, owner.context()).unwrap();
+            let grant =
+                authority.approve_graph_control(owner.context()).unwrap();
+            let graph =
+                GraphControlClient::new(grant.control.object, owner.context())
+                    .unwrap();
             let definition = AssemblyDefinition {
                 name: "graph-fault".into(),
                 factory: AssemblyFactory {

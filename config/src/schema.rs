@@ -25,8 +25,9 @@ impl Definition {
         let schema = SchemaSettings::draft07()
             .into_generator()
             .into_root_schema_for::<T>();
-        let value = serde_json::to_value(schema)
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, "", "", "schema-serialization"))?;
+        let value = serde_json::to_value(schema).map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, "", "", "schema-serialization")
+        })?;
         Self::new(id, value)
     }
     /// 接受外置语言或静态声明中的自然JSON Schema，不做字符串编解码。
@@ -34,9 +35,9 @@ impl Definition {
         let id = id.into();
         if id.is_empty()
             || id.len() > 128
-            || !id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            || !id.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
+            })
         {
             return Err(Error::at(
                 ErrorKind::InvalidIdentity,
@@ -45,22 +46,22 @@ impl Definition {
                 "definition-id",
             ));
         }
-        let schema = Data::from_json(schema)
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-data"))?;
+        let schema = Data::from_json(schema).map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, &id, "", "schema-data")
+        })?;
         Ok(Self { id, schema })
     }
     /// 编译并检查文档/示例；无效声明不会进入有效目录。
     pub fn compile(&self) -> Result<CompiledDefinition> {
         // 经过FFI反序列化的定义也必须重复检查身份，不能只信任Rust构造器。
-        let json = self
-            .schema
-            .clone()
-            .into_json()
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &self.id, "", "schema-data"))?;
+        let json = self.schema.clone().into_json().map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, &self.id, "", "schema-data")
+        })?;
         let checked = Self::new(self.id.clone(), json.clone())?;
         let id = checked.id;
-        let bytes = serde_json::to_vec(&json)
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-serialization"))?;
+        let bytes = serde_json::to_vec(&json).map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, &id, "", "schema-serialization")
+        })?;
         let fingerprint = format!("{:x}", Sha256::digest(&bytes));
         if let Some(compiled) = crate::compilation::find(&id, &fingerprint) {
             return Ok(compiled);
@@ -71,7 +72,14 @@ impl Definition {
             .should_validate_formats(true)
             .with_pattern_cache(patterns.clone())
             .build(&json)
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-compilation"))?;
+            .map_err(|_| {
+                Error::at(
+                    ErrorKind::InvalidSchema,
+                    &id,
+                    "",
+                    "schema-compilation",
+                )
+            })?;
         documentation::check_examples(&id, &json, patterns)?;
         let compiled = CompiledDefinition {
             id,
@@ -132,7 +140,8 @@ impl CompiledDefinition {
                 .schema_path()
                 .to_string()
                 .ends_with("/additionalProperties")
-                && let Some(object) = value.pointer(&pointer).and_then(Value::as_object)
+                && let Some(object) =
+                    value.pointer(&pointer).and_then(Value::as_object)
                 && let Some(key) = object.keys().next()
             {
                 pointer.push('/');
@@ -150,7 +159,8 @@ impl CompiledDefinition {
     /// 先校验再反序列化；默认值由实际serde定义处理，不擅自解释Schema.default。
     pub fn decode<T: DeserializeOwned>(&self, value: Value) -> Result<T> {
         self.validate(&value)?;
-        serde_json::from_value(value)
-            .map_err(|_| Error::at(ErrorKind::InvalidValue, &self.id, "", "typed-decode"))
+        serde_json::from_value(value).map_err(|_| {
+            Error::at(ErrorKind::InvalidValue, &self.id, "", "typed-decode")
+        })
     }
 }

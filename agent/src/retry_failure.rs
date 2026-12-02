@@ -42,7 +42,8 @@ impl<'a> RetryFailure<'a> {
                     .map_or(message.len(), |(index, _)| index);
                 value.message = Some(&message[..end]);
             }
-            Error::ModelTransport { phase } | Error::ModelTimeout { phase, .. } => {
+            Error::ModelTransport { phase }
+            | Error::ModelTimeout { phase, .. } => {
                 value.phase = Some(*phase);
             }
             _ => {}
@@ -50,7 +51,9 @@ impl<'a> RetryFailure<'a> {
         value
     }
     pub(crate) fn eligible(&self) -> bool {
-        !self.published && (self.phase.is_some() || self.http_status.is_some_and(retry_http_status))
+        !self.published
+            && (self.phase.is_some()
+                || self.http_status.is_some_and(retry_http_status))
     }
 }
 impl std::fmt::Debug for RetryFailure<'_> {
@@ -75,7 +78,10 @@ pub(crate) fn retry_http_status(status: u16) -> bool {
 
 /// 只读取完整、受限 JSON 对象；非 JSON 或截断响应使用固定错误说明。
 /// error.code 须为严格字符串；正文中的伪字段没有结构化身份。
-pub(crate) fn http_detail(body: &[u8], key: Option<&str>) -> (Option<String>, String) {
+pub(crate) fn http_detail(
+    body: &[u8],
+    key: Option<&str>,
+) -> (Option<String>, String) {
     let parsed = (body.len() < 8192)
         .then(|| serde_json::from_slice::<HttpEnvelope>(body).ok())
         .flatten();
@@ -140,7 +146,8 @@ mod tests {
         assert_eq!(message, "[REDACTED]");
         let duplicate = br#"{"error":{"code":"first","code":"busy"}}"#;
         assert_eq!(http_detail(duplicate, None).0, None);
-        let oversized = format!(r#"{{"error":{{"code":"{}"}}}}"#, "x".repeat(129));
+        let oversized =
+            format!(r#"{{"error":{{"code":"{}"}}}}"#, "x".repeat(129));
         assert_eq!(http_detail(oversized.as_bytes(), None).0, None);
         for body in [b"raw-SENTINEL".as_slice(), &vec![b'x'; 8192]] {
             assert_eq!(http_detail(body, None).1, "服务端未提供错误详情");

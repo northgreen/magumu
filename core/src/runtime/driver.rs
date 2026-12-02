@@ -8,8 +8,8 @@ use super::{
     state::State,
 };
 use crate::{
-    BindingId, Error, FiberId, FiberState, Result, Snapshot, Undo, effect::Receipt,
-    module::Activation,
+    BindingId, Error, FiberId, FiberState, Result, Snapshot, Undo,
+    effect::Receipt, module::Activation,
 };
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
@@ -67,9 +67,9 @@ impl Work {
             | Command::Provider(..)
             | Command::Snapshot(_)
             | Command::ServiceOwner(..) => Self::Read,
-            Command::Pin(who, ..) | Command::Unpin(who) | Command::Call { who, .. } => {
-                Self::Owner(who.fiber)
-            }
+            Command::Pin(who, ..)
+            | Command::Unpin(who)
+            | Command::Call { who, .. } => Self::Owner(who.fiber),
             _ => Self::Graph,
         }
     }
@@ -81,7 +81,10 @@ impl Work {
     }
 }
 impl Driver {
-    pub fn start(runtime: Runtime, mut commands: mpsc::UnboundedReceiver<Command>) {
+    pub fn start(
+        runtime: Runtime,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+    ) {
         let (events, mut inbox) = mpsc::unbounded_channel();
         let mut driver = Self {
             state: State::default(),
@@ -93,7 +96,8 @@ impl Driver {
             next_effect: 0,
             discovery: (0, Vec::new()),
             lifecycle: BTreeMap::new(),
-            metrics: std::env::var_os("MAGUMU_PERF").map(|_| Metrics::default()),
+            metrics: std::env::var_os("MAGUMU_PERF")
+                .map(|_| Metrics::default()),
         };
         let executor = driver.runtime.clone();
         executor.spawn(async move {
@@ -131,7 +135,9 @@ impl Driver {
             Work::Read => return,
             Work::Owner(id)
                 if self.state.fibers.get(&id).is_some_and(|f| {
-                    f.state == FiberState::Active && !f.retired && f.error.is_none()
+                    f.state == FiberState::Active
+                        && !f.retired
+                        && f.error.is_none()
                 }) =>
             {
                 // Active且无图变化时，计数/回执既不能改变target，也不能解锁清理。
@@ -245,7 +251,9 @@ impl Driver {
                     .get_mut(&who.fiber)
                     .expect("in-flight owner")
                     .operations;
-                if let Some(index) = operations.iter().position(|name| name == &label) {
+                if let Some(index) =
+                    operations.iter().position(|name| name == &label)
+                {
                     operations.remove(index);
                 }
                 if let Err(Error::TaskPanicked(message)) = &result {
@@ -263,7 +271,8 @@ impl Driver {
                 let _ = reply.send(result);
             }
             Event::Undo(who, label, result) => {
-                let f = self.state.fibers.get_mut(&who.fiber).expect("undo owner");
+                let f =
+                    self.state.fibers.get_mut(&who.fiber).expect("undo owner");
                 f.busy = false;
                 f.current = None;
                 if let Err(error) = result {
@@ -275,7 +284,11 @@ impl Driver {
             }
         }
     }
-    fn step_done(&mut self, who: BindingId, result: Result<(Box<dyn Activation>, crate::Step)>) {
+    fn step_done(
+        &mut self,
+        who: BindingId,
+        result: Result<(Box<dyn Activation>, crate::Step)>,
+    ) {
         let f = self.state.fibers.get_mut(&who.fiber).expect("step owner");
         f.busy = false;
         f.current = None;
@@ -283,7 +296,8 @@ impl Driver {
             Ok((activation, step)) => {
                 let (done, undo) = step.split();
                 self.receipt(who.fiber, "activation step".into(), undo);
-                let f = self.state.fibers.get_mut(&who.fiber).expect("step owner");
+                let f =
+                    self.state.fibers.get_mut(&who.fiber).expect("step owner");
                 if !f.target_matches_committed() {
                     f.state = FiberState::Unloading;
                 } else if done && f.calls == 0 {
@@ -348,10 +362,13 @@ impl Driver {
             for id in &ids {
                 if !self.state.target_is_current(*id) {
                     let target = self.state.target(*id);
-                    self.state.fibers.get_mut(id).expect("registered").target = target;
+                    self.state.fibers.get_mut(id).expect("registered").target =
+                        target;
                 }
                 let f = self.state.fibers.get_mut(id).expect("registered");
-                if f.state == FiberState::Active && !f.target_matches_committed() {
+                if f.state == FiberState::Active
+                    && !f.target_matches_committed()
+                {
                     f.state = FiberState::Unloading;
                     changed = true;
                 }
@@ -402,7 +419,8 @@ impl Driver {
             }
             FiberState::Loading => {
                 if f.finished && f.target_matches_committed() {
-                    self.state.fibers.get_mut(&id).expect("registered").state = FiberState::Active;
+                    self.state.fibers.get_mut(&id).expect("registered").state =
+                        FiberState::Active;
                     self.continuations.remove(&id);
                 } else {
                     self.next(id);
@@ -470,9 +488,9 @@ impl Driver {
         });
         let events = self.events.clone();
         self.runtime.spawn(async move {
-            let result = task
-                .await
-                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let result = task.await.unwrap_or_else(|error| {
+                Err(Error::TaskPanicked(error.to_string()))
+            });
             let _ = events.send(Event::Step(who, result));
         });
     }
@@ -499,9 +517,9 @@ impl Driver {
             .spawn(async move { receipt.undo.run(ctx).await });
         let events = self.events.clone();
         self.runtime.spawn(async move {
-            let result = task
-                .await
-                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let result = task.await.unwrap_or_else(|error| {
+                Err(Error::TaskPanicked(error.to_string()))
+            });
             let _ = events.send(Event::Undo(who, label, result));
         });
     }

@@ -11,14 +11,21 @@ async fn revocation_invalidates_existing_and_delegated_graph_objects() {
         .run_until(async {
             let app = Application::new();
             app.start().await.unwrap();
-            let owner = app.scope_root("trusted-extension", vec![]).await.unwrap();
+            let owner =
+                app.scope_root("trusted-extension", vec![]).await.unwrap();
             let authority = GraphAuthority::new(app.clone());
-            let issued = authority.approve_graph_control(owner.context()).unwrap();
-            let root = GraphControlClient::new(issued.control.object, owner.context()).unwrap();
+            let issued =
+                authority.approve_graph_control(owner.context()).unwrap();
+            let root =
+                GraphControlClient::new(issued.control.object, owner.context())
+                    .unwrap();
             assert_eq!(root.inspect().await.unwrap().unwrap().revision, 0);
             let child = root.grant().await.unwrap().unwrap();
-            let child = GraphControlClient::new(child.control.object, owner.context()).unwrap();
-            let unrelated = authority.approve_graph_control(owner.context()).unwrap();
+            let child =
+                GraphControlClient::new(child.control.object, owner.context())
+                    .unwrap();
+            let unrelated =
+                authority.approve_graph_control(owner.context()).unwrap();
             let denied = root.revoke(unrelated.id).await.unwrap();
             assert!(
                 matches!(denied, Err(GraphFailure::InvalidOperation { .. })),
@@ -33,8 +40,11 @@ async fn revocation_invalidates_existing_and_delegated_graph_objects() {
                 child.inspect().await.unwrap().unwrap_err(),
                 GraphFailure::Revoked
             );
-            let unrelated =
-                GraphControlClient::new(unrelated.control.object, owner.context()).unwrap();
+            let unrelated = GraphControlClient::new(
+                unrelated.control.object,
+                owner.context(),
+            )
+            .unwrap();
             assert_eq!(unrelated.inspect().await.unwrap().unwrap().revision, 1);
             drop(root);
             drop(child);
@@ -68,7 +78,11 @@ mod concurrent {
         entered: Rc<Notify>,
         release: Rc<Notify>,
     }
-    #[component_interface(namespace = "composition", name = "backend_template", version = 2)]
+    #[component_interface(
+        namespace = "composition",
+        name = "backend_template",
+        version = 2
+    )]
     impl SlowBackend {
         pub fn describe(&self) -> Result<language::Description> {
             Ok(language::Description {
@@ -83,15 +97,23 @@ mod concurrent {
         ) -> Result<ObjectRef<language::FactoryInterface>> {
             self.entered.notify_one();
             self.release.notified().await;
-            let factory = Rc::new(EmptyFactory).export(&self.app.executor(), self.owner.clone())?;
+            let factory = Rc::new(EmptyFactory)
+                .export(&self.app.executor(), self.owner.clone())?;
             ObjectRef::new(factory)
         }
     }
 
     struct EmptyFactory;
-    #[component_interface(namespace = "composition", name = "language_factory", version = 2)]
+    #[component_interface(
+        namespace = "composition",
+        name = "language_factory",
+        version = 2
+    )]
     impl EmptyFactory {
-        pub fn instantiate(&self, _input: language::Instantiate) -> Result<Value> {
+        pub fn instantiate(
+            &self,
+            _input: language::Instantiate,
+        ) -> Result<Value> {
             Ok(Value::Null)
         }
     }
@@ -106,27 +128,36 @@ mod concurrent {
                 let release = Rc::new(Notify::new());
                 let (app_factory, entered_factory, release_factory) =
                     (app.clone(), entered.clone(), release.clone());
-                app.provide(language::contract("probe", 2), move |owner, executor| {
-                    let backend = Rc::new(SlowBackend {
-                        app: app_factory.clone(),
-                        owner: owner.clone(),
-                        entered: entered_factory.clone(),
-                        release: release_factory.clone(),
-                    });
-                    Box::pin(async move {
-                        backend.export_owned(
-                            &executor,
-                            owner.core_owner(),
-                            language::identity("probe", 2),
-                        )
-                    })
-                })
+                app.provide(
+                    language::contract("probe", 2),
+                    move |owner, executor| {
+                        let backend = Rc::new(SlowBackend {
+                            app: app_factory.clone(),
+                            owner: owner.clone(),
+                            entered: entered_factory.clone(),
+                            release: release_factory.clone(),
+                        });
+                        Box::pin(async move {
+                            backend.export_owned(
+                                &executor,
+                                owner.core_owner(),
+                                language::identity("probe", 2),
+                            )
+                        })
+                    },
+                )
                 .await
                 .unwrap();
-                let owner = app.scope_root("approved-extension", vec![]).await.unwrap();
+                let owner =
+                    app.scope_root("approved-extension", vec![]).await.unwrap();
                 let authority = GraphAuthority::new(app.clone());
-                let grant = authority.approve_graph_control(owner.context()).unwrap();
-                let graph = GraphControlClient::new(grant.control.object, owner.context()).unwrap();
+                let grant =
+                    authority.approve_graph_control(owner.context()).unwrap();
+                let graph = GraphControlClient::new(
+                    grant.control.object,
+                    owner.context(),
+                )
+                .unwrap();
                 let definition = AssemblyDefinition {
                     name: "slow".into(),
                     factory: AssemblyFactory {
@@ -142,16 +173,27 @@ mod concurrent {
                     provides: vec![],
                     children: vec![],
                 };
-                assert_eq!(graph.define(0, definition).await.unwrap().unwrap(), 1);
+                assert_eq!(
+                    graph.define(0, definition).await.unwrap().unwrap(),
+                    1
+                );
                 let pending = tokio::task::spawn_local(async move {
                     graph.prepare(1, "slow".into(), Value::Null).await
                 });
                 entered.notified().await;
                 authority.revoke(grant.id).unwrap();
                 release.notify_one();
-                assert_eq!(pending.await.unwrap().unwrap(), Err(GraphFailure::Revoked));
-                let fresh = authority.approve_graph_control(owner.context()).unwrap();
-                let fresh = GraphControlClient::new(fresh.control.object, owner.context()).unwrap();
+                assert_eq!(
+                    pending.await.unwrap().unwrap(),
+                    Err(GraphFailure::Revoked)
+                );
+                let fresh =
+                    authority.approve_graph_control(owner.context()).unwrap();
+                let fresh = GraphControlClient::new(
+                    fresh.control.object,
+                    owner.context(),
+                )
+                .unwrap();
                 assert!(
                     fresh
                         .inspect()

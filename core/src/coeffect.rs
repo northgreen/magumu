@@ -50,9 +50,9 @@ impl Policy {
             merge: |a, b| {
                 // Type is checked at the public update boundary.
                 Arc::new(
-                    a.downcast_ref::<M>()
-                        .expect("validated metadata")
-                        .merge(b.downcast_ref::<M>().expect("validated metadata")),
+                    a.downcast_ref::<M>().expect("validated metadata").merge(
+                        b.downcast_ref::<M>().expect("validated metadata"),
+                    ),
                 )
             },
         }
@@ -62,9 +62,9 @@ impl Policy {
             return Err(crate::Error::TypeMismatch("metadata"));
         }
         Ok(Self {
-            value: std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                (self.merge)(&self.value, &other.value)
-            }))
+            value: std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || (self.merge)(&self.value, &other.value),
+            ))
             .map_err(|_| crate::Error::TaskPanicked("metadata merge".into()))?,
             merge: self.merge,
         })
@@ -114,7 +114,11 @@ impl View {
         Ok(view)
     }
     /// 更新当前层策略，不改变解析域；克隆视图共享更新，类型冲突不写入
-    pub fn update_service<M: Metadata>(&self, key: crate::ServiceKey, metadata: M) -> Result<()> {
+    pub fn update_service<M: Metadata>(
+        &self,
+        key: crate::ServiceKey,
+        metadata: M,
+    ) -> Result<()> {
         let next = Policy::new(metadata);
         if let Some(inherited) = self.policy(key.0)? {
             inherited.combine(&next)?;
@@ -127,10 +131,17 @@ impl View {
         Ok(())
     }
     /// 仅将指定服务重映射到realm，其他映射和策略继承父层
-    pub fn isolate_service(&self, key: crate::ServiceKey, realm: RealmId) -> Self {
+    pub fn isolate_service(
+        &self,
+        key: crate::ServiceKey,
+        realm: RealmId,
+    ) -> Self {
         Self::child(Some(self.clone()), BTreeMap::from([(key.0, realm)]))
     }
-    fn child(parent: Option<Self>, realms: BTreeMap<ErasedKey, RealmId>) -> Self {
+    fn child(
+        parent: Option<Self>,
+        realms: BTreeMap<ErasedKey, RealmId>,
+    ) -> Self {
         Self(Arc::new(ViewData {
             parent,
             realms,
@@ -139,7 +150,11 @@ impl View {
         }))
     }
     /// 为类型化服务派生隔离域，不修改父视图或转移状态
-    pub fn isolate<S: Send + Sync + 'static>(&self, key: Key<S>, realm: RealmId) -> Self {
+    pub fn isolate<S: Send + Sync + 'static>(
+        &self,
+        key: Key<S>,
+        realm: RealmId,
+    ) -> Self {
         Self::child(Some(self.clone()), BTreeMap::from([(key.erased(), realm)]))
     }
     /// 派生类型化策略层；错误语义与intercept_service相同

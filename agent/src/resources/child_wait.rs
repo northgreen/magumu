@@ -20,7 +20,8 @@ pub async fn external_child(
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let client = ResourceBudgetClient::new(object.clone(), scope.context()).map_err(bridge)?;
+    let client = ResourceBudgetClient::new(object.clone(), scope.context())
+        .map_err(bridge)?;
     client.child(run, pid).await.map_err(bridge)?;
     let (finished, receiver) = tokio::sync::oneshot::channel();
     let receiver = Rc::new(RefCell::new(Some(receiver)));
@@ -30,15 +31,16 @@ pub async fn external_child(
             let receiver = receiver.borrow_mut().take();
             let object = object.clone();
             Box::pin(async move {
-                let receiver = receiver.ok_or(composition_compat::Error::Closed)?;
+                let receiver =
+                    receiver.ok_or(composition_compat::Error::Closed)?;
                 Ok(Effect::new(
                     Value::Null,
                     Box::new(move |cleanup| {
                         Box::pin(async move {
                             // 正常调用上下文可能已撤销；沿原依赖的cleanup上下文核销。
-                            let cpu = receiver
-                                .await
-                                .map_err(|_| composition_compat::Error::Closed)?;
+                            let cpu = receiver.await.map_err(|_| {
+                                composition_compat::Error::Closed
+                            })?;
                             ResourceBudgetClient::new(object, cleanup)?
                                 .finish_child(run, pid, cpu)
                                 .await
@@ -110,7 +112,8 @@ async fn record(
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let client = ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
+    let client =
+        ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
     let result = client.finish_child(run, pid, cpu).await.map_err(bridge);
     let closed = scope.close().await.map_err(bridge);
     result.and(closed)
@@ -120,19 +123,24 @@ async fn terminal_cpu(pid: u32) -> Option<u64> {
     loop {
         match exited(pid) {
             Ok(true) => {
-                return tokio::task::spawn_blocking(move || super::process::terminal_cpu(pid))
-                    .await
-                    .ok()
-                    .flatten();
+                return tokio::task::spawn_blocking(move || {
+                    super::process::terminal_cpu(pid)
+                })
+                .await
+                .ok()
+                .flatten();
             }
-            Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            Ok(false) => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await
+            }
             Err(_) => return None,
         }
     }
 }
 #[cfg(target_os = "linux")]
 fn exited(pid: u32) -> std::io::Result<bool> {
-    let mut information = std::mem::MaybeUninit::<nix::libc::siginfo_t>::zeroed();
+    let mut information =
+        std::mem::MaybeUninit::<nix::libc::siginfo_t>::zeroed();
     // WNOWAIT仅观察本工具的子进程，所有权与实际reap仍由Tokio Child持有。
     let result = unsafe {
         nix::libc::waitid(

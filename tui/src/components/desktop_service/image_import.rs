@@ -24,7 +24,9 @@ impl ImageImport {
         bytes: Vec<u8>,
         source: String,
     ) -> Result<(u64, ImageRef)> {
-        if caller.is_cleanup() || bytes.len() > magumu_agent::attachments::MAX_IMAGE_BYTES {
+        if caller.is_cleanup()
+            || bytes.len() > magumu_agent::attachments::MAX_IMAGE_BYTES
+        {
             return Err(foreign("图片导入状态或字节预算无效"));
         }
         let binding = self
@@ -32,7 +34,8 @@ impl ImageImport {
             .registry
             .owned(&key, caller.identity())
             .ok_or_else(|| foreign("图片只能提交到调用者自己的Buffer"))?;
-        let authority = self.service.authority(&key, &binding, self.code.clone());
+        let authority =
+            self.service.authority(&key, &binding, self.code.clone());
         let _lease = authority.pin(&caller).await?;
         let permit = self
             .service

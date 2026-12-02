@@ -44,11 +44,16 @@ impl std::fmt::Display for ThemeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RevisionConflict { expected, actual } => {
-                write!(f, "主题revision冲突：expected {expected}, actual {actual}")
+                write!(
+                    f,
+                    "主题revision冲突：expected {expected}, actual {actual}"
+                )
             }
             Self::UnknownTheme { name } => write!(f, "未知主题：{name}"),
             Self::InvalidTheme { message } => write!(f, "主题无效：{message}"),
-            Self::Provider { message } => write!(f, "主题提供者失败：{message}"),
+            Self::Provider { message } => {
+                write!(f, "主题提供者失败：{message}")
+            }
         }
     }
 }

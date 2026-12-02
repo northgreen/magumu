@@ -10,8 +10,8 @@ use crate::{
 use composition_compat::{
     ComponentValue, Contract, Error, LocalFuture, Result, Value,
     portable::{
-        CallBackend, CallContext, CallEffect, CallHandler, Callback, CallbackHandler,
-        PortableExport, ServiceObject,
+        CallBackend, CallContext, CallEffect, CallHandler, Callback,
+        CallbackHandler, PortableExport, ServiceObject,
     },
 };
 use futures_util::lock::Mutex;
@@ -50,7 +50,11 @@ impl CallBackend for NativeBackend {
                     host.call_exported(
                         0,
                         "$invoke_shared".into(),
-                        vec![capability, Wire::String(method), Wire::List(args)],
+                        vec![
+                            capability,
+                            Wire::String(method),
+                            Wire::List(args),
+                        ],
                         encoding.0,
                     )
                     .await
@@ -61,12 +65,22 @@ impl CallBackend for NativeBackend {
             codec::decode_owned(output, &host)
         })
     }
-    fn publish(&self, contract: Contract, handler: CallHandler) -> Result<ServiceObject> {
+    fn publish(
+        &self,
+        contract: Contract,
+        handler: CallHandler,
+    ) -> Result<ServiceObject> {
         let expected = contract.clone();
         let wire = self
             .0
             .object(contract, move |host, method, args| {
-                dispatch_native(host, expected.clone(), handler.clone(), method, args)
+                dispatch_native(
+                    host,
+                    expected.clone(),
+                    handler.clone(),
+                    method,
+                    args,
+                )
             })
             .map_err(Error::NativeRemote)?;
         self.0.claim_local(&wire);
@@ -75,7 +89,9 @@ impl CallBackend for NativeBackend {
     fn callback(&self, handler: CallbackHandler) -> Result<Callback> {
         let wire = self
             .0
-            .callback(move |host, value| dispatch_callback(host, value, handler.clone()))
+            .callback(move |host, value| {
+                dispatch_callback(host, value, handler.clone())
+            })
             .map_err(Error::NativeRemote)?;
         self.0.claim_local(&wire);
         Callback::from_value(codec::decode_owned(wire, &self.0)?)
@@ -158,7 +174,9 @@ fn erase(effect: CallEffect<Value>, host: Host) -> NativeEffect {
 }
 impl Module {
     /// 从同一Component声明导出模块工厂；create/describe不会初始化业务
-    pub fn from_component<T: composition_compat::portable::assembly::PortableAssembly>() -> Self {
+    pub fn from_component<
+        T: composition_compat::portable::assembly::PortableAssembly,
+    >() -> Self {
         Self::from_shared(Rc::new(
             composition_compat::portable::factory::ComponentModule::new::<T>(),
         ))
@@ -170,7 +188,13 @@ impl Module {
         });
         let contract = T::contract();
         Self::new(contract.clone(), move |host, method, args| {
-            dispatch_native(host, contract.clone(), handler.clone(), method, args)
+            dispatch_native(
+                host,
+                contract.clone(),
+                handler.clone(),
+                method,
+                args,
+            )
         })
     }
 }

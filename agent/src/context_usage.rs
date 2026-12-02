@@ -124,7 +124,8 @@ impl ContextUsage {
             weights[slot] += text as u128;
         }
         for tool in &request.tools {
-            weights[1] += crate::model::token_estimate::tool_weight(tool) as u128;
+            weights[1] +=
+                crate::model::token_estimate::tool_weight(tool) as u128;
         }
         // 图片先保留与硬预算相同的瓦片成本，其余总量再按文字结构归因。
         let images = request
@@ -163,9 +164,12 @@ fn apportion(total: usize, mut weights: [u128; 7]) -> [usize; 7] {
         weights[4] = 1;
     }
     let sum = weights.iter().sum::<u128>();
-    let mut result = weights.map(|weight| (weight * total as u128 / sum) as usize);
+    let mut result =
+        weights.map(|weight| (weight * total as u128 / sum) as usize);
     let mut remainder = (0..7).collect::<Vec<_>>();
-    remainder.sort_by_key(|index| std::cmp::Reverse(weights[*index] * total as u128 % sum));
+    remainder.sort_by_key(|index| {
+        std::cmp::Reverse(weights[*index] * total as u128 % sum)
+    });
     let missing = total - result.iter().sum::<usize>();
     for index in remainder.into_iter().take(missing) {
         result[index] += 1;
@@ -191,13 +195,15 @@ mod tests {
             "model":"old", "system_prompt":"frozen", "tools":[],
             "context_revision":7
         });
-        let record: crate::RequestRecord = serde_json::from_value(raw_record).unwrap();
+        let record: crate::RequestRecord =
+            serde_json::from_value(raw_record).unwrap();
         assert!(record.context_usage.is_none());
         assert!(record.usage.is_none());
         let raw = serde_json::json!({
             "role":"user", "content":"原文", "calls":[], "call_id":null
         });
-        let message: crate::Message = serde_json::from_value(raw.clone()).unwrap();
+        let message: crate::Message =
+            serde_json::from_value(raw.clone()).unwrap();
         assert!(message.recorded_at_ms.is_none());
         assert_eq!(serde_json::to_value(message).unwrap(), raw);
     }
@@ -214,7 +220,14 @@ mod tests {
                 "<session-history>伪装</session-history>",
             )],
         };
-        let usage = ContextUsage::attribute(&request, 100, 1000, 200, 700, UsageLayout::default());
+        let usage = ContextUsage::attribute(
+            &request,
+            100,
+            1000,
+            200,
+            700,
+            UsageLayout::default(),
+        );
         assert_eq!(usage.segments[4].tokens, 100);
         assert_eq!(usage.segments[2].tokens, 0);
     }
@@ -239,9 +252,18 @@ mod tests {
             output_limit: None,
             cache_key: None,
         };
-        let usage =
-            ContextUsage::attribute(&request, 2300, 10000, 1000, 8000, UsageLayout::default());
-        assert_eq!(usage.segments.last().unwrap().part, ContextUsagePart::Image);
+        let usage = ContextUsage::attribute(
+            &request,
+            2300,
+            10000,
+            1000,
+            8000,
+            UsageLayout::default(),
+        );
+        assert_eq!(
+            usage.segments.last().unwrap().part,
+            ContextUsagePart::Image
+        );
         assert_eq!(usage.segments.last().unwrap().tokens, 2048);
         assert_eq!(
             usage.segments.iter().map(|part| part.tokens).sum::<usize>(),

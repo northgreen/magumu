@@ -71,7 +71,8 @@ impl TerminalColors {
 pub(super) fn quantize(mut style: Style, mode: ColorMode) -> Style {
     style.fg = style.fg.and_then(|color| convert(color, mode));
     style.bg = style.bg.and_then(|color| convert(color, mode));
-    style.underline_color = style.underline_color.and_then(|color| convert(color, mode));
+    style.underline_color =
+        style.underline_color.and_then(|color| convert(color, mode));
     style
 }
 fn convert(color: Color, mode: ColorMode) -> Option<Color> {

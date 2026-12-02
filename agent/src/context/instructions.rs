@@ -3,7 +3,9 @@ use composition_compat::ComponentValue;
 use serde::{Deserialize, Serialize};
 
 /// 调用方传入已校验的不可变正文，来源只用于审计，不构成能力授予。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "agent.prompt_instruction_section", version = 1)]
 pub struct InstructionSection {
     /// 审计来源标签，不是授权凭据
@@ -15,7 +17,9 @@ pub struct InstructionSection {
 }
 
 /// 固定宿主→模型→全局→浅到深项目→角色→APPEND；task/mail/history独立存放。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "agent.prompt_instructions", version = 3)]
 pub struct PromptInstructions {
     /// 所有片段共同冻结的发布代次
@@ -65,7 +69,10 @@ impl PromptInstructions {
     }
 
     /// 用实际请求目标绑定稳定模型层及尾部元数据。
-    pub fn bind_runtime(&mut self, runtime: crate::runtime_prompt::RuntimePrompt) {
+    pub fn bind_runtime(
+        &mut self,
+        runtime: crate::runtime_prompt::RuntimePrompt,
+    ) {
         self.model = runtime
             .model
             .as_deref()
@@ -77,13 +84,16 @@ impl PromptInstructions {
 
     /// 正常生成、检视和外部执行共用实时槽位渲染器。
     pub fn render_runtime(&self, execution: &str) -> String {
-        self.runtime
-            .as_ref()
-            .map_or_else(|| execution.to_owned(), |runtime| runtime.render(execution))
+        self.runtime.as_ref().map_or_else(
+            || execution.to_owned(),
+            |runtime| runtime.render(execution),
+        )
     }
 
     /// 公共层的来源观测；嵌入标识不是磁盘文件路径。
-    pub fn host_inventory(&self) -> Vec<crate::instructions::InstructionSource> {
+    pub fn host_inventory(
+        &self,
+    ) -> Vec<crate::instructions::InstructionSource> {
         self.section_inventory("runtime", &self.host)
     }
 
@@ -105,7 +115,9 @@ impl PromptInstructions {
         let mut sources: Vec<_> = self
             .layers()
             .into_iter()
-            .flat_map(|(scope, sections)| self.section_inventory(scope, sections))
+            .flat_map(|(scope, sections)| {
+                self.section_inventory(scope, sections)
+            })
             .collect();
         if self.runtime.is_some() {
             let template = crate::runtime_prompt::TEMPLATE;

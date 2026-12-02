@@ -18,7 +18,9 @@ fn parse(text: &str) -> magumu_agent::Result<(String, serde_json::Value)> {
     Ok((name.into(), value))
 }
 fn usage() -> Error {
-    Error::InvalidArguments("/ctx memory|note|search|expand|reduce {JSON参数}".into())
+    Error::InvalidArguments(
+        "/ctx memory|note|search|expand|reduce {JSON参数}".into(),
+    )
 }
 
 pub(super) async fn execute(
@@ -36,7 +38,8 @@ pub(super) async fn execute(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ContextToolsClient::new(object, scope.context()).map_err(bridge)?;
+        let client =
+            ContextToolsClient::new(object, scope.context()).map_err(bridge)?;
         client
             .execute(agent, tool, Data::from_json(arguments).map_err(bridge)?)
             .await
@@ -45,7 +48,8 @@ pub(super) async fn execute(
     .await;
     let cleanup = scope.close().await.map_err(bridge);
     let output = result.and_then(|output| cleanup.map(|_| output))?;
-    let text = serde_json::to_string_pretty(&output.into_json().map_err(bridge)?)?;
+    let text =
+        serde_json::to_string_pretty(&output.into_json().map_err(bridge)?)?;
     let lines = text
         .lines()
         .map(|line| crate::scene::text::Line::from(line.to_owned()))
@@ -66,7 +70,8 @@ mod tests {
     #[test]
     fn raw_json_is_preserved_and_only_five_tools_are_accepted() {
         let (name, args) =
-            parse("/ctx search {\"query\":\"a b\",\"from\":\"2026-11-26\"}").unwrap();
+            parse("/ctx search {\"query\":\"a b\",\"from\":\"2026-11-26\"}")
+                .unwrap();
         assert_eq!(name, "search");
         assert_eq!(args["query"], "a b");
         for input in [

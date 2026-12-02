@@ -7,7 +7,9 @@ mod allocator;
 mod fixture;
 #[path = "performance/service.rs"]
 mod service;
-use composition_compat::{ComponentValue, ExportObject, portable::factory::ComponentModule};
+use composition_compat::{
+    ComponentValue, ExportObject, portable::factory::ComponentModule,
+};
 use composition_host::{Application, ComponentAssembly};
 use composition_native::{NativeLibrary, Wire, codec};
 use service::{Echo, EchoClient, EchoInputs};
@@ -16,8 +18,8 @@ use std::{hint::black_box, time::Instant};
 #[test]
 fn local_ffi_codec_and_twenty_unloads() {
     let mut fixture = fixture::Fixture::new();
-    let allocator =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/performance/allocator.rs");
+    let allocator = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/performance/allocator.rs");
     let source = format!(
         "#[path={allocator:?}] mod allocator;\n{}\n\
          fn module() -> composition_native::sdk::Module {{\n\
@@ -66,7 +68,13 @@ fn memory() -> serde_json::Value {
         "mapped_images": images.len(),
     })
 }
-fn report(label: &str, count: usize, start: Instant, before: [u64; 4], after: [u64; 4]) {
+fn report(
+    label: &str,
+    count: usize,
+    start: Instant,
+    before: [u64; 4],
+    after: [u64; 4],
+) {
     let elapsed = start.elapsed().as_nanos();
     println!(
         "MEASURE {}",
@@ -145,7 +153,8 @@ async fn install(
         .await
         .unwrap();
         let name = ComponentModule::interface_id().key();
-        let scope = app.scope_root("prepare", vec![name.clone()]).await.unwrap();
+        let scope =
+            app.scope_root("prepare", vec![name.clone()]).await.unwrap();
         let prepared = app
             .prepare_component_module(
                 scope.require(&name).await.unwrap(),
@@ -164,14 +173,20 @@ async fn install(
 async fn exercise(path: &std::path::Path) {
     for external in [false, true] {
         // 使用原路径共享同一模块映像，使独立分配器读数来自实际执行的映像。
-        let library = external.then(|| unsafe { NativeLibrary::open(path) }.unwrap());
+        let library =
+            external.then(|| unsafe { NativeLibrary::open(path) }.unwrap());
         let meter = external.then(|| unsafe { ModuleMeter::open(path) });
         let app = Application::new();
         app.start().await.unwrap();
         let installed = install(&app, library.as_ref()).await;
         let name = Echo::interface_id().key();
-        let scope = app.scope_root("measure", vec![name.clone()]).await.unwrap();
-        let client = EchoClient::new(scope.require(&name).await.unwrap(), scope.context()).unwrap();
+        let scope =
+            app.scope_root("measure", vec![name.clone()]).await.unwrap();
+        let client = EchoClient::new(
+            scope.require(&name).await.unwrap(),
+            scope.context(),
+        )
+        .unwrap();
         for size in [32, 4096, 65536] {
             let input = "x".repeat(size);
             for _ in 0..10 {
@@ -185,10 +200,16 @@ async fn exercise(path: &std::path::Path) {
             let before = allocator::snapshot();
             let start = Instant::now();
             for _ in 0..1000 {
-                assert_eq!(black_box(client.echo(input.clone()).await.unwrap()), input);
+                assert_eq!(
+                    black_box(client.echo(input.clone()).await.unwrap()),
+                    input
+                );
             }
             let after = allocator::snapshot();
-            let label = format!("{}-echo-{size}", if external { "ffi" } else { "local" });
+            let label = format!(
+                "{}-echo-{size}",
+                if external { "ffi" } else { "local" }
+            );
             report(&label, 1000, start, before, after);
             if let Some(meter) = &meter {
                 let after = meter.snapshot();
@@ -259,7 +280,11 @@ async fn unload_rounds(path: &std::path::Path) {
         let installed = install(&app, Some(&library)).await;
         let name = Echo::interface_id().key();
         let scope = app.scope_root("round", vec![name.clone()]).await.unwrap();
-        let client = EchoClient::new(scope.require(&name).await.unwrap(), scope.context()).unwrap();
+        let client = EchoClient::new(
+            scope.require(&name).await.unwrap(),
+            scope.context(),
+        )
+        .unwrap();
         for _ in 0..100 {
             drop(client.child().await.unwrap());
             client.abandoned().await.unwrap();

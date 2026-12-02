@@ -16,8 +16,13 @@ impl Client {
         workspace: Workspace,
         cancel: &CancellationToken,
     ) -> crate::Result<()> {
-        crate::components::workspace::retire(&self.application, root.to_owned(), workspace, cancel)
-            .await
+        crate::components::workspace::retire(
+            &self.application,
+            root.to_owned(),
+            workspace,
+            cancel,
+        )
+        .await
     }
     /// 复用已装配的应用；调用时显式解析受管目录能力。
     pub fn new(application: Application) -> Self {
@@ -45,7 +50,8 @@ impl Client {
                 return Ok(None);
             };
             let client =
-                RepositoryClient::new(repository.object, scope.context()).map_err(bridge)?;
+                RepositoryClient::new(repository.object, scope.context())
+                    .map_err(bridge)?;
             client
                 .status()
                 .await
@@ -111,5 +117,10 @@ pub async fn create_worktree(
     destination: &Path,
 ) -> crate::Result<()> {
     crate::components::workspace::install(application).await?;
-    crate::components::workspace::create(application, root.to_owned(), destination.to_owned()).await
+    crate::components::workspace::create(
+        application,
+        root.to_owned(),
+        destination.to_owned(),
+    )
+    .await
 }

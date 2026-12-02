@@ -44,7 +44,9 @@ fn summary_and_historian_are_optional_strict_owner_fields() {
     assert_eq!(defaults.summary.candidates("current").unwrap(), ["current"]);
     assert!(defaults.summary.thinking.is_none());
     assert!(!defaults.knowledge.enabled);
-    for invalid in [json!({"fallback": ["same", "same"]}), json!({"model": " "})] {
+    for invalid in
+        [json!({"fallback": ["same", "same"]}), json!({"model": " "})]
+    {
         let mut document = base.clone();
         document["summary"] = invalid;
         assert!(Config::parse(&document.to_string()).is_err());

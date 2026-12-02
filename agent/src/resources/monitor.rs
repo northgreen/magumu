@@ -1,6 +1,8 @@
 //! 监控任务归组件代次所有，真实清理回执等待任务退出及blocking批次排空。
 use super::{ledger::Ledger, *};
-use composition_compat::{Effect, ExportObject, GuestContext, LocalExecutor, ObjectRef, Value};
+use composition_compat::{
+    Effect, ExportObject, GuestContext, LocalExecutor, ObjectRef, Value,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -35,7 +37,13 @@ impl Lifecycle {
             return Ok(());
         }
         let cancel = CancellationToken::new();
-        let task = tokio::task::spawn_local(observe(state, gate, run, observer, cancel.clone()));
+        let task = tokio::task::spawn_local(observe(
+            state,
+            gate,
+            run,
+            observer,
+            cancel.clone(),
+        ));
         self.tasks
             .borrow_mut()
             .insert(run, Monitor { cancel, task });
@@ -60,7 +68,10 @@ impl Lifecycle {
         }
         result
     }
-    async fn shutdown(&self, state: Rc<RefCell<Ledger>>) -> composition_compat::Result<()> {
+    async fn shutdown(
+        &self,
+        state: Rc<RefCell<Ledger>>,
+    ) -> composition_compat::Result<()> {
         self.closing.set(true);
         let tasks = std::mem::take(&mut *self.tasks.borrow_mut());
         for monitor in tasks.values() {
@@ -104,7 +115,9 @@ pub(super) async fn initialize(
         Box::pin(async move {
             Ok(Effect::new(
                 Value::Null,
-                Box::new(move |_| Box::pin(async move { lifecycle.shutdown(state).await })),
+                Box::new(move |_| {
+                    Box::pin(async move { lifecycle.shutdown(state).await })
+                }),
             ))
         })
     })?;
@@ -129,16 +142,14 @@ async fn observe(
         sampling::sample(state.clone(), gate.clone()).await?;
         let notice = {
             let mut ledger = state.borrow_mut();
-            ledger
-                .alerts(run)
-                .into_iter()
-                .next()
-                .and_then(|(_, revision, active)| {
+            ledger.alerts(run).into_iter().next().and_then(
+                |(_, revision, active)| {
                     ledger
                         .status(run)
                         .ok()
                         .map(|status| (revision, active, status))
-                })
+                },
+            )
         };
         if let Some((revision, active, status)) = notice {
             observer.changed(revision, active, status).await?;
@@ -199,5 +210,7 @@ pub(super) fn observer(
     executor: &LocalExecutor,
     owner: GuestContext,
 ) -> composition_compat::Result<ObjectRef<ResourceObserver>> {
-    ObjectRef::new(Rc::new(ResourceObserver { client, run }).export(executor, owner)?)
+    ObjectRef::new(
+        Rc::new(ResourceObserver { client, run }).export(executor, owner)?,
+    )
 }

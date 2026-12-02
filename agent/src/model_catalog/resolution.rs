@@ -43,7 +43,9 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for FieldOverride<T> {
         })
     }
 }
-fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+fn present<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -152,7 +154,9 @@ pub struct ResolvedMetadata {
     pub sources: BTreeMap<String, String>,
 }
 /// 所有入口共用的纯解析边界，Reader 与 Config 使用同一路径。
-pub fn resolve_document(document: &mut Value) -> Result<BTreeMap<String, ResolvedMetadata>> {
+pub fn resolve_document(
+    document: &mut Value,
+) -> Result<BTreeMap<String, ResolvedMetadata>> {
     let references: Vec<CatalogReference> = serde_json::from_value(
         document
             .get("catalogs")
@@ -162,7 +166,9 @@ pub fn resolve_document(document: &mut Value) -> Result<BTreeMap<String, Resolve
     let mut index = BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for reference in references {
-        if !super::valid_model_name(&reference.name) || !names.insert(reference.name) {
+        if !super::valid_model_name(&reference.name)
+            || !names.insert(reference.name)
+        {
             return Err(Error::Configuration("catalogs 来源名称重复".into()));
         }
         for entry in ModelCatalog::load(&reference.path)?.entries {
@@ -175,18 +181,26 @@ pub fn resolve_document(document: &mut Value) -> Result<BTreeMap<String, Resolve
         }
     }
     let mut resolved = BTreeMap::new();
-    let Some(providers) = document.get_mut("providers").and_then(Value::as_array_mut) else {
+    let Some(providers) =
+        document.get_mut("providers").and_then(Value::as_array_mut)
+    else {
         return Ok(resolved);
     };
     for (pi, provider) in providers.iter_mut().enumerate() {
         let provider_name = provider["name"].as_str().unwrap_or("").to_owned();
-        let Some(models) = provider.get_mut("models").and_then(Value::as_array_mut) else {
+        let Some(models) =
+            provider.get_mut("models").and_then(Value::as_array_mut)
+        else {
             continue;
         };
         for (mi, model) in models.iter_mut().enumerate() {
             let path = format!("/providers/{pi}/models/{mi}");
             let metadata = resolve_model(model, &index, &path)?;
-            let key = format!("{}/{}", provider_name, model["name"].as_str().unwrap_or(""));
+            let key = format!(
+                "{}/{}",
+                provider_name,
+                model["name"].as_str().unwrap_or("")
+            );
             resolved.insert(key, metadata);
         }
     }
@@ -197,19 +211,21 @@ fn resolve_model(
     index: &BTreeMap<String, super::Entry>,
     path: &str,
 ) -> Result<ResolvedMetadata> {
-    let fail = |message: String| Error::Configuration(format!("{path}: {message}"));
+    let fail =
+        |message: String| Error::Configuration(format!("{path}: {message}"));
     // 类型检查先于合并；拒绝未知字段，null name/context/reference 明确非法。
     for field in ["name", "model", "context_length", "metadata_from"] {
         if value.get(field) == Some(&Value::Null) {
             return Err(fail(format!("{field} 不能为 null")));
         }
     }
-    let _: RawModelDeclaration =
-        serde_json::from_value(value.clone()).map_err(|e| fail(e.to_string()))?;
+    let _: RawModelDeclaration = serde_json::from_value(value.clone())
+        .map_err(|e| fail(e.to_string()))?;
     let reference = value.get("metadata_from").and_then(Value::as_str);
     let mut result = ResolvedMetadata::default();
     if let Some(reference) = reference {
-        split_reference(reference).map_err(|error| fail(format!("metadata_from: {error}")))?;
+        split_reference(reference)
+            .map_err(|error| fail(format!("metadata_from: {error}")))?;
         let entry = index
             .get(reference)
             .ok_or_else(|| fail(format!("metadata_from 未找到 {reference}")))?;
@@ -250,7 +266,8 @@ fn resolve_model(
             result.sources.insert(key.clone(), format!("{path}/{key}"));
         }
     }
-    result.metadata = serde_json::from_value(metadata.clone()).map_err(|e| fail(e.to_string()))?;
+    result.metadata = serde_json::from_value(metadata.clone())
+        .map_err(|e| fail(e.to_string()))?;
     result
         .metadata
         .validate()
@@ -274,8 +291,8 @@ fn resolve_model(
             object.insert(key.into(), metadata[key].clone());
         }
     }
-    let model: ModelConfig =
-        serde_json::from_value(value.clone()).map_err(|e| fail(e.to_string()))?;
+    let model: ModelConfig = serde_json::from_value(value.clone())
+        .map_err(|e| fail(e.to_string()))?;
     model.validate().map_err(|e| fail(e.to_string()))?;
     Ok(result)
 }

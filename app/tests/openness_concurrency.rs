@@ -30,7 +30,8 @@ fn open(path: &Path, access: Rc<Access>) -> KnowledgeStore {
     KnowledgeStore::open(path, project(), access).unwrap()
 }
 fn rounds(variable: &str, default: u64) -> u64 {
-    let value = std::env::var(variable).map_or(default, |value| value.parse().unwrap());
+    let value =
+        std::env::var(variable).map_or(default, |value| value.parse().unwrap());
     assert!(value >= 10, "并发观察至少需要10轮");
     value
 }
@@ -60,7 +61,8 @@ impl MaintenanceModel for LocalModel {
         &self,
         request: JobRequest,
         _: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = magumu_knowledge::Result<JobReply>> + '_>> {
+    ) -> Pin<Box<dyn Future<Output = magumu_knowledge::Result<JobReply>> + '_>>
+    {
         assert!(request.tool_allowlist.is_empty());
         self.active.set(self.active.get() + 1);
         self.calls.set(self.calls.get() + 1);
@@ -157,7 +159,8 @@ fn openness_maintenance_process() {
 }
 
 #[tokio::test]
-async fn two_process_maintenance_cancellation_and_four_agent_search_observation() {
+async fn two_process_maintenance_cancellation_and_four_agent_search_observation()
+ {
     tokio::task::LocalSet::new()
         .run_until(observe_concurrency())
         .await;
@@ -188,19 +191,20 @@ async fn observe_concurrency() {
         .unwrap();
     let mut children = Children::default();
     for holder in ["worker-a", "worker-b"] {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "openness_maintenance_process",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("MAGUMU_OPENNESS_DB", &path)
-            .env("MAGUMU_OPENNESS_HOLDER", holder)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let child =
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "openness_maintenance_process",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("MAGUMU_OPENNESS_DB", &path)
+                .env("MAGUMU_OPENNESS_HOLDER", holder)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
         children.0.push(child);
     }
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -234,7 +238,9 @@ async fn observe_concurrency() {
         app.provide(contract, move |owner, executor| {
             let service = service.clone();
             let interface = interface.clone();
-            Box::pin(async move { service.export_owned(&executor, owner.core_owner(), interface) })
+            Box::pin(async move {
+                service.export_owned(&executor, owner.core_owner(), interface)
+            })
         })
         .await
         .unwrap();
@@ -318,11 +324,16 @@ async fn observe_concurrency() {
     let mut totals = [0_u64; 3];
     for holder in ["worker-a", "worker-b"] {
         let stats: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(temporary.path().join(format!("{holder}.json"))).unwrap(),
+            &std::fs::read_to_string(
+                temporary.path().join(format!("{holder}.json")),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(stats["active"], 0);
-        for (index, field) in ["published", "cancelled", "conflicts"].iter().enumerate() {
+        for (index, field) in
+            ["published", "cancelled", "conflicts"].iter().enumerate()
+        {
             totals[index] += stats[field].as_u64().unwrap();
         }
     }
@@ -362,5 +373,7 @@ async fn observe_concurrency() {
     assert!(app.status().await.unwrap().fibers.is_empty());
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
-    eprintln!("OPENNESS concurrency scopes=0 endpoints=0 active_models=0 verify_lease=reacquired");
+    eprintln!(
+        "OPENNESS concurrency scopes=0 endpoints=0 active_models=0 verify_lease=reacquired"
+    );
 }

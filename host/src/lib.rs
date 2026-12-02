@@ -4,8 +4,8 @@
 //! 持有者须在退出LocalSet前显式shutdown；丢弃句柄只提交释放请求，不证明清理完成
 extern crate self as composition_host;
 use composition_compat::{
-    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
-    LocalFuture, Object, Result, Value,
+    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader,
+    LocalExecutor, LocalFuture, Object, Result, Value,
 };
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
 mod assembly;
@@ -76,7 +76,8 @@ impl Application {
     }
     /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
     pub fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let started_at = std::time::SystemTime::now();
         let time = started_at
@@ -88,7 +89,10 @@ impl Application {
         let loader = Rc::new(Loader::new(executor.clone(), interfaces));
         Self(Rc::new(Host {
             authorities: authority::Registry::default(),
-            instance_id: format!("{}-{time:x}-{sequence:x}", std::process::id()),
+            instance_id: format!(
+                "{}-{time:x}-{sequence:x}",
+                std::process::id()
+            ),
             started_at,
             cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),
@@ -224,9 +228,14 @@ impl Application {
         Ok(id)
     }
     /// 在应用根发布无依赖服务；工厂只装配实现，不执行一次性业务任务
-    pub async fn provide<F>(&self, contract: Contract, factory: F) -> Result<Service>
+    pub async fn provide<F>(
+        &self,
+        contract: Contract,
+        factory: F,
+    ) -> Result<Service>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>>
+            + 'static,
     {
         self.provide_with(contract, vec![], factory).await
     }
@@ -238,7 +247,8 @@ impl Application {
         factory: F,
     ) -> Result<Service>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>>
+            + 'static,
     {
         self.provide_in(&self.root()?, contract, dependencies, factory)
             .await
@@ -252,7 +262,8 @@ impl Application {
         factory: F,
     ) -> Result<Service>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>>
+            + 'static,
     {
         if !parent.belongs_to(&self.runtime()) {
             return Err(Error::InvalidDefinition(
@@ -296,7 +307,11 @@ impl Application {
     /// 以真实受管调用者为父创建依赖作用域，无同宿主调用者时挂到根
     ///
     /// 等待激活失败或超时返回错误；最后句柄Drop仅提交自动dispose
-    pub async fn scope(&self, name: impl Into<String>, dependencies: Vec<String>) -> Result<Scope> {
+    pub async fn scope(
+        &self,
+        name: impl Into<String>,
+        dependencies: Vec<String>,
+    ) -> Result<Scope> {
         let parent = composition_compat::active_context()
             .filter(|context| context.belongs_to(&self.runtime()))
             .map(Ok)
@@ -320,7 +335,8 @@ impl Application {
         factory: F,
     ) -> Result<FiberId>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>
+            + 'static,
     {
         if !parent.belongs_to(&self.runtime()) || contracts.is_empty() {
             return Err(Error::InvalidDefinition("无效的接口组合装配".into()));
@@ -345,13 +361,16 @@ impl Application {
                 let factory = factory.clone();
                 let expected = expected.clone();
                 Box::pin(async move {
-                    let objects = factory(owner.clone(), executor.clone()).await?;
+                    let objects =
+                        factory(owner.clone(), executor.clone()).await?;
                     let actual = objects
                         .iter()
                         .map(|object| object.contract().interface.key())
                         .collect::<std::collections::BTreeSet<_>>();
                     if actual != expected || objects.len() != expected.len() {
-                        return Err(Error::InvalidContract("工厂返回接口与声明不一致".into()));
+                        return Err(Error::InvalidContract(
+                            "工厂返回接口与声明不一致".into(),
+                        ));
                     }
                     for object in objects {
                         owner.provide_object(&executor, object).await?;
@@ -401,16 +420,16 @@ impl Application {
         let slot = Rc::new(RefCell::new(None));
         let save = slot.clone();
         let name = name.into();
-        let component =
-            self.0
-                .loader
-                .native(definition(&name, dependencies, vec![]), move |ctx, _| {
-                    let save = save.clone();
-                    Box::pin(async move {
-                        *save.borrow_mut() = Some(ctx);
-                        Ok(Effect::read(Value::Null))
-                    })
-                })?;
+        let component = self.0.loader.native(
+            definition(&name, dependencies, vec![]),
+            move |ctx, _| {
+                let save = save.clone();
+                Box::pin(async move {
+                    *save.borrow_mut() = Some(ctx);
+                    Ok(Effect::read(Value::Null))
+                })
+            },
+        )?;
         let id = self.mount_under(parent.clone(), component, view).await?;
         let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
         Ok(Scope {
@@ -434,20 +453,25 @@ impl Application {
                     FiberState::Active => return Ok(()),
                     FiberState::Failed | FiberState::Faulted => {
                         return Err(Error::Core(
-                            status.error.as_deref().cloned().unwrap_or_else(|| {
-                                composition_core::Error::ActivationFailed(status.name.clone())
-                            }),
+                            status.error.as_deref().cloned().unwrap_or_else(
+                                || {
+                                    composition_core::Error::ActivationFailed(
+                                        status.name.clone(),
+                                    )
+                                },
+                            ),
                         ));
                     }
-                    _ => changes
-                        .changed()
-                        .await
-                        .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?,
+                    _ => changes.changed().await.map_err(|_| {
+                        Error::Core(composition_core::Error::RuntimeClosed)
+                    })?,
                 }
             }
         })
         .await
-        .map_err(|_| Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into()))?
+        .map_err(|_| {
+            Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into())
+        })?
     }
     /// 请求退役并等待局部树排空和移除；已移除幂等成功，故障保留为错误
     ///
@@ -466,15 +490,23 @@ impl Application {
                     return Ok(());
                 };
                 if status.state == FiberState::Faulted {
-                    return Err(Error::Core(composition_core::Error::Faulted(snapshot)));
+                    return Err(Error::Core(composition_core::Error::Faulted(
+                        snapshot,
+                    )));
                 }
                 if snapshot.fibers.iter().any(|fiber| {
-                    fiber.state == FiberState::Faulted && owns(&snapshot, id, fiber.id)
+                    fiber.state == FiberState::Faulted
+                        && owns(&snapshot, id, fiber.id)
                 }) {
-                    return Err(Error::Core(composition_core::Error::Faulted(snapshot)));
+                    return Err(Error::Core(composition_core::Error::Faulted(
+                        snapshot,
+                    )));
                 }
                 if status.retired
-                    && matches!(status.state, FiberState::Inactive | FiberState::Failed)
+                    && matches!(
+                        status.state,
+                        FiberState::Inactive | FiberState::Failed
+                    )
                     && status.pending_effects == 0
                 {
                     // 快照与移除不是同一命令，子节点可能在其间继续推进；
@@ -488,14 +520,15 @@ impl Application {
                         Err(error) => return Err(Error::Core(error)),
                     }
                 }
-                changes
-                    .changed()
-                    .await
-                    .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?;
+                changes.changed().await.map_err(|_| {
+                    Error::Core(composition_core::Error::RuntimeClosed)
+                })?;
             }
         })
         .await
-        .map_err(|_| Error::InvalidDefinition("组件退役仍有在途调用或依赖".into()))??;
+        .map_err(|_| {
+            Error::InvalidDefinition("组件退役仍有在途调用或依赖".into())
+        })??;
         Ok(())
     }
     /// 获取同一core的真实状态快照，不维护第二份生命周期投影
@@ -503,7 +536,10 @@ impl Application {
         self.0.runtime.status().await.map_err(Error::from)
     }
     /// 查询默认视图的可发现身份；未知接口或无Active提供者返回None
-    pub async fn provider(&self, interface: &str) -> Result<Option<composition_core::BindingId>> {
+    pub async fn provider(
+        &self,
+        interface: &str,
+    ) -> Result<Option<composition_core::BindingId>> {
         let key = match self.interfaces().service_key(interface) {
             Ok(key) => key,
             Err(Error::UnknownInterface(_)) => return Ok(None),
@@ -559,7 +595,12 @@ impl Scope {
         self.context.require_object(interface).await
     }
     /// 通过Object受管调用；回执记在本作用域，取消等待不中止已接受操作
-    pub async fn call(&self, object: &Object, method: &str, args: Vec<Value>) -> Result<Value> {
+    pub async fn call(
+        &self,
+        object: &Object,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Value> {
         object.invoke(&self.context, method, args).await
     }
     /// 等待真实退役和资源清理，成功后使同一作用域的所有克隆代次失效
@@ -595,14 +636,19 @@ fn owns(snapshot: &Snapshot, owner: FiberId, mut child: FiberId) -> bool {
         if owner == child {
             return true;
         }
-        let Some(parent) = snapshot.get(child).and_then(|status| status.parent) else {
+        let Some(parent) = snapshot.get(child).and_then(|status| status.parent)
+        else {
             return false;
         };
         child = parent;
     }
     false
 }
-fn definition(name: &str, inject: Vec<String>, provide: Vec<String>) -> Definition {
+fn definition(
+    name: &str,
+    inject: Vec<String>,
+    provide: Vec<String>,
+) -> Definition {
     Definition {
         name: name.into(),
         backend: "host".into(),

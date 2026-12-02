@@ -11,13 +11,21 @@ struct Local {
 }
 
 impl Local {
-    async fn initialize(mut instance: Self, _: GuestContext, _: LocalExecutor) -> Result<Self> {
+    async fn initialize(
+        mut instance: Self,
+        _: GuestContext,
+        _: LocalExecutor,
+    ) -> Result<Self> {
         instance.text.push_str(":initialized");
         Ok(instance)
     }
 }
 
-#[composition_compat::component_interface(namespace = "assembly_self", name = "local", version = 1)]
+#[composition_compat::component_interface(
+    namespace = "assembly_self",
+    name = "local",
+    version = 1
+)]
 impl Local {
     pub fn text(&self) -> Result<String> {
         Ok(self.text.clone())
@@ -40,7 +48,8 @@ async fn local_self_hook_runs_in_the_installed_component() {
                 .scope_root("self-hook", vec![Local::interface_id().key()])
                 .await
                 .unwrap();
-            let object = caller.require(&Local::interface_id().key()).await.unwrap();
+            let object =
+                caller.require(&Local::interface_id().key()).await.unwrap();
             let client = LocalClient::new(object, caller.context()).unwrap();
 
             assert_eq!(client.text().await.unwrap(), "local:initialized");
@@ -64,7 +73,9 @@ struct Bridge(Rc<Cell<usize>>);
     portable
 )]
 impl Bridge {
-    pub fn acquire(&self) -> Result<composition_compat::portable::CallEffect<String>> {
+    pub fn acquire(
+        &self,
+    ) -> Result<composition_compat::portable::CallEffect<String>> {
         let cleaned = self.0.clone();
         Ok(composition_compat::portable::CallEffect::new(
             "bridge".into(),

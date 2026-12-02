@@ -35,7 +35,9 @@ fn context_summary(session: &magumu_agent::Session) -> String {
         output.push_str("尚未物化\n\n");
     }
     output.push_str("摘要原记录\n");
-    output.push_str(&serde_json::to_string_pretty(&session.summaries).unwrap_or_default());
+    output.push_str(
+        &serde_json::to_string_pretty(&session.summaries).unwrap_or_default(),
+    );
     output
 }
 
@@ -97,12 +99,12 @@ impl HistoryLines {
     }
 }
 pub(crate) fn history_usage(ui: &Ui) -> (usize, usize) {
-    ui.history_lines
-        .borrow()
-        .values()
-        .fold((0, 0), |(messages, blocks), history| {
+    ui.history_lines.borrow().values().fold(
+        (0, 0),
+        |(messages, blocks), history| {
             (messages + history.ends.len(), blocks + history.blocks.len())
-        })
+        },
+    )
 }
 
 pub(crate) fn reconcile_history(ui: &Ui, next: &magumu_agent::Snapshot) {
@@ -155,7 +157,9 @@ pub(crate) async fn prepare_tools(
     tool_preview::prepare(sources).await
 }
 /// 只复制可见会话尚未投影的消息后缀和活跃正文；CPU解析在持有状态借用之外执行
-pub(crate) fn markdown_sources(ui: &Ui) -> Vec<crate::render::markdown::Source> {
+pub(crate) fn markdown_sources(
+    ui: &Ui,
+) -> Vec<crate::render::markdown::Source> {
     let agents = ui
         .desktop
         .arrange(ui.last_area)
@@ -244,47 +248,45 @@ pub(crate) fn build(
         },
         BufferKind::Header | BufferKind::Status => chrome::build(ui, kind),
         BufferKind::Agents => {
-            let items = ui
-                .snapshot
-                .agents
-                .values()
-                .map(|a| {
-                    let failed = ui
-                        .snapshot
-                        .runs
-                        .values()
-                        .rev()
-                        .find(|r| r.agent == a.id)
-                        .is_some_and(|r| r.state == RunState::Failed);
-                    let state = if !a.enabled {
-                        "OFF"
-                    } else if a.current.is_some() {
-                        "RUN"
-                    } else if failed {
-                        "FAILED"
-                    } else {
-                        "IDLE"
-                    };
-                    let unread = ui.unread(a.id);
-                    ContentItem::new(safe(&format!(
-                        "{} {}\n{} · {}{}",
-                        a.id,
-                        a.name,
-                        a.role,
-                        state,
-                        if unread > 0 {
-                            format!(" +{unread}")
+            let items =
+                ui.snapshot
+                    .agents
+                    .values()
+                    .map(|a| {
+                        let failed = ui
+                            .snapshot
+                            .runs
+                            .values()
+                            .rev()
+                            .find(|r| r.agent == a.id)
+                            .is_some_and(|r| r.state == RunState::Failed);
+                        let state = if !a.enabled {
+                            "OFF"
+                        } else if a.current.is_some() {
+                            "RUN"
+                        } else if failed {
+                            "FAILED"
                         } else {
-                            String::new()
-                        }
-                    )))
-                    .style(Style::group(if failed {
-                        "diagnostic.error"
-                    } else {
-                        INK
-                    }))
-                })
-                .collect();
+                            "IDLE"
+                        };
+                        let unread = ui.unread(a.id);
+                        ContentItem::new(safe(&format!(
+                            "{} {}\n{} · {}{}",
+                            a.id,
+                            a.name,
+                            a.role,
+                            state,
+                            if unread > 0 {
+                                format!(" +{unread}")
+                            } else {
+                                String::new()
+                            }
+                        )))
+                        .style(Style::group(
+                            if failed { "diagnostic.error" } else { INK },
+                        ))
+                    })
+                    .collect();
             Projection {
                 blocks: vec![],
                 lines: vec![],
@@ -299,16 +301,22 @@ pub(crate) fn build(
                 .values()
                 .map(|t| {
                     let color = match t.state {
-                        TaskState::Failed | TaskState::Interrupted => "diagnostic.error",
-                        TaskState::AwaitingInput | TaskState::AwaitingReview => {
-                            "diagnostic.warning"
+                        TaskState::Failed | TaskState::Interrupted => {
+                            "diagnostic.error"
                         }
+                        TaskState::AwaitingInput
+                        | TaskState::AwaitingReview => "diagnostic.warning",
                         TaskState::Completed => ACCENT,
                         _ => INK,
                     };
                     ContentItem::new(safe(&format!(
                         "#{} {:?} · agent {:?} · v{}\n{}\n验收：{}",
-                        t.id, t.state, t.assigned, t.revision, t.title, t.acceptance
+                        t.id,
+                        t.state,
+                        t.assigned,
+                        t.revision,
+                        t.title,
+                        t.acceptance
                     )))
                     .style(Style::group(color))
                 })
@@ -338,7 +346,8 @@ pub(crate) fn build(
                         .map(|agent| agent.workspace.display().to_string())
                         .unwrap_or_default();
                     let details =
-                        serde_json::to_string_pretty(&interaction.kind).unwrap_or_default();
+                        serde_json::to_string_pretty(&interaction.kind)
+                            .unwrap_or_default();
                     styled_text(&format!(
                         "REQUEST {} of {} · ↑↓ select\n\
                      Agent {} · Task {} · Run {} · Lease {}\n\
@@ -414,7 +423,9 @@ pub(crate) fn build(
             }
             Projection::text(text)
         }
-        BufferKind::Tools | BufferKind::Diff => tool_details::build(ui, agent, tool),
+        BufferKind::Tools | BufferKind::Diff => {
+            tool_details::build(ui, agent, tool)
+        }
         BufferKind::Summary => Projection::text(
             agent
                 .and_then(|id| ui.snapshot.agents.get(&id))
@@ -439,7 +450,8 @@ pub(crate) fn build(
                         role.map(|r| r.system_prompt.as_str())
                             .unwrap_or("角色不可用"),
                         actual
-                            .map(|r| serde_json::to_string_pretty(&r.requests).unwrap_or_default())
+                            .map(|r| serde_json::to_string_pretty(&r.requests)
+                                .unwrap_or_default())
                             .unwrap_or_else(|| "No run yet".into())
                     )
                 })

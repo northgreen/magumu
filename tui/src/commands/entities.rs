@@ -11,7 +11,8 @@ pub(crate) fn refresh(ui: &mut Ui) {
         return;
     };
     let name = name.to_owned();
-    if !name.starts_with('/') || !pane.editor.text.contains(char::is_whitespace) {
+    if !name.starts_with('/') || !pane.editor.text.contains(char::is_whitespace)
+    {
         return;
     }
     let agent = ui.focused_agent();
@@ -19,7 +20,9 @@ pub(crate) fn refresh(ui: &mut Ui) {
         .commands
         .iter()
         .find(|command| command.name == name)
-        .and_then(|command| command.syntax.locate(&pane.editor.text, pane.editor.cursor))
+        .and_then(|command| {
+            command.syntax.locate(&pane.editor.text, pane.editor.cursor)
+        })
         .map(|context| context.prefix)
         .unwrap_or_default();
     let mut target = crate::command_syntax::tokenize(&pane.editor.text)
@@ -55,7 +58,11 @@ pub(crate) fn refresh(ui: &mut Ui) {
         .snapshot
         .interactions
         .values()
-        .filter(|i| !i.expired && i.answer.is_none() && i.id.to_string().starts_with(&prefix))
+        .filter(|i| {
+            !i.expired
+                && i.answer.is_none()
+                && i.id.to_string().starts_with(&prefix)
+        })
         .take(100)
     {
         values.push((
@@ -65,27 +72,31 @@ pub(crate) fn refresh(ui: &mut Ui) {
         ));
     }
     // 指定 --agent 后使用该 agent 的实时角色，不能继续借当前窗口的角色筛选。
-    let tokens = crate::command_syntax::tokenize(&ui.pane_ref().unwrap().editor.text);
-    let tool_agent =
-        if name == "/approve" && tokens.get(1).is_some_and(|token| token.value == "--agent") {
-            tokens
-                .get(2)
-                .and_then(|token| token.value.parse().ok())
-                .and_then(|id| ui.snapshot.agents.get(&id))
-        } else {
-            ui.agent()
-        };
-    let tool_role = tool_agent.and_then(|agent| ui.snapshot.roles.get(&agent.role));
+    let tokens =
+        crate::command_syntax::tokenize(&ui.pane_ref().unwrap().editor.text);
+    let tool_agent = if name == "/approve"
+        && tokens.get(1).is_some_and(|token| token.value == "--agent")
+    {
+        tokens
+            .get(2)
+            .and_then(|token| token.value.parse().ok())
+            .and_then(|id| ui.snapshot.agents.get(&id))
+    } else {
+        ui.agent()
+    };
+    let tool_role =
+        tool_agent.and_then(|agent| ui.snapshot.roles.get(&agent.role));
     for tool in ui
         .snapshot
         .catalog
         .iter()
         .filter(|tool| {
             tool_role.is_some_and(|role| {
-                ui.snapshot
-                    .tool_selections
-                    .get(&role.name)
-                    .is_some_and(|selection| role.allows(selection, &tool.name, &tool.permission))
+                ui.snapshot.tool_selections.get(&role.name).is_some_and(
+                    |selection| {
+                        role.allows(selection, &tool.name, &tool.permission)
+                    },
+                )
             }) && tool.name.starts_with(&prefix)
         })
         .take(100)
@@ -113,7 +124,8 @@ pub(crate) fn refresh(ui: &mut Ui) {
         values.push((E::Buffer, buffer.id.0.to_string(), buffer.title.clone()));
     }
     approval_rules(ui, &prefix, &mut values);
-    let tokens = crate::command_syntax::tokenize(&ui.pane_ref().unwrap().editor.text);
+    let tokens =
+        crate::command_syntax::tokenize(&ui.pane_ref().unwrap().editor.text);
     if name == "/answer"
         && tokens
             .get(1)
@@ -129,7 +141,11 @@ pub(crate) fn refresh(ui: &mut Ui) {
             })
     {
         for value in ["allow", "deny"] {
-            values.push((E::InteractionAnswer, value.into(), "批准回答".into()));
+            values.push((
+                E::InteractionAnswer,
+                value.into(),
+                "批准回答".into(),
+            ));
         }
     }
     let pane = ui.pane();
@@ -209,14 +225,20 @@ fn approval_rules(ui: &Ui, prefix: &str, values: &mut Vec<Value>) {
             .and_then(|t| t.value.parse().ok())
             .map(ApprovalScope::Agent);
     }
-    if let Some(settings) = scope.and_then(|scope| ui.snapshot.approval.settings(&scope)) {
+    if let Some(settings) =
+        scope.and_then(|scope| ui.snapshot.approval.settings(&scope))
+    {
         for rule in settings
             .rules
             .iter()
             .filter(|rule| rule.id.to_string().starts_with(prefix))
             .take(100)
         {
-            values.push((E::ApprovalRule, rule.id.to_string(), rule.tool.clone()));
+            values.push((
+                E::ApprovalRule,
+                rule.id.to_string(),
+                rule.tool.clone(),
+            ));
         }
     }
 }

@@ -17,7 +17,8 @@ async fn request(socket: &mut TcpStream) -> Value {
         assert_ne!(count, 0);
         bytes.extend_from_slice(&chunk[..count]);
         assert!(bytes.len() < 1024 * 1024);
-        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        else {
             continue;
         };
         let headers = std::str::from_utf8(&bytes[..end]).unwrap();
@@ -30,7 +31,8 @@ async fn request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -107,7 +109,8 @@ async fn run(deny: bool) {
         members: vec![capability::Member::Capability("mcp.fixture".into())],
     }];
     let external = vec!["mcp.fixture".into()];
-    let directory = capability::Directory::with_external(&groups, &external).unwrap();
+    let directory =
+        capability::Directory::with_external(&groups, &external).unwrap();
     capability::service::install(&app, directory.clone())
         .await
         .unwrap();
@@ -167,9 +170,10 @@ async fn run(deny: bool) {
             "context_length": 16000, "max_output_tokens": 1024}]
     }))
     .unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let mut config = Config::demo();
     config.providers = vec![provider];
     config.capabilities = groups;
@@ -206,7 +210,8 @@ async fn run(deny: bool) {
             .await
             .unwrap()
             .iter()
-            .any(|entry| entry.definition.name == "mcp.fixture" && entry.approved)
+            .any(|entry| entry.definition.name == "mcp.fixture"
+                && entry.approved)
     );
     let agent = client
         .command(Command::CreateAgent {
@@ -294,7 +299,8 @@ async fn run(deny: bool) {
                 .await
                 .unwrap()
                 .iter()
-                .any(|entry| entry.definition.name == "mcp.fixture" && !entry.approved)
+                .any(|entry| entry.definition.name == "mcp.fixture"
+                    && !entry.approved)
         );
     }
     model_server.await.unwrap();

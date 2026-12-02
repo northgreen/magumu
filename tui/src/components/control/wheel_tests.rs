@@ -7,7 +7,8 @@ use ratatui::layout::Rect;
 use std::{cell::RefCell, rc::Rc};
 
 #[tokio::test]
-async fn wheel_uses_cached_viewport_and_keeps_content_notifications_independent() {
+async fn wheel_uses_cached_viewport_and_keeps_content_notifications_independent()
+ {
     tokio::task::LocalSet::new().run_until(check_wheel()).await;
 }
 

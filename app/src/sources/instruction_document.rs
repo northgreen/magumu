@@ -1,6 +1,8 @@
 //! 指令清单的结构化展示；路径和摘要始终为普通数据，不解释Markdown
 use magumu_agent::instructions::InstructionInventory;
-use magumu_tui::components::{Document, DocumentLine, DocumentSpan, DocumentStyle};
+use magumu_tui::components::{
+    Document, DocumentLine, DocumentSpan, DocumentStyle,
+};
 
 fn line(text: String, group: &str) -> DocumentLine {
     DocumentLine {
@@ -16,7 +18,10 @@ fn line(text: String, group: &str) -> DocumentLine {
     }
 }
 
-pub(super) fn build(info: InstructionInventory, previous: Option<u64>) -> Document {
+pub(super) fn build(
+    info: InstructionInventory,
+    previous: Option<u64>,
+) -> Document {
     let loaded = info.sources.iter().filter(|s| s.status == "loaded").count();
     let mut lines = vec![line(
         format!(

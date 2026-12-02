@@ -19,7 +19,8 @@ pub struct ScriptedModel {
 impl ScriptedModel {
     /// 子进程只读取临时HOME与配置目录，始终连接显式回环夹具。
     pub fn command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_magumu"));
+        let mut command =
+            std::process::Command::new(env!("CARGO_BIN_EXE_magumu"));
         let root = self.config.parent().unwrap();
         command
             .env("HOME", root.join("home"))
@@ -39,14 +40,17 @@ impl ScriptedModel {
             while !cancellation.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((socket, _)) => serve(socket),
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
                         thread::sleep(Duration::from_millis(5));
                     }
                     Err(error) => panic!("loopback listener: {error}"),
                 }
             }
         });
-        let mut config = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+        let mut config =
+            serde_json::to_value(magumu_agent::Config::demo()).unwrap();
         for role in config["roles"].as_array_mut().unwrap() {
             role["tools"] = serde_json::json!(["fs.list"]);
         }
@@ -100,7 +104,8 @@ fn serve(mut socket: TcpStream) {
         assert!(read > 0, "request body ended early");
         bytes.extend_from_slice(&chunk[..read]);
     }
-    let request: serde_json::Value = serde_json::from_slice(&bytes[start..start + length]).unwrap();
+    let request: serde_json::Value =
+        serde_json::from_slice(&bytes[start..start + length]).unwrap();
     let last = request["messages"]
         .as_array()
         .unwrap()

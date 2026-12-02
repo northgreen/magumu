@@ -130,7 +130,8 @@ async fn completion_drains_progress_in_order_and_keeps_tool_or_panic_result() {
                 },
             )
             .unwrap();
-            let observer = ToolObserverClient::new(observer, scope.context()).unwrap();
+            let observer =
+                ToolObserverClient::new(observer, scope.context()).unwrap();
             for panic in [false, true] {
                 received.borrow_mut().clear();
                 let (sender, mut progress) = mpsc::channel(4);
@@ -140,12 +141,17 @@ async fn completion_drains_progress_in_order_and_keeps_tool_or_panic_result() {
                     assert!(!panic, "test tool panic after progress");
                     Err(Error::InvalidArguments("tool error".into()))
                 });
-                let result = finish_native_tool(task.await, &mut progress, &observer).await;
+                let result =
+                    finish_native_tool(task.await, &mut progress, &observer)
+                        .await;
                 assert_eq!(&*received.borrow(), &["first", "last"]);
                 if panic {
                     assert!(matches!(result, Err(Error::PartialEffects(_))));
                 } else {
-                    assert_eq!(result, Err(Error::InvalidArguments("tool error".into())));
+                    assert_eq!(
+                        result,
+                        Err(Error::InvalidArguments("tool error".into()))
+                    );
                 }
             }
             scope.close().await.unwrap();

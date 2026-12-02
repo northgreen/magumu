@@ -114,18 +114,16 @@ async fn yolo_approves_managed_agent_creation_with_a_permitted_child_role() {
         .await;
         assert_eq!(state.agents.len(), 2);
         assert!(state.interactions.is_empty());
-        assert!(
-            state
-                .tools
-                .iter()
-                .any(|t| t.name == "agent.create" && t.error.is_none() && t.approval.is_some())
-        );
+        assert!(state.tools.iter().any(|t| t.name == "agent.create"
+            && t.error.is_none()
+            && t.approval.is_some()));
         client.shutdown().await.unwrap();
     }
 }
 
 #[tokio::test]
-async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_audit() {
+async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_audit()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -213,7 +211,8 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
             .command(Command::AddApprovalRule {
                 scope: ApprovalScope::Agent(agent),
                 tool: "process.exec".into(),
-                pattern: r#"^\{"args":\["--version"\],"program":"cargo"\}$"#.into(),
+                pattern: r#"^\{"args":\["--version"\],"program":"cargo"\}$"#
+                    .into(),
             })
             .await
             .unwrap();
@@ -222,16 +221,17 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
         assert!(!state.approval.yolo(agent));
         assert_eq!(state.approval.rule_count(agent), 1);
         assert!(
-            state
-                .tools
-                .iter()
-                .any(|t| matches!(t.approval, Some(ApprovalSource::Yolo { .. })))
+            state.tools.iter().any(|t| matches!(
+                t.approval,
+                Some(ApprovalSource::Yolo { .. })
+            ))
         );
     }
 }
 
 #[tokio::test]
-async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstates_prompt() {
+async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstates_prompt()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -283,7 +283,9 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
             s.turns[&first].execution.state == TaskState::Completed
         })
         .await;
-        assert!(matches!(state.tools[0].approval,Some(ApprovalSource::Rule{id,..})if id==rule));
+        assert!(
+            matches!(state.tools[0].approval,Some(ApprovalSource::Rule{id,..})if id==rule)
+        );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("a")).unwrap(),
             "after"
@@ -320,7 +322,8 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
 }
 
 #[tokio::test]
-async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path_authority() {
+async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path_authority()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -362,7 +365,9 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
             .await
             .unwrap();
         let reset = client.snapshot().await.unwrap();
-        assert!(!reset.approval.yolo(implementer) && !reset.approval.yolo(reviewer));
+        assert!(
+            !reset.approval.yolo(implementer) && !reset.approval.yolo(reviewer)
+        );
         client
             .command(Command::SetYolo {
                 scope: ApprovalScope::Agent(reviewer),
@@ -378,7 +383,9 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
             .await
             .unwrap();
         let reset = client.snapshot().await.unwrap();
-        assert!(reset.approval.yolo(implementer) && reset.approval.yolo(reviewer));
+        assert!(
+            reset.approval.yolo(implementer) && reset.approval.yolo(reviewer)
+        );
         assert!(reset.approval.agents.values().all(|s| s.yolo.is_none()));
         let first = message(&client, implementer).await;
         let state = wait(&client, |s| {
@@ -462,7 +469,8 @@ async fn automatic_approval_does_not_answer_questions() {
             state
                 .interactions
                 .values()
-                .any(|i| matches!(i.kind, InteractionKind::Question { .. }) && i.answer.is_none())
+                .any(|i| matches!(i.kind, InteractionKind::Question { .. })
+                    && i.answer.is_none())
         );
         let cancelled = client
             .command(Command::CancelCurrent { agent })

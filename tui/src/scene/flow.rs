@@ -36,7 +36,12 @@ pub struct SourceCell {
     pub bytes: std::ops::Range<usize>,
 }
 impl TextRow {
-    pub(super) fn push(&mut self, text: &str, highlight: Option<&str>, groups: &[String]) {
+    pub(super) fn push(
+        &mut self,
+        text: &str,
+        highlight: Option<&str>,
+        groups: &[String],
+    ) {
         if let Some(last) = self.fragments.last_mut()
             && last.highlight.as_deref() == highlight
             && last.groups == groups
@@ -141,7 +146,8 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
             });
             clipped = false;
         } else if !clipped {
-            let group = runs.get(run_index).and_then(|run| run.highlight.as_deref());
+            let group =
+                runs.get(run_index).and_then(|run| run.highlight.as_deref());
             let groups = runs
                 .get(run_index)
                 .map_or(&[][..], |run| run.groups.as_slice());
@@ -168,11 +174,14 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
                                 .unwrap()
                                 .source(offset..offset + glyph.len(), 1);
                         } else {
-                            result.last_mut().unwrap().push(&expanded, group, groups);
                             result
                                 .last_mut()
                                 .unwrap()
-                                .source(offset..offset + glyph.len(), glyph_width as u16);
+                                .push(&expanded, group, groups);
+                            result.last_mut().unwrap().source(
+                                offset..offset + glyph.len(),
+                                glyph_width as u16,
+                            );
                         }
                     }
                     Overflow::Clip => clipped = true,

@@ -37,7 +37,8 @@ impl State {
         })
     }
     pub fn fiber(&self, who: BindingId) -> Result<&Fiber> {
-        let fiber = self.fibers.get(&who.fiber).ok_or(Error::StaleActivation)?;
+        let fiber =
+            self.fibers.get(&who.fiber).ok_or(Error::StaleActivation)?;
         if fiber.epoch != who.epoch {
             return Err(Error::StaleActivation);
         }
@@ -104,21 +105,25 @@ impl State {
                     .get(id)
                     .filter(|source| {
                         source.state == FiberState::Active
-                            && source
-                                .bindings
-                                .contains_key(&Slot(*key, source.view.realm(*key)))
+                            && source.bindings.contains_key(&Slot(
+                                *key,
+                                source.view.realm(*key),
+                            ))
                     })
                     .map(|source| source.identity(*id))
             });
             let Some(source) = source else {
                 return fiber.target.is_none();
             };
-            if fiber.target.as_ref().and_then(|target| target.get(key)) == Some(&source) {
+            if fiber.target.as_ref().and_then(|target| target.get(key))
+                == Some(&source)
+            {
                 resolved += 1;
             }
         }
         fiber.target.as_ref().is_some_and(|target| {
-            target.len() == fiber.component.spec.inject.len() && resolved == target.len()
+            target.len() == fiber.component.spec.inject.len()
+                && resolved == target.len()
         })
     }
     /// Faulted仍算已安装使用者，不能因其无在途工作就提前释放提供者
@@ -126,12 +131,18 @@ impl State {
         self.fibers
             .iter()
             .filter_map(|(other, f)| {
-                (*other != id && f.installed() && f.committed.values().any(|b| b.id.fiber == id))
-                    .then_some(*other)
+                (*other != id
+                    && f.installed()
+                    && f.committed.values().any(|b| b.id.fiber == id))
+                .then_some(*other)
             })
             .collect()
     }
-    pub fn lookup(&self, who: BindingId, key: ErasedKey) -> Result<(Value, Option<Policy>)> {
+    pub fn lookup(
+        &self,
+        who: BindingId,
+        key: ErasedKey,
+    ) -> Result<(Value, Option<Policy>)> {
         let original = self.fiber(who)?;
         let outer = original.view.policy(key)?;
         let mut id = who.fiber;
@@ -159,7 +170,11 @@ impl State {
             id = f.parent.ok_or(Error::UndeclaredAccess(key.name))?;
         }
     }
-    pub fn service_owner(&self, who: BindingId, key: ErasedKey) -> Result<BindingId> {
+    pub fn service_owner(
+        &self,
+        who: BindingId,
+        key: ErasedKey,
+    ) -> Result<BindingId> {
         self.fiber(who)?;
         let mut id = who.fiber;
         loop {
@@ -256,7 +271,10 @@ impl State {
                         .and_then(|p| self.fibers.get(p))
                         .is_none_or(|p| {
                             p.state != FiberState::Active
-                                || !p.bindings.contains_key(&Slot(**key, p.view.realm(**key)))
+                                || !p.bindings.contains_key(&Slot(
+                                    **key,
+                                    p.view.realm(**key),
+                                ))
                         })
                 })
                 .map(|key| key.name)
@@ -291,7 +309,11 @@ impl State {
             epoch: f.epoch,
             retired: f.retired,
             parent: f.parent,
-            committed: f.committed.iter().map(|(k, b)| (k.name, b.id)).collect(),
+            committed: f
+                .committed
+                .iter()
+                .map(|(k, b)| (k.name, b.id))
+                .collect(),
             pending_effects: f.receipts.len(),
             failed_effect: f.failed_effect.clone(),
             error: f.error.clone().map(Box::new),

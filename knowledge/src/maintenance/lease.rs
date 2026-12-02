@@ -19,7 +19,8 @@ impl KnowledgeStore {
         }
         let expires = now_ms.checked_add(ttl_ms).ok_or(Error::Budget)?;
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous: Option<(u64, u64)> = tx
             .query_row(
                 "SELECT generation,expires FROM leases WHERE job=?1",
@@ -47,7 +48,12 @@ impl KnowledgeStore {
     /// 仅延长仍有效的同 holder/generation 租约；已过期或被接管为 LeaseLost
     ///
     /// 以数据库当前 expires 为权威，不要求修改调用方持有的初始截止时间
-    pub fn heartbeat(&self, lease: &JobLease, now_ms: u64, ttl_ms: u64) -> Result<()> {
+    pub fn heartbeat(
+        &self,
+        lease: &JobLease,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Result<()> {
         let expires = now_ms.checked_add(ttl_ms).ok_or(Error::Budget)?;
         let count = self.db.borrow().execute(
             "UPDATE leases SET expires=?4 WHERE job=?1 AND holder=?2 AND generation=?3 AND expires>?5",
@@ -75,7 +81,8 @@ impl KnowledgeStore {
     /// 撤权/删除来源的历史发布被跳过，不能借摘要旁路原文权限
     pub fn publications(&self, principal: &str) -> Result<Vec<Publication>> {
         let db = self.db.borrow();
-        let mut statement = db.prepare("SELECT payload FROM publications ORDER BY rowid")?;
+        let mut statement =
+            db.prepare("SELECT payload FROM publications ORDER BY rowid")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut publications = Vec::new();
         for row in rows {
@@ -89,7 +96,11 @@ impl KnowledgeStore {
     }
 }
 
-pub(crate) fn check_lease(db: &rusqlite::Connection, lease: &JobLease, now_ms: u64) -> Result<()> {
+pub(crate) fn check_lease(
+    db: &rusqlite::Connection,
+    lease: &JobLease,
+    now_ms: u64,
+) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM leases WHERE job=?1 AND holder=?2 AND generation=?3 AND expires>?4)",
         params![lease.job, lease.holder, lease.generation, now_ms], |row| row.get(0),

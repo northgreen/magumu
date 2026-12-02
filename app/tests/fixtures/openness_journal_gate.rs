@@ -1,5 +1,7 @@
 //! 确定性检查点门：真实Authority排空，真实storage落盘，不模拟迁移事务
-use composition_compat::{ComponentValue, ExportObject, GuestContext, Result, component_interface};
+use composition_compat::{
+    ComponentValue, ExportObject, GuestContext, Result, component_interface,
+};
 use composition_host::{Application, authority::Authority};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Notify, watch};
@@ -152,7 +154,8 @@ impl GatedJournal {
             major: 2,
         };
         let object = scope.require(&identity.key()).await?;
-        let client = GatedJournalClient::new_at(object, scope.context(), identity)?;
+        let client =
+            GatedJournalClient::new_at(object, scope.context(), identity)?;
         let sequence = snapshot.sequence;
         let result = client.append(snapshot).await;
         let cleanup = scope.close().await;
@@ -203,7 +206,8 @@ pub async fn install(
         Box::pin(async move {
             let sequence = {
                 let mut state = gate.state.borrow_mut();
-                let sequence = state.observation.completed.last().copied().unwrap_or(0);
+                let sequence =
+                    state.observation.completed.last().copied().unwrap_or(0);
                 state.observation.exported.push(sequence);
                 sequence
             };
@@ -235,11 +239,17 @@ pub async fn status(
     .unwrap()
 }
 
-pub async fn wait_quiesced(control: &composition_compat::Object, context: &GuestContext) {
+pub async fn wait_quiesced(
+    control: &composition_compat::Object,
+    context: &GuestContext,
+) {
     loop {
         let status = status(control, context).await;
         if status.quiesced {
-            assert_eq!(status.in_flight, 1, "真正的Authority正在排空挂起append");
+            assert_eq!(
+                status.in_flight, 1,
+                "真正的Authority正在排空挂起append"
+            );
             return;
         }
         tokio::task::yield_now().await;

@@ -13,7 +13,8 @@ fn settings() -> Settings {
     }
 }
 #[test]
-fn structural_projection_hides_credentials_urls_images_opaque_and_dynamic_keys() {
+fn structural_projection_hides_credentials_urls_images_opaque_and_dynamic_keys()
+{
     let input = serde_json::json!({
         "Authorization": "Bearer SENTINEL_AUTH", "Cookie": "SENTINEL_COOKIE",
         "code": "SENTINEL_CODE", "access_token": "SENTINEL_ACCESS",
@@ -24,7 +25,8 @@ fn structural_projection_hides_credentials_urls_images_opaque_and_dynamic_keys()
         "SENTINEL_KEY": 42,
         "usage": {"input_tokens": 17},
     });
-    let projected = content::project(&serde_json::to_vec(&input).unwrap()).unwrap();
+    let projected =
+        content::project(&serde_json::to_vec(&input).unwrap()).unwrap();
     assert!(!projected.contains("SENTINEL"));
     assert!(!projected.contains("password"));
     assert!(projected.contains("17"));
@@ -39,7 +41,8 @@ fn structural_projection_hides_credentials_urls_images_opaque_and_dynamic_keys()
     }
 }
 #[tokio::test(flavor = "current_thread")]
-async fn real_sse_cross_chunk_secrets_are_projected_after_complete_json_and_export_is_private() {
+async fn real_sse_cross_chunk_secrets_are_projected_after_complete_json_and_export_is_private()
+ {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let application = Application::new();
@@ -115,10 +118,16 @@ async fn unknown_bad_frames_and_capture_overflow_leave_only_detectable_gaps() {
                     "https://user:SECRET_USERINFO@host/token?code=SECRET_QUERY",
                     |meter| async move {
                         meter
-                            .json(Direction::Response, b"{\"access_token\":\"SECRET_HALF")
+                            .json(
+                                Direction::Response,
+                                b"{\"access_token\":\"SECRET_HALF",
+                            )
                             .await;
                         meter
-                            .json(Direction::Response, b"{\"content\":\"SECRET_COMPLETE\"}")
+                            .json(
+                                Direction::Response,
+                                b"{\"content\":\"SECRET_COMPLETE\"}",
+                            )
                             .await;
                         Ok(())
                     },
@@ -131,7 +140,9 @@ async fn unknown_bad_frames_and_capture_overflow_leave_only_detectable_gaps() {
             assert_eq!(record.body_parts, 0);
             assert!(audit.page(0, 10).await.unwrap().gaps >= 2);
             assert!(!root.path().join("audit/bodies").exists());
-            let metadata = std::fs::read_to_string(root.path().join("audit/1.json")).unwrap();
+            let metadata =
+                std::fs::read_to_string(root.path().join("audit/1.json"))
+                    .unwrap();
             assert!(!metadata.contains("SECRET"));
             application.shutdown().await.unwrap();
         })

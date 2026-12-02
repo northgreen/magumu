@@ -16,7 +16,9 @@ async fn private_lifecycle_wakes_without_self_exciting_discovery_or_queries() {
     let discovery = runtime.subscribe_discovery();
     let private = runtime
         .insert(
-            support::component("private", ComponentSpec::new(), |_| async { Ok(()) }),
+            support::component("private", ComponentSpec::new(), |_| async {
+                Ok(())
+            }),
             View::default(),
         )
         .await
@@ -77,7 +79,11 @@ fn pair(label: &str, count: Arc<AtomicUsize>) -> Component {
     )
 }
 
-fn change(key: ServiceKey, old: BindingId, candidate: BindingId) -> DiscoveryChange {
+fn change(
+    key: ServiceKey,
+    old: BindingId,
+    candidate: BindingId,
+) -> DiscoveryChange {
     DiscoveryChange {
         key,
         expected: Some(old),
@@ -158,7 +164,8 @@ async fn stale_resource_creator_epoch_rejects_the_whole_cutover() {
 }
 
 #[tokio::test]
-async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_factory_replay() {
+async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_factory_replay()
+ {
     let runtime = Runtime::new();
     let old_calls = Arc::new(AtomicUsize::new(0));
     let new_calls = Arc::new(AtomicUsize::new(0));
@@ -248,7 +255,8 @@ async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_fa
 }
 
 #[tokio::test]
-async fn local_participants_validate_before_discovery_and_apply_once_in_cutover() {
+async fn local_participants_validate_before_discovery_and_apply_once_in_cutover()
+ {
     use std::{cell::Cell, rc::Rc};
     tokio::task::LocalSet::new()
         .run_until(async {

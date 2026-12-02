@@ -1,5 +1,7 @@
 //! Encode host events for the guest terminal, never for the host stdout.
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 pub(super) fn key(key: KeyEvent, screen: &vt100::Screen) -> Option<Vec<u8>> {
     let app = screen.application_cursor();
     let code = match key.code {
@@ -42,7 +44,8 @@ pub(super) fn key(key: KeyEvent, screen: &vt100::Screen) -> Option<Vec<u8>> {
             if modifiers > 1 {
                 format!("\x1b[1;{modifiers}{tail}").into_bytes()
             } else {
-                format!("\x1b{}{tail}", if app { 'O' } else { '[' }).into_bytes()
+                format!("\x1b{}{tail}", if app { 'O' } else { '[' })
+                    .into_bytes()
             }
         }
         KeyCode::Insert => b"\x1b[2~".to_vec(),
@@ -50,12 +53,16 @@ pub(super) fn key(key: KeyEvent, screen: &vt100::Screen) -> Option<Vec<u8>> {
         KeyCode::PageUp => b"\x1b[5~".to_vec(),
         KeyCode::PageDown => b"\x1b[6~".to_vec(),
         KeyCode::F(n @ 1..=4) => vec![27, b'O', b'P' + n - 1],
-        KeyCode::F(n @ 5..=12) => {
-            format!("\x1b[{}~", [15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]).into_bytes()
-        }
+        KeyCode::F(n @ 5..=12) => format!(
+            "\x1b[{}~",
+            [15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]
+        )
+        .into_bytes(),
         _ => return None,
     };
-    if key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char(_)) {
+    if key.modifiers.contains(KeyModifiers::ALT)
+        && matches!(key.code, KeyCode::Char(_))
+    {
         Some([vec![27], code].concat())
     } else {
         Some(code)
@@ -69,7 +76,12 @@ pub(super) fn paste(text: String, screen: &vt100::Screen) -> Vec<u8> {
         text.into_bytes()
     }
 }
-pub(super) fn mouse(event: MouseEvent, x: u16, y: u16, screen: &vt100::Screen) -> Option<Vec<u8>> {
+pub(super) fn mouse(
+    event: MouseEvent,
+    x: u16,
+    y: u16,
+    screen: &vt100::Screen,
+) -> Option<Vec<u8>> {
     use vt100::{MouseProtocolEncoding as Encoding, MouseProtocolMode as Mode};
     let mode = screen.mouse_protocol_mode();
     if mode == Mode::None {

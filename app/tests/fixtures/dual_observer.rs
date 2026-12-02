@@ -3,7 +3,9 @@ use composition_compat::{
     Component, Result, component_interface,
     portable::{CallContext, CallEffect},
 };
-use composition_dual_components::{AuditClient, ChildClient, EchoClient, GreeterClient};
+use composition_dual_components::{
+    AuditClient, ChildClient, EchoClient, GreeterClient,
+};
 use std::io::Write;
 
 /// 将显式授予的正式业务调用写到临时证据文件
@@ -22,7 +24,12 @@ pub struct Observer {
     #[input]
     pub path: String,
 }
-#[component_interface(namespace = "pty", name = "observer", version = 1, portable)]
+#[component_interface(
+    namespace = "pty",
+    name = "observer",
+    version = 1,
+    portable
+)]
 impl Observer {
     /// 消费者自身的可观测身份；不替换任何业务接口
     pub fn ready(&self) -> Result<bool> {
@@ -38,9 +45,13 @@ fn record(path: &str, value: serde_json::Value) -> Result<()> {
         writeln!(file, "{value}")?;
         file.sync_all()
     };
-    write().map_err(|error| composition_compat::Error::Script(error.to_string()))
+    write()
+        .map_err(|error| composition_compat::Error::Script(error.to_string()))
 }
-async fn observe(instance: Observer, context: CallContext) -> Result<CallEffect<Observer>> {
+async fn observe(
+    instance: Observer,
+    context: CallContext,
+) -> Result<CallEffect<Observer>> {
     let (text, number) = instance
         .echo
         .in_context(context.clone())

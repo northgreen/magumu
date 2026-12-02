@@ -39,7 +39,8 @@ fn fixture(root: &Path) -> Value {
             std::fs::read(&code).unwrap())),
         "schema": schema()
     });
-    std::fs::write(discovery::publication_path(&code), publication.to_string()).unwrap();
+    std::fs::write(discovery::publication_path(&code), publication.to_string())
+        .unwrap();
     let mut document = serde_json::to_value(Config::demo()).unwrap();
     document["components"] = json!([{
         "name": "unknown",
@@ -56,7 +57,8 @@ fn fixture(root: &Path) -> Value {
 }
 
 #[test]
-fn adapter_published_schemas_extend_offline_provider_validation_and_documentation() {
+fn adapter_published_schemas_extend_offline_provider_validation_and_documentation()
+ {
     let major = magumu_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR;
     let directory = tempfile::tempdir().unwrap();
     let code = directory.path().join("adapter.module");
@@ -134,7 +136,10 @@ fn unknown_component_settings_are_validated_without_changing_central_config() {
             .contains("PRIVATE_INSTANCE_VALUE")
     );
     assert!(catalog.definition("component.unknown").is_some());
-    assert!(Config::parse(&discovery::startup_document(&document).to_string()).is_ok());
+    assert!(
+        Config::parse(&discovery::startup_document(&document).to_string())
+            .is_ok()
+    );
 
     let mut invalid = document.clone();
     invalid["components"][0]["settings"]["greeting"] = json!(42);
@@ -169,7 +174,8 @@ fn publication_must_match_code_identity_and_have_complete_documentation() {
     assert!(discovery::catalog(&document).is_err());
 }
 #[test]
-fn same_named_definitions_in_different_components_do_not_overwrite_each_other() {
+fn same_named_definitions_in_different_components_do_not_overwrite_each_other()
+{
     let temporary = tempfile::tempdir().unwrap();
     let mut document = fixture(temporary.path());
     let mut catalog = discovery::catalog(&document).unwrap();
@@ -304,9 +310,12 @@ async fn builtin_readers_preserve_loaded_prompt_source() {
             let mut document = serde_json::to_value(&bootstrap).unwrap();
             document["max_agents"] = json!(2);
             document["roles"][0]["system_prompt"] = json!("");
-            document["roles"][0]["system_prompt_file"] = json!("/trusted/prompt");
-            bootstrap.roles[0].system_prompt_file = Some("/trusted/prompt".into());
-            bootstrap.roles[0].system_prompt = "already loaded trusted prompt".into();
+            document["roles"][0]["system_prompt_file"] =
+                json!("/trusted/prompt");
+            bootstrap.roles[0].system_prompt_file =
+                Some("/trusted/prompt".into());
+            bootstrap.roles[0].system_prompt =
+                "already loaded trusted prompt".into();
             let installed = magumu::configuration::install(&app, &document)
                 .await
                 .unwrap();

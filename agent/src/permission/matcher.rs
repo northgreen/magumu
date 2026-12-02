@@ -45,7 +45,9 @@ fn invalid(message: &str) -> Error {
 fn scalar_valid(value: &Scalar) -> bool {
     match value {
         Scalar::String(value) => value.len() <= 8192,
-        Scalar::Number(value) => value.is_finite() && value.abs() < 9_007_199_254_740_992.0,
+        Scalar::Number(value) => {
+            value.is_finite() && value.abs() < 9_007_199_254_740_992.0
+        }
         _ => true,
     }
 }
@@ -60,7 +62,9 @@ impl CompiledRules {
         let mut regex_count = 0;
         let mut output = Vec::with_capacity(rules.len());
         for rule in rules {
-            if let Some(Condition::All(fields) | Condition::Any(fields)) = &rule.condition {
+            if let Some(Condition::All(fields) | Condition::Any(fields)) =
+                &rule.condition
+            {
                 field_count += fields.len();
                 regex_count += fields
                     .iter()
@@ -73,10 +77,9 @@ impl CompiledRules {
             if rule.id.is_empty()
                 || rule.id.len() > 128
                 || !ids.insert(&rule.id)
-                || !rule
-                    .id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                || !rule.id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
+                })
             {
                 return Err(invalid("规则ID为空、过长或重复"));
             }
@@ -86,13 +89,21 @@ impl CompiledRules {
         Ok(Self(output))
     }
     /// 匹配单个范围；未命中的条件继续，拒绝优先于本范围允许。
-    pub fn matches(&self, tool: &str, input: &Value, root: &Path) -> Result<Option<RuleMatch>> {
+    pub fn matches(
+        &self,
+        tool: &str,
+        input: &Value,
+        root: &Path,
+    ) -> Result<Option<RuleMatch>> {
         let mut allowed = None;
         for rule in &self.0 {
             if rule.rule.tool != tool || !rule.matches(input, root)? {
                 continue;
             }
-            let denied = matches!(rule.rule.effect, Effect::Deny | Effect::ConditionalDeny);
+            let denied = matches!(
+                rule.rule.effect,
+                Effect::Deny | Effect::ConditionalDeny
+            );
             let matched = RuleMatch {
                 id: rule.rule.id.clone(),
                 denied,
@@ -112,10 +123,14 @@ impl CompiledRule {
             Effect::ConditionalAllow | Effect::ConditionalDeny
         );
         if conditional != rule.condition.is_some() {
-            return Err(invalid("条件策略须携带condition，直接策略须省略condition"));
+            return Err(invalid(
+                "条件策略须携带condition，直接策略须省略condition",
+            ));
         }
         let fields = match &rule.condition {
-            Some(Condition::All(fields) | Condition::Any(fields)) => fields.as_slice(),
+            Some(Condition::All(fields) | Condition::Any(fields)) => {
+                fields.as_slice()
+            }
             None => &[],
         };
         if conditional && (fields.is_empty() || fields.len() > 64) {
@@ -169,7 +184,9 @@ impl CompiledField {
         }
         let regex = match &field.test {
             FieldTest::Regex(pattern) => Some(compile_regex(pattern)?),
-            FieldTest::Eq(value) if !scalar_valid(value) => return Err(invalid("非法标量")),
+            FieldTest::Eq(value) if !scalar_valid(value) => {
+                return Err(invalid("非法标量"));
+            }
             FieldTest::Enum(values)
                 if values.is_empty()
                     || values.len() > 64
@@ -194,11 +211,15 @@ impl CompiledField {
             value
                 .and_then(Value::as_str)
                 .map(|path| {
-                    crate::workspace::resolve(root, path, true).and_then(|path| {
-                        path.to_str()
-                            .map(|path| Value::String(path.into()))
-                            .ok_or_else(|| invalid("规范路径无法表示为UTF-8"))
-                    })
+                    crate::workspace::resolve(root, path, true).and_then(
+                        |path| {
+                            path.to_str()
+                                .map(|path| Value::String(path.into()))
+                                .ok_or_else(|| {
+                                    invalid("规范路径无法表示为UTF-8")
+                                })
+                        },
+                    )
                 })
                 .transpose()?
         } else {
@@ -208,8 +229,12 @@ impl CompiledField {
         Ok(match &self.field.test {
             FieldTest::Missing => value.is_none(),
             FieldTest::Null => value.is_some_and(Value::is_null),
-            FieldTest::Eq(expected) => value.is_some_and(|v| equal(v, expected)),
-            FieldTest::Enum(values) => value.is_some_and(|v| values.iter().any(|s| equal(v, s))),
+            FieldTest::Eq(expected) => {
+                value.is_some_and(|v| equal(v, expected))
+            }
+            FieldTest::Enum(values) => {
+                value.is_some_and(|v| values.iter().any(|s| equal(v, s)))
+            }
             FieldTest::Regex(_) => {
                 let Some(input) = value.and_then(Value::as_str) else {
                     return Ok(false);
@@ -256,9 +281,9 @@ fn equal(actual: &Value, expected: &Scalar) -> bool {
         Scalar::Boolean(v) => actual.as_bool() == Some(*v),
         Scalar::Integer(v) => actual.as_i64() == Some(*v),
         Scalar::Unsigned(v) => actual.as_u64() == Some(*v),
-        Scalar::Number(v) => actual
-            .as_f64()
-            .is_some_and(|actual| actual.abs() < 9_007_199_254_740_992.0 && actual == *v),
+        Scalar::Number(v) => actual.as_f64().is_some_and(|actual| {
+            actual.abs() < 9_007_199_254_740_992.0 && actual == *v
+        }),
         Scalar::String(v) => actual.as_str() == Some(v.as_str()),
     }
 }

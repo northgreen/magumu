@@ -19,7 +19,11 @@ struct Commands {
     #[input]
     directory: PathBuf,
 }
-#[component_interface(namespace = "app", name = "model_discovery_commands", version = 1)]
+#[component_interface(
+    namespace = "app",
+    name = "model_discovery_commands",
+    version = 1
+)]
 impl Commands {
     /// 就绪查询不联网。
     pub fn ready(&self) -> composition_compat::Result<()> {
@@ -38,7 +42,9 @@ impl Handler {
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<command_registry::Execution>> {
+    ) -> composition_compat::Result<
+        magumu_agent::Result<command_registry::Execution>,
+    > {
         tracing::debug!(
             event = "model_discovery_command_started",
             "处理模型候选命令"
@@ -47,7 +53,9 @@ impl Handler {
         let (command, provider) = match tokens.as_slice() {
             ["/models"] => ("list", None),
             ["/models", action @ ("discover" | "list")] => (*action, None),
-            ["/models", action @ ("discover" | "list"), provider] => (*action, Some(*provider)),
+            ["/models", action @ ("discover" | "list"), provider] => {
+                (*action, Some(*provider))
+            }
             _ => {
                 return Ok(Err(magumu_agent::Error::InvalidArguments(
                     "/models list|discover [provider]".into(),
@@ -74,8 +82,12 @@ impl Handler {
         )))
     }
 }
-fn syntax(providers: &[magumu_agent::ProviderConfig]) -> magumu_tui::command_syntax::CommandSyntax {
-    use magumu_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Route};
+fn syntax(
+    providers: &[magumu_agent::ProviderConfig],
+) -> magumu_tui::command_syntax::CommandSyntax {
+    use magumu_tui::command_syntax::{
+        ArgumentKind, ArgumentSpec, CommandSyntax, Route,
+    };
     let names: Vec<_> = providers
         .iter()
         .filter(|p| p.discovery.is_some())
@@ -90,7 +102,10 @@ fn syntax(providers: &[magumu_agent::ProviderConfig]) -> magumu_tui::command_syn
     ];
     // 没有启用发现的Provider时仍注册离线list；空Enum是无效命令契约。
     if !names.is_empty() {
-        arguments.push(ArgumentSpec::required("Provider", ArgumentKind::Enum(names)).optional());
+        arguments.push(
+            ArgumentSpec::required("Provider", ArgumentKind::Enum(names))
+                .optional(),
+        );
     }
     CommandSyntax {
         routes: vec![Route {

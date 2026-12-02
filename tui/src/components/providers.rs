@@ -1,6 +1,7 @@
 //! 只观察UI提供者身份变化；调用、绘制和临时Scope不会触发自激刷新
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Value, component_interface,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Value,
+    component_interface,
 };
 use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -98,9 +99,11 @@ async fn watch_providers(
         // 后台轮询只访问小revision；不借用Ui跨await，也不逐按键RPC
         let appearance = state.borrow().appearance.clone();
         if let Some(appearance) = appearance
-            && let Err(error) = appearance.poll_source(&application, &parent).await
+            && let Err(error) =
+                appearance.poll_source(&application, &parent).await
         {
-            state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
+            state.borrow_mut().message =
+                format!("配色更新失败（保留原主题）：{error}");
             changes.send_modify(|_| {});
         }
         let revision = state.borrow().tool_presenters.revision();
@@ -132,10 +135,12 @@ async fn watch_providers(
             })
             .collect::<Vec<_>>();
         // Active不代表已经发布：候选realm也能有活跃实例，必须读取真实发现槽。
-        let Ok(editor) = application.provider(super::editor::INTERFACE).await else {
+        let Ok(editor) = application.provider(super::editor::INTERFACE).await
+        else {
             continue;
         };
-        let Ok(diagram) = application.provider(crate::diagram::INTERFACE).await else {
+        let Ok(diagram) = application.provider(crate::diagram::INTERFACE).await
+        else {
             continue;
         };
         // 生命周期、发现槽与附属目录各自发布，不能用其中一项代替全部变化。
@@ -197,8 +202,9 @@ async fn stop_watcher(
     stop.cancel();
     let task = task.borrow_mut().take();
     if let Some(task) = task {
-        task.await
-            .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+        task.await.map_err(|error| {
+            composition_compat::Error::Script(error.to_string())
+        })?;
     }
     Ok(())
 }

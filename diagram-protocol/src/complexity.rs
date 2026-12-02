@@ -19,8 +19,10 @@ pub(super) fn exceeds_budget(source: &str) -> bool {
         .filter(|statement| !statement.trim().is_empty());
     if statements.clone().count() > MAX_STATEMENTS
         || structure.split_whitespace().count() > MAX_TOKENS
-        || structure.matches("--").count() + structure.matches("->").count() > MAX_EDGE_MARKERS
-        || structure.chars().filter(|c| "-{}[]()".contains(*c)).count() > MAX_PUNCTUATION
+        || structure.matches("--").count() + structure.matches("->").count()
+            > MAX_EDGE_MARKERS
+        || structure.chars().filter(|c| "-{}[]()".contains(*c)).count()
+            > MAX_PUNCTUATION
     {
         return true;
     }
@@ -36,7 +38,8 @@ pub(super) fn exceeds_budget(source: &str) -> bool {
         let statement = statement.trim();
         let command = statement.split_whitespace().next().unwrap_or("");
         match command {
-            "graph" | "flowchart" | "direction" | "style" | "classDef" | "class" | "linkStyle" => {
+            "graph" | "flowchart" | "direction" | "style" | "classDef"
+            | "class" | "linkStyle" => {
                 continue;
             }
             "subgraph" => {
@@ -54,7 +57,8 @@ pub(super) fn exceeds_budget(source: &str) -> bool {
         }
         // 重复引用只计一次。未加引号的边说明仍保守视作候选标识符，
         // 不尝试在此实现第二套 Mermaid 语法解析和错误恢复。
-        for token in statement.split(|c: char| !c.is_alphanumeric() && c != '_') {
+        for token in statement.split(|c: char| !c.is_alphanumeric() && c != '_')
+        {
             if !token.is_empty() {
                 identifiers.insert(token);
                 if identifiers.len() > MAX_NODE_IDENTIFIERS {

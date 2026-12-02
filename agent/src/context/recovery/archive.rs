@@ -5,14 +5,22 @@ impl RecoveryState {
     /// 原子登记 session 的追加消息；已有来源发生变更时返回 SourceChanged
     ///
     /// 先在候选上完成全部校验再替换 self，不在失败时留下半份来源表
-    pub fn synchronize(&mut self, session: Id, messages: &[Message]) -> RecoveryResult<()> {
+    pub fn synchronize(
+        &mut self,
+        session: Id,
+        messages: &[Message],
+    ) -> RecoveryResult<()> {
         let mut candidate = self.clone();
         candidate.append_sources(session, messages)?;
         *self = candidate;
         Ok(())
     }
 
-    fn append_sources(&mut self, session: Id, messages: &[Message]) -> RecoveryResult<()> {
+    fn append_sources(
+        &mut self,
+        session: Id,
+        messages: &[Message],
+    ) -> RecoveryResult<()> {
         let mut previous = 0;
         for (index, entry) in self.sources.iter().enumerate() {
             if entry.ordinal != index
@@ -31,7 +39,9 @@ impl RecoveryState {
                 return Err(RecoveryError::SourceChanged);
             }
         }
-        for (ordinal, message) in messages.iter().enumerate().skip(self.sources.len()) {
+        for (ordinal, message) in
+            messages.iter().enumerate().skip(self.sources.len())
+        {
             let call = self.call_owner(messages, ordinal)?;
             self.next_message = self
                 .next_message
@@ -76,9 +86,10 @@ impl RecoveryState {
                 continue;
             }
             if slots.len() != 1
-                || messages[index + 1..ordinal]
-                    .iter()
-                    .any(|result| result.run == message.run && result.call_id.as_ref() == Some(id))
+                || messages[index + 1..ordinal].iter().any(|result| {
+                    result.run == message.run
+                        && result.call_id.as_ref() == Some(id)
+                })
             {
                 return Err(RecoveryError::SourceChanged);
             }
@@ -94,16 +105,24 @@ impl RecoveryState {
     /// 将精确 source 定位到 messages 的 ordinal，不用正文或供应商 call_id 猜测
     ///
     /// 墓碑为 SourceDeleted，身份缺失为 MissingSource，摘要/调用锚点变更为 SourceChanged
-    pub fn locate(&self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<usize> {
+    pub fn locate(
+        &self,
+        source: &SourceRef,
+        messages: &[Message],
+    ) -> RecoveryResult<usize> {
         if self.deleted_sources.contains(&source.message) {
             return Err(RecoveryError::SourceDeleted);
         }
         let index = self
             .sources
-            .binary_search_by_key(&source.message, |entry| entry.reference.message)
+            .binary_search_by_key(&source.message, |entry| {
+                entry.reference.message
+            })
             .map_err(|_| RecoveryError::MissingSource)?;
         let entry = &self.sources[index];
-        if entry.reference.session != source.session || entry.reference.project != source.project {
+        if entry.reference.session != source.session
+            || entry.reference.project != source.project
+        {
             return Err(RecoveryError::MissingSource);
         }
         let message = messages
@@ -140,18 +159,24 @@ impl RecoveryState {
         let message = &messages[ordinal];
         let text = match source.part {
             SourcePart::Content => message.content.clone(),
-            SourcePart::Call { slot } => serde_json::to_string(&message.calls[slot])
-                .map_err(|_| RecoveryError::SourceChanged)?,
-            SourcePart::Message => {
-                serde_json::to_string(message).map_err(|_| RecoveryError::SourceChanged)?
+            SourcePart::Call { slot } => {
+                serde_json::to_string(&message.calls[slot])
+                    .map_err(|_| RecoveryError::SourceChanged)?
             }
+            SourcePart::Message => serde_json::to_string(message)
+                .map_err(|_| RecoveryError::SourceChanged)?,
         };
         page(source.clone(), ordinal, text, offset, limit)
     }
 
     /// 本地历史检索接点：调用者先授权整个 Session，再调用此纯索引视图。
     /// 仅返回已退出投影的原文；知识/FTS提供者可以复用同一个 HistoryHit。
-    pub fn search(&self, messages: &[Message], query: &str, limit: usize) -> Vec<HistoryHit> {
+    pub fn search(
+        &self,
+        messages: &[Message],
+        query: &str,
+        limit: usize,
+    ) -> Vec<HistoryHit> {
         self.search_filtered(messages, query, limit.min(50), |_, _| true)
     }
 
@@ -310,12 +335,12 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].ordinal, 0);
         assert_eq!(hits[0].source, session.recovery.sources[0].reference);
-        let missing_date =
-            session
-                .recovery
-                .search_filtered(&session.messages, "needle", 10, |_, message| {
-                    message.recorded_at_ms == Some(11)
-                });
+        let missing_date = session.recovery.search_filtered(
+            &session.messages,
+            "needle",
+            10,
+            |_, message| message.recorded_at_ms == Some(11),
+        );
         assert!(missing_date.is_empty());
         assert_eq!(session.messages[0].content, "needle archived");
     }

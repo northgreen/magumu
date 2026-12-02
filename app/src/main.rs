@@ -5,7 +5,8 @@
 use composition_compat::ExportObject;
 use magumu::configuration;
 use magumu::sources::{
-    self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
+    self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope,
+    UserDirectories,
 };
 use magumu_agent::*;
 mod components;
@@ -62,7 +63,8 @@ async fn run() -> Result<()> {
         return magumu::distribution::command(std::env::args().skip(2)).await;
     }
     let mut arguments = std::env::args().skip(1);
-    let model_command = if std::env::args().nth(1).as_deref() == Some("models") {
+    let model_command = if std::env::args().nth(1).as_deref() == Some("models")
+    {
         arguments.next();
         let command = arguments.next().unwrap_or_else(|| "list".into());
         if !matches!(command.as_str(), "list" | "discover") {
@@ -94,15 +96,15 @@ async fn run() -> Result<()> {
     let mut prompt = "Inspect this workspace".to_string();
     let mut log_directory = None;
     let mut no_log = false;
-    let mut log_level = std::env::var("MAGUMU_LOG").unwrap_or_else(|_| "info".into());
+    let mut log_level =
+        std::env::var("MAGUMU_LOG").unwrap_or_else(|_| "info".into());
     let mut args = arguments;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--provider" if model_command.is_some() => {
-                discovery_provider = Some(
-                    args.next()
-                        .ok_or_else(|| Error::Configuration("--provider NAME".into()))?,
-                );
+                discovery_provider = Some(args.next().ok_or_else(|| {
+                    Error::Configuration("--provider NAME".into())
+                })?);
             }
             "--cache" if model_command.is_some() => {
                 discovery_cache =
@@ -110,18 +112,21 @@ async fn run() -> Result<()> {
                         Error::Configuration("--cache DIRECTORY".into())
                     })?));
             }
-            "--trust-component" => {
-                trust_components.push(PathBuf::from(args.next().ok_or_else(|| {
-                    Error::Configuration("--trust-component 清单.json（明确批准全产品权限）".into())
-                })?))
-            }
+            "--trust-component" => trust_components.push(PathBuf::from(
+                args.next().ok_or_else(|| {
+                    Error::Configuration(
+                        "--trust-component 清单.json（明确批准全产品权限）"
+                            .into(),
+                    )
+                })?,
+            )),
             "--trust-project" => trust_project = true,
             "--restrict-project" => restrict_project = true,
             "--review-project" => review_project = true,
             "--model" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| Error::Configuration("--model PROVIDER/MODEL".into()))?;
+                let value = args.next().ok_or_else(|| {
+                    Error::Configuration("--model PROVIDER/MODEL".into())
+                })?;
                 magumu_agent::model_catalog::split_reference(&value)?;
                 requested_model = Some(value);
             }
@@ -134,16 +139,16 @@ async fn run() -> Result<()> {
                     })?))
             }
             "--log-level" => {
-                log_level = args
-                    .next()
-                    .ok_or_else(|| Error::Configuration("--log-level level".into()))?
+                log_level = args.next().ok_or_else(|| {
+                    Error::Configuration("--log-level level".into())
+                })?
             }
             "--no-log" => no_log = true,
             "--keys" => {
-                keys_path = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| Error::Configuration("--keys path".into()))?,
-                ));
+                keys_path =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        Error::Configuration("--keys path".into())
+                    })?));
             }
             "--memory" => memory = true,
             "--config" => {
@@ -153,10 +158,9 @@ async fn run() -> Result<()> {
                     })?))
             }
             "--workspace" => {
-                workspace = PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| Error::Configuration("--workspace path".into()))?,
-                )
+                workspace = PathBuf::from(args.next().ok_or_else(|| {
+                    Error::Configuration("--workspace path".into())
+                })?)
             }
             "--journal" => {
                 journal_path =
@@ -167,15 +171,14 @@ async fn run() -> Result<()> {
             "--headless" => headless = true,
             "--acp-stdio" => acp_stdio = true,
             "--external-agent" => {
-                external_agent =
-                    Some(args.next().ok_or_else(|| {
-                        Error::Configuration("--external-agent 提供者名称".into())
-                    })?);
+                external_agent = Some(args.next().ok_or_else(|| {
+                    Error::Configuration("--external-agent 提供者名称".into())
+                })?);
             }
             "--prompt" => {
-                prompt = args
-                    .next()
-                    .ok_or_else(|| Error::Configuration("--prompt text".into()))?
+                prompt = args.next().ok_or_else(|| {
+                    Error::Configuration("--prompt text".into())
+                })?
             }
             "--help" | "-h" => {
                 println!(concat!(
@@ -202,7 +205,9 @@ async fn run() -> Result<()> {
                 return Ok(());
             }
             _ => {
-                return Err(Error::Configuration(format!("unknown option {arg}")));
+                return Err(Error::Configuration(format!(
+                    "unknown option {arg}"
+                )));
             }
         }
     }
@@ -215,7 +220,8 @@ async fn run() -> Result<()> {
     }
     .validate()?;
     let directories = UserDirectories::discover()?;
-    let mut bindings = sources::load_keymap(keys_path.as_deref(), &directories)?;
+    let mut bindings =
+        sources::load_keymap(keys_path.as_deref(), &directories)?;
     if model_command.is_none() && !memory && journal_path.is_none() {
         sources::migration::require_migration(&directories.state)?;
     }
@@ -223,7 +229,8 @@ async fn run() -> Result<()> {
         sources::migration::require_migration(&directories.config)?;
     }
     let mut project = ProjectScope::discover(&workspace, &workspace, false)?;
-    let mut review = sources::trust::Review::inspect(&project, &directories.state)?;
+    let mut review =
+        sources::trust::Review::inspect(&project, &directories.state)?;
     if restrict_project && trust_project {
         return Err(Error::Configuration(
             "--restrict-project 与 --trust-project 互斥".into(),
@@ -250,7 +257,9 @@ async fn run() -> Result<()> {
         )?
     };
     trust_project = decision != magumu_tui::project_trust::Decision::Restricted;
-    review.bind_persistent(decision == magumu_tui::project_trust::Decision::Remember);
+    review.bind_persistent(
+        decision == magumu_tui::project_trust::Decision::Remember,
+    );
     if review_project && !trust_project {
         review.revoke()?;
     }
@@ -260,7 +269,9 @@ async fn run() -> Result<()> {
     }
     let trust_status = match decision {
         magumu_tui::project_trust::Decision::Once => "项目：仅本次信任",
-        magumu_tui::project_trust::Decision::Remember => "项目：已审查 worktree",
+        magumu_tui::project_trust::Decision::Remember => {
+            "项目：已审查 worktree"
+        }
         magumu_tui::project_trust::Decision::Restricted => "项目：受限",
     };
     eprintln!("{trust_status} · {}", project.workspace.display());
@@ -334,9 +345,12 @@ async fn run() -> Result<()> {
             .start()
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?;
-        let configuration = configuration::install(&application, &loaded.document).await?;
+        let configuration =
+            configuration::install(&application, &loaded.document).await?;
         let document_settings = configuration.documents().await?;
-        let reader = sources::reader::Reader::install(&application, document_settings).await?;
+        let reader =
+            sources::reader::Reader::install(&application, document_settings)
+                .await?;
         if let Some(reader) = &reader {
             reader.validate_roles(&loaded).await?;
         }
@@ -351,7 +365,9 @@ async fn run() -> Result<()> {
         if instruction_sources {
             println!(
                 "{}",
-                sources::service::format_instructions(instructions.snapshot().inventory())
+                sources::service::format_instructions(
+                    instructions.snapshot().inventory()
+                )
             );
             return Ok(());
         }
@@ -366,16 +382,21 @@ async fn run() -> Result<()> {
             &loaded,
         )?;
         let instructions = instructions.with_model_prompts(model_prompts);
-        sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
+        sources::service::install(
+            &application,
+            instructions.clone(),
+            loaded.inventory(),
+        )
+        .await?;
         bindings = bindings.with_clipboard(configuration.clipboard().await?);
-        bindings = bindings.with_external_editor(configuration.external_editor().await?)?;
+        bindings = bindings
+            .with_external_editor(configuration.external_editor().await?)?;
         let project_settings = selection.explicit.is_none()
             && selection.environment.is_none()
             && loaded.winners.get("/skills/paths").is_some_and(|path| {
-                loaded
-                    .sources
-                    .iter()
-                    .any(|source| &source.path == path && source.trusted_root == project.root)
+                loaded.sources.iter().any(|source| {
+                    &source.path == path && source.trusted_root == project.root
+                })
             });
         let skills = sources::skills::SkillCatalog::open_async(
             directories.config.clone(),
@@ -394,9 +415,13 @@ async fn run() -> Result<()> {
         .await?;
         sources::prompts::service::install(&application, prompts).await?;
         let localization = configuration.localization().await?;
-        sources::context::install_with_runtime(&application, localization.language.as_str().into())
-            .await?;
-        let localized_resources = sources::localization::load(&loaded, &localization)?;
+        sources::context::install_with_runtime(
+            &application,
+            localization.language.as_str().into(),
+        )
+        .await?;
+        let localized_resources =
+            sources::localization::load(&loaded, &localization)?;
         let mut config = configuration.bootstrap(loaded.config).await?;
         config.agent.runtime_time.get_or_insert(runtime_time);
         config.validate()?;
@@ -416,9 +441,16 @@ async fn run() -> Result<()> {
             &config.capabilities,
             &config.external_capabilities,
         )?;
-        magumu_agent::capability::service::install(&application, capabilities.clone()).await?;
-        let tools = Tools::in_application(application.clone()).with_capabilities(capabilities);
-        let manager = components::Manager::install(application.clone(), tools.clone()).await?;
+        magumu_agent::capability::service::install(
+            &application,
+            capabilities.clone(),
+        )
+        .await?;
+        let tools = Tools::in_application(application.clone())
+            .with_capabilities(capabilities);
+        let manager =
+            components::Manager::install(application.clone(), tools.clone())
+                .await?;
         manager
             .install_official_component(
                 "magumu_vcs_module",
@@ -432,7 +464,8 @@ async fn run() -> Result<()> {
             )
             .await?;
         manager.set_configuration(&loaded.document)?;
-        manager.set_trust_file(directories.state.join("component-trust.json"))?;
+        manager
+            .set_trust_file(directories.state.join("component-trust.json"))?;
         for path in &trust_components {
             manager.approve_full_product(path).await?;
         }
@@ -444,10 +477,15 @@ async fn run() -> Result<()> {
             diagnostics.secret_registry(),
         )
         .await?;
-        magumu_agent::components::adapter::install_builtin(&application).await?;
+        magumu_agent::components::adapter::install_builtin(&application)
+            .await?;
         manager.install_prerequisites(&config.components).await?;
         models.extend(
-            magumu_agent::components::providers::install(&application, &config.providers).await?,
+            magumu_agent::components::providers::install(
+                &application,
+                &config.providers,
+            )
+            .await?,
         );
         let model = requested_model.clone().unwrap_or_default();
         let discovery_directory = discovery_cache
@@ -475,7 +513,8 @@ async fn run() -> Result<()> {
                     (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
                 });
             directories.create_state()?;
-            journal_path = Some(directories.state.join(format!("{hash:016x}.jsonl")));
+            journal_path =
+                Some(directories.state.join(format!("{hash:016x}.jsonl")));
         }
         let (journal, snapshot) = if let Some(path) = journal_path {
             Journal::open(&path)?
@@ -499,25 +538,31 @@ async fn run() -> Result<()> {
         }
         let mcp_settings = configuration.mcp().await?;
         // 可选实现按发布清单启用；显式服务器配置仍要求对应构件。
-        let mcp_available = match magumu::distribution::Installation::current() {
+        let mcp_available = match magumu::distribution::Installation::current()
+        {
             Ok(installation) => {
                 !mcp_settings.servers.is_empty()
                     || installation
                         .module_names()
                         .any(|name| name == "magumu_mcp_module")
             }
-            Err(magumu::distribution::Error::NotInstalled(_)) => !mcp_settings.servers.is_empty(),
+            Err(magumu::distribution::Error::NotInstalled(_)) => {
+                !mcp_settings.servers.is_empty()
+            }
             Err(error) => return Err(Error::Configuration(error.to_string())),
         };
         if mcp_available {
-            mcp_runtime =
-                Some(magumu::mcp::install(&application, tools.clone(), mcp_settings).await?);
+            mcp_runtime = Some(
+                magumu::mcp::install(&application, tools.clone(), mcp_settings)
+                    .await?,
+            );
         }
         let default_role = config.default_role()?.name.clone();
         let default_workspace = workspace.clone();
         let manifests = config.components.clone();
         let provider_definitions = config.providers.clone();
-        let knowledge = magumu::knowledge::open(&directories, &workspace, memory)?;
+        let knowledge =
+            magumu::knowledge::open(&directories, &workspace, memory)?;
         let background_config = config.knowledge_settings();
         let client = start_with_knowledge(
             application.clone(),
@@ -550,7 +595,11 @@ async fn run() -> Result<()> {
             )
             .await?;
         } else {
-            magumu_acp::backend::install(&application, &external_configurations).await?;
+            magumu_acp::backend::install(
+                &application,
+                &external_configurations,
+            )
+            .await?;
         }
         manager.set_client(client.clone(), &provider_definitions);
         if let Some(source) = loaded.winners.get("/providers") {
@@ -560,7 +609,9 @@ async fn run() -> Result<()> {
             .install_many(
                 manifests
                     .iter()
-                    .filter(|module| !module.is_ui() && !manager.is_loaded(&module.name))
+                    .filter(|module| {
+                        !module.is_ui() && !manager.is_loaded(&module.name)
+                    })
                     .cloned()
                     .collect(),
             )
@@ -755,7 +806,9 @@ async fn run() -> Result<()> {
         ),
     }
     drop(diagnostics);
-    if result.is_ok() && decision == magumu_tui::project_trust::Decision::Remember {
+    if result.is_ok()
+        && decision == magumu_tui::project_trust::Decision::Remember
+    {
         review.remember(&project)?;
     }
     result
@@ -764,7 +817,10 @@ fn warn_legacy_state(directories: &UserDirectories) {
     let previous = std::env::var_os("XDG_STATE_HOME")
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|p| PathBuf::from(p).join(".local/state"))
+        })
         .map(|p| p.join("magumu"));
     if let Some(path) = previous.and_then(|p| directories.legacy_state(&p)) {
         eprintln!(

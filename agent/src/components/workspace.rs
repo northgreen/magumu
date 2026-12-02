@@ -2,9 +2,12 @@
 use crate::protocol::PathValue;
 use crate::*;
 use composition_compat::{
-    Contract, ExportObject, GuestContext, Object, ObjectRef, TypedEffect, component_interface,
+    Contract, ExportObject, GuestContext, Object, ObjectRef, TypedEffect,
+    component_interface,
 };
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc,
+};
 use tokio::sync::Mutex;
 #[cfg(test)]
 mod tests {
@@ -44,7 +47,11 @@ mod tests {
                 (
                     "resolve".into(),
                     Method {
-                        arguments: vec![Shape::String, Shape::String, Shape::Bool],
+                        arguments: vec![
+                            Shape::String,
+                            Shape::String,
+                            Shape::Bool,
+                        ],
                         output: Shape::String,
                     },
                 ),
@@ -95,7 +102,9 @@ impl WorkspaceService {
                 .await
                 .map_err(bridge)?
                 .map_err(crate::vcs::agent_error)?
-                .ok_or_else(|| crate::vcs::agent_error(crate::vcs::Failure::NotRepository))?;
+                .ok_or_else(|| {
+                    crate::vcs::agent_error(crate::vcs::Failure::NotRepository)
+                })?;
             crate::vcs::RepositoryClient::new(repository.object, caller)
                 .map_err(bridge)?
                 .list()
@@ -121,7 +130,9 @@ impl WorkspaceService {
         let target: PathBuf = workspace.path.clone().try_into()?;
         let target = match target.canonicalize() {
             Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => target,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                target
+            }
             Err(error) => return Ok(TypedEffect::read(Err(error.into()))),
         };
         let guard = match self
@@ -138,13 +149,17 @@ impl WorkspaceService {
                 .await
                 .map_err(bridge)?
                 .map_err(crate::vcs::agent_error)?
-                .ok_or_else(|| crate::vcs::agent_error(crate::vcs::Failure::NotRepository))?;
+                .ok_or_else(|| {
+                    crate::vcs::agent_error(crate::vcs::Failure::NotRepository)
+                })?;
             crate::vcs::WritableRepositoryClient::new(repository.object, caller)
                 .map_err(bridge)?
                 .retire(
                     workspace,
-                    composition_compat::portable::ServiceRef::new(control.object.into())
-                        .map_err(bridge)?,
+                    composition_compat::portable::ServiceRef::new(
+                        control.object.into(),
+                    )
+                    .map_err(bridge)?,
                 )
                 .await
                 .map_err(bridge)?
@@ -172,7 +187,10 @@ impl WorkspaceService {
             Ok(root) => root,
             Err(error) => return Ok(TypedEffect::read(Err(error))),
         };
-        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let control = super::control::CancellationServiceClient::new(
+            control.object,
+            context,
+        )?;
         let lock = self.locks.borrow_mut().entry(root).or_default().clone();
         let guard = tokio::select! {
             biased;
@@ -212,14 +230,17 @@ impl WorkspaceService {
         root: PathValue,
         destination: PathValue,
         control: ObjectRef<crate::vcs::control::Probe>,
-    ) -> composition_compat::Result<TypedEffect<Result<crate::vcs::Workspace>>> {
+    ) -> composition_compat::Result<TypedEffect<Result<crate::vcs::Workspace>>>
+    {
         let root: PathBuf = root.try_into()?;
         let root = match workspace_root(&root) {
             Ok(root) => root,
             Err(error) => return Ok(TypedEffect::read(Err(error))),
         };
-        let observer =
-            crate::vcs::control::ProbeClient::new(control.object.clone(), caller.clone())?;
+        let observer = crate::vcs::control::ProbeClient::new(
+            control.object.clone(),
+            caller.clone(),
+        )?;
         let lock = self
             .locks
             .borrow_mut()
@@ -238,15 +259,21 @@ impl WorkspaceService {
                 .await
                 .map_err(bridge)?
                 .map_err(crate::vcs::agent_error)?
-                .ok_or_else(|| crate::vcs::agent_error(crate::vcs::Failure::NotRepository))?;
-            let repository =
-                crate::vcs::WritableRepositoryClient::new(repository.object, caller.clone())
-                    .map_err(bridge)?;
+                .ok_or_else(|| {
+                    crate::vcs::agent_error(crate::vcs::Failure::NotRepository)
+                })?;
+            let repository = crate::vcs::WritableRepositoryClient::new(
+                repository.object,
+                caller.clone(),
+            )
+            .map_err(bridge)?;
             let result = repository
                 .create(
                     destination,
-                    composition_compat::portable::ServiceRef::new(control.object.into())
-                        .map_err(bridge)?,
+                    composition_compat::portable::ServiceRef::new(
+                        control.object.into(),
+                    )
+                    .map_err(bridge)?,
                 )
                 .await;
             result.map_err(bridge)?.map_err(crate::vcs::agent_error)
@@ -270,16 +297,21 @@ impl WorkspaceService {
         caller: &GuestContext,
         control: &ObjectRef<crate::vcs::control::Probe>,
         mut paths: Vec<PathBuf>,
-    ) -> composition_compat::Result<Result<Vec<tokio::sync::OwnedMutexGuard<()>>>> {
+    ) -> composition_compat::Result<Result<Vec<tokio::sync::OwnedMutexGuard<()>>>>
+    {
         // 多根操作按规范路径排序，外部仓库的伪造请求同样无法形成锁环。
         paths.sort();
         paths.dedup();
         let locks: Vec<_> = paths
             .into_iter()
-            .map(|path| self.locks.borrow_mut().entry(path).or_default().clone())
+            .map(|path| {
+                self.locks.borrow_mut().entry(path).or_default().clone()
+            })
             .collect();
-        let observer =
-            crate::vcs::control::ProbeClient::new(control.object.clone(), caller.clone())?;
+        let observer = crate::vcs::control::ProbeClient::new(
+            control.object.clone(),
+            caller.clone(),
+        )?;
         let mut guards = vec![];
         for lock in locks {
             let guard = tokio::select! {
@@ -294,12 +326,15 @@ impl WorkspaceService {
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
     if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)? {
+        if previous.fingerprint().map_err(bridge)?
+            != contract().fingerprint().map_err(bridge)?
+        {
             return Err(Error::Configuration("工作区契约不匹配".into()));
         }
         return Ok(());
     }
-    let locks = Rc::new(RefCell::new(BTreeMap::<PathBuf, Arc<Mutex<()>>>::new()));
+    let locks =
+        Rc::new(RefCell::new(BTreeMap::<PathBuf, Arc<Mutex<()>>>::new()));
     crate::vcs::install(application).await?;
     super::path_catalog::install(application).await?;
     application
@@ -339,7 +374,8 @@ pub(crate) async fn create_with_cancel(
             scope.context(),
         )
         .map_err(bridge)?;
-        let (control, guard) = crate::vcs::control::export(application, scope.context(), cancel)?;
+        let (control, guard) =
+            crate::vcs::control::export(application, scope.context(), cancel)?;
         let output = client
             .create(
                 root.into(),
@@ -371,7 +407,8 @@ pub(crate) async fn retire(
             scope.context(),
         )
         .map_err(bridge)?;
-        let (control, guard) = crate::vcs::control::export(application, scope.context(), cancel)?;
+        let (control, guard) =
+            crate::vcs::control::export(application, scope.context(), cancel)?;
         let result = client
             .retire(
                 root.into(),
@@ -401,7 +438,10 @@ pub(crate) async fn resolve_tool(
         .map_err(bridge)?;
     output?.try_into().map_err(bridge)
 }
-async fn complete_path(root: &std::path::Path, prefix: &str) -> Result<Option<String>> {
+async fn complete_path(
+    root: &std::path::Path,
+    prefix: &str,
+) -> Result<Option<String>> {
     let relative = std::path::Path::new(prefix);
     let parent = relative
         .parent()
@@ -444,9 +484,14 @@ async fn complete_path(root: &std::path::Path, prefix: &str) -> Result<Option<St
         })
         .transpose()
 }
-pub(crate) async fn acquire(context: &GuestContext, root: PathBuf, control: Object) -> Result<()> {
+pub(crate) async fn acquire(
+    context: &GuestContext,
+    root: PathBuf,
+    control: Object,
+) -> Result<()> {
     let object = context.require_object(INTERFACE).await.map_err(bridge)?;
-    let client = WorkspaceServiceClient::new(object, context.clone()).map_err(bridge)?;
+    let client =
+        WorkspaceServiceClient::new(object, context.clone()).map_err(bridge)?;
     let control = ObjectRef::new(control).map_err(bridge)?;
     client.acquire(root.into(), control).await.map_err(bridge)?
 }

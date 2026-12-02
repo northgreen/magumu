@@ -1,7 +1,8 @@
 //! OAuth官方状态机的HTTP端口；每次目标解析应用相同地址策略和大小上限。
 use crate::{HttpSettings, Lifecycle};
 use rmcp::transport::auth::{
-    OAuthHttpClient, OAuthHttpClientError, OAuthHttpClientFuture, OAuthHttpRequest,
+    OAuthHttpClient, OAuthHttpClientError, OAuthHttpClientFuture,
+    OAuthHttpRequest,
 };
 
 /// 用于所有discovery/registration/code/refresh请求；可由可靠审计端口替换。
@@ -68,10 +69,14 @@ impl OAuthHttpClient for Network {
             if response.status().is_redirection() {
                 return Err(failure());
             }
-            let mut result = http::Response::builder().status(response.status());
-            *result.headers_mut().ok_or_else(failure)? = response.headers().clone();
+            let mut result =
+                http::Response::builder().status(response.status());
+            *result.headers_mut().ok_or_else(failure)? =
+                response.headers().clone();
             let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| failure())? {
+            while let Some(chunk) =
+                response.chunk().await.map_err(|_| failure())?
+            {
                 if bytes.len() + chunk.len() > 1024 * 1024 {
                     return Err(failure());
                 }
@@ -82,10 +87,15 @@ impl OAuthHttpClient for Network {
             }
             if let Some(receipt) = receipt {
                 // token字段只交原审计安全投影，凭据在其他响应采集前登记。
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if let Ok(value) =
+                    serde_json::from_slice::<serde_json::Value>(&bytes)
+                {
                     for name in ["access_token", "refresh_token", "id_token"] {
                         if let Some(token) = value[name].as_str() {
-                            receipt.secret(token.into()).await.map_err(|_| failure())?;
+                            receipt
+                                .secret(token.into())
+                                .await
+                                .map_err(|_| failure())?;
                         }
                     }
                 }

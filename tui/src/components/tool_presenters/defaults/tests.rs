@@ -29,8 +29,10 @@ fn text(blocks: &[NativeBlock]) -> String {
 #[test]
 fn file_read_fallback_numbers_returned_text_without_reading_disk() {
     let mut source = source("fs.read");
-    source.arguments = serde_json::json!({"path":"does-not-exist.rs","start_line":51});
-    source.output = Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
+    source.arguments =
+        serde_json::json!({"path":"does-not-exist.rs","start_line":51});
+    source.output =
+        Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
     let blocks = project(&source, false);
     let value = text(&blocks);
     assert!(
@@ -42,10 +44,13 @@ fn file_read_fallback_numbers_returned_text_without_reading_disk() {
 }
 
 #[tokio::test]
-async fn external_highlight_projection_retains_file_numbers_and_syntax_styles() {
+async fn external_highlight_projection_retains_file_numbers_and_syntax_styles()
+{
     let mut source = source("fs.read");
-    source.arguments = serde_json::json!({"path":"does-not-exist.rs","start_line":51});
-    source.output = Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
+    source.arguments =
+        serde_json::json!({"path":"does-not-exist.rs","start_line":51});
+    source.output =
+        Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
     let highlighter = magumu_syntax_engine::Highlighter::default();
     let document = magumu_tool_presenter::project_highlighted(
         magumu_tool_presenter::Request {
@@ -58,7 +63,9 @@ async fn external_highlight_projection_retains_file_numbers_and_syntax_styles() 
     )
     .await
     .unwrap();
-    let DocumentBlock::Text { lines } = document.blocks.into_iter().next().unwrap() else {
+    let DocumentBlock::Text { lines } =
+        document.blocks.into_iter().next().unwrap()
+    else {
         panic!("file projection requires text");
     };
     let blocks = vec![NativeBlock {
@@ -70,7 +77,9 @@ async fn external_highlight_projection_retains_file_numbers_and_syntax_styles() 
         ..Default::default()
     }];
     let value = text(&blocks);
-    assert!(value.contains("does-not-exist.rs") && value.contains("51 │ fn main()"));
+    assert!(
+        value.contains("does-not-exist.rs") && value.contains("51 │ fn main()")
+    );
     assert!(value.contains("行 51–51"));
     // 完整颜色断言随实现迁到外置语法路径，宿主纯文本后备保持独立验收。
     let colors = blocks

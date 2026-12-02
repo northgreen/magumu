@@ -9,7 +9,11 @@ use composition_host::{Application, Component, Scope};
 #[derive(Component)]
 struct Probe {}
 
-#[component_interface(namespace = "test", name = "locale_publication", version = 1)]
+#[component_interface(
+    namespace = "test",
+    name = "locale_publication",
+    version = 1
+)]
 impl Probe {
     pub fn ready(&self) -> composition_compat::Result<()> {
         Ok(())
@@ -105,7 +109,8 @@ async fn verify_publication() {
         .await
         .unwrap()
         .unwrap();
-    let candidate = app.runtime().provider(key, staging).await.unwrap().unwrap();
+    let candidate =
+        app.runtime().provider(key, staging).await.unwrap().unwrap();
     let revision = app.runtime().discovery_revision().await.unwrap();
     app.runtime()
         .cutover(

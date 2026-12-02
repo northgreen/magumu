@@ -12,7 +12,9 @@ fn package_override_child() {
     assert_eq!(discovery.version, "1.5.2");
     assert_eq!(
         discovery.builtin.unwrap(),
-        root.join("package/node_modules/@earendil-works/pi-ai/dist/providers/data")
+        root.join(
+            "package/node_modules/@earendil-works/pi-ai/dist/providers/data"
+        )
     );
     assert_eq!(discovery.custom.unwrap(), root.join("agent/models.json"));
     let explicit = root.join("explicit.json");
@@ -25,7 +27,8 @@ fn package_environment_precedes_path_and_keeps_explicit_source_highest() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let package = root.join("package");
-    let data = package.join("node_modules/@earendil-works/pi-ai/dist/providers/data");
+    let data =
+        package.join("node_modules/@earendil-works/pi-ai/dist/providers/data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
         package.join("package.json"),

@@ -16,7 +16,9 @@ fn collection_matches_ordered_map_including_duplicate_keys() {
         .map(|(i, key)| ((*key).to_owned(), i as u64))
         .collect();
     assert_eq!(fields.len(), expected.len());
-    for ((name, value), (expected_name, expected_value)) in fields.iter().zip(&expected) {
+    for ((name, value), (expected_name, expected_value)) in
+        fields.iter().zip(&expected)
+    {
         assert_eq!(name, expected_name);
         assert!(matches!(value, Value::Unsigned(v) if v == expected_value));
     }

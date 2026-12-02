@@ -30,8 +30,9 @@ fn a_matching_hash_does_not_turn_arbitrary_data_into_a_valid_module() {
     std::fs::write(&path, bytes).unwrap();
     let expected = format!("{:x}", Sha256::digest(bytes));
     // SAFETY: 本地固定测试数据没有可执行映像或静态初始化器；必须在加载器中失败。
-    let error = unsafe { NativeLibrary::open_versioned_checked(path, &expected) }
-        .err()
-        .expect("摘要匹配不等于ABI合法");
+    let error =
+        unsafe { NativeLibrary::open_versioned_checked(path, &expected) }
+            .err()
+            .expect("摘要匹配不等于ABI合法");
     assert!(!error.to_string().contains("摘要不一致"));
 }

@@ -80,14 +80,18 @@ pub(super) fn decode(
         Wire::Map(values) => Value::Map(
             values
                 .into_iter()
-                .map(|(k, v)| Ok((k, decode(v, session, scope, executor, owner)?)))
+                .map(|(k, v)| {
+                    Ok((k, decode(v, session, scope, executor, owner)?))
+                })
                 .collect::<Result<_>>()?,
         ),
         Wire::Record { type_name, fields } => Value::Record {
             type_name,
             fields: fields
                 .into_iter()
-                .map(|(k, v)| Ok((k, decode(v, session, scope, executor, owner)?)))
+                .map(|(k, v)| {
+                    Ok((k, decode(v, session, scope, executor, owner)?))
+                })
                 .collect::<Result<_>>()?,
         },
         Wire::Variant {

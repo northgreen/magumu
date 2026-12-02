@@ -5,7 +5,9 @@ use composition_compat::{ComponentValue, PortableValue, component_interface};
 use serde::{Deserialize, Serialize};
 
 /// 文档来源组件的启动配置。
-#[derive(Clone, Debug, Deserialize, Serialize, composition_config::JsonSchema)]
+#[derive(
+    Clone, Debug, Deserialize, Serialize, composition_config::JsonSchema,
+)]
 #[schemars(crate = "composition_config::schemars")]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -53,7 +55,9 @@ pub struct Input {
     pub metadata_only: bool,
 }
 /// 预设参数声明。
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Deserialize, ComponentValue, PortableValue,
+)]
 #[component_value(name = "documents.parameter", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
@@ -105,7 +109,12 @@ pub enum Failure {
 }
 /// 只含固定协议的消费者门面，具体解析业务由可选组件提供。
 pub struct DocumentReader;
-#[component_interface(namespace = "documents", name = "reader", version = 1, portable)]
+#[component_interface(
+    namespace = "documents",
+    name = "reader",
+    version = 1,
+    portable
+)]
 impl DocumentReader {
     /// 协议桩只供生成契约；宿主须取得受管组件的真实对象。
     pub fn describe(&self) -> composition_compat::Result<Description> {
@@ -114,7 +123,10 @@ impl DocumentReader {
         ))
     }
     /// 同源合同生成客户端，解析实现始终留在组件内。
-    pub fn read(&self, input: Input) -> composition_compat::Result<Result<Output, Failure>> {
+    pub fn read(
+        &self,
+        input: Input,
+    ) -> composition_compat::Result<Result<Output, Failure>> {
         let _ = input;
         Err(composition_compat::Error::InvalidOperation(
             "Reader implementation required".into(),

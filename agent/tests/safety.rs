@@ -4,7 +4,8 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning() {
+async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
@@ -95,7 +96,8 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
         .await;
 }
 #[tokio::test]
-async fn malformed_summary_does_not_change_history_and_cancel_during_approval_expires_request() {
+async fn malformed_summary_does_not_change_history_and_cancel_during_approval_expires_request()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut session = Session {
@@ -210,7 +212,8 @@ async fn malformed_summary_does_not_change_history_and_cancel_during_approval_ex
 #[test]
 fn file_prompt_config_unknown_fields_and_schema_invalid_types_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("review.md"), "Strict read-only reviewer").unwrap();
+    std::fs::write(dir.path().join("review.md"), "Strict read-only reviewer")
+        .unwrap();
     let source = json!({"roles": [{
         "name": "r",
         "system_prompt_file": "review.md",

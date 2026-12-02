@@ -3,7 +3,9 @@ use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 
 /// 受管文件访问的稳定错误分类。
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq,
+)]
 pub enum FileFailure {
     /// 空路径、NUL 或当前平台无法解释的路径前缀。
     InvalidPath,
@@ -27,7 +29,9 @@ pub(crate) fn file_error(path: &Path, reason: FileFailure) -> Error {
 fn path_io(path: &Path, error: std::io::Error) -> Error {
     match error.kind() {
         std::io::ErrorKind::NotFound => file_error(path, FileFailure::Missing),
-        std::io::ErrorKind::PermissionDenied => file_error(path, FileFailure::Permission),
+        std::io::ErrorKind::PermissionDenied => {
+            file_error(path, FileFailure::Permission)
+        }
         _ => error.into(),
     }
 }
@@ -57,16 +61,19 @@ pub fn resolve(root: &Path, relative: &str, create: bool) -> Result<PathBuf> {
     }
     #[cfg(windows)]
     if (path.has_root() && !path.is_absolute())
-        || path
-            .components()
-            .any(|part| matches!(part, std::path::Component::Prefix(_)) && !path.is_absolute())
+        || path.components().any(|part| {
+            matches!(part, std::path::Component::Prefix(_))
+                && !path.is_absolute()
+        })
     {
         return Err(file_error(path, FileFailure::InvalidPath));
     }
     let joined = root.join(path);
     let resolved = match joined.canonicalize() {
         Ok(path) => path,
-        Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error)
+            if create && error.kind() == std::io::ErrorKind::NotFound =>
+        {
             // 悬空链接仍是已存在的对象，禁止将其误作可创建目标。
             if std::fs::symlink_metadata(&joined).is_ok() {
                 return Err(path_io(&joined, error));

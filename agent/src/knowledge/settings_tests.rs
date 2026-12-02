@@ -84,7 +84,10 @@ fn local_and_unspecified_provider_output_keep_original_fallback() {
 
 #[test]
 fn retrieval_projection_filters_connections_and_keeps_shared_budget_check() {
-    let config = Config::parse(include_str!("../../../app/config.semantic.example.json")).unwrap();
+    let config = Config::parse(include_str!(
+        "../../../app/config.semantic.example.json"
+    ))
+    .unwrap();
     let mut agent = config.agent;
     agent.providers.extend(agent_settings().providers);
     let mut settings = KnowledgeSettings::new(Default::default(), &agent);

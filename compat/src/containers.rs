@@ -64,7 +64,9 @@ impl<T: ComponentValue + Ord> ComponentValue for BTreeSet<T> {
     }
 }
 
-impl<T: ComponentValue, S: BuildHasher + Default> ComponentValue for HashMap<String, T, S> {
+impl<T: ComponentValue, S: BuildHasher + Default> ComponentValue
+    for HashMap<String, T, S>
+{
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
         BTreeMap::<String, T>::shape(types)
     }
@@ -88,7 +90,8 @@ impl ComponentValue for usize {
             .into_value()
     }
     fn from_value(value: Value) -> Result<Self> {
-        Self::try_from(u64::from_value(value)?).map_err(|_| Error::ValueType("usize range"))
+        Self::try_from(u64::from_value(value)?)
+            .map_err(|_| Error::ValueType("usize range"))
     }
 }
 
@@ -102,6 +105,7 @@ impl ComponentValue for isize {
             .into_value()
     }
     fn from_value(value: Value) -> Result<Self> {
-        Self::try_from(i64::from_value(value)?).map_err(|_| Error::ValueType("isize range"))
+        Self::try_from(i64::from_value(value)?)
+            .map_err(|_| Error::ValueType("isize range"))
     }
 }

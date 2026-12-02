@@ -19,7 +19,8 @@ impl Engine {
             return Err(Error::InvalidArguments("空检索".into()));
         }
         let selected = selected_sources(&args);
-        let scope = super::tools::note_scope(agent, self.session_of(agent.session)?);
+        let scope =
+            super::tools::note_scope(agent, self.session_of(agent.session)?);
         let dates = crate::context_query::DateRange::parse(&args)?;
         let mut selection = search_selection(&selected, scope);
         selection.from_ms = dates.from;
@@ -65,8 +66,10 @@ impl Engine {
             })
             .transpose()?
             .unwrap_or_default();
-        let messages = selected.is_empty() || selected.iter().any(|kind| kind == "message");
-        let commits = selected.is_empty() || selected.iter().any(|kind| kind == "git_commit");
+        let messages = selected.is_empty()
+            || selected.iter().any(|kind| kind == "message");
+        let commits = selected.is_empty()
+            || selected.iter().any(|kind| kind == "git_commit");
         let kind = match (messages, commits) {
             (true, false) => Some(knowledge::ArchiveKind::Message),
             (false, true) => Some(knowledge::ArchiveKind::GitCommit),
@@ -101,8 +104,9 @@ impl Engine {
                             let source = runtime
                                 .agent_source(&original.source)
                                 .map_err(|_| knowledge::Error::Conflict)?;
-                            let message = checked_message(&original.payload, &source)
-                                .map_err(|_| knowledge::Error::Conflict)?;
+                            let message =
+                                checked_message(&original.payload, &source)
+                                    .map_err(|_| knowledge::Error::Conflict)?;
                             message.recorded_at_ms
                         };
                         Ok(dates.contains(time))
@@ -114,7 +118,8 @@ impl Engine {
         };
         for original in archives {
             if original.source.session == "git_commit" {
-                let commit: super::git::GitCommit = serde_json::from_str(&original.payload)?;
+                let commit: super::git::GitCommit =
+                    serde_json::from_str(&original.payload)?;
                 originals.push(super::ArchiveHit {
                     source: original.source,
                     agent_source: None,
@@ -132,7 +137,8 @@ impl Engine {
                 preview: message.content.chars().take(256).collect::<String>(),
             });
         }
-        let more = originals.len() > offset.saturating_add(limit) || facts.len() > limit;
+        let more = originals.len() > offset.saturating_add(limit)
+            || facts.len() > limit;
         let hits = originals
             .into_iter()
             .skip(offset)
@@ -149,9 +155,9 @@ impl Engine {
         };
         if runtime.semantic.borrow().is_some()
             && (selected.is_empty()
-                || selected
-                    .iter()
-                    .any(|kind| ["memory", "note", "primer"].contains(&kind.as_str())))
+                || selected.iter().any(|kind| {
+                    ["memory", "note", "primer"].contains(&kind.as_str())
+                }))
         {
             return Ok(runtime.start_semantic(
                 fact_principal(agent, task),
@@ -180,17 +186,19 @@ impl Engine {
             .iter()
             .any(|key| args.get(*key).is_some())
         {
-            return Err(Error::InvalidArguments("source不能混用其他选择器".into()));
+            return Err(Error::InvalidArguments(
+                "source不能混用其他选择器".into(),
+            ));
         }
-        let reference: knowledge::SourceRef = serde_json::from_value(args["source"].clone())?;
-        let selected_part =
-            args["part"]
-                .as_str()
-                .unwrap_or(if args["verbose"].as_bool() == Some(false) {
-                    "content"
-                } else {
-                    "message"
-                });
+        let reference: knowledge::SourceRef =
+            serde_json::from_value(args["source"].clone())?;
+        let selected_part = args["part"].as_str().unwrap_or(
+            if args["verbose"].as_bool() == Some(false) {
+                "content"
+            } else {
+                "message"
+            },
+        );
         if reference.session == "git_commit" {
             let original = runtime
                 .store
@@ -202,18 +210,30 @@ impl Engine {
                 return Err(Error::InvalidArguments("limit".into()));
             }
             if page_number(&args, "message_limit", 1)? != 1 {
-                return Err(Error::InvalidArguments("Git来源只支持单提交分页".into()));
+                return Err(Error::InvalidArguments(
+                    "Git来源只支持单提交分页".into(),
+                ));
             }
             let payload = match selected_part {
                 "message" => original.payload,
-                "content" => serde_json::from_str::<super::git::GitCommit>(&original.payload)?.text,
-                _ => return Err(Error::InvalidArguments("Git来源不包含call部分".into())),
+                "content" => {
+                    serde_json::from_str::<super::git::GitCommit>(
+                        &original.payload,
+                    )?
+                    .text
+                }
+                _ => {
+                    return Err(Error::InvalidArguments(
+                        "Git来源不包含call部分".into(),
+                    ));
+                }
             };
             let total = payload.chars().count();
             if offset > total {
                 return Err(Error::InvalidArguments("offset超出原文".into()));
             }
-            let text: String = payload.chars().skip(offset).take(limit).collect();
+            let text: String =
+                payload.chars().skip(offset).take(limit).collect();
             return Ok(Authorization::Special(json!({
                 "source": reference,
                 "text": text,
@@ -268,7 +288,9 @@ impl Engine {
         for (index, ((source, reference), original)) in
             candidates.iter().zip(originals.iter()).enumerate()
         {
-            if index > 0 && source.message != candidates[index - 1].0.message + 1 {
+            if index > 0
+                && source.message != candidates[index - 1].0.message + 1
+            {
                 return Err(Error::Knowledge(knowledge::Error::NotFound));
             }
             let message = checked_message(&original.payload, source)?;
@@ -277,12 +299,9 @@ impl Engine {
                 "content" => message.content,
                 "call" => {
                     let slot = page_number(&args, "slot", 0)?;
-                    serde_json::to_string(
-                        message
-                            .calls
-                            .get(slot)
-                            .ok_or_else(|| Error::InvalidArguments("call slot不存在".into()))?,
-                    )?
+                    serde_json::to_string(message.calls.get(slot).ok_or_else(
+                        || Error::InvalidArguments("call slot不存在".into()),
+                    )?)?
                 }
                 _ => return Err(Error::InvalidArguments("part".into())),
             };
@@ -295,7 +314,8 @@ impl Engine {
                 next_source = Some(reference.clone());
                 break;
             }
-            let page: String = part.chars().skip(start).take(remaining).collect();
+            let page: String =
+                part.chars().skip(start).take(remaining).collect();
             let used = page.chars().count();
             let next = start + used;
             text.push_str(&page);
@@ -328,7 +348,10 @@ impl Engine {
         ))
     }
 }
-fn search_selection(selected: &[String], scope: String) -> knowledge::SearchSelection {
+fn search_selection(
+    selected: &[String],
+    scope: String,
+) -> knowledge::SearchSelection {
     knowledge::SearchSelection {
         from_ms: None,
         to_ms: None,

@@ -5,7 +5,9 @@ use magumu_agent::{Result, ToolSpec};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 官方模块固定输入，DTO 名称和 Shape 由协议拥有。
-#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "app.mcp.inputs", version = 1)]
 pub struct Inputs {
     /// 已由可信 Reader 校验的严格配置数据。
@@ -15,7 +17,9 @@ pub struct Inputs {
 }
 
 /// 可信用户管理请求；数据不会自动获得模型工具权限。
-#[derive(Clone, composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    Clone, composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "app.mcp_request", version = 1)]
 pub enum Request {
     /// 组件拥有的持续管理与目录通知 pump，仅组合根调用。
@@ -58,7 +62,9 @@ pub enum Request {
     Close(String),
 }
 /// 管理响应，已知 DTO 保留原类型。
-#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "app.mcp_response", version = 1)]
 pub enum Response {
     /// 声明身份。
@@ -81,7 +87,8 @@ pub enum Response {
     Prompt(Vec<crate::material::PromptMessage>),
 }
 /// 真实模块管理处理器。
-pub type Handler = Rc<dyn Fn(CallContext, Request) -> LocalFuture<Result<Response>>>;
+pub type Handler =
+    Rc<dyn Fn(CallContext, Request) -> LocalFuture<Result<Response>>>;
 /// 共享生成合同；处理器只存在于拥有实现的模块。
 pub struct Management {
     handler: Handler,
@@ -145,14 +152,16 @@ macro_rules! done_method {
     ($name:ident, $request:ident) => {
         impl ManagementClient {
             #[doc = "执行管理操作并等待真实完成回执。"]
-            pub async fn $name(&self, server: String) -> composition_compat::Result<Result<()>> {
-                Ok(self
-                    .request(Request::$request(server))
-                    .await?
-                    .and_then(|value| match value {
+            pub async fn $name(
+                &self,
+                server: String,
+            ) -> composition_compat::Result<Result<()>> {
+                Ok(self.request(Request::$request(server)).await?.and_then(
+                    |value| match value {
                         Response::Done => Ok(()),
                         _ => Err(mismatch()),
-                    }))
+                    },
+                ))
             }
         }
     };
@@ -165,7 +174,9 @@ impl ManagementClient {
     pub async fn servers(&self) -> composition_compat::Result<Vec<String>> {
         match self.request(Request::Servers).await? {
             Ok(Response::Servers(value)) => Ok(value),
-            Err(error) => Err(composition_compat::Error::Script(error.to_string())),
+            Err(error) => {
+                Err(composition_compat::Error::Script(error.to_string()))
+            }
             _ => Err(composition_compat::Error::Script(mismatch().to_string())),
         }
     }

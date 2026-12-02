@@ -18,7 +18,10 @@ pub struct Transition {
 }
 impl Transition {
     /// 从真实旧提供者导出检查全部必需sidecar，创建持有旧协议的短Scope
-    pub async fn discover(app: &Application, offered: &[String]) -> Result<Vec<Self>> {
+    pub async fn discover(
+        app: &Application,
+        offered: &[String],
+    ) -> Result<Vec<Self>> {
         require_migration_protocols(app, offered).await?;
         let mut transitions = Vec::new();
         for protocol in offered {
@@ -72,14 +75,20 @@ impl Transition {
     ///
     /// 状态服务会保存输入能力；迁移观察结束不能关闭其调用Scope。
     /// 此保活只延长资源责任，不更改调用者目录或撤权检查。
-    pub fn retain_inputs(&self, assembly: crate::PreparedAssembly) -> crate::PreparedAssembly {
+    pub fn retain_inputs(
+        &self,
+        assembly: crate::PreparedAssembly,
+    ) -> crate::PreparedAssembly {
         assembly.retain(self.inputs.clone())
     }
 
     /// 在候选view解析新门面，依次冻结、排空、导出、验证、导入
     ///
     /// 任何阶段失败仍保留解除旧冻结责任；调用方须等待abort再返回普通失败
-    pub async fn transfer(&mut self, view: composition_core::View) -> Result<()> {
+    pub async fn transfer(
+        &mut self,
+        view: composition_core::View,
+    ) -> Result<()> {
         let discovery = self
             .application
             .scope_view(
@@ -111,7 +120,10 @@ impl Transition {
                 .invoke(&self.old_scope.context(), "drain", vec![])
                 .await?,
         )?;
-        if !drained.quiesced || drained.in_flight != 0 || drained.revision != self.revision {
+        if !drained.quiesced
+            || drained.in_flight != 0
+            || drained.revision != self.revision
+        {
             return Err(Error::InvalidOperation(
                 "authority drain未达到冻结边界".into(),
             ));
@@ -132,7 +144,10 @@ impl Transition {
                     .invoke(&scope.context(), method, vec![envelope.clone()])
                     .await?,
             )?;
-            if !status.quiesced || status.in_flight != 0 || status.revision != self.revision {
+            if !status.quiesced
+                || status.in_flight != 0
+                || status.revision != self.revision
+            {
                 return Err(Error::InvalidOperation(format!(
                     "authority {method}未确认冻结状态"
                 )));
@@ -144,10 +159,9 @@ impl Transition {
 
     /// 发现提交成功后恢复新门面，核对修订精确推进一次再释放冻结责任
     pub async fn finish(&mut self) -> Result<()> {
-        let (scope, candidate) = self
-            .staged
-            .as_ref()
-            .ok_or_else(|| Error::InvalidOperation("authority没有已导入候选".into()))?;
+        let (scope, candidate) = self.staged.as_ref().ok_or_else(|| {
+            Error::InvalidOperation("authority没有已导入候选".into())
+        })?;
         let status = AuthorityStatus::from_value(
             candidate
                 .invoke(
@@ -195,7 +209,10 @@ impl Transition {
 }
 
 /// 从旧组件的真实导出反查迁移协议，未知产品也不能靠省略sidecar绕过迁移
-async fn require_migration_protocols(app: &Application, offered: &[String]) -> Result<()> {
+async fn require_migration_protocols(
+    app: &Application,
+    offered: &[String],
+) -> Result<()> {
     let snapshot = app.status().await?;
     let interfaces = app.interfaces();
     for service in offered {
@@ -231,7 +248,11 @@ impl Drop for Transition {
         tokio::task::spawn_local(async move {
             if let Ok(scope) = app.scope_root("authority.abort", vec![]).await {
                 let _ = source
-                    .invoke(&scope.context(), "abort", vec![Value::Unsigned(revision)])
+                    .invoke(
+                        &scope.context(),
+                        "abort",
+                        vec![Value::Unsigned(revision)],
+                    )
                     .await;
                 let _ = scope.close().await;
             }

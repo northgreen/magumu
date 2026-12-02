@@ -37,7 +37,14 @@ pub struct Route {
 }
 /// 选项的位置限制，保留approve前缀和yolo后缀语义
 #[derive(
-    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.command.option_placement", version = 1)]
 pub enum OptionPlacement {
@@ -79,7 +86,13 @@ pub struct OptionSpec {
 }
 /// 候选源身份，不包含执行或文件系统能力
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.command.entity", version = 1)]
 pub enum Entity {
@@ -114,7 +127,13 @@ pub enum Entity {
 }
 /// 路径基准由宿主按命令原有语义授权
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.command.path_base", version = 1)]
 pub enum PathBase {
@@ -127,7 +146,13 @@ pub enum PathBase {
 }
 /// 最小参数值域；RawTail只在序列末尾，内容不参与通用补全
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.command.argument_kind", version = 1)]
 pub enum ArgumentKind {
@@ -298,14 +323,17 @@ fn argument_usage(arg: &ArgumentSpec) -> String {
     }
 }
 fn safe_word(value: &str) -> bool {
-    !value.is_empty() && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+    !value.is_empty()
+        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 fn validate_argument(arg: &ArgumentSpec) -> Result<(), String> {
     if arg.id.len() > 64 || !safe_word(&arg.id) {
         return Err("参数身份无效".into());
     }
     match &arg.kind {
-        ArgumentKind::Literal(value) if value.len() > 256 || !safe_word(value) => {
+        ArgumentKind::Literal(value)
+            if value.len() > 256 || !safe_word(value) =>
+        {
             Err("字面量无效".into())
         }
         ArgumentKind::Enum(values)
@@ -315,7 +343,9 @@ fn validate_argument(arg: &ArgumentSpec) -> Result<(), String> {
         {
             Err("枚举无效或超限".into())
         }
-        ArgumentKind::Integer { min, max } if min > max => Err("整数范围倒置".into()),
+        ArgumentKind::Integer { min, max } if min > max => {
+            Err("整数范围倒置".into())
+        }
         _ => Ok(()),
     }
 }

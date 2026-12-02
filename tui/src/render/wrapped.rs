@@ -1,5 +1,7 @@
 //! Document上层适配的保留式节点与行索引；滚动只裁切既有Layout，主题只参与paint
-use crate::scene::{self, Batch, Content, Edit, Geometry, Node, Overflow, Run, Tree, text::Line};
+use crate::scene::{
+    self, Batch, Content, Edit, Geometry, Node, Overflow, Run, Tree, text::Line,
+};
 use ratatui::{buffer::Buffer, layout::Rect};
 mod selection;
 use std::{
@@ -35,7 +37,10 @@ impl WrappedLines {
     pub(crate) fn cache_charge(&self) -> usize {
         self.charges.last().copied().unwrap_or(0)
     }
-    pub(crate) fn snapshot(&self, width: u16) -> crate::components::DocumentLayoutSnapshot {
+    pub(crate) fn snapshot(
+        &self,
+        width: u16,
+    ) -> crate::components::DocumentLayoutSnapshot {
         crate::components::DocumentLayoutSnapshot {
             tree_revision: self.tree.revision(),
             nodes: self.tree.len(),
@@ -96,7 +101,9 @@ impl WrappedLines {
             .zip(lines)
             .take_while(|(old, new)| Arc::ptr_eq(old, new) || old == new)
             .count();
-        if common_lines == lines.len() && common_lines == self.lines.len() && self.layout.is_some()
+        if common_lines == lines.len()
+            && common_lines == self.lines.len()
+            && self.layout.is_some()
         {
             self.revision = Some(revision);
             return Ok(());
@@ -148,9 +155,9 @@ impl WrappedLines {
         let mut start = common;
         while start < lines.len() {
             let end = chunk_end(lines, start);
-            next_id = next_id
-                .checked_add(1)
-                .ok_or_else(|| magumu_agent::Error::InvalidOutput("Document节点ID耗尽".into()))?;
+            next_id = next_id.checked_add(1).ok_or_else(|| {
+                magumu_agent::Error::InvalidOutput("Document节点ID耗尽".into())
+            })?;
             ids.push(next_id);
             edits.push(Edit::Put {
                 node: text_node(next_id, &lines[start..end]),
@@ -179,7 +186,9 @@ impl WrappedLines {
     ) {
         let source_rows = Arc::make_mut(&mut self.source_rows);
         source_rows.retain(|_, logical| *logical < candidate.common_lines);
-        for (logical, line) in lines.iter().enumerate().skip(candidate.common_lines) {
+        for (logical, line) in
+            lines.iter().enumerate().skip(candidate.common_lines)
+        {
             if let Some(map) = &line.source_map
                 && !map.ranges.is_empty()
             {
@@ -200,7 +209,8 @@ impl WrappedLines {
         if charges.is_empty() {
             charges.push(0);
         }
-        for (line, count) in lines[candidate.common_lines..].iter().zip(counts) {
+        for (line, count) in lines[candidate.common_lines..].iter().zip(counts)
+        {
             let previous = hashes.last().copied().unwrap_or(0);
             hashes.push(crate::scene::text::prefix_hash(previous, line));
             offsets.push(offsets.last().unwrap().saturating_add(count));
@@ -209,13 +219,12 @@ impl WrappedLines {
             let cost =
                 1024 + line.source_map.as_ref().map_or(0, |source| {
                     // 逐字素来源范围比原字符大；按实际容量收费，不能只计文本字节。
-                    source
-                        .ranges
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<(
+                    source.ranges.capacity().saturating_mul(
+                        std::mem::size_of::<(
                             std::ops::Range<usize>,
                             std::ops::Range<usize>,
-                        )>())
+                        )>(),
+                    )
                 }) + line
                     .spans
                     .iter()
@@ -279,7 +288,8 @@ impl WrappedLines {
             layout.placements.push(placement);
             layout.text.insert(id, base.text[&id].clone());
         }
-        scene::paint::paint(&self.tree, &layout, theme, &mut cells).expect("同一场景布局");
+        scene::paint::paint(&self.tree, &layout, theme, &mut cells)
+            .expect("同一场景布局");
         // 行背景属于真实排版矩形，覆盖空白及宽字续列，不向原文补空格。
         for logical in range {
             let resolved = self.lines[logical].style.resolve(theme);
@@ -304,7 +314,8 @@ impl WrappedLines {
                     }
                     if selected {
                         cell.set_style(
-                            ratatui::style::Style::default().add_modifier(resolved.add_modifier),
+                            ratatui::style::Style::default()
+                                .add_modifier(resolved.add_modifier),
                         );
                     }
                 }
@@ -312,7 +323,11 @@ impl WrappedLines {
         }
         cells
     }
-    pub fn visible(&self, scroll: usize, height: usize) -> (std::ops::Range<usize>, u16) {
+    pub fn visible(
+        &self,
+        scroll: usize,
+        height: usize,
+    ) -> (std::ops::Range<usize>, u16) {
         let start = self
             .offsets
             .partition_point(|offset| *offset <= scroll)
@@ -348,13 +363,19 @@ fn source_row_counts(
                 source_lines += 1 + line
                     .spans
                     .iter()
-                    .map(|span| span.content.bytes().filter(|byte| *byte == b'\n').count())
+                    .map(|span| {
+                        span.content
+                            .bytes()
+                            .filter(|byte| *byte == b'\n')
+                            .count()
+                    })
                     .sum::<usize>();
                 source_lines
             })
             .collect::<Vec<_>>();
         for row in layout.text[id].iter() {
-            let local = boundaries.partition_point(|end| *end <= row.source_line);
+            let local =
+                boundaries.partition_point(|end| *end <= row.source_line);
             if local >= range.len() {
                 return Err(magumu_agent::Error::InvalidOutput(
                     "Document物理行来源索引越界".into(),
@@ -369,10 +390,9 @@ fn document_groups(lines: &[Arc<Line<'static>>]) -> BTreeSet<String> {
     lines
         .iter()
         .flat_map(|line| {
-            line.style
-                .groups
-                .iter()
-                .chain(line.spans.iter().flat_map(|span| span.style.groups.iter()))
+            line.style.groups.iter().chain(
+                line.spans.iter().flat_map(|span| span.style.groups.iter()),
+            )
         })
         .map(String::as_str)
         .chain(["ui.surface"])
@@ -437,7 +457,9 @@ fn text_node(id: u64, lines: &[Arc<Line<'static>>]) -> Node {
 }
 fn chunk_end(lines: &[Arc<Line<'static>>], start: usize) -> usize {
     use ratatui::layout::Alignment;
-    let left = |line: &Line<'_>| line.alignment.is_none_or(|align| align == Alignment::Left);
+    let left = |line: &Line<'_>| {
+        line.alignment.is_none_or(|align| align == Alignment::Left)
+    };
     if !left(&lines[start]) {
         return start + 1;
     }
@@ -456,13 +478,19 @@ mod tests {
     fn selection_source_range_capacity_is_part_of_cache_charge() {
         let text = "x".repeat(4096);
         let mut ranges = Vec::with_capacity(8192);
-        ranges.extend((0..text.len()).map(|index| (index..index + 1, index..index + 1)));
+        ranges.extend(
+            (0..text.len()).map(|index| (index..index + 1, index..index + 1)),
+        );
         let reserved = ranges.capacity()
-            * std::mem::size_of::<(std::ops::Range<usize>, std::ops::Range<usize>)>();
+            * std::mem::size_of::<(
+                std::ops::Range<usize>,
+                std::ops::Range<usize>,
+            )>();
         let mut plain = WrappedLines::default();
         plain.update(1, 80, &[Line::raw(text.clone())]).unwrap();
         let mut mapped = Line::raw(text);
-        mapped.source_map = Some(crate::scene::text::SourceMap { line: 0, ranges });
+        mapped.source_map =
+            Some(crate::scene::text::SourceMap { line: 0, ranges });
         let mut selected = WrappedLines::default();
         let mapped = Arc::new(vec![Arc::new(mapped)]);
         selected.update_shared(1, 80, &mapped).unwrap();
@@ -484,7 +512,9 @@ mod tests {
             .compile(0)
             .unwrap();
         let cells = layout.paint(Rect::new(0, 0, 80, 4), 0, 0, &theme);
-        for (row, expected) in ["first", "second", "third", "last"].into_iter().enumerate() {
+        for (row, expected) in
+            ["first", "second", "third", "last"].into_iter().enumerate()
+        {
             let text = (0..80)
                 .map(|x| cells[(x, row as u16)].symbol())
                 .collect::<String>();
@@ -492,7 +522,8 @@ mod tests {
         }
     }
     #[test]
-    fn long_history_reuses_text_pages_and_rejects_failed_candidates_atomically() {
+    fn long_history_reuses_text_pages_and_rejects_failed_candidates_atomically()
+    {
         let mut lines = vec![Line::raw("stable history 中文"); 10_000];
         let mut layout = WrappedLines::default();
         layout.update(1, 80, &lines).unwrap();
@@ -524,7 +555,8 @@ mod tests {
         widgets::{Paragraph, Widget, Wrap},
     };
     #[test]
-    fn indexed_view_matches_bounded_rows_for_unicode_styles_whitespace_and_all_scroll_positions() {
+    fn indexed_view_matches_bounded_rows_for_unicode_styles_whitespace_and_all_scroll_positions()
+     {
         let lines = vec![
             Line::from("hello world 中文 emoji 👩‍💻"),
             Line::from("     indent and spaces  "),
@@ -561,7 +593,11 @@ mod tests {
                         )
                         .unwrap();
                     let full = scene::layout::Engine::default()
-                        .layout(&tree, Rect::new(0, 0, width, u16::MAX), &BTreeMap::new())
+                        .layout(
+                            &tree,
+                            Rect::new(0, 0, width, u16::MAX),
+                            &BTreeMap::new(),
+                        )
                         .unwrap();
                     full.text[&2]
                         .iter()
@@ -571,11 +607,20 @@ mod tests {
                                 row.fragments
                                     .iter()
                                     .map(|fragment| {
-                                        let style = fragment.groups.iter().fold(
-                                            ratatui::style::Style::default(),
-                                            |style, group| style.patch(theme.style(group)),
-                                        );
-                                        ratatui::text::Span::styled(fragment.text.clone(), style)
+                                        let style =
+                                            fragment.groups.iter().fold(
+                                                ratatui::style::Style::default(
+                                                ),
+                                                |style, group| {
+                                                    style.patch(
+                                                        theme.style(group),
+                                                    )
+                                                },
+                                            );
+                                        ratatui::text::Span::styled(
+                                            fragment.text.clone(),
+                                            style,
+                                        )
                                     })
                                     .collect::<Vec<_>>(),
                             )

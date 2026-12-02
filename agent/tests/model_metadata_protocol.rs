@@ -27,7 +27,10 @@ fn model_metadata_snapshot_keeps_numbers_unknowns_and_field_sources_typed() {
                     cache_write_usd_per_million: None,
                 }),
             },
-            sources: BTreeMap::from([("context_length".into(), "pi/builtin".into())]),
+            sources: BTreeMap::from([(
+                "context_length".into(),
+                "pi/builtin".into(),
+            )]),
         },
     );
     snapshot.model_selections.insert(
@@ -38,7 +41,8 @@ fn model_metadata_snapshot_keeps_numbers_unknowns_and_field_sources_typed() {
             reason: "default".into(),
         },
     );
-    let restored = Snapshot::from_value(snapshot.into_value().unwrap()).unwrap();
+    let restored =
+        Snapshot::from_value(snapshot.into_value().unwrap()).unwrap();
     let metadata = &restored.model_metadata["proxy/org/model"];
     assert_eq!(metadata.metadata.context_length, Some(32768));
     assert_eq!(metadata.metadata.tools, None);

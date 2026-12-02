@@ -70,7 +70,10 @@ impl First {
         Ok(Cell::new(inputs.text.len() as u32))
     }
 
-    async fn initialize(value: Self, _: CallContext) -> Result<CallEffect<Self>> {
+    async fn initialize(
+        value: Self,
+        _: CallContext,
+    ) -> Result<CallEffect<Self>> {
         value.count.set(value.count.get() + 1);
         Ok(CallEffect::read(value))
     }

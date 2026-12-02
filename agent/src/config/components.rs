@@ -16,11 +16,13 @@ const MAX_PATH_BYTES: usize = 4096;
 pub(super) const MAX_COMPONENTS: usize = 64;
 
 /// 语言后端标识；保持开放字符串，不把语言名单写死在 agent
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct ComponentBackend(
     #[schemars(length(min = 1, max = MAX_BACKEND), regex(pattern = r"^[A-Za-z0-9._-]+$"))]
-    std::borrow::Cow<'static, str>,
+     std::borrow::Cow<'static, str>,
 );
 impl ComponentBackend {
     /// Lua 后端名称，具体实现须由宿主装配
@@ -177,8 +179,11 @@ impl ComponentConfig {
         let mut requires = self.requires.clone();
         if self.backend != ComponentBackend::Native {
             requires.push(
-                composition_compat::language::identity(self.backend.as_str(), self.backend_version)
-                    .key(),
+                composition_compat::language::identity(
+                    self.backend.as_str(),
+                    self.backend_version,
+                )
+                .key(),
             );
         }
         requires
@@ -187,7 +192,8 @@ impl ComponentConfig {
     pub fn is_ui(&self) -> bool {
         matches!(
             self.target,
-            ComponentTarget::Service { ui: true, .. } | ComponentTarget::Assembly { ui: true, .. }
+            ComponentTarget::Service { ui: true, .. }
+                | ComponentTarget::Assembly { ui: true, .. }
         )
     }
     /// 返回目标可静态确定的契约；开放服务可为 None，Assembly 仅查看根首个导出
@@ -195,16 +201,24 @@ impl ComponentConfig {
     /// 整树导出必须使用 interfaces，不能用本方法判断后代是否存在服务
     pub fn contract(&self) -> Option<Contract> {
         match &self.target {
-            ComponentTarget::Assembly { definition, .. } => definition.provides.first().cloned(),
+            ComponentTarget::Assembly { definition, .. } => {
+                definition.provides.first().cloned()
+            }
             ComponentTarget::Backend { language, version } => {
                 Some(composition_compat::language::contract(language, *version))
             }
             ComponentTarget::Adapter { api_type, version } => {
                 Some(crate::components::adapter::contract(api_type, *version))
             }
-            ComponentTarget::Model { alias } => Some(crate::components::model::contract(alias)),
-            ComponentTarget::Context => Some(crate::components::context::contract()),
-            ComponentTarget::Tool { spec } => Some(crate::components::tool::contract(spec)),
+            ComponentTarget::Model { alias } => {
+                Some(crate::components::model::contract(alias))
+            }
+            ComponentTarget::Context => {
+                Some(crate::components::context::contract())
+            }
+            ComponentTarget::Tool { spec } => {
+                Some(crate::components::tool::contract(spec))
+            }
             ComponentTarget::Service { contract, .. } => contract.clone(),
         }
     }
@@ -263,15 +277,16 @@ impl ComponentConfig {
             .map_err(|error| Error::Configuration(error.to_string()))?;
         if self.name.is_empty()
             || self.name.len() > MAX_NAME
-            || !self
-                .name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            || !self.name.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
+            })
             || self.path.as_os_str().is_empty()
             || self.path.to_string_lossy().len() > MAX_PATH_BYTES
             || self.requires.len() > MAX_REQUIRES
         {
-            return Err(Error::Configuration("无效组件名称、路径或依赖数量".into()));
+            return Err(Error::Configuration(
+                "无效组件名称、路径或依赖数量".into(),
+            ));
         }
         match &self.target {
             ComponentTarget::Assembly {
@@ -282,7 +297,9 @@ impl ComponentConfig {
                 definition
                     .validate(inputs)
                     .map_err(|error| Error::Configuration(error.to_string()))?;
-                if self.interfaces().is_empty() || !self.requires.is_empty() || self.entry.is_some()
+                if self.interfaces().is_empty()
+                    || !self.requires.is_empty()
+                    || self.entry.is_some()
                 {
                     return Err(Error::Configuration(
                         "assembly整图需至少一个导出；依赖与入口只在definition声明".into(),
@@ -295,32 +312,38 @@ impl ComponentConfig {
                     }
                 }
                 if !full_product && assembly_requests_privileged(definition) {
-                    return Err(Error::Configuration("assembly不能自授宿主控制能力".into()));
+                    return Err(Error::Configuration(
+                        "assembly不能自授宿主控制能力".into(),
+                    ));
                 }
             }
             ComponentTarget::Backend { language, version } => {
                 if language == "native"
                     || language.is_empty()
                     || language.len() > MAX_BACKEND
-                    || !language
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || !language.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || b"._-".contains(&b)
+                    })
                     || *version == 0
                 {
-                    return Err(Error::Configuration("无效语言运行时身份".into()));
+                    return Err(Error::Configuration(
+                        "无效语言运行时身份".into(),
+                    ));
                 }
             }
             ComponentTarget::Model { alias } => {
                 if alias.is_empty() || alias.len() > MAX_ALIAS {
-                    return Err(Error::Configuration("无效组件模型别名".into()));
+                    return Err(Error::Configuration(
+                        "无效组件模型别名".into(),
+                    ));
                 }
             }
             ComponentTarget::Adapter { api_type, version } => {
                 if api_type.is_empty()
                     || api_type.len() > MAX_ALIAS
-                    || !api_type
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                    || !api_type.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
+                    })
                     || *version == 0
                 {
                     return Err(Error::Configuration("无效Adapter身份".into()));
@@ -329,7 +352,9 @@ impl ComponentConfig {
             ComponentTarget::Tool { spec } => {
                 crate::tools::validate_spec(spec)?;
                 if spec.generation != 0 {
-                    return Err(Error::Configuration("工具组件不能指定运行时代次".into()));
+                    return Err(Error::Configuration(
+                        "工具组件不能指定运行时代次".into(),
+                    ));
                 }
             }
             ComponentTarget::Service { interface, ui, .. } if !full_product => {
@@ -345,7 +370,9 @@ impl ComponentConfig {
                 .validate()
                 .map_err(|error| Error::Configuration(error.to_string()))?;
             if descriptor.interface.key() != name {
-                return Err(Error::Configuration("组件接口身份与契约不符".into()));
+                return Err(Error::Configuration(
+                    "组件接口身份与契约不符".into(),
+                ));
             }
             self.validate_entry(&descriptor)?;
         }
@@ -353,7 +380,9 @@ impl ComponentConfig {
         for required in &self.requires {
             validate_interface(required)?;
             if required == &name || !unique.insert(required) {
-                return Err(Error::Configuration("组件有重复依赖或依赖自身".into()));
+                return Err(Error::Configuration(
+                    "组件有重复依赖或依赖自身".into(),
+                ));
             }
             if !full_product && privileged(required) {
                 return Err(Error::Configuration(format!(
@@ -384,10 +413,9 @@ impl ComponentConfig {
     /// 核对模块实际 descriptor 与声明目标；身份或指纹不匹配为 Configuration
     pub fn validate_entry(&self, descriptor: &Contract) -> Result<()> {
         if let Some(entry) = &self.entry {
-            let method = descriptor
-                .methods
-                .get(entry)
-                .ok_or_else(|| Error::Configuration("入口方法不在模块契约内".into()))?;
+            let method = descriptor.methods.get(entry).ok_or_else(|| {
+                Error::Configuration("入口方法不在模块契约内".into())
+            })?;
             if method.arguments.len() != self.requires.len()
                 || method.output != Shape::Null
                 || method
@@ -491,15 +519,14 @@ fn privileged(name: &str) -> bool {
 fn validate_interface(name: &str) -> Result<()> {
     let valid = name.len() <= 256
         && name.rsplit_once("/v").is_some_and(|(path, version)| {
-            path.split_once('.')
-                .is_some_and(|(namespace, local)| !namespace.is_empty() && !local.is_empty())
-                && path
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-                && version
-                    .parse::<u32>()
-                    .ok()
-                    .is_some_and(|major| major > 0 && major.to_string() == version)
+            path.split_once('.').is_some_and(|(namespace, local)| {
+                !namespace.is_empty() && !local.is_empty()
+            }) && path.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
+            }) && version
+                .parse::<u32>()
+                .ok()
+                .is_some_and(|major| major > 0 && major.to_string() == version)
         });
     if !valid {
         return Err(Error::Configuration(
@@ -598,8 +625,11 @@ fn collect_dependencies(
 #[cfg(test)]
 mod appearance_tests {
     #[test]
-    fn content_components_cannot_replace_appearance_authority_or_request_theme_control() {
-        for interface in ["ui.highlights/v1", "ui.theme/v1", "ui.theme_control/v1"] {
+    fn content_components_cannot_replace_appearance_authority_or_request_theme_control()
+     {
+        for interface in
+            ["ui.highlights/v1", "ui.theme/v1", "ui.theme_control/v1"]
+        {
             assert!(super::validate_service(interface, true).is_err());
         }
         assert!(super::privileged("ui.theme_control/v1"));

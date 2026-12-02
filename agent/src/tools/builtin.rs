@@ -26,7 +26,11 @@ impl Tool for Builtin {
             self.3.clone(),
         ))
     }
-    fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        ctx: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>> {
         let name = self.0;
         let application = self.2.borrow().clone();
         let store = self.1.clone();
@@ -41,8 +45,9 @@ impl Tool for Builtin {
                 return super::file_search::search(&ctx, args).await;
             }
             if name == "process.exec" {
-                let application =
-                    application.ok_or_else(|| Error::Protocol("进程工具缺少已绑定宿主".into()))?;
+                let application = application.ok_or_else(|| {
+                    Error::Protocol("进程工具缺少已绑定宿主".into())
+                })?;
                 return execute_process(ctx, args, application).await;
             }
             let path = crate::components::workspace::resolve_tool(
@@ -57,9 +62,13 @@ impl Tool for Builtin {
                     let mut entries = Vec::new();
                     while let Some(entry) = dir.next_entry().await? {
                         if entries.len() >= 4096 {
-                            return Err(Error::Io("directory exceeds 4096 entries".into()));
+                            return Err(Error::Io(
+                                "directory exceeds 4096 entries".into(),
+                            ));
                         }
-                        entries.push(entry.file_name().to_string_lossy().into_owned());
+                        entries.push(
+                            entry.file_name().to_string_lossy().into_owned(),
+                        );
                     }
                     entries.sort();
                     Ok(json!({"entries":entries}))
@@ -80,16 +89,17 @@ impl Tool for Builtin {
                     if ctx.cancel.is_cancelled() {
                         return Err(Error::Cancelled);
                     }
-                    let replacement = args["replacement"].as_str().unwrap_or("");
-                    tokio::fs::write(&path, replacement)
-                        .await
-                        .map_err(|error| {
+                    let replacement =
+                        args["replacement"].as_str().unwrap_or("");
+                    tokio::fs::write(&path, replacement).await.map_err(
+                        |error| {
                             Error::PartialEffects(format!(
                                 "write to {} failed after it may have started: \
                              {error}; re-read before retrying",
                                 path.display()
                             ))
-                        })?;
+                        },
+                    )?;
                     Ok(json!({"written":true}))
                 }
                 _ => Err(Error::ToolUnavailable(name.into())),
@@ -107,7 +117,8 @@ async fn execute_process(
     application: crate::Application,
 ) -> Result<Value> {
     use tokio::io::AsyncReadExt;
-    let mut command = tokio::process::Command::new(args["program"].as_str().unwrap_or(""));
+    let mut command =
+        tokio::process::Command::new(args["program"].as_str().unwrap_or(""));
     command
         .args(
             args["args"]
@@ -126,7 +137,8 @@ async fn execute_process(
     let mut child = command.spawn()?;
     let pid = child.id();
     if let Some(pid) = pid
-        && let Err(error) = crate::resources::child(&application, ctx.run, pid).await
+        && let Err(error) =
+            crate::resources::child(&application, ctx.run, pid).await
     {
         terminate_group(Some(pid)).await;
         let _ = child.kill().await;
@@ -147,12 +159,17 @@ async fn execute_process(
                 if n == 0 {
                     break;
                 }
-                let _ = progress.try_send(String::from_utf8_lossy(&chunk[..n]).into_owned());
+                let _ = progress.try_send(
+                    String::from_utf8_lossy(&chunk[..n]).into_owned(),
+                );
                 let remain = 262144usize.saturating_sub(result.len());
                 result.extend_from_slice(&chunk[..n.min(remain)]);
                 truncated |= n > remain;
             }
-            Ok::<_, std::io::Error>((String::from_utf8_lossy(&result).into_owned(), truncated))
+            Ok::<_, std::io::Error>((
+                String::from_utf8_lossy(&result).into_owned(),
+                truncated,
+            ))
         }
     };
     let out = tokio::task::spawn_local(read(Box::new(stdout)));

@@ -134,7 +134,8 @@ async fn generated_owned_export_uses_original_owner_and_runtime_identity() {
                     },
                 )
                 .unwrap();
-            let owner = runtime.insert(component, View::default()).await.unwrap();
+            let owner =
+                runtime.insert(component, View::default()).await.unwrap();
             runtime.settle().await.unwrap();
             let (context, object) = saved.borrow_mut().take().unwrap();
             let portable = portable::ServiceObject::from(object.clone());
@@ -143,15 +144,25 @@ async fn generated_owned_export_uses_original_owner_and_runtime_identity() {
                 "本地中立能力必须共享已冻结描述，不能再复制完整类型图"
             );
             drop(portable);
-            assert!(NamedServiceClient::new(object.clone(), context.clone()).is_err());
-            let client =
-                NamedServiceClient::new_at(object.clone(), context.clone(), identity()).unwrap();
+            assert!(
+                NamedServiceClient::new(object.clone(), context.clone())
+                    .is_err()
+            );
+            let client = NamedServiceClient::new_at(
+                object.clone(),
+                context.clone(),
+                identity(),
+            )
+            .unwrap();
             assert_eq!(
                 client.provider_load("原始参数".into()).await.unwrap(),
                 "原始参数"
             );
             assert_eq!(client.exact(u64::MAX).await.unwrap(), u64::MAX);
-            assert_eq!(client.caller().await.unwrap(), context.identity().epoch);
+            assert_eq!(
+                client.caller().await.unwrap(),
+                context.identity().epoch
+            );
             let caller_slot = Rc::new(std::cell::RefCell::new(None));
             let destination = caller_slot.clone();
             let consumer = loader

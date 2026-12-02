@@ -46,7 +46,10 @@ impl TaskState {
     pub fn terminal(&self) -> bool {
         matches!(
             self,
-            Self::Cancelled | Self::Completed | Self::Failed | Self::Interrupted
+            Self::Cancelled
+                | Self::Completed
+                | Self::Failed
+                | Self::Interrupted
         )
     }
 }
@@ -395,7 +398,9 @@ pub struct RequestRecord {
     pub runtime_context: String,
 }
 /// 版本化工具声明；同名新注册不能满足旧 generation 的授权
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct ToolSpec {
     /// 工具默认权限规则；省略或null保留类别默认确认。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,7 +426,9 @@ fn default_tool_parallel() -> bool {
     true
 }
 /// 角色和任务继承上限共同约束的工具能力等级
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 pub enum Permission {
     /// 只读数据
     Read,
@@ -627,7 +634,8 @@ pub struct Snapshot {
     pub model_selections: BTreeMap<Id, crate::model_selection::ModelSelection>,
     /// 有效元数据与逐字段来源；只读检视，不含连接或凭据。
     #[serde(default)]
-    pub model_metadata: BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
+    pub model_metadata:
+        BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
 }
 /// 组件运行观测，不用于持久化执行权或判断外部副作用是否完成
 #[derive(Clone, Debug, Serialize, Deserialize)]

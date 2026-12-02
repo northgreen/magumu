@@ -53,7 +53,9 @@ impl super::ProtocolDecode for composition_compat::Method {
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
         object(deserializer).map(Self)
     }
 }
@@ -68,10 +70,14 @@ where
         type Value = T;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a named-field protocol map, not a positional array")
+            formatter
+                .write_str("a named-field protocol map, not a positional array")
         }
 
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        fn visit_map<A: de::MapAccess<'de>>(
+            self,
+            map: A,
+        ) -> Result<T, A::Error> {
             T::deserialize(de::value::MapAccessDeserializer::new(map))
         }
     }

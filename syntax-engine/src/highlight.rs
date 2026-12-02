@@ -8,7 +8,9 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Mutex, OnceLock},
 };
-use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
+use tree_sitter_highlight::{
+    HighlightConfiguration, HighlightEvent, Highlighter,
+};
 const CAPTURES: &[&str] = &[
     "keyword",
     "string",
@@ -61,7 +63,8 @@ fn language(name: &str) -> Option<&'static str> {
 pub(super) fn configuration(name: &str) -> Option<HighlightConfiguration> {
     macro_rules! config {
         ($language:expr,$query:expr) => {
-            HighlightConfiguration::new($language.into(), name, $query, "", "").ok()
+            HighlightConfiguration::new($language.into(), name, $query, "", "")
+                .ok()
         };
     }
     let mut config = match name {
@@ -69,7 +72,10 @@ pub(super) fn configuration(name: &str) -> Option<HighlightConfiguration> {
             tree_sitter_rust::LANGUAGE,
             tree_sitter_rust::HIGHLIGHTS_QUERY
         ),
-        "lua" => config!(tree_sitter_lua::LANGUAGE, tree_sitter_lua::HIGHLIGHTS_QUERY),
+        "lua" => config!(
+            tree_sitter_lua::LANGUAGE,
+            tree_sitter_lua::HIGHLIGHTS_QUERY
+        ),
         "python" => config!(
             tree_sitter_python::LANGUAGE,
             tree_sitter_python::HIGHLIGHTS_QUERY
@@ -114,7 +120,11 @@ fn capture_style(index: usize) -> Style {
 pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
     with_engine(|engine| code_with(engine, source, name))
 }
-pub(crate) fn code_with(engine: &RefCell<Engine>, source: &str, name: &str) -> Vec<Line<'static>> {
+pub(crate) fn code_with(
+    engine: &RefCell<Engine>,
+    source: &str,
+    name: &str,
+) -> Vec<Line<'static>> {
     let plain = || {
         source
             .lines()
@@ -151,15 +161,22 @@ pub(crate) fn code_with(engine: &RefCell<Engine>, source: &str, name: &str) -> V
             return plain();
         };
         crate::record_highlight();
-        let Ok(events) = highlighter.highlight(config, source.as_bytes(), None, None, |_| None)
-        else {
+        let Ok(events) = highlighter.highlight(
+            config,
+            source.as_bytes(),
+            None,
+            None,
+            |_| None,
+        ) else {
             return plain();
         };
         let mut lines = vec![Line::default()];
         let mut styles = Vec::new();
         for event in events {
             match event {
-                Ok(HighlightEvent::HighlightStart(index)) => styles.push(capture_style(index.0)),
+                Ok(HighlightEvent::HighlightStart(index)) => {
+                    styles.push(capture_style(index.0))
+                }
                 Ok(HighlightEvent::HighlightEnd) => {
                     styles.pop();
                 }
@@ -171,7 +188,9 @@ pub(crate) fn code_with(engine: &RefCell<Engine>, source: &str, name: &str) -> V
                 Err(_) => return plain(),
             }
         }
-        if source.ends_with('\n') && lines.last().is_some_and(|line| line.spans.is_empty()) {
+        if source.ends_with('\n')
+            && lines.last().is_some_and(|line| line.spans.is_empty())
+        {
             lines.pop();
         }
         if engine.cache.len() == 16 {
@@ -213,7 +232,9 @@ pub(crate) fn stream_with(
         .streams
         .iter()
         .rev()
-        .find(|entry| entry.language == name && source.starts_with(&entry.source))
+        .find(|entry| {
+            entry.language == name && source.starts_with(&entry.source)
+        })
         .cloned();
     if let Some(previous) = &previous
         && previous.source == source
@@ -227,13 +248,16 @@ pub(crate) fn stream_with(
             .nth(32)
             .map_or(0, |(offset, _)| offset + 1);
         let prefix = previous.source[..offset].lines().count();
-        let mut lines = previous.lines[..prefix.min(previous.lines.len())].to_vec();
+        let mut lines =
+            previous.lines[..prefix.min(previous.lines.len())].to_vec();
         lines.extend(code_with(engine, &source[offset..], name));
         lines
     } else {
         code_with(engine, source, name)
     };
-    if source.ends_with('\n') && lines.last().is_some_and(|line| line.spans.is_empty()) {
+    if source.ends_with('\n')
+        && lines.last().is_some_and(|line| line.spans.is_empty())
+    {
         lines.pop();
     }
     if source.len() <= 1_048_576 {

@@ -78,7 +78,8 @@ async fn high_line_performance_sample() {
         .unwrap();
     let meta = file.metadata().await.unwrap();
     let stamp = version(&meta);
-    let index = RefCell::new(super::super::file_read_index::LineIndex::default());
+    let index =
+        RefCell::new(super::super::file_read_index::LineIndex::default());
     let path = root.path().join("text");
     let args = parse(json!({"path":"text", "start_line":160_000,
         "limit":1}))
@@ -119,7 +120,8 @@ async fn high_line_performance_sample() {
         let output = page(&ctx, &mut file, &meta, &args, cursor).await.unwrap();
         paging.push(start.elapsed().as_micros());
         assert_eq!(output["start_line"], 160_000);
-        let next = parse(json!({"path":"text", "cursor":output["next"]})).unwrap();
+        let next =
+            parse(json!({"path":"text", "cursor":output["next"]})).unwrap();
         let start = Instant::now();
         locate(&ctx, &mut file, &meta, &next, (&path, &stamp), &index)
             .await
@@ -191,7 +193,9 @@ async fn cancelled_scan_drains_and_keeps_file_usable() {
         end_line: None,
     };
     let cancel = ctx.cancel.clone();
-    let work = tokio::task::spawn_blocking(move || scan(source, cursor, 160_000, cancel));
+    let work = tokio::task::spawn_blocking(move || {
+        scan(source, cursor, 160_000, cancel)
+    });
     ctx.cancel.cancel();
     assert!(matches!(work.await.unwrap(), Err(Error::Cancelled)));
     std::fs::remove_file(root.path().join("text")).unwrap();

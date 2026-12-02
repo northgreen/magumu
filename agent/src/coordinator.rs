@@ -108,17 +108,23 @@ impl Client {
     }
     pub(crate) async fn raw_command(&self, command: Command) -> Result<Id> {
         crate::capability::service::snapshot(&self.application).await?;
-        let available = crate::components::model_directory::snapshot(&self.application)
-            .await?
-            .into_iter()
-            .map(|entry| entry.alias)
-            .collect();
+        let available =
+            crate::components::model_directory::snapshot(&self.application)
+                .await?
+                .into_iter()
+                .map(|entry| entry.alias)
+                .collect();
         self.tx
             .send(Input::ModelAvailability(available))
             .await
             .map_err(|_| Error::Interrupted)?;
         if let Command::CreateWorkspace { root, destination } = command {
-            crate::components::workspace::create(&self.application, root, destination).await?;
+            crate::components::workspace::create(
+                &self.application,
+                root,
+                destination,
+            )
+            .await?;
             return Ok(0);
         }
         let (tx, rx) = oneshot::channel();
@@ -166,7 +172,8 @@ impl Client {
         agent: Id,
     ) -> Result<crate::runner::InspectionSeed> {
         crate::capability::service::snapshot(&self.application).await?;
-        let catalog = crate::components::catalog::snapshot(&self.application).await?;
+        let catalog =
+            crate::components::catalog::snapshot(&self.application).await?;
         let (reply, receiver) = oneshot::channel();
         self.tx
             .send(Input::Inspect {
@@ -273,7 +280,10 @@ pub(crate) struct Engine {
     pub runtime_prompt: crate::runtime_prompt::RuntimePrompt,
     pub role_prompts: BTreeMap<String, PromptInstructions>,
     pub model_prompts: BTreeMap<String, Vec<InstructionSection>>,
-    pub child_answers: BTreeMap<Id, oneshot::Sender<Result<crate::components::policy::Answer>>>,
+    pub child_answers: BTreeMap<
+        Id,
+        oneshot::Sender<Result<crate::components::policy::Answer>>,
+    >,
     pub capabilities: crate::capability::Directory,
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
@@ -299,7 +309,10 @@ pub(crate) struct Engine {
     pub client: Client,
     pub events: broadcast::Sender<Event>,
     pub controls: BTreeMap<Id, Control>,
-    pub answers: BTreeMap<Id, oneshot::Sender<Result<crate::components::policy::Answer>>>,
+    pub answers: BTreeMap<
+        Id,
+        oneshot::Sender<Result<crate::components::policy::Answer>>,
+    >,
     pub stopping: bool,
     pub stop_waiters: Vec<oneshot::Sender<Result<()>>>,
     pub lua: LuaTools,
@@ -458,7 +471,9 @@ fn start_host_with_knowledge(
         for (run, role) in &task.handoff_ceilings {
             role.validate()?;
             if snapshot.runs.get(run).is_none_or(|run| run.task != task.id) {
-                return Err(Error::Configuration("交接权限域缺少来源Run".into()));
+                return Err(Error::Configuration(
+                    "交接权限域缺少来源Run".into(),
+                ));
             }
         }
         if let Some(ceiling) = &task.ceiling {
@@ -515,7 +530,9 @@ fn start_host_with_knowledge(
         role_prompts: snapshot
             .roles
             .iter()
-            .map(|(name, role)| (name.clone(), PromptInstructions::for_role(role)))
+            .map(|(name, role)| {
+                (name.clone(), PromptInstructions::for_role(role))
+            })
             .collect(),
         child_answers: BTreeMap::new(),
         capabilities,
@@ -567,14 +584,19 @@ fn start_host_with_knowledge(
             engine.stopping = true;
         }
         if !engine.stopping
-            && let Err(error) =
-                crate::capability::service::install(&application, engine.capabilities.clone()).await
+            && let Err(error) = crate::capability::service::install(
+                &application,
+                engine.capabilities.clone(),
+            )
+            .await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
         if !engine.stopping {
-            match crate::components::journal::install(&application, journal).await {
+            match crate::components::journal::install(&application, journal)
+                .await
+            {
                 Ok(journal) => engine.journal = Some(journal),
                 Err(error) => {
                     engine.storage_error = Some(error);
@@ -583,9 +605,11 @@ fn start_host_with_knowledge(
             }
         }
         if !engine.stopping
-            && let Err(error) =
-                crate::components::model_budget::install(&application, engine.config.max_per_model)
-                    .await
+            && let Err(error) = crate::components::model_budget::install(
+                &application,
+                engine.config.max_per_model,
+            )
+            .await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
@@ -605,13 +629,16 @@ fn start_host_with_knowledge(
             }
         }
         if !engine.stopping
-            && let Err(error) = crate::components::context::install(&application).await
+            && let Err(error) =
+                crate::components::context::install(&application).await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
         if !engine.stopping {
-            match crate::components::model_directory::snapshot(&application).await {
+            match crate::components::model_directory::snapshot(&application)
+                .await
+            {
                 Ok(entries) => {
                     engine.update_model_availability(
                         entries.into_iter().map(|entry| entry.alias).collect(),
@@ -633,11 +660,17 @@ fn start_host_with_knowledge(
             for definition in engine.snapshot.lua_tools.clone() {
                 match engine
                     .lua
-                    .register(&engine.tools, definition.spec(), definition.source)
+                    .register(
+                        &engine.tools,
+                        definition.spec(),
+                        definition.source,
+                    )
                     .await
                 {
                     Ok(registration) => {
-                        engine.registrations.insert(definition.name, registration);
+                        engine
+                            .registrations
+                            .insert(definition.name, registration);
                     }
                     Err(error) => {
                         engine.storage_error = Some(error);
@@ -648,20 +681,25 @@ fn start_host_with_knowledge(
             }
         }
         if !engine.stopping
-            && let Err(error) = crate::components::workspace::install(&application).await
+            && let Err(error) =
+                crate::components::workspace::install(&application).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping
+            && let Err(error) = crate::resources::install(
+                &application,
+                engine.config.resources.clone(),
+            )
+            .await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
         if !engine.stopping
             && let Err(error) =
-                crate::resources::install(&application, engine.config.resources.clone()).await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping
-            && let Err(error) = crate::components::catalog::install(&application).await
+                crate::components::catalog::install(&application).await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
@@ -695,8 +733,11 @@ fn start_host_with_knowledge(
             }
         }
         if !engine.stopping
-            && let Err(error) =
-                crate::components::policy::install(&application, engine.client.clone()).await
+            && let Err(error) = crate::components::policy::install(
+                &application,
+                engine.client.clone(),
+            )
+            .await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
@@ -706,29 +747,38 @@ fn start_host_with_knowledge(
             lifetime.outcome = Some(Ok(()));
             return;
         }
-        if let Err(error) =
-            crate::components::inspection::install(&application, engine.client.clone()).await
+        if let Err(error) = crate::components::inspection::install(
+            &application,
+            engine.client.clone(),
+        )
+        .await
         {
             let _ = ready.send(Some(Err(error)));
             lifetime.outcome = Some(Ok(()));
             return;
         }
-        if let Err(error) =
-            crate::components::context_tools::install(&application, engine.client.clone()).await
+        if let Err(error) = crate::components::context_tools::install(
+            &application,
+            engine.client.clone(),
+        )
+        .await
         {
             let _ = ready.send(Some(Err(error)));
             lifetime.outcome = Some(Ok(()));
             return;
         }
         if let Some(journal) = &engine.journal {
-            let (writer, task) =
-                crate::checkpoint::start(journal.clone(), engine.client.tx.clone());
+            let (writer, task) = crate::checkpoint::start(
+                journal.clone(),
+                engine.client.tx.clone(),
+            );
             engine.writer = Some(writer);
             engine.writer_task = Some(task);
         }
         engine.publish(EventKind::Changed);
         engine.persist();
-        let _ = ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
+        let _ =
+            ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
         let root_cancel = application.cancellation();
         let mut root_seen = false;
         loop {
@@ -752,7 +802,8 @@ fn start_host_with_knowledge(
                     summary,
                     reply,
                 } => {
-                    let result = engine.complete_task(agent, task, run, lease, summary);
+                    let result =
+                        engine.complete_task(agent, task, run, lease, summary);
                     engine.confirm(reply, result);
                 }
                 Input::AdmitTaskModel {
@@ -762,7 +813,8 @@ fn start_host_with_knowledge(
                     retry,
                     reply,
                 } => {
-                    let result = engine.admit_task_model(run, input, output, retry);
+                    let result =
+                        engine.admit_task_model(run, input, output, retry);
                     engine.confirm(reply, result);
                 }
                 Input::PreparedLua(prepared) => {
@@ -772,7 +824,9 @@ fn start_host_with_knowledge(
                         reply,
                         origin,
                     } = *prepared;
-                    let refreshed = crate::capability::service::snapshot(&application).await;
+                    let refreshed =
+                        crate::capability::service::snapshot(&application)
+                            .await;
                     let authority = refreshed.and_then(|_| {
                         origin.map_or(Ok(()), |(run, spec, call)| {
                             engine.recheck_permission(run, &spec, &call)
@@ -782,16 +836,25 @@ fn start_host_with_knowledge(
                         Err(Error::Interrupted)
                     } else if let Err(error) = authority {
                         Err(error)
-                    } else if !engine.admits(&Command::LoadLua(definition.clone())) {
-                        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
+                    } else if !engine
+                        .admits(&Command::LoadLua(definition.clone()))
+                    {
+                        Err(Error::Protocol(
+                            "Journal提交积压，暂不接受新增工作".into(),
+                        ))
                     } else {
                         engine
                             .lua
-                            .register_prepared(&engine.tools, definition.spec(), compiled)
+                            .register_prepared(
+                                &engine.tools,
+                                definition.spec(),
+                                compiled,
+                            )
                             .map(|registration| {
-                                engine
-                                    .registrations
-                                    .insert(definition.name.clone(), registration);
+                                engine.registrations.insert(
+                                    definition.name.clone(),
+                                    registration,
+                                );
                                 engine
                                     .snapshot
                                     .lua_tools
@@ -808,11 +871,14 @@ fn start_host_with_knowledge(
                     let result = if engine.stopping {
                         Err(Error::Interrupted)
                     } else if !engine.admits(&command) {
-                        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
+                        Err(Error::Protocol(
+                            "Journal提交积压，暂不接受新增工作".into(),
+                        ))
                     } else {
                         engine.command(command)
                     };
-                    let result = engine.storage_error.clone().map_or(result, Err);
+                    let result =
+                        engine.storage_error.clone().map_or(result, Err);
                     engine.confirm_command(kind, reply, result);
                 }
                 Input::ModelAvailability(available) => {
@@ -826,7 +892,10 @@ fn start_host_with_knowledge(
                         .map(|(name, role)| {
                             (
                                 name.clone(),
-                                engine.capabilities.resolve(role).unwrap_or_default(),
+                                engine
+                                    .capabilities
+                                    .resolve(role)
+                                    .unwrap_or_default(),
                             )
                         })
                         .collect();
@@ -848,7 +917,8 @@ fn start_host_with_knowledge(
                     arguments,
                     reply,
                 } => {
-                    let result = engine.user_context_tool(agent, tool, arguments);
+                    let result =
+                        engine.user_context_tool(agent, tool, arguments);
                     engine.confirm(reply, result);
                 }
                 Input::DurableSnapshot(reply) => {
@@ -857,7 +927,9 @@ fn start_host_with_knowledge(
                     engine.confirm(reply, result);
                 }
                 Input::Worker(event) => engine.worker(event),
-                Input::Checkpoint { sequence, result } => engine.checkpoint(sequence, result),
+                Input::Checkpoint { sequence, result } => {
+                    engine.checkpoint(sequence, result)
+                }
                 Input::Stop(reply, context) => {
                     if let Some(context) = context
                         && let Some(journal) = &engine.journal
@@ -882,7 +954,10 @@ fn start_host_with_knowledge(
                 }
             }
             engine.persist();
-            if engine.commits.is_empty() && engine.checkpoints.is_empty() && !engine.finalizing {
+            if engine.commits.is_empty()
+                && engine.checkpoints.is_empty()
+                && !engine.finalizing
+            {
                 engine.schedule();
                 engine.persist();
             }
@@ -935,21 +1010,30 @@ struct ActorLifetime {
 }
 impl Drop for ActorLifetime {
     fn drop(&mut self) {
-        let result = self
-            .outcome
-            .take()
-            .unwrap_or_else(|| Err(Error::Protocol("协调器任务非正常终止".into())));
+        let result = self.outcome.take().unwrap_or_else(|| {
+            Err(Error::Protocol("协调器任务非正常终止".into()))
+        });
         let _ = self.done.send(Some(result));
     }
 }
 impl Engine {
     /// 所有模型可见性、实际执行和委派均消费目录的同一展开结果。
-    pub(crate) fn role_allows(&self, role: &Role, name: &str, permission: &Permission) -> bool {
+    pub(crate) fn role_allows(
+        &self,
+        role: &Role,
+        name: &str,
+        permission: &Permission,
+    ) -> bool {
         self.capabilities
             .resolve(role)
             .is_ok_and(|selection| role.allows(&selection, name, permission))
     }
-    pub(crate) fn task_allows(&self, task: Id, name: &str, permission: &Permission) -> bool {
+    pub(crate) fn task_allows(
+        &self,
+        task: Id,
+        name: &str,
+        permission: &Permission,
+    ) -> bool {
         let mut current = Some(task);
         while let Some(id) = current {
             let Some(t) = self.snapshot.execution(id) else {
@@ -970,17 +1054,20 @@ impl Engine {
                         .get(run)
                         .and_then(|run| self.snapshot.subject(run.agent))
                         .is_none_or(|subject| {
-                            self.snapshot
-                                .roles
-                                .get(&subject.role)
-                                .is_none_or(|role| !self.role_allows(role, name, permission))
+                            self.snapshot.roles.get(&subject.role).is_none_or(
+                                |role| {
+                                    !self.role_allows(role, name, permission)
+                                },
+                            )
                         })
                 })
             {
                 return false;
             }
             if let Some(agent) = t.assigned {
-                if name == "subagent" && self.snapshot.supervisors.contains(&agent) {
+                if name == "subagent"
+                    && self.snapshot.supervisors.contains(&agent)
+                {
                     return false;
                 }
                 let Some(subject) = self.snapshot.subject(agent) else {
@@ -1003,7 +1090,9 @@ impl Engine {
                         .subagents
                         .values()
                         .find(|domain| domain.task == id)
-                        .and_then(|domain| self.snapshot.runs.get(&domain.parent_run))
+                        .and_then(|domain| {
+                            self.snapshot.runs.get(&domain.parent_run)
+                        })
                         .map(|run| run.task)
                 });
         }
@@ -1064,7 +1153,11 @@ impl Engine {
         self.snapshot.tasks.get(&task).ok_or(Error::Cancelled)
     }
 
-    pub(crate) fn check_revision(&self, id: Id, revision: u64) -> Result<&Task> {
+    pub(crate) fn check_revision(
+        &self,
+        id: Id,
+        revision: u64,
+    ) -> Result<&Task> {
         let task = self
             .snapshot
             .tasks
@@ -1090,7 +1183,8 @@ impl Engine {
             .agents
             .get(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
-        let execution = self.snapshot.execution(task).ok_or(Error::Cancelled)?;
+        let execution =
+            self.snapshot.execution(task).ok_or(Error::Cancelled)?;
         let role = self.role_of(&a.role)?;
         if let Some(ceiling) = &execution.ceiling
             && ((role.write && !ceiling.write)
@@ -1183,9 +1277,13 @@ impl Engine {
                 .find(|definition| provider.model_id(definition) == model)
         });
         ContextBuilder {
-            limit: definition.map_or(self.config.context_limit, |model| model.context_length),
+            limit: definition.map_or(self.config.context_limit, |model| {
+                model.context_length
+            }),
             output_reserve: definition
-                .map_or(self.config.output_reserve, |model| model.output_reserve()),
+                .map_or(self.config.output_reserve, |model| {
+                    model.output_reserve()
+                }),
             margin: 512,
         }
     }

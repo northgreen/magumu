@@ -5,7 +5,11 @@ use syn::{DataEnum, Ident, Variant};
 
 use super::{ValueFragments, fields::FieldSet};
 
-pub(super) fn generate(name: &Ident, type_name: &TokenStream, data: &DataEnum) -> ValueFragments {
+pub(super) fn generate(
+    name: &Ident,
+    type_name: &TokenStream,
+    data: &DataEnum,
+) -> ValueFragments {
     let variants = data
         .variants
         .iter()
@@ -71,7 +75,11 @@ fn encode_case(
     }
 }
 
-fn decode_case(case: &str, pattern: &TokenStream, fields: &FieldSet<'_>) -> TokenStream {
+fn decode_case(
+    case: &str,
+    pattern: &TokenStream,
+    fields: &FieldSet<'_>,
+) -> TokenStream {
     let len = fields.keys.len();
     let decode_fields = fields.decode();
     quote! {
@@ -88,7 +96,11 @@ fn decode_case(case: &str, pattern: &TokenStream, fields: &FieldSet<'_>) -> Toke
     }
 }
 
-fn decode_variant(name: &Ident, type_name: &TokenStream, decodes: &[TokenStream]) -> TokenStream {
+fn decode_variant(
+    name: &Ident,
+    type_name: &TokenStream,
+    decodes: &[TokenStream],
+) -> TokenStream {
     quote! {
         let ::composition_compat::Value::Variant {
             type_name,

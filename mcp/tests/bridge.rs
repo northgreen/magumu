@@ -75,9 +75,16 @@ async fn approved_tools_use_original_core_and_revoke_exact_generation() {
             tools.ready().await.unwrap();
 
             let denied = tools
-                .execute_checked(spec, context(root.path()), serde_json::json!({}), || {
-                    Box::pin(async { Err(Error::PermissionDenied("字段策略拒绝".into())) })
-                })
+                .execute_checked(
+                    spec,
+                    context(root.path()),
+                    serde_json::json!({}),
+                    || {
+                        Box::pin(async {
+                            Err(Error::PermissionDenied("字段策略拒绝".into()))
+                        })
+                    },
+                )
                 .await;
             assert!(matches!(denied, Err(Error::PermissionDenied(_))));
             let output = tools
@@ -87,7 +94,8 @@ async fn approved_tools_use_original_core_and_revoke_exact_generation() {
             assert_eq!(output["content"][0]["text"], "精确结果😀");
 
             let cancel = CancellationToken::new();
-            let resources = bridge.resources("local", None, &cancel).await.unwrap();
+            let resources =
+                bridge.resources("local", None, &cancel).await.unwrap();
             let resource = bridge
                 .resource("local", resources.entries[0].name.clone(), &cancel)
                 .await

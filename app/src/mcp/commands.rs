@@ -5,7 +5,9 @@ use composition_compat::{
 use magumu_mcp_protocol::service::McpServiceClient;
 use magumu_tui::{
     SlashCommand,
-    command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, Route},
+    command_syntax::{
+        ArgumentKind, ArgumentSpec, CommandSyntax, Entity, Route,
+    },
     components::command_registry as registry,
 };
 use std::{collections::BTreeMap, rc::Rc};
@@ -40,10 +42,13 @@ impl Handler {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let tokens = magumu_tui::command_syntax::tokenize(&request.text);
-        let args: Vec<_> = tokens.iter().map(|token| token.value.as_str()).collect();
-        let invalid = || magumu_agent::Error::InvalidArguments(syntax().usage());
+        let args: Vec<_> =
+            tokens.iter().map(|token| token.value.as_str()).collect();
+        let invalid =
+            || magumu_agent::Error::InvalidArguments(syntax().usage());
         let output = match args.as_slice() {
             ["/mcp", "group", server] => self.mcp.group((*server).into()).await?.map(|revision| {
                 format!(
@@ -175,13 +180,19 @@ impl Handler {
 struct Completer {
     mcp: McpServiceClient,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl Completer {
     /// 仅查询本地声明名称，不启动进程、不发网络请求。
     pub async fn complete(
         &self,
         input: registry::CompleteInput,
-    ) -> composition_compat::Result<magumu_agent::Result<Vec<registry::CompleteValue>>> {
+    ) -> composition_compat::Result<
+        magumu_agent::Result<Vec<registry::CompleteValue>>,
+    > {
         Ok(Ok(self
             .mcp
             .servers()
@@ -214,14 +225,22 @@ fn entries(page: magumu_mcp_protocol::material::Page) -> String {
     let mut lines: Vec<_> = page
         .entries
         .into_iter()
-        .map(|entry| format!("{} | {}", entry.name, entry.description.unwrap_or_default()))
+        .map(|entry| {
+            format!(
+                "{} | {}",
+                entry.name,
+                entry.description.unwrap_or_default()
+            )
+        })
         .collect();
     if let Some(cursor) = page.next {
         lines.push(format!("下一页：{cursor}"));
     }
     lines.join("\n")
 }
-fn prompt_arguments(arguments: &[&str]) -> magumu_agent::Result<BTreeMap<String, String>> {
+fn prompt_arguments(
+    arguments: &[&str],
+) -> magumu_agent::Result<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for argument in arguments {
         let Some((key, value)) = argument.split_once('=') else {
@@ -238,7 +257,9 @@ fn prompt_arguments(arguments: &[&str]) -> magumu_agent::Result<BTreeMap<String,
     Ok(values)
 }
 fn syntax() -> CommandSyntax {
-    let literal = |name: &str| ArgumentSpec::required(name, ArgumentKind::Literal(name.into()));
+    let literal = |name: &str| {
+        ArgumentSpec::required(name, ArgumentKind::Literal(name.into()))
+    };
     let server = || {
         ArgumentSpec::required(
             "服务器",
@@ -304,7 +325,10 @@ fn syntax() -> CommandSyntax {
             arguments: vec![
                 literal(action),
                 server(),
-                ArgumentSpec::required("资源或预设", ArgumentKind::RawTail { attachments: false }),
+                ArgumentSpec::required(
+                    "资源或预设",
+                    ArgumentKind::RawTail { attachments: false },
+                ),
             ],
             ..Default::default()
         });

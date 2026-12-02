@@ -73,7 +73,13 @@ fn setup() -> (Client, Rc<Notify>) {
         started,
     )
 }
-async fn add(client: &Client, name: &str, role: &str, model: &str, path: &std::path::Path) -> Id {
+async fn add(
+    client: &Client,
+    name: &str,
+    role: &str,
+    model: &str,
+    path: &std::path::Path,
+) -> Id {
     client
         .command(Command::CreateAgent {
             name: name.into(),
@@ -84,7 +90,12 @@ async fn add(client: &Client, name: &str, role: &str, model: &str, path: &std::p
         .await
         .unwrap()
 }
-async fn task(client: &Client, title: &str, parent: Option<Id>, dependencies: Vec<Id>) -> Id {
+async fn task(
+    client: &Client,
+    title: &str,
+    parent: Option<Id>,
+    dependencies: Vec<Id>,
+) -> Id {
     client
         .command(Command::CreateTask {
             title: title.into(),
@@ -135,7 +146,8 @@ async fn pause_resume_handoff_and_late_interactions_preserve_one_owner() {
                 })
                 .await
                 .unwrap();
-            let s = wait(&client, |s| s.tasks[&t].state == TaskState::Paused).await;
+            let s =
+                wait(&client, |s| s.tasks[&t].state == TaskState::Paused).await;
             assert!(s.agents[&a].current.is_none());
             client
                 .command(Command::Resume {
@@ -154,7 +166,10 @@ async fn pause_resume_handoff_and_late_interactions_preserve_one_owner() {
                 })
                 .await
                 .unwrap();
-            let s = wait(&client, |s| s.tasks[&t].state == TaskState::AwaitingReview).await;
+            let s = wait(&client, |s| {
+                s.tasks[&t].state == TaskState::AwaitingReview
+            })
+            .await;
             assert_eq!(s.tasks[&t].assigned, Some(b));
             assert_eq!(s.tasks[&t].attempts.len(), 3);
             assert!(s.agents[&a].current.is_none());
@@ -164,15 +179,19 @@ async fn pause_resume_handoff_and_late_interactions_preserve_one_owner() {
         .await;
 }
 #[tokio::test]
-async fn independent_agents_run_concurrently_and_conflicting_workspaces_queue() {
+async fn independent_agents_run_concurrently_and_conflicting_workspaces_queue()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let first = tempfile::tempdir().unwrap();
             let second = tempfile::tempdir().unwrap();
             let (client, started) = setup();
-            let a = add(&client, "A", "implementer", "wait", first.path()).await;
-            let b = add(&client, "B", "implementer", "wait", first.path()).await;
-            let c = add(&client, "C", "implementer", "wait", second.path()).await;
+            let a =
+                add(&client, "A", "implementer", "wait", first.path()).await;
+            let b =
+                add(&client, "B", "implementer", "wait", first.path()).await;
+            let c =
+                add(&client, "C", "implementer", "wait", second.path()).await;
             let ta = task(&client, "a", None, vec![]).await;
             client
                 .command(Command::Assign {
@@ -214,7 +233,8 @@ async fn independent_agents_run_concurrently_and_conflicting_workspaces_queue() 
                 })
                 .await
                 .unwrap();
-            let s = wait(&client, |s| s.tasks[&tb].state == TaskState::Running).await;
+            let s = wait(&client, |s| s.tasks[&tb].state == TaskState::Running)
+                .await;
             assert_eq!(s.tasks[&ta].state, TaskState::Cancelled);
             client.shutdown().await.unwrap();
         })
@@ -226,8 +246,11 @@ async fn dependency_review_gate_mailbox_and_delegation_authority() {
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
             let (client, _) = setup();
-            let a = add(&client, "reader", "reviewer", "complete", dir.path()).await;
-            let b = add(&client, "writer", "implementer", "complete", dir.path()).await;
+            let a = add(&client, "reader", "reviewer", "complete", dir.path())
+                .await;
+            let b =
+                add(&client, "writer", "implementer", "complete", dir.path())
+                    .await;
             let parent = task(&client, "review", None, vec![]).await;
             client
                 .command(Command::Assign {
@@ -237,7 +260,8 @@ async fn dependency_review_gate_mailbox_and_delegation_authority() {
                 })
                 .await
                 .unwrap();
-            let child = task(&client, "child", Some(parent), vec![parent]).await;
+            let child =
+                task(&client, "child", Some(parent), vec![parent]).await;
             assert!(matches!(
                 client
                     .command(Command::Assign {

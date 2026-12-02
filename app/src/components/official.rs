@@ -18,7 +18,9 @@ impl Opened {
         config: &ComponentConfig,
         expected: Option<&str>,
     ) -> Result<composition_native::NativeLibrary> {
-        if self.artifact.path() != config.path || expected != Some(self.artifact.sha256()) {
+        if self.artifact.path() != config.path
+            || expected != Some(self.artifact.sha256())
+        {
             return Err(Error::Configuration(
                 "官方冻结映像与候选路径或摘要不符".into(),
             ));
@@ -36,7 +38,10 @@ fn installation() -> Result<Option<Installation>> {
 }
 
 /// 官方 VCS 的固定导出准入独立于 full_product；始终不授予图控制能力。
-pub(super) fn validate(config: &ComponentConfig, full_product: bool) -> Result<()> {
+pub(super) fn validate(
+    config: &ComponentConfig,
+    full_product: bool,
+) -> Result<()> {
     if full_product || config.validate().is_ok() {
         return config.validate_for_profile(full_product);
     }
@@ -79,7 +84,9 @@ pub(super) fn validate(config: &ComponentConfig, full_product: bool) -> Result<(
 }
 
 /// 绑定官方清单的摘要；重载也执行相同检查，禁止只在首次发现时核对。
-pub(super) fn expected_code(config: &ComponentConfig) -> Result<Option<String>> {
+pub(super) fn expected_code(
+    config: &ComponentConfig,
+) -> Result<Option<String>> {
     if config.backend != ComponentBackend::Native {
         return Ok(None);
     }
@@ -99,7 +106,10 @@ pub(super) fn expected_code(config: &ComponentConfig) -> Result<Option<String>> 
 
 impl Manager {
     /// 并行准备独立官方 UI 工厂；提交仍由原 operations 锁逐项串行执行。
-    pub async fn install_official_ui(&self, configured: &[ComponentConfig]) -> Result<()> {
+    pub async fn install_official_ui(
+        &self,
+        configured: &[ComponentConfig],
+    ) -> Result<()> {
         let entries = [
             (
                 "magumu_tool_presenter_module",
@@ -123,9 +133,9 @@ impl Manager {
         let tasks = entries
             .into_iter()
             .filter(|(_, _, _, contract)| {
-                !configured
-                    .iter()
-                    .any(|config| config.interfaces().contains(&contract.interface.key()))
+                !configured.iter().any(|config| {
+                    config.interfaces().contains(&contract.interface.key())
+                })
             })
             .map(|(module, instance, inputs, contract)| {
                 self.install_official_component(
@@ -183,8 +193,13 @@ impl Manager {
             ui,
         };
         let config = official_config(instance, artifact.path().into(), target);
-        self.load_candidate(config, None, None, Some(Opened { artifact, library }))
-            .await?;
+        self.load_candidate(
+            config,
+            None,
+            None,
+            Some(Opened { artifact, library }),
+        )
+        .await?;
         tracing::debug!(
             event = "official_startup_stage",
             module,
@@ -209,7 +224,9 @@ fn check_export(
                 expected.interface.key(),
             ))
         })?;
-    if provided.fingerprint().map_err(bridge)? != expected.fingerprint().map_err(bridge)? {
+    if provided.fingerprint().map_err(bridge)?
+        != expected.fingerprint().map_err(bridge)?
+    {
         return Err(Error::Configuration(format!(
             "官方模块固定导出指纹不匹配：{}",
             expected.interface.key(),
@@ -218,7 +235,11 @@ fn check_export(
     Ok(())
 }
 
-fn official_config(name: &str, path: PathBuf, target: ComponentTarget) -> ComponentConfig {
+fn official_config(
+    name: &str,
+    path: PathBuf,
+    target: ComponentTarget,
+) -> ComponentConfig {
     ComponentConfig {
         name: name.into(),
         backend: ComponentBackend::Native,

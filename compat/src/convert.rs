@@ -1,6 +1,7 @@
 //! Rust 值到动态协议的通用转换；宏只描述业务结构，不依赖目标语言
 use crate::{
-    Contract, Effect, Error, GuestContext, LocalExecutor, LocalUndo, Object, Result, Shape, Value,
+    Contract, Effect, Error, GuestContext, LocalExecutor, LocalUndo, Object,
+    Result, Shape, Value,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -70,7 +71,9 @@ pub trait ExportObject: Sized + 'static {
         crate::ContractDescriptor::new(Self::contract())
     }
     /// 为动态根身份冻结完整描述；不能借用默认根身份的指纹
-    fn contract_descriptor_at(interface: crate::InterfaceId) -> Result<crate::ContractDescriptor> {
+    fn contract_descriptor_at(
+        interface: crate::InterfaceId,
+    ) -> Result<crate::ContractDescriptor> {
         crate::ContractDescriptor::new(Self::contract_at(interface))
     }
     /// 固定接口可复用描述指纹；运行时身份仍须单独计算完整契约指纹
@@ -78,7 +81,11 @@ pub trait ExportObject: Sized + 'static {
         Self::contract().fingerprint().map(std::borrow::Cow::Owned)
     }
     /// 在本地执行器导出并绑定代码owner；非法描述或关闭执行器返回错误
-    fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
+    fn export(
+        self: Rc<Self>,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+    ) -> Result<Object>;
     /// 固定方法集合可使用运行时服务身份，不放宽任何方法或参数约束
     fn contract_at(interface: crate::InterfaceId) -> Contract {
         let mut contract = Self::contract();
@@ -98,7 +105,9 @@ pub trait ExportObject: Sized + 'static {
             Self::contract_descriptor_at(interface)?,
             move |context, method, args| {
                 let instance = self.clone();
-                Box::pin(async move { instance.dispatch(context, method, args).await })
+                Box::pin(async move {
+                    instance.dispatch(context, method, args).await
+                })
             },
         )
     }
@@ -210,9 +219,8 @@ macro_rules! scalar {
             }
             fn from_value(value: Value) -> Result<Self> {
                 match value {
-                    Value::$variant(v) => {
-                        Self::try_from(v).map_err(|_| Error::ValueType(stringify!($ty)))
-                    }
+                    Value::$variant(v) => Self::try_from(v)
+                        .map_err(|_| Error::ValueType(stringify!($ty))),
                     _ => Err(Error::ValueType(stringify!($ty))),
                 }
             }
@@ -317,7 +325,9 @@ impl ComponentValue for f32 {
         Ok(v as f32)
     }
 }
-impl<T: ComponentValue, E: ComponentValue> ComponentValue for std::result::Result<T, E> {
+impl<T: ComponentValue, E: ComponentValue> ComponentValue
+    for std::result::Result<T, E>
+{
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
         Shape::Variant(BTreeMap::from([
             ("ok".into(), T::shape(types)),
@@ -460,12 +470,17 @@ impl<T: ComponentValue> ComponentValue for Option<T> {
                 type_name,
                 case,
                 value,
-            } if type_name == "Option" && case == "some" => Ok(Some(T::from_value(*value)?)),
+            } if type_name == "Option" && case == "some" => {
+                Ok(Some(T::from_value(*value)?))
+            }
             Value::Variant {
                 type_name,
                 case,
                 value,
-            } if type_name == "Option" && case == "none" && matches!(*value, Value::Null) => {
+            } if type_name == "Option"
+                && case == "none"
+                && matches!(*value, Value::Null) =>
+            {
                 Ok(None)
             }
             _ => Err(Error::ValueType("Option")),

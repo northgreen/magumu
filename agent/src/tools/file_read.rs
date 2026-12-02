@@ -79,9 +79,11 @@ pub(super) fn schema() -> Value {
 }
 
 fn parse(args: Value) -> Result<ReadArgs> {
-    let args: ReadArgs =
-        serde_json::from_value(args).map_err(|error| Error::InvalidArguments(error.to_string()))?;
-    if args.cursor.is_some() && (args.start_line.is_some() || args.end_line.is_some()) {
+    let args: ReadArgs = serde_json::from_value(args)
+        .map_err(|error| Error::InvalidArguments(error.to_string()))?;
+    if args.cursor.is_some()
+        && (args.start_line.is_some() || args.end_line.is_some())
+    {
         return Err(Error::InvalidArguments("cursor与行范围互斥".into()));
     }
     if args.start_line == Some(0)
@@ -126,8 +128,12 @@ pub(super) async fn read(
     index: Rc<RefCell<super::file_read_index::LineIndex>>,
 ) -> Result<crate::ToolOutput> {
     let options = parse(args)?;
-    let path =
-        crate::components::workspace::resolve_tool(&ctx, options.path.clone(), false).await?;
+    let path = crate::components::workspace::resolve_tool(
+        &ctx,
+        options.path.clone(),
+        false,
+    )
+    .await?;
     let meta = tokio::fs::metadata(&path).await?;
     if !meta.is_file() {
         return Err(crate::workspace::file_error(
@@ -143,10 +149,13 @@ pub(super) async fn read(
         return image(ctx, options, &path, store).await;
     }
     let stamp = version(&initial);
-    let position = locate(&ctx, &mut file, &initial, &options, (&path, &stamp), &index).await?;
+    let position =
+        locate(&ctx, &mut file, &initial, &options, (&path, &stamp), &index)
+            .await?;
     let output = page(&ctx, &mut file, &initial, &options, position).await?;
     let current = version(&file.metadata().await?);
-    if current != stamp || version(&tokio::fs::metadata(&path).await?) != stamp {
+    if current != stamp || version(&tokio::fs::metadata(&path).await?) != stamp
+    {
         return Err(Error::SourceChanged {
             expected: stamp,
             actual: current,
@@ -176,9 +185,10 @@ async fn image(
         .unwrap_or(path)
         .to_string_lossy()
         .into_owned();
-    let image = tokio::task::spawn_blocking(move || store.import(&bytes, source))
-        .await
-        .map_err(|_| Error::Io("图片导入任务失败".into()))??;
+    let image =
+        tokio::task::spawn_blocking(move || store.import(&bytes, source))
+            .await
+            .map_err(|_| Error::Io("图片导入任务失败".into()))??;
     check_cancel(&ctx)?;
     Ok(crate::ToolOutput {
         value: json!({"content": format!("图片 {}×{} {} ({}字节)",
@@ -210,7 +220,10 @@ async fn locate(
                 actual: stamp.into(),
             });
         }
-        if cursor.byte > meta.len() || cursor.line == 0 || cursor.line_byte > cursor.byte {
+        if cursor.byte > meta.len()
+            || cursor.line == 0
+            || cursor.line_byte > cursor.byte
+        {
             return Err(Error::InvalidArguments("游标坐标非法".into()));
         }
         return Ok(cursor.clone());
@@ -232,9 +245,11 @@ async fn locate(
     let cancel = ctx.cancel.clone();
     #[cfg(test)]
     tests::scan_job();
-    let cursor = tokio::task::spawn_blocking(move || scan(source, cursor, target, cancel))
-        .await
-        .map_err(|_| Error::Io("文件定位任务失败".into()))??;
+    let cursor = tokio::task::spawn_blocking(move || {
+        scan(source, cursor, target, cancel)
+    })
+    .await
+    .map_err(|_| Error::Io("文件定位任务失败".into()))??;
     check_cancel(ctx)?;
     index
         .borrow_mut()
@@ -296,7 +311,8 @@ async fn page(
     let text = match std::str::from_utf8(&buffer) {
         Ok(text) => text,
         Err(error)
-            if error.error_len().is_none() && cursor.byte + (buffer.len() as u64) < meta.len() =>
+            if error.error_len().is_none()
+                && cursor.byte + (buffer.len() as u64) < meta.len() =>
         {
             std::str::from_utf8(&buffer[..error.valid_up_to()])
                 .map_err(|_| Error::InvalidOutput("文件不是UTF-8".into()))?
@@ -309,7 +325,9 @@ async fn page(
     let mut lines = 0;
     for (index, glyph) in text.grapheme_indices(true) {
         let width = glyph.chars().count();
-        if index + glyph.len() > bytes || chars + width > args.max_chars.unwrap_or(MAX_CHARS) {
+        if index + glyph.len() > bytes
+            || chars + width > args.max_chars.unwrap_or(MAX_CHARS)
+        {
             break;
         }
         if cursor.end_line.is_some_and(|last| cursor.line > last)
@@ -334,7 +352,8 @@ async fn page(
         ));
     }
     let eof = cursor.byte == meta.len();
-    let complete = eof || cursor.end_line.is_some_and(|last| cursor.line > last);
+    let complete =
+        eof || cursor.end_line.is_some_and(|last| cursor.line > last);
     let total_lines = eof.then_some(if meta.len() == 0 {
         0
     } else {

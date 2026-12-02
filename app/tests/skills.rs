@@ -134,10 +134,14 @@ fn metadata_limits_duplicate_yaml_and_explicit_only() {
     ] {
         fs::write(&path, text).unwrap();
         assert_eq!(
-            SkillCatalog::open(global.clone(), scope.clone(), Settings::default())
-                .err()
-                .unwrap()
-                .kind,
+            SkillCatalog::open(
+                global.clone(),
+                scope.clone(),
+                Settings::default()
+            )
+            .err()
+            .unwrap()
+            .kind,
             SourceErrorKind::InvalidFrontmatter
         );
     }
@@ -219,7 +223,8 @@ fn skills_settings_are_owned_strict_and_resolve_against_their_source() {
     use magumu::sources::{ConfigSelection, UserDirectories, load_config};
     use serde_json::json;
     let definition = magumu::configuration::builtin_definition().unwrap();
-    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut document =
+        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     for settings in [
         json!({"paths":[""]}),
         json!({"paths":42}),
@@ -295,7 +300,8 @@ fn discovery_does_not_decode_or_load_body() {
     let global = temporary.path().join("global");
     let path = global.join("skills/a/SKILL.md");
     put(&path, "alpha", "desc", "body");
-    fs::write(&path, b"---\nname: alpha\ndescription: desc\n---\n\xff").unwrap();
+    fs::write(&path, b"---\nname: alpha\ndescription: desc\n---\n\xff")
+        .unwrap();
     let store = catalog(&global, &project, false);
     assert_eq!(store.snapshot().skills.len(), 1);
     assert_eq!(

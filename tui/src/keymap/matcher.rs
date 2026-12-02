@@ -48,12 +48,16 @@ impl Node {
             let mut node = &mut root;
             for key in &binding.keys {
                 if node.binding.is_some() {
-                    return Err(Error::Configuration("完整绑定不能同时作为前缀".into()));
+                    return Err(Error::Configuration(
+                        "完整绑定不能同时作为前缀".into(),
+                    ));
                 }
                 node = node.children.entry(key.clone()).or_default();
             }
             if !node.children.is_empty() {
-                return Err(Error::Configuration("前缀不能同时绑定完整动作".into()));
+                return Err(Error::Configuration(
+                    "前缀不能同时绑定完整动作".into(),
+                ));
             }
             node.binding = Some(binding.clone());
         }
@@ -134,7 +138,9 @@ impl Keymaps {
         layers
             .iter()
             .filter_map(|layer| layer.strip_prefix("mode:"))
-            .find_map(|name| self.config.modes.get(name).and_then(|mode| mode.input))
+            .find_map(|name| {
+                self.config.modes.get(name).and_then(|mode| mode.input)
+            })
             .unwrap_or(super::InputBehavior::Ignore)
     }
     /// 只读解释绑定来源、遮蔽和前缀，不改变输入状态或执行动作
@@ -143,7 +149,10 @@ impl Keymaps {
             let mut sequence = state.pending.clone();
             sequence.push(key_name(key));
             let layer = state.layer.as_deref().unwrap_or("");
-            return vec![match self.node(layer).and_then(|node| node.at(&sequence)) {
+            return vec![match self
+                .node(layer)
+                .and_then(|node| node.at(&sequence))
+            {
                 Some(node) => {
                     if let Some(binding) = &node.binding {
                         format!(
@@ -165,10 +174,9 @@ impl Keymaps {
         let layers = self.layers(state, ctx);
         let safety = self.config.global.iter().find(|binding| {
             binding.keys == [stroke.clone()]
-                && binding
-                    .action
-                    .as_deref()
-                    .is_some_and(|action| matches!(action, "ui.quit" | "ui.cancel"))
+                && binding.action.as_deref().is_some_and(|action| {
+                    matches!(action, "ui.quit" | "ui.cancel")
+                })
         });
         let mut results = vec![];
         let mut selected = false;
@@ -224,14 +232,14 @@ impl Keymaps {
             .and_then(|name| self.config.hydras.get(name))
             .and_then(|hydra| hydra.timeout_ms)
             .is_some_and(|timeout| {
-                state
-                    .entered
-                    .is_some_and(|start| start.elapsed().as_millis() >= u128::from(timeout))
+                state.entered.is_some_and(|start| {
+                    start.elapsed().as_millis() >= u128::from(timeout)
+                })
             })
             || self.config.prefix_timeout_ms.is_some_and(|timeout| {
-                state
-                    .pending_since
-                    .is_some_and(|start| start.elapsed().as_millis() >= u128::from(timeout))
+                state.pending_since.is_some_and(|start| {
+                    start.elapsed().as_millis() >= u128::from(timeout)
+                })
             });
         if expired {
             state.reset();
@@ -245,17 +253,23 @@ impl Keymaps {
         let modes = config
             .modes
             .iter()
-            .map(|(name, mode)| Ok((name.clone(), Node::compile(&mode.bindings)?)))
+            .map(|(name, mode)| {
+                Ok((name.clone(), Node::compile(&mode.bindings)?))
+            })
             .collect::<Result<_>>()?;
         let buffers = config
             .buffers
             .iter()
-            .map(|rule| Ok((rule.buffer.clone(), Node::compile(&rule.bindings)?)))
+            .map(|rule| {
+                Ok((rule.buffer.clone(), Node::compile(&rule.bindings)?))
+            })
             .collect::<Result<_>>()?;
         let hydras = config
             .hydras
             .iter()
-            .map(|(name, hydra)| Ok((name.clone(), Node::compile(&hydra.heads)?)))
+            .map(|(name, hydra)| {
+                Ok((name.clone(), Node::compile(&hydra.heads)?))
+            })
             .collect::<Result<_>>()?;
         Ok(Self {
             config,
@@ -337,12 +351,19 @@ impl Keymaps {
     /// 按Hydra→瞬态→Buffer→附加模式→主模式→全局匹配，并更新输入状态
     ///
     /// 宿主须在此前处理同配置中的安全入口；本方法不调用外部动作或业务授权
-    pub fn resolve(&self, state: &mut InputState, mut ctx: Context, key: KeyEvent) -> Resolution {
+    pub fn resolve(
+        &self,
+        state: &mut InputState,
+        mut ctx: Context,
+        key: KeyEvent,
+    ) -> Resolution {
         ctx.mode = self.mode(state, &ctx);
         self.expire(state);
         self.reconcile(state, ctx.clone());
         let stroke = key_name(key);
-        if stroke == "Esc" && (!state.pending.is_empty() || state.hydra.is_some()) {
+        if stroke == "Esc"
+            && (!state.pending.is_empty() || state.hydra.is_some())
+        {
             state.reset();
             return Resolution::Consumed;
         }
@@ -362,7 +383,9 @@ impl Keymaps {
                 .and_then(|layer| self.node(layer))
                 .and_then(|node| node.at(&state.pending));
             return match node {
-                Some(node) if node.enabled(&ctx) => self.result(state, &ctx, node),
+                Some(node) if node.enabled(&ctx) => {
+                    self.result(state, &ctx, node)
+                }
                 Some(_) => {
                     state.reset();
                     Resolution::Cancelled("绑定上下文条件已变化".into())
@@ -404,9 +427,17 @@ impl Keymaps {
         }
         Resolution::Unbound
     }
-    fn result(&self, state: &mut InputState, ctx: &Context, node: &Node) -> Resolution {
+    fn result(
+        &self,
+        state: &mut InputState,
+        ctx: &Context,
+        node: &Node,
+    ) -> Resolution {
         let Some(binding) = &node.binding else {
-            return Resolution::Pending(format!("{} …", state.pending.join(" ")));
+            return Resolution::Pending(format!(
+                "{} …",
+                state.pending.join(" ")
+            ));
         };
         if !binding.when.matches(ctx) {
             state.reset();
@@ -448,7 +479,11 @@ impl Keymaps {
                     hydra
                         .heads
                         .iter()
-                        .map(|head| format!("{} {}", head.keys.join(" "), head.hint))
+                        .map(|head| format!(
+                            "{} {}",
+                            head.keys.join(" "),
+                            head.hint
+                        ))
                         .collect::<Vec<_>>()
                         .join(" · ")
                 )

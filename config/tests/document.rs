@@ -12,7 +12,8 @@ fn values() -> impl Strategy<Value = Value> {
     ];
     leaf.prop_recursive(4, 64, 8, |inner| {
         prop_oneof![
-            proptest::collection::vec(inner.clone(), 0..8).prop_map(Value::Array),
+            proptest::collection::vec(inner.clone(), 0..8)
+                .prop_map(Value::Array),
             proptest::collection::btree_map(any::<String>(), inner, 0..8)
                 .prop_map(|map| Value::Object(map.into_iter().collect())),
         ]

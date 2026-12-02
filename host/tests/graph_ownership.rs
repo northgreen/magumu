@@ -1,7 +1,7 @@
 //! 图替换必须保持全局槽身份，并按真实装配所有权回收无导出祖先
 use composition_compat::{
-    ComponentValue, Contract, Data, Effect, GuestContext, InterfaceId, Method, Object, Shape,
-    Value,
+    ComponentValue, Contract, Data, Effect, GuestContext, InterfaceId, Method,
+    Object, Shape, Value,
     assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance},
     language,
 };
@@ -35,7 +35,11 @@ fn contract(name: &str) -> Contract {
         )]),
     }
 }
-fn node(name: &str, exports: &[&str], children: Vec<AssemblyDefinition>) -> AssemblyDefinition {
+fn node(
+    name: &str,
+    exports: &[&str],
+    children: Vec<AssemblyDefinition>,
+) -> AssemblyDefinition {
     AssemblyDefinition {
         name: name.into(),
         factory: AssemblyFactory {
@@ -137,7 +141,11 @@ async fn instantiate_backend(
                 &app.executor(),
                 caller.clone(),
                 contract(name),
-                |_, _, _| Box::pin(async { Ok(Effect::read(Value::String("ok".into()))) }),
+                |_, _, _| {
+                    Box::pin(async {
+                        Ok(Effect::read(Value::String("ok".into())))
+                    })
+                },
             )
             .map(Value::Object)
         })
@@ -171,7 +179,8 @@ async fn acquire(
                     Box::pin(async move {
                         // 跨异步边界完成真实undo，不以提交dispose冒充清理完成
                         let _ = stop.send(());
-                        task.await.expect("owned initialization task must drain");
+                        task.await
+                            .expect("owned initialization task must drain");
                         resources.live.set(resources.live.get() - 1);
                         resources.undone.set(resources.undone.get() + 1);
                         Ok(())
@@ -189,10 +198,14 @@ async fn control(
     let authority = GraphAuthority::new(app.clone());
     let scope = app.scope_root("graph-owner", vec![]).await.unwrap();
     let grant = authority.approve_graph_control(scope.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, scope.context()).unwrap();
+    let graph =
+        GraphControlClient::new(grant.control.object, scope.context()).unwrap();
     (authority, scope, graph)
 }
-async fn candidate(graph: &GraphControlClient, definition: AssemblyDefinition) -> (u64, u64) {
+async fn candidate(
+    graph: &GraphControlClient,
+    definition: AssemblyDefinition,
+) -> (u64, u64) {
     let revision = graph.inspect().await.unwrap().unwrap().revision;
     let name = definition.name.clone();
     let revision = graph.define(revision, definition).await.unwrap().unwrap();
@@ -252,7 +265,8 @@ async fn new_child_contract_is_globally_callable_and_replaceable() {
 }
 
 #[tokio::test]
-async fn empty_ancestors_async_undo_and_repeated_replacement_do_not_accumulate() {
+async fn empty_ancestors_async_undo_and_repeated_replacement_do_not_accumulate()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -308,7 +322,8 @@ async fn empty_ancestors_async_undo_and_repeated_replacement_do_not_accumulate()
 }
 
 #[tokio::test]
-async fn partial_replacement_preserves_sibling_and_retires_shell_when_last_export_moves() {
+async fn partial_replacement_preserves_sibling_and_retires_shell_when_last_export_moves()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -332,7 +347,8 @@ async fn partial_replacement_preserves_sibling_and_retires_shell_when_last_expor
                 )],
             );
             let (revision, pending) = candidate(&graph, tree).await;
-            let old_instance = graph.mount(revision, pending).await.unwrap().unwrap();
+            let old_instance =
+                graph.mount(revision, pending).await.unwrap().unwrap();
             let snapshot = app.status().await.unwrap();
             let shell = snapshot
                 .fibers
@@ -341,12 +357,17 @@ async fn partial_replacement_preserves_sibling_and_retires_shell_when_last_expor
                 .unwrap()
                 .id;
             let right = app.provider("ownership.right/v1").await.unwrap();
-            let left = app.provider("ownership.left/v1").await.unwrap().unwrap();
-            let (revision, pending) = candidate(&graph, node("new-left", &["left"], vec![])).await;
+            let left =
+                app.provider("ownership.left/v1").await.unwrap().unwrap();
+            let (revision, pending) =
+                candidate(&graph, node("new-left", &["left"], vec![])).await;
             graph.replace(revision, pending).await.unwrap().unwrap();
             drain(&app, &[left.fiber]).await;
             assert!(!app.status().await.unwrap().get(shell).unwrap().retired);
-            assert_eq!(app.provider("ownership.right/v1").await.unwrap(), right);
+            assert_eq!(
+                app.provider("ownership.right/v1").await.unwrap(),
+                right
+            );
             assert!(
                 graph
                     .inspect()

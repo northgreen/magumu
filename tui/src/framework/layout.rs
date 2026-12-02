@@ -60,7 +60,12 @@ pub enum Tile {
 }
 impl Tile {
     /// 构造拥有型分割节点；本方法不验证窗口是否属于同一Tab
-    pub fn split(axis: Axis, size: SplitSize, first: Tile, second: Tile) -> Self {
+    pub fn split(
+        axis: Axis,
+        size: SplitSize,
+        first: Tile,
+        second: Tile,
+    ) -> Self {
         Self::Split {
             axis,
             size,
@@ -79,7 +84,11 @@ impl Tile {
             }
         }
     }
-    pub(crate) fn replace(&mut self, target: WindowId, replacement: &Tile) -> bool {
+    pub(crate) fn replace(
+        &mut self,
+        target: WindowId,
+        replacement: &Tile,
+    ) -> bool {
         match self {
             Self::Window(id) if *id == target => {
                 *self = replacement.clone();
@@ -87,7 +96,8 @@ impl Tile {
             }
             Self::Window(_) => false,
             Self::Split { first, second, .. } => {
-                first.replace(target, replacement) || second.replace(target, replacement)
+                first.replace(target, replacement)
+                    || second.replace(target, replacement)
             }
         }
     }
@@ -106,7 +116,9 @@ impl Tile {
                 first,
                 second,
             } => match (first.remove(target), second.remove(target)) {
-                (Some(first), Some(second)) => Some(Self::split(axis, size, first, second)),
+                (Some(first), Some(second)) => {
+                    Some(Self::split(axis, size, first, second))
+                }
                 (Some(node), None) | (None, Some(node)) => Some(node),
                 (None, None) => None,
             },
@@ -140,7 +152,8 @@ impl Tile {
                 let length = total.saturating_sub(gap);
                 let desired = match size {
                     SplitSize::Percent(p) => {
-                        (u32::from(length) * u32::from((*p).min(100)) / 100) as u16
+                        (u32::from(length) * u32::from((*p).min(100)) / 100)
+                            as u16
                     }
                     SplitSize::First(n) => (*n).min(length),
                     SplitSize::Second(n) => length.saturating_sub(*n),
@@ -159,17 +172,31 @@ impl Tile {
                 let (left, right) = match axis {
                     Axis::Horizontal => (
                         Rect::new(area.x, area.y, cut, area.height),
-                        Rect::new(area.x + cut + gap, area.y, length - cut, area.height),
+                        Rect::new(
+                            area.x + cut + gap,
+                            area.y,
+                            length - cut,
+                            area.height,
+                        ),
                     ),
                     Axis::Vertical => (
                         Rect::new(area.x, area.y, area.width, cut),
-                        Rect::new(area.x, area.y + cut + gap, area.width, length - cut),
+                        Rect::new(
+                            area.x,
+                            area.y + cut + gap,
+                            area.width,
+                            length - cut,
+                        ),
                     ),
                 };
                 if gap > 0 {
                     lines.push(match axis {
-                        Axis::Horizontal => Rect::new(area.x + cut, area.y, 1, area.height),
-                        Axis::Vertical => Rect::new(area.x, area.y + cut, area.width, 1),
+                        Axis::Horizontal => {
+                            Rect::new(area.x + cut, area.y, 1, area.height)
+                        }
+                        Axis::Vertical => {
+                            Rect::new(area.x, area.y + cut, area.width, 1)
+                        }
                     });
                 }
                 first.arrange(left, min, separator, out, lines);

@@ -42,20 +42,23 @@ fn language_switch_preserves_the_actual_completed_tool_card() {
         run: 7,
         call: "same".into(),
     };
-    let before = tool_card(&ui, reference.clone(), Default::default(), Some(&source));
+    let before =
+        tool_card(&ui, reference.clone(), Default::default(), Some(&source));
     let revision = locale.status().unwrap().revision;
     locale
         .select(revision, magumu_i18n::Locale::English)
         .unwrap();
     ui.sync_localization().unwrap();
-    let after = tool_card(&ui, reference.clone(), Default::default(), Some(&source));
+    let after =
+        tool_card(&ui, reference.clone(), Default::default(), Some(&source));
     assert!(std::sync::Arc::ptr_eq(&before.lines, &after.lines));
     assert!(std::sync::Arc::ptr_eq(&before.children, &after.children));
     assert!(ui.tool_cards.borrow().contains_key(&reference));
     assert_eq!(ui.translation.label("which-key-title"), "Next key");
 }
 #[test]
-fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explicit() {
+fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explicit()
+ {
     for state in [
         "AwaitingApproval",
         "Executing",
@@ -67,7 +70,9 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
         let mut source = source(state);
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
         if matches!(state, "Rejected" | "Cancelled" | "Failed") {
-            source.error = Some(magumu_agent::Error::ToolUnavailable("unavailable".into()));
+            source.error = Some(magumu_agent::Error::ToolUnavailable(
+                "unavailable".into(),
+            ));
         }
         if !matches!(state, "AwaitingApproval" | "Executing") {
             source.finished_ms = Some(10);
@@ -77,7 +82,9 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
             crate::components::tool_presenters::View {
                 source: source.clone(),
                 owner: None,
-                blocks: Some(vec![text(vec![Line::raw("CUSTOM CLAIMS SUCCESS")])]),
+                blocks: Some(vec![text(vec![Line::raw(
+                    "CUSTOM CLAIMS SUCCESS",
+                )])]),
                 error: None,
                 raw: Default::default(),
             },

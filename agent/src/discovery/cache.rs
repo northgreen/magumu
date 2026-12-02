@@ -47,8 +47,8 @@ pub fn source(provider: &ProviderConfig) -> String {
         digest.update(field.as_bytes());
     }
     // 只摘要用户配置的来源声明；实际获取值始终留在进程缓存。
-    let declaration =
-        serde_json::to_vec(&provider.api_key).expect("credential source declaration serializes");
+    let declaration = serde_json::to_vec(&provider.api_key)
+        .expect("credential source declaration serializes");
     digest.update(declaration);
     format!("{:x}", digest.finalize())
 }
@@ -57,10 +57,15 @@ pub fn path(directory: &Path, provider: &ProviderConfig) -> PathBuf {
     directory.join(format!("{}.json", source(provider)))
 }
 /// 只读启动缓存；不存在为 None，坏缓存明确失败，不请求网络。
-pub fn load(directory: &Path, provider: &ProviderConfig) -> Result<Option<Snapshot>> {
+pub fn load(
+    directory: &Path,
+    provider: &ProviderConfig,
+) -> Result<Option<Snapshot>> {
     let file = match fs::File::open(path(directory, provider)) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
         Err(error) => return Err(error.into()),
     };
     let mut bytes = Vec::new();
@@ -68,8 +73,8 @@ pub fn load(directory: &Path, provider: &ProviderConfig) -> Result<Option<Snapsh
     if bytes.len() as u64 > MAX_CACHE_BYTES {
         return Err(Error::Protocol("发现缓存超过限额".into()));
     }
-    let mut snapshot: Snapshot =
-        serde_json::from_slice(&bytes).map_err(|_| Error::Protocol("发现缓存无效".into()))?;
+    let mut snapshot: Snapshot = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Protocol("发现缓存无效".into()))?;
     if snapshot.version != 1
         || snapshot.source != source(provider)
         || snapshot.provider != provider.name
@@ -112,8 +117,8 @@ pub fn store(
         stale: false,
         candidates,
     };
-    let bytes =
-        serde_json::to_vec(&snapshot).map_err(|_| Error::Protocol("发现缓存编码失败".into()))?;
+    let bytes = serde_json::to_vec(&snapshot)
+        .map_err(|_| Error::Protocol("发现缓存编码失败".into()))?;
     if bytes.len() as u64 > MAX_CACHE_BYTES {
         return Err(Error::Protocol("发现缓存超过限额".into()));
     }
@@ -151,7 +156,8 @@ pub async fn refresh(
     provider: &ProviderConfig,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<Snapshot> {
-    let candidates = super::refresh(application, provider, cancel.clone()).await?;
+    let candidates =
+        super::refresh(application, provider, cancel.clone()).await?;
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }

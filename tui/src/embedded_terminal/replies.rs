@@ -13,7 +13,8 @@ impl vt100::Callbacks for Replies {
         if self.0.len() >= 4096 {
             return;
         }
-        let parameter = params.first().and_then(|p| p.first()).copied().unwrap_or(0);
+        let parameter =
+            params.first().and_then(|p| p.first()).copied().unwrap_or(0);
         let response = match (i1, c, parameter) {
             (None, 'n', 5) => "\x1b[0n".to_owned(),
             (None, 'n', 6) => {

@@ -37,7 +37,8 @@ async fn application_stop_unblocks_a_model_observer_under_backpressure() {
                 Config::demo(),
                 BTreeMap::from([(
                     "flood".into(),
-                    Rc::new(Flood(count.clone(), signal.clone())) as Rc<dyn Model>,
+                    Rc::new(Flood(count.clone(), signal.clone()))
+                        as Rc<dyn Model>,
                 )]),
                 Tools::in_application(application.clone()),
                 Journal::memory(),
@@ -80,13 +81,15 @@ async fn application_stop_unblocks_a_model_observer_under_backpressure() {
         .await;
 }
 #[tokio::test]
-async fn initialization_failure_does_not_leave_an_actor_or_hold_the_journal_lock() {
+async fn initialization_failure_does_not_leave_an_actor_or_hold_the_journal_lock()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
             let mut wrong = components::model::contract("demo");
-            wrong.methods.get_mut("tokens").unwrap().output = composition_compat::Shape::String;
+            wrong.methods.get_mut("tokens").unwrap().output =
+                composition_compat::Shape::String;
             application.interfaces().declare_contract(wrong).unwrap();
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("startup.jsonl");
@@ -94,7 +97,10 @@ async fn initialization_failure_does_not_leave_an_actor_or_hold_the_journal_lock
             let client = start_in_application(
                 application.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(application.clone()),
                 journal,
                 snapshot,
@@ -104,10 +110,13 @@ async fn initialization_failure_does_not_leave_an_actor_or_hold_the_journal_lock
                 client.snapshot().await,
                 Err(Error::Configuration(_))
             ));
-            tokio::time::timeout(Duration::from_secs(2), application.shutdown())
-                .await
-                .unwrap()
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                application.shutdown(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);
             let (reopened, _) = Journal::open(&path).unwrap();
             drop(reopened);

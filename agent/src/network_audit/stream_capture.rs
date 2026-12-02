@@ -38,7 +38,8 @@ fn chat(values: Vec<Value>) -> Result<Value, Failure> {
         if let Some(current) = value.get("usage") {
             usage = current.clone();
         }
-        let Some(choices) = value.get("choices").and_then(Value::as_array) else {
+        let Some(choices) = value.get("choices").and_then(Value::as_array)
+        else {
             if value.get("usage").is_some() {
                 continue;
             }
@@ -59,7 +60,8 @@ fn chat(values: Vec<Value>) -> Result<Value, Failure> {
         }
         if let Some(parts) = delta["tool_calls"].as_array() {
             for part in parts {
-                let index = part["index"].as_u64().ok_or(Failure::InvalidMetadata)?;
+                let index =
+                    part["index"].as_u64().ok_or(Failure::InvalidMetadata)?;
                 let entry = calls.entry(index).or_default();
                 append(&mut entry.0, &part["id"]);
                 append(&mut entry.1, &part["function"]["name"]);
@@ -120,7 +122,8 @@ fn responses(values: Vec<Value>) -> Result<Value, Failure> {
         let parsed = super::content::parse(args.as_bytes())?;
         items
             .entry(index)
-            .or_insert_with(|| json!({"type": "function_call"}))["arguments"] = parsed;
+            .or_insert_with(|| json!({"type": "function_call"}))["arguments"] =
+            parsed;
     }
     let mut output: Vec<_> = items.into_values().collect();
     output.push(json!({"type": "message", "role": "assistant",

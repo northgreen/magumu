@@ -17,7 +17,8 @@ proptest! {
 
 async fn cas_scenario(seed: String) {
     let mut config = Config::demo();
-    config.roles[0].capabilities = vec!["builtin.read".into(), "builtin.write".into()];
+    config.roles[0].capabilities =
+        vec!["builtin.read".into(), "builtin.write".into()];
     config.roles[0].permissions = serde_json::from_value(json!([
         {
             "id": "one",
@@ -102,7 +103,8 @@ async fn non_utf8_prompt_path_fails_at_role_configuration_boundary() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut role = Config::demo().roles[0].clone();
-            role.system_prompt_file = Some(OsString::from_vec(vec![0xff]).into());
+            role.system_prompt_file =
+                Some(OsString::from_vec(vec![0xff]).into());
             assert!(matches!(role.validate(), Err(Error::Configuration(_))));
             let mut config = Config::demo();
             config.roles[0] = role.clone();
@@ -119,7 +121,8 @@ async fn non_utf8_prompt_path_fails_at_role_configuration_boundary() {
                 client.command(Command::UpdateRole(role.clone())).await,
                 Err(Error::Configuration(_))
             ));
-            let original = client.snapshot().await.unwrap().roles[&role.name].clone();
+            let original =
+                client.snapshot().await.unwrap().roles[&role.name].clone();
             assert!(matches!(
                 client
                     .command(Command::UpdateRolePrompt {

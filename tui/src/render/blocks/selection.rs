@@ -14,7 +14,10 @@ impl BlockLayout {
         self.sources.get(index).map(AsRef::as_ref)
     }
 }
-fn original(line: &Line<'static>, sources: &mut Vec<Arc<Line<'static>>>) -> Line<'static> {
+fn original(
+    line: &Line<'static>,
+    sources: &mut Vec<Arc<Line<'static>>>,
+) -> Line<'static> {
     let index = sources.len();
     let mut output = line.clone();
     let bytes = line.spans.iter().map(|s| s.content.len()).sum::<usize>();
@@ -84,7 +87,13 @@ pub(super) fn layout(
     }
     let mut output = vec![decoration(width, style)];
     for line in body {
-        output.extend(card_rows(&line, body_width, width as usize, padding, style));
+        output.extend(card_rows(
+            &line,
+            body_width,
+            width as usize,
+            padding,
+            style,
+        ));
     }
     output.push(decoration(width, style));
     output
@@ -146,7 +155,8 @@ pub(super) fn card_rows(
                     )
                 })
                 .collect();
-            let mut result = pad_row(spans, full, padding, style.clone(), line.alignment);
+            let mut result =
+                pad_row(spans, full, padding, style.clone(), line.alignment);
             let left = result.spans.first().map_or(0, |s| s.content.len());
             let mut map = SourceMap {
                 line: line.source_map.as_ref().map_or(0, |m| m.line),
@@ -161,10 +171,9 @@ pub(super) fn card_rows(
             let mut column = 0u16;
             let mut cells = row.sources.iter().peekable();
             for glyph in text.graphemes(true) {
-                while cells
-                    .peek()
-                    .is_some_and(|cell| cell.column.saturating_add(cell.width) <= column)
-                {
+                while cells.peek().is_some_and(|cell| {
+                    cell.column.saturating_add(cell.width) <= column
+                }) {
                     cells.next();
                 }
                 if let Some((cell, origin)) = cells.peek().zip(origin.as_mut())
@@ -227,7 +236,11 @@ fn expand_tabs(line: &Line<'static>, width: usize) -> Option<Line<'static>> {
                 map.ranges
                     .push((display..display + piece.len(), source.clone()));
             }
-            push_card_span(&mut output.spans, piece, &line.spans[span_index].style);
+            push_card_span(
+                &mut output.spans,
+                piece,
+                &line.spans[span_index].style,
+            );
             display += piece.len();
         }
     }

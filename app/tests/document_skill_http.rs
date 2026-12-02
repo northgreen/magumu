@@ -1,5 +1,7 @@
 //! 每种格式通过真实slash入口产生用户数据，再由本地HTTP捕获最终请求。
-use magumu::sources::{self, InstructionLoader, InstructionStore, ProjectScope};
+use magumu::sources::{
+    self, InstructionLoader, InstructionStore, ProjectScope,
+};
 use magumu_agent::*;
 use magumu_document_formats::{Formats, FormatsInputs};
 use magumu_tui::{
@@ -14,7 +16,13 @@ use tokio::{
     sync::mpsc,
 };
 
-fn document(format: &str, name: &str, desc: &str, disabled: bool, body: &str) -> String {
+fn document(
+    format: &str,
+    name: &str,
+    desc: &str,
+    disabled: bool,
+    body: &str,
+) -> String {
     let mut text = String::new();
     let fields = [
         ("name", name.to_owned()),
@@ -47,7 +55,8 @@ fn document(format: &str, name: &str, desc: &str, disabled: bool, body: &str) ->
     format!("{text}\n{body}")
 }
 #[tokio::test(flavor = "current_thread")]
-async fn all_formats_slash_to_http_preserve_user_text_and_metadata_visibility() {
+async fn all_formats_slash_to_http_preserve_user_text_and_metadata_visibility()
+{
     tokio::task::LocalSet::new().run_until(exercise()).await;
 }
 async fn exercise() {
@@ -86,7 +95,8 @@ async fn exercise() {
         );
         let path = global.join(format!("skills/{index}/SKILL.{format}"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, document(format, &name, &desc, index % 2 == 1, &body)).unwrap();
+        fs::write(&path, document(format, &name, &desc, index % 2 == 1, &body))
+            .unwrap();
         fixtures.push((name, desc, body));
     }
     fs::write(
@@ -148,7 +158,9 @@ async fn exercise() {
                 let count = stream.read(&mut block).await.unwrap();
                 assert!(count > 0);
                 bytes.extend_from_slice(&block[..count]);
-                if let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") {
+                if let Some(end) =
+                    bytes.windows(4).position(|b| b == b"\r\n\r\n")
+                {
                     break end + 4;
                 }
             };
@@ -166,9 +178,12 @@ async fn exercise() {
                 assert!(count > 0);
                 bytes.extend_from_slice(&block[..count]);
             }
-            send.send(serde_json::from_slice::<Value>(&bytes[start..start + length]).unwrap())
-                .await
-                .unwrap();
+            send.send(
+                serde_json::from_slice::<Value>(&bytes[start..start + length])
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
             let response = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
             let headers = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -212,9 +227,13 @@ async fn exercise() {
     let desktop = DesktopSession::mount(&client, Bindings::default())
         .await
         .unwrap();
-    sources::skills::commands::install(&app, &desktop.owner_context(), client.clone())
-        .await
-        .unwrap();
+    sources::skills::commands::install(
+        &app,
+        &desktop.owner_context(),
+        client.clone(),
+    )
+    .await
+    .unwrap();
     let caller = app
         .scope_root(
             "test.format-slash",
@@ -269,10 +288,11 @@ async fn exercise() {
             })
             .await
             .unwrap();
-        let request = tokio::time::timeout(Duration::from_secs(15), requests.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let request =
+            tokio::time::timeout(Duration::from_secs(15), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
         let system = request["messages"][0]["content"].as_str().unwrap();
         assert!(
             system.contains("#+TITLE: 全局\n\nGLOBAL_ORG_RAW\n"),
@@ -281,14 +301,10 @@ async fn exercise() {
         assert!(system.contains("项目规则\n========\nPROJECT_RST_RAW\n"));
         assert_eq!(system.contains(desc), index % 2 == 0);
         assert!(!system.contains(body));
-        assert!(
-            request["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|m| m["role"] == "user"
-                    && m["content"].as_str().is_some_and(|s| s.contains(&expanded)))
-        );
+        assert!(request["messages"].as_array().unwrap().iter().any(
+            |m| m["role"] == "user"
+                && m["content"].as_str().is_some_and(|s| s.contains(&expanded))
+        ));
         assert_eq!(
             request["messages"]
                 .as_array()
@@ -296,7 +312,8 @@ async fn exercise() {
                 .iter()
                 .find(|message| {
                     message["role"] == "user"
-                        && message["content"].as_str() == Some(expanded.as_str())
+                        && message["content"].as_str()
+                            == Some(expanded.as_str())
                 })
                 .unwrap()["content"]
                 .as_str()

@@ -30,10 +30,13 @@ pub fn valid_remote_id(value: &str) -> bool {
 }
 /// 只在第一个斜杠分隔供应商；余下全部属于模型ID。
 pub fn split_reference(value: &str) -> Result<(&str, &str)> {
-    let (provider, model) = value
-        .split_once('/')
-        .ok_or_else(|| Error::Configuration("模型引用须为 provider/model".into()))?;
-    if !valid_provider_id(provider) || !valid_model_name(model) || value.len() > 256 {
+    let (provider, model) = value.split_once('/').ok_or_else(|| {
+        Error::Configuration("模型引用须为 provider/model".into())
+    })?;
+    if !valid_provider_id(provider)
+        || !valid_model_name(model)
+        || value.len() > 256
+    {
         return Err(Error::Configuration("模型引用身份无效".into()));
     }
     Ok((provider, model))

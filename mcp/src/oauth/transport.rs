@@ -7,15 +7,16 @@ use rmcp::{
     transport::{
         auth::AuthError,
         streamable_http_client::{
-            StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
-            StreamableHttpResponseLimits,
+            StreamableHttpClient, StreamableHttpError,
+            StreamableHttpPostResponse, StreamableHttpResponseLimits,
         },
     },
 };
 use std::{collections::HashMap, sync::Arc};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
-type Events = BoxStream<'static, std::result::Result<sse_stream::Sse, sse_stream::Error>>;
+type Events =
+    BoxStream<'static, std::result::Result<sse_stream::Sse, sse_stream::Error>>;
 type Result<T, E> = std::result::Result<T, StreamableHttpError<E>>;
 
 /// 可靠审计客户端可作为inner传入；保持所有响应体/SSE限额不变。
@@ -30,11 +31,9 @@ impl<C> Transport<C> {
     async fn token<E: std::error::Error + Send + Sync + 'static>(
         &self,
     ) -> Result<Option<String>, E> {
-        self.authorization
-            .token()
-            .await
-            .map(Some)
-            .map_err(|_| StreamableHttpError::Auth(AuthError::AuthorizationRequired))
+        self.authorization.token().await.map(Some).map_err(|_| {
+            StreamableHttpError::Auth(AuthError::AuthorizationRequired)
+        })
     }
 }
 impl<C: StreamableHttpClient + Sync> StreamableHttpClient for Transport<C> {

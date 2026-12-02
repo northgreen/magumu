@@ -14,10 +14,9 @@ impl Engine {
         name: &str,
         args: Value,
     ) -> Result<Authorization> {
-        let runtime = self
-            .knowledge
-            .as_ref()
-            .ok_or_else(|| Error::Configuration("宿主未装配项目知识库".into()))?;
+        let runtime = self.knowledge.as_ref().ok_or_else(|| {
+            Error::Configuration("宿主未装配项目知识库".into())
+        })?;
         runtime.ingest(&self.snapshot)?;
         let principal = if name == "ctx_memory" {
             fact_principal(agent, task)
@@ -27,7 +26,8 @@ impl Engine {
         let session = self.session_of(agent.session)?;
         let scope = note_scope(agent, session);
         let fallback = fallback_source(runtime, session)?;
-        let output = execute(runtime, &principal, &scope, fallback, name, args)?;
+        let output =
+            execute(runtime, &principal, &scope, fallback, name, args)?;
         self.publish(EventKind::Changed);
         Ok(Authorization::Special(output))
     }
@@ -70,7 +70,9 @@ fn execute(
         return get_many(runtime, principal, scope, name, ids);
     }
     if let Some(targets) = args.get("targets") {
-        return transition_many(runtime, principal, scope, name, action, targets);
+        return transition_many(
+            runtime, principal, scope, name, action, targets,
+        );
     }
     let id = args["id"].as_u64().unwrap_or(0);
     if matches!(action, "get" | "update" | "archive" | "dismiss") && id == 0 {
@@ -88,10 +90,14 @@ fn execute(
     }
     if matches!(action, "read" | "list") {
         let offset = usize::try_from(args["offset"].as_u64().unwrap_or(0))
-            .map_err(|_| Error::InvalidArguments("offset超出平台范围".into()))?;
+            .map_err(|_| {
+                Error::InvalidArguments("offset超出平台范围".into())
+            })?;
         let limit = args["limit"].as_u64().unwrap_or(25);
         if !(1..=100).contains(&limit) {
-            return Err(Error::InvalidArguments("读取limit必须为1..=100".into()));
+            return Err(Error::InvalidArguments(
+                "读取limit必须为1..=100".into(),
+            ));
         }
         let state = read_state(&args)?;
         let pattern = args["pattern"]
@@ -100,7 +106,11 @@ fn execute(
                 regex::RegexBuilder::new(pattern)
                     .size_limit(262_144)
                     .build()
-                    .map_err(|_| Error::InvalidArguments("pattern不是有效有界正则".into()))
+                    .map_err(|_| {
+                        Error::InvalidArguments(
+                            "pattern不是有效有界正则".into(),
+                        )
+                    })
             })
             .transpose()?;
         let entries = runtime
@@ -110,7 +120,9 @@ fn execute(
             .into_iter()
             .filter(|entry| check_kind(scope, name, entry).is_ok())
             .filter(|entry| {
-                state.is_none_or(|state| format!("{:?}", entry.state).eq_ignore_ascii_case(state))
+                state.is_none_or(|state| {
+                    format!("{:?}", entry.state).eq_ignore_ascii_case(state)
+                })
             })
             .filter(|entry| {
                 pattern
@@ -149,7 +161,8 @@ fn execute(
         return Ok(json!({"entry":entry}));
     }
     let kind = if name == "ctx_memory" {
-        let category = match args["category"].as_str().unwrap_or("Architecture") {
+        let category = match args["category"].as_str().unwrap_or("Architecture")
+        {
             "ProjectRules" => knowledge::Category::ProjectRules,
             "Architecture" => knowledge::Category::Architecture,
             "Constraints" => knowledge::Category::Constraints,
@@ -191,12 +204,12 @@ fn execute(
                 .iter()
                 .map(|value| {
                     Ok((
-                        value["id"]
-                            .as_u64()
-                            .ok_or_else(|| Error::InvalidArguments("id".into()))?,
-                        value["revision"]
-                            .as_u64()
-                            .ok_or_else(|| Error::InvalidArguments("revision".into()))?,
+                        value["id"].as_u64().ok_or_else(|| {
+                            Error::InvalidArguments("id".into())
+                        })?,
+                        value["revision"].as_u64().ok_or_else(|| {
+                            Error::InvalidArguments("revision".into())
+                        })?,
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -228,7 +241,9 @@ fn get_many(
         let id = id
             .as_u64()
             .filter(|id| *id > 0 && seen.insert(*id))
-            .ok_or_else(|| Error::InvalidArguments("id须为唯一正整数".into()))?;
+            .ok_or_else(|| {
+                Error::InvalidArguments("id须为唯一正整数".into())
+            })?;
         let entry = runtime.store.get(principal, id).map_err(bridge)?;
         check_kind(scope, name, &entry)?;
         entries.push(entry);
@@ -245,7 +260,9 @@ fn read_state(args: &Value) -> Result<Option<&str>> {
     let selected = filter.or(state);
     match selected {
         None | Some("all") => Ok(None),
-        Some("active" | "pending" | "ready" | "dismissed" | "archived") => Ok(selected),
+        Some("active" | "pending" | "ready" | "dismissed" | "archived") => {
+            Ok(selected)
+        }
         _ => Err(Error::InvalidArguments("读取状态不合法".into())),
     }
 }
@@ -262,7 +279,11 @@ fn transition_many(
     let state = match (name, action) {
         ("ctx_memory", "archive") => knowledge::EntryState::Archived,
         ("ctx_note", "dismiss") => knowledge::EntryState::Dismissed,
-        _ => return Err(Error::InvalidArguments("targets仅支持归档/撤销".into())),
+        _ => {
+            return Err(Error::InvalidArguments(
+                "targets仅支持归档/撤销".into(),
+            ));
+        }
     };
     let targets = targets
         .as_array()
@@ -274,10 +295,10 @@ fn transition_many(
             .as_u64()
             .filter(|id| *id > 0)
             .ok_or_else(|| Error::InvalidArguments("批量目标需要id".into()))?;
-        let revision = target["revision"]
-            .as_u64()
-            .filter(|r| *r > 0)
-            .ok_or_else(|| Error::InvalidArguments("批量目标需要revision".into()))?;
+        let revision =
+            target["revision"].as_u64().filter(|r| *r > 0).ok_or_else(
+                || Error::InvalidArguments("批量目标需要revision".into()),
+            )?;
         check_kind(
             scope,
             name,
@@ -320,13 +341,15 @@ fn evidence(
     args: &Value,
 ) -> Result<Vec<knowledge::SourceRef>> {
     if let Some(sources) = args.get("sources") {
-        let sources: Vec<knowledge::SourceRef> = serde_json::from_value(sources.clone())?;
+        let sources: Vec<knowledge::SourceRef> =
+            serde_json::from_value(sources.clone())?;
         for source in &sources {
             runtime.store.original(principal, source).map_err(bridge)?;
         }
         return Ok(sources);
     }
-    let source = fallback.ok_or_else(|| Error::Unknown("当前会话无持久化证据来源".into()))?;
+    let source = fallback
+        .ok_or_else(|| Error::Unknown("当前会话无持久化证据来源".into()))?;
     runtime.store.original(principal, &source).map_err(bridge)?;
     Ok(vec![source])
 }

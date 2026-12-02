@@ -9,14 +9,16 @@ fn portable_contracts_separate_read_and_write_without_host_objects() {
     let write = vcs::WritableRepository::contract();
     if let Some(path) = std::env::var_os("MAGUMU_VCS_API_EVIDENCE") {
         let mut inputs = BTreeMap::new();
-        let shape = magumu_vcs_provider::ProcessProviderInputs::shape(&mut inputs);
+        let shape =
+            magumu_vcs_provider::ProcessProviderInputs::shape(&mut inputs);
         let artifact = serde_json::json!({
             "contracts": [directory.clone(), read.clone(), write.clone(),
                 vcs::WritableDirectory::contract(), vcs::control::Probe::contract()],
             "module_component": "magumu_vcs_provider::ProcessProvider",
             "module_inputs": {"shape": shape, "types": inputs},
         });
-        std::fs::write(path, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_vec_pretty(&artifact).unwrap())
+            .unwrap();
     }
     assert_eq!(directory.interface.key(), vcs::DIRECTORY);
     assert!(read.methods.contains_key("status"));
@@ -40,7 +42,8 @@ fn portable_contracts_separate_read_and_write_without_host_objects() {
         change: Some("abcdefghijklmnop".into()),
         dirty: true,
     };
-    let decoded = vcs::Status::from_value(status.clone().into_value().unwrap()).unwrap();
+    let decoded =
+        vcs::Status::from_value(status.clone().into_value().unwrap()).unwrap();
     assert_eq!(decoded, status);
     let failure = vcs::Failure::Process {
         program: "git".into(),
@@ -48,13 +51,15 @@ fn portable_contracts_separate_read_and_write_without_host_objects() {
         stderr: "failed\n".into(),
     };
     assert_eq!(
-        vcs::Failure::from_value(failure.clone().into_value().unwrap()).unwrap(),
+        vcs::Failure::from_value(failure.clone().into_value().unwrap())
+            .unwrap(),
         failure
     );
 }
 
 #[tokio::test]
-async fn readonly_core_scope_cannot_discover_writer_and_handles_retire_cleanly() {
+async fn readonly_core_scope_cannot_discover_writer_and_handles_retire_cleanly()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let application = Application::new();

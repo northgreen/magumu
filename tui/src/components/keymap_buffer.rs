@@ -63,7 +63,8 @@ pub(super) fn bind(
                 .entries
                 .owned(action, owner)
                 .is_some_and(|entry| {
-                    entry.owner.identity() == owner && entry.descriptor.version == binding.version
+                    entry.owner.identity() == owner
+                        && entry.descriptor.version == binding.version
                 });
             if !own
                 && !matches!(
@@ -78,7 +79,9 @@ pub(super) fn bind(
                         | "edit.right"
                 )
             {
-                return Err(Error::Configuration("局部绑定未获授动作能力".into()));
+                return Err(Error::Configuration(
+                    "局部绑定未获授动作能力".into(),
+                ));
             }
         }
     }

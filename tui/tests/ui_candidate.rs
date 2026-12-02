@@ -23,7 +23,10 @@ impl Harness {
         let client = start_in_application(
             app.clone(),
             Config::demo(),
-            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            BTreeMap::from([(
+                "demo".into(),
+                Rc::new(DemoModel) as Rc<dyn Model>,
+            )]),
             Tools::in_application(app.clone()),
             Journal::memory(),
             Snapshot::default(),
@@ -177,7 +180,9 @@ fn candidate(fail: bool) -> String {
         }
     )
 }
-fn stable(snapshot: &magumu_tui::components::DesktopSnapshot) -> serde_json::Value {
+fn stable(
+    snapshot: &magumu_tui::components::DesktopSnapshot,
+) -> serde_json::Value {
     serde_json::json!({
         "buffers": snapshot.buffers,
         "windows": snapshot.windows,
@@ -193,7 +198,9 @@ async fn visible(desktop: &DesktopSession) -> String {
         })
         .await
         .unwrap();
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(180, 40)).unwrap();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(180, 40))
+            .unwrap();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
     terminal
         .backend()
@@ -226,16 +233,15 @@ async fn surface_cells_are_prepared_only_from_the_published_ui() {
 }
 
 #[tokio::test]
-async fn failed_lua_candidate_never_changes_live_text_draft_viewport_or_windows() {
+async fn failed_lua_candidate_never_changes_live_text_draft_viewport_or_windows()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let h = Harness::new().await;
             let before = h.desktop.inspect().await.unwrap();
-            assert!(
-                before.windows.iter().any(|window| {
-                    window.scroll == 2 && window.horizontal == 4 && !window.follow
-                })
-            );
+            assert!(before.windows.iter().any(|window| {
+                window.scroll == 2 && window.horizontal == 4 && !window.follow
+            }));
             let (view, old) = h.staging().await;
             let publication = view.publication().unwrap();
             let error = h.mount(&candidate(true), view).await.unwrap_err();
@@ -245,13 +251,17 @@ async fn failed_lua_candidate_never_changes_live_text_draft_viewport_or_windows(
             );
             assert!(!publication.has_shared_effects());
             assert_eq!(h.app.provider(SERVICE).await.unwrap(), Some(old));
-            assert_eq!(stable(&before), stable(&h.desktop.inspect().await.unwrap()));
+            assert_eq!(
+                stable(&before),
+                stable(&h.desktop.inspect().await.unwrap())
+            );
             h.close().await;
         })
         .await;
 }
 #[tokio::test]
-async fn successful_lua_candidate_is_invisible_until_cutover_and_keeps_old_identities() {
+async fn successful_lua_candidate_is_invisible_until_cutover_and_keeps_old_identities()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let h = Harness::new().await;
@@ -277,14 +287,18 @@ async fn successful_lua_candidate_is_invisible_until_cutover_and_keeps_old_ident
                 .id;
             let (view, old) = h.staging().await;
             h.mount(&candidate(false), view.clone()).await.unwrap();
-            assert_eq!(stable(&before), stable(&h.desktop.inspect().await.unwrap()));
+            assert_eq!(
+                stable(&before),
+                stable(&h.desktop.inspect().await.unwrap())
+            );
             assert!(matches!(
                 reader.call(&old_buffer, "text", vec![]).await.unwrap(),
                 composition_compat::Value::String(text) if text == "OLD DRAFT"
             ));
             reader.close().await.unwrap();
             h.commit(view, old).await.unwrap();
-            let observer = h.app.scope("retired-ui-observer", vec![]).await.unwrap();
+            let observer =
+                h.app.scope("retired-ui-observer", vec![]).await.unwrap();
             assert!(matches!(
                 observer.call(&old_buffer, "revision", vec![]).await,
                 Err(composition_compat::Error::Core(
@@ -319,10 +333,8 @@ async fn successful_lua_candidate_is_invisible_until_cutover_and_keeps_old_ident
             );
             for previous in &before.windows {
                 assert!(
-                    after
-                        .windows
-                        .iter()
-                        .any(|window| window.id == previous.id && window.buffer == previous.buffer)
+                    after.windows.iter().any(|window| window.id == previous.id
+                        && window.buffer == previous.buffer)
                 );
             }
             let revision = new.revision;
@@ -341,12 +353,14 @@ async fn successful_lua_candidate_is_invisible_until_cutover_and_keeps_old_ident
         .await;
 }
 #[tokio::test]
-async fn user_edit_during_lua_preparation_rejects_cutover_and_preserves_old_provider() {
+async fn user_edit_during_lua_preparation_rejects_cutover_and_preserves_old_provider()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let h = Harness::new().await;
             let (view, old) = h.staging().await;
-            let candidate_id = h.mount(&candidate(false), view.clone()).await.unwrap();
+            let candidate_id =
+                h.mount(&candidate(false), view.clone()).await.unwrap();
             h.desktop
                 .dispatch(InputAction::Paste(" USER EDIT".into()))
                 .await
@@ -363,7 +377,10 @@ async fn user_edit_during_lua_preparation_rejects_cutover_and_preserves_old_prov
             );
             assert_eq!(h.app.provider(SERVICE).await.unwrap(), Some(old));
             h.app.retire(candidate_id).await.unwrap();
-            assert_eq!(stable(&edited), stable(&h.desktop.inspect().await.unwrap()));
+            assert_eq!(
+                stable(&edited),
+                stable(&h.desktop.inspect().await.unwrap())
+            );
             assert!(
                 edited
                     .buffers

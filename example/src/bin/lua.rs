@@ -3,7 +3,8 @@
 //! LocalExecutor 拥有回调端点，core 拥有依赖和逆操作，脚本只获明确 inject 服务
 //! cargo run -p example --bin lua；先关闭 runtime，再关闭 executor 并断言归零
 use composition_compat::{
-    Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor, Result, Value,
+    Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
+    Result, Value,
 };
 use composition_core::{Runtime, View};
 use composition_lua::LuaJit;
@@ -76,7 +77,8 @@ async fn demo() -> Result<()> {
     )?;
     runtime.insert(logger, View::default()).await?;
 
-    let (ex, entries, ids) = (executor.clone(), callbacks.clone(), next.clone());
+    let (ex, entries, ids) =
+        (executor.clone(), callbacks.clone(), next.clone());
     let events = loader.native(
         definition("rust-events", "native", "", &[], &["demo.events/v1"]),
         move |ctx, _| {
@@ -89,7 +91,10 @@ async fn demo() -> Result<()> {
                         let Value::Map(args) = value else {
                             return Err(Error::ValueType("event request map"));
                         };
-                        let op = args.get("op").ok_or(Error::ValueType("op"))?.string()?;
+                        let op = args
+                            .get("op")
+                            .ok_or(Error::ValueType("op"))?
+                            .string()?;
                         match op {
                             "subscribe" => {
                                 let callback = args
@@ -112,13 +117,21 @@ async fn demo() -> Result<()> {
                             }
                             "fire" => {
                                 // 先复制句柄并结束 RefCell 借用，再 await 跨语言回调
-                                let callbacks =
-                                    entries.borrow().values().cloned().collect::<Vec<_>>();
+                                let callbacks = entries
+                                    .borrow()
+                                    .values()
+                                    .cloned()
+                                    .collect::<Vec<_>>();
                                 for callback in &callbacks {
-                                    ctx.invoke(callback.clone(), Value::String("event".into()))
-                                        .await?;
+                                    ctx.invoke(
+                                        callback.clone(),
+                                        Value::String("event".into()),
+                                    )
+                                    .await?;
                                 }
-                                Ok(Effect::read(Value::Integer(callbacks.len() as i64)))
+                                Ok(Effect::read(Value::Integer(
+                                    callbacks.len() as i64,
+                                )))
                             }
                             _ => Err(Error::ValueType("known event op")),
                         }
@@ -170,9 +183,10 @@ async fn demo() -> Result<()> {
                     assert_eq!(thread::current().id(), owner);
                     let output = output.clone();
                     Box::pin(async move {
-                        output
-                            .borrow_mut()
-                            .push(format!("Rust B received {}", value.string()?));
+                        output.borrow_mut().push(format!(
+                            "Rust B received {}",
+                            value.string()?
+                        ));
                         Ok(Effect::read(Value::Null))
                     })
                 })?;

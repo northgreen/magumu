@@ -37,7 +37,10 @@ async fn slow_historian_keeps_snapshot_responsive_and_shutdown_drains_it() {
                 started: started.clone(),
                 cancelled: cancelled.clone(),
             };
-            let models = BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]);
+            let models = BTreeMap::from([(
+                "test".into(),
+                Rc::new(model) as Rc<dyn Model>,
+            )]);
             let mut snapshot = Snapshot {
                 next_id: 2,
                 ..Default::default()
@@ -86,10 +89,11 @@ async fn slow_historian_keeps_snapshot_responsive_and_shutdown_drains_it() {
             tokio::time::timeout(Duration::from_secs(3), started.notified())
                 .await
                 .unwrap();
-            let during = tokio::time::timeout(Duration::from_secs(1), client.snapshot())
-                .await
-                .unwrap()
-                .unwrap();
+            let during =
+                tokio::time::timeout(Duration::from_secs(1), client.snapshot())
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert!(during.sessions[&2].recovery.compartments.is_empty());
             assert!(matches!(
                 client.command(Command::Compress { agent: 1 }).await,

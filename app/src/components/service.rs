@@ -16,20 +16,32 @@ pub(super) struct ManagerService {
 #[component_interface(namespace = "app", name = "components", version = 3)]
 impl ManagerService {
     /// 显式持久批准清单主体；业务错误保留在内层 Result
-    pub async fn trust(&self, path: String) -> composition_compat::Result<Result<String>> {
+    pub async fn trust(
+        &self,
+        path: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.approve_full_product(Path::new(&path)).await)
     }
     /// 撤销主体租约并恢复原生门面，不重建稳定业务引擎
-    pub async fn revoke(&self, name: String) -> composition_compat::Result<Result<String>> {
+    pub async fn revoke(
+        &self,
+        name: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.revoke_full_product(&name).await)
     }
     /// 从完整清单路径预检并提交候选，保留管理器的 PartialEffects 分类
-    pub async fn load(&self, path: String) -> composition_compat::Result<Result<String>> {
+    pub async fn load(
+        &self,
+        path: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.load_file(Path::new(&path)).await)
     }
     #[component_method(name = "provider-load")]
     /// 先登记凭据脱敏，再装配和发布 Provider，不调用模型生成
-    pub async fn provider_load(&self, path: String) -> composition_compat::Result<Result<String>> {
+    pub async fn provider_load(
+        &self,
+        path: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.load_provider(Path::new(&path)).await)
     }
     #[component_method(name = "provider-reload")]
@@ -41,15 +53,23 @@ impl ManagerService {
         Ok(self.manager.reload_provider(&name).await)
     }
     /// 重载指定受管名称，有文件来源时重读文件
-    pub async fn reload(&self, name: String) -> composition_compat::Result<Result<String>> {
+    pub async fn reload(
+        &self,
+        name: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.reload(&name).await)
     }
     /// 退役受管根，在途对象保留原生代码租约
-    pub async fn unload(&self, name: String) -> composition_compat::Result<Result<String>> {
+    pub async fn unload(
+        &self,
+        name: String,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.unload(&name).await)
     }
     /// 返回类型化清单，格式化文本仅发生在命令展示层
-    pub async fn list(&self) -> composition_compat::Result<Result<inventory::Inventory>> {
+    pub async fn list(
+        &self,
+    ) -> composition_compat::Result<Result<inventory::Inventory>> {
         Ok(self.manager.list().await)
     }
 }
@@ -71,7 +91,9 @@ mod tests {
                 assert!(method.arguments.is_empty());
                 assert_eq!(
                     method.output,
-                    <Result<inventory::Inventory>>::shape(&mut Default::default())
+                    <Result<inventory::Inventory>>::shape(
+                        &mut Default::default()
+                    )
                 );
                 continue;
             }

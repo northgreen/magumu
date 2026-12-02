@@ -19,7 +19,13 @@ async fn source_scope_and_visibility_precede_lexical_and_vector_limits() {
         };
         let entry = store.write("reader", draft).unwrap();
         store
-            .index_vector("reader", entry.id, entry.revision, &identity, &[1.0, 0.0])
+            .index_vector(
+                "reader",
+                entry.id,
+                entry.revision,
+                &identity,
+                &[1.0, 0.0],
+            )
             .unwrap();
         assert_eq!(entry.id, index + 1);
     }
@@ -32,7 +38,13 @@ async fn source_scope_and_visibility_precede_lexical_and_vector_limits() {
     let note = store.write("reader", note).unwrap();
     for entry in [&memory, &note] {
         store
-            .index_vector("reader", entry.id, entry.revision, &identity, &[0.9, 0.1])
+            .index_vector(
+                "reader",
+                entry.id,
+                entry.revision,
+                &identity,
+                &[0.9, 0.1],
+            )
             .unwrap();
     }
     let mut query = query("needle");

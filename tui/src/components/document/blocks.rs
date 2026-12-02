@@ -18,7 +18,16 @@ pub(crate) struct NativeBlock {
     pub tool: Option<ToolRef>,
     pub children: std::sync::Arc<Vec<NativeBlock>>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.tool.reference", version = 2)]
@@ -41,7 +50,8 @@ impl NativeBlock {
             && self.clip_grid == other.clip_grid
             && self.card == other.card
             && self.tool == other.tool
-            && (std::sync::Arc::ptr_eq(&self.lines, &other.lines) || self.lines == other.lines)
+            && (std::sync::Arc::ptr_eq(&self.lines, &other.lines)
+                || self.lines == other.lines)
             && match (&self.table, &other.table) {
                 (None, None) => true,
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
@@ -50,16 +60,18 @@ impl NativeBlock {
             && (std::sync::Arc::ptr_eq(&self.children, &other.children)
                 || self.children == other.children)
     }
-    pub fn source_lines(&self) -> Box<dyn Iterator<Item = &Line<'static>> + '_> {
+    pub fn source_lines(
+        &self,
+    ) -> Box<dyn Iterator<Item = &Line<'static>> + '_> {
         Box::new(
             self.lines
                 .iter()
+                .chain(self.table.iter().flat_map(|table| {
+                    table.headings.iter().chain(table.rows.iter().flatten())
+                }))
                 .chain(
-                    self.table
-                        .iter()
-                        .flat_map(|table| table.headings.iter().chain(table.rows.iter().flatten())),
-                )
-                .chain(self.children.iter().flat_map(NativeBlock::source_lines)),
+                    self.children.iter().flat_map(NativeBlock::source_lines),
+                ),
         )
     }
     pub fn depth(&self) -> usize {
@@ -132,7 +144,8 @@ pub(crate) trait BlockExt: Sized {
 }
 impl BlockExt for DocumentBlock {
     fn lines(&self) -> impl Iterator<Item = &DocumentLine> {
-        let (lines, rows): (&[DocumentLine], &[Vec<DocumentLine>]) = match self {
+        let (lines, rows): (&[DocumentLine], &[Vec<DocumentLine>]) = match self
+        {
             Self::Text { lines } | Self::Card { lines, .. } => (lines, &[]),
             Self::Table { headings, rows } => (headings, rows),
         };
@@ -167,7 +180,9 @@ impl BlockExt for DocumentBlock {
                 padding,
             } => {
                 if padding > 4 {
-                    return Err(Error::InvalidOutput("卡片内边距不能超过4列".into()));
+                    return Err(Error::InvalidOutput(
+                        "卡片内边距不能超过4列".into(),
+                    ));
                 }
                 return Ok(NativeBlock {
                     lines: lines
@@ -208,7 +223,9 @@ impl BlockExt for DocumentBlock {
                 rows: table
                     .rows
                     .iter()
-                    .map(|row| row.iter().cloned().map(DocumentLine::capture).collect())
+                    .map(|row| {
+                        row.iter().cloned().map(DocumentLine::capture).collect()
+                    })
                     .collect(),
             };
         }
@@ -221,7 +238,12 @@ impl BlockExt for DocumentBlock {
         match block.card {
             Some((style, padding)) => Self::Card {
                 lines,
-                blocks: block.children.iter().cloned().map(Self::capture).collect(),
+                blocks: block
+                    .children
+                    .iter()
+                    .cloned()
+                    .map(Self::capture)
+                    .collect(),
                 style: DocumentStyle::capture(style),
                 padding,
             },
@@ -234,7 +256,10 @@ pub(super) fn validate(document: &Document) -> Result<()> {
     if document.blocks.is_empty() {
         return Ok(());
     }
-    if !document.lines.is_empty() || !document.items.is_empty() || !document.pages.is_empty() {
+    if !document.lines.is_empty()
+        || !document.items.is_empty()
+        || !document.pages.is_empty()
+    {
         return Err(Error::InvalidOutput(
             "blocks不能与lines/items/pages同时使用".into(),
         ));
@@ -277,7 +302,9 @@ pub(super) fn validate(document: &Document) -> Result<()> {
             ));
         }
     }
-    if document.blocks.len() > MAX_BLOCKS || count.is_none_or(|count| count > MAX_LINES) {
+    if document.blocks.len() > MAX_BLOCKS
+        || count.is_none_or(|count| count > MAX_LINES)
+    {
         return Err(Error::InvalidOutput(
             "块文档超过4096块或65536行，请分页读取".into(),
         ));

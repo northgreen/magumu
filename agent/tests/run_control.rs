@@ -55,7 +55,8 @@ impl Tool for WaitTool {
         context: ToolContext,
         _: serde_json::Value,
     ) -> LocalFuture<Result<serde_json::Value>> {
-        let (entered, release, count) = (self.0.clone(), self.1.clone(), self.2.clone());
+        let (entered, release, count) =
+            (self.0.clone(), self.1.clone(), self.2.clone());
         Box::pin(async move {
             count.set(count.get() + 1);
             if count.get() == 2 {
@@ -71,7 +72,11 @@ impl Tool for WaitTool {
 async fn idle(client: &Client, agent: Id) -> Snapshot {
     idle_with_deadline(client, agent, Duration::from_secs(10)).await
 }
-async fn idle_with_deadline(client: &Client, agent: Id, deadline: Duration) -> Snapshot {
+async fn idle_with_deadline(
+    client: &Client,
+    agent: Id,
+    deadline: Duration,
+) -> Snapshot {
     tokio::time::timeout(deadline, async {
         let mut events = client.subscribe();
         loop {
@@ -200,11 +205,16 @@ async fn tools_scenario(stop: bool, force: bool) {
                 .iter()
                 .all(|q| q.delivered && snapshot.turns.contains_key(&q.id))
         );
-        let ordinary = session.messages.iter()
+        let ordinary = session
+            .messages
+            .iter()
             .filter(|message| message.role == "user")
-            .map(|message| message.content.as_str()).collect::<Vec<_>>();
-        assert_eq!(ordinary,
-            ["original", "first-interjection", "second-interjection"]);
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ordinary,
+            ["original", "first-interjection", "second-interjection"]
+        );
         assert_eq!(snapshot.turns.len(), 3);
     } else {
         assert_eq!(snapshot.turns[&task].execution.state, TaskState::Completed);
@@ -270,7 +280,8 @@ async fn escalation_cancels_active_tools_and_still_pairs_every_call() {
 
 async fn bounded_tools_scenario(stop: bool, force: bool) {
     tokio::time::timeout(Duration::from_secs(20), tools_scenario(stop, force))
-        .await.expect("运行控制场景须在 20 秒内回收");
+        .await
+        .expect("运行控制场景须在 20 秒内回收");
 }
 
 #[tokio::test]
@@ -370,8 +381,11 @@ async fn double_stop_keeps_real_synchronous_c_owned_until_drain() {
             app.start().await.unwrap();
             // SAFETY: 由测试调度器固定的本地语言组件，运行于隔离线程。
             let library = unsafe {
-                composition_native::NativeLibrary::open_isolated(language::library_path(), None)
-                    .await
+                composition_native::NativeLibrary::open_isolated(
+                    language::library_path(),
+                    None,
+                )
+                .await
             }
             .unwrap();
             let scope = app.scope_root("test.stop-c", vec![]).await.unwrap();
@@ -379,14 +393,21 @@ async fn double_stop_keeps_real_synchronous_c_owned_until_drain() {
                 .object_async(&app.executor(), scope.context())
                 .await
                 .unwrap();
-            let object = composition_host::language::retain(scope, app.executor(), object).unwrap();
+            let object = composition_host::language::retain(
+                scope,
+                app.executor(),
+                object,
+            )
+            .unwrap();
             let _backend = app
                 .provide(
                     composition_compat::language::contract("lua", 2),
                     move |owner, executor| {
                         let object = object.clone();
                         Box::pin(async move {
-                            composition_host::language::discovery(&executor, owner, object)
+                            composition_host::language::discovery(
+                                &executor, owner, object,
+                            )
                         })
                     },
                 )
@@ -475,7 +496,9 @@ async fn double_stop_keeps_real_synchronous_c_owned_until_drain() {
                     .iter()
                     .any(|f| f.name == "lua-tool-call")
             );
-            let state = idle_with_deadline(&client, agent, Duration::from_secs(120)).await;
+            let state =
+                idle_with_deadline(&client, agent, Duration::from_secs(120))
+                    .await;
             assert_eq!(requests.borrow().len(), 1);
             assert!(state.resources.values().all(|status| status.released));
             assert_eq!(

@@ -72,7 +72,8 @@ impl State {
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "VISUAL LINE",
         };
-        let operator = self.pending.map_or(String::new(), |p| p.key.to_string());
+        let operator =
+            self.pending.map_or(String::new(), |p| p.key.to_string());
         let count = if self.count == 0 {
             String::new()
         } else {
@@ -97,5 +98,6 @@ impl State {
     }
 }
 pub(crate) use integration::{
-    changes_text, copied, enabled, key, moved, paste, record, route, status, tracks, updated,
+    changes_text, copied, enabled, key, moved, paste, record, route, status,
+    tracks, updated,
 };

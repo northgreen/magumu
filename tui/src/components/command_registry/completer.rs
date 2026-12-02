@@ -47,7 +47,11 @@ pub struct CompleteValue {
 }
 /// 扩展实现该生成契约；默认本地实现仅用于契约声明
 pub struct ArgumentCompleter;
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl ArgumentCompleter {
     /// 只读候选方法；宿主不授予handler或模型能力
     pub fn complete(
@@ -84,7 +88,9 @@ impl Registry {
             .spec
             .syntax
             .locate(&request.text, request.cursor)
-            .ok_or_else(|| Error::InvalidArguments("当前参数不可补全".into()))?;
+            .ok_or_else(|| {
+            Error::InvalidArguments("当前参数不可补全".into())
+        })?;
         if !context.kinds.iter().any(|kind| {
             matches!(
                 kind,
@@ -118,7 +124,8 @@ impl Registry {
                 })
                 .collect(),
         };
-        let client = ArgumentCompleterClient::new(object.clone(), caller).map_err(bridge)?;
+        let client = ArgumentCompleterClient::new(object.clone(), caller)
+            .map_err(bridge)?;
         // 候选不能占满唯一的后台查询槽。超时只停止等待；已接受调用的
         // 生命周期仍由 core 排空，不能强行丢弃扩展可能产生的回执。
         let values = tokio::time::timeout(
@@ -126,7 +133,9 @@ impl Registry {
             client.complete(input),
         )
         .await
-        .map_err(|_| Error::InvalidTransition("参数候选提供者超过100ms预算".into()))?
+        .map_err(|_| {
+            Error::InvalidTransition("参数候选提供者超过100ms预算".into())
+        })?
         .map_err(bridge)??;
         self.validate_current(&name, &entry)?;
         validate_values(&values)?;
@@ -141,8 +150,10 @@ pub(crate) fn validate_values(values: &[CompleteValue]) -> Result<()> {
     let mut bytes = 0;
     let mut seen = std::collections::BTreeSet::new();
     for value in values {
-        crate::command_syntax::quote_value(&value.value).map_err(Error::InvalidOutput)?;
-        bytes += value.value.len() + value.label.len() + value.description.len();
+        crate::command_syntax::quote_value(&value.value)
+            .map_err(Error::InvalidOutput)?;
+        bytes +=
+            value.value.len() + value.label.len() + value.description.len();
         if bytes > 65536
             || value.label.len() > 256
             || value.description.len() > 512
@@ -153,7 +164,9 @@ pub(crate) fn validate_values(values: &[CompleteValue]) -> Result<()> {
                 .any(char::is_control)
             || !seen.insert(&value.value)
         {
-            return Err(Error::InvalidOutput("候选重复、控制符或超出预算".into()));
+            return Err(Error::InvalidOutput(
+                "候选重复、控制符或超出预算".into(),
+            ));
         }
     }
     Ok(())

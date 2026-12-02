@@ -47,8 +47,9 @@ impl Platform {
         self.receiver.try_recv().ok()
     }
     pub(super) fn close(&mut self, target: Target) {
-        self.deliveries
-            .retain(|delivery| delivery.target != Some(target) && !delivery.task.is_finished());
+        self.deliveries.retain(|delivery| {
+            delivery.target != Some(target) && !delivery.task.is_finished()
+        });
         let id = self.ids.lock().unwrap().get(&target).copied();
         if let Some(id) = id
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
@@ -88,8 +89,9 @@ impl Platform {
         {
             self.submitted += 1;
         }
-        self.deliveries
-            .retain(|delivery| !delivery.task.is_finished() && delivery.target != Some(target));
+        self.deliveries.retain(|delivery| {
+            !delivery.task.is_finished() && delivery.target != Some(target)
+        });
         if self.deliveries.len() >= 32 {
             return;
         }
@@ -125,7 +127,12 @@ impl Platform {
         });
     }
 }
-async fn close_owned(ids: Ids, status: Arc<Mutex<DesktopStatus>>, target: Target, id: u32) {
+async fn close_owned(
+    ids: Ids,
+    status: Arc<Mutex<DesktopStatus>>,
+    target: Target,
+    id: u32,
+) {
     if let Err(error) = finish_close(ids, target, id, close(id)).await {
         *status.lock().unwrap() = DesktopStatus::Unavailable(error);
     }
@@ -172,7 +179,8 @@ async fn deliver(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("notify-send: {e}"))?;
-    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut lines =
+        tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
     let id = lines
         .next_line()
         .await
@@ -226,10 +234,13 @@ async fn close(id: u32) -> Result<(), String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), command.status())
-        .await
-        .map_err(|_| "桌面通知关闭超时".to_owned())?
-        .map_err(|error| format!("gdbus: {error}"))?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        command.status(),
+    )
+    .await
+    .map_err(|_| "桌面通知关闭超时".to_owned())?
+    .map_err(|error| format!("gdbus: {error}"))?;
     if result.success() {
         Ok(())
     } else {
@@ -275,21 +286,28 @@ mod tests {
                 .as_nanos() as u64,
         );
         platform.send(target, "2026-12-01 · 本地通知路由验收");
-        let id = tokio::time::timeout(std::time::Duration::from_secs(4), async {
-            loop {
-                if let Some(id) = platform.ids.lock().unwrap().get(&target).copied() {
-                    break id;
+        let id =
+            tokio::time::timeout(std::time::Duration::from_secs(4), async {
+                loop {
+                    if let Some(id) =
+                        platform.ids.lock().unwrap().get(&target).copied()
+                    {
+                        break id;
+                    }
+                    assert!(
+                        !matches!(
+                            platform.status(),
+                            DesktopStatus::Unavailable(_)
+                        ),
+                        "{:?}",
+                        platform.status()
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
                 }
-                assert!(
-                    !matches!(platform.status(), DesktopStatus::Unavailable(_)),
-                    "{:?}",
-                    platform.status()
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         assert_eq!(platform.status(), DesktopStatus::Delivered);
         let result = Command::new("makoctl")
             .args(["invoke", "-n", &id.to_string(), "default"])
@@ -297,10 +315,12 @@ mod tests {
             .await
             .unwrap();
         assert!(result.success());
-        let activated =
-            tokio::time::timeout(std::time::Duration::from_secs(3), platform.receiver.recv())
-                .await
-                .unwrap();
+        let activated = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            platform.receiver.recv(),
+        )
+        .await
+        .unwrap();
         assert_eq!(activated, Some(target));
         tokio::time::timeout(std::time::Duration::from_secs(4), async {
             loop {
@@ -314,16 +334,20 @@ mod tests {
         .unwrap();
         // 下一阶段重新发送后立即关闭，shutdown 接管在途关闭身份。
         platform.send(target, "2026-12-01 · 关闭竞争验收");
-        let race_id = tokio::time::timeout(std::time::Duration::from_secs(4), async {
-            loop {
-                if let Some(id) = platform.ids.lock().unwrap().get(&target).copied() {
-                    break id;
+        let race_id =
+            tokio::time::timeout(std::time::Duration::from_secs(4), async {
+                loop {
+                    if let Some(id) =
+                        platform.ids.lock().unwrap().get(&target).copied()
+                    {
+                        break id;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         let ids = platform.ids.clone();
         platform.close(target);
         platform.shutdown().await;
@@ -334,7 +358,8 @@ mod tests {
             .await
             .unwrap();
         assert!(listed.status.success());
-        let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        let listed: serde_json::Value =
+            serde_json::from_slice(&listed.stdout).unwrap();
         assert!(!contains_notification(&listed, race_id));
     }
     fn contains_notification(value: &serde_json::Value, id: u32) -> bool {
@@ -343,8 +368,11 @@ mod tests {
                 items.iter().any(|item| contains_notification(item, id))
             }
             serde_json::Value::Object(fields) => {
-                fields.get("id").and_then(|value| value.as_u64()) == Some(u64::from(id))
-                    || fields.values().any(|item| contains_notification(item, id))
+                fields.get("id").and_then(|value| value.as_u64())
+                    == Some(u64::from(id))
+                    || fields
+                        .values()
+                        .any(|item| contains_notification(item, id))
             }
             _ => false,
         }

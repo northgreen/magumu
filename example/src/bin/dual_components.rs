@@ -4,8 +4,8 @@ use composition_compat::{
     portable::{CallContext, CallEffect, Callback},
 };
 use composition_dual_components::{
-    Audit, AuditClient, Child, ChildClient, CounterClient, Deployment, DeploymentInputs, Echo,
-    EchoClient, EchoInputs, GreeterInputs,
+    Audit, AuditClient, Child, ChildClient, CounterClient, Deployment,
+    DeploymentInputs, Echo, EchoClient, EchoInputs, GreeterInputs,
 };
 use composition_host::{Application, InstalledComponent};
 use std::path::Path;
@@ -66,7 +66,9 @@ async fn builtin() -> Outcome {
 /// 外置仍使用现有 NativeLibrary 和 Application 的受管代码服务
 #[cfg(feature = "native")]
 async fn external(path: &Path) -> Outcome {
-    use composition_compat::{ComponentValue, portable::factory::ComponentModule};
+    use composition_compat::{
+        ComponentValue, portable::factory::ComponentModule,
+    };
     use composition_native::NativeLibrary;
 
     let path = path.canonicalize()?;
@@ -81,10 +83,15 @@ async fn external(path: &Path) -> Outcome {
     })
     .await?;
     let name = ComponentModule::interface_id().key();
-    let preparation = app.scope_root("module.prepare", vec![name.clone()]).await?;
+    let preparation =
+        app.scope_root("module.prepare", vec![name.clone()]).await?;
     let object = preparation.require(&name).await?;
     let prepared = app
-        .prepare_component_module(object, preparation.context(), inputs().into_value()?)
+        .prepare_component_module(
+            object,
+            preparation.context(),
+            inputs().into_value()?,
+        )
         .await?;
     preparation.close().await?;
     let installed = app.install_prepared(prepared).await?;
@@ -161,7 +168,8 @@ async fn callbacks(
     scope: &composition_host::Scope,
     client: &EchoClient,
 ) -> Result<()> {
-    let context = CallContext::local(scope.context(), scope.context(), app.executor());
+    let context =
+        CallContext::local(scope.context(), scope.context(), app.executor());
     let callback = Callback::publish(&context, |_, value| {
         Box::pin(async move {
             Ok(CallEffect::read(Value::String(format!(

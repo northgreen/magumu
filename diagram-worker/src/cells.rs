@@ -25,7 +25,12 @@ impl Canvas {
     }
 
     /// 写入文字；越界返回失败，绝不静默裁掉标签
-    pub fn text(&mut self, mut x: usize, y: usize, text: &str) -> Result<(), ()> {
+    pub fn text(
+        &mut self,
+        mut x: usize,
+        y: usize,
+        text: &str,
+    ) -> Result<(), ()> {
         let row = self.rows.get_mut(y).ok_or(())?;
         let end = x.checked_add(text.width()).ok_or(())?;
         if end > row.len()

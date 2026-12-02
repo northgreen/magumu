@@ -51,8 +51,14 @@ fn all_four_official_flavors_have_exactly_the_26_pinned_colors() {
     ] {
         let theme = builtin_theme(name).unwrap();
         assert_eq!(theme.palette.len(), 26, "{name}");
-        for (token, hex) in TOKENS.split_whitespace().zip(values.split_whitespace()) {
-            assert_eq!(theme.palette[token], format!("#{hex}"), "{name}.{token}");
+        for (token, hex) in
+            TOKENS.split_whitespace().zip(values.split_whitespace())
+        {
+            assert_eq!(
+                theme.palette[token],
+                format!("#{hex}"),
+                "{name}.{token}"
+            );
         }
         let resolved = theme.compile(1).unwrap();
         for group in [
@@ -112,10 +118,17 @@ fn explicit_color_modes_override_detection_and_preserve_noncolor_cues() {
         assert_eq!(theme.revision, 7);
         let color = theme.style("syntax.keyword").fg;
         match mode {
-            ColorMode::Truecolor => assert_eq!(color, Some(Color::Rgb(203, 166, 247))),
-            ColorMode::Ansi256 => assert!(matches!(color, Some(Color::Indexed(_)))),
+            ColorMode::Truecolor => {
+                assert_eq!(color, Some(Color::Rgb(203, 166, 247)))
+            }
+            ColorMode::Ansi256 => {
+                assert!(matches!(color, Some(Color::Indexed(_))))
+            }
             ColorMode::Ansi16 => {
-                assert!(!matches!(color, Some(Color::Rgb(..) | Color::Indexed(_))))
+                assert!(!matches!(
+                    color,
+                    Some(Color::Rgb(..) | Color::Indexed(_))
+                ))
             }
             ColorMode::Mono => {
                 assert_eq!(color, None);

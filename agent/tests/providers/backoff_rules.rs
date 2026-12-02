@@ -21,11 +21,13 @@ async fn rule_backoff_releases_the_shared_permit_and_cancel_drains_scopes() {
                 drop(socket);
                 signal.send(()).unwrap();
                 // fast 此时仍在规则退避，large 必须立即获得同一个并发槽。
-                let (mut socket, _) =
-                    tokio::time::timeout(Duration::from_millis(400), listener.accept())
-                        .await
-                        .unwrap()
-                        .unwrap();
+                let (mut socket, _) = tokio::time::timeout(
+                    Duration::from_millis(400),
+                    listener.accept(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 assert_eq!(request(&mut socket).await["model"], "remote-large");
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\
@@ -35,9 +37,12 @@ async fn rule_backoff_releases_the_shared_permit_and_cancel_drains_scopes() {
                 socket.write_all(response.as_bytes()).await.unwrap();
                 drop(socket);
                 assert!(
-                    tokio::time::timeout(Duration::from_millis(80), listener.accept())
-                        .await
-                        .is_err()
+                    tokio::time::timeout(
+                        Duration::from_millis(80),
+                        listener.accept()
+                    )
+                    .await
+                    .is_err()
                 );
             });
             let app = Application::new();
@@ -119,9 +124,12 @@ async fn usage_or_end_before_transport_failure_prevents_replaying_http() {
                     socket.write_all(response.as_bytes()).await.unwrap();
                     drop(socket);
                     assert!(
-                        tokio::time::timeout(Duration::from_millis(80), listener.accept())
-                            .await
-                            .is_err()
+                        tokio::time::timeout(
+                            Duration::from_millis(80),
+                            listener.accept()
+                        )
+                        .await
+                        .is_err()
                     );
                 });
                 let app = Application::new();
@@ -151,7 +159,10 @@ async fn usage_or_end_before_transport_failure_prevents_replaying_http() {
                 assert!(rx.recv().await.is_some(), "首个非文本事件实际发布");
                 // DONE 提前完成合法；usage 后的截断必须保留明确传输错误。
                 if frame.contains("usage") {
-                    assert!(matches!(result, Err(Error::ModelTransport { .. })));
+                    assert!(matches!(
+                        result,
+                        Err(Error::ModelTransport { .. })
+                    ));
                 }
                 server.await.unwrap();
                 app.shutdown().await.unwrap();

@@ -1,6 +1,8 @@
 //! 完整 Agent 执行边界；远端工具循环不属于 Model.generate。
 use crate::*;
-use composition_compat::{ComponentValue, Data, GuestContext, ObjectRef, component_interface};
+use composition_compat::{
+    ComponentValue, Data, GuestContext, ObjectRef, component_interface,
+};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 应用装配的完整执行提供者目录，受管调用仍属于真实 Run。

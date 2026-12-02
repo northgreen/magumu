@@ -20,7 +20,9 @@ impl Registry {
             .get(name)
             .and_then(Weak::upgrade)
             .map(Authority)
-            .ok_or_else(|| Error::InvalidOperation(format!("没有稳定原生状态权威：{name}")))
+            .ok_or_else(|| {
+                Error::InvalidOperation(format!("没有稳定原生状态权威：{name}"))
+            })
     }
 }
 #[derive(Clone)]
@@ -32,7 +34,11 @@ pub(super) struct Installation {
 }
 impl Application {
     /// 下一次实际调用同步发现远端撤权，不依赖后台轮询
-    pub async fn recover_revoked_authority(&self, name: &str, interface: &str) -> Result<bool> {
+    pub async fn recover_revoked_authority(
+        &self,
+        name: &str,
+        interface: &str,
+    ) -> Result<bool> {
         let _operation = self.0.authorities.operation.lock().await;
         let Some(previous) = self.provider(interface).await? else {
             return Ok(false);
@@ -41,7 +47,8 @@ impl Application {
             .scope_root("authority.revocation-check", vec![interface.into()])
             .await?;
         let object = scope.require(interface).await?;
-        let revoked = matches!(object.check_grants(), Err(Error::CapabilityRevoked));
+        let revoked =
+            matches!(object.check_grants(), Err(Error::CapabilityRevoked));
         scope.close().await?;
         if !revoked {
             return Ok(false);
@@ -62,7 +69,10 @@ impl Application {
         authority.control(&executor, owner, name)
     }
     /// 串行重装可信原生门面并原子切换发现，不重建稳定状态或重放Run
-    pub async fn recover_authority(&self, name: &str) -> Result<AuthorityStatus> {
+    pub async fn recover_authority(
+        &self,
+        name: &str,
+    ) -> Result<AuthorityStatus> {
         let _operation = self.0.authorities.operation.lock().await;
         self.0.authorities.get(name)?.recover().await
     }
@@ -92,24 +102,31 @@ impl Authority {
             .map(|name| app.interfaces().describe(name))
             .collect::<Result<Vec<_>>>()?;
         let authority = self.clone();
-        let assembly =
-            crate::PreparedAssembly::new(contracts, dependencies, move |owner, executor| {
+        let assembly = crate::PreparedAssembly::new(
+            contracts,
+            dependencies,
+            move |owner, executor| {
                 let (authority, control) = (authority.clone(), control.clone());
-                Box::pin(async move { authority.recovery_exports(owner, executor, control) })
-            })?;
+                Box::pin(async move {
+                    authority.recovery_exports(owner, executor, control)
+                })
+            },
+        )?;
         let realm = RealmId::new();
         let mut staging = owner.view();
         let mut expected = Vec::new();
         for name in &names {
             let key = app.interfaces().service_key(name)?;
-            expected.push((key, app.runtime().provider(key, owner.view()).await?));
+            expected
+                .push((key, app.runtime().provider(key, owner.view()).await?));
             staging = staging.isolate_service(key, realm);
         }
         let component = assembly.component(app.executor(), app.interfaces())?;
         let root = app
             .mount_in_view(&owner, component, staging.clone())
             .await?;
-        let result = Self::publish_recovery(&app, &owner, staging, expected).await;
+        let result =
+            Self::publish_recovery(&app, &owner, staging, expected).await;
         let commit = match result {
             Ok(commit) => commit,
             Err(error) => {
@@ -139,7 +156,11 @@ impl Authority {
     ) -> Result<Vec<Object>> {
         let mut objects = Vec::new();
         for source in self.0.services.values() {
-            objects.push(self.facade(&executor, owner.clone(), source.clone())?);
+            objects.push(self.facade(
+                &executor,
+                owner.clone(),
+                source.clone(),
+            )?);
         }
         objects.push(control.forward(&executor, owner)?);
         Ok(objects)

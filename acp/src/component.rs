@@ -2,7 +2,9 @@
 use composition_compat::component_interface;
 use composition_host::Application;
 use magumu_acp_protocol::ByteTransport;
-use magumu_agent::{Client, module_capabilities::coordinator::CoordinatorClient};
+use magumu_agent::{
+    Client, module_capabilities::coordinator::CoordinatorClient,
+};
 use std::cell::Cell;
 
 /// 可信 stdio 独占入口。
@@ -37,7 +39,9 @@ impl Provider {
         let app = self.client.application();
         let loaded = crate::loader::Loaded::open(&app, &self.module)
             .await
-            .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
+            .map_err(|error| {
+                composition_compat::Error::InvalidOperation(error.to_string())
+            })?;
         let result = async {
             let endpoint = crate::stdio::open(&app)?;
             let result = async {
@@ -79,7 +83,11 @@ pub async fn install(
     client: Client,
     module: crate::ModuleLocation,
 ) -> composition_compat::Result<()> {
-    magumu_agent::module_capabilities::coordinator::install(app, client.clone()).await?;
+    magumu_agent::module_capabilities::coordinator::install(
+        app,
+        client.clone(),
+    )
+    .await?;
     app.install::<Provider>(ProviderInputs {
         client,
         taken: Cell::new(false),

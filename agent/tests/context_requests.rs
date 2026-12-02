@@ -49,7 +49,9 @@ fn call(name: &str) -> Vec<ModelEvent> {
     ]
 }
 
-fn model(responses: Vec<Vec<ModelEvent>>) -> (Models, Rc<RefCell<Vec<ModelRequest>>>) {
+fn model(
+    responses: Vec<Vec<ModelEvent>>,
+) -> (Models, Rc<RefCell<Vec<ModelRequest>>>) {
     let requests = Rc::new(RefCell::new(vec![]));
     let model = Rc::new(CaptureModel {
         requests: requests.clone(),
@@ -128,7 +130,10 @@ fn seed(root: &std::path::Path, mut snapshot: Snapshot) -> Snapshot {
         Session {
             id: 2,
             messages: vec![
-                Message::text("user", format!("ORIGINAL_SENTINEL {}", "old ".repeat(1000))),
+                Message::text(
+                    "user",
+                    format!("ORIGINAL_SENTINEL {}", "old ".repeat(1000)),
+                ),
                 Message::text("assistant", "tail ".repeat(3000)),
             ],
             summaries: vec![],
@@ -144,7 +149,8 @@ fn seed(root: &std::path::Path, mut snapshot: Snapshot) -> Snapshot {
 }
 
 #[tokio::test]
-async fn deleted_source_is_absent_from_public_search_and_local_tool_without_knowledge() {
+async fn deleted_source_is_absent_from_public_search_and_local_tool_without_knowledge()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -175,7 +181,10 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
                 .await
                 .unwrap();
             let scope = application
-                .scope("public-search", vec![components::context::INTERFACE.into()])
+                .scope(
+                    "public-search",
+                    vec![components::context::INTERFACE.into()],
+                )
                 .await
                 .unwrap();
             let service = components::context::ContextServiceClient::new(
@@ -241,12 +250,9 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
             let result = run_turn(&client).await;
             {
                 let requests = requests.borrow();
-                assert!(
-                    !requests[0]
-                        .messages
-                        .iter()
-                        .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
-                );
+                assert!(!requests[0].messages.iter().any(|message| {
+                    message.content.contains("ORIGINAL_SENTINEL")
+                }));
                 let tool = requests[1]
                     .messages
                     .iter()
@@ -258,8 +264,10 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
                     tool.content
                 );
                 assert!(!public_leaked, "public search leaked deleted preview");
-                let body: serde_json::Value =
-                    serde_json::from_str(&tool.content[tool.content.find('{').unwrap()..]).unwrap();
+                let body: serde_json::Value = serde_json::from_str(
+                    &tool.content[tool.content.find('{').unwrap()..],
+                )
+                .unwrap();
                 assert_eq!(body, json!({"ok": true, "result": {"hits": []}}));
                 assert!(
                     result.sessions[&2].messages[0]
@@ -273,7 +281,8 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
 }
 
 #[tokio::test]
-async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge() {
+async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -313,7 +322,9 @@ async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge()
             for tool in &snapshot.tools {
                 assert_eq!(
                     tool.error,
-                    Some(Error::Knowledge(magumu_knowledge::Error::DeletedSource))
+                    Some(Error::Knowledge(
+                        magumu_knowledge::Error::DeletedSource
+                    ))
                 );
             }
             client.shutdown().await.unwrap();
@@ -331,21 +342,24 @@ async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
             let snapshot = seed(root.path(), snapshot);
             let (models, requests) = model(vec![
                 call("ctx_reduce"),
-                vec![ModelEvent::Text("回收已观察".into()), ModelEvent::Finished],
+                vec![
+                    ModelEvent::Text("回收已观察".into()),
+                    ModelEvent::Finished,
+                ],
             ]);
-            let client = start(config(), models, Tools::default(), journal, snapshot).unwrap();
+            let client =
+                start(config(), models, Tools::default(), journal, snapshot)
+                    .unwrap();
             let snapshot = run_turn(&client).await;
             assert!(
-                requests.borrow()[0]
-                    .messages
-                    .iter()
-                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+                requests.borrow()[0].messages.iter().any(|message| message
+                    .content
+                    .contains("ORIGINAL_SENTINEL"))
             );
             assert!(
-                requests.borrow()[1]
-                    .messages
-                    .iter()
-                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+                requests.borrow()[1].messages.iter().any(|message| message
+                    .content
+                    .contains("ORIGINAL_SENTINEL"))
             );
             assert!(matches!(
                 snapshot.sessions[&2].recovery.operations[0].status,
@@ -363,7 +377,10 @@ async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
             );
             let (models, requests) = model(vec![
                 call("ctx_expand"),
-                vec![ModelEvent::Text("恢复已观察".into()), ModelEvent::Finished],
+                vec![
+                    ModelEvent::Text("恢复已观察".into()),
+                    ModelEvent::Finished,
+                ],
             ]);
             // 模拟真实会话空闲到期，不等待五分钟，也不改任何原文/回收记录。
             recovered
@@ -375,19 +392,19 @@ async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
                 .as_mut()
                 .unwrap()
                 .last_used_ms = 0;
-            let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
+            let client =
+                start(config(), models, Tools::default(), journal, recovered)
+                    .unwrap();
             let snapshot = run_turn(&client).await;
             assert!(
-                !requests.borrow()[0]
-                    .messages
-                    .iter()
-                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+                !requests.borrow()[0].messages.iter().any(|message| message
+                    .content
+                    .contains("ORIGINAL_SENTINEL"))
             );
             assert!(
-                requests.borrow()[1]
-                    .messages
-                    .iter()
-                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+                requests.borrow()[1].messages.iter().any(|message| message
+                    .content
+                    .contains("ORIGINAL_SENTINEL"))
             );
             assert_eq!(snapshot.tools.len(), 2);
             assert_eq!(
@@ -456,7 +473,8 @@ async fn loopback_projection_scenario() {
         timeouts: Default::default(),
     })
     .unwrap();
-    let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
+    let models =
+        BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
     let path = root.path().join("idle-projection.jsonl");
     let (journal, empty) = Journal::open(&path).unwrap();
     let client = start(
@@ -483,7 +501,8 @@ async fn loopback_projection_scenario() {
         .as_mut()
         .unwrap()
         .last_used_ms = 0;
-    let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
+    let client =
+        start(config(), models, Tools::default(), journal, recovered).unwrap();
     let snapshot = run_turn(&client).await;
     let requests = server.await.unwrap();
     let records = snapshot
@@ -499,18 +518,12 @@ async fn loopback_projection_scenario() {
             usage.segments.iter().map(|part| part.tokens).sum::<usize>()
         );
         assert!(usage.estimated_parts);
-        assert!(
-            usage
-                .segments
-                .iter()
-                .any(|segment| { segment.part == ContextUsagePart::Current && segment.tokens > 0 })
-        );
-        assert!(
-            usage
-                .segments
-                .iter()
-                .any(|segment| { segment.part == ContextUsagePart::Runtime && segment.tokens > 0 })
-        );
+        assert!(usage.segments.iter().any(|segment| {
+            segment.part == ContextUsagePart::Current && segment.tokens > 0
+        }));
+        assert!(usage.segments.iter().any(|segment| {
+            segment.part == ContextUsagePart::Runtime && segment.tokens > 0
+        }));
     }
     assert!(
         requests[0]["messages"]
@@ -636,7 +649,9 @@ async fn read_http(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
         assert_ne!(count, 0);
         bytes.extend_from_slice(&buffer[..count]);
         assert!(bytes.len() < 256 * 1024);
-        let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+        let Some(end) =
+            bytes.windows(4).position(|window| window == b"\r\n\r\n")
+        else {
             continue;
         };
         let headers = String::from_utf8_lossy(&bytes[..end]);
@@ -649,7 +664,8 @@ async fn read_http(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -662,7 +678,10 @@ async fn explicit_historian_publishes_two_layers_outside_actor() {
             let mut snapshot = seed(root.path(), Snapshot::default());
             snapshot.sessions.get_mut(&2).unwrap().messages = (0..8)
                 .map(|index| {
-                    Message::text("assistant", format!("来源{index} {}", "证据".repeat(100)))
+                    Message::text(
+                        "assistant",
+                        format!("来源{index} {}", "证据".repeat(100)),
+                    )
                 })
                 .collect();
             let source_digest = digest(&snapshot.sessions[&2].messages[..4]);
@@ -701,16 +720,21 @@ async fn explicit_historian_publishes_two_layers_outside_actor() {
                 .command(Command::Compress { agent: 1 })
                 .await
                 .unwrap();
-            let published = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                let mut events = client.subscribe();
-                loop {
-                    let snapshot = client.snapshot().await.unwrap();
-                    if snapshot.sessions[&2].recovery.compartments.len() == 2 {
-                        return snapshot;
+            let published = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    let mut events = client.subscribe();
+                    loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if snapshot.sessions[&2].recovery.compartments.len()
+                            == 2
+                        {
+                            return snapshot;
+                        }
+                        events.recv().await.unwrap();
                     }
-                    events.recv().await.unwrap();
-                }
-            })
+                },
+            )
             .await
             .unwrap();
             assert_eq!(requests.borrow().len(), 2);

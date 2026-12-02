@@ -38,14 +38,19 @@ impl Fixture {
                 workspace: root.path().into(),
                 program: "python3".into(),
                 args: vec![
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/src/lsp/fake_server.py").into(),
+                    concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/src/lsp/fake_server.py"
+                    )
+                    .into(),
                     root.path().join("mode").to_str().unwrap().into(),
                     root.path().join("events").to_str().unwrap().into(),
                 ],
                 timeout_ms: 1500,
             }],
         };
-        let runtime = Some(install(&application, &tools, settings, true).unwrap());
+        let runtime =
+            Some(install(&application, &tools, settings, true).unwrap());
         let (progress, received) = tokio::sync::mpsc::channel(32);
         Self {
             root,
@@ -108,7 +113,8 @@ fn arguments() -> Value {
 async fn wait_request(path: &Path, method: &str) -> u32 {
     deadline(async {
         loop {
-            let events = tokio::fs::read_to_string(path).await.unwrap_or_default();
+            let events =
+                tokio::fs::read_to_string(path).await.unwrap_or_default();
             for line in events.lines() {
                 let event: Value = serde_json::from_str(line).unwrap();
                 if event["method"] == method {
@@ -177,11 +183,14 @@ async fn lsp_followup_cancel_reaps_and_rebuilds_server() {
         let tools = fixture.tools.clone();
         let context = fixture.context(cancel.clone());
         let spec = fixture.spec("lsp.hover");
-        let pending =
-            tokio::task::spawn_local(
-                async move { tools.execute(&spec, context, arguments()).await },
-            );
-        let pid = wait_request(&fixture.root.path().join("events"), "textDocument/hover").await;
+        let pending = tokio::task::spawn_local(async move {
+            tools.execute(&spec, context, arguments()).await
+        });
+        let pid = wait_request(
+            &fixture.root.path().join("events"),
+            "textDocument/hover",
+        )
+        .await;
         cancel.cancel();
         assert_eq!(deadline(pending).await.unwrap(), Err(Error::Cancelled));
         assert_reaped(pid);
@@ -223,7 +232,10 @@ async fn lsp_followup_malformed_frames_reap_server() {
             ("bad_json", Failure::Protocol),
         ] {
             let fixture = Fixture::new(mode).await;
-            assert_eq!(fixture.call("lsp.hover").await, Err(Error::Lsp(failure)));
+            assert_eq!(
+                fixture.call("lsp.hover").await,
+                Err(Error::Lsp(failure))
+            );
             let events = fixture.events().await;
             let pid = events[0]["pid"].as_u64().unwrap() as u32;
             assert_reaped(pid);
@@ -251,10 +263,9 @@ async fn lsp_followup_close_rejects_waiting_old_tool() {
         let (progress, mut received) = tokio::sync::mpsc::channel(8);
         context.progress = progress;
         let spec = fixture.spec("lsp.hover");
-        let pending =
-            tokio::task::spawn_local(
-                async move { tools.execute(&spec, context, arguments()).await },
-            );
+        let pending = tokio::task::spawn_local(async move {
+            tools.execute(&spec, context, arguments()).await
+        });
         assert!(deadline(received.recv()).await.unwrap().contains("waiting"));
         let runtime = fixture.runtime.take().unwrap();
         let close = tokio::task::spawn_local(runtime.close());

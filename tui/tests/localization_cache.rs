@@ -38,9 +38,11 @@ async fn check_long_history() {
         .await
         .unwrap();
     // 合同测试显式装配语法实现；正式宿主通过官方外置模块提供同一接口。
-    app.install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
-        .await
-        .unwrap();
+    app.install::<magumu_syntax_engine::Syntax>(
+        magumu_syntax_engine::SyntaxInputs {},
+    )
+    .await
+    .unwrap();
     let desktop = DesktopSession::mount(&client, Bindings::default())
         .await
         .unwrap();
@@ -74,8 +76,11 @@ async fn check_long_history() {
         .scope_root("test.locale", vec![CONTROL.into()])
         .await
         .unwrap();
-    let control =
-        LocaleControlClient::new(scope.require(CONTROL).await.unwrap(), scope.context()).unwrap();
+    let control = LocaleControlClient::new(
+        scope.require(CONTROL).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let before = statistics::snapshot();
     assert!(before.markdown > 0);
     assert!(before.highlight > 0);

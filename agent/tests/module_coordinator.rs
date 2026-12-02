@@ -1,7 +1,8 @@
 //! 连接级代理仍使用原 Actor，关闭唤醒长轮询并保留明确业务错误。
 use composition_compat::ExportObject;
 use magumu_agent::{
-    Application, Client, Command, Config, Journal, Model, ScriptedModel, Snapshot, Tools,
+    Application, Client, Command, Config, Journal, Model, ScriptedModel,
+    Snapshot, Tools,
     module_capabilities::coordinator::{
         self, Coordinator, CoordinatorClient, CoordinatorSessionClient,
     },
@@ -24,11 +25,15 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
                 .scope_root("acp-connection", vec![name.clone()])
                 .await
                 .unwrap();
-            let factory =
-                CoordinatorClient::new(owner.require(&name).await.unwrap(), owner.context())
-                    .unwrap();
+            let factory = CoordinatorClient::new(
+                owner.require(&name).await.unwrap(),
+                owner.context(),
+            )
+            .unwrap();
             let session = factory.open().await.unwrap();
-            let session = CoordinatorSessionClient::new(session.object, owner.context()).unwrap();
+            let session =
+                CoordinatorSessionClient::new(session.object, owner.context())
+                    .unwrap();
             let agent = session
                 .command(Command::CreateAgent {
                     name: "ACP".into(),
@@ -47,8 +52,9 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
             assert!(snapshot.agents.contains_key(&agent));
 
             let waiting = session.clone();
-            let pending =
-                tokio::task::spawn_local(async move { waiting.snapshot(Some(u64::MAX)).await });
+            let pending = tokio::task::spawn_local(async move {
+                waiting.snapshot(Some(u64::MAX)).await
+            });
             session.close().await.unwrap().unwrap();
             let result = tokio::time::timeout(Duration::from_secs(2), pending)
                 .await
@@ -64,8 +70,11 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
                 Err(magumu_agent::Error::Cancelled)
             ));
             let final_session = factory.open().await.unwrap();
-            let final_session =
-                CoordinatorSessionClient::new(final_session.object, owner.context()).unwrap();
+            let final_session = CoordinatorSessionClient::new(
+                final_session.object,
+                owner.context(),
+            )
+            .unwrap();
             final_session
                 .command(Command::CreateAgent {
                     name: "父关闭连接".into(),

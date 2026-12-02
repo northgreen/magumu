@@ -295,7 +295,10 @@ fn options_schema(responses: bool) -> serde_json::Value {
     cache.as_object_mut().unwrap().remove("$schema");
     if !responses {
         // 协议专属选项在目录Schema层即拒绝，和open时的语义校验一致。
-        cache["properties"].as_object_mut().unwrap().remove("responses");
+        cache["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("responses");
     }
     serde_json::json!({
         "description":"OpenAI协议连接选项；地址、凭据和超时由Provider公共字段控制。",

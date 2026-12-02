@@ -137,7 +137,9 @@ fn local(future: impl std::future::Future<Output = ()>) {
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(future));
 }
-async fn fixture(script: VecDeque<Result<Vec<ModelEvent>>>) -> (Client, tempfile::TempDir, Id) {
+async fn fixture(
+    script: VecDeque<Result<Vec<ModelEvent>>>,
+) -> (Client, tempfile::TempDir, Id) {
     fixture_config(Config::demo(), script).await
 }
 
@@ -230,10 +232,14 @@ async fn unlimited_steps_still_cancel_and_drain_real_model() {
                 })
                 .await
                 .unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
-                .await
-                .unwrap();
-            let revision = client.snapshot().await.unwrap().tasks[&task].revision;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                entered.notified(),
+            )
+            .await
+            .unwrap();
+            let revision =
+                client.snapshot().await.unwrap().tasks[&task].revision;
             client
                 .command(Command::Cancel {
                     task,
@@ -251,22 +257,24 @@ async fn unlimited_steps_still_cancel_and_drain_real_model() {
 }
 async fn wait(client: &Client, task: Id) -> Snapshot {
     let mut events = client.subscribe();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        loop {
-            let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tasks[&task].state.terminal()
-                || (snapshot.tasks[&task].state == TaskState::AwaitingReview
-                    && snapshot
-                        .agents
-                        .values()
-                        .all(|agent| agent.current != Some(task)))
-            {
-                return snapshot;
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                let snapshot = client.snapshot().await.unwrap();
+                if snapshot.tasks[&task].state.terminal()
+                    || (snapshot.tasks[&task].state
+                        == TaskState::AwaitingReview
+                        && snapshot
+                            .agents
+                            .values()
+                            .all(|agent| agent.current != Some(task)))
+                {
+                    return snapshot;
+                }
+                events.recv().await.unwrap();
             }
-            events.recv().await.unwrap();
-        }
-    })
-    .await;
+        })
+        .await;
     match result {
         Ok(snapshot) => snapshot,
         Err(error) => {

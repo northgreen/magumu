@@ -20,7 +20,10 @@ impl Bindings {
         Ok(self)
     }
     /// 可信启动装配注入剪贴板设置；普通Keymap文件无法启用OSC52。
-    pub fn with_clipboard(mut self, settings: crate::configuration::ClipboardSettings) -> Self {
+    pub fn with_clipboard(
+        mut self,
+        settings: crate::configuration::ClipboardSettings,
+    ) -> Self {
         self.clipboard = settings;
         self
     }
@@ -34,7 +37,9 @@ impl Bindings {
     /// 应用已解析的用户键位，保留具名动作编译检查。
     pub fn from_document(value: serde_json::Value) -> Result<Self> {
         if value.get("version").is_some() {
-            return Err(Error::Configuration("请删除Keymap根字段 version".into()));
+            return Err(Error::Configuration(
+                "请删除Keymap根字段 version".into(),
+            ));
         }
         let config = serde_json::from_value(value)?;
         let bindings = Self {
@@ -57,11 +62,10 @@ impl Bindings {
             config.overlay(user);
         }
         for action in ["ui.quit", "ui.cancel"] {
-            if !config
-                .global
-                .iter()
-                .any(|binding| binding.keys.len() == 1 && binding.action.as_deref() == Some(action))
-            {
+            if !config.global.iter().any(|binding| {
+                binding.keys.len() == 1
+                    && binding.action.as_deref() == Some(action)
+            }) {
                 return Err(Error::Configuration(format!(
                     "必须保留无条件入口：{action}"
                 )));

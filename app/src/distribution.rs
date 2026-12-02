@@ -62,7 +62,11 @@ impl fmt::Display for Error {
                 write!(formatter, "OfficialModuleMissing：{name}")
             }
             Self::BusyInstallation(path) => {
-                write!(formatter, "OfficialInstallationBusy：{}", path.display())
+                write!(
+                    formatter,
+                    "OfficialInstallationBusy：{}",
+                    path.display()
+                )
             }
             Self::ArtifactMissing(path) => {
                 write!(formatter, "OfficialArtifactMissing：{}", path.display(),)
@@ -71,7 +75,11 @@ impl fmt::Display for Error {
                 write!(formatter, "OfficialManifestInvalid：{reason}")
             }
             Self::Integrity(path) => {
-                write!(formatter, "OfficialArtifactIntegrity：{}", path.display(),)
+                write!(
+                    formatter,
+                    "OfficialArtifactIntegrity：{}",
+                    path.display(),
+                )
             }
             Self::Io { path, source } => {
                 write!(
@@ -137,21 +145,27 @@ impl ModuleArtifact {
     /// # Safety
     /// 调用者必须信任本发布物的原生代码，并通过原宿主组件图进行能力准入。
     /// 清单摘要只证明发布内容一致，既非数字签名，也非原生代码沙箱。
-    pub async unsafe fn open(&self) -> Result<composition_native::NativeLibrary, Error> {
+    pub async unsafe fn open(
+        &self,
+    ) -> Result<composition_native::NativeLibrary, Error> {
         // SAFETY: 信任义务由调用者承担；摘要在加载器的不可变副本上核对。
         let library = unsafe {
-            composition_native::NativeLibrary::open_isolated(&self.path, Some(&self.sha256)).await
+            composition_native::NativeLibrary::open_isolated(
+                &self.path,
+                Some(&self.sha256),
+            )
+            .await
         }
         .map_err(Error::Abi)?;
         if library.contract().interface != self.interface {
-            return Err(Error::Abi(composition_compat::Error::ContractMismatch(
-                format!(
+            return Err(Error::Abi(
+                composition_compat::Error::ContractMismatch(format!(
                     "官方模块 {} 需要 {}，实际为 {}",
                     self.name,
                     self.interface.key(),
                     library.contract().interface.key(),
-                ),
-            )));
+                )),
+            ));
         }
         Ok(library)
     }
@@ -159,20 +173,23 @@ impl ModuleArtifact {
 impl Installation {
     /// 从操作系统报告的真实可执行文件发现发布物；无项目或环境变量后备。
     pub fn current() -> Result<Self, Error> {
-        let executable = std::env::current_exe().map_err(|source| Error::Io {
-            path: PathBuf::from("<current-exe>"),
-            source,
-        })?;
+        let executable =
+            std::env::current_exe().map_err(|source| Error::Io {
+                path: PathBuf::from("<current-exe>"),
+                source,
+            })?;
         Self::from_executable(executable)
     }
     /// 从调用者明确指定的可信可执行文件冻结发布目录。
     ///
     /// 本入口用于部署检查和隔离测试；运行时应使用 [`Self::current`]。
     /// 链接先解析到最终可执行文件，故升级后的 current 链接无法迁移旧实例。
-    pub fn from_executable(executable: impl AsRef<Path>) -> Result<Self, Error> {
+    pub fn from_executable(
+        executable: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
         let executable = executable.as_ref();
-        let executable =
-            std::fs::canonicalize(executable).map_err(|source| io_error(executable, source))?;
+        let executable = std::fs::canonicalize(executable)
+            .map_err(|source| io_error(executable, source))?;
         if !executable.is_file() {
             return Err(invalid("可信可执行文件须为常规文件"));
         }
@@ -182,8 +199,8 @@ impl Installation {
             .to_owned();
         let path = root.join(MANIFEST);
         let bytes = manifest_bytes(&path)?;
-        let document: Manifest =
-            serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
+        let document: Manifest = serde_json::from_slice(&bytes)
+            .map_err(|error| invalid(error.to_string()))?;
         document.validate()?;
         Ok(Self { root, document })
     }
@@ -210,18 +227,20 @@ impl Installation {
         let mut path = self.root.clone();
         for part in Path::new(&module.path).components() {
             path.push(part);
-            let metadata = std::fs::symlink_metadata(&path).map_err(|source| {
-                if source.kind() == io::ErrorKind::NotFound {
-                    Error::ArtifactMissing(path.clone())
-                } else {
-                    io_error(&path, source)
-                }
-            })?;
+            let metadata =
+                std::fs::symlink_metadata(&path).map_err(|source| {
+                    if source.kind() == io::ErrorKind::NotFound {
+                        Error::ArtifactMissing(path.clone())
+                    } else {
+                        io_error(&path, source)
+                    }
+                })?;
             if metadata.file_type().is_symlink() {
                 return Err(Error::Integrity(path));
             }
         }
-        let metadata = std::fs::metadata(&path).map_err(|source| io_error(&path, source))?;
+        let metadata = std::fs::metadata(&path)
+            .map_err(|source| io_error(&path, source))?;
         if !metadata.is_file() || metadata.len() != entry.size {
             return Err(Error::Integrity(path));
         }
@@ -267,7 +286,10 @@ struct ModuleEntry {
 }
 impl Manifest {
     fn validate(&self) -> Result<(), Error> {
-        if self.format != 1 || self.files.is_empty() || self.files.len() > 65_536 {
+        if self.format != 1
+            || self.files.is_empty()
+            || self.files.len() > 65_536
+        {
             return Err(invalid("发布版本或文件数量无效"));
         }
         for (path, file) in &self.files {
@@ -351,7 +373,9 @@ fn manifest_bytes(path: &Path) -> Result<Vec<u8>, Error> {
     }
     Ok(bytes)
 }
-fn unique_files<'de, D>(deserializer: D) -> Result<BTreeMap<String, FileEntry>, D::Error>
+fn unique_files<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, FileEntry>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -366,9 +390,13 @@ where
             M: de::MapAccess<'de>,
         {
             let mut files = BTreeMap::new();
-            while let Some((name, entry)) = map.next_entry::<String, FileEntry>()? {
+            while let Some((name, entry)) =
+                map.next_entry::<String, FileEntry>()?
+            {
                 if files.insert(name.clone(), entry).is_some() {
-                    return Err(de::Error::custom(format!("发布路径重复：{name}")));
+                    return Err(de::Error::custom(format!(
+                        "发布路径重复：{name}"
+                    )));
                 }
             }
             Ok(files)

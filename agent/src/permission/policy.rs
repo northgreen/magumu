@@ -13,13 +13,18 @@ pub(crate) struct PolicyMatcher {
     roles: std::cell::RefCell<Vec<(Vec<Rule>, CompiledRules)>>,
 }
 impl PolicyMatcher {
-    pub(crate) fn compile(policy: &ApprovalPolicy, user: &[Rule]) -> Result<Self> {
+    pub(crate) fn compile(
+        policy: &ApprovalPolicy,
+        user: &[Rule],
+    ) -> Result<Self> {
         Ok(Self {
             workspace: CompiledRules::compile(&policy.workspace.permissions)?,
             agents: policy
                 .agents
                 .iter()
-                .map(|(id, settings)| Ok((*id, CompiledRules::compile(&settings.permissions)?)))
+                .map(|(id, settings)| {
+                    Ok((*id, CompiledRules::compile(&settings.permissions)?))
+                })
                 .collect::<Result<_>>()?,
             user: CompiledRules::compile(user)?,
             defaults: Default::default(),
@@ -47,7 +52,9 @@ impl PolicyMatcher {
                 return Ok(Some(rule_decision(matched, source, revision)));
             }
         }
-        if let Some(decision) = self.role_decision(role, spec, input, root, revision)? {
+        if let Some(decision) =
+            self.role_decision(role, spec, input, root, revision)?
+        {
             return Ok(Some(decision));
         }
         if let Some(matched) = self.user.matches(&spec.name, input, root)? {
@@ -63,7 +70,9 @@ impl PolicyMatcher {
                 }
                 cache.insert(key.clone(), CompiledRules::compile(rules)?);
             }
-            if let Some(matched) = cache[&key].matches(&spec.name, input, root)? {
+            if let Some(matched) =
+                cache[&key].matches(&spec.name, input, root)?
+            {
                 return Ok(Some(rule_decision(matched, "tool", revision)));
             }
         }
@@ -118,7 +127,11 @@ fn rule_decision(matched: RuleMatch, source: &str, revision: u64) -> Decision {
 }
 impl crate::coordinator::Engine {
     /// 确认要求属于当前主体及任务上限，不能由子角色的免确认设置覆盖。
-    pub(crate) fn confirmation_required(&self, run: Id, spec: &ToolSpec) -> Result<bool> {
+    pub(crate) fn confirmation_required(
+        &self,
+        run: Id,
+        spec: &ToolSpec,
+    ) -> Result<bool> {
         if matches!(
             spec.permission,
             crate::Permission::Execute | crate::Permission::Manage
@@ -136,7 +149,8 @@ impl crate::coordinator::Engine {
             return Ok(false);
         }
         let owner = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        let subject = self.snapshot.subject(owner.agent).ok_or(Error::Cancelled)?;
+        let subject =
+            self.snapshot.subject(owner.agent).ok_or(Error::Cancelled)?;
         if self.role_of(&subject.role)?.confirm_write {
             return Ok(true);
         }
@@ -154,7 +168,8 @@ impl crate::coordinator::Engine {
                 return Ok(true);
             }
             if let Some(agent) = task.assigned {
-                let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
+                let subject =
+                    self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
                 if self.role_of(&subject.role)?.confirm_write {
                     return Ok(true);
                 }
@@ -173,13 +188,16 @@ impl crate::coordinator::Engine {
     ) -> Result<Option<crate::ApprovalSource>> {
         let root = &self
             .snapshot
-            .subject(self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?.agent)
+            .subject(
+                self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?.agent,
+            )
             .ok_or(Error::Cancelled)?
             .workspace;
         let mut current = run;
         let mut source = None;
         loop {
-            let owner = self.snapshot.runs.get(&current).ok_or(Error::Cancelled)?;
+            let owner =
+                self.snapshot.runs.get(&current).ok_or(Error::Cancelled)?;
             let input = json!({
                 "arguments": call.arguments,
                 "workspace": root.to_str(),
@@ -190,14 +208,20 @@ impl crate::coordinator::Engine {
                 "generation": spec.generation,
                 "permission": spec.permission,
             });
-            for (agent, decision) in
-                self.domain_decisions((owner.agent, owner.task), spec, &input, root)?
-            {
+            for (agent, decision) in self.domain_decisions(
+                (owner.agent, owner.task),
+                spec,
+                &input,
+                root,
+            )? {
                 match decision {
                     Decision::Deny(_) => return Ok(None),
                     Decision::Ask => {
-                        let Some(grant) = self.automatic_source(agent, &spec.name, &call.arguments)
-                        else {
+                        let Some(grant) = self.automatic_source(
+                            agent,
+                            &spec.name,
+                            &call.arguments,
+                        ) else {
                             return Ok(None);
                         };
                         source.get_or_insert(grant);
@@ -299,7 +323,9 @@ impl crate::coordinator::Engine {
             Decision::Allow { .. } => Ok(()),
             Decision::Ask => {
                 if self.auto_grants.contains_key(&(run, call.id.clone()))
-                    && self.automatic_permission_source(run, spec, call)?.is_none()
+                    && self
+                        .automatic_permission_source(run, spec, call)?
+                        .is_none()
                 {
                     return Err(PermissionDenied::error(
                         DenialKind::Stale,
@@ -357,7 +383,8 @@ impl crate::coordinator::Engine {
             .ok_or(Error::Cancelled)?
             .workspace
             .clone();
-        let mut decision = self.review_permission((agent, task, run), &root, spec, call)?;
+        let mut decision =
+            self.review_permission((agent, task, run), &root, spec, call)?;
         if matches!(decision, Decision::Deny(_)) {
             return Ok(decision);
         }
@@ -365,7 +392,8 @@ impl crate::coordinator::Engine {
         while let Some(domain) = self.snapshot.subagents.get(&current) {
             let parent = self.run_of(domain.parent_run)?;
             let (id, agent, task) = (parent.id, parent.agent, parent.task);
-            let inherited = self.review_permission((agent, task, id), &root, spec, call)?;
+            let inherited =
+                self.review_permission((agent, task, id), &root, spec, call)?;
             if matches!(inherited, Decision::Deny(_)) {
                 return Ok(inherited);
             }
@@ -395,10 +423,15 @@ impl crate::coordinator::Engine {
             "generation": spec.generation,
             "permission": spec.permission,
         });
-        let decision = self.intersect_domain_decisions((agent, task), spec, &input, root)?;
+        let decision =
+            self.intersect_domain_decisions((agent, task), spec, &input, root)?;
         let (state, source, rule) = match &decision {
-            Decision::Allow { source, rule } => ("allow", source.clone(), rule.clone()),
-            Decision::Deny(denied) => ("deny", denied.source.label().into(), denied.rule.clone()),
+            Decision::Allow { source, rule } => {
+                ("allow", source.clone(), rule.clone())
+            }
+            Decision::Deny(denied) => {
+                ("deny", denied.source.label().into(), denied.rule.clone())
+            }
             Decision::Ask => ("ask", "default".into(), None),
         };
         let audit = &mut self.snapshot.approval.audit;

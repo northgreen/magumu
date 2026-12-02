@@ -37,7 +37,8 @@ impl Publication {
     ) -> crate::Result<()> {
         let thread = std::thread::current().id();
         let mut registered = self.0.local.lock().expect("发布线程锁");
-        if self.is_visible() || registered.is_some_and(|owner| owner != thread) {
+        if self.is_visible() || registered.is_some_and(|owner| owner != thread)
+        {
             return Err(crate::Error::InvalidDiscoveryBatch);
         }
         *registered = Some(thread);
@@ -73,8 +74,12 @@ impl Publication {
             return Err(crate::Error::InvalidDiscoveryBatch);
         }
         LOCAL.with_borrow(|local| {
-            for participant in local.get(&self.local_key()).into_iter().flatten() {
-                if !resources.insert(Arc::as_ptr(&participant.resource.0) as usize) {
+            for participant in
+                local.get(&self.local_key()).into_iter().flatten()
+            {
+                if !resources
+                    .insert(Arc::as_ptr(&participant.resource.0) as usize)
+                {
                     return Err(crate::Error::InvalidDiscoveryBatch);
                 }
                 (participant.check)()?;
@@ -83,7 +88,8 @@ impl Publication {
         })
     }
     pub(super) fn local_apply(&self) {
-        let entries = LOCAL.with_borrow_mut(|local| local.remove(&self.local_key()));
+        let entries =
+            LOCAL.with_borrow_mut(|local| local.remove(&self.local_key()));
         for entry in entries.into_iter().flatten() {
             (entry.apply)();
         }
@@ -107,9 +113,11 @@ mod tests {
             Err(crate::Error::InvalidDiscoveryBatch)
         );
         let foreign = first.clone();
-        let result = std::thread::spawn(move || foreign.local_validate(&mut Default::default()))
-            .join()
-            .unwrap();
+        let result = std::thread::spawn(move || {
+            foreign.local_validate(&mut Default::default())
+        })
+        .join()
+        .unwrap();
         assert_eq!(result, Err(crate::Error::InvalidDiscoveryBatch));
         assert!(!first.is_visible());
         assert!(!second.is_visible());

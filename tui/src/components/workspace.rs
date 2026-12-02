@@ -11,7 +11,11 @@ struct DefaultWorkspace {
 }
 #[component_interface(namespace = "ui", name = "workspace", version = 1)]
 impl DefaultWorkspace {
-    pub async fn select(&self, context: GuestContext, index: u8) -> composition_compat::Result<()> {
+    pub async fn select(
+        &self,
+        context: GuestContext,
+        index: u8,
+    ) -> composition_compat::Result<()> {
         self.control.in_context(context).select(index).await
     }
 }
@@ -19,11 +23,16 @@ impl DefaultWorkspace {
 fn contract() -> Contract {
     DefaultWorkspace::contract()
 }
-pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+) -> Result<()> {
     application
         .install_in::<DefaultWorkspace>(root, DefaultWorkspaceInputs {})
         .await
-        .map_err(|error| Error::Protocol(format!("默认工作区装配失败：{error}")))?;
+        .map_err(|error| {
+            Error::Protocol(format!("默认工作区装配失败：{error}"))
+        })?;
     Ok(())
 }
 async fn initialize_workspace(

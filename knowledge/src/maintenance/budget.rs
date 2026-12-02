@@ -17,7 +17,11 @@ pub struct SpendingStatus {
 }
 impl KnowledgeStore {
     /// 记录 model 的实际输入 usage，不修改预留；超出 SQLite 范围为 Budget
-    pub fn record_semantic_usage(&self, model: &str, input_tokens: u64) -> Result<()> {
+    pub fn record_semantic_usage(
+        &self,
+        model: &str,
+        input_tokens: u64,
+    ) -> Result<()> {
         if input_tokens > i64::MAX as u64 {
             return Err(Error::Budget);
         }
@@ -30,7 +34,11 @@ impl KnowledgeStore {
     /// 按 now_ms/window_ms 读取当前预留桶及全库 usage 累计
     ///
     /// 零窗口为 Invalid；只读查询，不创建桶或触发维护
-    pub fn spending_status(&self, window_ms: u64, now_ms: u64) -> Result<SpendingStatus> {
+    pub fn spending_status(
+        &self,
+        window_ms: u64,
+        now_ms: u64,
+    ) -> Result<SpendingStatus> {
         use rusqlite::OptionalExtension;
         if window_ms == 0 {
             return Err(Error::Invalid("空费用时间窗".into()));
@@ -71,20 +79,26 @@ impl KnowledgeStore {
     ///
     /// 按 config 和 now_ms 返回 (预留 token, 微货币)，溢出或超限为 Budget
     /// BEGIN IMMEDIATE 内核对和增加窗口累计，跨进程不能分别通过同一余额
-    pub fn reserve_budget(&self, config: &MaintenanceConfig, now_ms: u64) -> Result<(u64, u64)> {
+    pub fn reserve_budget(
+        &self,
+        config: &MaintenanceConfig,
+        now_ms: u64,
+    ) -> Result<(u64, u64)> {
         super::config::validate_config(config)?;
         let tokens = config.max_request_tokens;
         let money = reserve_money(config)?;
         let window = now_ms / config.window_ms;
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT OR IGNORE INTO spending VALUES(?1,0,0)", [window])?;
         let (used_tokens, used_money): (u64, u64) = tx.query_row(
             "SELECT tokens,money FROM spending WHERE window=?1",
             [window],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let total_tokens = used_tokens.checked_add(tokens).ok_or(Error::Budget)?;
+        let total_tokens =
+            used_tokens.checked_add(tokens).ok_or(Error::Budget)?;
         let total_money = used_money.checked_add(money).ok_or(Error::Budget)?;
         if total_tokens > config.window_tokens
             || total_money > i64::MAX as u64
@@ -105,10 +119,13 @@ impl KnowledgeStore {
 fn reserve_money(config: &MaintenanceConfig) -> Result<u64> {
     match config.price_per_million_micros {
         Some(price) => u64::try_from(
-            (u128::from(config.max_request_tokens) * u128::from(price)).div_ceil(1_000_000),
+            (u128::from(config.max_request_tokens) * u128::from(price))
+                .div_ceil(1_000_000),
         )
         .map_err(|_| Error::Budget),
-        None if config.window_money_micros.is_some() => Err(Error::UnknownPrice),
+        None if config.window_money_micros.is_some() => {
+            Err(Error::UnknownPrice)
+        }
         None => Ok(0),
     }
 }

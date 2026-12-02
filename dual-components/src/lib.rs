@@ -36,7 +36,12 @@ pub struct Greeter {
     #[state]
     state: Rc<State>,
 }
-#[component_interface(namespace = "dual", name = "greeter", version = 1, portable)]
+#[component_interface(
+    namespace = "dual",
+    name = "greeter",
+    version = 1,
+    portable
+)]
 impl Greeter {
     /// 回显完整整数和文本；保留 u64 精度
     pub fn echo(&self, text: String, number: u64) -> Result<(String, u64)> {
@@ -115,7 +120,10 @@ pub struct Echo {
     #[state]
     state: Rc<State>,
 }
-async fn initialize(instance: Echo, context: CallContext) -> Result<CallEffect<Echo>> {
+async fn initialize(
+    instance: Echo,
+    context: CallContext,
+) -> Result<CallEffect<Echo>> {
     instance
         .greeter
         .in_context(context.clone())
@@ -142,7 +150,10 @@ async fn initialize(instance: Echo, context: CallContext) -> Result<CallEffect<E
 fn contracts() -> Vec<composition_compat::Contract> {
     vec![Echo::contract(), Audit::contract()]
 }
-fn exports(instance: Rc<Echo>, context: CallContext) -> Result<Vec<ServiceObject>> {
+fn exports(
+    instance: Rc<Echo>,
+    context: CallContext,
+) -> Result<Vec<ServiceObject>> {
     Ok(vec![
         context.publish(instance.clone())?,
         context.publish(Rc::new(Audit { instance }))?,
@@ -159,19 +170,29 @@ fn children(inputs: &EchoInputs) -> Result<Vec<PreparedComponent>> {
 #[component_interface(namespace = "dual", name = "echo", version = 1, portable)]
 impl Echo {
     /// 同一调用上下文交错驱动两个依赖请求，不暴露底层 busy 状态
-    pub async fn parallel(&self, context: CallContext) -> Result<(String, String)> {
+    pub async fn parallel(
+        &self,
+        context: CallContext,
+    ) -> Result<(String, String)> {
         let left = self.greeter.in_context(context.clone());
         let right = self.greeter.in_context(context);
         pair(left.echo("left".into(), 1), right.echo("right".into(), 2)).await
     }
     /// 先发出 started 信号，再经宿主计时获取资源；用于取消和排空验证
-    pub async fn delayed(&self, context: CallContext) -> Result<CallEffect<u64>> {
+    pub async fn delayed(
+        &self,
+        context: CallContext,
+    ) -> Result<CallEffect<u64>> {
         self.state.started.set(true);
         context.sleep(30).await?;
         self.acquire()
     }
     /// 经注入依赖返回问候；整数固定为 u64::MAX，验证无 JSON 中转损失
-    pub async fn greet(&self, context: CallContext, text: String) -> Result<(String, u64)> {
+    pub async fn greet(
+        &self,
+        context: CallContext,
+        text: String,
+    ) -> Result<(String, u64)> {
         let _ = (&self.greeter_name, &self.same_greeter, self.with_child);
         self.greeter
             .in_context(context)
@@ -280,7 +301,12 @@ impl Echo {
 pub struct Counter {
     state: Rc<State>,
 }
-#[component_interface(namespace = "dual", name = "counter", version = 1, portable)]
+#[component_interface(
+    namespace = "dual",
+    name = "counter",
+    version = 1,
+    portable
+)]
 impl Counter {
     /// 当前 Echo 尚未回收的资源数
     pub fn live(&self) -> Result<u64> {
@@ -292,7 +318,12 @@ impl Counter {
 pub struct Audit {
     instance: Rc<Echo>,
 }
-#[component_interface(namespace = "dual", name = "audit", version = 1, portable)]
+#[component_interface(
+    namespace = "dual",
+    name = "audit",
+    version = 1,
+    portable
+)]
 impl Audit {
     /// 异步调用是否已进入延迟阶段
     pub fn started(&self) -> Result<bool> {
@@ -316,7 +347,12 @@ pub struct Child {
     #[input]
     label: String,
 }
-#[component_interface(namespace = "dual", name = "child", version = 1, portable)]
+#[component_interface(
+    namespace = "dual",
+    name = "child",
+    version = 1,
+    portable
+)]
 impl Child {
     /// 返回冻结输入中的标签
     pub fn label(&self) -> Result<String> {

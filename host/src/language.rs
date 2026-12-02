@@ -4,7 +4,8 @@
 //! 旧工厂/VM沿原代次完成调用和清理，不迁移对象、不重放脚本顶层副作用
 use crate::*;
 use composition_compat::{
-    Definition, Effect, Endpoint, Interfaces, Kernel, Object, Value, language as protocol,
+    Definition, Effect, Endpoint, Interfaces, Kernel, Object, Value,
+    language as protocol,
 };
 /// 固定原Backend代次的编译工厂；不是对“当前同名语言服务”的延迟查询
 #[derive(Clone)]
@@ -39,11 +40,15 @@ impl Application {
             )?;
             let description = backend.describe().await?;
             if description.name != name {
-                return Err(Error::InvalidDefinition("语言后端名称不匹配".into()));
+                return Err(Error::InvalidDefinition(
+                    "语言后端名称不匹配".into(),
+                ));
             }
             description.check(&request)?;
             let factory = backend.prepare(request.clone()).await?.object;
-            if factory.fingerprint() != protocol::factory_contract().fingerprint()? {
+            if factory.fingerprint()
+                != protocol::factory_contract().fingerprint()?
+            {
                 return Err(Error::ContractMismatch("language factory".into()));
             }
             let mut request = request;
@@ -62,7 +67,11 @@ impl Application {
 }
 impl Compiled {
     /// 创建以Null为实例输入的激活端点，仍绑定原编译工厂代次
-    pub fn endpoint(&self, application: &Application, interfaces: Interfaces) -> Result<Endpoint> {
+    pub fn endpoint(
+        &self,
+        application: &Application,
+        interfaces: Interfaces,
+    ) -> Result<Endpoint> {
         self.endpoint_with_inputs(application, interfaces, Value::Null)
     }
     /// inputs固定于本次prepare；每次激活克隆值，不重新求值动态身份或后端选项
@@ -82,7 +91,8 @@ impl Compiled {
             Box::pin(async move {
                 let caller = caller.with_interfaces(interfaces.clone());
                 let lease = compiled.factory.pin_owner().await?;
-                let lease = std::rc::Rc::new(std::cell::RefCell::new(Some(lease)));
+                let lease =
+                    std::rc::Rc::new(std::cell::RefCell::new(Some(lease)));
                 let guard = app.executor().endpoint(move |_, _| {
                     let lease = lease.clone();
                     Box::pin(async move {
@@ -99,7 +109,8 @@ impl Compiled {
                 })?;
                 // 最先登记、最后释放，确保根关闭时语言代次晚于VM逆操作结束
                 caller.invoke(guard, Value::Null).await?;
-                let mut loader = composition_compat::Loader::new(app.executor(), interfaces);
+                let mut loader =
+                    composition_compat::Loader::new(app.executor(), interfaces);
                 loader.backend(
                     &compiled.backend,
                     Forward {
@@ -108,7 +119,8 @@ impl Compiled {
                     },
                 )?;
                 let loader = std::rc::Rc::new(loader);
-                let kernel = Kernel::new(loader, app.executor()).context(caller.clone())?;
+                let kernel = Kernel::new(loader, app.executor())
+                    .context(caller.clone())?;
                 let factory = protocol::FactoryInterfaceClient::new(
                     compiled.factory.clone(),
                     caller.clone(),
@@ -134,7 +146,10 @@ impl Compiled {
         definition: Definition,
         interfaces: Interfaces,
     ) -> Result<composition_core::Component> {
-        let loader = composition_compat::Loader::new(application.executor(), interfaces.clone());
+        let loader = composition_compat::Loader::new(
+            application.executor(),
+            interfaces.clone(),
+        );
         loader.from_factory(definition, self.endpoint(application, interfaces)?)
     }
 }
@@ -159,9 +174,14 @@ impl composition_compat::Backend for Forward {
                 request.name = definition.name;
                 request.source = definition.source;
                 let next = application
-                    .prepare_language(&compiled.backend, compiled.version, request)
+                    .prepare_language(
+                        &compiled.backend,
+                        compiled.version,
+                        request,
+                    )
                     .await?;
-                let endpoint = next.endpoint(&application, context.interfaces())?;
+                let endpoint =
+                    next.endpoint(&application, context.interfaces())?;
                 let value = context.invoke(endpoint, Value::Null).await?;
                 Ok(Effect::read(value))
             })

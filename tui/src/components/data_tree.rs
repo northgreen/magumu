@@ -62,7 +62,10 @@ pub(crate) fn string_size(text: &str) -> usize {
 }
 
 /// 内容缓存标识直接遍历数据树，不构造JSON文本或临时DTO
-pub(crate) fn hash(value: &serde_json::Value, state: &mut impl std::hash::Hasher) {
+pub(crate) fn hash(
+    value: &serde_json::Value,
+    state: &mut impl std::hash::Hasher,
+) {
     use std::hash::Hash;
     std::mem::discriminant(value).hash(state);
     match value {
@@ -86,7 +89,10 @@ pub(crate) fn hash(value: &serde_json::Value, state: &mut impl std::hash::Hasher
     }
 }
 
-pub(crate) fn hash_protocol(value: &Value, state: &mut impl std::hash::Hasher) -> Result<()> {
+pub(crate) fn hash_protocol(
+    value: &Value,
+    state: &mut impl std::hash::Hasher,
+) -> Result<()> {
     use std::hash::Hash;
     std::mem::discriminant(value).hash(state);
     match value {

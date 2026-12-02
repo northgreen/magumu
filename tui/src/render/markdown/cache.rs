@@ -65,7 +65,12 @@ impl Cache {
     fn find(&self, source: &str, live: bool) -> Option<Arc<Entry>> {
         self.find_owned(source, live, 0)
     }
-    fn find_owned(&self, source: &str, live: bool, owner: u64) -> Option<Arc<Entry>> {
+    fn find_owned(
+        &self,
+        source: &str,
+        live: bool,
+        owner: u64,
+    ) -> Option<Arc<Entry>> {
         self.entries
             .iter()
             .cloned()
@@ -76,7 +81,11 @@ impl Cache {
                     && entry.source.text == source
             })
     }
-    fn insert(&mut self, source: Source, blocks: Vec<NativeBlock>) -> Arc<Entry> {
+    fn insert(
+        &mut self,
+        source: Source,
+        blocks: Vec<NativeBlock>,
+    ) -> Arc<Entry> {
         self.pending.retain(|entry| entry.strong_count() > 0);
         // 仅同一Run的旧活跃版本可被替换；前缀相同不意味着同一个流
         if let Some(run) = source.run {
@@ -133,7 +142,10 @@ pub(crate) async fn needs_renderer(
                 source.live,
                 source.owner,
             );
-            existing.map_or_else(|| contains_mermaid(&source.text), |entry| entry.mermaid)
+            existing.map_or_else(
+                || contains_mermaid(&source.text),
+                |entry| entry.mermaid,
+            )
         });
         (sources, found)
     })
@@ -163,7 +175,8 @@ fn line_bytes(line: &Line<'_>) -> usize {
             .sum::<usize>()
 }
 fn lines_bytes(lines: &[Line<'_>], capacity: usize) -> usize {
-    capacity * std::mem::size_of::<Line<'_>>() + lines.iter().map(line_bytes).sum::<usize>()
+    capacity * std::mem::size_of::<Line<'_>>()
+        + lines.iter().map(line_bytes).sum::<usize>()
 }
 fn block_bytes(block: &NativeBlock) -> usize {
     let table = block.table.as_ref().map_or(0, |table| {
@@ -185,7 +198,11 @@ fn block_bytes(block: &NativeBlock) -> usize {
         + 3 * (std::mem::size_of::<Vec<usize>>() + 2 * std::mem::size_of::<usize>())
 }
 /// 等待中的新正文先安全显示原文；缓存未命中绝不在收键线程解析
-pub(crate) fn ready(source: &str, live: bool, owner: u64) -> Arc<Vec<NativeBlock>> {
+pub(crate) fn ready(
+    source: &str,
+    live: bool,
+    owner: u64,
+) -> Arc<Vec<NativeBlock>> {
     if let Some(entry) = cache()
         .lock()
         .expect("markdown cache")
@@ -205,7 +222,9 @@ pub(crate) fn ready(source: &str, live: bool, owner: u64) -> Arc<Vec<NativeBlock
 }
 /// 缓存拥有的展开成本不超过8MiB；超预算当前结果随Prepared租约释放
 #[cfg(test)]
-pub(crate) async fn prepare(sources: Vec<Source>) -> magumu_agent::Result<Prepared> {
+pub(crate) async fn prepare(
+    sources: Vec<Source>,
+) -> magumu_agent::Result<Prepared> {
     prepare_guarded(sources, None).await
 }
 #[cfg(test)]
@@ -225,10 +244,14 @@ pub(crate) async fn prepare_syntax(
         return Ok(Prepared { _entries: entries });
     }
     tokio::task::spawn_blocking(move || {
-        super::highlight::with_snapshot(syntax, || prepare_missing(entries, missing, preparation))
+        super::highlight::with_snapshot(syntax, || {
+            prepare_missing(entries, missing, preparation)
+        })
     })
     .await
-    .map_err(|error| magumu_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
+    .map_err(|error| {
+        magumu_agent::Error::Protocol(format!("Markdown排版任务失败：{error}"))
+    })
 }
 /// backend绑定core提供者代次；替换后不能沿用仅正文相同的旧几何
 pub(crate) async fn prepare_renderer(
@@ -277,9 +300,14 @@ pub(crate) async fn prepare_renderer(
     tokio::task::spawn_blocking(move || {
         let mut entries = entries;
         for source in missing {
-            let blocks = super::highlight::with_snapshot(syntax.clone(), || {
-                render_diagrams(&source.text, source.live, Some(diagrams.clone()))
-            });
+            let blocks =
+                super::highlight::with_snapshot(syntax.clone(), || {
+                    render_diagrams(
+                        &source.text,
+                        source.live,
+                        Some(diagrams.clone()),
+                    )
+                });
             let mut cache = cache().lock().expect("markdown cache");
             if cache.generation != generation || !preparation.accepts() {
                 break;
@@ -353,7 +381,9 @@ fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
         sources
             .into_iter()
             .filter(|source| {
-                if let Some(entry) = cache.find_owned(&source.text, source.live, source.owner) {
+                if let Some(entry) =
+                    cache.find_owned(&source.text, source.live, source.owner)
+                {
                     entries.push(entry);
                     false
                 } else {
@@ -397,7 +427,8 @@ fn prepare_missing(
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn owner_cleanup_releases_its_budget_without_removing_other_desktops() {
+    async fn owner_cleanup_releases_its_budget_without_removing_other_desktops()
+    {
         let owner = new_owner();
         let other = new_owner();
         let make = |owner| Source {
@@ -425,7 +456,8 @@ mod tests {
         };
         let prepared = prepare(vec![make("plain ```MeR")]).await.unwrap();
         for _ in 0..3 {
-            let (_, found) = needs_renderer(vec![make("plain ```MeR")]).await.unwrap();
+            let (_, found) =
+                needs_renderer(vec![make("plain ```MeR")]).await.unwrap();
             assert!(!found);
         }
         let (_, found) = needs_renderer(vec![make("plain ```MeRMAID\nA-->B")])
@@ -439,7 +471,8 @@ mod tests {
         drop(prepared);
     }
     #[test]
-    fn diagram_cache_owner_isolates_equal_sources_runs_and_runtime_binding_numbers() {
+    fn diagram_cache_owner_isolates_equal_sources_runs_and_runtime_binding_numbers()
+     {
         let mut cache = Cache::default();
         for owner in [41, 42] {
             cache.insert(
@@ -643,9 +676,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preparation_preserves_final_markdown_when_batch_exceeds_resident_budget() {
+    async fn preparation_preserves_final_markdown_when_batch_exceeds_resident_budget()
+     {
         let texts = (0..40)
-            .map(|index| format!("source-{index}\n{}", "**最终完整正文**\n".repeat(1000)))
+            .map(|index| {
+                format!("source-{index}\n{}", "**最终完整正文**\n".repeat(1000))
+            })
             .collect::<Vec<_>>();
         let sources = texts
             .iter()

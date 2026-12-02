@@ -11,7 +11,8 @@ impl SkillCatalog {
         project_settings: bool,
         reader: Option<Reader>,
     ) -> SourceResult<Self> {
-        let catalog = Self::empty(global, project, settings, project_settings, reader)?;
+        let catalog =
+            Self::empty(global, project, settings, project_settings, reader)?;
         catalog.reload_async().await?;
         Ok(catalog)
     }
@@ -24,13 +25,16 @@ impl SkillCatalog {
             let current = self.current.borrow();
             (current.snapshot.generation, current.trusted)
         };
-        let generation = previous
-            .checked_add(1)
-            .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, &self.global))?;
-        let snapshot = Rc::new(self.discover_managed(generation, trusted, reader).await?);
-        let global = Rc::new(self.discover_managed(generation, false, reader).await?);
+        let generation = previous.checked_add(1).ok_or_else(|| {
+            SourceError::new(SourceErrorKind::InvalidScope, &self.global)
+        })?;
+        let snapshot =
+            Rc::new(self.discover_managed(generation, trusted, reader).await?);
+        let global =
+            Rc::new(self.discover_managed(generation, false, reader).await?);
         let mut current = self.current.borrow_mut();
-        if current.snapshot.generation != previous || current.trusted != trusted {
+        if current.snapshot.generation != previous || current.trusted != trusted
+        {
             return Err(SourceError::new(
                 SourceErrorKind::ChangedDuringRead,
                 &self.global,
@@ -63,35 +67,55 @@ impl SkillCatalog {
                 &root
             };
             if root.symlink_metadata().is_ok() {
-                let canonical = super::super::files::trusted_path(&root, anchor)?;
+                let canonical =
+                    super::super::files::trusted_path(&root, anchor)?;
                 if !roots.insert(canonical) {
                     continue;
                 }
             }
-            let paths =
-                document::discover_documents_with(&root, &mut budget, false, &reader.extensions())?;
+            let paths = document::discover_documents_with(
+                &root,
+                &mut budget,
+                false,
+                &reader.extensions(),
+            )?;
             for path in paths {
-                let (skill, canonical) = if super::super::formats::supported(&path) {
-                    document::metadata(&path, &root)?
-                } else {
-                    let (prefix, canonical) = super::super::files::read_prefix(&path, &root)?;
-                    let output = reader.read(&canonical, prefix, Kind::Skill, true).await?;
-                    let metadata = output
-                        .metadata
-                        .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidReader, &path))?;
-                    (document::from_reader(metadata, &canonical)?, canonical)
-                };
+                let (skill, canonical) =
+                    if super::super::formats::supported(&path) {
+                        document::metadata(&path, &root)?
+                    } else {
+                        let (prefix, canonical) =
+                            super::super::files::read_prefix(&path, &root)?;
+                        let output = reader
+                            .read(&canonical, prefix, Kind::Skill, true)
+                            .await?;
+                        let metadata = output.metadata.ok_or_else(|| {
+                            SourceError::new(
+                                SourceErrorKind::InvalidReader,
+                                &path,
+                            )
+                        })?;
+                        (
+                            document::from_reader(metadata, &canonical)?,
+                            canonical,
+                        )
+                    };
                 if !seen.insert(canonical) {
                     continue;
                 }
-                if let Some(winner) = skills.iter().find(|s| s.name == skill.name) {
+                if let Some(winner) =
+                    skills.iter().find(|s| s.name == skill.name)
+                {
                     conflicts.push(format!(
                         "{}: {} <- {}",
                         skill.name, winner.location, skill.location
                     ));
                 } else {
                     if skills.len() >= 256 {
-                        return Err(SourceError::new(SourceErrorKind::TooLarge, &root));
+                        return Err(SourceError::new(
+                            SourceErrorKind::TooLarge,
+                            &root,
+                        ));
                     }
                     skills.push(skill);
                 }
@@ -121,11 +145,10 @@ impl SkillCatalog {
                 Path::new(name),
             ));
         }
-        let skill = snapshot
-            .skills
-            .iter()
-            .find(|s| s.name == name)
-            .ok_or_else(|| SourceError::new(SourceErrorKind::Missing, Path::new(name)))?;
+        let skill =
+            snapshot.skills.iter().find(|s| s.name == name).ok_or_else(
+                || SourceError::new(SourceErrorKind::Missing, Path::new(name)),
+            )?;
         let path = Path::new(&skill.location);
         if super::super::formats::supported(path) {
             return self.expand(name, generation, args);
@@ -135,12 +158,14 @@ impl SkillCatalog {
             .into_iter()
             .filter_map(|root| root.canonicalize().ok())
             .find(|root| path.starts_with(root))
-            .ok_or_else(|| SourceError::new(SourceErrorKind::OutsideTrustedRoot, path))?;
+            .ok_or_else(|| {
+                SourceError::new(SourceErrorKind::OutsideTrustedRoot, path)
+            })?;
         let (text, canonical) = super::super::files::read_text(path, &root)?;
         let output = reader.read(path, text, Kind::Skill, false).await?;
-        let metadata = output
-            .metadata
-            .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidReader, path))?;
+        let metadata = output.metadata.ok_or_else(|| {
+            SourceError::new(SourceErrorKind::InvalidReader, path)
+        })?;
         let actual = document::from_reader(metadata, &canonical)?;
         if &actual != skill || self.snapshot().generation != generation {
             return Err(SourceError::new(SourceErrorKind::SkillChanged, path));

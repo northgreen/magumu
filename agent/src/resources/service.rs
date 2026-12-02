@@ -3,7 +3,9 @@ use super::{
     ledger::{Claim, Ledger},
     *,
 };
-use composition_compat::{ExportObject, GuestContext, ObjectRef, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, ObjectRef, component_interface,
+};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tokio::sync::Mutex;
 
@@ -20,7 +22,11 @@ pub struct ResourceBudget {
     #[input]
     pub(super) executor: composition_compat::LocalExecutor,
 }
-#[component_interface(namespace = "agent", name = "resource_budget", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "resource_budget",
+    version = 1
+)]
 impl ResourceBudget {
     /// 监控任务由提供者真实代次持有，调用方只持有停止能力。
     pub fn start_monitor(
@@ -29,12 +35,20 @@ impl ResourceBudget {
         run: crate::Id,
         observer: ObjectRef<ResourceObserver>,
     ) -> composition_compat::Result<()> {
-        let observer = monitor::ResourceObserverClient::new(observer.object, context)?;
-        self.lifecycle
-            .start(run, self.state.clone(), self.sampling.clone(), observer)
+        let observer =
+            monitor::ResourceObserverClient::new(observer.object, context)?;
+        self.lifecycle.start(
+            run,
+            self.state.clone(),
+            self.sampling.clone(),
+            observer,
+        )
     }
     /// 停止并等待真实监控任务及已接受的blocking批次，保留故障责任。
-    pub async fn stop_monitor(&self, run: crate::Id) -> composition_compat::Result<()> {
+    pub async fn stop_monitor(
+        &self,
+        run: crate::Id,
+    ) -> composition_compat::Result<()> {
         self.lifecycle.stop(run).await
     }
     /// 宿主使用冻结的真实身份开户；同一 Run 重复调用保留原预留。
@@ -42,7 +56,9 @@ impl ResourceBudget {
         &self,
         context: GuestContext,
         owner: Owner,
-    ) -> composition_compat::Result<Result<ObjectRef<ResourceScope>, ResourceError>> {
+    ) -> composition_compat::Result<
+        Result<ObjectRef<ResourceScope>, ResourceError>,
+    > {
         let result = self.open_claim(owner.clone()).await;
         if let Err(error) = result {
             return Ok(Err(error));
@@ -54,7 +70,9 @@ impl ResourceBudget {
         &self,
         context: GuestContext,
         run: crate::Id,
-    ) -> composition_compat::Result<Result<ObjectRef<ResourceScope>, ResourceError>> {
+    ) -> composition_compat::Result<
+        Result<ObjectRef<ResourceScope>, ResourceError>,
+    > {
         if !self.state.borrow().claims.contains_key(&run) {
             return Ok(Err(ResourceError::Released));
         }
@@ -93,7 +111,11 @@ impl ResourceBudget {
         ))
     }
     /// 真实spawn回执登记进程出生身份；普通ResourceScope没有此能力。
-    pub async fn child(&self, run: crate::Id, pid: u32) -> composition_compat::Result<()> {
+    pub async fn child(
+        &self,
+        run: crate::Id,
+        pid: u32,
+    ) -> composition_compat::Result<()> {
         let root = tokio::task::spawn_blocking(move || process::root(pid))
             .await
             .map_err(|_| composition_compat::Error::Closed)?;
@@ -121,7 +143,8 @@ impl ResourceBudget {
             return Ok(());
         }
         if let Some(cpu) = cpu_ms {
-            claim.completed_cpu_ms = Some(claim.completed_cpu_ms.unwrap_or(0).saturating_add(cpu));
+            claim.completed_cpu_ms =
+                Some(claim.completed_cpu_ms.unwrap_or(0).saturating_add(cpu));
         } else {
             claim.cpu_complete = false;
         }
@@ -145,11 +168,14 @@ impl ResourceBudget {
             .clone()
             .try_into()
             .map_err(|_| ResourceError::Invalid)?;
-        let roots = tokio::task::spawn_blocking(move || sensor::canonical_roots(&[path]))
-            .await
-            .map_err(|_| ResourceError::Invalid)?
-            .map_err(|_| ResourceError::Invalid)?;
-        let mut root = roots.into_iter().next().ok_or(ResourceError::Invalid)?;
+        let roots = tokio::task::spawn_blocking(move || {
+            sensor::canonical_roots(&[path])
+        })
+        .await
+        .map_err(|_| ResourceError::Invalid)?
+        .map_err(|_| ResourceError::Invalid)?;
+        let mut root =
+            roots.into_iter().next().ok_or(ResourceError::Invalid)?;
         {
             let mut state = self.state.borrow_mut();
             if let Some(parent) = state
@@ -215,7 +241,8 @@ impl ResourceBudget {
             self.state.borrow_mut().claims.remove(&owner.run);
             return Err(error);
         }
-        if let Some(claim) = self.state.borrow_mut().claims.get_mut(&owner.run) {
+        if let Some(claim) = self.state.borrow_mut().claims.get_mut(&owner.run)
+        {
             claim.delivered_revision = claim.revision;
         }
         Ok(())
@@ -227,7 +254,11 @@ pub struct ResourceScope {
     sampling: Arc<Mutex<()>>,
     run: crate::Id,
 }
-#[component_interface(namespace = "agent", name = "resource_scope", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "resource_scope",
+    version = 1
+)]
 impl ResourceScope {
     /// 设置本Scope的合作式意图，绝对上限由可信配置固定。
     pub fn request_limits(
@@ -282,23 +313,31 @@ impl ResourceScope {
         )))
     }
     /// 只查询绑定主体；共享工作区事实明确标记共享归属。
-    pub fn status(&self) -> composition_compat::Result<Result<Status, ResourceError>> {
+    pub fn status(
+        &self,
+    ) -> composition_compat::Result<Result<Status, ResourceError>> {
         Ok(self.state.borrow().status(self.run))
     }
     /// 只释放预留，保留实际目录占用事实，重复释放幂等。
-    pub fn release(&self) -> composition_compat::Result<Result<Status, ResourceError>> {
+    pub fn release(
+        &self,
+    ) -> composition_compat::Result<Result<Status, ResourceError>> {
         Ok(self.state.borrow_mut().release(self.run))
     }
     /// 新重资源操作的低空间准入；从现有采样读取，避免每工具全树扫描。
-    pub fn admit(&self) -> composition_compat::Result<Result<(), ResourceError>> {
+    pub fn admit(
+        &self,
+    ) -> composition_compat::Result<Result<(), ResourceError>> {
         Ok(self.state.borrow().admit(self.run))
     }
     /// 单独刷新statvfs事实；工具准入和人工清理复核无需重扫目录树。
     pub async fn capacity(&self) -> composition_compat::Result<()> {
         let roots = self.state.borrow().roots.clone();
-        let values = tokio::task::spawn_blocking(move || sensor::filesystem_available(&roots))
-            .await
-            .map_err(|_| composition_compat::Error::Closed)?;
+        let values = tokio::task::spawn_blocking(move || {
+            sensor::filesystem_available(&roots)
+        })
+        .await
+        .map_err(|_| composition_compat::Error::Closed)?;
         let mut ledger = self.state.borrow_mut();
         ledger.global.disk.filesystem_available_bytes = values.clone();
         for sample in ledger.samples.values_mut() {
@@ -311,7 +350,9 @@ impl ResourceScope {
         sampling::sample(self.state.clone(), self.sampling.clone()).await
     }
     /// 当前绑定主体的告警边沿，内部消费其它主体不会泄露其事实。
-    pub fn poll_alert(&self) -> composition_compat::Result<Option<(u64, bool)>> {
+    pub fn poll_alert(
+        &self,
+    ) -> composition_compat::Result<Option<(u64, bool)>> {
         let mut state = self.state.borrow_mut();
         let result = state
             .alerts(self.run)

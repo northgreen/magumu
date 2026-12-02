@@ -27,7 +27,10 @@ mod value_tests;
 /// prepare固定身份和Dependency，激活才解析、调用具名初始化及导出函数；
 /// 宏不执行工厂、不扩大依赖权限，也不迁移旧实例状态。
 /// 未知选项、字段歧义或不完整多接口声明产生编译诊断
-#[proc_macro_derive(Component, attributes(inject, input, state, config, component))]
+#[proc_macro_derive(
+    Component,
+    attributes(inject, input, state, config, component)
+)]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     assembly::expand(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(|error| error.into_compile_error())
@@ -77,7 +80,10 @@ pub fn derive_portable_value(input: TokenStream) -> TokenStream {
 /// TypedEffect转换失败仍保留undo，客户端核对完整指纹并沿Object受管调用。
 /// 方法doc同步复制到客户端，wire辅助属性只参与解析，不泄漏到生成方法
 #[proc_macro_attribute]
-pub fn component_interface(args: TokenStream, input: TokenStream) -> TokenStream {
+pub fn component_interface(
+    args: TokenStream,
+    input: TokenStream,
+) -> TokenStream {
     interface::expand(args.into(), parse_macro_input!(input as ItemImpl))
         .unwrap_or_else(|error| error.into_compile_error())
         .into()

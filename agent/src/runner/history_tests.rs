@@ -59,6 +59,7 @@ fn error_body_preserves_type_and_fields() {
     };
     let raw = serde_json::to_string(&error).unwrap();
     let result = page(&raw, json!({"limit": 8192}));
-    let restored: Error = serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
+    let restored: Error =
+        serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
     assert_eq!(restored, error);
 }

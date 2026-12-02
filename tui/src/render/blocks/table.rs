@@ -82,9 +82,13 @@ fn reading_row(cells: &[Line<'static>]) -> Line<'static> {
         spans.extend(cell.spans.clone());
         if let Some(source) = &cell.raw_source {
             raw = match raw {
-                Some(mut previous) if Arc::ptr_eq(&previous.text, &source.text) => {
-                    previous.range.start = previous.range.start.min(source.range.start);
-                    previous.range.end = previous.range.end.max(source.range.end);
+                Some(mut previous)
+                    if Arc::ptr_eq(&previous.text, &source.text) =>
+                {
+                    previous.range.start =
+                        previous.range.start.min(source.range.start);
+                    previous.range.end =
+                        previous.range.end.max(source.range.end);
                     Some(previous)
                 }
                 None => Some(source.clone()),
@@ -108,7 +112,11 @@ fn joined_spans(cells: &[Line<'static>]) -> Vec<Span<'static>> {
         .collect()
 }
 /// 每个cell的映射指向同一逻辑row的不同源字节区间。
-fn mapped_cell(cell: &Line<'static>, source: usize, offset: usize) -> Line<'static> {
+fn mapped_cell(
+    cell: &Line<'static>,
+    source: usize,
+    offset: usize,
+) -> Line<'static> {
     let mut line = cell.clone();
     let bytes = cell
         .spans
@@ -137,7 +145,8 @@ fn cell_rows(
         .zip(widths)
         .map(|(cell, width)| {
             let line = mapped_cell(cell, source, offset);
-            offset += cell.spans.iter().map(|s| s.content.len()).sum::<usize>() + 1;
+            offset +=
+                cell.spans.iter().map(|s| s.content.len()).sum::<usize>() + 1;
             let style = if heading {
                 Style::default().add_modifier(Modifier::BOLD)
             } else {
@@ -166,7 +175,10 @@ fn row(
             for (column, width) in widths.iter().enumerate() {
                 if column > 0 {
                     let separator = " │ ";
-                    spans.push(Span::styled(separator, Style::group("ui.muted")));
+                    spans.push(Span::styled(
+                        separator,
+                        Style::group("ui.muted"),
+                    ));
                     bytes += separator.len();
                 }
                 let cell = wrapped.get(column).and_then(|rows| rows.get(index));
@@ -201,7 +213,11 @@ fn append_mapped(
     *offset += line.spans.iter().map(|s| s.content.len()).sum::<usize>();
     spans.extend(line.spans.clone());
 }
-fn fields(table: &NativeTable, width: usize, first: usize) -> Vec<Line<'static>> {
+fn fields(
+    table: &NativeTable,
+    width: usize,
+    first: usize,
+) -> Vec<Line<'static>> {
     let mut output = Vec::new();
     if table.rows.is_empty() {
         let widths = vec![width; table.headings.len()];
@@ -217,9 +233,11 @@ fn fields(table: &NativeTable, width: usize, first: usize) -> Vec<Line<'static>>
             let cell = cells.get(column).cloned().unwrap_or_default();
             let mut spans = heading.spans.clone();
             spans.push(Span::raw(": "));
-            let label_bytes = spans.iter().map(|s| s.content.len()).sum::<usize>();
+            let label_bytes =
+                spans.iter().map(|s| s.content.len()).sum::<usize>();
             let mut field = mapped_cell(&cell, source, offset);
-            offset += cell.spans.iter().map(|s| s.content.len()).sum::<usize>() + 1;
+            offset +=
+                cell.spans.iter().map(|s| s.content.len()).sum::<usize>() + 1;
             for (display, _) in &mut field.source_map.as_mut().unwrap().ranges {
                 display.start += label_bytes;
                 display.end += label_bytes;

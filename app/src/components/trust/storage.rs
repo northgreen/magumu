@@ -62,13 +62,13 @@ pub(super) fn read(path: &Path) -> Result<SavedTrust> {
             "信任库只接受version2，请重新明确批准组件".into(),
         ));
     }
-    let saved: SavedTrust = serde_json::from_value(document)
-        .map_err(|error| Error::Configuration(format!("无效信任库：{error}")))?;
-    if saved
-        .full_product
-        .values()
-        .any(|approval| approval.generation == 0 || approval.generation > saved.generation)
-    {
+    let saved: SavedTrust =
+        serde_json::from_value(document).map_err(|error| {
+            Error::Configuration(format!("无效信任库：{error}"))
+        })?;
+    if saved.full_product.values().any(|approval| {
+        approval.generation == 0 || approval.generation > saved.generation
+    }) {
         return Err(Error::Configuration("信任库批准代次无效".into()));
     }
     Ok(saved)
@@ -110,9 +110,11 @@ where
 }
 
 fn save(path: &Path, saved: &SavedTrust) -> Result<()> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temporary = path.with_extension(format!("{}-{serial}.tmp", std::process::id()));
+    let temporary =
+        path.with_extension(format!("{}-{serial}.tmp", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -146,12 +148,11 @@ pub(super) fn persistent_grant(
 ) -> Result<CapabilityGrant> {
     // 不依赖mtime缓存：每次调用读取原子文件，包含同大小同时间替换
     CapabilityGrant::checked(move || {
-        let saved = read(&file).map_err(|_| composition_compat::Error::CapabilityRevoked)?;
-        if saved
-            .full_product
-            .get(&subject)
-            .is_some_and(|approval| approval.name == name && approval.generation == generation)
-        {
+        let saved = read(&file)
+            .map_err(|_| composition_compat::Error::CapabilityRevoked)?;
+        if saved.full_product.get(&subject).is_some_and(|approval| {
+            approval.name == name && approval.generation == generation
+        }) {
             Ok(())
         } else {
             Err(composition_compat::Error::CapabilityRevoked)

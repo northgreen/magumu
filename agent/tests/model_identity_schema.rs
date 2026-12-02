@@ -68,10 +68,14 @@ fn raw_provider_omission_materializes_but_resolved_models_require_their_name() {
         .as_object_mut()
         .unwrap()
         .remove("name");
-    let provider: ProviderConfig = serde_json::from_value(value["providers"][0].clone()).unwrap();
+    let provider: ProviderConfig =
+        serde_json::from_value(value["providers"][0].clone()).unwrap();
     assert_eq!(provider.models[0].name, "org/remote");
     assert!(
-        serde_json::from_value::<ModelConfig>(value["providers"][0]["models"][0].clone()).is_err()
+        serde_json::from_value::<ModelConfig>(
+            value["providers"][0]["models"][0].clone()
+        )
+        .is_err()
     );
     let config = Config::parse(&value.to_string()).unwrap();
     assert_eq!(config.providers[0].models[0].name, "org/remote");

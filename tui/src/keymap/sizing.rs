@@ -18,7 +18,10 @@ fn list<T>(values: &[T], length: impl Fn(&T) -> usize) -> usize {
         .fold(2usize, |n, value| n.saturating_add(length(value)))
         .saturating_add(values.len().saturating_sub(1))
 }
-fn map<T>(values: &std::collections::BTreeMap<String, T>, length: impl Fn(&T) -> usize) -> usize {
+fn map<T>(
+    values: &std::collections::BTreeMap<String, T>,
+    length: impl Fn(&T) -> usize,
+) -> usize {
     values
         .iter()
         .fold(2usize, |n, (key, value)| {
@@ -137,7 +140,8 @@ mod tests {
     #[test]
     fn counting_matches_external_configuration_encoding() {
         for mut config in [Config::default(), crate::keymap::defaults()] {
-            config.scroll = Some(crate::configuration::ScrollSettings::default());
+            config.scroll =
+                Some(crate::configuration::ScrollSettings::default());
             config.global.push(Binding {
                 hint: "中文\n\"\\".into(),
                 ..Binding::action(&["F2"], "ui.quit")

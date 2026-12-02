@@ -4,7 +4,9 @@ use composition_compat::{ExportObject, ObjectRef, component_interface};
 use magumu_tui::components::command_registry as registry;
 use magumu_tui::{
     SlashCommand,
-    command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, PathBase},
+    command_syntax::{
+        ArgumentKind, ArgumentSpec, CommandSyntax, Entity, PathBase,
+    },
 };
 use std::cell::{Cell, RefCell};
 
@@ -25,7 +27,11 @@ struct ProbeCompleter {
     values: Rc<RefCell<Vec<registry::CompleteValue>>>,
     delay: Duration,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl ProbeCompleter {
     /// 延迟是协作式等待，用于验证超时不堵住编辑循环。
     pub async fn complete(
@@ -45,9 +51,17 @@ struct Probe {
     calls: Rc<Cell<usize>>,
 }
 impl Probe {
-    async fn register(app: &Application, kind: ArgumentKind, value: &str, delay: Duration) -> Self {
+    async fn register(
+        app: &Application,
+        kind: ArgumentKind,
+        value: &str,
+        delay: Duration,
+    ) -> Self {
         let scope = app
-            .scope_root("test.argument-provider", vec![registry::INTERFACE.into()])
+            .scope_root(
+                "test.argument-provider",
+                vec![registry::INTERFACE.into()],
+            )
             .await
             .unwrap();
         let directory = registry::CommandDirectoryClient::new(
@@ -72,7 +86,9 @@ impl Probe {
         })
         .export(&app.executor(), scope.context())
         .unwrap();
-        let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required("value", kind)]);
+        let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required(
+            "value", kind,
+        )]);
         let spec = SlashCommand {
             name: "/probe".into(),
             usage: syntax.usage(),
@@ -185,11 +201,15 @@ async fn configuration_paths_use_the_command_owner_not_the_host_filesystem() {
 }
 
 #[tokio::test]
-async fn lua_owned_values_complete_a_token_and_unload_revokes_the_old_generation() {
+async fn lua_owned_values_complete_a_token_and_unload_revokes_the_old_generation()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
-            let mut loader = composition_compat::Loader::new(app.executor(), app.interfaces());
+            let mut loader = composition_compat::Loader::new(
+                app.executor(),
+                app.interfaces(),
+            );
             loader.backend("lua", composition_lua::LuaJit).unwrap();
             let definition = composition_compat::Definition {
                 name: "test.lua-argument".into(),
@@ -206,7 +226,10 @@ async fn lua_owned_values_complete_a_token_and_unload_revokes_the_old_generation
                 .await
                 .unwrap();
             let scope = app
-                .scope_root("test.lua-directory", vec![registry::INTERFACE.into()])
+                .scope_root(
+                    "test.lua-directory",
+                    vec![registry::INTERFACE.into()],
+                )
                 .await
                 .unwrap();
             let directory = registry::CommandDirectoryClient::new(

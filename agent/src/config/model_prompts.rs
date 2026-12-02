@@ -17,7 +17,8 @@ pub(super) fn load(
             let canonical = root.join(file).canonicalize()?;
             let section = read_section(&canonical, &root)?;
             model.prompt_file = Some(canonical);
-            sections.insert(format!("{}/{}", provider.name, model.name), section);
+            sections
+                .insert(format!("{}/{}", provider.name, model.name), section);
         }
     }
     Ok(sections)
@@ -34,7 +35,9 @@ fn read_section(path: &Path, root: &Path) -> Result<InstructionSection> {
     Ok(InstructionSection {
         source: path
             .to_str()
-            .ok_or_else(|| Error::Configuration("模型提示词路径须为UTF-8".into()))?
+            .ok_or_else(|| {
+                Error::Configuration("模型提示词路径须为UTF-8".into())
+            })?
             .to_owned(),
         digest: crate::instructions::text_digest(&text),
         text,

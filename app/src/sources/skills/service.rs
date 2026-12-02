@@ -29,7 +29,9 @@ impl SkillService {
         Ok(self.catalog.snapshot_for(&path).map_err(Into::into))
     }
     /// 原子重载目录；失败保留旧快照。
-    pub async fn reload(&self) -> composition_compat::Result<Result<Snapshot, SourceFailure>> {
+    pub async fn reload(
+        &self,
+    ) -> composition_compat::Result<Result<Snapshot, SourceFailure>> {
         Ok(self
             .catalog
             .reload_async()
@@ -70,7 +72,9 @@ impl SkillService {
         }
     }
     /// 可信宿主撤回项目批准，立即让旧候选失效。
-    pub fn revoke_project(&self) -> composition_compat::Result<Result<(), SourceFailure>> {
+    pub fn revoke_project(
+        &self,
+    ) -> composition_compat::Result<Result<(), SourceFailure>> {
         Ok(self.catalog.revoke_project().map_err(Into::into))
     }
 }

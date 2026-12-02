@@ -1,10 +1,14 @@
 //! 后台目录候选只发布数据，不接受编辑或执行；返回和接受均复核原目标
 use crate::{
     Ui,
-    command_syntax::{ArgumentKind, Entity, ParameterContext, PathBase, tokenize},
+    command_syntax::{
+        ArgumentKind, Entity, ParameterContext, PathBase, tokenize,
+    },
 };
 use composition_compat::GuestContext;
-use magumu_agent::{Application, Error, Result, components::path_catalog as paths};
+use magumu_agent::{
+    Application, Error, Result, components::path_catalog as paths,
+};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -59,7 +63,8 @@ impl Plan {
             return None;
         }
         if (!editor.text.starts_with('/') && !editor.text.contains('@'))
-            || (editor.text.starts_with('/') && !editor.text.contains(char::is_whitespace))
+            || (editor.text.starts_with('/')
+                && !editor.text.contains(char::is_whitespace))
         {
             return None;
         }
@@ -68,83 +73,100 @@ impl Plan {
         let agent = ui
             .agent()
             .map(|a| (a.id, a.revision, a.role.clone(), a.workspace.clone()));
-        let (command, context, base, confined, directories, extensions, attachment, entity) =
-            if text.starts_with('/') {
-                let tokens = tokenize(&text);
-                let name = &tokens.first()?.value;
-                let command = ui.commands.iter().find(|c| &c.name == name)?;
-                let context = command.syntax.locate(&text, cursor)?;
-                let selected = context.kinds.iter().find_map(|kind| {
-                    if let ArgumentKind::Path {
-                        base,
-                        directories,
-                        extensions,
-                    } = kind
-                    {
-                        let source = (*base == PathBase::Configuration)
-                            .then(|| Entity::Custom("configuration-path".into()));
-                        Some((base.clone(), *directories, extensions.clone(), source))
-                    } else if let ArgumentKind::Entity(
-                        entity @ (Entity::Model
-                        | Entity::Theme
-                        | Entity::HighlightGroup
-                        | Entity::Component
-                        | Entity::Custom(_)),
-                    ) = kind
-                    {
-                        Some((PathBase::Cwd, false, vec![], Some(entity.clone())))
-                    } else {
-                        None
-                    }
-                })?;
-                let (base, directories, extensions, entity) = selected;
-                let (base, confined) = match base {
-                    PathBase::Cwd => (std::env::current_dir().ok()?, false),
-                    PathBase::AgentWorkspace => (ui.agent()?.workspace.clone(), true),
-                    // 配置来源由命令自己的补全器解释，不借用宿主路径目录。
-                    PathBase::Configuration => (std::env::current_dir().ok()?, false),
-                };
-                (
-                    Some((command.name.clone(), command.generation)),
-                    context,
+        let (
+            command,
+            context,
+            base,
+            confined,
+            directories,
+            extensions,
+            attachment,
+            entity,
+        ) = if text.starts_with('/') {
+            let tokens = tokenize(&text);
+            let name = &tokens.first()?.value;
+            let command = ui.commands.iter().find(|c| &c.name == name)?;
+            let context = command.syntax.locate(&text, cursor)?;
+            let selected = context.kinds.iter().find_map(|kind| {
+                if let ArgumentKind::Path {
                     base,
-                    confined,
                     directories,
                     extensions,
-                    false,
-                    entity,
-                )
-            } else {
-                if text.contains('\n') || !text.is_char_boundary(cursor) {
-                    return None;
+                } = kind
+                {
+                    let source = (*base == PathBase::Configuration)
+                        .then(|| Entity::Custom("configuration-path".into()));
+                    Some((
+                        base.clone(),
+                        *directories,
+                        extensions.clone(),
+                        source,
+                    ))
+                } else if let ArgumentKind::Entity(
+                    entity @ (Entity::Model
+                    | Entity::Theme
+                    | Entity::HighlightGroup
+                    | Entity::Component
+                    | Entity::Custom(_)),
+                ) = kind
+                {
+                    Some((PathBase::Cwd, false, vec![], Some(entity.clone())))
+                } else {
+                    None
                 }
-                let token = tokenize(&text)
-                    .into_iter()
-                    .find(|token| token.range.start <= cursor && cursor <= token.range.end)?;
-                let prefix = tokenize(&text[token.range.start..cursor])
-                    .first()?
-                    .value
-                    .strip_prefix('@')?
-                    .to_owned();
-                let context = ParameterContext {
-                    id: "附件".into(),
-                    range: token.range,
-                    prefix,
-                    cursor,
-                    kinds: vec![],
-                    preceding: vec![],
-                };
-                (
-                    None,
-                    context,
-                    ui.agent()?.workspace.clone(),
-                    true,
-                    false,
-                    vec![],
-                    true,
-                    None,
-                )
+            })?;
+            let (base, directories, extensions, entity) = selected;
+            let (base, confined) = match base {
+                PathBase::Cwd => (std::env::current_dir().ok()?, false),
+                PathBase::AgentWorkspace => {
+                    (ui.agent()?.workspace.clone(), true)
+                }
+                // 配置来源由命令自己的补全器解释，不借用宿主路径目录。
+                PathBase::Configuration => {
+                    (std::env::current_dir().ok()?, false)
+                }
             };
+            (
+                Some((command.name.clone(), command.generation)),
+                context,
+                base,
+                confined,
+                directories,
+                extensions,
+                false,
+                entity,
+            )
+        } else {
+            if text.contains('\n') || !text.is_char_boundary(cursor) {
+                return None;
+            }
+            let token = tokenize(&text).into_iter().find(|token| {
+                token.range.start <= cursor && cursor <= token.range.end
+            })?;
+            let prefix = tokenize(&text[token.range.start..cursor])
+                .first()?
+                .value
+                .strip_prefix('@')?
+                .to_owned();
+            let context = ParameterContext {
+                id: "附件".into(),
+                range: token.range,
+                prefix,
+                cursor,
+                kinds: vec![],
+                preceding: vec![],
+            };
+            (
+                None,
+                context,
+                ui.agent()?.workspace.clone(),
+                true,
+                false,
+                vec![],
+                true,
+                None,
+            )
+        };
         Some(Self {
             text,
             cursor,
@@ -165,7 +187,9 @@ impl Plan {
 }
 /// 本地失效检查，不读磁盘、不查服务；动态目标改变立即清除旧路径
 pub(crate) fn invalidate(ui: &mut Ui) {
-    let Some(projection) = ui.pane_ref().and_then(|pane| pane.completion.path.as_ref()) else {
+    let Some(projection) =
+        ui.pane_ref().and_then(|pane| pane.completion.path.as_ref())
+    else {
         return;
     };
     if Plan::capture(ui).as_ref() != Some(&projection.plan) {
@@ -189,7 +213,8 @@ pub(crate) fn schedule(
         .pane_ref()
         .and_then(|pane| pane.completion.path.as_ref())
         .is_some_and(|projection| {
-            projection.plan == plan && projection.expires > std::time::Instant::now()
+            projection.plan == plan
+                && projection.expires > std::time::Instant::now()
         })
     {
         return;
@@ -219,13 +244,18 @@ pub(crate) fn schedule(
             entries,
             values,
             identity,
-            expires: std::time::Instant::now() + std::time::Duration::from_millis(500),
+            expires: std::time::Instant::now()
+                + std::time::Duration::from_millis(500),
         });
         super::desktop::touch(&changes);
     });
     directory.tasks.borrow_mut().insert(key.into(), task);
 }
-async fn list(app: &Application, root: &GuestContext, plan: &Plan) -> Result<paths::Page> {
+async fn list(
+    app: &Application,
+    root: &GuestContext,
+    plan: &Plan,
+) -> Result<paths::Page> {
     let scope = app
         .scope_in(root, "ui.argument_paths", vec![paths::INTERFACE.into()])
         .await
@@ -266,13 +296,18 @@ pub(super) async fn drain(state: &Rc<RefCell<Ui>>) -> Result<()> {
         .borrow_mut()
         .remove("host.argument_completion");
     if let Some(task) = task {
-        task.await
-            .map_err(|error| Error::Protocol(format!("参数查询退出失败：{error}")))?;
+        task.await.map_err(|error| {
+            Error::Protocol(format!("参数查询退出失败：{error}"))
+        })?;
     }
     Ok(())
 }
 
-async fn project(app: &Application, root: &GuestContext, plan: &Plan) -> Result<Output> {
+async fn project(
+    app: &Application,
+    root: &GuestContext,
+    plan: &Plan,
+) -> Result<Output> {
     let Some(entity) = &plan.entity else {
         return list(app, root, plan)
             .await
@@ -293,7 +328,8 @@ async fn project(app: &Application, root: &GuestContext, plan: &Plan) -> Result<
         let object = scope.require(interface).await.map_err(bridge)?;
         if *entity == Entity::Model {
             let client =
-                models::ModelDirectoryClient::new(object, scope.context()).map_err(bridge)?;
+                models::ModelDirectoryClient::new(object, scope.context())
+                    .map_err(bridge)?;
             let entries = client.snapshot().await.map_err(bridge)?;
             let values = entries
                 .iter()
@@ -309,7 +345,8 @@ async fn project(app: &Application, root: &GuestContext, plan: &Plan) -> Result<
             return Ok((vec![], values, entries));
         }
         let client =
-            registry::CommandDirectoryClient::new(object, scope.context()).map_err(bridge)?;
+            registry::CommandDirectoryClient::new(object, scope.context())
+                .map_err(bridge)?;
         let values = client
             .complete(registry::CompleteRequest {
                 text: plan.text.clone(),
@@ -342,10 +379,13 @@ pub(crate) async fn accept(
         || ui
             .pane_ref()
             .is_none_or(|pane| pane.completion.selected != selected)
-        || output != (projection.entries, projection.values, projection.identity)
+        || output
+            != (projection.entries, projection.values, projection.identity)
     {
         ui.pane().completion.path = None;
-        return Err(Error::InvalidTransition("候选来源或编辑目标已变化".into()));
+        return Err(Error::InvalidTransition(
+            "候选来源或编辑目标已变化".into(),
+        ));
     }
     if crate::vim::enabled(&ui) {
         ui.pane().undo.split();

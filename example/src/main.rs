@@ -19,7 +19,11 @@ struct Register(&'static str, fn());
 impl Operation<Registry> for Register {
     type Output = ();
     type Metadata = ();
-    fn execute(self, service: &Registry, _: ()) -> BoxFuture<'_, Result<Effect<()>>> {
+    fn execute(
+        self,
+        service: &Registry,
+        _: (),
+    ) -> BoxFuture<'_, Result<Effect<()>>> {
         let entries = service.0.clone();
         Box::pin(async move {
             entries.lock().unwrap().insert(self.0, self.1);
@@ -41,7 +45,11 @@ struct Fire;
 impl Operation<Registry> for Fire {
     type Output = usize;
     type Metadata = ();
-    fn execute(self, service: &Registry, _: ()) -> BoxFuture<'_, Result<Effect<usize>>> {
+    fn execute(
+        self,
+        service: &Registry,
+        _: (),
+    ) -> BoxFuture<'_, Result<Effect<usize>>> {
         Box::pin(async move {
             let callbacks = service
                 .0

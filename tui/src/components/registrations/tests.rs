@@ -85,7 +85,8 @@ async fn check_publication() {
             &scope.context(),
         )
         .unwrap();
-    let candidate = app.runtime().provider(key, staging).await.unwrap().unwrap();
+    let candidate =
+        app.runtime().provider(key, staging).await.unwrap().unwrap();
     let revision = app.runtime().discovery_revision().await.unwrap();
     app.runtime()
         .cutover(

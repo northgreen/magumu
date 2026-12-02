@@ -10,7 +10,9 @@ pub(super) async fn preflight(
     prepared: &Prepared,
     providers: &[ProviderConfig],
 ) -> Result<()> {
-    let ComponentTarget::Adapter { api_type, version } = &prepared.config.target else {
+    let ComponentTarget::Adapter { api_type, version } =
+        &prepared.config.target
+    else {
         return Ok(());
     };
     let scope = application
@@ -18,7 +20,8 @@ pub(super) async fn preflight(
         .await
         .map_err(bridge)?;
     let result = async {
-        let context = scope.context().with_interfaces(prepared.interfaces.clone());
+        let context =
+            scope.context().with_interfaces(prepared.interfaces.clone());
         let object = if let Some(library) = &prepared.library {
             library
                 .object_async(&application.executor(), context.clone())
@@ -27,16 +30,17 @@ pub(super) async fn preflight(
         } else {
             let value = context
                 .invoke(
-                    prepared
-                        .probe
-                        .clone()
-                        .ok_or_else(|| Error::Configuration("Adapter无工厂".into()))?,
+                    prepared.probe.clone().ok_or_else(|| {
+                        Error::Configuration("Adapter无工厂".into())
+                    })?,
                     Wire::Null,
                 )
                 .await
                 .map_err(bridge)?;
             let Wire::Object(object) = value else {
-                return Err(Error::Configuration("Adapter工厂须返回自描述Object".into()));
+                return Err(Error::Configuration(
+                    "Adapter工厂须返回自描述Object".into(),
+                ));
             };
             object
         };
@@ -47,12 +51,14 @@ pub(super) async fn preflight(
         {
             return Err(Error::Configuration("Adapter工厂契约不匹配".into()));
         }
-        let factory = magumu_agent::components::adapter::AdapterFactoryClient::new_at(
-            object,
-            context.clone(),
-            magumu_agent::components::adapter::contract(api_type, *version).interface,
-        )
-        .map_err(bridge)?;
+        let factory =
+            magumu_agent::components::adapter::AdapterFactoryClient::new_at(
+                object,
+                context.clone(),
+                magumu_agent::components::adapter::contract(api_type, *version)
+                    .interface,
+            )
+            .map_err(bridge)?;
         let descriptor = factory.describe().await.map_err(bridge)?;
         if let Some(published) = &prepared.adapter_schemas
             && (published.options != descriptor.options
@@ -65,7 +71,8 @@ pub(super) async fn preflight(
         descriptor.validate()?;
         for provider in providers.iter().filter(|provider| {
             provider.adapter == *api_type
-                && (provider.adapter_version == 0 || provider.adapter_version == *version)
+                && (provider.adapter_version == 0
+                    || provider.adapter_version == *version)
         }) {
             magumu_agent::components::adapter::validate(&descriptor, provider)?;
             if magumu_agent::components::providers::readiness(provider)
@@ -82,8 +89,13 @@ pub(super) async fn preflight(
                     .open(request)
                     .await
                     .map_err(|error| {
-                        if matches!(error, composition_compat::Error::ContractMismatch(_)) {
-                            Error::Configuration("Adapter客户端契约不匹配".into())
+                        if matches!(
+                            error,
+                            composition_compat::Error::ContractMismatch(_)
+                        ) {
+                            Error::Configuration(
+                                "Adapter客户端契约不匹配".into(),
+                            )
                         } else {
                             bridge(error)
                         }
@@ -94,7 +106,9 @@ pub(super) async fn preflight(
                         .fingerprint()
                         .map_err(bridge)?
                 {
-                    return Err(Error::Configuration("Adapter客户端契约不匹配".into()));
+                    return Err(Error::Configuration(
+                        "Adapter客户端契约不匹配".into(),
+                    ));
                 }
             }
         }

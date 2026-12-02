@@ -1,8 +1,8 @@
 //! 命令描述与处理器统一注册；公共回调只能返回提示，业务命令需要显式受限能力
 use crate::{bindings::parse_key, commands::SlashCommand};
 use composition_compat::{
-    ComponentValue, Contract, Effect, ExportObject, GuestContext, Object, ObjectRef, TypedEffect,
-    Value as Wire, component_interface,
+    ComponentValue, Contract, Effect, ExportObject, GuestContext, Object,
+    ObjectRef, TypedEffect, Value as Wire, component_interface,
 };
 use crossterm::event::{KeyCode, KeyModifiers};
 use magumu_agent::{Application, Error, Result};
@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
 mod completer;
 pub use completer::{
-    ArgumentCompleter, ArgumentCompleterClient, CompleteArgument, CompleteInput, CompleteRequest,
-    CompleteValue,
+    ArgumentCompleter, ArgumentCompleterClient, CompleteArgument,
+    CompleteInput, CompleteRequest, CompleteValue,
 };
 /// 公开命令目录接口；受限业务执行能力位于独立command_control门面
 pub const INTERFACE: &str = "ui.commands/v3";
@@ -36,7 +36,9 @@ pub struct CommandDirectory {
 #[component_interface(namespace = "ui", name = "commands", version = 3)]
 impl CommandDirectory {
     /// 返回当前已发布目录及注册generation；候选cutover前不可见
-    pub async fn snapshot(&self) -> composition_compat::Result<Vec<SlashCommand>> {
+    pub async fn snapshot(
+        &self,
+    ) -> composition_compat::Result<Vec<SlashCommand>> {
         self.registry.snapshot().await
     }
     /// 校验描述和回调后注册提示命令；回执undo只撤销原owner的注册
@@ -66,7 +68,13 @@ impl CommandDirectory {
         typed_registration(
             self.registry
                 .clone()
-                .register(caller, spec, callback.object, Some(completer.object), false)
+                .register(
+                    caller,
+                    spec,
+                    callback.object,
+                    Some(completer.object),
+                    false,
+                )
                 .await?,
         )
     }
@@ -91,7 +99,8 @@ impl CommandControl {
         caller: GuestContext,
         name: String,
     ) -> composition_compat::Result<()> {
-        let removed = self.registry.entries.remove_owned(&name, caller.identity());
+        let removed =
+            self.registry.entries.remove_owned(&name, caller.identity());
         if removed {
             let desktop = self.registry.desktop.borrow().clone();
             if let Some(desktop) = desktop {
@@ -112,7 +121,13 @@ impl CommandControl {
         typed_registration(
             self.registry
                 .clone()
-                .register(caller, spec, callback.object, Some(completer.object), true)
+                .register(
+                    caller,
+                    spec,
+                    callback.object,
+                    Some(completer.object),
+                    true,
+                )
                 .await?,
         )
     }
@@ -139,7 +154,9 @@ impl CommandControl {
         Ok(self.registry.execute(caller, request).await)
     }
 }
-fn typed_registration(effect: Effect) -> composition_compat::Result<TypedEffect<()>> {
+fn typed_registration(
+    effect: Effect,
+) -> composition_compat::Result<TypedEffect<()>> {
     // 通知失败也不能用?丢掉注册回执；value与undo必须原样一起交回内核
     Ok(TypedEffect {
         value: effect.value.and_then(<() as ComponentValue>::from_value),
@@ -273,7 +290,8 @@ mod contract_tests {
             .run_until(async {
                 let app = Application::new();
                 app.start().await.unwrap();
-                let scope = app.scope_root("public.command", vec![]).await.unwrap();
+                let scope =
+                    app.scope_root("public.command", vec![]).await.unwrap();
                 let owner = scope.context();
                 let callback = Object::export(
                     &app.executor(),
@@ -281,18 +299,23 @@ mod contract_tests {
                     handler_contract(),
                     |_, _, _| {
                         Box::pin(async {
-                            let output =
-                                Execution::Builtin(Box::new(super::super::desktop::InputReply {
-                                    command: Some(magumu_agent::Command::CreateTask {
-                                        title: "forged".into(),
-                                        acceptance: "forged".into(),
-                                        parent: None,
-                                        dependencies: vec![],
-                                    }),
+                            let output = Execution::Builtin(Box::new(
+                                super::super::desktop::InputReply {
+                                    command: Some(
+                                        magumu_agent::Command::CreateTask {
+                                            title: "forged".into(),
+                                            acceptance: "forged".into(),
+                                            parent: None,
+                                            dependencies: vec![],
+                                        },
+                                    ),
                                     auto_assign: None,
                                     quitting: false,
-                                }));
-                            Ok(Effect::read(Ok::<_, Error>(output).into_value()?))
+                                },
+                            ));
+                            Ok(Effect::read(
+                                Ok::<_, Error>(output).into_value()?,
+                            ))
                         })
                     },
                 )
@@ -300,25 +323,26 @@ mod contract_tests {
                 let (changes, _) = tokio::sync::watch::channel(0);
                 let registry = Registry {
                     desktop: RefCell::new(None),
-                    entries: crate::components::registrations::Registrations::from(BTreeMap::from(
-                        [(
-                            "/spoof".into(),
-                            Entry {
-                                spec: SlashCommand {
-                                    name: "/spoof".into(),
-                                    usage: String::new(),
-                                    syntax: Default::default(),
-                                    description: "untrusted".into(),
-                                    shortcut: None,
-                                    generation: 1,
+                    entries:
+                        crate::components::registrations::Registrations::from(
+                            BTreeMap::from([(
+                                "/spoof".into(),
+                                Entry {
+                                    spec: SlashCommand {
+                                        name: "/spoof".into(),
+                                        usage: String::new(),
+                                        syntax: Default::default(),
+                                        description: "untrusted".into(),
+                                        shortcut: None,
+                                        generation: 1,
+                                    },
+                                    owner: owner.core_owner(),
+                                    callback,
+                                    completer: None,
+                                    trusted: false,
                                 },
-                                owner: owner.core_owner(),
-                                callback,
-                                completer: None,
-                                trusted: false,
-                            },
-                        )],
-                    )),
+                            )]),
+                        ),
                     next: std::cell::Cell::new(2),
                     runtime: app.runtime(),
                     changes,
@@ -350,7 +374,8 @@ mod contract_tests {
             .run_until(async {
                 let app = Application::new();
                 app.start().await.unwrap();
-                let scope = app.scope_root("late.command", vec![]).await.unwrap();
+                let scope =
+                    app.scope_root("late.command", vec![]).await.unwrap();
                 let owner = scope.context();
                 let entered = Rc::new(tokio::sync::Notify::new());
                 let release = Rc::new(tokio::sync::Notify::new());
@@ -367,7 +392,9 @@ mod contract_tests {
                             Box::pin(async move {
                                 entered.notify_one();
                                 release.notified().await;
-                                let result = Ok::<_, Error>(Execution::Notice("旧结果".into()));
+                                let result = Ok::<_, Error>(Execution::Notice(
+                                    "旧结果".into(),
+                                ));
                                 Ok(Effect::read(result.into_value()?))
                             })
                         },
@@ -377,25 +404,26 @@ mod contract_tests {
                 let (changes, _) = tokio::sync::watch::channel(0);
                 let registry = Rc::new(Registry {
                     desktop: RefCell::new(None),
-                    entries: crate::components::registrations::Registrations::from(BTreeMap::from(
-                        [(
-                            "/late".into(),
-                            Entry {
-                                spec: SlashCommand {
-                                    name: "/late".into(),
-                                    usage: String::new(),
-                                    syntax: Default::default(),
-                                    description: "迟到回调".into(),
-                                    shortcut: None,
-                                    generation: 1,
+                    entries:
+                        crate::components::registrations::Registrations::from(
+                            BTreeMap::from([(
+                                "/late".into(),
+                                Entry {
+                                    spec: SlashCommand {
+                                        name: "/late".into(),
+                                        usage: String::new(),
+                                        syntax: Default::default(),
+                                        description: "迟到回调".into(),
+                                        shortcut: None,
+                                        generation: 1,
+                                    },
+                                    owner: owner.core_owner(),
+                                    callback,
+                                    completer: None,
+                                    trusted: false,
                                 },
-                                owner: owner.core_owner(),
-                                callback,
-                                completer: None,
-                                trusted: false,
-                            },
-                        )],
-                    )),
+                            )]),
+                        ),
                     next: std::cell::Cell::new(2),
                     runtime: app.runtime(),
                     changes,
@@ -409,13 +437,16 @@ mod contract_tests {
                 };
                 let task = {
                     let registry = registry.clone();
-                    tokio::task::spawn_local(
-                        async move { registry.execute(owner, invocation).await },
-                    )
+                    tokio::task::spawn_local(async move {
+                        registry.execute(owner, invocation).await
+                    })
                 };
-                tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
-                    .await
-                    .unwrap();
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    entered.notified(),
+                )
+                .await
+                .unwrap();
 
                 // 同名、同owner、同handler仍不代表同一次注册。
                 registry
@@ -426,12 +457,17 @@ mod contract_tests {
                     .spec
                     .generation = 2;
                 release.notify_one();
-                let result = tokio::time::timeout(std::time::Duration::from_secs(2), task)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert!(matches!(result, Err(Error::InvalidTransition(message))
-                    if message == "命令注册代次已变化"));
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    task,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(
+                    matches!(result, Err(Error::InvalidTransition(message))
+                    if message == "命令注册代次已变化")
+                );
                 drop(registry);
                 scope.close().await.unwrap();
                 app.shutdown().await.unwrap();
@@ -508,7 +544,8 @@ mod execution_layout_tests {
         }))
         .into_value()
         .unwrap();
-        let Execution::Builtin(reply) = Execution::from_value(value).unwrap() else {
+        let Execution::Builtin(reply) = Execution::from_value(value).unwrap()
+        else {
             panic!("Builtin dispatch variant changed")
         };
         assert!(matches!(
@@ -517,7 +554,10 @@ mod execution_layout_tests {
         ));
         assert_eq!(reply.auto_assign, Some(11));
         assert!(reply.quitting);
-        assert!(std::mem::size_of::<Execution>() <= 2 * std::mem::size_of::<String>());
+        assert!(
+            std::mem::size_of::<Execution>()
+                <= 2 * std::mem::size_of::<String>()
+        );
     }
 }
 struct Registry {
@@ -544,7 +584,8 @@ fn validate(spec: &SlashCommand) -> Result<()> {
         || !spec.name[1..].chars().all(|character| {
             character.is_ascii_alphanumeric()
                 || "_-".contains(character)
-                || ((spec.name.starts_with("/skill:") || spec.name.starts_with("/prompt:"))
+                || ((spec.name.starts_with("/skill:")
+                    || spec.name.starts_with("/prompt:"))
                     && character == ':')
         })
         || spec.usage.len() > 8192
@@ -563,10 +604,14 @@ fn validate(spec: &SlashCommand) -> Result<()> {
         let reserved = (key.modifiers.contains(KeyModifiers::CONTROL)
             && character.is_some_and(|character| "cdw".contains(character)))
             || (key.modifiers.contains(KeyModifiers::ALT)
-                && character.is_some_and(|character| "1234".contains(character)))
+                && character
+                    .is_some_and(|character| "1234".contains(character)))
             || matches!(
                 key.code,
-                KeyCode::Enter | KeyCode::Tab | KeyCode::Esc | KeyCode::F(5..=9)
+                KeyCode::Enter
+                    | KeyCode::Tab
+                    | KeyCode::Esc
+                    | KeyCode::F(5..=9)
             );
         let valid = matches!(key.code, KeyCode::F(1..=24))
             || (matches!(key.code, KeyCode::Char(_))
@@ -602,7 +647,10 @@ pub(super) async fn install(
         changes,
     });
     application
-        .install_in::<CommandRegistryAssembly>(root, CommandRegistryAssemblyInputs { registry })
+        .install_in::<CommandRegistryAssembly>(
+            root,
+            CommandRegistryAssemblyInputs { registry },
+        )
         .await
         .map_err(bridge)?;
     Ok(())
@@ -644,7 +692,8 @@ impl Registry {
                     .is_some_and(|fiber| {
                         fiber.epoch == entry.owner.identity().epoch
                             && !fiber.retired
-                            && fiber.state == composition_core::FiberState::Active
+                            && fiber.state
+                                == composition_core::FiberState::Active
                     })
             })
             .map(|entry| entry.spec.clone())
@@ -664,7 +713,8 @@ impl Registry {
         }
         validate(&spec).map_err(foreign)?;
         if let Some(completer) = &completer
-            && (completer.fingerprint() != ArgumentCompleter::contract().fingerprint()?
+            && (completer.fingerprint()
+                != ArgumentCompleter::contract().fingerprint()?
                 || !completer.originates_from(&self.runtime, caller.identity()))
         {
             return Err(foreign("参数提供者契约或owner无效"));
@@ -698,12 +748,13 @@ impl Registry {
                     )
                     .any(|argument| {
                         matches!(
-                            argument.kind,
-                            crate::command_syntax::ArgumentKind::Path {
-                                base: crate::command_syntax::PathBase::Configuration,
-                                ..
-                            }
-                        )
+                        argument.kind,
+                        crate::command_syntax::ArgumentKind::Path {
+                            base:
+                                crate::command_syntax::PathBase::Configuration,
+                            ..
+                        }
+                    )
                     })
             })
         {
@@ -731,15 +782,18 @@ impl Registry {
                     .as_deref()
                     .and_then(|key| parse_key(key).ok())
                     .is_some_and(|existing| {
-                        existing.code == key.code && existing.modifiers == key.modifiers
+                        existing.code == key.code
+                            && existing.modifiers == key.modifiers
                     })
-                    && status
-                        .get(entry.owner.identity().fiber)
-                        .is_some_and(|fiber| {
-                            !fiber.retired && fiber.epoch == entry.owner.identity().epoch
-                        })
+                    && status.get(entry.owner.identity().fiber).is_some_and(
+                        |fiber| {
+                            !fiber.retired
+                                && fiber.epoch == entry.owner.identity().epoch
+                        },
+                    )
                     && !caller.view().publication().is_some_and(|publication| {
-                        !publication.is_visible() && publication.replaces(entry.owner.identity())
+                        !publication.is_visible()
+                            && publication.replaces(entry.owner.identity())
                     })
             }) {
                 return Err(foreign("扩展快捷键重复"));
@@ -799,15 +853,17 @@ impl Registry {
         effect.value = notification;
         Ok(effect)
     }
-    async fn execute(&self, caller: GuestContext, request: Invocation) -> Result<Execution> {
+    async fn execute(
+        &self,
+        caller: GuestContext,
+        request: Invocation,
+    ) -> Result<Execution> {
         // 查找并捕获原注册；回调不能在等待后被同名新代次接管。
         let name = request.text.split_whitespace().next().unwrap_or("");
-        let entry = self
-            .entries
-            .borrow()
-            .get(name)
-            .cloned()
-            .ok_or_else(|| Error::InvalidArguments(format!("命令不存在或已卸载：{name}")))?;
+        let entry =
+            self.entries.borrow().get(name).cloned().ok_or_else(|| {
+                Error::InvalidArguments(format!("命令不存在或已卸载：{name}"))
+            })?;
         if entry.spec.generation != request.generation {
             return Err(Error::InvalidTransition("命令注册代次已变化".into()));
         }
@@ -822,7 +878,9 @@ impl Registry {
             .await
             .map_err(|error| bridge(error.into()))?;
         self.validate_current(name, &entry)?;
-        let callback = CommandHandlerClient::new(entry.callback.clone(), caller).map_err(bridge)?;
+        let callback =
+            CommandHandlerClient::new(entry.callback.clone(), caller)
+                .map_err(bridge)?;
         let name = name.to_owned();
         let output = callback.invoke(request).await.map_err(bridge)??;
         // pin及回调都可能让出调度权，返回值验证不能替代注册身份复核。
@@ -847,9 +905,13 @@ impl Registry {
 fn validate_execution(output: Execution, trusted: bool) -> Result<Execution> {
     match output {
         Execution::UserText(text) if trusted => Ok(Execution::UserText(text)),
-        Execution::UserText(_) => Err(Error::InvalidOutput("公共命令回调不能提交用户消息".into())),
+        Execution::UserText(_) => {
+            Err(Error::InvalidOutput("公共命令回调不能提交用户消息".into()))
+        }
         Execution::Builtin(reply) if trusted => Ok(Execution::Builtin(reply)),
-        Execution::Builtin(_) => Err(Error::InvalidOutput("公共命令回调不能返回业务操作".into())),
+        Execution::Builtin(_) => {
+            Err(Error::InvalidOutput("公共命令回调不能返回业务操作".into()))
+        }
         Execution::Notice(message) => {
             if message.len() > 16_384 {
                 return Err(Error::InvalidOutput("命令提示超过16KiB".into()));
@@ -868,7 +930,8 @@ pub(super) async fn snapshot(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = CommandDirectoryClient::new(object, scope.context()).map_err(bridge)?;
+        let client = CommandDirectoryClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.snapshot().await.map_err(bridge)
     }
     .await;
@@ -886,7 +949,8 @@ pub(super) async fn execute(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(CONTROL).await.map_err(bridge)?;
-        let client = CommandControlClient::new(object, scope.context()).map_err(bridge)?;
+        let client = CommandControlClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.execute(request).await.map_err(bridge)?
     }
     .await;

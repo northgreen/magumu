@@ -2,7 +2,10 @@
 //!
 //! Spec固定依赖和输出槽；工厂为每次激活创建独立Activation。
 //! 依赖变化可能重新激活，因此工厂不能隐式重放文件写入等业务操作
-use crate::{BoxFuture, Context, Key, Metadata, Result, Step, coeffect::Policy, key::ErasedKey};
+use crate::{
+    BoxFuture, Context, Key, Metadata, Result, Step, coeffect::Policy,
+    key::ErasedKey,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -66,7 +69,11 @@ pub struct Component {
 }
 impl Component {
     /// 仅创建定义；插入Runtime后才分配实例身份，并在依赖满足时调用工厂
-    pub fn new<F, A>(name: impl Into<String>, spec: ComponentSpec, factory: F) -> Self
+    pub fn new<F, A>(
+        name: impl Into<String>,
+        spec: ComponentSpec,
+        factory: F,
+    ) -> Self
     where
         F: Fn() -> A + Send + Sync + 'static,
         A: Activation,

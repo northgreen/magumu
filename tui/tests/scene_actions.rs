@@ -10,7 +10,8 @@ use magumu_tui::{
 use ratatui::{Terminal, backend::TestBackend};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 #[tokio::test]
-async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity() {
+async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 }
 
@@ -93,11 +94,9 @@ async fn scenario() {
     let mut point = None;
     for y in 0..40 {
         for x in 0..110 {
-            if "CLICK_NODE"
-                .chars()
-                .enumerate()
-                .all(|(index, c)| cells[(x + index as u16, y)].symbol() == c.to_string())
-            {
+            if "CLICK_NODE".chars().enumerate().all(|(index, c)| {
+                cells[(x + index as u16, y)].symbol() == c.to_string()
+            }) {
                 point = Some((x, y));
             }
         }

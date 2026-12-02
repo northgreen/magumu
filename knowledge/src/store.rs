@@ -2,7 +2,9 @@
 //!
 //! 写入在 BEGIN IMMEDIATE 内重验旧值和新来源；事务及 RefCell 借用不跨 await
 use crate::*;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 /// 单个项目库可被多进程打开；Rc仅共享当前LocalSet的连接，事务不跨await
@@ -17,20 +19,24 @@ impl KnowledgeStore {
     /// 可信宿主的共享事实证据清单；不返回正文，不是模型可调用的授权门面。
     pub fn project_evidence(&self) -> Result<Vec<SourceRef>> {
         let db = self.db.borrow();
-        let mut query = db.prepare("SELECT payload FROM entries ORDER BY id")?;
+        let mut query =
+            db.prepare("SELECT payload FROM entries ORDER BY id")?;
         let rows = query.query_map([], |row| row.get::<_, String>(0))?;
         let mut sources = Vec::new();
         for row in rows {
             let entry: Entry = serde_json::from_str(&row?)?;
-            if matches!(entry.kind, EntryKind::Memory(_) | EntryKind::Primer { .. })
-                && searchable(&entry.state)
+            if matches!(
+                entry.kind,
+                EntryKind::Memory(_) | EntryKind::Primer { .. }
+            ) && searchable(&entry.state)
             {
                 sources.extend(entry.sources);
             }
         }
         let mut index = 0;
         while index < sources.len() {
-            for source in crate::originals::dependencies(&db, &sources[index])? {
+            for source in crate::originals::dependencies(&db, &sources[index])?
+            {
                 if !sources.contains(&source) {
                     sources.push(source);
                 }
@@ -99,7 +105,8 @@ impl KnowledgeStore {
     /// 插入、修订历史和全文索引在同一事务内提交，失败不发布半条知识
     pub fn write(&self, principal: &str, draft: Draft) -> Result<Entry> {
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         self.validate_draft(&tx, principal, &draft)?;
         let entry = crate::mutations::insert_draft(&tx, &draft)?;
         tx.commit()?;
@@ -121,7 +128,8 @@ impl KnowledgeStore {
     /// 数据库及 payload 解码错误仍返回失败，不把损坏误当成空结果
     pub fn list(&self, principal: &str) -> Result<Vec<Entry>> {
         let db = self.db.borrow();
-        let mut statement = db.prepare("SELECT payload FROM entries ORDER BY id")?;
+        let mut statement =
+            db.prepare("SELECT payload FROM entries ORDER BY id")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut entries = Vec::new();
         for row in rows {
@@ -137,12 +145,21 @@ impl KnowledgeStore {
     ///
     /// 同时授权旧/新来源，类型不可变；note 重置初态，验证重置为 Unverified
     /// 过期或被合并条目返回 Conflict；索引失效与修订记录原子提交
-    pub fn update(&self, principal: &str, id: u64, expected: u64, draft: Draft) -> Result<Entry> {
+    pub fn update(
+        &self,
+        principal: &str,
+        id: u64,
+        expected: u64,
+        draft: Draft,
+    ) -> Result<Entry> {
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut entry = self.checked(&tx, principal, id, expected)?;
         self.validate_draft(&tx, principal, &draft)?;
-        if std::mem::discriminant(&entry.kind) != std::mem::discriminant(&draft.kind) {
+        if std::mem::discriminant(&entry.kind)
+            != std::mem::discriminant(&draft.kind)
+        {
             return Err(Error::Invalid("不可变更知识类型".into()));
         }
         entry.kind = draft.kind;
@@ -169,7 +186,8 @@ impl KnowledgeStore {
         expected: u64,
         state: EntryState,
     ) -> Result<Entry> {
-        let mut entries = self.transition_many(principal, &[(id, expected)], state)?;
+        let mut entries =
+            self.transition_many(principal, &[(id, expected)], state)?;
         Ok(entries.remove(0))
     }
 
@@ -184,17 +202,20 @@ impl KnowledgeStore {
         let mut seen = std::collections::BTreeSet::new();
         if targets.is_empty()
             || targets.len() > 50
-            || targets
-                .iter()
-                .any(|(id, revision)| *id == 0 || *revision == 0 || !seen.insert(*id))
+            || targets.iter().any(|(id, revision)| {
+                *id == 0 || *revision == 0 || !seen.insert(*id)
+            })
         {
-            return Err(Error::Invalid("需要1..=50个唯一id及预期revision".into()));
+            return Err(Error::Invalid(
+                "需要1..=50个唯一id及预期revision".into(),
+            ));
         }
         if matches!(state, EntryState::Superseded(_)) {
             return Err(Error::Invalid("supersede仅通过merge发布".into()));
         }
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut entries = Vec::with_capacity(targets.len());
         for (id, revision) in targets {
             let mut entry = self.checked(&tx, principal, *id, *revision)?;
@@ -219,9 +240,11 @@ impl KnowledgeStore {
         draft: Draft,
     ) -> Result<Entry> {
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let merged =
-            crate::mutations::merge_in_transaction(self, &tx, principal, &originals, draft)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let merged = crate::mutations::merge_in_transaction(
+            self, &tx, principal, &originals, draft,
+        )?;
         tx.commit()?;
         Ok(merged)
     }
@@ -230,12 +253,19 @@ impl KnowledgeStore {
     ///
     /// principal 须获 source 所属项目的实时许可，否则 Denied
     /// 递归依赖、原文索引和知识清理同事务提交；不承诺擦除 SQLite 物理页
-    pub fn delete_source(&self, principal: &str, source: &SourceRef) -> Result<()> {
-        if source.project != self.project || !self.authority.permits(principal, source) {
+    pub fn delete_source(
+        &self,
+        principal: &str,
+        source: &SourceRef,
+    ) -> Result<()> {
+        if source.project != self.project
+            || !self.authority.permits(principal, source)
+        {
             return Err(Error::Denied);
         }
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = source_key(source)?;
         let affected = {
             let mut query = tx.prepare(
@@ -263,8 +293,9 @@ impl KnowledgeStore {
     pub fn revisions(&self, principal: &str, id: u64) -> Result<Vec<Entry>> {
         self.get(principal, id)?;
         let db = self.db.borrow();
-        let mut statement =
-            db.prepare("SELECT payload FROM revisions WHERE id=?1 ORDER BY revision")?;
+        let mut statement = db.prepare(
+            "SELECT payload FROM revisions WHERE id=?1 ORDER BY revision",
+        )?;
         let rows = statement.query_map([id], |row| row.get::<_, String>(0))?;
         let mut entries = Vec::new();
         for row in rows {
@@ -300,7 +331,9 @@ impl KnowledgeStore {
         sources: &[SourceRef],
     ) -> Result<()> {
         for source in sources {
-            if source.project != self.project || !self.authority.permits(principal, source) {
+            if source.project != self.project
+                || !self.authority.permits(principal, source)
+            {
                 return Err(Error::Denied);
             }
             let deleted: bool = db.query_row(
@@ -326,7 +359,9 @@ impl KnowledgeStore {
             || draft.sources.is_empty()
             || draft.sources.len() > 256
         {
-            return Err(Error::Invalid("正文需为1..262144字节并提供证据来源".into()));
+            return Err(Error::Invalid(
+                "正文需为1..262144字节并提供证据来源".into(),
+            ));
         }
         if let EntryKind::Note {
             condition: Some(condition),
@@ -403,12 +438,15 @@ fn validate_state(kind: &EntryKind, state: &EntryState) -> Result<()> {
     let valid = match kind {
         EntryKind::Note { condition, .. } => {
             matches!(state, EntryState::Dismissed)
-                || (condition.is_some() && matches!(state, EntryState::Pending | EntryState::Ready))
+                || (condition.is_some()
+                    && matches!(state, EntryState::Pending | EntryState::Ready))
                 || (condition.is_none() && matches!(state, EntryState::Active))
         }
         _ => matches!(
             state,
-            EntryState::Active | EntryState::Archived | EntryState::Superseded(_)
+            EntryState::Active
+                | EntryState::Archived
+                | EntryState::Superseded(_)
         ),
     };
     if !valid {

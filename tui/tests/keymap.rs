@@ -1,7 +1,9 @@
 use magumu_agent::*;
 use magumu_tui::{
     Bindings, Ui, key_action,
-    keymap::{Config, Context, InputState, Keymaps, Resolution, Target, parse_key},
+    keymap::{
+        Config, Context, InputState, Keymaps, Resolution, Target, parse_key,
+    },
     prepare,
 };
 use ratatui::layout::Rect;
@@ -56,7 +58,8 @@ fn typed_conditions_filter_bindings_before_capturing_prefixes() {
     );
 }
 #[test]
-fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_ambiguity() {
+fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_ambiguity()
+ {
     assert!(
         Bindings::parse(concat!(
             r#"{"global":[{"keys":["F2"],"consume":true},"#,
@@ -76,7 +79,8 @@ fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_am
         assert!(
             serde_json::from_str::<Config>(input)
                 .map_err(|error| error.to_string())
-                .and_then(|config| Keymaps::compile(config).map_err(|error| error.to_string()))
+                .and_then(|config| Keymaps::compile(config)
+                    .map_err(|error| error.to_string()))
                 .is_err(),
             "{input}"
         );
@@ -164,13 +168,21 @@ fn local_modes_hydra_and_prefixes_share_one_matcher() {
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
     let ctx = context();
-    let mut press = |key: &str| maps.resolve(&mut state, ctx.clone(), parse_key(key).unwrap());
-    assert!(matches!(press("z"),Resolution::Target(Target::Action(id,_))if id=="local"));
+    let mut press = |key: &str| {
+        maps.resolve(&mut state, ctx.clone(), parse_key(key).unwrap())
+    };
+    assert!(
+        matches!(press("z"),Resolution::Target(Target::Action(id,_))if id=="local")
+    );
     assert!(matches!(press("Ctrl+w"), Resolution::Pending(_)));
-    assert!(matches!(press("v"),Resolution::Target(Target::Action(id,_))if id=="split"));
+    assert!(
+        matches!(press("v"),Resolution::Target(Target::Action(id,_))if id=="split")
+    );
     assert!(matches!(press("F2"), Resolution::Target(Target::Hydra(_))));
     for _ in 0..3 {
-        assert!(matches!(press("w"),Resolution::Target(Target::Action(id,_))if id=="next"));
+        assert!(
+            matches!(press("w"),Resolution::Target(Target::Action(id,_))if id=="next")
+        );
     }
     assert_eq!(press("Esc"), Resolution::Consumed);
     assert_eq!(press("w"), Resolution::Unbound);

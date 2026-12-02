@@ -37,7 +37,8 @@ fn only_ancestor_rules_accumulate_and_append_is_project_first() {
     for text in ["NEVER", "WRONG_NAME", "GLOBAL_APPEND"] {
         assert!(!system.contains(text));
     }
-    fs::remove_file(loader.project.root.join(".magumu/APPEND_SYSTEM.md")).unwrap();
+    fs::remove_file(loader.project.root.join(".magumu/APPEND_SYSTEM.md"))
+        .unwrap();
     assert!(
         loader
             .load(2)
@@ -47,7 +48,8 @@ fn only_ancestor_rules_accumulate_and_append_is_project_first() {
     );
 }
 #[test]
-fn untrusted_project_never_reads_even_invalid_utf8_and_falls_back_to_global_append() {
+fn untrusted_project_never_reads_even_invalid_utf8_and_falls_back_to_global_append()
+ {
     let temp = tempfile::tempdir().unwrap();
     let loader = loader(temp.path(), false);
     write(&loader.global.join("AGENTS.md"), "GLOBAL");
@@ -88,7 +90,8 @@ fn explicit_reload_publishes_once_and_failure_keeps_old_rc() {
 }
 
 #[test]
-fn explicit_agent_workspace_preparation_does_not_inherit_another_worktree_trust() {
+fn explicit_agent_workspace_preparation_does_not_inherit_another_worktree_trust()
+ {
     let temp = tempfile::tempdir().unwrap();
     let loader = loader(temp.path(), true);
     write(&loader.global.join("AGENTS.md"), "GLOBAL_SHARED");
@@ -127,8 +130,12 @@ fn boundaries_work_for_git_linked_worktrees_jj_and_no_vcs() {
         let worktree = outer.join(format!("worktree-{marker}"));
         fs::create_dir_all(worktree.join("src")).unwrap();
         write(&worktree.join(marker), "marker");
-        let scope =
-            ProjectScope::discover(&worktree.join("src"), &worktree.join("src"), true).unwrap();
+        let scope = ProjectScope::discover(
+            &worktree.join("src"),
+            &worktree.join("src"),
+            true,
+        )
+        .unwrap();
         assert_eq!(scope.root, worktree);
     }
     let plain = temp.path().join("plain/sub");
@@ -143,7 +150,9 @@ fn nested_worktree_is_not_an_implicit_active_directory_change() {
     let loader = loader(temp.path(), true);
     let nested = loader.project.root.join("nested");
     fs::create_dir_all(nested.join(".jj")).unwrap();
-    assert!(ProjectScope::discover(&loader.project.root, &nested, true).is_err());
+    assert!(
+        ProjectScope::discover(&loader.project.root, &nested, true).is_err()
+    );
 }
 #[test]
 fn bounded_utf8_regular_files_and_symlink_root_checks() {
@@ -201,7 +210,8 @@ fn accumulated_budget_is_not_silently_truncated() {
 
 /// 冻结的全局 APPEND 与磁盘项目链共享同一个 8MiB 预算。
 #[test]
-fn frozen_append_budget_rejects_first_scope_and_reload_keeps_all_old_snapshots() {
+fn frozen_append_budget_rejects_first_scope_and_reload_keeps_all_old_snapshots()
+{
     let temp = tempfile::tempdir().unwrap();
     let mut loader = loader(temp.path(), true);
     let child = loader.project.active.clone();

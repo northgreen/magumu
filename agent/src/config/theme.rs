@@ -11,7 +11,10 @@ const MAX_GROUPS: usize = 4096;
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeConfig {
     /// 已注册的主题名称；运行时校验实际可用性
-    #[schemars(length(min = 1, max = 128), regex(pattern = "^[A-Za-z0-9_.-]+$"))]
+    #[schemars(
+        length(min = 1, max = 128),
+        regex(pattern = "^[A-Za-z0-9_.-]+$")
+    )]
     pub theme: String,
     /// 色板和命名样式覆盖
     pub overrides: ThemeOverrides,
@@ -32,10 +35,9 @@ impl ThemeConfig {
     pub(super) fn validate(&self) -> crate::Result<()> {
         if self.theme.is_empty()
             || self.theme.len() > 128
-            || !self
-                .theme
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+            || !self.theme.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)
+            })
         {
             return Err(crate::Error::Configuration("主题名称格式非法".into()));
         }

@@ -71,7 +71,10 @@ pub fn publication_path(code: &Path) -> PathBuf {
 }
 
 /// 发现不调用 initialize、Backend、模型或后台任务；原生加载仍属可信代码边界。
-pub fn discover(config: &ComponentConfig, settings: Option<&Value>) -> Result<Option<Candidate>> {
+pub fn discover(
+    config: &ComponentConfig,
+    settings: Option<&Value>,
+) -> Result<Option<Candidate>> {
     let path = publication_path(&config.path);
     let text = match read_document(&path) {
         Ok(bytes) => bytes,
@@ -80,33 +83,41 @@ pub fn discover(config: &ComponentConfig, settings: Option<&Value>) -> Result<Op
         }
         Err(error) => return Err(error),
     };
-    let text = std::str::from_utf8(&text).map_err(|_| invalid("配置声明必须为 UTF-8"))?;
-    let document =
-        Config::parse_document(text).map_err(|_| invalid("配置声明 JSON 或重复键无效"))?;
-    let publication: Publication =
-        serde_json::from_value(document).map_err(|_| invalid("配置声明信封无效"))?;
+    let text = std::str::from_utf8(&text)
+        .map_err(|_| invalid("配置声明必须为 UTF-8"))?;
+    let document = Config::parse_document(text)
+        .map_err(|_| invalid("配置声明 JSON 或重复键无效"))?;
+    let publication: Publication = serde_json::from_value(document)
+        .map_err(|_| invalid("配置声明信封无效"))?;
     if publication.version != 1
         || publication.backend != config.backend.as_str()
         || publication.interface != config.interface()
     {
         return Err(invalid("配置声明与候选后端或接口不一致"));
     }
-    let definition = Definition::new(format!("component.{}", config.name), publication.schema)
-        .map_err(configuration_error)?;
+    let definition = Definition::new(
+        format!("component.{}", config.name),
+        publication.schema,
+    )
+    .map_err(configuration_error)?;
     let compiled = definition.compile().map_err(configuration_error)?;
     let settings = settings.cloned().unwrap_or_else(|| json!({}));
     compiled.validate(&settings).map_err(configuration_error)?;
-    let backend_options = backend_definition(config, publication.backend_options_schema)?;
+    let backend_options =
+        backend_definition(config, publication.backend_options_schema)?;
     let adapter = match (
         publication.adapter_options_schema,
         publication.model_parameters_schema,
     ) {
         (None, None) => None,
         (Some(options), Some(parameters)) => {
-            let ComponentTarget::Adapter { api_type, version } = &config.target else {
+            let ComponentTarget::Adapter { api_type, version } = &config.target
+            else {
                 return Err(invalid("只有Adapter目标可发布API选项和模型参数"));
             };
-            for (name, schema) in [("options", &options), ("parameters", &parameters)] {
+            for (name, schema) in
+                [("options", &options), ("parameters", &parameters)]
+            {
                 Definition::new(
                     format!("adapter.{api_type}.v{version}.{name}"),
                     schema.clone(),
@@ -193,11 +204,13 @@ fn backend_definition(
     let Some(schema) = schema else {
         return Ok(None);
     };
-    let magumu_agent::ComponentTarget::Backend { language, version } = &config.target else {
+    let magumu_agent::ComponentTarget::Backend { language, version } =
+        &config.target
+    else {
         return Err(invalid("只有 Backend 可以发布解释器选项声明"));
     };
-    let definition =
-        Definition::new(backend_id(language, *version), schema).map_err(configuration_error)?;
+    let definition = Definition::new(backend_id(language, *version), schema)
+        .map_err(configuration_error)?;
     definition.compile().map_err(configuration_error)?;
     Ok(Some(definition))
 }
@@ -226,13 +239,16 @@ pub fn check_backend_options(
 }
 
 /// 只移除已批准的 settings 扩展点；所有其余未知清单字段仍由 serde 拒绝。
-pub fn component_envelope(document: &Value) -> Result<(ComponentConfig, Option<Value>)> {
+pub fn component_envelope(
+    document: &Value,
+) -> Result<(ComponentConfig, Option<Value>)> {
     let mut document = document.clone();
     let object = document
         .as_object_mut()
         .ok_or_else(|| invalid("组件清单必须为对象"))?;
     let settings = object.remove("settings");
-    let config = serde_json::from_value(document).map_err(|_| invalid("组件启动信封无效"))?;
+    let config = serde_json::from_value(document)
+        .map_err(|_| invalid("组件启动信封无效"))?;
     Ok((config, settings))
 }
 
@@ -249,7 +265,9 @@ pub fn startup_document(document: &Value) -> Value {
         object.remove("localization");
         object.remove("mcp");
     }
-    if let Some(components) = document.get_mut("components").and_then(Value::as_array_mut) {
+    if let Some(components) =
+        document.get_mut("components").and_then(Value::as_array_mut)
+    {
         for component in components {
             if let Some(object) = component.as_object_mut() {
                 object.remove("settings");
@@ -292,7 +310,9 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
         return Err(invalid("配置发布物或代码超限"));
     }
     let after = file.metadata()?;
-    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+    if before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
         return Err(invalid("配置发布物或代码在读取期间改变"));
     }
     Ok(bytes)

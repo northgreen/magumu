@@ -38,7 +38,8 @@ fn transport(error: reqwest::Error, phase: Phase) -> Error {
     }
 }
 fn client(request: &Request) -> Result<Client> {
-    let mut builder = Client::builder().redirect(reqwest::redirect::Policy::none());
+    let mut builder =
+        Client::builder().redirect(reqwest::redirect::Policy::none());
     if let Some(ms) = request.timeouts.connect_ms {
         builder = builder.connect_timeout(Duration::from_millis(ms));
     }
@@ -56,12 +57,20 @@ pub(crate) async fn discover_audited(
     cancel: Option<&crate::components::control::CancellationServiceClient>,
 ) -> Result<Candidates> {
     if let Some(control) = cancel {
-        return crate::credentials::http::controlled(control, |cancel| async move {
-            discover_with_cancel(request, audit, &cancel).await
-        })
+        return crate::credentials::http::controlled(
+            control,
+            |cancel| async move {
+                discover_with_cancel(request, audit, &cancel).await
+            },
+        )
         .await;
     }
-    discover_with_cancel(request, audit, &tokio_util::sync::CancellationToken::new()).await
+    discover_with_cancel(
+        request,
+        audit,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
 }
 async fn discover_with_cancel(
     request: Request,
@@ -100,7 +109,9 @@ async fn discover_with_cancel(
                 async move {
                     let key = credentials.get(cancel).await?;
                     let operation = async {
-                        let response = send(client, url, key.as_deref(), request, &meter).await?;
+                        let response =
+                            send(client, url, key.as_deref(), request, &meter)
+                                .await?;
                         read_page(response, request, total, &meter).await
                     };
                     crate::credentials::http::cancelled(cancel, operation).await

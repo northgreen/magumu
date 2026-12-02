@@ -8,7 +8,8 @@ use magumu_tui::{
 use std::collections::BTreeMap;
 
 #[tokio::test]
-async fn declaration_and_theme_are_separate_capabilities_and_failed_updates_preserve_style() {
+async fn declaration_and_theme_are_separate_capabilities_and_failed_updates_preserve_style()
+ {
     tokio::task::LocalSet::new()
         .run_until(verify_appearance())
         .await;
@@ -62,7 +63,8 @@ async fn verify_appearance() {
         .call(&directory, "snapshot", vec![])
         .await
         .unwrap();
-    let snapshot = appearance::HighlightsSnapshot::from_value(snapshot).unwrap();
+    let snapshot =
+        appearance::HighlightsSnapshot::from_value(snapshot).unwrap();
     assert_eq!(snapshot.unassigned, vec!["sample.title"]);
 
     let colors = app
@@ -106,7 +108,10 @@ async fn verify_appearance() {
     );
     let invalid = Theme {
         palette: BTreeMap::new(),
-        groups: BTreeMap::from([("a".into(), Assignment::Link { group: "a".into() })]),
+        groups: BTreeMap::from([(
+            "a".into(),
+            Assignment::Link { group: "a".into() },
+        )]),
     };
     assert!(
         colors

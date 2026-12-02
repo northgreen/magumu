@@ -11,7 +11,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
         assert!(size > 0);
         bytes.extend_from_slice(&block[..size]);
         assert!(bytes.len() < 2_097_152);
-        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        else {
             continue;
         };
         let length = String::from_utf8_lossy(&bytes[..end])
@@ -23,7 +24,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -57,7 +59,9 @@ fn result(request: &Value, id: &str) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["type"] == "function_call_output" && item["call_id"] == id)
+        .find(|item| {
+            item["type"] == "function_call_output" && item["call_id"] == id
+        })
         .unwrap();
     serde_json::from_str(item["output"].as_str().unwrap()).unwrap()
 }

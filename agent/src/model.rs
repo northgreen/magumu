@@ -290,8 +290,10 @@ impl HttpModel {
             return Err(Error::Configuration("invalid model URL".into()));
         }
         let key = crate::credentials::Credentials::shared(
-            &config.name, &config.endpoint,
-            config.api_key_env.clone(), config.api_key.clone(),
+            &config.name,
+            &config.endpoint,
+            config.api_key_env.clone(),
+            config.api_key.clone(),
         )?;
         // reqwest默认无总超时；连接和后续读取不共用绝对截止时间
         // 自动跳转会在一次审计attempt内产生额外HTTP；路由改变须显式处理。
@@ -649,8 +651,7 @@ impl HttpModel {
         meter
             .json(crate::network_audit::Direction::Response, &body)
             .await;
-        let (code, message) =
-            crate::retry_failure::http_detail(&body, None);
+        let (code, message) = crate::retry_failure::http_detail(&body, None);
         Error::ModelHttp {
             status,
             code: code.map(String::into_boxed_str),

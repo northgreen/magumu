@@ -5,7 +5,9 @@ use composition_compat::{
 };
 use magumu_tui::{
     SlashCommand,
-    command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, Route},
+    command_syntax::{
+        ArgumentKind, ArgumentSpec, CommandSyntax, Entity, Route,
+    },
     components::{BufferClient, DesktopClient, command_registry as registry},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -49,7 +51,8 @@ impl Alias {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         self.handler.execute(request, Some(self.generation)).await
     }
 }
@@ -59,20 +62,27 @@ impl Handler {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         self.execute(request, None).await
     }
 }
 struct Completer {
     skills: SkillServiceClient,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl Completer {
     /// 补全只克隆元数据，绝无正文读取或生成调用。
     pub async fn complete(
         &self,
         input: registry::CompleteInput,
-    ) -> composition_compat::Result<magumu_agent::Result<Vec<registry::CompleteValue>>> {
+    ) -> composition_compat::Result<
+        magumu_agent::Result<Vec<registry::CompleteValue>>,
+    > {
         let snapshot = self.skills.snapshot().await?;
         Ok(Ok(snapshot
             .skills
@@ -93,7 +103,8 @@ impl Handler {
         &self,
         request: registry::Invocation,
         generation: Option<u64>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let snapshot = self.skills.snapshot().await?;
         if generation.is_some_and(|value| value != snapshot.generation) {
             return Ok(Err(magumu_agent::Error::InvalidTransition(
@@ -121,7 +132,8 @@ impl Handler {
         name: String,
         generation: u64,
         args: String,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let state = match self.client.snapshot().await {
             Ok(state) => state,
             Err(error) => return Ok(Err(error)),
@@ -139,7 +151,8 @@ impl Handler {
     /// 主命令身份保持不变，别名及补全代次随目录刷新。
     async fn reload(
         &self,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let snapshot = match self.skills.reload().await? {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
@@ -156,8 +169,10 @@ impl Handler {
         &self,
         snapshot: Snapshot,
         name: Option<String>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
-        let mut lines = vec![format!("技能目录 generation={}", snapshot.generation)];
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
+        let mut lines =
+            vec![format!("技能目录 generation={}", snapshot.generation)];
         for skill in snapshot
             .skills
             .iter()
@@ -165,7 +180,10 @@ impl Handler {
         {
             lines.push(format!(
                 "{} | {} | {} | disable-model-invocation={}",
-                skill.name, skill.description, skill.location, skill.disable_model_invocation
+                skill.name,
+                skill.description,
+                skill.location,
+                skill.disable_model_invocation
             ));
         }
         if name.is_some() && lines.len() == 1 {
@@ -197,7 +215,8 @@ pub fn parse(text: &str) -> magumu_agent::Result<Action> {
     let tokens = magumu_tui::command_syntax::tokenize(text);
     let invalid = || {
         magumu_agent::Error::InvalidArguments(
-            "/skill list|show NAME|reload|use NAME -- args；/skill:NAME args".into(),
+            "/skill list|show NAME|reload|use NAME -- args；/skill:NAME args"
+                .into(),
         )
     };
     let first = tokens.first().ok_or_else(invalid)?;
@@ -219,7 +238,9 @@ pub fn parse(text: &str) -> magumu_agent::Result<Action> {
         ["/skill", "use", name, "--", ..] => {
             Ok(Action::Use((*name).into(), tail(text, tokens[3].range.end)))
         }
-        ["/skill", "use", name] => Ok(Action::Use((*name).into(), String::new())),
+        ["/skill", "use", name] => {
+            Ok(Action::Use((*name).into(), String::new()))
+        }
         _ => Err(invalid()),
     }
 }
@@ -236,7 +257,9 @@ fn syntax() -> CommandSyntax {
             ArgumentKind::Entity(Entity::Custom("skills".into())),
         )
     };
-    let literal = |text: &str| ArgumentSpec::required(text, ArgumentKind::Literal(text.into()));
+    let literal = |text: &str| {
+        ArgumentSpec::required(text, ArgumentKind::Literal(text.into()))
+    };
     CommandSyntax {
         routes: vec![
             Route {
@@ -259,8 +282,11 @@ fn syntax() -> CommandSyntax {
                     literal("use"),
                     skill(),
                     literal("--"),
-                    ArgumentSpec::required("参数", ArgumentKind::RawTail { attachments: false })
-                        .optional(),
+                    ArgumentSpec::required(
+                        "参数",
+                        ArgumentKind::RawTail { attachments: false },
+                    )
+                    .optional(),
                 ],
                 ..Default::default()
             },
@@ -293,8 +319,11 @@ async fn activate(
 }
 impl Handler {
     /// 主命令及其只读候选提供者按同一 owner 登记。
-    async fn register_primary(self: &Rc<Self>) -> composition_compat::Result<()> {
-        let callback = self.clone().export(&self.executor, self.owner.clone())?;
+    async fn register_primary(
+        self: &Rc<Self>,
+    ) -> composition_compat::Result<()> {
+        let callback =
+            self.clone().export(&self.executor, self.owner.clone())?;
         let completer = Rc::new(Completer {
             skills: self.skills.clone(),
         })
@@ -317,7 +346,9 @@ impl Handler {
         Ok(())
     }
     /// 撤回旧别名后重新发布，迟到回调仍受代次校验。
-    async fn register_aliases(self: &Rc<Self>) -> composition_compat::Result<()> {
+    async fn register_aliases(
+        self: &Rc<Self>,
+    ) -> composition_compat::Result<()> {
         let previous = self.aliases.take();
         for name in previous {
             self.registry.unregister(name).await?;
@@ -326,8 +357,11 @@ impl Handler {
         for skill in snapshot.skills {
             let name = format!("/skill:{}", skill.name);
             let syntax = CommandSyntax::sequence(vec![
-                ArgumentSpec::required("参数", ArgumentKind::RawTail { attachments: false })
-                    .optional(),
+                ArgumentSpec::required(
+                    "参数",
+                    ArgumentKind::RawTail { attachments: false },
+                )
+                .optional(),
             ]);
             let handler = Rc::new(Alias {
                 handler: self.clone(),
@@ -340,7 +374,11 @@ impl Handler {
                         name: name.clone(),
                         usage: syntax.usage(),
                         syntax,
-                        description: skill.description.chars().take(80).collect(),
+                        description: skill
+                            .description
+                            .chars()
+                            .take(80)
+                            .collect(),
                         shortcut: None,
                         generation: 0,
                     },

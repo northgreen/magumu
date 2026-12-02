@@ -8,7 +8,8 @@ async fn child_spawning_preserves_bounded_backend_execution_limits() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let executor = LocalExecutor::new();
-            let mut loader = Loader::new(executor.clone(), Interfaces::default());
+            let mut loader =
+                Loader::new(executor.clone(), Interfaces::default());
             loader
                 .backend(
                     "lua",
@@ -56,7 +57,12 @@ async fn child_spawning_preserves_bounded_backend_execution_limits() {
         })
         .await;
 }
-fn definition(name: &str, source: &str, inject: &[&str], provide: &[&str]) -> Definition {
+fn definition(
+    name: &str,
+    source: &str,
+    inject: &[&str],
+    provide: &[&str],
+) -> Definition {
     Definition {
         name: name.into(),
         backend: "lua".into(),
@@ -66,7 +72,8 @@ fn definition(name: &str, source: &str, inject: &[&str], provide: &[&str]) -> De
     }
 }
 #[tokio::test]
-async fn kernel_capabilities_are_generic_objects_with_tasks_streams_and_owned_children() {
+async fn kernel_capabilities_are_generic_objects_with_tasks_streams_and_owned_children()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let ex = LocalExecutor::new();

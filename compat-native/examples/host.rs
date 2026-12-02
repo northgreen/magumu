@@ -7,13 +7,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut args = std::env::args().skip(1);
-            let path = args.next().ok_or("用法：host 动态库路径 Lua脚本路径")?;
-            let source = std::fs::read_to_string(args.next().ok_or("缺少Lua脚本路径")?)?;
+            let path =
+                args.next().ok_or("用法：host 动态库路径 Lua脚本路径")?;
+            let source =
+                std::fs::read_to_string(args.next().ok_or("缺少Lua脚本路径")?)?;
             // SAFETY: 示例要求用户只传入可信库并遵守 ABI 内存及非阻塞合同；
             // runtime 与 executor 完成清理前一直保留 library 句柄
             let library = unsafe { NativeLibrary::open(path) }?;
             let interfaces = Interfaces::default();
-            let name = interfaces.declare_contract(library.contract().clone())?;
+            let name =
+                interfaces.declare_contract(library.contract().clone())?;
             let executor = LocalExecutor::new();
             let mut loader = Loader::new(executor.clone(), interfaces);
             loader.backend("native", library.clone())?;

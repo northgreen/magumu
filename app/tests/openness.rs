@@ -8,7 +8,9 @@ mod openness_support;
 #[allow(dead_code)]
 #[path = "../../test-support/language.rs"]
 mod test_language;
-use composition_compat::{ComponentValue, ExportObject, GuestContext, Result, component_interface};
+use composition_compat::{
+    ComponentValue, ExportObject, GuestContext, Result, component_interface,
+};
 use composition_host::{
     Application,
     authority::{Authority, AuthorityState, AuthorityStatus},
@@ -24,7 +26,11 @@ struct SchedulerSnapshot {
     queue: Vec<String>,
 }
 struct SchedulerState(Rc<Cell<u64>>);
-#[component_interface(namespace = "plugin", name = "scheduler_state", version = 1)]
+#[component_interface(
+    namespace = "plugin",
+    name = "scheduler_state",
+    version = 1
+)]
 impl SchedulerState {
     pub fn advance(&self) -> Result<SchedulerSnapshot> {
         self.0.set(self.0.get() + 1);
@@ -40,7 +46,8 @@ impl SchedulerState {
 }
 
 #[tokio::test]
-async fn unknown_scheduler_migration_rejects_bad_version_and_import_before_atomic_cutover() {
+async fn unknown_scheduler_migration_rejects_bad_version_and_import_before_atomic_cutover()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_unknown_state())
         .await;
@@ -67,11 +74,15 @@ async fn check_unknown_state() {
         .unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(stable.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, stable.context()).unwrap();
+    let graph = GraphControlClient::new(grant.control.object, stable.context())
+        .unwrap();
     let name = SchedulerState::interface_id().key();
     let protocol = Authority::contract("late_scheduler");
-    let missing =
-        composition_host::authority::Transition::discover(&app, std::slice::from_ref(&name)).await;
+    let missing = composition_host::authority::Transition::discover(
+        &app,
+        std::slice::from_ref(&name),
+    )
+    .await;
     assert!(
         matches!(missing, Err(composition_compat::Error::InvalidDefinition(message))
         if message.contains("迁移协议")),
@@ -104,7 +115,8 @@ async fn check_unknown_state() {
         .invoke(&caller.context(), "export_state", vec![])
         .await
         .unwrap();
-    let mut wrong_subject = AuthorityState::from_value(exported.clone()).unwrap();
+    let mut wrong_subject =
+        AuthorityState::from_value(exported.clone()).unwrap();
     wrong_subject.identity += 1;
     assert!(
         transfer
@@ -146,8 +158,11 @@ async fn check_unknown_state() {
     let revision = graph.define(0, definition).await.unwrap().unwrap();
 
     // 两种失败都在返回错误时已经恢复旧权威；不能靠下一次调度的Drop兜底
-    for (version, fail_import) in [("wrong-v2026", false), ("scheduler-v2026", true)] {
-        let inputs = openness_support::migration_inputs(version, fail_import, &name);
+    for (version, fail_import) in
+        [("wrong-v2026", false), ("scheduler-v2026", true)]
+    {
+        let inputs =
+            openness_support::migration_inputs(version, fail_import, &name);
         let candidate = graph
             .prepare(revision, "unknown-scheduler".into(), inputs)
             .await
@@ -167,7 +182,8 @@ async fn check_unknown_state() {
         assert_eq!(old_client.snapshot().await.unwrap().completed, 41);
         assert!(graph.discard(candidate).await.unwrap().unwrap());
     }
-    let inputs = openness_support::migration_inputs("scheduler-v2026", false, &name);
+    let inputs =
+        openness_support::migration_inputs("scheduler-v2026", false, &name);
     let candidate = graph
         .prepare(revision, "unknown-scheduler".into(), inputs)
         .await
@@ -194,7 +210,8 @@ async fn check_unknown_state() {
     assert_eq!(observed.completed, 42);
     assert_eq!(observed.queue, vec!["persisted-job"]);
     assert_eq!(completed.get(), 42, "仍由同一稳定单写者执行");
-    let current_transfer = caller.require(&protocol.interface.key()).await.unwrap();
+    let current_transfer =
+        caller.require(&protocol.interface.key()).await.unwrap();
     let status = AuthorityStatus::from_value(
         current_transfer
             .invoke(&caller.context(), "status", vec![])
@@ -288,7 +305,8 @@ async fn check_live_journal() {
         .unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(stable.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, stable.context()).unwrap();
+    let graph = GraphControlClient::new(grant.control.object, stable.context())
+        .unwrap();
     let protocol = Authority::contract("journal");
     let definition = openness_support::definition(
         "live-journal",
@@ -298,7 +316,9 @@ async fn check_live_journal() {
     let revision = graph.define(0, definition).await.unwrap().unwrap();
 
     // 校验失败和import失败都须同步恢复旧权威，Actor不能收到shutdown
-    for (version, fail_import) in [("wrong-v2026", false), ("journal-v2026", true)] {
+    for (version, fail_import) in
+        [("wrong-v2026", false), ("journal-v2026", true)]
+    {
         let candidate = graph
             .prepare(
                 revision,
@@ -386,7 +406,10 @@ async fn check_live_journal() {
     );
 }
 
-fn journal_inputs(version: &str, fail_import: bool) -> composition_compat::Value {
+fn journal_inputs(
+    version: &str,
+    fail_import: bool,
+) -> composition_compat::Value {
     use composition_compat::Value;
     Value::Map(
         std::collections::BTreeMap::from([
@@ -424,12 +447,14 @@ fn last_journal_snapshot(path: &std::path::Path) -> magumu_agent::Snapshot {
 }
 
 #[tokio::test]
-async fn journal_inflight_append_drains_before_cutover_and_queued_actor_write_survives() {
+async fn journal_inflight_append_drains_before_cutover_and_queued_actor_write_survives()
+ {
     check_gated_journal_with_deadline(false).await;
 }
 
 #[tokio::test]
-async fn journal_inflight_import_failure_unfreezes_old_policy_and_preserves_actor() {
+async fn journal_inflight_import_failure_unfreezes_old_policy_and_preserves_actor()
+ {
     check_gated_journal_with_deadline(true).await;
 }
 
@@ -454,7 +479,8 @@ async fn check_gated_journal(fail_import: bool) {
     test_language::install(&app).await;
     let owner = app.scope_root("journal-gate-owner", vec![]).await.unwrap();
     let (authority, transfer) =
-        openness_journal_gate::install(&app, owner.context(), Gate::new()).await;
+        openness_journal_gate::install(&app, owner.context(), Gate::new())
+            .await;
     let observer = app
         .scope_root(
             "journal-gate-observer",
@@ -490,7 +516,8 @@ async fn check_gated_journal(fail_import: bool) {
         snapshot,
     )
     .unwrap();
-    let baseline = create_journal_agent(&client, directory.path(), "baseline").await;
+    let baseline =
+        create_journal_agent(&client, directory.path(), "baseline").await;
     let before = client.snapshot().await.unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let old = app.provider("agent.journal/v2").await.unwrap();
@@ -498,7 +525,9 @@ async fn check_gated_journal(fail_import: bool) {
     let storage = app.provider("agent.journal_storage/v2").await.unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(owner.context()).unwrap();
-    let graph = Rc::new(GraphControlClient::new(grant.control.object, owner.context()).unwrap());
+    let graph = Rc::new(
+        GraphControlClient::new(grant.control.object, owner.context()).unwrap(),
+    );
     let mut definition = openness_support::definition(
         "gated-journal",
         openness_journal_gate::source(),
@@ -526,7 +555,9 @@ async fn check_gated_journal(fail_import: bool) {
     assert!(sequence > before.sequence);
     let replacing = {
         let graph = graph.clone();
-        tokio::task::spawn_local(async move { graph.replace(revision, candidate).await.unwrap() })
+        tokio::task::spawn_local(async move {
+            graph.replace(revision, candidate).await.unwrap()
+        })
     };
     openness_journal_gate::wait_quiesced(&transfer, &observer.context()).await;
     assert!(!first.is_finished(), "落盘前不能确认Actor命令");
@@ -555,7 +586,8 @@ async fn check_gated_journal(fail_import: bool) {
     assert!(!second.is_finished());
     assert!(!replacing.is_finished());
     assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
-    let frozen = openness_journal_gate::status(&transfer, &observer.context()).await;
+    let frozen =
+        openness_journal_gate::status(&transfer, &observer.context()).await;
     assert!(frozen.quiesced);
     assert_eq!(frozen.in_flight, 0);
     assert_eq!(gate.observation().await.unwrap().exported, vec![sequence]);
@@ -571,7 +603,8 @@ async fn check_gated_journal(fail_import: bool) {
             "导入失败须保留结构化Assembly错误：{error:?}"
         );
         assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
-        let resumed = openness_journal_gate::status(&transfer, &observer.context()).await;
+        let resumed =
+            openness_journal_gate::status(&transfer, &observer.context()).await;
         assert!(!resumed.quiesced, "失败返回前已恢复旧权威");
         assert!(graph.discard(candidate).await.unwrap().unwrap());
         0
@@ -591,7 +624,8 @@ async fn check_gated_journal(fail_import: bool) {
     );
 
     // 新命令必须经过当前策略；状态、严格递增序号和真实JSONL一并核对。
-    let after = create_journal_agent(&client, directory.path(), "after-gate").await;
+    let after =
+        create_journal_agent(&client, directory.path(), "after-gate").await;
     let state = client.snapshot().await.unwrap();
     for id in [baseline, first, queued, after] {
         assert!(state.agents.contains_key(&id));
@@ -655,13 +689,17 @@ fn spawn_journal_agent(
     let client = client.clone();
     let path = path.to_owned();
     let name = name.to_owned();
-    tokio::task::spawn_local(async move { create_journal_agent(&client, &path, &name).await })
+    tokio::task::spawn_local(async move {
+        create_journal_agent(&client, &path, &name).await
+    })
 }
 
 async fn wait_journal_agent(client: &magumu_agent::Client, name: &str) -> u64 {
     loop {
         let snapshot = client.snapshot().await.unwrap();
-        if let Some(agent) = snapshot.agents.values().find(|agent| agent.name == name) {
+        if let Some(agent) =
+            snapshot.agents.values().find(|agent| agent.name == name)
+        {
             return agent.id;
         }
         tokio::task::yield_now().await;
@@ -675,10 +713,12 @@ async fn wait_journal_append_scope(app: &Application) {
         // 冻结中的实际调用须观察InFlight，不能把回执数当在途调用数。
         if snapshot.fibers.iter().any(|fiber| {
             fiber.name == "journal.append"
-                && fiber
-                    .blockers
-                    .iter()
-                    .any(|blocker| matches!(blocker, composition_core::Blocker::InFlight { .. }))
+                && fiber.blockers.iter().any(|blocker| {
+                    matches!(
+                        blocker,
+                        composition_core::Blocker::InFlight { .. }
+                    )
+                })
         }) {
             return;
         }

@@ -42,12 +42,16 @@ impl Write for Counter {
         Ok(())
     }
 }
-pub(super) async fn project(request: Request, engine: Engine) -> Result<Document> {
+pub(super) async fn project(
+    request: Request,
+    engine: Engine,
+) -> Result<Document> {
     run(move || {
         let engine = engine.lock().expect("presenter highlight engine");
-        let document = project_with(&request.execution, request.mode, |source, name| {
-            crate::highlight::code_with(&engine, source, name)
-        });
+        let document =
+            project_with(&request.execution, request.mode, |source, name| {
+                crate::highlight::code_with(&engine, source, name)
+            });
         serde_json::to_writer(&mut Counter(0), &document)
             .map(|_| document)
             .map_err(foreign)
@@ -89,8 +93,9 @@ pub(crate) async fn run<T: Send + 'static>(
     let thread_permit = permit.clone();
     let thread = thread::Thread::spawn(move || {
         let _permit = thread_permit;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(compute))
-            .unwrap_or_else(|_| Err(foreign("工具展示计算线程异常")));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(compute))
+                .unwrap_or_else(|_| Err(foreign("工具展示计算线程异常")));
         let waker = {
             let mut state = state.lock().expect("presenter completion");
             state.result = Some(result);
@@ -128,7 +133,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancellation_drains_workers_and_capacity_and_cache_are_reclaimed() {
+    async fn cancellation_drains_workers_and_capacity_and_cache_are_reclaimed()
+    {
         completion_wakes_and_panics_release_capacity().await;
         let mut workers = Vec::new();
         let mut releases = Vec::new();

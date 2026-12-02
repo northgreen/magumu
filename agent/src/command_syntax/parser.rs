@@ -64,8 +64,15 @@ impl CommandSyntax {
         ))
     }
     /// 本地定位光标；不读取Snapshot、不建立Scope，不在RawTail内补选项
-    pub fn locate(&self, text: &str, cursor: usize) -> Option<ParameterContext> {
-        if cursor > text.len() || !text.is_char_boundary(cursor) || text.contains('\n') {
+    pub fn locate(
+        &self,
+        text: &str,
+        cursor: usize,
+    ) -> Option<ParameterContext> {
+        if cursor > text.len()
+            || !text.is_char_boundary(cursor)
+            || text.contains('\n')
+        {
             return None;
         }
         let tokens = tokenize(text);
@@ -73,10 +80,9 @@ impl CommandSyntax {
         if cursor <= command.range.end {
             return None;
         }
-        let active = tokens
-            .iter()
-            .skip(1)
-            .find(|token| token.range.start <= cursor && cursor <= token.range.end);
+        let active = tokens.iter().skip(1).find(|token| {
+            token.range.start <= cursor && cursor <= token.range.end
+        });
         let range = active
             .map(|token| token.range.clone())
             .unwrap_or(cursor..cursor);
@@ -91,7 +97,10 @@ impl CommandSyntax {
         let before = tokens
             .iter()
             .skip(1)
-            .take_while(|token| token.range.end <= range.start && token.range.start < range.start)
+            .take_while(|token| {
+                token.range.end <= range.start
+                    && token.range.start < range.start
+            })
             .cloned()
             .collect::<Vec<_>>();
         let mut context: Option<ParameterContext> = None;
@@ -177,10 +186,11 @@ impl State {
     fn options(&self, route: &Route) -> Vec<ArgumentSpec> {
         if self.pending.is_some()
             || !self.options_allowed(route)
-            || (route.placement != OptionPlacement::Prefix && route
-                .arguments
-                .get(self.position)
-                .is_some_and(|arg| arg.kind.raw()))
+            || (route.placement != OptionPlacement::Prefix
+                && route
+                    .arguments
+                    .get(self.position)
+                    .is_some_and(|arg| arg.kind.raw()))
         {
             return vec![];
         }
@@ -206,12 +216,19 @@ impl State {
     fn options_allowed(&self, route: &Route) -> bool {
         match route.placement {
             OptionPlacement::Prefix => self.position == 0,
-            OptionPlacement::Suffix => route.arguments[self.position..].iter().all(|a| a.optional),
+            OptionPlacement::Suffix => {
+                route.arguments[self.position..].iter().all(|a| a.optional)
+            }
             OptionPlacement::Anywhere => true,
         }
     }
 }
-fn walk(route: &Route, text: &str, tokens: &[Token], complete: bool) -> Result<State, ()> {
+fn walk(
+    route: &Route,
+    text: &str,
+    tokens: &[Token],
+    complete: bool,
+) -> Result<State, ()> {
     let mut state = State::new();
     for token in tokens {
         if state.raw {
@@ -239,7 +256,8 @@ fn walk(route: &Route, text: &str, tokens: &[Token], complete: bool) -> Result<S
             continue;
         }
         if state.options_allowed(route)
-            && let Some(option) = route.options.iter().find(|o| o.name == token.value)
+            && let Some(option) =
+                route.options.iter().find(|o| o.name == token.value)
         {
             if (complete && token.quote != Quote::None)
                 || (!option.repeatable && state.seen.contains(&option.name))

@@ -1,8 +1,8 @@
 //! 正式 Deployment 及薄入口的固定宿主回归，不依赖根 member 已注册
 use composition_compat::{ComponentValue, Error, ExportObject, Value};
 use composition_dual_components::{
-    Audit, AuditClient, Child, Deployment, DeploymentInputs, Echo, EchoClient, EchoInputs, Greeter,
-    GreeterClient, GreeterInputs,
+    Audit, AuditClient, Child, Deployment, DeploymentInputs, Echo, EchoClient,
+    EchoInputs, Greeter, GreeterClient, GreeterInputs,
 };
 use composition_host::{Application, ComponentAssembly};
 use composition_native::NativeLibrary;
@@ -140,11 +140,17 @@ async fn external(
     })
     .await
     .unwrap();
-    let name = composition_compat::portable::factory::ComponentModule::interface_id().key();
+    let name =
+        composition_compat::portable::factory::ComponentModule::interface_id()
+            .key();
     let scope = app.scope_root("prepare", vec![name.clone()]).await.unwrap();
     let object = scope.require(&name).await.unwrap();
     let prepared = app
-        .prepare_component_module(object, scope.context(), inputs().into_value().unwrap())
+        .prepare_component_module(
+            object,
+            scope.context(),
+            inputs().into_value().unwrap(),
+        )
         .await
         .unwrap();
     scope.close().await.unwrap();

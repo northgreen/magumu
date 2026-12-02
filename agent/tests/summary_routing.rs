@@ -26,7 +26,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -96,7 +97,8 @@ fn seed(root: &std::path::Path, history: Vec<Message>) -> Snapshot {
 fn in_budget_history(config: &Config, root: &std::path::Path) -> Vec<Message> {
     let budget = config.context_limit - config.output_reserve - 512;
     let mut system = PromptInstructions::for_role(&config.roles[1]);
-    let mut runtime = runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+    let mut runtime =
+        runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
     runtime.workspace = root.display().to_string();
     runtime.provider = "p".into();
     runtime.model = Some("foreground".into());
@@ -122,7 +124,10 @@ fn in_budget_history(config: &Config, root: &std::path::Path) -> Vec<Message> {
         .collect()
 }
 
-async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::path::PathBuf) {
+async fn boot(
+    root: &std::path::Path,
+    url: &str,
+) -> (Client, Vec<Message>, std::path::PathBuf) {
     let mut config = Config::demo();
     config.context_limit = 10000;
     config.output_reserve = 1024;
@@ -191,7 +196,8 @@ async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::
     let original = snapshot.sessions[&2].messages.clone();
     let path = root.join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
-    let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let client =
+        start(config, models, Tools::default(), journal, snapshot).unwrap();
     let report = client
         .inspect_context(ContextInspectionRequest {
             agent: 1,
@@ -283,14 +289,19 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
                     || s.turns[&id].execution.state == TaskState::Failed
             })
             .await;
-            assert_eq!(snapshot.turns[&id].execution.state, TaskState::Completed);
+            assert_eq!(
+                snapshot.turns[&id].execution.state,
+                TaskState::Completed
+            );
             assert_eq!(snapshot.sessions[&2].summaries.len(), 1);
             client
                 .command(Command::Compress { agent: 1 })
                 .await
                 .unwrap();
-            let snapshot =
-                until(&client, |s| s.sessions[&2].recovery.compartments.len() == 3).await;
+            let snapshot = until(&client, |s| {
+                s.sessions[&2].recovery.compartments.len() == 3
+            })
+            .await;
             assert_eq!(&snapshot.sessions[&2].messages[..7], &original);
             assert_eq!(
                 snapshot.sessions[&2]
@@ -374,18 +385,19 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
                 snapshot.runs,
                 snapshot.notices,
             );
-            assert_eq!(&snapshot.sessions[&2].messages[..original.len()], &original);
+            assert_eq!(
+                &snapshot.sessions[&2].messages[..original.len()],
+                &original
+            );
             assert!(snapshot.sessions[&2].summaries.is_empty());
             assert!(snapshot.notices.iter().any(|notice| {
-                notice.contains(&status.to_string()) && notice.contains("SUMMARY_ORIGINAL_ERROR")
+                notice.contains(&status.to_string())
+                    && notice.contains("SUMMARY_ORIGINAL_ERROR")
             }));
             if let Some(fallback_status) = fallback_status {
-                assert!(
-                    snapshot
-                        .notices
-                        .iter()
-                        .all(|notice| { !notice.contains(&fallback_status.to_string()) })
-                );
+                assert!(snapshot.notices.iter().all(|notice| {
+                    !notice.contains(&fallback_status.to_string())
+                }));
             }
             server.await.unwrap();
             client.shutdown().await.unwrap();
@@ -419,16 +431,22 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
             assert!(snapshot.sessions[&2].summaries.is_empty());
             let mut byte = [0];
             assert_eq!(
-                tokio::time::timeout(Duration::from_secs(3), socket.read(&mut byte))
-                    .await
-                    .unwrap()
-                    .unwrap(),
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    socket.read(&mut byte)
+                )
+                .await
+                .unwrap()
+                .unwrap(),
                 0
             );
             assert!(
-                tokio::time::timeout(Duration::from_millis(30), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    Duration::from_millis(30),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
             client.shutdown().await.unwrap();
         })

@@ -18,7 +18,10 @@ pub(crate) use paint::paint;
 pub(crate) fn with_layout<T>(
     ui: &Ui,
     window: WindowId,
-    action: impl FnOnce(&crate::render::wrapped::WrappedLines, ratatui::layout::Rect) -> T,
+    action: impl FnOnce(
+        &crate::render::wrapped::WrappedLines,
+        ratatui::layout::Rect,
+    ) -> T,
 ) -> Option<T> {
     let view = ui.desktop.window(window)?;
     let area = ui
@@ -29,7 +32,11 @@ pub(crate) fn with_layout<T>(
         .area;
     let area = view.content_rect(area);
     let layouts = ui.wrap_cache.borrow();
-    let layout = layouts.get(&(view.buffer, area.width.max(1), view.viewport.selection))?;
+    let layout = layouts.get(&(
+        view.buffer,
+        area.width.max(1),
+        view.viewport.selection,
+    ))?;
     if !layout.current(ui.desktop.buffer(view.buffer)?.revision) {
         return None;
     }
@@ -58,14 +65,19 @@ fn with_source<T>(
     let buffer = ui.desktop.buffer(view.buffer)?;
     if !buffer.content.blocks.is_empty() {
         let layouts = ui.block_layouts.borrow();
-        let (_, layout) = layouts
-            .iter()
-            .find(|((id, _), layout)| *id == view.buffer && layout.current(buffer.revision))?;
-        return Some(action(layout.source(index)?, layout.source_prefix(index)));
+        let (_, layout) = layouts.iter().find(|((id, _), layout)| {
+            *id == view.buffer && layout.current(buffer.revision)
+        })?;
+        return Some(action(
+            layout.source(index)?,
+            layout.source_prefix(index),
+        ));
     }
     let layouts = ui.wrap_cache.borrow();
     let (_, layout) = layouts.iter().find(|((id, _, page), layout)| {
-        *id == view.buffer && *page == view.viewport.selection && layout.current(buffer.revision)
+        *id == view.buffer
+            && *page == view.viewport.selection
+            && layout.current(buffer.revision)
     })?;
     Some(action(
         layout.source_line(index)?,
@@ -109,7 +121,12 @@ pub(crate) fn valid(ui: &Ui, window: WindowId) -> bool {
         && !buffer.content.offline
         && selection.revision == buffer.revision
 }
-fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) -> Result<()> {
+fn begin(
+    ui: &mut Ui,
+    window: WindowId,
+    point: SourcePoint,
+    mode: OutputMode,
+) -> Result<()> {
     let view = ui.desktop.window(window).unwrap();
     let buffer = ui.desktop.buffer(view.buffer).unwrap();
     if buffer.content.pane.is_some() || buffer.content.offline {
@@ -131,7 +148,9 @@ fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) ->
     };
     *ui.desktop.output_selection_mut(window).unwrap() = selected;
     ui.desktop.viewport_mut(window).unwrap().follow = false;
-    ui.message = "输出Visual · hjkl/方向键扩展 · y复制阅读文本 · Y复制源码 · Esc退出".into();
+    ui.message =
+        "输出Visual · hjkl/方向键扩展 · y复制阅读文本 · Y复制源码 · Esc退出"
+            .into();
     Ok(())
 }
 fn missing() -> Error {
@@ -170,8 +189,11 @@ pub(crate) fn reconcile(ui: &mut Ui) {
             }
             continue;
         }
-        if first == Some(selection.guards[0]) && last == Some(selection.guards[1]) {
-            ui.desktop.output_selection_mut(window).unwrap().revision = revision;
+        if first == Some(selection.guards[0])
+            && last == Some(selection.guards[1])
+        {
+            ui.desktop.output_selection_mut(window).unwrap().revision =
+                revision;
         } else {
             ui.desktop.output_selection_mut(window).unwrap().clear();
         }
@@ -225,7 +247,8 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
                     .map_or(0, |(i, _)| i);
             } else if point.line > 0 {
                 point.line -= 1;
-                let previous = text(ui, window, point.line).ok_or_else(missing)?;
+                let previous =
+                    text(ui, window, point.line).ok_or_else(missing)?;
                 point.byte = previous
                     .grapheme_indices(true)
                     .next_back()
@@ -265,7 +288,8 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
         layout.source_screen_line(point.line)
     })
     .unwrap_or(0);
-    let height = with_layout(ui, window, |_, area| area.height as usize).unwrap_or(1);
+    let height =
+        with_layout(ui, window, |_, area| area.height as usize).unwrap_or(1);
     let viewport = ui.desktop.viewport_mut(window).unwrap();
     if row < viewport.scroll as usize {
         viewport.scroll = row as u16;
@@ -294,17 +318,21 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
         }
     } else if matches!(
         event.kind,
-        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+        MouseEventKind::Drag(MouseButton::Left)
+            | MouseEventKind::Up(MouseButton::Left)
     ) && pending.first().is_some_and(|window| Some(*window) != hit)
     {
         if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) {
             for window in pending {
-                ui.desktop.output_selection_mut(window).unwrap().dragging = false;
+                ui.desktop.output_selection_mut(window).unwrap().dragging =
+                    false;
             }
         }
         return true;
     }
-    let Some(window) = ui.desktop.hit_test(ui.last_area, event.column, event.row) else {
+    let Some(window) =
+        ui.desktop.hit_test(ui.last_area, event.column, event.row)
+    else {
         return false;
     };
     let view = ui.desktop.window(window).unwrap();
@@ -327,7 +355,9 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
     })
     .flatten();
     let Some(point) = point else {
-        if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) && dragging {
+        if matches!(event.kind, MouseEventKind::Up(MouseButton::Left))
+            && dragging
+        {
             ui.desktop.output_selection_mut(window).unwrap().dragging = false;
             return true;
         }
@@ -341,7 +371,8 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
                     .selected_tools
                     .contains_key(&window)
                     .then(|| ui.message.clone());
-                let selection = ui.desktop.output_selection_mut(window).unwrap();
+                let selection =
+                    ui.desktop.output_selection_mut(window).unwrap();
                 selection.clear();
                 selection.anchor = point;
                 selection.head = point;
@@ -353,23 +384,29 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
             result
         }
         MouseEventKind::Drag(MouseButton::Left) if dragging => {
-            let selection = &ui.desktop.window(window).unwrap().output_selection;
+            let selection =
+                &ui.desktop.window(window).unwrap().output_selection;
             let anchor = selection.anchor;
             if selection.mode == OutputMode::Browse {
                 if point == anchor {
                     return true;
                 }
-                if let Err(error) = begin(ui, window, anchor, OutputMode::Visual) {
+                if let Err(error) =
+                    begin(ui, window, anchor, OutputMode::Visual)
+                {
                     ui.message = error.to_string();
                     return true;
                 }
-                ui.desktop.output_selection_mut(window).unwrap().dragging = true;
+                ui.desktop.output_selection_mut(window).unwrap().dragging =
+                    true;
             }
             extend(ui, window, point)
         }
         MouseEventKind::Up(MouseButton::Left) if dragging => {
             ui.desktop.output_selection_mut(window).unwrap().dragging = false;
-            if ui.desktop.window(window).unwrap().output_selection.mode == OutputMode::Browse {
+            if ui.desktop.window(window).unwrap().output_selection.mode
+                == OutputMode::Browse
+            {
                 Ok(())
             } else {
                 extend(ui, window, point)
@@ -392,12 +429,14 @@ pub(crate) fn selected_text(ui: &Ui, window: WindowId) -> Result<String> {
     let mut result = String::new();
     for index in start.line..=end.line {
         let line = text(ui, window, index).ok_or_else(missing)?;
-        let first = if index == start.line && selection.mode == OutputMode::Visual {
-            start.byte
-        } else {
-            0
-        };
-        let last = if index == end.line && selection.mode == OutputMode::Visual {
+        let first =
+            if index == start.line && selection.mode == OutputMode::Visual {
+                start.byte
+            } else {
+                0
+            };
+        let last = if index == end.line && selection.mode == OutputMode::Visual
+        {
             next(&line, end.byte)
         } else {
             line.len()

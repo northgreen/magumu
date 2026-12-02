@@ -43,7 +43,10 @@ pub use commands::SlashCommand;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
-    event::{DisableBracketedPaste, DisableMouseCapture, Event, EventStream, KeyEventKind},
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, Event, EventStream,
+        KeyEventKind,
+    },
     execute,
     terminal::{LeaveAlternateScreen, disable_raw_mode},
 };
@@ -90,14 +93,21 @@ pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
 }
 /// 使用显式键位启动TUI，不读取另一份用户配置；终端和组件错误通过Result返回
-pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()> {
+pub async fn run_with_bindings(
+    client: Client,
+    bindings: Bindings,
+) -> Result<()> {
     run_with_setup(client, bindings, |_| std::future::ready(Ok(()))).await
 }
 /// 在初始UI装配后、进入事件循环前运行一次可信宿主setup
 ///
 /// 必须在LocalSet及真实终端调用；回收UI任务和终端，显式退出时请求Application关闭。
 /// 订阅缺口重新读取权威快照，后台准备只提交通过版本复核的结果
-pub async fn run_with_setup<F, Fut>(client: Client, bindings: Bindings, setup: F) -> Result<()>
+pub async fn run_with_setup<F, Fut>(
+    client: Client,
+    bindings: Bindings,
+    setup: F,
+) -> Result<()>
 where
     F: FnOnce(components::DesktopSession) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
@@ -147,7 +157,8 @@ where
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(1));
+    let mut heartbeat =
+        tokio::time::interval(std::time::Duration::from_secs(1));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
     let mut needs_prepare = true;
@@ -423,13 +434,19 @@ where
                 Err(error) => Err(error),
             };
             match result {
-                Ok(Some(command)) => {
-                    queue_command(&mut pending, &bridge, &completed, command, None)
-                }
+                Ok(Some(command)) => queue_command(
+                    &mut pending,
+                    &bridge,
+                    &completed,
+                    command,
+                    None,
+                ),
                 Ok(None) => {}
                 Err(error) => {
-                    ui.dispatch(components::InputAction::Notice(error.to_string()))
-                        .await?;
+                    ui.dispatch(components::InputAction::Notice(
+                        error.to_string(),
+                    ))
+                    .await?;
                 }
             }
             dirty = true;
@@ -571,7 +588,10 @@ mod tests {
                     recovery: magumu_agent::RecoveryState::default(),
                     id: 1,
                     messages: vec![
-                        magumu_agent::Message::text("tool", tool_result.to_string()),
+                        magumu_agent::Message::text(
+                            "tool",
+                            tool_result.to_string(),
+                        ),
                         magumu_agent::Message::text("assistant", answer),
                     ],
                     summaries: vec![],
@@ -585,7 +605,9 @@ mod tests {
                     id: 2,
                     agent: 1,
                     task: 3,
-                    subject: magumu_agent::ExecutionSubject::ConversationTurn(3),
+                    subject: magumu_agent::ExecutionSubject::ConversationTurn(
+                        3,
+                    ),
                     lease: 1,
                     state: magumu_agent::RunState::Completed,
                     prompt: String::new(),
@@ -599,8 +621,10 @@ mod tests {
                 },
             );
             let mut ui = Ui::new(snapshot);
-            let mut terminal =
-                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            let mut terminal = Terminal::new(
+                ratatui::backend::TestBackend::new(width, height),
+            )
+            .unwrap();
             {
                 let area = terminal.get_frame().area();
                 prepare(&mut ui, area);
@@ -672,7 +696,8 @@ mod tests {
         );
         ui.update(snapshot);
         assert!(ui.message.contains("HTTP 400"));
-        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
+        let mut terminal =
+            Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
         {
             let area = terminal.get_frame().area();
             prepare(&mut ui, area);
@@ -806,7 +831,10 @@ mod tests {
         assert!(ui.message.contains("/help"));
         key_action(
             &mut ui,
-            crossterm::event::KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            crossterm::event::KeyEvent::new(
+                KeyCode::Char('d'),
+                KeyModifiers::CONTROL,
+            ),
         )
         .unwrap();
         assert!(ui.quitting);
@@ -825,8 +853,10 @@ mod tests {
     #[test]
     fn slash_popup_renders_description_usage_and_selection_at_small_sizes() {
         for (width, height) in [(30, 8), (48, 12), (80, 24), (120, 32)] {
-            let mut terminal =
-                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            let mut terminal = Terminal::new(
+                ratatui::backend::TestBackend::new(width, height),
+            )
+            .unwrap();
             let mut ui = Ui::new(magumu_agent::Snapshot::default());
             ui.pane().editor.insert("/mo");
             {
@@ -862,7 +892,8 @@ mod tests {
         ui.pane().editor.insert("未发送草稿");
         let original_tab = ui.desktop.active_tab();
         let original_window = ui.desktop.focused();
-        let original_layout = ui.desktop.tab(original_tab.unwrap()).unwrap().clone();
+        let original_layout =
+            ui.desktop.tab(original_tab.unwrap()).unwrap().clone();
         for (digit, tab) in [
             ('1', View::Agents),
             ('2', View::Tasks),
@@ -872,7 +903,10 @@ mod tests {
             assert!(
                 key_action(
                     &mut ui,
-                    crossterm::event::KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT)
+                    crossterm::event::KeyEvent::new(
+                        KeyCode::Char(digit),
+                        KeyModifiers::ALT
+                    )
                 )
                 .unwrap()
                 .is_none()
@@ -897,7 +931,10 @@ mod tests {
                 assert!(
                     key_action(
                         &mut ui,
-                        crossterm::event::KeyEvent::new(KeyCode::F(index), KeyModifiers::NONE)
+                        crossterm::event::KeyEvent::new(
+                            KeyCode::F(index),
+                            KeyModifiers::NONE
+                        )
                     )
                     .unwrap()
                     .is_none()
@@ -907,7 +944,10 @@ mod tests {
                     ui.desktop
                         .focused()
                         .and_then(|id| ui.desktop.active_member(id))
-                        .is_some_and(|w| matches!(w.mode, framework::WindowMode::Tiled))
+                        .is_some_and(|w| matches!(
+                            w.mode,
+                            framework::WindowMode::Tiled
+                        ))
                 );
                 assert_eq!(ui.pane().editor.text, "未发送草稿");
             }
@@ -917,7 +957,10 @@ mod tests {
         ui.pane().editor.take();
         key_action(
             &mut ui,
-            crossterm::event::KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+            crossterm::event::KeyEvent::new(
+                KeyCode::Char('1'),
+                KeyModifiers::NONE,
+            ),
         )
         .unwrap();
         assert_eq!(ui.pane().editor.text, "1");
@@ -953,7 +996,10 @@ mod tests {
         assert!(matches!(
             key_action(
                 &mut ui,
-                crossterm::event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+                crossterm::event::KeyEvent::new(
+                    KeyCode::Char('c'),
+                    KeyModifiers::CONTROL
+                )
             )
             .unwrap(),
             Some(Command::CancelCurrent { agent: 1 })

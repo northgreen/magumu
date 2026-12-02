@@ -216,7 +216,12 @@ pub enum ProjectionStatus {
 
 /// 一项来源退出模型视图的请求；不会物理删除原文
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.projection_operation", version = 1)]
 pub struct ProjectionOperation {
@@ -232,7 +237,13 @@ pub struct ProjectionOperation {
 
 /// 投影观测；内容量估算和真实模型输入计数分开记录
 #[derive(
-    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.projection_stats", version = 1)]
 pub struct ProjectionStats {
@@ -256,7 +267,13 @@ pub struct ProjectionStats {
 
 /// 可持久化的派生视图账本；原始正文仍由 Session/Journal 持有
 #[derive(
-    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.recovery_state", version = 3)]
 pub struct RecoveryState {
@@ -326,7 +343,12 @@ pub struct SourcePage {
 
 /// 跨消息且共用一份字符预算的恢复结果
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.source_range_page", version = 1)]
 pub struct SourceRangePage {
@@ -340,7 +362,12 @@ pub struct SourceRangePage {
 
 /// 本地已退出投影历史的字面命中；全文仍须按稳定来源展开
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.history_hit", version = 1)]
 pub struct HistoryHit {

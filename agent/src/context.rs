@@ -2,7 +2,10 @@
 //!
 //! 用户/工具原文始终归 Session 与 Journal；预算降级和墓碑只控制本次投影
 //! 摘要在 Actor 外调用模型，实际发布由协调器复核修订、来源及持久化屏障
-use crate::{Error, Message, Model, ModelEvent, ModelRequest, Result, Session, Summary, ToolSpec};
+use crate::{
+    Error, Message, Model, ModelEvent, ModelRequest, Result, Session, Summary,
+    ToolSpec,
+};
 use std::rc::Rc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -18,8 +21,8 @@ pub use historian::*;
 mod materialization;
 pub(crate) use materialization::MaterializedProjection;
 pub use materialization::{
-    ContextMaterialization, FrozenProjectionEntry, HISTORY_SINCE_EMPTY, MATERIALIZATION_IDLE_MS,
-    MaterializationReason, runtime_context_message,
+    ContextMaterialization, FrozenProjectionEntry, HISTORY_SINCE_EMPTY,
+    MATERIALIZATION_IDLE_MS, MaterializationReason, runtime_context_message,
 };
 mod compression_sources;
 use compression_sources::available_range;
@@ -132,32 +135,35 @@ impl ContextBuilder {
         ];
         // 投影可在摘要两侧保留历史；逐项绑定绝对来源，派生说明不参与降级。
         let mut source_indices = vec![None; messages.len()];
-        let summary = session
-            .summaries
-            .iter()
-            .rev()
-            .find(|s| s.active)
-            .filter(|s| {
-                s.start <= s.end
-                    && s.end <= session.messages.len()
-                    && s.source_digest == digest(&session.messages[s.start..s.end])
-                    && !session
-                        .recovery
-                        .sources
-                        .get(s.start..s.end)
-                        .is_some_and(|sources| {
-                            sources.iter().any(|entry| {
-                                session
-                                    .recovery
-                                    .deleted_sources
-                                    .contains(&entry.reference.message)
+        let summary =
+            session
+                .summaries
+                .iter()
+                .rev()
+                .find(|s| s.active)
+                .filter(|s| {
+                    s.start <= s.end
+                        && s.end <= session.messages.len()
+                        && s.source_digest
+                            == digest(&session.messages[s.start..s.end])
+                        && !session
+                            .recovery
+                            .sources
+                            .get(s.start..s.end)
+                            .is_some_and(|sources| {
+                                sources.iter().any(|entry| {
+                                    session
+                                        .recovery
+                                        .deleted_sources
+                                        .contains(&entry.reference.message)
+                                })
                             })
-                        })
-            });
+                });
         let start = summary.map(|s| s.end).unwrap_or(0);
         if let Some(summary) = summary {
             // 未显式回收的用户正文仍保留；回收只改投影，原文由Journal持有。
-            for (index, message) in session.messages[..start].iter().enumerate() {
+            for (index, message) in session.messages[..start].iter().enumerate()
+            {
                 if index < summary.start || message.role == "user" {
                     messages.push(session.recovery.project_message(
                         index,
@@ -182,10 +188,9 @@ impl ContextBuilder {
         }
         if summary.is_none()
             && let Some(compartment) = session.recovery.compartments.last()
-            && !compartment
-                .sources
-                .iter()
-                .any(|source| session.recovery.deleted_sources.contains(&source.message))
+            && !compartment.sources.iter().any(|source| {
+                session.recovery.deleted_sources.contains(&source.message)
+            })
         {
             messages.push(Message::text(
                 "assistant",
@@ -201,19 +206,16 @@ impl ContextBuilder {
             source_indices.push(None);
         }
         source_indices.extend((start..session.messages.len()).map(Some));
-        messages.extend(
-            session.messages[start..]
-                .iter()
-                .enumerate()
-                .map(|(offset, message)| {
-                    session.recovery.project_message(
-                        start + offset,
-                        message,
-                        expose_sources,
-                        &hidden,
-                    )
-                }),
-        );
+        messages.extend(session.messages[start..].iter().enumerate().map(
+            |(offset, message)| {
+                session.recovery.project_message(
+                    start + offset,
+                    message,
+                    expose_sources,
+                    &hidden,
+                )
+            },
+        ));
         for index in interrupted_calls::complete(&mut messages) {
             source_indices.insert(index, None);
         }
@@ -257,7 +259,9 @@ impl ContextBuilder {
                 if message.role != "assistant" {
                     continue;
                 }
-                if index >= fresh_start.saturating_sub(1) || source.content.len() <= limit + 256 {
+                if index >= fresh_start.saturating_sub(1)
+                    || source.content.len() <= limit + 256
+                {
                     continue;
                 }
                 message.content = format!(
@@ -304,9 +308,8 @@ impl ContextBuilder {
             projected_tools = messages
                 .iter()
                 .zip(&originals)
-                .filter(
-                    |(message, source)| message.role == "tool" && message.content != source.content
-                )
+                .filter(|(message, source)| message.role == "tool"
+                    && message.content != source.content)
                 .count(),
             projected_assistant_messages = messages
                 .iter()
@@ -353,15 +356,22 @@ impl ContextBuilder {
         if end == 0 {
             return Ok(None);
         }
-        let range =
-            available_range(session, end).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        let range = available_range(session, end)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         if range.is_empty() {
             return Ok(None);
         }
         let start = range.start;
         let source = &session.messages[range];
         let digest = digest(source);
-        let chunks = summary_chunks(source, start, self.budget()?, model.as_ref(), &cancel).await?;
+        let chunks = summary_chunks(
+            source,
+            start,
+            self.budget()?,
+            model.as_ref(),
+            &cancel,
+        )
+        .await?;
         let mut text = String::new();
         for content in chunks {
             let request = ModelRequest {
@@ -403,12 +413,16 @@ impl ContextBuilder {
                         part.push_str(&delta);
                         if part.len() > 65536 {
                             task.abort();
-                            return Err(Error::Protocol("summary too large".into()));
+                            return Err(Error::Protocol(
+                                "summary too large".into(),
+                            ));
                         }
                     }
                     ModelEvent::Call(_) => {
                         task.abort();
-                        return Err(Error::Protocol("summarizer attempted tool use".into()));
+                        return Err(Error::Protocol(
+                            "summarizer attempted tool use".into(),
+                        ));
                     }
                     ModelEvent::Finished => finished = true,
                     ModelEvent::End(finish) => {
@@ -456,7 +470,11 @@ fn latest_tool_batch(messages: &[Message]) -> usize {
         .map(|index| index + 1)
         .unwrap_or(messages.len())
 }
-fn project_tool(source: &Message, index: usize, limit: usize) -> Result<String> {
+fn project_tool(
+    source: &Message,
+    index: usize,
+    limit: usize,
+) -> Result<String> {
     if source.content.len() <= limit + 512 {
         return Ok(source.content.clone());
     }
@@ -480,8 +498,9 @@ fn project_tool(source: &Message, index: usize, limit: usize) -> Result<String> 
         projected["read_with"] = serde_json::json!("history.read");
     }
     if let Some(error) = value.as_ref().and_then(|v| v.get("error")) {
-        projected["error_preview"] =
-            serde_json::json!(error.to_string().chars().take(256).collect::<String>());
+        projected["error_preview"] = serde_json::json!(
+            error.to_string().chars().take(256).collect::<String>()
+        );
     }
     // 恢复说明放在宿主规则中只写一次，避免大量旧结果的占位本身耗尽预算
     Ok(serde_json::to_string(&projected)?)
@@ -534,7 +553,9 @@ async fn summary_chunks(
         }
         let candidate = format!("{chunk}{group}");
         if summary_input_tokens(model, &candidate).await? > budget {
-            if chunk.is_empty() || summary_input_tokens(model, &group).await? > budget {
+            if chunk.is_empty()
+                || summary_input_tokens(model, &group).await? > budget
+            {
                 return Err(Error::ContextBudgetExceeded);
             }
             chunks.push(std::mem::take(&mut chunk));
@@ -650,7 +671,10 @@ mod counting_tests {
 
     struct Calibrated(usize);
     impl Model for Calibrated {
-        fn estimate(&self, input: crate::TokenInput) -> LocalFuture<Result<usize>> {
+        fn estimate(
+            &self,
+            input: crate::TokenInput,
+        ) -> LocalFuture<Result<usize>> {
             let result = self
                 .token_input(&input)
                 .map(|input| input.base.saturating_mul(self.0));

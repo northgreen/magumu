@@ -4,7 +4,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 宿主要求的执行限制；后端必须显式声明支持，不能静默忽略
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.language.limits", version = 2)]
 pub struct Limits {
@@ -119,7 +127,9 @@ impl OptionsSchema {
     /// 映射到既有有界契约校验器，不再实现第二套数据验证
     fn shape(&self, depth: usize) -> Result<Shape> {
         if depth > 64 {
-            return Err(Error::InvalidDefinition("语言选项Schema嵌套过深".into()));
+            return Err(Error::InvalidDefinition(
+                "语言选项Schema嵌套过深".into(),
+            ));
         }
         Ok(match self {
             Self::Dynamic => Shape::Dynamic,
@@ -196,8 +206,10 @@ impl Description {
             ));
         }
         self.validate()?;
-        self.schema()?
-            .check_arguments("options", &[request.options.clone().into_value()?])
+        self.schema()?.check_arguments(
+            "options",
+            &[request.options.clone().into_value()?],
+        )
     }
 }
 /// 准备编译工厂的请求，不包含业务实例能力
@@ -222,7 +234,9 @@ impl Prepare {
             || self.source.len() > 2 * 1024 * 1024
             || !matches!(self.options, Data::Map(_))
         {
-            return Err(Error::InvalidDefinition("无效语言源码、名称或选项".into()));
+            return Err(Error::InvalidDefinition(
+                "无效语言源码、名称或选项".into(),
+            ));
         }
         self.options.clone().into_value()?;
         Ok(())

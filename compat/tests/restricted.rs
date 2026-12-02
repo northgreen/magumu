@@ -38,7 +38,10 @@ async fn restricted_catalogue_reuses_granted_slots_without_ambient_resolution_an
                         backend: "native".into(),
                         source: String::new(),
                         inject: vec![],
-                        provide: vec!["test.allowed/v1".into(), "test.private/v1".into()],
+                        provide: vec![
+                            "test.allowed/v1".into(),
+                            "test.private/v1".into(),
+                        ],
                     },
                     move |owner, _| {
                         let local = local.clone();
@@ -51,7 +54,9 @@ async fn restricted_catalogue_reuses_granted_slots_without_ambient_resolution_an
                                     descriptor,
                                     move |_, _, _| {
                                         Box::pin(async move {
-                                            Ok(Effect::read(Value::String(name.into())))
+                                            Ok(Effect::read(Value::String(
+                                                name.into(),
+                                            )))
                                         })
                                     },
                                 )?;
@@ -64,7 +69,8 @@ async fn restricted_catalogue_reuses_granted_slots_without_ambient_resolution_an
                 .unwrap();
             runtime.insert(provider, View::default()).await.unwrap();
             runtime.settle().await.unwrap();
-            let restricted = interfaces.restricted(&["test.allowed/v1".into()]).unwrap();
+            let restricted =
+                interfaces.restricted(&["test.allowed/v1".into()]).unwrap();
             assert_eq!(
                 restricted.service_key("test.allowed/v1").unwrap(),
                 interfaces.service_key("test.allowed/v1").unwrap()
@@ -87,9 +93,13 @@ async fn restricted_catalogue_reuses_granted_slots_without_ambient_resolution_an
                     move |owner, _| {
                         let output = output.clone();
                         Box::pin(async move {
-                            let allowed = owner.require_object("test.allowed/v1").await?;
+                            let allowed =
+                                owner.require_object("test.allowed/v1").await?;
                             assert_eq!(
-                                allowed.invoke(&owner, "read", vec![]).await?.string()?,
+                                allowed
+                                    .invoke(&owner, "read", vec![])
+                                    .await?
+                                    .string()?,
                                 "allowed"
                             );
                             assert!(matches!(
@@ -102,7 +112,8 @@ async fn restricted_catalogue_reuses_granted_slots_without_ambient_resolution_an
                     },
                 )
                 .unwrap();
-            let consumer = runtime.insert(consumer, View::default()).await.unwrap();
+            let consumer =
+                runtime.insert(consumer, View::default()).await.unwrap();
             assert_eq!(
                 runtime.settle().await.unwrap().get(consumer).unwrap().state,
                 FiberState::Active

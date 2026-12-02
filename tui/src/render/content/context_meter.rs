@@ -6,7 +6,10 @@ use crate::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// 中线字符保留单元格上下背景，标签覆盖在轨道内，不另占状态字段。
-pub(super) fn spans(status: &ContextStatus, width: usize) -> Vec<Span<'static>> {
+pub(super) fn spans(
+    status: &ContextStatus,
+    width: usize,
+) -> Vec<Span<'static>> {
     let filled = filled_cells(status, width);
     let mut groups = Vec::with_capacity(width);
     for (part, cells) in status.parts.iter().zip(status.bar_cells(filled)) {
@@ -43,7 +46,8 @@ fn filled_cells(status: &ContextStatus, width: usize) -> usize {
         return 0;
     }
     let used = status.used.min(status.input_budget);
-    (u128::from(used) * width as u128 / u128::from(status.input_budget)) as usize
+    (u128::from(used) * width as u128 / u128::from(status.input_budget))
+        as usize
 }
 
 /// 百分比的分母是输入预算；超额单独标出，不能让余量下溢。

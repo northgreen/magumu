@@ -53,9 +53,9 @@ impl Pure {
             Value::Float(v) => Self::Float(v),
             Value::String(v) => Self::String(v),
             Value::Bytes(v) => Self::Bytes(v),
-            Value::List(v) => {
-                Self::List(v.into_iter().map(Self::from_value).collect::<Result<_>>()?)
-            }
+            Value::List(v) => Self::List(
+                v.into_iter().map(Self::from_value).collect::<Result<_>>()?,
+            ),
             Value::Map(v) => Self::Map(Self::fields(v)?),
             Value::Record { type_name, fields } => Self::Record {
                 type_name,
@@ -92,7 +92,9 @@ impl Pure {
             Self::Float(v) => Value::Float(v),
             Self::String(v) => Value::String(v),
             Self::Bytes(v) => Value::Bytes(v),
-            Self::List(v) => Value::List(v.into_iter().map(Self::into_value).collect()),
+            Self::List(v) => {
+                Value::List(v.into_iter().map(Self::into_value).collect())
+            }
             Self::Map(v) => Value::Map(Self::values(v)),
             Self::Record { type_name, fields } => Value::Record {
                 type_name,
@@ -139,7 +141,9 @@ impl Budget {
             return Err(Error::ValueType("input depth/node budget"));
         }
         match value {
-            Value::Float(v) if !v.is_finite() => Err(Error::ValueType("finite input float")),
+            Value::Float(v) if !v.is_finite() => {
+                Err(Error::ValueType("finite input float"))
+            }
             Value::String(v) => self.blob(v.len()),
             Value::Bytes(v) => self.blob(v.len()),
             Value::List(v) => {
@@ -206,33 +210,53 @@ impl<'de> serde::de::Visitor<'de> for JsonSeed<'_> {
         f.write_str("bounded input JSON without duplicate fields")
     }
 
-    fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+    fn visit_unit<E: serde::de::Error>(
+        self,
+    ) -> std::result::Result<Self::Value, E> {
         Ok(serde_json::Value::Null)
     }
 
-    fn visit_bool<E: serde::de::Error>(self, v: bool) -> std::result::Result<Self::Value, E> {
+    fn visit_bool<E: serde::de::Error>(
+        self,
+        v: bool,
+    ) -> std::result::Result<Self::Value, E> {
         Ok(v.into())
     }
 
-    fn visit_i64<E: serde::de::Error>(self, v: i64) -> std::result::Result<Self::Value, E> {
+    fn visit_i64<E: serde::de::Error>(
+        self,
+        v: i64,
+    ) -> std::result::Result<Self::Value, E> {
         Ok(v.into())
     }
 
-    fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<Self::Value, E> {
+    fn visit_u64<E: serde::de::Error>(
+        self,
+        v: u64,
+    ) -> std::result::Result<Self::Value, E> {
         Ok(v.into())
     }
 
-    fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<Self::Value, E> {
+    fn visit_f64<E: serde::de::Error>(
+        self,
+        v: f64,
+    ) -> std::result::Result<Self::Value, E> {
         serde_json::Number::from_f64(v)
             .map(serde_json::Value::Number)
             .ok_or_else(|| E::custom("finite input float"))
     }
 
-    fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+    fn visit_str<E: serde::de::Error>(
+        self,
+        v: &str,
+    ) -> std::result::Result<Self::Value, E> {
         self.visit_string(v.to_owned())
     }
 
-    fn visit_string<E: serde::de::Error>(self, v: String) -> std::result::Result<Self::Value, E> {
+    fn visit_string<E: serde::de::Error>(
+        self,
+        v: String,
+    ) -> std::result::Result<Self::Value, E> {
         self.budget.blob(v.len()).map_err(E::custom)?;
         Ok(v.into())
     }
@@ -283,7 +307,8 @@ pub fn serialize<S: serde::Serializer>(
         .map_err(serde::ser::Error::custom)?;
     let envelope = Envelope {
         version: 1,
-        value: Pure::from_value(value.clone()).map_err(serde::ser::Error::custom)?,
+        value: Pure::from_value(value.clone())
+            .map_err(serde::ser::Error::custom)?,
     };
     use serde::de::DeserializeSeed;
     let raw = serde_json::to_value(BTreeMap::from([(TAG, envelope)]))
@@ -311,8 +336,8 @@ pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         if raw.as_object().map(|v| v.len()) != Some(1) {
             return Err(serde::de::Error::custom("input envelope fields"));
         }
-        let envelope: Envelope =
-            serde_json::from_value(raw[TAG].take()).map_err(serde::de::Error::custom)?;
+        let envelope: Envelope = serde_json::from_value(raw[TAG].take())
+            .map_err(serde::de::Error::custom)?;
         if envelope.version != 1 {
             return Err(serde::de::Error::custom("input version must be 1"));
         }

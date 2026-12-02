@@ -7,7 +7,8 @@ mod inspection;
 tokio::task_local! { static CORRELATION: Correlation; }
 /// 跨进程重启仍按墙钟纳秒分域，进程内单调递增的逻辑请求身份。
 pub(crate) fn next_request() -> u64 {
-    static NEXT: std::sync::OnceLock<std::sync::atomic::AtomicU64> = std::sync::OnceLock::new();
+    static NEXT: std::sync::OnceLock<std::sync::atomic::AtomicU64> =
+        std::sync::OnceLock::new();
     NEXT.get_or_init(|| {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -23,7 +24,10 @@ pub fn correlation() -> Correlation {
     CORRELATION.try_with(Clone::clone).unwrap_or_default()
 }
 /// 跨spawn_local边界时必须显式包装此future，避免来源串到其他请求。
-pub async fn correlate<T>(source: Correlation, future: impl Future<Output = T>) -> T {
+pub async fn correlate<T>(
+    source: Correlation,
+    future: impl Future<Output = T>,
+) -> T {
     CORRELATION.scope(source, future).await
 }
 
@@ -180,7 +184,11 @@ impl Client {
         result.and_then(|page| cleanup.map(|_| page))
     }
     /// Provider在原策略判定后追加决定，失败保持可查询gap。
-    pub async fn retry(&self, source: &Correlation, decision: RetryDecision) -> Result<()> {
+    pub async fn retry(
+        &self,
+        source: &Correlation,
+        decision: RetryDecision,
+    ) -> Result<()> {
         let Some(request) = source.request else {
             return Ok(());
         };
@@ -191,7 +199,8 @@ impl Client {
             .map_err(bridge)?;
         let result = async {
             let object = scope.require(INTERFACE).await.map_err(bridge)?;
-            let client = NetworkAuditClient::new(object, scope.context()).map_err(bridge)?;
+            let client = NetworkAuditClient::new(object, scope.context())
+                .map_err(bridge)?;
             client
                 .retry(request, source.attempt, decision)
                 .await
@@ -225,7 +234,8 @@ impl Client {
             .map_err(bridge)?;
         let result = async {
             let object = scope.require(INTERFACE).await.map_err(bridge)?;
-            let client = NetworkAuditClient::new(object, scope.context()).map_err(bridge)?;
+            let client = NetworkAuditClient::new(object, scope.context())
+                .map_err(bridge)?;
             let mode = client.mode().await.map_err(bridge)?;
             let mut source = correlation();
             source.request.get_or_insert_with(next_request);
@@ -250,7 +260,8 @@ impl Client {
             if let Some(id) = id
                 && client.captures(purpose).await.map_err(bridge)?
             {
-                let capture_mode = client.capture_mode().await.map_err(bridge)?;
+                let capture_mode =
+                    client.capture_mode().await.map_err(bridge)?;
                 meter.1 = Some((client.clone(), id, capture_mode));
             }
             meter.0.borrow_mut().phase = "response_headers".into();
@@ -263,7 +274,8 @@ impl Client {
                     .await
                     .map_err(bridge)?;
                 if finished.is_err() && mode == Mode::Required {
-                    return result.and_then(|_| Err(Error::NetworkAuditAfterSend));
+                    return result
+                        .and_then(|_| Err(Error::NetworkAuditAfterSend));
                 }
             }
             result

@@ -29,11 +29,11 @@ impl Attachments {
         image: ImageRef,
     ) -> composition_compat::Result<Result<composition_compat::Bytes>> {
         let store = self.store.clone();
-        Ok(
-            tokio::task::spawn_blocking(move || store.read(&image).map(composition_compat::Bytes))
-                .await
-                .unwrap_or(Err(crate::Error::Interrupted)),
-        )
+        Ok(tokio::task::spawn_blocking(move || {
+            store.read(&image).map(composition_compat::Bytes)
+        })
+        .await
+        .unwrap_or(Err(crate::Error::Interrupted)))
     }
 
     /// 在宿主按格式、像素、字节和总配额校验后导入图片。

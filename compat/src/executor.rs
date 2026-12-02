@@ -28,7 +28,10 @@ pub fn active_context() -> Option<GuestContext> {
     ACTIVE_CONTEXT.try_with(Clone::clone).ok()
 }
 /// 在future执行期间传播真实调用者，仅影响作用域派生而不扩大目录权限
-pub async fn in_context<F: Future>(context: GuestContext, future: F) -> F::Output {
+pub async fn in_context<F: Future>(
+    context: GuestContext,
+    future: F,
+) -> F::Output {
     ACTIVE_CONTEXT.scope(context, future).await
 }
 
@@ -91,7 +94,10 @@ impl Endpoint {
         }
         Ok(())
     }
-    pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
+    pub(crate) fn with_grants(
+        mut self,
+        grants: Vec<crate::CapabilityGrant>,
+    ) -> Self {
         Arc::make_mut(&mut self.1).extend(grants);
         self
     }
@@ -128,7 +134,9 @@ enum Command {
     Run {
         span: tracing::Span,
         context: GuestContext,
-        factory: Box<dyn FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send>,
+        factory: Box<
+            dyn FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send,
+        >,
         reply: Reply<composition_core::Effect<Result<Value>>>,
     },
     Call {
@@ -177,7 +185,9 @@ impl LocalDispatcher {
     pub async fn execute(
         &self,
         context: GuestContext,
-        factory: impl FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send + 'static,
+        factory: impl FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>>
+        + Send
+        + 'static,
     ) -> Result<composition_core::Effect<Result<Value>>> {
         let (reply, rx) = oneshot::channel();
         self.tx
@@ -244,17 +254,28 @@ impl LocalExecutor {
                         reply,
                     } => {
                         let _entered = span.enter();
-                        dispatch(state.clone(), tx.clone(), id, context, value, reply)
+                        dispatch(
+                            state.clone(),
+                            tx.clone(),
+                            id,
+                            context,
+                            value,
+                            reply,
+                        )
                     }
-                    Command::Undo(id, context, reply) => undo(state.clone(), id, context, reply),
+                    Command::Undo(id, context, reply) => {
+                        undo(state.clone(), id, context, reply)
+                    }
                     Command::Release(id) => {
                         state.handlers.borrow_mut().remove(&id);
                     }
                     Command::Close(reply) => {
-                        let remaining =
-                            state.undos.borrow().len() + state.active.get() + state.faults.get();
+                        let remaining = state.undos.borrow().len()
+                            + state.active.get()
+                            + state.faults.get();
                         if remaining != 0 {
-                            let _ = reply.send(Err(Error::ResidualEffects(remaining)));
+                            let _ = reply
+                                .send(Err(Error::ResidualEffects(remaining)));
                             continue;
                         }
                         state.closed.set(true);
@@ -366,16 +387,24 @@ fn dispatch_future(
                 Undo::new(move |context: Context| async move {
                     let (reply, rx) = oneshot::channel();
                     let context = cleanup.cleanup(context);
-                    tx.send(Command::Undo(id, context, reply)).map_err(|_| {
-                        composition_core::Error::CleanupFailed("local executor closed".into())
-                    })?;
+                    tx.send(Command::Undo(id, context, reply)).map_err(
+                        |_| {
+                            composition_core::Error::CleanupFailed(
+                                "local executor closed".into(),
+                            )
+                        },
+                    )?;
                     rx.await
                         .map_err(|_| {
                             composition_core::Error::CleanupFailed(
                                 "local undo response lost".into(),
                             )
                         })?
-                        .map_err(|e| composition_core::Error::CleanupFailed(e.to_string()))
+                        .map_err(|e| {
+                            composition_core::Error::CleanupFailed(
+                                e.to_string(),
+                            )
+                        })
                 })
             } else {
                 Undo::noop()

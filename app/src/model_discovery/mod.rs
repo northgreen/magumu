@@ -1,5 +1,7 @@
 //! 显式模型发现命令及离线候选列表，不发布生成模型。
-use magumu_agent::{Application, Error, ProviderConfig, Result, discovery::cache};
+use magumu_agent::{
+    Application, Error, ProviderConfig, Result, discovery::cache,
+};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 pub mod commands;
@@ -31,7 +33,15 @@ pub async fn execute(
     let mut output = String::from("模型发现候选（待配置；尚未发布）\n");
     for provider in selected {
         let snapshot = if command == "discover" {
-            Some(cache::refresh(application, directory, provider, CancellationToken::new()).await?)
+            Some(
+                cache::refresh(
+                    application,
+                    directory,
+                    provider,
+                    CancellationToken::new(),
+                )
+                .await?,
+            )
         } else {
             cache::load(directory, provider)?
         };
@@ -39,10 +49,15 @@ pub async fn execute(
     }
     Ok(output)
 }
-fn render(output: &mut String, provider: &ProviderConfig, snapshot: Option<cache::Snapshot>) {
+fn render(
+    output: &mut String,
+    provider: &ProviderConfig,
+    snapshot: Option<cache::Snapshot>,
+) {
     use std::fmt::Write;
     let Some(snapshot) = snapshot else {
-        let _ = writeln!(output, "{}：尚无缓存，请显式 discover", provider.name);
+        let _ =
+            writeln!(output, "{}：尚无缓存，请显式 discover", provider.name);
         return;
     };
     let state = if snapshot.stale {

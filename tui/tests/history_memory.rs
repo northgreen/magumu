@@ -28,11 +28,19 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: 指针及其原始布局由GlobalAlloc调用方保证
         unsafe { System.dealloc(pointer, layout) };
     }
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    unsafe fn realloc(
+        &self,
+        pointer: *mut u8,
+        layout: Layout,
+        size: usize,
+    ) -> *mut u8 {
         // SAFETY: 直接遵循System与GlobalAlloc重分配契约
         let next = unsafe { System.realloc(pointer, layout, size) };
         if !next.is_null() {
-            LIVE.fetch_add(size as isize - layout.size() as isize, Ordering::Relaxed);
+            LIVE.fetch_add(
+                size as isize - layout.size() as isize,
+                Ordering::Relaxed,
+            );
         }
         next
     }

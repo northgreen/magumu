@@ -23,10 +23,20 @@ pub const INTERFACE: &str = "ui.diagram_renderer/v1";
 pub fn checked_reply(request: &Request, reply: Reply) -> Reply {
     use unicode_width::UnicodeWidthStr;
     if reply.generation != request.generation {
-        return Reply::failed(request, Failure::StaleGeneration, "图表返回修订不匹配");
+        return Reply::failed(
+            request,
+            Failure::StaleGeneration,
+            "图表返回修订不匹配",
+        );
     }
-    if reply.failure.is_none() && reply.source_detail != request.options.source_detail {
-        return Reply::failed(request, Failure::Backend, "图表返回显示模式不匹配");
+    if reply.failure.is_none()
+        && reply.source_detail != request.options.source_detail
+    {
+        return Reply::failed(
+            request,
+            Failure::Backend,
+            "图表返回显示模式不匹配",
+        );
     }
     let columns = reply
         .rows
@@ -36,7 +46,8 @@ pub fn checked_reply(request: &Request, reply: Reply) -> Reply {
         .unwrap_or(0);
     if reply.rows.len() > request.options.max_rows as usize
         || columns > request.options.max_columns as usize
-        || columns.saturating_mul(reply.rows.len()) > request.options.max_cells as usize
+        || columns.saturating_mul(reply.rows.len())
+            > request.options.max_cells as usize
         || reply.columns as usize != columns
         || reply.backend.len() > 256
         || reply.diagnostic.len() > 1024
@@ -46,10 +57,20 @@ pub fn checked_reply(request: &Request, reply: Reply) -> Reply {
                 || row.text.chars().any(char::is_control)
         })
     {
-        return Reply::failed(request, Failure::GridBudget, "图表返回数据超出宿主预算");
+        return Reply::failed(
+            request,
+            Failure::GridBudget,
+            "图表返回数据超出宿主预算",
+        );
     }
-    if reply.failure.is_none() && reply.rows.iter().all(|row| row.text.trim().is_empty()) {
-        return Reply::failed(request, Failure::Backend, "图表后端返回空布局，显示源码");
+    if reply.failure.is_none()
+        && reply.rows.iter().all(|row| row.text.trim().is_empty())
+    {
+        return Reply::failed(
+            request,
+            Failure::Backend,
+            "图表后端返回空布局，显示源码",
+        );
     }
     reply
 }
@@ -86,12 +107,20 @@ impl Generation {
 }
 
 /// 后台任务只返回拥有型DTO；不持Ui借用，也不接触用户配置或网络
-pub async fn prepare(request: Request, current: Generation, cancel: CancellationToken) -> Reply {
+pub async fn prepare(
+    request: Request,
+    current: Generation,
+    cancel: CancellationToken,
+) -> Reply {
     if cancel.is_cancelled() {
         return Reply::failed(&request, Failure::Cancelled, "图表准备已取消");
     }
     if !current.accepts(request.generation) {
-        return Reply::failed(&request, Failure::StaleGeneration, "图表修订已失效");
+        return Reply::failed(
+            &request,
+            Failure::StaleGeneration,
+            "图表修订已失效",
+        );
     }
     if let Err(failure) = backend::validate(&request) {
         return Reply::failed(&request, failure, "图表输入校验失败");
@@ -100,10 +129,13 @@ pub async fn prepare(request: Request, current: Generation, cancel: Cancellation
         return checked_reply(&request, service::source_detail(&request));
     }
     let work = request.clone();
-    let timeout = std::time::Duration::from_millis(request.options.timeout_ms.into());
+    let timeout =
+        std::time::Duration::from_millis(request.options.timeout_ms.into());
     let worker_cancel = cancel.clone();
     let _cancel_on_drop = cancel.clone().drop_guard();
-    let task = tokio::task::spawn_blocking(move || backend::render_cancel(&work, &worker_cancel));
+    let task = tokio::task::spawn_blocking(move || {
+        backend::render_cancel(&work, &worker_cancel)
+    });
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Reply::failed(&request, Failure::Cancelled, "图表准备已取消"),
@@ -114,7 +146,11 @@ pub async fn prepare(request: Request, current: Generation, cancel: Cancellation
         },
     };
     if !current.accepts(request.generation) {
-        return Reply::failed(&request, Failure::StaleGeneration, "拒绝迟到图表修订");
+        return Reply::failed(
+            &request,
+            Failure::StaleGeneration,
+            "拒绝迟到图表修订",
+        );
     }
     result
 }
@@ -143,7 +179,8 @@ pub(crate) fn markdown_reply(
         .map(|failure| format!("Mermaid：{failure:?}，显示源码"))
         .unwrap_or_else(|| "Mermaid：等待闭合围栏".into());
     let Some(reply) = result.filter(|reply| reply.failure.is_none()) else {
-        let mut lines = vec![Line::styled(status, Style::group("diagram.error"))];
+        let mut lines =
+            vec![Line::styled(status, Style::group("diagram.error"))];
         lines.extend(
             source
                 .lines()

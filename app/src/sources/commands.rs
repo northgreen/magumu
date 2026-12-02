@@ -38,7 +38,8 @@ impl magumu_tui::components::instruction_inspector::Handler for SourceHandler {
     fn inspect(
         &self,
         reload: bool,
-    ) -> magumu_tui::components::instruction_inspector::InspectionFuture<'_> {
+    ) -> magumu_tui::components::instruction_inspector::InspectionFuture<'_>
+    {
         Box::pin(self.show_instructions(reload))
     }
 }
@@ -58,11 +59,17 @@ impl SourceHandler {
         } else {
             previous
         };
-        let document = instruction_document::build(inventory, reload.then_some(old_generation));
+        let document = instruction_document::build(
+            inventory,
+            reload.then_some(old_generation),
+        );
         let revision = self.buffer.revision().await?;
         self.buffer.document(revision, document).await?;
         self.buffer.open(true).await?;
-        tracing::debug!(event = "source_command_completed", "指令来源视图已发布");
+        tracing::debug!(
+            event = "source_command_completed",
+            "指令来源视图已发布"
+        );
         Ok(Ok(if reload {
             "指令已重新读取并发布，后续请求生效"
         } else {
@@ -77,12 +84,14 @@ impl SourceHandler {
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<command_registry::Execution>> {
+    ) -> composition_compat::Result<
+        magumu_agent::Result<command_registry::Execution>,
+    > {
         tracing::debug!(event = "source_command_started", "处理来源命令");
         let text = match request.text.trim() {
-            "/config-sources" => {
-                service::format_configuration(self.sources.config_sources().await?)
-            }
+            "/config-sources" => service::format_configuration(
+                self.sources.config_sources().await?,
+            ),
             _ => {
                 return Ok(Err(magumu_agent::Error::InvalidArguments(
                     "来源命令不接受参数".into(),
@@ -114,7 +123,8 @@ async fn activate(
         buffer,
     });
     let handler = source.clone().export(&executor, owner.clone())?;
-    for (name, description) in [("/config-sources", "查看启动配置来源与覆盖键")] {
+    for (name, description) in [("/config-sources", "查看启动配置来源与覆盖键")]
+    {
         let spec = magumu_tui::SlashCommand {
             name: name.into(),
             usage: String::new(),
@@ -130,7 +140,9 @@ async fn activate(
     }
     tracing::debug!(event = "source_commands_ready", "来源命令已注册");
     let inspector =
-        magumu_tui::components::instruction_inspector::InstructionInspector { handler: source };
+        magumu_tui::components::instruction_inspector::InstructionInspector {
+            handler: source,
+        };
     Ok(vec![
         instance.export(&executor, owner.clone())?,
         Rc::new(inspector).export(&executor, owner)?,

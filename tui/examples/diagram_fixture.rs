@@ -52,7 +52,9 @@ async fn run() -> Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await?;
-            if !snapshot.runs.is_empty() && snapshot.agents[&agent].current.is_none() {
+            if !snapshot.runs.is_empty()
+                && snapshot.agents[&agent].current.is_none()
+            {
                 break;
             }
             tokio::task::yield_now().await;

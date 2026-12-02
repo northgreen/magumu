@@ -41,12 +41,9 @@ impl Model for Candidate {
                 );
                 "FALLBACK_SUMMARY"
             } else {
-                assert!(
-                    request
-                        .messages
-                        .iter()
-                        .any(|message| { message.content.contains("FALLBACK_SUMMARY") })
-                );
+                assert!(request.messages.iter().any(|message| {
+                    message.content.contains("FALLBACK_SUMMARY")
+                }));
                 "FINAL_REPLY"
             };
             events
@@ -129,7 +126,8 @@ async fn scenario() {
     );
     let path = root.path().join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
-    let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let client =
+        start(config, models, Tools::default(), journal, snapshot).unwrap();
     let turn = client
         .command(Command::SendMessage {
             agent: 1,

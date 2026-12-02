@@ -19,15 +19,21 @@ fn formal_native_subtree_releases_replaced_code_without_shutdown() {
         root.join("dual-components"),
     );
     let source = include_str!("../../../dual-components-module/src/lib.rs");
-    let (library, _) = fixture.build_with_dependencies("formal", source, &dependency);
+    let (library, _) =
+        fixture.build_with_dependencies("formal", source, &dependency);
     let source = format!(
         "{}\nfn module() -> composition_native::sdk::Module {{\n\
          composition_native::sdk::Module::from_component::<Observer>() }}\n\
          composition_native::export_module!(module);",
-        include_str!("../../tests/fixtures/dual_observer.rs").replace("//!", "//"),
+        include_str!("../../tests/fixtures/dual_observer.rs")
+            .replace("//!", "//"),
     );
     let dependencies = format!("{dependency}\nserde_json=\"1\"");
-    let (consumer, _) = fixture.build_with_dependencies("formal_consumer", &source, &dependencies);
+    let (consumer, _) = fixture.build_with_dependencies(
+        "formal_consumer",
+        &source,
+        &dependencies,
+    );
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -58,10 +64,11 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
             "second.jsonl"
         };
         let output = directory.join(filename);
-        let prepared = observer::Observer::prepare_portable(observer::ObserverInputs {
-            path: output.display().to_string(),
-        })
-        .unwrap();
+        let prepared =
+            observer::Observer::prepare_portable(observer::ObserverInputs {
+                path: output.display().to_string(),
+            })
+            .unwrap();
         let observer = ComponentConfig {
             name: "formal-consumer".into(),
             path: consumer.clone(),
@@ -141,12 +148,13 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
     }
     drop(previous_code);
     manager.unload("formal").await.unwrap();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !manager.list().await.unwrap().retained_code.is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !manager.list().await.unwrap().retained_code.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
     assert!(result.is_ok(), "{:?}", app.status().await.unwrap());
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
@@ -154,7 +162,9 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
 
 /// 准备完整正式子图；只变更输入前缀，不在宿主测试里复制业务契约。
 fn formal_config(library: &Path, prefix: &str) -> ComponentConfig {
-    use composition_dual_components::{Deployment, DeploymentInputs, EchoInputs, GreeterInputs};
+    use composition_dual_components::{
+        Deployment, DeploymentInputs, EchoInputs, GreeterInputs,
+    };
     let prepared = Deployment::prepare_portable(DeploymentInputs {
         greeter: GreeterInputs {
             prefix: prefix.into(),
@@ -251,7 +261,10 @@ fn native_manager_component_module_lifecycle() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(tokio::task::LocalSet::new().run_until(exercise(library, fixture.directory())));
+        .block_on(
+            tokio::task::LocalSet::new()
+                .run_until(exercise(library, fixture.directory())),
+        );
 }
 
 fn config(library: &Path, input: &str) -> ComponentConfig {
@@ -323,7 +336,10 @@ async fn exercise(library: PathBuf, directory: &Path) {
     .unwrap();
     manager.load(echo, None).await.unwrap();
     let echo_scope = app
-        .scope_root("echo-observer", vec![component::Echo::interface_id().key()])
+        .scope_root(
+            "echo-observer",
+            vec![component::Echo::interface_id().key()],
+        )
         .await
         .unwrap();
     let echo = component::EchoClient::new(
@@ -410,12 +426,15 @@ async fn exercise(library: PathBuf, directory: &Path) {
         Err(Error::Configuration(_))
     ));
     let mut mismatched = original;
-    if let ComponentTarget::Assembly { definition, .. } = &mut mismatched.target {
+    if let ComponentTarget::Assembly { definition, .. } = &mut mismatched.target
+    {
         definition.children.clear();
     }
     assert!(manager.load(mismatched, None).await.is_err());
     let mut changed_input = config(&library, "one");
-    if let ComponentTarget::Assembly { definition, .. } = &mut changed_input.target {
+    if let ComponentTarget::Assembly { definition, .. } =
+        &mut changed_input.target
+    {
         definition.children[0].inputs = Wire::String("child:other".into());
     }
     assert!(manager.load(changed_input, None).await.is_err());

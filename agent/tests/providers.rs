@@ -64,7 +64,8 @@ fn default_adapter_major_matches_the_installed_factory_contract() {
     // 磁盘配置保留待解析标记，运行时从实际发布的服务选择major。
     let config = provider("http://localhost/test".into());
     assert_eq!(config.adapter_version, 0);
-    let contract = components::adapter::contract(OPENAI, ADAPTER_PROTOCOL_MAJOR);
+    let contract =
+        components::adapter::contract(OPENAI, ADAPTER_PROTOCOL_MAJOR);
     assert_eq!(
         contract.interface.major,
         AdapterFactory::contract().interface.major
@@ -100,7 +101,9 @@ async fn provide_context_probe(
                 components::context::contract(),
                 move |_, method, args| {
                     let records = records.clone();
-                    Box::pin(async move { context_probe(&records, &method, args) })
+                    Box::pin(
+                        async move { context_probe(&records, &method, args) },
+                    )
                 },
             )
         })
@@ -114,7 +117,8 @@ fn context_probe(
     mut args: Vec<composition_compat::Value>,
 ) -> composition_compat::Result<composition_compat::Effect> {
     let output = if method == "project" {
-        let input = components::context::Projection::from_value(args.remove(0))?;
+        let input =
+            components::context::Projection::from_value(args.remove(0))?;
         records
             .borrow_mut()
             .push((input.builder.limit, input.builder.output_reserve));
@@ -141,7 +145,8 @@ fn context_probe(
     Ok(composition_compat::Effect::read(output))
 }
 #[tokio::test]
-async fn changing_models_updates_actual_context_projection_and_request_output_limit() {
+async fn changing_models_updates_actual_context_projection_and_request_output_limit()
+ {
     tokio::task::LocalSet::new()
         .run_until(run_budget_projection())
         .await;
@@ -167,9 +172,10 @@ async fn run_budget_projection() {
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
     let definition = provider(format!("http://{address}/test"));
-    let models = components::providers::install(&app, std::slice::from_ref(&definition))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&definition))
+            .await
+            .unwrap();
     let observed = Rc::new(std::cell::RefCell::new(vec![]));
     provide_context_probe(&app, observed.clone()).await;
     let mut config = Config::demo();
@@ -217,7 +223,8 @@ async fn run_budget_projection() {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let snapshot = client.snapshot().await.unwrap();
-                if snapshot.turns[&turn].execution.state == TaskState::Completed {
+                if snapshot.turns[&turn].execution.state == TaskState::Completed
+                {
                     break;
                 }
                 assert_ne!(
@@ -245,7 +252,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
         let n = socket.read(&mut block).await.unwrap();
         assert!(n > 0);
         bytes.extend_from_slice(&block[..n]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        {
             let length = String::from_utf8_lossy(&bytes[..end])
                 .lines()
                 .find_map(|line| {
@@ -255,7 +263,10 @@ async fn request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
                 })
                 .unwrap();
             if bytes.len() >= end + 4 + length {
-                return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+                return serde_json::from_slice(
+                    &bytes[end + 4..end + 4 + length],
+                )
+                .unwrap();
             }
         }
     }
@@ -290,13 +301,18 @@ const SSE: &str = concat!(
 );
 
 /// 计数以服务端实际收到请求为准；最后一次失败后仍监听以发现越界重试。
-async fn failing_server(listener: TcpListener, expected: u32, response: &'static [u8]) -> u32 {
+async fn failing_server(
+    listener: TcpListener,
+    expected: u32,
+    response: &'static [u8],
+) -> u32 {
     let mut received = 0;
     for _ in 0..expected {
-        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
-            .await
-            .unwrap()
-            .unwrap();
+        let (mut socket, _) =
+            tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
         request(&mut socket).await;
         received += 1;
         socket.write_all(response).await.unwrap();
@@ -311,7 +327,8 @@ async fn failing_server(listener: TcpListener, expected: u32, response: &'static
 }
 
 #[tokio::test]
-async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error() {
+async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error()
+{
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -334,7 +351,10 @@ async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error()
                 .unwrap();
 
             let result = generate(models["primary/fast"].clone()).await;
-            assert!(matches!(result, Err(Error::ModelHttp { status: 503, .. })));
+            assert!(matches!(
+                result,
+                Err(Error::ModelHttp { status: 503, .. })
+            ));
             assert_eq!(server.await.unwrap(), attempts);
 
             app.shutdown().await.unwrap();
@@ -419,10 +439,12 @@ async fn different_models_share_one_provider_concurrency_slot() {
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
         components::model_budget::install(&app, 4).await.unwrap();
-        let models =
-            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
-                .await
-                .unwrap();
+        let models = components::providers::install(
+            &app,
+            &[provider(format!("http://{address}/test"))],
+        )
+        .await
+        .unwrap();
         let (first, second) = tokio::join!(
             generate(models["primary/fast"].clone()),
             generate(models["primary/large"].clone())
@@ -435,7 +457,8 @@ async fn different_models_share_one_provider_concurrency_slot() {
     }
 }
 #[tokio::test]
-async fn provider_retries_only_before_events_and_binds_remote_model_parameters() {
+async fn provider_retries_only_before_events_and_binds_remote_model_parameters()
+{
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -466,16 +489,18 @@ async fn provider_retries_only_before_events_and_binds_remote_model_parameters()
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
         components::model_budget::install(&app, 4).await.unwrap();
-        let models =
-            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
-                .await
-                .unwrap();
+        let models = components::providers::install(
+            &app,
+            &[provider(format!("http://{address}/test"))],
+        )
+        .await
+        .unwrap();
         assert_eq!(models.len(), 2);
         let events = generate(models["primary/fast"].clone()).await.unwrap();
         assert!(
-            events
-                .iter()
-                .any(|event| matches!(event,ModelEvent::Text(text)if text=="ok"))
+            events.iter().any(
+                |event| matches!(event,ModelEvent::Text(text)if text=="ok")
+            )
         );
         server.await.unwrap();
         let audit = magumu_agent::network_audit::Client::new(app.clone())
@@ -524,9 +549,12 @@ async fn published_output_prevents_replaying_a_broken_stream() {
                 .unwrap();
             drop(socket);
             assert!(
-                tokio::time::timeout(Duration::from_millis(100), listener.accept())
-                    .await
-                    .is_err(),
+                tokio::time::timeout(
+                    Duration::from_millis(100),
+                    listener.accept()
+                )
+                .await
+                .is_err(),
                 "输出后不得重放"
             );
         });
@@ -548,7 +576,8 @@ async fn published_output_prevents_replaying_a_broken_stream() {
 #[test]
 fn version_two_strictly_separates_provider_and_model_and_rejects_legacy() {
     let mut config = serde_json::to_value(Config::demo()).unwrap();
-    config["providers"] = serde_json::json!([provider("http://localhost/test".into())]);
+    config["providers"] =
+        serde_json::json!([provider("http://localhost/test".into())]);
     assert!(Config::parse(&config.to_string()).is_ok());
     for invalid in [
         serde_json::json!({"version":1,"roles":[],"models":[]}),
@@ -564,7 +593,8 @@ fn version_two_strictly_separates_provider_and_model_and_rejects_legacy() {
         },
         {
             let mut value = config.clone();
-            value["providers"][0]["models"][0]["output_limit"] = serde_json::json!(0);
+            value["providers"][0]["models"][0]["output_limit"] =
+                serde_json::json!(0);
             value
         },
         {
@@ -599,19 +629,24 @@ async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
                     .unwrap();
                 drop(socket);
                 assert!(
-                    tokio::time::timeout(Duration::from_millis(80), listener.accept())
-                        .await
-                        .is_err()
+                    tokio::time::timeout(
+                        Duration::from_millis(80),
+                        listener.accept()
+                    )
+                    .await
+                    .is_err()
                 );
             });
             let app = Application::new();
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
             components::model_budget::install(&app, 4).await.unwrap();
-            let models =
-                components::providers::install(&app, &[provider(format!("http://{address}/test"))])
-                    .await
-                    .unwrap();
+            let models = components::providers::install(
+                &app,
+                &[provider(format!("http://{address}/test"))],
+            )
+            .await
+            .unwrap();
             assert!(matches!(
                 generate(models["primary/fast"].clone()).await,
                 Err(Error::ModelHttp { status: actual, .. }) if actual == status
@@ -622,7 +657,8 @@ async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
     }
 }
 #[tokio::test]
-async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt() {
+async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -636,9 +672,12 @@ async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt(
             drop(socket);
             let _ = signal.send(());
             assert!(
-                tokio::time::timeout(Duration::from_millis(150), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    Duration::from_millis(150),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
         });
         let app = Application::new();
@@ -682,7 +721,8 @@ async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt(
     }
 }
 #[tokio::test]
-async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback() {
+async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -690,14 +730,19 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
         app.start().await.unwrap();
         let mut config = provider("http://127.0.0.1/test".into());
         assert!(matches!(
-            components::providers::install(&app, std::slice::from_ref(&config)).await,
+            components::providers::install(&app, std::slice::from_ref(&config))
+                .await,
             Err(Error::Configuration(_))
         ));
         components::adapter::install_builtin(&app).await.unwrap();
         config.adapter_version = 1;
         assert!(
             matches!(
-                components::providers::install(&app, std::slice::from_ref(&config)).await,
+                components::providers::install(
+                    &app,
+                    std::slice::from_ref(&config)
+                )
+                .await,
                 Err(Error::Configuration(_))
             ),
             "主版本不匹配不能回退"
@@ -745,7 +790,8 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
     }
 }
 #[tokio::test]
-async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request() {
+async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
+{
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -769,21 +815,27 @@ async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
                 .unwrap();
             drop(socket);
             assert!(
-                tokio::time::timeout(Duration::from_millis(80), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    Duration::from_millis(80),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
         });
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
         components::model_budget::install(&app, 4).await.unwrap();
-        let models =
-            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
-                .await
-                .unwrap();
+        let models = components::providers::install(
+            &app,
+            &[provider(format!("http://{address}/test"))],
+        )
+        .await
+        .unwrap();
         let first = models["primary/fast"].clone();
-        let first = tokio::task::spawn_local(async move { generate(first).await });
+        let first =
+            tokio::task::spawn_local(async move { generate(first).await });
         ready.await.unwrap();
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
@@ -819,7 +871,8 @@ async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
     }
 }
 #[tokio::test]
-async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_attempt_observers() {
+async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_attempt_observers()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -832,20 +885,25 @@ async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_a
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
             let _ = signal.send(());
             let mut byte = [0];
-            let count = tokio::time::timeout(Duration::from_secs(1), socket.read(&mut byte))
-                .await
-                .unwrap()
-                .unwrap();
+            let count = tokio::time::timeout(
+                Duration::from_secs(1),
+                socket.read(&mut byte),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(count, 0, "取消后必须关闭未完成响应");
         });
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
         components::model_budget::install(&app, 4).await.unwrap();
-        let models =
-            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
-                .await
-                .unwrap();
+        let models = components::providers::install(
+            &app,
+            &[provider(format!("http://{address}/test"))],
+        )
+        .await
+        .unwrap();
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
         let cancellation = tokio::task::spawn_local(async move {

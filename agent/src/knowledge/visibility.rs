@@ -16,14 +16,20 @@ struct ToolResult {
     result: Option<Entries>,
 }
 
-pub(crate) fn visible_entries(messages: &[Message], session: &Session) -> Vec<knowledge::Entry> {
+pub(crate) fn visible_entries(
+    messages: &[Message],
+    session: &Session,
+) -> Vec<knowledge::Entry> {
     let mut calls = BTreeSet::new();
     let mut visible = BTreeMap::new();
     let annotations = source_annotations(messages, session);
     for message in messages {
         if message.role == "assistant" {
             for call in &message.calls {
-                if matches!(call.name.as_str(), "ctx_search" | "ctx_memory" | "ctx_note") {
+                if matches!(
+                    call.name.as_str(),
+                    "ctx_search" | "ctx_memory" | "ctx_note"
+                ) {
                     calls.insert((message.run, call.id.clone()));
                 }
             }
@@ -61,8 +67,11 @@ fn source_annotations(messages: &[Message], session: &Session) -> Annotations {
         .filter(|message| message.role == "assistant")
         .flat_map(|message| {
             message.calls.iter().filter_map(move |call| {
-                matches!(call.name.as_str(), "ctx_search" | "ctx_memory" | "ctx_note")
-                    .then_some(((message.run?, call.id.clone()), vec![]))
+                matches!(
+                    call.name.as_str(),
+                    "ctx_search" | "ctx_memory" | "ctx_note"
+                )
+                .then_some(((message.run?, call.id.clone()), vec![]))
             })
         })
         .collect();
@@ -73,7 +82,8 @@ fn source_annotations(messages: &[Message], session: &Session) -> Annotations {
         if message.role != "tool" {
             continue;
         }
-        let (Some(run), Some(call)) = (message.run, message.call_id.as_ref()) else {
+        let (Some(run), Some(call)) = (message.run, message.call_id.as_ref())
+        else {
             continue;
         };
         let Some(prefixes) = annotations.get_mut(&(run, call.clone())) else {
@@ -92,7 +102,10 @@ fn source_annotations(messages: &[Message], session: &Session) -> Annotations {
     annotations
 }
 
-fn tool_result(message: &Message, annotations: &Annotations) -> Option<ToolResult> {
+fn tool_result(
+    message: &Message,
+    annotations: &Annotations,
+) -> Option<ToolResult> {
     if let Ok(result) = serde_json::from_str(&message.content) {
         return Some(result);
     }
@@ -108,7 +121,12 @@ fn tool_result(message: &Message, annotations: &Annotations) -> Option<ToolResul
 }
 
 impl Engine {
-    pub(super) fn knowledge_visible(&self, run: Id, agent: &Agent, task: &Execution) -> Vec<u64> {
+    pub(super) fn knowledge_visible(
+        &self,
+        run: Id,
+        agent: &Agent,
+        task: &Execution,
+    ) -> Vec<u64> {
         let Some(runtime) = &self.knowledge else {
             return vec![];
         };
@@ -116,11 +134,18 @@ impl Engine {
         let Some(control) = self.controls.get(&run) else {
             return vec![];
         };
-        runtime.visible_ids(&fact_principal(agent, task), &control.knowledge_visible)
+        runtime.visible_ids(
+            &fact_principal(agent, task),
+            &control.knowledge_visible,
+        )
     }
 }
 impl KnowledgeRuntime {
-    pub(super) fn visible_ids(&self, principal: &str, entries: &[knowledge::Entry]) -> Vec<u64> {
+    pub(super) fn visible_ids(
+        &self,
+        principal: &str,
+        entries: &[knowledge::Entry],
+    ) -> Vec<u64> {
         entries
             .iter()
             .filter_map(|entry| {

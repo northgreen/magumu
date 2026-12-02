@@ -287,11 +287,13 @@ async fn audit_parts() {
     assert_eq!(body["metadata"]["run"], 4);
     assert_eq!(body["metadata"]["call"], "catalog");
     assert_eq!(body["complete"], true);
-    let decoded: Value = serde_json::from_str(body["text"].as_str().unwrap()).unwrap();
+    let decoded: Value =
+        serde_json::from_str(body["text"].as_str().unwrap()).unwrap();
     assert_eq!(decoded, *output(&snapshot, "catalog"));
     let error = output(&snapshot, "error");
     assert_eq!(error["metadata"]["error_kind"], "InvalidArguments");
-    let decoded: Error = serde_json::from_str(error["text"].as_str().unwrap()).unwrap();
+    let decoded: Error =
+        serde_json::from_str(error["text"].as_str().unwrap()).unwrap();
     assert!(matches!(decoded, Error::InvalidArguments(_)));
 }
 
@@ -367,7 +369,10 @@ async fn history_orphan_audit_denies_same_agent_and_cross_agent_task() {
                     .iter()
                     .find(|entry| entry.id == "read_orphan")
                     .unwrap();
-                assert!(matches!(execution.error, Some(Error::PermissionDenied(_))));
+                assert!(matches!(
+                    execution.error,
+                    Some(Error::PermissionDenied(_))
+                ));
                 assert!(execution.output.is_none());
             }
         })
@@ -424,10 +429,15 @@ async fn history_audit_requires_published_sources_and_checks_tombstones() {
                 if deleted {
                     assert!(matches!(
                         execution.error,
-                        Some(Error::Knowledge(magumu_knowledge::Error::DeletedSource))
+                        Some(Error::Knowledge(
+                            magumu_knowledge::Error::DeletedSource
+                        ))
                     ));
                 } else {
-                    assert!(matches!(execution.error, Some(Error::PermissionDenied(_))));
+                    assert!(matches!(
+                        execution.error,
+                        Some(Error::PermissionDenied(_))
+                    ));
                 }
                 assert!(execution.output.is_none());
             }
@@ -471,7 +481,10 @@ async fn history_published_audit_pages_and_tool_pair_are_recoverable() {
             assert_eq!(pair["metadata"]["message_start"], 2);
             assert_eq!(pair["metadata"]["message_end"], 4);
             assert_eq!(pair["text"], "secret");
-            assert_eq!(pair["metadata"]["messages"][0]["calls"][0]["id"], "orphan");
+            assert_eq!(
+                pair["metadata"]["messages"][0]["calls"][0]["id"],
+                "orphan"
+            );
         })
         .await;
 }

@@ -11,8 +11,13 @@ pub(super) struct Authority {
     pub valid: Rc<dyn Fn() -> bool>,
 }
 impl Authority {
-    pub async fn pin(&self, caller: &GuestContext) -> Result<Option<CallLease>> {
-        let pin = if caller.is_cleanup() && caller.identity() == self.owner.identity() {
+    pub async fn pin(
+        &self,
+        caller: &GuestContext,
+    ) -> Result<Option<CallLease>> {
+        let pin = if caller.is_cleanup()
+            && caller.identity() == self.owner.identity()
+        {
             None
         } else {
             Some(self.owner.pin_live().await?)

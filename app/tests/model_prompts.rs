@@ -95,7 +95,8 @@ fn override_is_relative_to_its_source_and_only_replaces_model_layer() {
     let decoded = magumu_agent::ModelConfig::from_value(wire).unwrap();
     assert_eq!(decoded.prompt_file, model.prompt_file);
     let selection = catalog.select(&project, "p/alias", "gpt-4.1").unwrap();
-    let mut prompt = magumu_agent::PromptInstructions::interactive("role layer");
+    let mut prompt =
+        magumu_agent::PromptInstructions::interactive("role layer");
     prompt.model = selection.section.into_iter().collect();
     let body = prompt.assemble();
     assert!(body.contains("explicit model layer"));
@@ -124,17 +125,18 @@ fn unknown_model_and_null_use_automatic_selection() {
             .iter()
             .all(|source| source.status == "missing")
     );
-    let declared: magumu_agent::ProviderConfig = serde_json::from_value(serde_json::json!({
-        "name": "p",
-        "adapter": "openai-chat-completions",
-        "endpoint": "http://127.0.0.1:9",
-        "models": [{
-            "model": "gpt-4.1",
-            "context_length": 32000,
-            "prompt_file": null
-        }]
-    }))
-    .unwrap();
+    let declared: magumu_agent::ProviderConfig =
+        serde_json::from_value(serde_json::json!({
+            "name": "p",
+            "adapter": "openai-chat-completions",
+            "endpoint": "http://127.0.0.1:9",
+            "models": [{
+                "model": "gpt-4.1",
+                "context_length": 32000,
+                "prompt_file": null
+            }]
+        }))
+        .unwrap();
     assert!(declared.models[0].prompt_file.is_none());
     let known = catalog
         .select(temp.path(), "p/alias", &declared.models[0].model)
@@ -146,7 +148,8 @@ fn unknown_model_and_null_use_automatic_selection() {
 fn prompt_file_schema_and_parser_share_strict_nullable_string_boundary() {
     use magumu::configuration::discovery;
     use serde_json::json;
-    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut document =
+        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     document["providers"] = json!([{
         "name": "p",
         "adapter": "openai-chat-completions",

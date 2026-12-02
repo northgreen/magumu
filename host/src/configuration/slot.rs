@@ -1,8 +1,10 @@
 //! 为持有单段Binder的装配方导出明确能力槽，不授予目录控制面。
-use super::{ConfigurationBinder, ConfigurationBinderClient, ConfigurationReader};
+use super::{
+    ConfigurationBinder, ConfigurationBinderClient, ConfigurationReader,
+};
 use composition_compat::{
-    ExportObject, GuestContext, InterfaceId, LocalExecutor, LocalFuture, Object, Result,
-    active_context, portable::ServiceRef,
+    ExportObject, GuestContext, InterfaceId, LocalExecutor, LocalFuture,
+    Object, Result, active_context, portable::ServiceRef,
 };
 use composition_config::protocol::BindingSource;
 use std::rc::Rc;
@@ -33,7 +35,9 @@ impl BindingSource for Slot {
         let binder = self.binder.clone();
         Box::pin(async move {
             let caller = caller.ok_or_else(|| {
-                composition_compat::Error::InvalidOperation("配置能力槽缺少受管调用者".into())
+                composition_compat::Error::InvalidOperation(
+                    "配置能力槽缺少受管调用者".into(),
+                )
             })?;
             ConfigurationBinderClient::new(binder.object, caller)?
                 .activate()

@@ -27,7 +27,9 @@ impl Reader {
         }
         let installation = match crate::distribution::Installation::current() {
             Ok(value) => value,
-            Err(crate::distribution::Error::NotInstalled(_)) => return Ok(None),
+            Err(crate::distribution::Error::NotInstalled(_)) => {
+                return Ok(None);
+            }
             Err(error) => return Err(configuration(error)),
         };
         if !installation
@@ -53,9 +55,10 @@ impl Reader {
             fields: Default::default(),
         };
         // SAFETY: 官方清单核对大小和摘要，只有已授权bytes进入无依赖组件。
-        let (definition, library) =
-            unsafe { artifact.open_definition(application, inputs.clone()).await }
-                .map_err(configuration)?;
+        let (definition, library) = unsafe {
+            artifact.open_definition(application, inputs.clone()).await
+        }
+        .map_err(configuration)?;
         if !definition.requires.is_empty()
             || !definition.children.is_empty()
             || definition.provides != vec![DocumentReader::contract()]
@@ -71,7 +74,12 @@ impl Reader {
             .await
             .map_err(configuration)?;
         let prepared = application
-            .prepare_component_module_checked(object, owner.context(), inputs, Some(&definition))
+            .prepare_component_module_checked(
+                object,
+                owner.context(),
+                inputs,
+                Some(&definition),
+            )
             .await
             .map_err(configuration)?
             .retain(owner);
@@ -80,13 +88,16 @@ impl Reader {
             .await
             .map_err(configuration)?;
         // 实例属于唯一Application，scope和代码租约随真实shutdown排空。
-        let mut reader = Self::connect(application).await.map_err(configuration)?;
+        let mut reader =
+            Self::connect(application).await.map_err(configuration)?;
         reader.installed = Some(installed);
         reader.library = Some(library);
         Ok(reader)
     }
     /// 连接已经由core装配的同源、Lua或FFI Reader；不拥有第二套运行时。
-    pub async fn connect(application: &Application) -> composition_compat::Result<Self> {
+    pub async fn connect(
+        application: &Application,
+    ) -> composition_compat::Result<Self> {
         let interface = DocumentReader::contract().interface.key();
         let scope = application
             .scope_root("documents.reader.call", vec![interface.clone()])
@@ -165,7 +176,9 @@ impl Reader {
             .map_err(|_| fail(SourceErrorKind::ReaderUnavailable))?
             .map_err(|failure| {
                 fail(match failure {
-                    magumu_document_reader::Failure::TooLarge => SourceErrorKind::TooLarge,
+                    magumu_document_reader::Failure::TooLarge => {
+                        SourceErrorKind::TooLarge
+                    }
                     magumu_document_reader::Failure::InvalidMetadata => {
                         SourceErrorKind::InvalidFrontmatter
                     }
@@ -177,7 +190,9 @@ impl Reader {
         if output.implementation != self.description.implementation
             || metadata_only && !output.body.is_empty()
             || !metadata_only && !text.ends_with(&output.body)
-            || kind == Kind::Instruction && !metadata_only && output.body != text
+            || kind == Kind::Instruction
+                && !metadata_only
+                && output.body != text
             || kind != Kind::Instruction && output.metadata.is_none()
         {
             return Err(fail(SourceErrorKind::InvalidReader));
@@ -188,13 +203,23 @@ impl Reader {
         &self.description.implementation
     }
     /// 角色file已由配置来源按批准根读取；扩展格式沿同一Reader解释指令身份。
-    pub async fn validate_roles(&self, snapshot: &super::ConfigSnapshot) -> SourceResult<()> {
+    pub async fn validate_roles(
+        &self,
+        snapshot: &super::ConfigSnapshot,
+    ) -> SourceResult<()> {
         for role in &snapshot.config.roles {
             if let Some(path) = &role.system_prompt_file {
                 let extension = path.extension().and_then(|e| e.to_str());
-                if extension.is_some_and(|e| self.description.extensions.iter().any(|s| s == e)) {
-                    self.read(path, role.system_prompt.clone(), Kind::Instruction, false)
-                        .await?;
+                if extension.is_some_and(|e| {
+                    self.description.extensions.iter().any(|s| s == e)
+                }) {
+                    self.read(
+                        path,
+                        role.system_prompt.clone(),
+                        Kind::Instruction,
+                        false,
+                    )
+                    .await?;
                 }
             }
         }

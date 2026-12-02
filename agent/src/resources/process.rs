@@ -49,7 +49,9 @@ pub(super) fn sample(roots: &[ProcessRoot]) -> ProcessObservation {
     for _ in 0..64 {
         let children: Vec<_> = facts
             .iter()
-            .filter(|(pid, fact)| !owned.contains(pid) && owned.contains(&fact.parent))
+            .filter(|(pid, fact)| {
+                !owned.contains(pid) && owned.contains(&fact.parent)
+            })
             .map(|(pid, _)| *pid)
             .collect();
         if children.is_empty() {

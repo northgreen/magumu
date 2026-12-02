@@ -78,13 +78,17 @@ impl Graphics {
     }
     /// 备用屏幕和raw模式已启用、输入事件流尚未启动时执行一次有界查询。
     pub(crate) fn detect(&mut self) {
-        if !self.enabled || !matches!(self.settings.protocol, ImageProtocol::Auto) {
+        if !self.enabled
+            || !matches!(self.settings.protocol, ImageProtocol::Auto)
+        {
             return;
         }
         use ratatui_image::picker::cap_parser::QueryStdioOptions;
         use ratatui_image::picker::{Capability, Picker, ProtocolType};
         let options = QueryStdioOptions {
-            timeout: std::time::Duration::from_millis(u64::from(self.settings.probe_timeout_ms)),
+            timeout: std::time::Duration::from_millis(u64::from(
+                self.settings.probe_timeout_ms,
+            )),
             ..Default::default()
         };
         match Picker::from_query_stdio_with_options(options) {
@@ -121,7 +125,8 @@ impl Graphics {
             changed,
             next_id: {
                 use std::hash::BuildHasher;
-                std::collections::hash_map::RandomState::new().hash_one(std::process::id()) as u32
+                std::collections::hash_map::RandomState::new()
+                    .hash_one(std::process::id()) as u32
             },
             live_ids: Vec::new(),
             used: BTreeMap::new(),
@@ -191,14 +196,18 @@ impl Graphics {
                 .into_iter()
                 .map(|(key, (place, id, charge))| {
                     let entry = match &store {
-                        Some(store) => prepare_from_store(store, &place, id, charge, cell, limit),
+                        Some(store) => prepare_from_store(
+                            store, &place, id, charge, cell, limit,
+                        ),
                         None => prepare_image(&place, id, charge, cell, limit),
                     };
                     (key, entry)
                 })
                 .collect();
             if tx.blocking_send(results).is_ok() {
-                changed.send_modify(|revision| *revision = revision.wrapping_add(1));
+                changed.send_modify(|revision| {
+                    *revision = revision.wrapping_add(1)
+                });
             }
         }));
     }
@@ -214,7 +223,8 @@ impl Graphics {
         for place in places.iter().take(8) {
             match self.cache.get(&Key::new(place)) {
                 Some(Ok(entry)) => {
-                    frame.render_widget(Image::new(&entry.protocol), place.area);
+                    frame
+                        .render_widget(Image::new(&entry.protocol), place.area);
                 }
                 entry => {
                     let label = if entry.is_some() {
@@ -244,11 +254,15 @@ impl Graphics {
             .filter_map(|e| e.as_ref().ok())
             .map(|entry| entry.charge)
             .sum::<usize>();
-        while self.cache.len() > 64 || charge.saturating_add(needed) > self.settings.cache_bytes {
+        while self.cache.len() > 64
+            || charge.saturating_add(needed) > self.settings.cache_bytes
+        {
             let victim = self
                 .cache
                 .keys()
-                .filter(|key| !places.iter().take(8).any(|place| Key::new(place) == **key))
+                .filter(|key| {
+                    !places.iter().take(8).any(|place| Key::new(place) == **key)
+                })
                 .min_by_key(|key| self.used.get(*key).copied().unwrap_or(0))
                 .cloned();
             let Some(key) = victim else { break };
@@ -344,8 +358,10 @@ fn prepare_from_store(
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|error| error.to_string())?;
-    let width = (u32::from(place.area.width) * u32::from(cell.0)).min(image.width());
-    let height = (u32::from(place.area.height) * u32::from(cell.1)).min(image.height());
+    let width =
+        (u32::from(place.area.width) * u32::from(cell.0)).min(image.width());
+    let height =
+        (u32::from(place.area.height) * u32::from(cell.1)).min(image.height());
     let scale = (f64::from(limit) / (f64::from(width) * f64::from(height)))
         .sqrt()
         .min(1.0);
@@ -357,7 +373,8 @@ fn prepare_from_store(
         image.width().div_ceil(u32::from(cell.0)) as u16,
         image.height().div_ceil(u32::from(cell.1)) as u16,
     );
-    let kitty = Kitty::new(image, size, id, false, false).map_err(|error| error.to_string())?;
+    let kitty = Kitty::new(image, size, id, false, false)
+        .map_err(|error| error.to_string())?;
     Ok(Entry {
         protocol: Protocol::Kitty(kitty),
         id,

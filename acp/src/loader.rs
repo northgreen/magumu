@@ -24,11 +24,19 @@ impl Loaded {
         self.library.image_path()
     }
     /// 只消费宿主显式定位值，在冻结映像上核对清单摘要。
-    pub async fn open(app: &Application, location: &crate::ModuleLocation) -> Result<Self> {
+    pub async fn open(
+        app: &Application,
+        location: &crate::ModuleLocation,
+    ) -> Result<Self> {
         // SAFETY: 受信分发模块通过稳定 C ABI 在模块专属线程执行。
-        let library =
-            unsafe { NativeLibrary::open_isolated(location.path(), Some(location.sha256())).await }
-                .map_err(foreign)?;
+        let library = unsafe {
+            NativeLibrary::open_isolated(
+                location.path(),
+                Some(location.sha256()),
+            )
+            .await
+        }
+        .map_err(foreign)?;
         let owner = private_owner(app, &library).await?;
         let assembled = assemble(app, &owner, &library).await;
         match assembled {
@@ -81,7 +89,10 @@ impl Loaded {
         consumed.and(closed).and(released)
     }
 }
-async fn private_owner(app: &Application, library: &NativeLibrary) -> Result<Scope> {
+async fn private_owner(
+    app: &Application,
+    library: &NativeLibrary,
+) -> Result<Scope> {
     let realm = RealmId::new();
     let mut view = View::default();
     for contract in [library.contract().clone(), Acp::contract()] {

@@ -130,7 +130,8 @@ async fn blocked_fallback(status: u16, quota: bool) {
     if quota {
         config.knowledge.window_tokens = config.knowledge.max_request_tokens;
     }
-    let (client, runtime) = boot_with_config(root.path(), url, config.clone()).await;
+    let (client, runtime) =
+        boot_with_config(root.path(), url, config.clone()).await;
     client.durable_snapshot().await.unwrap();
     let background = KnowledgeBackground::start(
         runtime.clone(),
@@ -161,9 +162,12 @@ async fn blocked_fallback(status: u16, quota: bool) {
             .is_empty()
     );
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(30), listener.accept())
-            .await
-            .is_err()
+        tokio::time::timeout(
+            std::time::Duration::from_millis(30),
+            listener.accept()
+        )
+        .await
+        .is_err()
     );
     background.shutdown().await.unwrap();
     client.shutdown().await.unwrap();

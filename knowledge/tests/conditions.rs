@@ -74,7 +74,8 @@ fn note() -> Draft {
     }
 }
 #[tokio::test]
-async fn next_check_survives_restart_and_condition_revision_invalidates_old_schedule() {
+async fn next_check_survives_restart_and_condition_revision_invalidates_old_schedule()
+ {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("db");
     let (store, _) = store(&path);
@@ -85,8 +86,12 @@ async fn next_check_survives_restart_and_condition_revision_invalidates_old_sche
         .await
         .unwrap();
     assert_eq!(calls.get(), 1);
-    let restarted =
-        KnowledgeStore::open(&path, project(), Rc::new(Authority(Cell::new(true)))).unwrap();
+    let restarted = KnowledgeStore::open(
+        &path,
+        project(),
+        Rc::new(Authority(Cell::new(true))),
+    )
+    .unwrap();
     runner(restarted.clone(), calls.clone(), None)
         .run(JobKind::EvaluateNotes, None)
         .await

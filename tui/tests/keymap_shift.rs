@@ -1,7 +1,8 @@
 //! legacy与增强键盘编码可重复携带Shift，可打印字符仍须解析为相同动作。
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_tui::keymap::{
-    Config, Context, InputState, Keymaps, Resolution, Target, key_name, parse_key,
+    Config, Context, InputState, Keymaps, Resolution, Target, key_name,
+    parse_key,
 };
 
 #[test]
@@ -30,7 +31,8 @@ fn uppercase_binding_accepts_shifted_terminal_events_without_losing_case() {
             transient: None,
             modal: false,
         };
-        let result = keymaps.resolve(&mut InputState::default(), context, event);
+        let result =
+            keymaps.resolve(&mut InputState::default(), context, event);
         assert!(matches!(
             result, Resolution::Target(Target::Action(action, _))
                 if action == "output.source"

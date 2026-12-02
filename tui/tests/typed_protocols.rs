@@ -1,8 +1,8 @@
 //! 协议直接检查Value中的名义身份、字段与错误，不借助JSON往返
 use composition_compat::{ComponentValue, Data, Shape, Value};
 use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MediaKeyCode, MouseButton,
-    MouseEvent, MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MediaKeyCode,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use magumu_tui::components::{
     Document, InputAction,
@@ -56,7 +56,8 @@ fn key_protocol_preserves_extended_codes_kinds_locks_and_modifiers() {
             KeyEventState::KEYPAD | KeyEventState::CAPS_LOCK,
         );
         let value = InputAction::Key(event).into_value().unwrap();
-        let InputAction::Key(decoded) = InputAction::from_value(value).unwrap() else {
+        let InputAction::Key(decoded) = InputAction::from_value(value).unwrap()
+        else {
             panic!("key action")
         };
         assert_eq!(decoded.code, event.code);
@@ -78,7 +79,8 @@ fn key_protocol_rejects_non_unicode_scalar_before_native_dispatch() {
 
 #[test]
 fn native_unknown_flags_are_not_silently_dropped() {
-    let event = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::from_bits_retain(0x80));
+    let event =
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::from_bits_retain(0x80));
     assert!(InputAction::Key(event).into_value().is_err());
     let event = KeyEvent::new_with_kind_and_state(
         KeyCode::Char('a'),
@@ -97,14 +99,16 @@ fn mouse_protocol_preserves_button_coordinates_and_modifiers() {
         modifiers: KeyModifiers::ALT,
     };
     let value = InputAction::Mouse(event).into_value().unwrap();
-    let InputAction::Mouse(decoded) = InputAction::from_value(value).unwrap() else {
+    let InputAction::Mouse(decoded) = InputAction::from_value(value).unwrap()
+    else {
         panic!("mouse action")
     };
     assert_eq!(decoded, event);
 }
 #[test]
 fn dynamic_arguments_are_data_and_cannot_smuggle_nominal_values() {
-    let arguments = serde_json::json!({"kind":"Object","id":u64::MAX,"items":[null,true]});
+    let arguments =
+        serde_json::json!({"kind":"Object","id":u64::MAX,"items":[null,true]});
     let invocation = Invocation {
         node: None,
         action: "example.inspect".into(),
@@ -171,7 +175,10 @@ fn paged_content_keeps_its_output_budget_without_text_encoding() {
         "x".repeat(8_388_609),
     )]);
     assert!(reply.into_value().is_err());
-    let reply = ReadReply::Messages(vec![magumu_agent::Message::text("assistant", "small")]);
+    let reply = ReadReply::Messages(vec![magumu_agent::Message::text(
+        "assistant",
+        "small",
+    )]);
     let value = reply.into_value().unwrap();
     assert!(ReadReply::from_value(value).is_ok());
 }

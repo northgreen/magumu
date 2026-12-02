@@ -52,19 +52,27 @@ async fn diagram_core_matrix_and_exact_graphemes() {
     let _workers = HOST_WORKERS.lock().await;
     tokio::task::LocalSet::new()
         .run_until(async {
-            assert!(std::path::Path::new(env!("CARGO_BIN_EXE_magumu-diagram-worker")).exists());
+            assert!(
+                std::path::Path::new(env!(
+                    "CARGO_BIN_EXE_magumu-diagram-worker"
+                ))
+                .exists()
+            );
             // 生产查找也必须指向Cargo为本测试构建的worker，拒绝外部旧产物覆盖。
             assert!(std::env::var_os("MAGUMU_DIAGRAM_WORKER").is_none());
             let directory = std::env::current_exe().unwrap();
-            let adjacent = directory.parent().unwrap().parent().unwrap().join(format!(
-                "magumu-diagram-worker{}",
-                std::env::consts::EXE_SUFFIX
-            ));
+            let adjacent =
+                directory.parent().unwrap().parent().unwrap().join(format!(
+                    "magumu-diagram-worker{}",
+                    std::env::consts::EXE_SUFFIX
+                ));
             assert_eq!(
                 adjacent.canonicalize().unwrap(),
-                std::path::Path::new(env!("CARGO_BIN_EXE_magumu-diagram-worker"))
-                    .canonicalize()
-                    .unwrap(),
+                std::path::Path::new(env!(
+                    "CARGO_BIN_EXE_magumu-diagram-worker"
+                ))
+                .canonicalize()
+                .unwrap(),
             );
             let application = Application::new();
             application.start().await.unwrap();
@@ -80,7 +88,9 @@ async fn diagram_core_matrix_and_exact_graphemes() {
                 .await
                 .unwrap();
             let object = scope.require(diagram::INTERFACE).await.unwrap();
-            let client = diagram::DiagramRendererClient::new(object, scope.context()).unwrap();
+            let client =
+                diagram::DiagramRendererClient::new(object, scope.context())
+                    .unwrap();
             for (name, source, marker) in MATRIX {
                 let now = std::time::Instant::now();
                 let reply = client.render(request(source, 17)).await.unwrap();
@@ -90,7 +100,9 @@ async fn diagram_core_matrix_and_exact_graphemes() {
                     reply.rows.iter().any(|row| row.text.contains(marker)),
                     "{name}: missing label"
                 );
-                assert!(reply.rows.iter().all(|row| row.group == "diagram.text"));
+                assert!(
+                    reply.rows.iter().all(|row| row.group == "diagram.text")
+                );
                 eprintln!(
                     "{name}: {}x{} {:?}",
                     reply.columns,
@@ -99,7 +111,10 @@ async fn diagram_core_matrix_and_exact_graphemes() {
                 );
             }
             let repeated = client
-                .render(request("flowchart LR\n 中文 --> 结束\n 中文 --> 旁路", 18))
+                .render(request(
+                    "flowchart LR\n 中文 --> 结束\n 中文 --> 旁路",
+                    18,
+                ))
                 .await
                 .unwrap();
             assert!(repeated.failure.is_none(), "{repeated:?}");
@@ -125,7 +140,10 @@ async fn diagram_core_matrix_and_exact_graphemes() {
                 .map(|row| row.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(text.contains("中文") || (text.contains('中') && text.contains('文')));
+            assert!(
+                text.contains("中文")
+                    || (text.contains('中') && text.contains('文'))
+            );
             assert!(text.contains("👩‍💻"), "{text}");
             assert!(text.contains("é"), "{text}");
             assert_eq!(
@@ -141,7 +159,10 @@ async fn diagram_core_matrix_and_exact_graphemes() {
             for generation in 100..200 {
                 let now = std::time::Instant::now();
                 let hit = client
-                    .render(request("flowchart LR\n A[中文] --> B[👩‍💻 é]", generation))
+                    .render(request(
+                        "flowchart LR\n A[中文] --> B[👩‍💻 é]",
+                        generation,
+                    ))
                     .await
                     .unwrap();
                 assert!(hit.failure.is_none());
@@ -215,7 +236,9 @@ async fn diagram_budgets_cancel_stale_and_safety() {
     assert_eq!(reply.failure, Some(Failure::ComplexityBudget));
     let mut tiny = request("flowchart TD\n A-->B", current);
     tiny.options.max_cells = 1;
-    let reply = diagram::prepare(tiny, generation.clone(), CancellationToken::new()).await;
+    let reply =
+        diagram::prepare(tiny, generation.clone(), CancellationToken::new())
+            .await;
     assert_eq!(reply.failure, Some(Failure::GridBudget));
     let cancel = CancellationToken::new();
     cancel.cancel();

@@ -43,9 +43,10 @@ async fn check_provider() {
         .provide(
             theme_provider::revisioned_contract(),
             move |owner, executor| {
-                let service = Rc::new(theme_provider::RevisionedThemeProvider {
-                    source: mutable.clone(),
-                });
+                let service =
+                    Rc::new(theme_provider::RevisionedThemeProvider {
+                        source: mutable.clone(),
+                    });
                 Box::pin(async move { service.export(&executor, owner) })
             },
         )
@@ -120,7 +121,9 @@ async fn check_declarations(
         .await
         .unwrap();
     let object = content.require(appearance::HIGHLIGHTS).await.unwrap();
-    let declarations = appearance::HighlightsServiceClient::new(object, content.context()).unwrap();
+    let declarations =
+        appearance::HighlightsServiceClient::new(object, content.context())
+            .unwrap();
     declarations
         .declare(vec![
             Declaration {

@@ -110,7 +110,9 @@ fn cache_precedence_and_custom_partial_overrides_keep_unknowns() {
     let sources = &report.catalog.entries[0].field_sources;
     assert!(sources["context_length"].ends_with("models-store.json"));
     assert!(sources["max_output_tokens"].ends_with("models-store.json"));
-    assert!(sources["price.input_usd_per_million"].ends_with("models-store.json"));
+    assert!(
+        sources["price.input_usd_per_million"].ends_with("models-store.json")
+    );
     assert!(sources["price.output_usd_per_million"].ends_with("models.json"));
     assert_eq!(
         metadata.price.as_ref().unwrap().input_usd_per_million,
@@ -142,7 +144,9 @@ fn malicious_js_duplicate_keys_and_bad_shapes_never_replace_output() {
             .output()
             .unwrap();
         assert!(!result.status.success());
-        assert!(!String::from_utf8_lossy(&result.stderr).contains("AUTH_SENTINEL"));
+        assert!(
+            !String::from_utf8_lossy(&result.stderr).contains("AUTH_SENTINEL")
+        );
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "sentinel");
     }
 }
@@ -175,5 +179,8 @@ fn no_model_headless_is_structured_and_demo_flag_is_removed() {
     assert!(text.contains("\"attempts\": []"), "{text}");
     let output = cli().arg("--demo").output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option --demo"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("unknown option --demo")
+    );
 }

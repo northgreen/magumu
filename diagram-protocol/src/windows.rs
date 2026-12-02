@@ -3,10 +3,11 @@ use std::{io, os::windows::io::AsRawHandle};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE},
     System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW,
+        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject,
     },
 };
 
@@ -19,15 +20,17 @@ impl Isolation {
     /// 成功后须保留守卫至进程结束，失败路径由宿主终止并回收 child
     pub fn attach(child: &std::process::Child) -> io::Result<Self> {
         // SAFETY:空安全描述符和名字创建匿名、不继承的Job；所有权立即移入RAII
-        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        let handle =
+            unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
         let job = Self(handle);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
-            | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                | JOB_OBJECT_LIMIT_JOB_MEMORY;
         limits.ProcessMemoryLimit = 192 * 1024 * 1024;
         limits.JobMemoryLimit = 192 * 1024 * 1024;
         // SAFETY:结构类型/长度匹配API；child句柄在调用期间由Child持有
@@ -43,7 +46,9 @@ impl Isolation {
             return Err(io::Error::last_os_error());
         }
         // SAFETY:Job与child句柄有效；失败时父进程不会发送任何源码
-        if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) } == 0 {
+        if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) }
+            == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(job)

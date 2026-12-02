@@ -28,7 +28,8 @@ async fn read_request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -108,7 +109,10 @@ async fn serve(
     }
 }
 
-async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(15), async {
         let mut events = client.subscribe();
         loop {
@@ -125,10 +129,12 @@ async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapsho
 
 pub(super) async fn scenario(flow: &'static str) {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("secret"), "private-handoff-evidence").unwrap();
+    std::fs::write(root.path().join("secret"), "private-handoff-evidence")
+        .unwrap();
     std::fs::write(root.path().join("sentinel"), "before").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let endpoint =
+        format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
@@ -144,9 +150,10 @@ pub(super) async fn scenario(flow: &'static str) {
         }))),
     }))
     .unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let mut config = Config::demo();
     config.providers = vec![provider];
     config.roles[0].tools = vec![
@@ -169,9 +176,17 @@ pub(super) async fn scenario(flow: &'static str) {
     let _registrations = tools.builtins().unwrap();
     let journal_path = root.path().join("role-security.jsonl");
     let (journal, initial) = Journal::open(&journal_path).unwrap();
-    let client =
-        start_in_application(app.clone(), config, models, tools, journal, initial).unwrap();
-    let source = create_agent(&client, root.path(), "implementer", "source").await;
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        tools,
+        journal,
+        initial,
+    )
+    .unwrap();
+    let source =
+        create_agent(&client, root.path(), "implementer", "source").await;
     let target = create_agent(&client, root.path(), "other", "target").await;
     if flow == "handoff" {
         client
@@ -264,11 +279,9 @@ pub(super) async fn scenario(flow: &'static str) {
         assert_eq!(state.tasks[&task].assigned, Some(target));
         assert!(matches!(&failed.error, Some(Error::PermissionRejected(_))));
         assert!(
-            !observed
-                .borrow()
-                .iter()
-                .any(|request| request["model"] == "target"
-                    && request.to_string().contains("private-handoff-evidence"))
+            !observed.borrow().iter().any(|request| request["model"]
+                == "target"
+                && request.to_string().contains("private-handoff-evidence"))
         );
     }
     if flow == "refresh" {
@@ -314,7 +327,12 @@ pub(super) async fn scenario(flow: &'static str) {
     }
 }
 
-async fn create_agent(client: &Client, root: &std::path::Path, role: &str, model: &str) -> Id {
+async fn create_agent(
+    client: &Client,
+    root: &std::path::Path,
+    role: &str,
+    model: &str,
+) -> Id {
     client
         .command(Command::CreateAgent {
             name: model.into(),

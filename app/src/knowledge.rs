@@ -53,10 +53,16 @@ fn repository_root(root: &Path) -> Result<std::path::PathBuf> {
             if repository.is_file() {
                 let metadata = std::fs::metadata(&repository)?;
                 if metadata.len() > 4096 {
-                    return Err(Error::Configuration("JJ仓库指针超过4096字节".into()));
+                    return Err(Error::Configuration(
+                        "JJ仓库指针超过4096字节".into(),
+                    ));
                 }
                 let target = repository_path(std::fs::read(&repository)?)?;
-                return Ok(repository.parent().unwrap().join(target).canonicalize()?);
+                return Ok(repository
+                    .parent()
+                    .unwrap()
+                    .join(target)
+                    .canonicalize()?);
             }
             return Ok(repository.canonicalize()?);
         }

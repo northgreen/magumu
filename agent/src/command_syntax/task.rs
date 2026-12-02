@@ -25,25 +25,39 @@ pub fn syntax() -> CommandSyntax {
     })
     .collect();
     CommandSyntax {
-        routes: vec![Route {
-            arguments: vec![
-                ArgumentSpec::required("delimiter", ArgumentKind::Literal("--".into())),
-                ArgumentSpec::required("body", ArgumentKind::RawTail { attachments: false }),
-            ],
-            options: options.clone(),
-            placement: OptionPlacement::Prefix,
-        }, Route {
-            arguments: vec![ArgumentSpec::required(
-                "body", ArgumentKind::RawTail { attachments: false },
-            )],
-            options,
-            placement: OptionPlacement::Prefix,
-        }],
+        routes: vec![
+            Route {
+                arguments: vec![
+                    ArgumentSpec::required(
+                        "delimiter",
+                        ArgumentKind::Literal("--".into()),
+                    ),
+                    ArgumentSpec::required(
+                        "body",
+                        ArgumentKind::RawTail { attachments: false },
+                    ),
+                ],
+                options: options.clone(),
+                placement: OptionPlacement::Prefix,
+            },
+            Route {
+                arguments: vec![ArgumentSpec::required(
+                    "body",
+                    ArgumentKind::RawTail { attachments: false },
+                )],
+                options,
+                placement: OptionPlacement::Prefix,
+            },
+        ],
     }
 }
 
 /// 只解析预算与正文，执行归属由可信当前 Agent 提供。
-pub fn command(text: &str, agent: Id, blocks: Vec<ContentBlock>) -> crate::Result<Command> {
+pub fn command(
+    text: &str,
+    agent: Id,
+    blocks: Vec<ContentBlock>,
+) -> crate::Result<Command> {
     let parsed = syntax().parse(text).map_err(Error::InvalidArguments)?;
     let mut budget = TaskBudget::default();
     let mut body = None;
@@ -63,13 +77,16 @@ pub fn command(text: &str, agent: Id, blocks: Vec<ContentBlock>) -> crate::Resul
             _ => {}
         }
     }
-    let body = body.ok_or_else(|| Error::InvalidArguments("缺少任务正文".into()))?;
+    let body =
+        body.ok_or_else(|| Error::InvalidArguments("缺少任务正文".into()))?;
     let (title, acceptance) = body
         .split_once('|')
         .map(|(title, acceptance)| (title.to_owned(), acceptance.to_owned()))
         .unwrap_or_else(|| (body.clone(), "由可信用户验收执行结果".into()));
     if title.trim().is_empty() || acceptance.trim().is_empty() {
-        return Err(Error::InvalidArguments("任务正文与验收标准须有内容".into()));
+        return Err(Error::InvalidArguments(
+            "任务正文与验收标准须有内容".into(),
+        ));
     }
     Ok(Command::StartTask {
         agent,

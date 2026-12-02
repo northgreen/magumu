@@ -6,7 +6,12 @@ pub mod input_json;
 
 /// 所有名称在prepare前已具体化；动态身份不能在激活时再次求值
 #[derive(
-    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Clone,
+    Debug,
+    ComponentValue,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.definition", version = 1)]
@@ -29,7 +34,12 @@ pub struct AssemblyDefinition {
 
 /// backend是开放身份，不使用业务target或语言枚举；options只包含后端配置数据
 #[derive(
-    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Clone,
+    Debug,
+    ComponentValue,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.factory", version = 1)]
@@ -52,7 +62,12 @@ pub struct AssemblyFactory {
 
 /// 子图的实例输入随定义冻结，所有权由真实core父子树管理
 #[derive(
-    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+    Clone,
+    Debug,
+    ComponentValue,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.instance", version = 1)]
@@ -81,7 +96,9 @@ impl AssemblyDefinition {
         provided: &mut BTreeSet<String>,
     ) -> Result<()> {
         if depth >= 16 || *remaining == 0 {
-            return Err(Error::InvalidDefinition("装配图超过16层或256节点".into()));
+            return Err(Error::InvalidDefinition(
+                "装配图超过16层或256节点".into(),
+            ));
         }
         *remaining -= 1;
         self.request().validate()?;
@@ -99,9 +116,12 @@ impl AssemblyDefinition {
             }
         }
         for child in &self.children {
-            child
-                .definition
-                .validate_tree(&child.inputs, depth + 1, remaining, provided)?;
+            child.definition.validate_tree(
+                &child.inputs,
+                depth + 1,
+                remaining,
+                provided,
+            )?;
         }
         Ok(())
     }

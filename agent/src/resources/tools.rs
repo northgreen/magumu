@@ -12,7 +12,11 @@ struct ResourceTool {
     name: &'static str,
 }
 impl Tool for ResourceTool {
-    fn execute(&self, context: ToolContext, arguments: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        arguments: Value,
+    ) -> LocalFuture<Result<Value>> {
         let application = self.application.clone();
         let coordinator = self.client.clone();
         let name = self.name;
@@ -20,9 +24,12 @@ impl Tool for ResourceTool {
             if context.cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let (scope, client) = runtime::bound(&application, context.run).await?;
+            let (scope, client) =
+                runtime::bound(&application, context.run).await?;
             let allocation = Allocation {
-                disk_bytes: arguments["disk_bytes"].as_u64().unwrap_or_default(),
+                disk_bytes: arguments["disk_bytes"]
+                    .as_u64()
+                    .unwrap_or_default(),
                 cpu_seconds: arguments["cpu_seconds"].as_u64(),
                 cpu_cores: arguments["cpu_cores"].as_u64(),
                 concurrency: arguments["concurrency"].as_u64(),
@@ -31,9 +38,11 @@ impl Tool for ResourceTool {
             let result = match name {
                 "resource.request" => client.request_limits(allocation).await,
                 "resource.extend" => {
-                    let object = scope.require(INTERFACE).await.map_err(bridge)?;
+                    let object =
+                        scope.require(INTERFACE).await.map_err(bridge)?;
                     let admin =
-                        ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
+                        ResourceBudgetClient::new(object, scope.context())
+                            .map_err(bridge)?;
                     admin.approved_limits(context.run, allocation).await
                 }
                 "resource.release" => client.release().await,

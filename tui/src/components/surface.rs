@@ -5,7 +5,8 @@ use crate::{
     scene::{Batch, Tree},
 };
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, Result, component_interface,
+    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, Result,
+    component_interface,
 };
 use composition_core::BindingId;
 use std::{rc::Rc, sync::Arc};
@@ -85,7 +86,11 @@ impl Surface {
     ///
     /// 返回新树版本；冲突返回RevisionConflict，清理/坏树/动作失效返回Script，
     /// 租约错误保留core类型。失败保持旧画面，跨await不持Ui借用
-    pub async fn commit(&self, caller: GuestContext, batch: Batch) -> Result<u64> {
+    pub async fn commit(
+        &self,
+        caller: GuestContext,
+        batch: Batch,
+    ) -> Result<u64> {
         let _lease = self.authority.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(foreign("清理阶段不能更新显示树"));
@@ -108,7 +113,11 @@ pub(super) fn export(
     buffer: BufferId,
 ) -> Result<Object> {
     let code = authority.code.clone();
-    Rc::new(Surface { authority, buffer }).export_owned(executor, code, contract().interface)
+    Rc::new(Surface { authority, buffer }).export_owned(
+        executor,
+        code,
+        contract().interface,
+    )
 }
 impl Surface {
     fn current(&self) -> Result<(u64, Arc<Tree>)> {
@@ -144,14 +153,17 @@ impl Surface {
             .clone()
             .ok_or(Error::Closed)?;
         let groups = appearance.groups(owner);
-        let actions =
-            scene_actions::snapshot(&self.authority.state.borrow().action_directory, owner);
+        let actions = scene_actions::snapshot(
+            &self.authority.state.borrow().action_directory,
+            owner,
+        );
         let checked_actions = actions.clone();
         let tree_revision = tree.revision();
         let updated = tokio::task::spawn_blocking(move || {
             let mut candidate = tree.as_ref().clone();
             candidate.apply(batch, &groups).map_err(foreign)?;
-            scene_actions::validate(&candidate, &checked_actions).map_err(foreign)?;
+            scene_actions::validate(&candidate, &checked_actions)
+                .map_err(foreign)?;
             Ok::<_, Error>(Arc::new(candidate))
         })
         .await

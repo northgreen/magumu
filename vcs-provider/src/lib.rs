@@ -56,7 +56,10 @@ struct ProcessRepository {
     lock: Rc<Mutex<()>>,
 }
 impl Backend for ProcessBackend {
-    fn open(&self, path: PathBuf) -> LocalBoxFuture<'_, Result<Option<Rc<dyn RepositoryBackend>>>> {
+    fn open(
+        &self,
+        path: PathBuf,
+    ) -> LocalBoxFuture<'_, Result<Option<Rc<dyn RepositoryBackend>>>> {
         Box::pin(async move {
             let root = discover(&path)?;
             let Some((root, kind)) = root else {
@@ -64,12 +67,13 @@ impl Backend for ProcessBackend {
             };
             let store = repository_store(&root, kind).await?;
             let lock = self.repository_lock(&store);
-            let repository: Rc<dyn RepositoryBackend> = Rc::new(ProcessRepository {
-                root,
-                kind,
-                registry: Registry::new(store),
-                lock,
-            });
+            let repository: Rc<dyn RepositoryBackend> =
+                Rc::new(ProcessRepository {
+                    root,
+                    kind,
+                    registry: Registry::new(store),
+                    lock,
+                });
             Ok(Some(repository))
         })
     }
@@ -163,7 +167,10 @@ fn metadata_path(path: &Path, prefix: &[u8]) -> Result<PathBuf> {
 }
 
 impl RepositoryBackend for ProcessRepository {
-    fn status_with_cancel(&self, cancel: CancellationToken) -> LocalBoxFuture<'_, Result<Status>> {
+    fn status_with_cancel(
+        &self,
+        cancel: CancellationToken,
+    ) -> LocalBoxFuture<'_, Result<Status>> {
         Box::pin(async move {
             let _guard = tokio::select! {
                 biased;

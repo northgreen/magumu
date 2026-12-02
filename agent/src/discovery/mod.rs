@@ -92,7 +92,12 @@ pub struct Candidate {
 
 /// 一次完整遍历的结果；永远不直接发布模型服务。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.discovery_candidates", version = 1)]

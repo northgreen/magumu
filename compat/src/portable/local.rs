@@ -1,6 +1,9 @@
 //! 本地适配只复用GuestContext/LocalExecutor，代码owner不取实际caller
 use super::*;
-use crate::{ComponentValue, Effect, Error, GuestContext, LocalExecutor, LocalUndo, Object};
+use crate::{
+    ComponentValue, Effect, Error, GuestContext, LocalExecutor, LocalUndo,
+    Object,
+};
 
 #[derive(Clone)]
 struct LocalBackend {
@@ -10,7 +13,11 @@ struct LocalBackend {
 }
 impl CallContext {
     /// 本地导出时明确提供代码owner和执行器，不创建隐藏Runtime
-    pub fn local(caller: GuestContext, owner: GuestContext, executor: LocalExecutor) -> Self {
+    pub fn local(
+        caller: GuestContext,
+        owner: GuestContext,
+        executor: LocalExecutor,
+    ) -> Self {
         Self::local_owned(caller, owner.core_owner(), executor)
     }
     /// 显式代码代次桥；发布不把代码绑定到消费者
@@ -47,8 +54,9 @@ impl CallEffect<Value> {
         executor: LocalExecutor,
     ) -> Effect {
         let undo = self.undo.map(|undo| {
-            Box::new(move |caller| undo(CallContext::local_owned(caller, owner, executor)))
-                as LocalUndo
+            Box::new(move |caller| {
+                undo(CallContext::local_owned(caller, owner, executor))
+            }) as LocalUndo
         });
         Effect {
             value: self.value,
@@ -66,19 +74,26 @@ impl CallBackend for LocalBackend {
         let caller = self.caller.clone();
         Box::pin(async move {
             match capability {
-                Value::Object(object) => object.invoke(&caller, &method, arguments).await,
-                Value::Handle(endpoint) if method == "$call" && arguments.len() == 1 => {
+                Value::Object(object) => {
+                    object.invoke(&caller, &method, arguments).await
+                }
+                Value::Handle(endpoint)
+                    if method == "$call" && arguments.len() == 1 =>
+                {
                     caller.invoke(endpoint, arguments.remove(0)).await
                 }
                 _ => Err(Error::ValueType("local capability")),
             }
         })
     }
-    fn publish(&self, contract: Contract, handler: CallHandler) -> Result<ServiceObject> {
-        let executor = self
-            .executor
-            .clone()
-            .ok_or_else(|| Error::InvalidOperation("调用上下文未授予代码发布权".into()))?;
+    fn publish(
+        &self,
+        contract: Contract,
+        handler: CallHandler,
+    ) -> Result<ServiceObject> {
+        let executor = self.executor.clone().ok_or_else(|| {
+            Error::InvalidOperation("调用上下文未授予代码发布权".into())
+        })?;
         let local = executor.clone();
         let owner = self.owner.clone();
         Object::export_owner(
@@ -86,8 +101,13 @@ impl CallBackend for LocalBackend {
             owner.clone(),
             contract,
             move |caller, method, args| {
-                let context = CallContext::local_owned(caller, owner.clone(), local.clone());
-                let (handler, owner, executor) = (handler.clone(), owner.clone(), local.clone());
+                let context = CallContext::local_owned(
+                    caller,
+                    owner.clone(),
+                    local.clone(),
+                );
+                let (handler, owner, executor) =
+                    (handler.clone(), owner.clone(), local.clone());
                 Box::pin(async move {
                     let effect = handler(context, method, args)
                         .await
@@ -102,25 +122,32 @@ impl CallBackend for LocalBackend {
         .map(ServiceObject::from)
     }
     fn callback(&self, handler: CallbackHandler) -> Result<Callback> {
-        let executor = self
-            .executor
-            .clone()
-            .ok_or_else(|| Error::InvalidOperation("调用上下文未授予代码发布权".into()))?;
+        let executor = self.executor.clone().ok_or_else(|| {
+            Error::InvalidOperation("调用上下文未授予代码发布权".into())
+        })?;
         let (local, owner) = (executor.clone(), self.owner.clone());
         let endpoint = executor.endpoint(move |caller, value| {
-            let context = CallContext::local_owned(caller.clone(), owner.clone(), local.clone());
-            let (handler, owner, executor) = (handler.clone(), owner.clone(), local.clone());
+            let context = CallContext::local_owned(
+                caller.clone(),
+                owner.clone(),
+                local.clone(),
+            );
+            let (handler, owner, executor) =
+                (handler.clone(), owner.clone(), local.clone());
             Box::pin(async move {
-                let _lease = if caller.is_cleanup() && caller.identity() == owner.identity() {
+                let _lease = if caller.is_cleanup()
+                    && caller.identity() == owner.identity()
+                {
                     None
                 } else {
                     Some(owner.pin().await?)
                 };
-                let effect = handler(context, value)
-                    .await
-                    .unwrap_or_else(|error| CallEffect {
-                        value: Err(error),
-                        undo: None,
+                let effect =
+                    handler(context, value).await.unwrap_or_else(|error| {
+                        CallEffect {
+                            value: Err(error),
+                            undo: None,
+                        }
                     });
                 Ok(effect.into_local(owner, executor))
             })
@@ -132,7 +159,8 @@ impl CallBackend for LocalBackend {
             if milliseconds > 86_400_000 {
                 return Err(Error::InvalidOperation("计时超过24小时".into()));
             }
-            tokio::time::sleep(std::time::Duration::from_millis(milliseconds)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(milliseconds))
+                .await;
             Ok(())
         })
     }

@@ -6,7 +6,8 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.busy_timeout(std::time::Duration::from_secs(3))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
-    let version: u64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version: u64 =
+        db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > 3 {
         return Err(Error::Invalid("知识库schema版本高于3".into()));
     }

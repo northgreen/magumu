@@ -12,7 +12,8 @@ use rmcp::{
 };
 use std::{collections::HashMap, sync::Arc};
 type Headers = HashMap<HeaderName, HeaderValue>;
-type Events = BoxStream<'static, std::result::Result<sse_stream::Sse, sse_stream::Error>>;
+type Events =
+    BoxStream<'static, std::result::Result<sse_stream::Sse, sse_stream::Error>>;
 type Result<T, E> = std::result::Result<T, StreamableHttpError<E>>;
 
 /// C仍是官方SDK HTTP实现，所有边界限额逐项转交，绝无自动POST重试。
@@ -30,8 +31,9 @@ impl<C: StreamableHttpClient> Audited<C> {
         body: &[u8],
         token: &Option<String>,
     ) -> Result<Receipt, C::Error> {
-        let route = reqwest013::Url::parse(uri)
-            .map_err(|_| StreamableHttpError::Io(std::io::Error::other("MCP URL无效")))?;
+        let route = reqwest013::Url::parse(uri).map_err(|_| {
+            StreamableHttpError::Io(std::io::Error::other("MCP URL无效"))
+        })?;
         let receipt = self
             .port
             .message(route.scheme().into(), body)
@@ -57,22 +59,28 @@ impl<C: StreamableHttpClient> Audited<C> {
         headers: Headers,
         limits: StreamableHttpResponseLimits,
     ) -> Result<StreamableHttpPostResponse, C::Error> {
-        let bytes = serde_json::to_vec(&message).map_err(StreamableHttpError::Deserialize)?;
+        let bytes = serde_json::to_vec(&message)
+            .map_err(StreamableHttpError::Deserialize)?;
         let expected = serde_json::from_slice::<serde_json::Value>(&bytes)
             .ok()
             .and_then(|value| value.get("id").cloned());
         let receipt = self.begin(&uri, &bytes, &token).await?;
         let result = self
             .inner
-            .post_message_with_response_limits(uri, message, session, token, headers, limits)
+            .post_message_with_response_limits(
+                uri, message, session, token, headers, limits,
+            )
             .await;
         match result {
-            Ok(StreamableHttpPostResponse::Sse(stream, session)) => Ok(
-                StreamableHttpPostResponse::Sse(audited_stream(stream, receipt, expected), session),
-            ),
+            Ok(StreamableHttpPostResponse::Sse(stream, session)) => {
+                Ok(StreamableHttpPostResponse::Sse(
+                    audited_stream(stream, receipt, expected),
+                    session,
+                ))
+            }
             Ok(StreamableHttpPostResponse::Json(message, session)) => {
-                let bytes =
-                    serde_json::to_vec(&message).map_err(StreamableHttpError::Deserialize)?;
+                let bytes = serde_json::to_vec(&message)
+                    .map_err(StreamableHttpError::Deserialize)?;
                 receipt
                     .json(Direction::Response, bytes)
                     .await
@@ -97,7 +105,11 @@ impl<C: StreamableHttpClient> Audited<C> {
         }
     }
 }
-fn audited_stream(stream: Events, receipt: Receipt, response: Option<serde_json::Value>) -> Events {
+fn audited_stream(
+    stream: Events,
+    receipt: Receipt,
+    response: Option<serde_json::Value>,
+) -> Events {
     Box::pin(futures_util::stream::unfold(
         (stream, Some(receipt), response),
         |(mut stream, mut receipt, response)| async move {
@@ -111,17 +123,20 @@ fn audited_stream(stream: Events, receipt: Receipt, response: Option<serde_json:
                             .is_err()
                     {
                         return Some((
-                            Err(sse_stream::Error::Body(Box::new(crate::Error::Protocol))),
+                            Err(sse_stream::Error::Body(Box::new(
+                                crate::Error::Protocol,
+                            ))),
                             (stream, None, response),
                         ));
                     }
                     let terminal = response.is_some()
                         && event.data.as_ref().is_some_and(|data| {
-                            serde_json::from_str::<serde_json::Value>(data).is_ok_and(|value| {
-                                value.get("id") == response.as_ref()
-                                    && (value.get("result").is_some()
-                                        || value.get("error").is_some())
-                            })
+                            serde_json::from_str::<serde_json::Value>(data)
+                                .is_ok_and(|value| {
+                                    value.get("id") == response.as_ref()
+                                        && (value.get("result").is_some()
+                                            || value.get("error").is_some())
+                                })
                         });
                     if terminal && let Some(receipt) = receipt.take() {
                         let _ = receipt.finish(Outcome::Completed).await;
@@ -263,7 +278,9 @@ impl<C: StreamableHttpClient + Sync> StreamableHttpClient for Audited<C> {
         let receipt = self.begin(&uri, &[], &token).await?;
         match self
             .inner
-            .get_stream_with_max_sse_event_size(uri, session, last, token, headers, size)
+            .get_stream_with_max_sse_event_size(
+                uri, session, last, token, headers, size,
+            )
             .await
         {
             Ok(stream) => Ok(audited_stream(stream, receipt, None)),

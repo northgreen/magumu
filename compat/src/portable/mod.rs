@@ -32,7 +32,12 @@ impl std::fmt::Debug for TransportCapability {
 }
 impl TransportCapability {
     /// 后端适配器签发实例内标识；宿主装配不接受此值作为普通数据输入
-    pub fn new(domain: u64, target: u64, guest: bool, contract: Option<Contract>) -> Self {
+    pub fn new(
+        domain: u64,
+        target: u64,
+        guest: bool,
+        contract: Option<Contract>,
+    ) -> Self {
         Self {
             domain,
             target,
@@ -79,10 +84,16 @@ pub trait PortableExport: ExportObject {
     ) -> LocalFuture<Result<CallEffect<Value>>>;
 }
 /// 后端内部统一分派处理器；不跨ABI传trait或future
-pub type CallHandler =
-    Rc<dyn Fn(CallContext, String, Vec<Value>) -> LocalFuture<Result<CallEffect<Value>>>>;
+pub type CallHandler = Rc<
+    dyn Fn(
+        CallContext,
+        String,
+        Vec<Value>,
+    ) -> LocalFuture<Result<CallEffect<Value>>>,
+>;
 /// 单参数回调处理器，回执由调用后端接管
-pub type CallbackHandler = Rc<dyn Fn(CallContext, Value) -> LocalFuture<Result<CallEffect<Value>>>>;
+pub type CallbackHandler =
+    Rc<dyn Fn(CallContext, Value) -> LocalFuture<Result<CallEffect<Value>>>>;
 
 /// 生成客户端的可移植绑定协议，依赖身份与契约只准备一次
 pub trait PortableBinding: Sized + 'static {

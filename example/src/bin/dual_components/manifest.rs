@@ -1,5 +1,7 @@
 //! 从同源工厂声明生成 Manager 可读取的 native assembly 清单
-use composition_compat::{assembly::AssemblyInstance, portable::assembly::PortableAssembly};
+use composition_compat::{
+    assembly::AssemblyInstance, portable::assembly::PortableAssembly,
+};
 use composition_dual_components::{Deployment, DeploymentInputs};
 use serde::Serialize;
 use std::path::Path;
@@ -18,7 +20,11 @@ struct Target {
     assembly: AssemblyInstance,
 }
 
-pub(super) fn write(library: &Path, output: &Path, inputs: DeploymentInputs) -> super::Outcome {
+pub(super) fn write(
+    library: &Path,
+    output: &Path,
+    inputs: DeploymentInputs,
+) -> super::Outcome {
     // canonicalize同时验证用户指定的实际模块位置；生成文件不猜测target路径
     let library = library.canonicalize()?;
     let prepared = Deployment::prepare_portable(inputs)?;
@@ -48,7 +54,8 @@ mod tests {
 
     #[test]
     fn manifest_serializes_real_definition_and_inputs_without_activation() {
-        let prepared = Deployment::prepare_portable(super::super::inputs()).unwrap();
+        let prepared =
+            Deployment::prepare_portable(super::super::inputs()).unwrap();
         let manifest = Manifest {
             name: "dual-components",
             backend: "native",
@@ -68,12 +75,14 @@ mod tests {
         let definition = &target["definition"];
         assert_eq!(definition["provides"][0]["interface"]["name"], "greeter");
         assert_eq!(
-            definition["children"][0]["definition"]["provides"][0]["interface"]["name"],
+            definition["children"][0]["definition"]["provides"][0]["interface"]
+                ["name"],
             "echo"
         );
         let mut instance = target.clone();
         instance.as_object_mut().unwrap().remove("kind");
-        let restored: AssemblyInstance = serde_json::from_value(instance).unwrap();
+        let restored: AssemblyInstance =
+            serde_json::from_value(instance).unwrap();
         restored.definition.validate(&restored.inputs).unwrap();
         let inputs = DeploymentInputs::from_value(restored.inputs).unwrap();
         assert_eq!(inputs.greeter.prefix, "echo:");

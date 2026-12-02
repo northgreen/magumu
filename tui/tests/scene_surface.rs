@@ -2,7 +2,9 @@
 use composition_compat::{ComponentValue, Value};
 use magumu_agent::*;
 use magumu_tui::scene::highlight::{Assignment, Declaration, Theme};
-use magumu_tui::scene::{Batch, Content, Edit, Geometry, Node, Overflow, Run, Size};
+use magumu_tui::scene::{
+    Batch, Content, Edit, Geometry, Node, Overflow, Run, Size,
+};
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
@@ -32,15 +34,21 @@ fn locate(cells: &ratatui::buffer::Buffer, label: &str) -> (u16, u16) {
 }
 
 #[tokio::test]
-async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_independent() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_independent()
+ {
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
+    };
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -123,7 +131,9 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             locate(&cells, "LEFT_00");
             let now = std::time::Instant::now();
             for frame in 1..40 {
-                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+                desktop.advance_scroll(
+                    now + std::time::Duration::from_millis(frame * 33),
+                );
                 prepare(&desktop).await;
             }
             let cells = prepare(&desktop).await;
@@ -176,7 +186,9 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             let (x, y) = locate(&cells, "LEFT_00");
             desktop
                 .dispatch(InputAction::Mouse(MouseEvent {
-                    kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    kind: MouseEventKind::Down(
+                        crossterm::event::MouseButton::Left,
+                    ),
                     column: x,
                     row: y,
                     modifiers: KeyModifiers::NONE,
@@ -232,7 +244,8 @@ async fn wheel_at(
 async fn settle_scene(desktop: &DesktopSession) {
     let now = std::time::Instant::now();
     for frame in 1..40 {
-        desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+        desktop
+            .advance_scroll(now + std::time::Duration::from_millis(frame * 33));
         prepare(desktop).await;
     }
 }
@@ -287,7 +300,8 @@ async fn object(
     method: &str,
     args: Vec<Value>,
 ) -> composition_compat::Object {
-    let Value::Object(object) = scope.call(parent, method, args).await.unwrap() else {
+    let Value::Object(object) = scope.call(parent, method, args).await.unwrap()
+    else {
         panic!("object required")
     };
     object
@@ -305,14 +319,18 @@ async fn prepare(desktop: &DesktopSession) -> ratatui::buffer::Buffer {
     terminal.backend().buffer().clone()
 }
 #[tokio::test]
-async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_capability() {
+async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_capability()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -328,7 +346,8 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
                 )
                 .await
                 .unwrap();
-            let directory = owner.require(appearance::HIGHLIGHTS).await.unwrap();
+            let directory =
+                owner.require(appearance::HIGHLIGHTS).await.unwrap();
             let service = owner.require("ui.desktop/v3").await.unwrap();
             let buffer = object(
                 &owner,
@@ -380,7 +399,10 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
             assert!(text.contains("HELLO NODE"), "{text}");
             assert!(owner.require(appearance::CONTROL).await.is_err());
             let painter = app
-                .scope_root("independent.theme", vec![appearance::CONTROL.into()])
+                .scope_root(
+                    "independent.theme",
+                    vec![appearance::CONTROL.into()],
+                )
                 .await
                 .unwrap();
             let control = painter.require(appearance::CONTROL).await.unwrap();
@@ -404,7 +426,10 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
                     .call(
                         &control,
                         "replace",
-                        vec![Value::Unsigned(revision), theme.into_value().unwrap()],
+                        vec![
+                            Value::Unsigned(revision),
+                            theme.into_value().unwrap(),
+                        ],
                     )
                     .await
                     .unwrap();
@@ -428,10 +453,14 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
                     .await
                     .is_err()
             );
-            let Value::String(original) = owner.call(&buffer, "text", vec![]).await.unwrap() else {
+            let Value::String(original) =
+                owner.call(&buffer, "text", vec![]).await.unwrap()
+            else {
                 panic!("text required")
             };
-            assert!(original.contains("HELLO NODE") && !original.contains("STALE"));
+            assert!(
+                original.contains("HELLO NODE") && !original.contains("STALE")
+            );
             let mut oversized = node(1, text_content("x".repeat(131073)));
             oversized.highlight = Some("sample.title".into());
             oversized.geometry.width = Size::Cells { value: 1 };

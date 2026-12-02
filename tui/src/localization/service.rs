@@ -12,7 +12,9 @@ pub const INTERFACE: &str = "ui.localization/v1";
 pub const CONTROL: &str = "ui.localization_control/v1";
 
 /// 单一语言的完整Fluent资源，使用拥有型文本跨ABI传递。
-#[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "ui.locale.resource", version = 1)]
 pub struct Resource {
@@ -23,7 +25,9 @@ pub struct Resource {
 }
 
 /// 一个owner认领的资源命名空间；同次提交包含中文基线与可选英文。
-#[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "ui.locale.registration", version = 1)]
 pub struct Registration {
@@ -34,7 +38,9 @@ pub struct Registration {
 }
 
 /// 当前显示语言和资源目录身份；不包含资源正文或用户参数。
-#[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "ui.locale.status", version = 1)]
 pub struct Status {
@@ -95,7 +101,11 @@ pub struct LocaleControl {
     localization: Localization,
 }
 
-#[component_interface(namespace = "ui", name = "localization_control", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "localization_control",
+    version = 1
+)]
 impl LocaleControl {
     /// 按预期修订切换界面语言；冲突时保留原选择。
     pub fn select(

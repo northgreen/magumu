@@ -7,7 +7,11 @@ use magumu_agent::{Error, Result};
 pub(super) struct ThemeCompleter {
     pub theme: ThemeManagerClient,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl ThemeCompleter {
     pub async fn complete(
         &self,
@@ -55,18 +59,24 @@ pub(super) async fn invoke(
         .collect::<Vec<_>>();
     let message = match words.as_slice() {
         ["/theme", "list"] => theme.list().await?.join(" · "),
-        ["/theme"] | ["/theme", "snapshot"] => snapshot(theme.snapshot().await?),
+        ["/theme"] | ["/theme", "snapshot"] => {
+            snapshot(theme.snapshot().await?)
+        }
         ["/theme", "select", name] => {
             let revision = theme.snapshot().await?.revision;
             let revision = match theme.select(revision, (*name).into()).await? {
                 Ok(revision) => revision,
-                Err(error) => return Ok(Err(Error::Configuration(error.to_string()))),
+                Err(error) => {
+                    return Ok(Err(Error::Configuration(error.to_string())));
+                }
             };
             format!("主题 {name} · revision {revision}")
         }
         ["/theme", "reload"] => match theme.reload().await? {
             Ok(revision) => format!("主题重载 · revision {revision}"),
-            Err(error) => return Ok(Err(Error::Configuration(error.to_string()))),
+            Err(error) => {
+                return Ok(Err(Error::Configuration(error.to_string())));
+            }
         },
         ["/theme", "group", name] => group(theme.snapshot().await?, name),
         _ => {

@@ -31,7 +31,8 @@ impl FileStore {
                 .mode(0o700)
                 .create(&root)
                 .map_err(|_| failure())?;
-            let metadata = std::fs::symlink_metadata(&root).map_err(|_| failure())?;
+            let metadata =
+                std::fs::symlink_metadata(&root).map_err(|_| failure())?;
             if !metadata.is_dir()
                 || metadata.file_type().is_symlink()
                 || metadata.permissions().mode() & 0o077 != 0
@@ -88,7 +89,10 @@ impl FileStore {
             .map(Some)
             .map_err(|_| failure())
     }
-    fn save_file(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
+    fn save_file(
+        &self,
+        credentials: StoredCredentials,
+    ) -> Result<(), AuthError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let temp = self.root.join(format!(
             ".{}-{}-{}.tmp",
@@ -149,17 +153,24 @@ impl CredentialStore for FileStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
         self.load_file()
     }
-    async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
+    async fn save(
+        &self,
+        credentials: StoredCredentials,
+    ) -> Result<(), AuthError> {
         self.save_file(credentials)
     }
     async fn clear(&self) -> Result<(), AuthError> {
         match tokio::fs::remove_file(self.path()).await {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(())
+            }
             Err(_) => Err(failure()),
         }
     }
-    async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
+    async fn acquire_refresh_guard(
+        &self,
+    ) -> Result<Option<CredentialRefreshGuard>, AuthError> {
         self.exclusive().await.map(Some)
     }
 }

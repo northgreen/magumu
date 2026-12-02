@@ -1,5 +1,7 @@
 //! 可信 ACP provider 的协调器能力；保持原 Actor、权限和 Journal 权威。
-pub use super::coordinator_session::{CoordinatorSession, CoordinatorSessionClient};
+pub use super::coordinator_session::{
+    CoordinatorSession, CoordinatorSessionClient,
+};
 use crate::{Client, Command, Id, Result, Snapshot};
 use composition_compat::component_interface;
 use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
@@ -21,11 +23,15 @@ impl Coordinator {
     pub fn open(
         &self,
         context: CallContext,
-    ) -> composition_compat::Result<CallEffect<ServiceRef<CoordinatorSession>>> {
+    ) -> composition_compat::Result<CallEffect<ServiceRef<CoordinatorSession>>>
+    {
         super::coordinator_session::open(context, self.client.clone())
     }
     /// 原样进入原协调器命令通道，返回实际身份或明确业务错误。
-    pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {
+    pub async fn command(
+        &self,
+        command: Command,
+    ) -> composition_compat::Result<Result<Id>> {
         Ok(self.client.command(command).await)
     }
     /// 查询或等待指定 sequence 之后的真实快照；父关闭时退出等待。
@@ -59,26 +65,36 @@ impl Coordinator {
         }
     }
     /// 等待原 Journal 的持久化确认，不创建旁路快照。
-    pub async fn durable(&self) -> composition_compat::Result<Result<Snapshot>> {
+    pub async fn durable(
+        &self,
+    ) -> composition_compat::Result<Result<Snapshot>> {
         Ok(self.client.durable_snapshot().await)
     }
     /// 取消原 Agent 的当前 Run；已确认 idle 时视为幂等完成。
-    pub async fn cancel_current(&self, agent: Id) -> composition_compat::Result<Result<()>> {
-        let result = self.client.command(Command::CancelCurrent { agent }).await;
+    pub async fn cancel_current(
+        &self,
+        agent: Id,
+    ) -> composition_compat::Result<Result<()>> {
+        let result =
+            self.client.command(Command::CancelCurrent { agent }).await;
         Ok(match result {
             Ok(_) => Ok(()),
-            Err(crate::Error::InvalidTransition(_)) => match self.client.snapshot().await {
-                Ok(snapshot)
-                    if snapshot
-                        .agents
-                        .get(&agent)
-                        .is_some_and(|agent| agent.current.is_none()) =>
-                {
-                    Ok(())
+            Err(crate::Error::InvalidTransition(_)) => {
+                match self.client.snapshot().await {
+                    Ok(snapshot)
+                        if snapshot
+                            .agents
+                            .get(&agent)
+                            .is_some_and(|agent| agent.current.is_none()) =>
+                    {
+                        Ok(())
+                    }
+                    Ok(_) => Err(crate::Error::InvalidTransition(
+                        "ACP取消状态冲突".into(),
+                    )),
+                    Err(error) => Err(error),
                 }
-                Ok(_) => Err(crate::Error::InvalidTransition("ACP取消状态冲突".into())),
-                Err(error) => Err(error),
-            },
+            }
             Err(error) => Err(error),
         })
     }

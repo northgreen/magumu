@@ -1,5 +1,7 @@
 //! 只读投影测试通过真实Desktop输入/绘制入口，特意复用供应商call_id以验证原Run身份
-use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use magumu_agent::*;
 use magumu_tui::{
     Bindings,
@@ -71,7 +73,10 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -93,15 +98,20 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
             let mut snapshot = client.snapshot().await.unwrap();
             let session = snapshot.agents[&agent].session;
             snapshot.sessions.get_mut(&session).unwrap().messages =
-                std::iter::once(Message::text("user", "Keep the original data"))
-                    .chain(messages(100, "fn OLD_RESULT() {}\n"))
-                    .chain(messages(200, "fn NEW_RESULT() {}\n"))
-                    .collect();
+                std::iter::once(Message::text(
+                    "user",
+                    "Keep the original data",
+                ))
+                .chain(messages(100, "fn OLD_RESULT() {}\n"))
+                .chain(messages(200, "fn NEW_RESULT() {}\n"))
+                .collect();
             snapshot.tools = vec![
                 execution(agent, 100, "fn OLD_RESULT() {}\n"),
                 execution(agent, 200, "fn NEW_RESULT() {}\n"),
             ];
-            let saved = serde_json::to_value(&snapshot.sessions[&session].messages).unwrap();
+            let saved =
+                serde_json::to_value(&snapshot.sessions[&session].messages)
+                    .unwrap();
             assert_eq!(
                 serde_json::from_value::<Vec<Message>>(saved).unwrap()[1].run,
                 Some(100)
@@ -136,8 +146,10 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
                 "新调用结果必须完整展示：{content}"
             );
             assert!(content.contains("行 1–1") && content.contains("8ms"));
-            let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 55)).unwrap();
+            let mut terminal = ratatui::Terminal::new(
+                ratatui::backend::TestBackend::new(140, 55),
+            )
+            .unwrap();
             terminal.draw(|frame| desktop.draw(frame)).unwrap();
             let cells = terminal.backend().buffer();
             let row = (0..55)

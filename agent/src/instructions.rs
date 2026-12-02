@@ -58,7 +58,14 @@ pub struct InstructionSource {
     pub bytes: u64,
 }
 /// 与来源观测同时冻结的指令正文片段
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.instruction_section", version = 1)]
 pub struct InstructionSection {
     /// 本片段对应的来源元数据
@@ -67,7 +74,14 @@ pub struct InstructionSection {
     pub text: String,
 }
 /// 宿主发布的不可变指令代次，正文与清单必须共同冻结
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.instruction_snapshot", version = 1)]
 pub struct InstructionSnapshot {
     /// 热重载发布代次
@@ -96,7 +110,10 @@ impl InstructionSnapshot {
             let entry = crate::InstructionSection {
                 source: section.source.path.clone(),
                 digest: section.source.digest.clone(),
-                text: format!("[{} instructions]\n{}", section.source.scope, section.text),
+                text: format!(
+                    "[{} instructions]\n{}",
+                    section.source.scope, section.text
+                ),
             };
             match section.source.scope.as_str() {
                 "append" => prompt.append.push(entry),
@@ -124,10 +141,15 @@ impl InstructionSnapshot {
     }
 
     /// 实际请求按正文层序报告来源，同时保留来源服务的信任与缺失观测。
-    pub fn inventory_for_prompt(&self, prompt: &crate::PromptInstructions) -> InstructionInventory {
+    pub fn inventory_for_prompt(
+        &self,
+        prompt: &crate::PromptInstructions,
+    ) -> InstructionInventory {
         let mut inventory = prompt.inventory();
         for source in &mut inventory.sources {
-            if let Some(original) = self.sources.iter().find(|item| item.path == source.path) {
+            if let Some(original) =
+                self.sources.iter().find(|item| item.path == source.path)
+            {
                 *source = original.clone();
             }
         }

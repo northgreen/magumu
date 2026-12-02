@@ -24,7 +24,10 @@ struct Methods {
     shared_arms: Vec<TokenStream>,
 }
 
-pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<TokenStream> {
+pub(crate) fn expand(
+    args: TokenStream,
+    mut item: ItemImpl,
+) -> syn::Result<TokenStream> {
     let identity = parse::identity(args, &item)?;
     let client_name = parse::client_name(&item)?;
     let methods = methods(&mut item, identity.portable)?;

@@ -6,7 +6,9 @@ use composition_compat::{
 };
 use composition_core::FiberState;
 use composition_host::Application;
-use composition_host::graph::{GraphAuthority, GraphControl, GraphControlClient, GraphFailure};
+use composition_host::graph::{
+    GraphAuthority, GraphControl, GraphControlClient, GraphFailure,
+};
 use std::collections::BTreeMap;
 #[path = "../../test-support/language.rs"]
 mod runtime;
@@ -29,7 +31,11 @@ fn contract(name: &str) -> Contract {
     }
 }
 
-fn definition(name: &str, source: &str, provides: Vec<Contract>) -> AssemblyDefinition {
+fn definition(
+    name: &str,
+    source: &str,
+    provides: Vec<Contract>,
+) -> AssemblyDefinition {
     AssemblyDefinition {
         name: name.into(),
         factory: AssemblyFactory {
@@ -73,7 +79,8 @@ async fn frozen_graph_publishes_shared_owner_inputs_and_real_grandchildren() {
 async fn check_graph() {
     use sha2::Digest;
     let executable = std::env::current_exe().unwrap();
-    let original_hash = sha2::Sha256::digest(std::fs::read(&executable).unwrap());
+    let original_hash =
+        sha2::Sha256::digest(std::fs::read(&executable).unwrap());
     let app = Application::new();
     runtime::install(&app).await;
     let source = r#"return function(ctx,input)
@@ -86,8 +93,10 @@ async fn check_graph() {
         })
         return {read,write}
     end"#;
-    let mut definition = definition("root", source, vec![contract("read"), contract("write")]);
-    definition.children = vec![child("child", vec![child("grandchild", vec![])])];
+    let mut definition =
+        definition("root", source, vec![contract("read"), contract("write")]);
+    definition.children =
+        vec![child("child", vec![child("grandchild", vec![])])];
     let prepared = app
         .prepare_assembly(definition, Value::String("root-input".into()))
         .await
@@ -223,15 +232,20 @@ async fn bad_inputs_and_incomplete_exports_do_not_become_discoverable() {
 }
 
 #[tokio::test]
-async fn explicitly_trusted_graph_can_define_product_names_and_reject_stale_candidates() {
+async fn explicitly_trusted_graph_can_define_product_names_and_reject_stale_candidates()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             runtime::install(&app).await;
-            let owner = app.scope_root("approved-extension", vec![]).await.unwrap();
+            let owner =
+                app.scope_root("approved-extension", vec![]).await.unwrap();
             let authority = GraphAuthority::new(app.clone());
-            let issued = authority.approve_graph_control(owner.context()).unwrap();
-            let graph = GraphControlClient::new(issued.control.object, owner.context()).unwrap();
+            let issued =
+                authority.approve_graph_control(owner.context()).unwrap();
+            let graph =
+                GraphControlClient::new(issued.control.object, owner.context())
+                    .unwrap();
             let mut service = contract("new_authority");
             service.interface.namespace = "app".into();
             let definition = definition(
@@ -269,12 +283,16 @@ async fn explicitly_trusted_graph_can_define_product_names_and_reject_stale_cand
                 .await
                 .unwrap()
                 .unwrap();
-            let difference = graph.difference(candidate).await.unwrap().unwrap();
+            let difference =
+                graph.difference(candidate).await.unwrap().unwrap();
             assert_eq!(difference.provides, ["app.new_authority/v1"]);
             assert!(difference.existing_providers.is_empty());
             let instance = graph.mount(2, candidate).await.unwrap().unwrap();
             let caller = app
-                .scope_root("product-caller", vec!["app.new_authority/v1".into()])
+                .scope_root(
+                    "product-caller",
+                    vec!["app.new_authority/v1".into()],
+                )
                 .await
                 .unwrap();
             let object = caller.require("app.new_authority/v1").await.unwrap();
@@ -288,9 +306,14 @@ async fn explicitly_trusted_graph_can_define_product_names_and_reject_stale_cand
                 .unwrap(),
                 "approved"
             );
-            let previous = app.provider("app.new_authority/v1").await.unwrap().unwrap();
+            let previous =
+                app.provider("app.new_authority/v1").await.unwrap().unwrap();
             let conflict = graph
-                .prepare(3, "trusted".into(), Value::String("never-published".into()))
+                .prepare(
+                    3,
+                    "trusted".into(),
+                    Value::String("never-published".into()),
+                )
                 .await
                 .unwrap()
                 .unwrap();
@@ -336,9 +359,13 @@ async fn staged_assembly_publishes_only_the_final_exact_export_set() {
                 end)
             end
         end"#;
-            let definition = definition("staged", source, vec![contract("staged")]);
+            let definition =
+                definition("staged", source, vec![contract("staged")]);
             let prepared = app
-                .prepare_assembly(definition, Value::String("third-stage".into()))
+                .prepare_assembly(
+                    definition,
+                    Value::String("third-stage".into()),
+                )
                 .await
                 .unwrap();
             let parent = app.scope_root("staged-parent", vec![]).await.unwrap();
@@ -381,7 +408,8 @@ async fn graph_capability_is_explicit_input_and_revokes_inside_a_live_lua_vm() {
             runtime::install(&app).await;
             let owner = app.scope_root("trust-owner", vec![]).await.unwrap();
             let authority = GraphAuthority::new(app.clone());
-            let grant = authority.approve_graph_control(owner.context()).unwrap();
+            let grant =
+                authority.approve_graph_control(owner.context()).unwrap();
             let source = r#"return function(ctx,graph)
             return ctx:object(ctx:describe('assembly.capability/v1'), {
                 get=function()
@@ -391,11 +419,17 @@ async fn graph_capability_is_explicit_input_and_revokes_inside_a_live_lua_vm() {
                 end
             })
         end"#;
-            let mut definition =
-                definition("capability-input", source, vec![contract("capability")]);
+            let mut definition = definition(
+                "capability-input",
+                source,
+                vec![contract("capability")],
+            );
             definition.input = Shape::Object(GraphControl::interface_id());
             let prepared = app
-                .prepare_assembly(definition, Value::Object(grant.control.object))
+                .prepare_assembly(
+                    definition,
+                    Value::Object(grant.control.object),
+                )
                 .await
                 .unwrap();
             let assembly = prepared.assembly(&app, app.interfaces()).unwrap();
@@ -404,10 +438,14 @@ async fn graph_capability_is_explicit_input_and_revokes_inside_a_live_lua_vm() {
                 .await
                 .unwrap();
             let caller = app
-                .scope_root("capability-caller", vec!["assembly.capability/v1".into()])
+                .scope_root(
+                    "capability-caller",
+                    vec!["assembly.capability/v1".into()],
+                )
                 .await
                 .unwrap();
-            let object = caller.require("assembly.capability/v1").await.unwrap();
+            let object =
+                caller.require("assembly.capability/v1").await.unwrap();
             let first = object
                 .invoke(&caller.context(), "get", vec![])
                 .await
@@ -431,12 +469,17 @@ async fn graph_capability_is_explicit_input_and_revokes_inside_a_live_lua_vm() {
 }
 
 #[tokio::test]
-async fn failed_grandchild_reclaims_the_new_graph_without_becoming_a_successful_mount() {
+async fn failed_grandchild_reclaims_the_new_graph_without_becoming_a_successful_mount()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             runtime::install(&app).await;
-            let mut root = definition("failed-graph-root", "return function() end", vec![]);
+            let mut root = definition(
+                "failed-graph-root",
+                "return function() end",
+                vec![],
+            );
             let mut bad = child("failed-grandchild", vec![]);
             bad.definition.factory.source =
                 "return function() error('child-init-failed') end".into();
@@ -445,7 +488,8 @@ async fn failed_grandchild_reclaims_the_new_graph_without_becoming_a_successful_
                 .prepare_assembly(root, Value::String("input".into()))
                 .await
                 .unwrap();
-            let parent = app.scope_root("failed-graph-parent", vec![]).await.unwrap();
+            let parent =
+                app.scope_root("failed-graph-parent", vec![]).await.unwrap();
             assert!(
                 prepared
                     .install_in(&app, &parent.context(), app.interfaces())

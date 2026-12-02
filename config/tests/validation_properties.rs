@@ -29,7 +29,8 @@ fn input() -> impl Strategy<Value = Value> {
     ];
     scalar.prop_recursive(4, 64, 8, |child| {
         prop_oneof![
-            proptest::collection::vec(child.clone(), 0..8).prop_map(Value::Array),
+            proptest::collection::vec(child.clone(), 0..8)
+                .prop_map(Value::Array),
             proptest::collection::btree_map("[a-z/~]{0,12}", child, 0..8)
                 .prop_map(|values| Value::Object(values.into_iter().collect())),
         ]

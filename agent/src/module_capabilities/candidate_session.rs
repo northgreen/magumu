@@ -51,7 +51,8 @@ impl CandidateSession {
         // 先保存 scope，即使登记部分失败也由显式撤销或父回执收尾。
         self.0.groups.borrow_mut().insert(name, scope.clone());
         let object = scope.require(service::INTERFACE).await?;
-        let client = service::CapabilityServiceClient::new(object, scope.context())?;
+        let client =
+            service::CapabilityServiceClient::new(object, scope.context())?;
         client.register(definition).await
     }
     /// 只撤销本容器登记的精确候选，其他模块的同名新候选保持原所有权。

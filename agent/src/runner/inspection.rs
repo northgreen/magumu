@@ -54,7 +54,8 @@ impl Engine {
             runtime.provider = "本地组件".into();
         }
         system.runtime = Some(runtime);
-        system.model = self.model_prompts.get(model).cloned().unwrap_or_default();
+        system.model =
+            self.model_prompts.get(model).cloned().unwrap_or_default();
         system
     }
     /// 普通生成与只读检视共用过滤规则，避免预览比真实请求多暴露工具。
@@ -81,19 +82,25 @@ impl Engine {
         let mut tools = selection
             .tools
             .iter()
-            .filter_map(|selected| all.iter().find(|spec| spec.name == selected.name))
+            .filter_map(|selected| {
+                all.iter().find(|spec| spec.name == selected.name)
+            })
             .filter(|spec| {
-                !(spec.name == "subagent" && self.snapshot.supervisors.contains(&agent.id))
+                !(spec.name == "subagent"
+                    && self.snapshot.supervisors.contains(&agent.id))
                     && (spec.name != "agent.handoff" || explicit_task)
                     && role.allows(&selection, &spec.name, &spec.permission)
                     && task.is_none_or(|task| {
                         self.task_allows(task.id, &spec.name, &spec.permission)
-                            && task
-                                .authority
-                                .as_ref()
-                                .is_none_or(|allowed| allowed.contains(&spec.name))
+                            && task.authority.as_ref().is_none_or(|allowed| {
+                                allowed.contains(&spec.name)
+                            })
                             && task.ceiling.as_ref().is_none_or(|ceiling| {
-                                self.role_allows(ceiling, &spec.name, &spec.permission)
+                                self.role_allows(
+                                    ceiling,
+                                    &spec.name,
+                                    &spec.permission,
+                                )
                             })
                     })
             })
@@ -152,9 +159,14 @@ impl Engine {
                             turn.execution.id, turn.execution.lease
                         )
                     })
-                    .unwrap_or_else(|| "普通会话；执行身份将在发送时确定".into())
+                    .unwrap_or_else(|| {
+                        "普通会话；执行身份将在发送时确定".into()
+                    })
             });
-        let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
+        let run = run.map_or_else(
+            || "尚未创建，实际发送时确定".into(),
+            |id| id.to_string(),
+        );
         let identity = self
             .snapshot
             .subagents
@@ -192,20 +204,29 @@ impl Engine {
             })
     }
     /// 只克隆内存事实，不调用prepare、分配ID、修改回收队列或发布检查点。
-    pub(crate) fn inspection_seed(&self, id: Id, catalog: Vec<ToolSpec>) -> Result<InspectionSeed> {
+    pub(crate) fn inspection_seed(
+        &self,
+        id: Id,
+        catalog: Vec<ToolSpec>,
+    ) -> Result<InspectionSeed> {
         let agent = self
             .snapshot
             .agents
             .get(&id)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
         let task = agent.current.and_then(|id| self.snapshot.tasks.get(&id));
-        let execution = agent.current.and_then(|id| self.snapshot.execution(id));
+        let execution =
+            agent.current.and_then(|id| self.snapshot.execution(id));
         let run = execution.and_then(|task| {
             self.snapshot
                 .runs
                 .values()
                 .rev()
-                .find(|run| run.agent == id && run.task == task.id && run.lease == task.lease)
+                .find(|run| {
+                    run.agent == id
+                        && run.task == task.id
+                        && run.lease == task.lease
+                })
                 .map(|run| run.id)
         });
         let tools = self.context_tools(agent, execution, catalog)?;
@@ -255,7 +276,10 @@ mod prompt_snapshot_tests {
                 engine
                     .update_role_prompt(&agent.role, "replacement".into())
                     .unwrap();
-                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                assert_eq!(
+                    engine.context_system(&agent, &agent.model, &[]),
+                    before
+                );
                 assert_eq!(
                     engine
                         .snapshot
@@ -300,9 +324,14 @@ mod prompt_snapshot_tests {
                     .expect("fixture agent")
                     .clone();
                 let before = engine.context_system(&agent, &agent.model, &[]);
-                engine.config.runtime_time =
-                    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(172_800));
-                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                engine.config.runtime_time = Some(
+                    std::time::UNIX_EPOCH
+                        + std::time::Duration::from_secs(172_800),
+                );
+                assert_eq!(
+                    engine.context_system(&agent, &agent.model, &[]),
+                    before
+                );
                 assert_eq!(before.runtime.unwrap().time, "1970-01-01");
                 engine.client.application().shutdown().await.unwrap();
             })

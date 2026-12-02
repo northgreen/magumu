@@ -3,8 +3,10 @@ use crate::Ui;
 use magumu_agent::{ApprovalScope, Command, Error, Result};
 
 pub(crate) fn command(ui: &mut Ui, input: &str) -> Result<Option<Command>> {
-    let (scope, mutation) =
-        magumu_agent::permission::commands::prepare(input, ui.agent().map(|agent| agent.id))?;
+    let (scope, mutation) = magumu_agent::permission::commands::prepare(
+        input,
+        ui.agent().map(|agent| agent.id),
+    )?;
     if let ApprovalScope::Agent(id) = scope
         && !ui.snapshot.agents.contains_key(&id)
     {
@@ -16,15 +18,20 @@ pub(crate) fn command(ui: &mut Ui, input: &str) -> Result<Option<Command>> {
     if input.split_whitespace().next() == Some("/yolo") {
         let enabled = match scope {
             ApprovalScope::Agent(id) => ui.snapshot.approval.yolo(id),
-            ApprovalScope::Workspace => ui.snapshot.approval.workspace.yolo.unwrap_or(false),
+            ApprovalScope::Workspace => {
+                ui.snapshot.approval.workspace.yolo.unwrap_or(false)
+            }
         };
         ui.message = ui.translation.fields(
             "approval-summary",
             [
                 (
                     "enabled",
-                    ui.translation
-                        .label(if enabled { "enabled" } else { "disabled" }),
+                    ui.translation.label(if enabled {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }),
                 ),
                 ("scope", scope_label(ui, &scope)),
                 (

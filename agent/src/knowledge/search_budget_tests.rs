@@ -3,10 +3,13 @@ use crate::{Config, Error};
 use serde_json::{Value, json};
 
 fn configuration() -> Value {
-    let mut value: Value =
-        serde_json::from_str(include_str!("../../../app/config.semantic.example.json")).unwrap();
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../app/config.semantic.example.json"
+    ))
+    .unwrap();
     let mut maintenance =
-        serde_json::to_value(magumu_knowledge::MaintenanceConfig::default()).unwrap();
+        serde_json::to_value(magumu_knowledge::MaintenanceConfig::default())
+            .unwrap();
     maintenance["enabled"] = json!(true);
     maintenance["model"] = json!("local/chat");
     maintenance["window_money_micros"] = json!(0);
@@ -22,7 +25,8 @@ fn enabled_producers_share_every_project_budget_dimension() {
     for field in ["window_ms", "window_tokens", "window_money_micros"] {
         // 两种语义能力同时改，确保检查的不是embedding/rerank相互一致而已。
         let mut different = value.clone();
-        let current = different["retrieval"]["embedding"][field].as_u64().unwrap();
+        let current =
+            different["retrieval"]["embedding"][field].as_u64().unwrap();
         for producer in ["embedding", "rerank"] {
             different["retrieval"][producer][field] = json!(current + 1);
         }

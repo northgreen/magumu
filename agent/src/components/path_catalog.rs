@@ -46,7 +46,10 @@ pub struct PathCatalog {}
 #[component_interface(namespace = "agent", name = "path_catalog", version = 1)]
 impl PathCatalog {
     /// 有预算地扫描一个父目录；返回错误不会读取文件正文
-    pub async fn list(&self, query: Query) -> composition_compat::Result<Result<Page>> {
+    pub async fn list(
+        &self,
+        query: Query,
+    ) -> composition_compat::Result<Result<Page>> {
         Ok(tokio::task::spawn_blocking(move || scan(query))
             .await
             .map_err(|_| Error::Io("路径扫描任务失败".into()))
@@ -62,10 +65,13 @@ pub async fn install(application: &Application) -> Result<()> {
     Ok(())
 }
 fn scan(query: Query) -> Result<Page> {
-    let base: PathBuf = query
-        .base
-        .try_into()
-        .map_err(|e: composition_compat::Error| Error::Protocol(e.to_string()))?;
+    let base: PathBuf =
+        query
+            .base
+            .try_into()
+            .map_err(|e: composition_compat::Error| {
+                Error::Protocol(e.to_string())
+            })?;
     if query.prefix.len() > 4096 || query.extensions.len() > 32 {
         return Err(Error::InvalidArguments("路径候选请求超限".into()));
     }
@@ -104,10 +110,13 @@ fn scan(query: Query) -> Result<Page> {
             break;
         }
         let entry = entry?;
-        let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
+        let Some(file_name) = entry.file_name().to_str().map(str::to_owned)
+        else {
             continue;
         };
-        if !file_name.starts_with(name) || file_name.chars().any(char::is_control) {
+        if !file_name.starts_with(name)
+            || file_name.chars().any(char::is_control)
+        {
             continue;
         }
         let kind = entry.file_type()?;
@@ -123,7 +132,9 @@ fn scan(query: Query) -> Result<Page> {
                 .path()
                 .extension()
                 .and_then(|s| s.to_str())
-                .is_some_and(|s| query.extensions.iter().any(|extension| extension == s))
+                .is_some_and(|s| {
+                    query.extensions.iter().any(|extension| extension == s)
+                })
         {
             continue;
         }

@@ -8,11 +8,15 @@ use std::fmt;
 
 struct Unique(Value);
 /// Serde直接入口同样保留重复键检查，不能先经过普通Value吞掉重复。
-pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Value, D::Error> {
     Unique::deserialize(d).map(|value| value.0)
 }
 impl<'de> Deserialize<'de> for Unique {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Self, D::Error> {
         d.deserialize_any(UniqueVisitor)
     }
 }
@@ -22,7 +26,10 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("JSON without duplicate object keys")
     }
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Unique, M::Error> {
+    fn visit_map<M: MapAccess<'de>>(
+        self,
+        mut map: M,
+    ) -> Result<Unique, M::Error> {
         let mut output = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if output.contains_key(&key) {
@@ -32,7 +39,10 @@ impl<'de> Visitor<'de> for UniqueVisitor {
         }
         Ok(Unique(Value::Object(output)))
     }
-    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Unique, S::Error> {
+    fn visit_seq<S: SeqAccess<'de>>(
+        self,
+        mut seq: S,
+    ) -> Result<Unique, S::Error> {
         let mut output = Vec::new();
         while let Some(value) = seq.next_element::<Unique>()? {
             output.push(value.0);

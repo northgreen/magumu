@@ -19,7 +19,11 @@ struct KnowledgeCommands {
     #[inject]
     desktop: DesktopClient,
 }
-#[component_interface(namespace = "app", name = "knowledge_commands", version = 1)]
+#[component_interface(
+    namespace = "app",
+    name = "knowledge_commands",
+    version = 1
+)]
 impl KnowledgeCommands {
     /// 表示只读状态命令已经注册；本方法不读取 SQLite
     pub fn ready(&self) -> composition_compat::Result<()> {
@@ -103,7 +107,8 @@ async fn activate(
                 name: "/knowledge-status".into(),
                 usage: String::new(),
                 syntax: Default::default(),
-                description: "查看维护开关、费用预留、实际usage和错误类型".into(),
+                description: "查看维护开关、费用预留、实际usage和错误类型"
+                    .into(),
                 shortcut: None,
                 generation: 0,
             },
@@ -120,7 +125,10 @@ pub async fn install(
     runtime: KnowledgeRuntime,
 ) -> Result<()> {
     application
-        .install_in::<KnowledgeCommands>(owner, KnowledgeCommandsInputs { runtime })
+        .install_in::<KnowledgeCommands>(
+            owner,
+            KnowledgeCommandsInputs { runtime },
+        )
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())

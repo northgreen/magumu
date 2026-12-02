@@ -12,7 +12,8 @@ async fn fee_denial_keeps_exact_error_and_never_enters_timeout_failover() {
 
 async fn fee_denial_scenario() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+    let endpoint =
+        format!("http://{}/generate", listener.local_addr().unwrap());
     let server = tokio::task::spawn_local(fee_denial_server(listener));
     let app = Application::new();
     app.start().await.unwrap();
@@ -37,8 +38,11 @@ async fn fee_denial_scenario() {
         calls.set(calls.get() + 1);
         Err(Error::Knowledge(magumu_knowledge::Error::Budget))
     });
-    let model =
-        super::super::model::client_with_retry_admission(app.clone(), "local/remote", admission);
+    let model = super::super::model::client_with_retry_admission(
+        app.clone(),
+        "local/remote",
+        admission,
+    );
     let (tx, _rx) = tokio::sync::mpsc::channel(8);
     let error = model
         .generate(
@@ -79,9 +83,12 @@ async fn fee_denial_server(listener: tokio::net::TcpListener) {
         .await
         .unwrap();
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept(),)
-            .await
-            .is_err()
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            listener.accept(),
+        )
+        .await
+        .is_err()
     );
 }
 
@@ -144,8 +151,14 @@ fn exponential_backoff_stays_within_jitter_and_saturation_bounds() {
         max_delay_ms: 1000,
         ..RetryPolicy::default()
     };
-    for (attempt, minimum, maximum) in [(1, 100, 125), (2, 200, 250), (3, 400, 500)] {
-        assert!((minimum..=maximum).contains(&retry_delay(&busy(None), &policy, attempt)));
+    for (attempt, minimum, maximum) in
+        [(1, 100, 125), (2, 200, 250), (3, 400, 500)]
+    {
+        assert!((minimum..=maximum).contains(&retry_delay(
+            &busy(None),
+            &policy,
+            attempt
+        )));
     }
     assert_eq!(retry_delay(&busy(None), &policy, u32::MAX), 1000);
     let overflow = RetryPolicy {
@@ -191,7 +204,10 @@ async fn even_non_text_events_latch_before_a_rejected_forward() {
             ] {
                 published.set(false);
                 assert!(proxy.push(scope.context(), event).await.is_err());
-                assert!(published.get(), "发布动作已发生，不能因转发失败而重放");
+                assert!(
+                    published.get(),
+                    "发布动作已发生，不能因转发失败而重放"
+                );
             }
             drop(proxy);
             scope.close().await.unwrap();

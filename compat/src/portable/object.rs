@@ -1,7 +1,8 @@
 //! 已知对象保留完整指纹和Object Shape；回调保持显式能力方向
 use super::{CallContext, CallEffect, PortableExport};
 use crate::{
-    ComponentValue, Contract, ContractDescriptor, Error, LocalFuture, Result, Shape, Value,
+    ComponentValue, Contract, ContractDescriptor, Error, LocalFuture, Result,
+    Shape, Value,
 };
 use std::{collections::BTreeMap, marker::PhantomData};
 
@@ -108,7 +109,9 @@ impl ComponentValue for Callback {
     fn from_value(value: Value) -> Result<Self> {
         match &value {
             Value::Handle(_) => Ok(Self(value)),
-            Value::Transport(cap) if cap.contract().is_none() => Ok(Self(value)),
+            Value::Transport(cap) if cap.contract().is_none() => {
+                Ok(Self(value))
+            }
             _ => Err(Error::ValueType("callback capability")),
         }
     }
@@ -129,7 +132,11 @@ impl Callback {
     /// 发布受管回调；后端只登记处理器，不同步重入
     pub fn publish(
         context: &CallContext,
-        handler: impl Fn(CallContext, Value) -> LocalFuture<Result<CallEffect<Value>>> + 'static,
+        handler: impl Fn(
+            CallContext,
+            Value,
+        ) -> LocalFuture<Result<CallEffect<Value>>>
+        + 'static,
     ) -> Result<Self> {
         context.callback(std::rc::Rc::new(handler))
     }

@@ -1,8 +1,8 @@
 //! 依赖绑定在挂载前固定，激活只解析既定绑定；单接口与多接口共用原core装配路径
 use crate::Application;
 use composition_compat::{
-    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
-    LocalFuture, Object, Result, Value,
+    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader,
+    LocalExecutor, LocalFuture, Object, Result, Value,
 };
 use composition_core::FiberId;
 use std::{collections::BTreeMap, rc::Rc};
@@ -14,9 +14,11 @@ pub trait ComponentAssembly: Sized + 'static {
     /// 固定依赖身份和导出契约；定义非法返回错误，不挂载组件
     fn prepare(inputs: Self::Inputs) -> Result<PreparedAssembly>;
 }
-type Factory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>;
+type Factory =
+    dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>;
 type NativeFactory = dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>;
-type EffectFactory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>>;
+type EffectFactory =
+    dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>>;
 #[derive(Clone)]
 enum ActivationFactory {
     Objects(Rc<Factory>),
@@ -39,18 +41,27 @@ impl PreparedAssembly {
     /// 检查非空导出、唯一身份并去重相同依赖；冲突指纹返回错误
     ///
     /// factory仅在激活时执行；部分初始化成功的资源仍须受管登记
-    pub fn new<F>(contracts: Vec<Contract>, dependencies: Vec<Contract>, factory: F) -> Result<Self>
+    pub fn new<F>(
+        contracts: Vec<Contract>,
+        dependencies: Vec<Contract>,
+        factory: F,
+    ) -> Result<Self>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>
+            + 'static,
     {
         if contracts.is_empty() {
-            return Err(Error::InvalidDefinition("装配必须声明提供接口".into()));
+            return Err(Error::InvalidDefinition(
+                "装配必须声明提供接口".into(),
+            ));
         }
         let mut provided = BTreeMap::new();
         for contract in &contracts {
             contract.validate()?;
             if provided.insert(contract.interface.key(), ()).is_some() {
-                return Err(Error::InvalidDefinition("装配提供接口重复".into()));
+                return Err(Error::InvalidDefinition(
+                    "装配提供接口重复".into(),
+                ));
             }
         }
         let mut required: BTreeMap<String, Contract> = BTreeMap::new();
@@ -79,7 +90,8 @@ impl PreparedAssembly {
         factory: F,
     ) -> Result<Self>
     where
-        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>> + 'static,
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>>
+            + 'static,
     {
         let mut prepared = Self::new(contracts, dependencies, |_, _| {
             Box::pin(async { Ok(Vec::new()) })
@@ -104,7 +116,11 @@ impl PreparedAssembly {
         1 + self.children.iter().map(Self::node_count).sum::<usize>()
     }
     /// 等待冻结装配的完整真实所有权树就绪，不以根Active替代子树验收。
-    pub async fn wait_ready(&self, app: &Application, root: FiberId) -> Result<()> {
+    pub async fn wait_ready(
+        &self,
+        app: &Application,
+        root: FiberId,
+    ) -> Result<()> {
         crate::portable_assembly::wait_graph(app, root, self.node_count()).await
     }
 
@@ -125,7 +141,10 @@ impl PreparedAssembly {
         Ok(())
     }
 
-    fn collect_contracts(&self, contracts: &mut BTreeMap<String, Contract>) -> Result<()> {
+    fn collect_contracts(
+        &self,
+        contracts: &mut BTreeMap<String, Contract>,
+    ) -> Result<()> {
         for contract in self.contracts.iter().chain(&self.dependencies) {
             let name = contract.interface.key();
             if let Some(previous) = contracts.get(&name)
@@ -199,7 +218,8 @@ impl PreparedAssembly {
             ActivationFactory::Native { definition, .. } => definition.clone(),
             _ => self.definition(),
         };
-        let (factory, expected) = (self.factory.clone(), self.contracts.clone());
+        let (factory, expected) =
+            (self.factory.clone(), self.contracts.clone());
         let retained = self.retained.clone();
         loader.native(definition, move |owner, input| {
             // core在整树清理/移除前持有工厂，代码Scope因此覆盖每个旧回执。
@@ -269,7 +289,10 @@ impl InstalledComponent {
 }
 impl Application {
     /// 在应用根挂载已冻结的本地或模块装配，等待整棵子图Active
-    pub async fn install_prepared(&self, prepared: PreparedAssembly) -> Result<InstalledComponent> {
+    pub async fn install_prepared(
+        &self,
+        prepared: PreparedAssembly,
+    ) -> Result<InstalledComponent> {
         self.install_prepared_in(&self.root()?, prepared).await
     }
     /// 在应用根准备并安装类型化组件，返回前等待Active
@@ -300,22 +323,29 @@ impl Application {
             ));
         }
         // 先检查全部既有契约，再注册，避免一个坏依赖覆盖现有描述
-        for contract in prepared.contracts.iter().chain(&prepared.dependencies) {
-            if let Ok(previous) = self.interfaces().describe(&contract.interface.key())
+        for contract in prepared.contracts.iter().chain(&prepared.dependencies)
+        {
+            if let Ok(previous) =
+                self.interfaces().describe(&contract.interface.key())
                 && previous.fingerprint()? != contract.fingerprint()?
             {
                 return Err(Error::ContractMismatch(contract.interface.key()));
             }
         }
         let names = match &prepared.factory {
-            ActivationFactory::Objects(_) | ActivationFactory::Effects(_) => prepared
-                .contracts
-                .iter()
-                .map(|c| c.interface.key())
-                .collect(),
-            ActivationFactory::Native { definition, .. } => definition.provide.clone(),
+            ActivationFactory::Objects(_) | ActivationFactory::Effects(_) => {
+                prepared
+                    .contracts
+                    .iter()
+                    .map(|c| c.interface.key())
+                    .collect()
+            }
+            ActivationFactory::Native { definition, .. } => {
+                definition.provide.clone()
+            }
         };
-        let definition = prepared.component(self.executor(), self.interfaces())?;
+        let definition =
+            prepared.component(self.executor(), self.interfaces())?;
         let component = self.mount_in(parent, definition).await?;
         // mount只保护根Active之前；交付整树句柄前持续保留取消回收责任。
         // 显式失败清理也可能被取消，只有清理完成或成功交付才能解除。
@@ -324,8 +354,12 @@ impl Application {
             id: component,
             released: std::cell::Cell::new(false),
         };
-        if let Err(error) =
-            crate::portable_assembly::wait_graph(self, component, prepared.node_count()).await
+        if let Err(error) = crate::portable_assembly::wait_graph(
+            self,
+            component,
+            prepared.node_count(),
+        )
+        .await
         {
             self.retire(component).await?;
             guard.released.set(true);
@@ -363,7 +397,9 @@ async fn activate_factory(
         ActivationFactory::Native { factory, .. } => {
             return factory(owner, input).await;
         }
-        ActivationFactory::Effects(factory) => factory(owner.clone(), executor.clone()).await?,
+        ActivationFactory::Effects(factory) => {
+            factory(owner.clone(), executor.clone()).await?
+        }
         ActivationFactory::Objects(factory) => {
             let objects = factory(owner.clone(), executor.clone()).await?;
             Effect::read(Value::List(
@@ -380,8 +416,10 @@ async fn publish_effect(
     effect: Effect,
 ) -> Effect {
     let value = async {
-        let value =
-            composition_compat::portable::assembly::check_exports(effect.value?, &contracts)?;
+        let value = composition_compat::portable::assembly::check_exports(
+            effect.value?,
+            &contracts,
+        )?;
         let Value::List(objects) = value else {
             unreachable!()
         };

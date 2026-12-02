@@ -134,7 +134,8 @@ mod tests {
         assert_eq!(result.role, "tool");
         assert_eq!(result.call_id.as_deref(), Some(id));
         assert_eq!(result.run, Some(109));
-        let value: serde_json::Value = serde_json::from_str(&result.content).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&result.content).unwrap();
         assert_eq!(value["error"]["kind"], "Interrupted");
     }
 

@@ -1,8 +1,8 @@
 //! 全产品控制能力：枚举真实服务，返回对象始终继承主体撤销链
 use crate::Application;
 use composition_compat::{
-    CapabilityGrant, ComponentValue, Contract, Effect, ExportObject, GuestContext, Object, Result,
-    Value, component_interface,
+    CapabilityGrant, ComponentValue, Contract, Effect, ExportObject,
+    GuestContext, Object, Result, Value, component_interface,
 };
 use std::rc::Rc;
 
@@ -32,7 +32,8 @@ impl ProductControl {
         grant: CapabilityGrant,
     ) -> Result<Object> {
         grant.check()?;
-        let context = owner.with_interfaces(owner.interfaces().guarded(grant.clone())?);
+        let context =
+            owner.with_interfaces(owner.interfaces().guarded(grant.clone())?);
         Rc::new(Self {
             application: application.clone(),
             owner,
@@ -41,7 +42,11 @@ impl ProductControl {
         .export(&application.executor(), context)
     }
 }
-#[component_interface(namespace = "composition", name = "product_control", version = 1)]
+#[component_interface(
+    namespace = "composition",
+    name = "product_control",
+    version = 1
+)]
 impl ProductControl {
     /// 在稳定发现修订内枚举真实服务，await后复核撤权与修订
     pub async fn services(&self) -> Result<Vec<ProductService>> {
@@ -49,7 +54,8 @@ impl ProductControl {
         let revision = self.application.runtime().discovery_revision().await?;
         let mut entries = Vec::new();
         for contract in self.application.interfaces().contracts() {
-            let binding = self.application.provider(&contract.interface.key()).await?;
+            let binding =
+                self.application.provider(&contract.interface.key()).await?;
             entries.push(ProductService {
                 contract,
                 provider: binding.map(|binding| format!("{:?}", binding.fiber)),
@@ -78,7 +84,8 @@ impl ProductControl {
                 vec![interface.clone()],
             )
             .await?;
-        let interfaces = scope.context().interfaces().guarded(self.grant.clone())?;
+        let interfaces =
+            scope.context().interfaces().guarded(self.grant.clone())?;
         let context = scope.context().with_interfaces(interfaces);
         let source = context.require_object(&interface).await?;
         self.grant.check()?;
@@ -88,7 +95,12 @@ impl ProductControl {
             context.clone(),
             contract,
             move |_, method, arguments| {
-                forward_product(source.clone(), context.clone(), method, arguments)
+                forward_product(
+                    source.clone(),
+                    context.clone(),
+                    method,
+                    arguments,
+                )
             },
         )?;
         proxy

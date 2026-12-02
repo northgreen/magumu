@@ -20,7 +20,12 @@ fn rules(value: u8) -> Vec<Rule> {
 }
 
 /// 生成同层条件命中和未命中；反序只改变规则顺序。
-fn scope_rules(value: u8, matched: bool, conditional: bool, reverse: bool) -> Vec<Rule> {
+fn scope_rules(
+    value: u8,
+    matched: bool,
+    conditional: bool,
+    reverse: bool,
+) -> Vec<Rule> {
     let mut rules = rules(value);
     if conditional {
         for rule in &mut rules {
@@ -75,7 +80,13 @@ proptest! {
     }
 }
 
-fn check_fields(fields: Vec<(u8, u8)>, text: String, number: u64, all: bool, deny: bool) {
+fn check_fields(
+    fields: Vec<(u8, u8)>,
+    text: String,
+    number: u64,
+    all: bool,
+    deny: bool,
+) {
     let mut arguments = serde_json::Map::new();
     let mut expected = vec![];
     let mut conditions = vec![];
@@ -141,11 +152,18 @@ fn check_fields(fields: Vec<(u8, u8)>, text: String, number: u64, all: bool, den
     }
 }
 
-fn check_scopes(scopes: [u8; 5], matched: [bool; 5], conditional: bool, reverse: bool) {
+fn check_scopes(
+    scopes: [u8; 5],
+    matched: [bool; 5],
+    conditional: bool,
+    reverse: bool,
+) {
     let sets: Vec<_> = scopes
         .iter()
         .zip(matched)
-        .map(|(scope, matched)| scope_rules(*scope, matched, conditional, reverse))
+        .map(|(scope, matched)| {
+            scope_rules(*scope, matched, conditional, reverse)
+        })
         .collect();
     let mut role = Config::demo().roles[0].clone();
     role.permissions = sets[2].clone();
@@ -184,10 +202,9 @@ fn check_scopes(scopes: [u8; 5], matched: [bool; 5], conditional: bool, reverse:
             41,
         )
         .unwrap();
-    let expected = scopes
-        .iter()
-        .enumerate()
-        .position(|(index, value)| *value != 0 && (!conditional || matched[index]));
+    let expected = scopes.iter().enumerate().position(|(index, value)| {
+        *value != 0 && (!conditional || matched[index])
+    });
     let names = ["agent", "workspace", "role", "user", "tool"];
     match (expected, decision) {
         (None, None) => {}

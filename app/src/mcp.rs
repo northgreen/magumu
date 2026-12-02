@@ -8,8 +8,14 @@ use magumu_agent::{Application, AttachmentStore, Error, Result, Tools};
 use magumu_mcp_protocol::{Settings, service::Inputs};
 
 /// 从真实可执行文件邻接发布清单加载 MCP，拒绝项目同名模块后备。
-pub async fn install(app: &Application, tools: Tools, settings: Settings) -> Result<Runtime> {
-    use magumu_agent::module_capabilities::{attachments, audit, capabilities, tools as registry};
+pub async fn install(
+    app: &Application,
+    tools: Tools,
+    settings: Settings,
+) -> Result<Runtime> {
+    use magumu_agent::module_capabilities::{
+        attachments, audit, capabilities, tools as registry,
+    };
     magumu_agent::network_audit::ensure(app).await?;
     registry::install(app, tools).await.map_err(edge)?;
     attachments::install(app, AttachmentStore::user()?)
@@ -32,7 +38,8 @@ pub async fn install(app: &Application, tools: Tools, settings: Settings) -> Res
         .await
         .map_err(edge)?;
     let inputs = Inputs {
-        settings: Data::from_json(serde_json::to_value(settings)?).map_err(edge)?,
+        settings: Data::from_json(serde_json::to_value(settings)?)
+            .map_err(edge)?,
         oauth_root: oauth_root()?.to_string_lossy().into_owned(),
     }
     .into_value()
@@ -54,7 +61,9 @@ fn oauth_root() -> Result<std::path::PathBuf> {
     Ok(oauth_root_in(&directories))
 }
 
-fn oauth_root_in(directories: &crate::sources::UserDirectories) -> std::path::PathBuf {
+fn oauth_root_in(
+    directories: &crate::sources::UserDirectories,
+) -> std::path::PathBuf {
     directories.state.join("mcp/oauth")
 }
 

@@ -14,7 +14,9 @@ pub(super) fn project(
         "fs.read" => {
             let path = source.arguments["path"].as_str().unwrap_or("未知路径");
             let content = output
-                .and_then(|value| value.get("content").or_else(|| value.get("text")))
+                .and_then(|value| {
+                    value.get("content").or_else(|| value.get("text"))
+                })
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
             let count = content.lines().count();
@@ -28,7 +30,9 @@ pub(super) fn project(
                 .unwrap_or(0);
             let range = if count == 0 {
                 if output
-                    .and_then(|value| value.get("content").or_else(|| value.get("text")))
+                    .and_then(|value| {
+                        value.get("content").or_else(|| value.get("text"))
+                    })
                     .and_then(serde_json::Value::as_str)
                     .is_some()
                 {
@@ -40,13 +44,20 @@ pub(super) fn project(
                 format!(
                     "行 {}–{} / {}行",
                     start,
-                    start.saturating_add(count.min(limit).saturating_sub(1) as u64),
+                    start.saturating_add(
+                        count.min(limit).saturating_sub(1) as u64
+                    ),
                     count
                 )
             };
-            lines.push(Line::raw(format!("路径 {} · {range}", crate::safe(path))));
+            lines.push(Line::raw(format!(
+                "路径 {} · {range}",
+                crate::safe(path)
+            )));
             if fragment > 0 {
-                lines.push(Line::raw(format!("首行续片 · 行内字节偏移 {fragment}")));
+                lines.push(Line::raw(format!(
+                    "首行续片 · 行内字节偏移 {fragment}"
+                )));
             }
             if let Some(value) = output {
                 let status = match value["complete"].as_bool() {
@@ -59,32 +70,37 @@ pub(super) fn project(
                     lines.push(Line::raw(format!("next {}", value["next"])));
                 }
             }
-            let source_code = content.lines().take(limit).collect::<Vec<_>>().join("\n");
+            let source_code =
+                content.lines().take(limit).collect::<Vec<_>>().join("\n");
             let extension = std::path::Path::new(path)
                 .extension()
                 .and_then(|value| value.to_str())
                 .unwrap_or("");
-            let numbered =
-                code(&source_code, extension)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, mut line)| {
-                        line.spans.insert(
-                            0,
-                            Span::styled(
-                                format!("{:>5} │ ", start.saturating_add(index as u64)),
-                                Style::group("ui.muted"),
+            let numbered = code(&source_code, extension)
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut line)| {
+                    line.spans.insert(
+                        0,
+                        Span::styled(
+                            format!(
+                                "{:>5} │ ",
+                                start.saturating_add(index as u64)
                             ),
-                        );
-                        line
-                    });
+                            Style::group("ui.muted"),
+                        ),
+                    );
+                    line
+                });
             lines.extend(numbered);
             folded(&mut lines, count, limit);
         }
         "fs.patch" => {
             lines.push(Line::raw(format!(
                 "路径 {} · {}",
-                crate::safe(source.arguments["path"].as_str().unwrap_or("未知路径")),
+                crate::safe(
+                    source.arguments["path"].as_str().unwrap_or("未知路径")
+                ),
                 if source
                     .output
                     .as_ref()
@@ -108,7 +124,9 @@ pub(super) fn project(
             if let Some(args) = source.arguments.get("args") {
                 lines.push(Line::raw(format!(
                     "参数数组 {}",
-                    crate::safe(&magumu_agent::json_order::sorted(args).to_string())
+                    crate::safe(
+                        &magumu_agent::json_order::sorted(args).to_string()
+                    )
                 )));
             }
             if let Some(output) = output {
@@ -119,30 +137,39 @@ pub(super) fn project(
                         .map(ToString::to_string)
                         .unwrap_or_else(|| "未知".into())
                 )));
-                for (name, color) in [("stdout", "ui.text"), ("stderr", "diagnostic.error")] {
-                    lines.push(Line::styled(name.to_uppercase(), Style::group(color)));
+                for (name, color) in
+                    [("stdout", "ui.text"), ("stderr", "diagnostic.error")]
+                {
+                    lines.push(Line::styled(
+                        name.to_uppercase(),
+                        Style::group(color),
+                    ));
                     let value = output[name].as_str().unwrap_or("");
                     if value.is_empty() {
-                        lines.push(Line::styled("（空）", Style::group("ui.muted")));
+                        lines.push(Line::styled(
+                            "（空）",
+                            Style::group("ui.muted"),
+                        ));
                     } else {
-                        lines.extend(
-                            value
-                                .lines()
-                                .take(limit)
-                                .map(|line| Line::styled(crate::safe(line), Style::group(color))),
-                        );
+                        lines.extend(value.lines().take(limit).map(|line| {
+                            Line::styled(crate::safe(line), Style::group(color))
+                        }));
                         folded(&mut lines, value.lines().count(), limit);
                     }
                 }
                 if output["truncated"].as_bool() == Some(true) {
-                    lines.push(Line::raw("执行器已标记输出截断；未捕获部分不在本记录内"));
+                    lines.push(Line::raw(
+                        "执行器已标记输出截断；未捕获部分不在本记录内",
+                    ));
                 }
             }
         }
         _ => {
             if let Some(output) = output {
-                let json = serde_json::to_string_pretty(&magumu_agent::json_order::sorted(output))
-                    .unwrap_or_else(|_| "结果无法格式化".into());
+                let json = serde_json::to_string_pretty(
+                    &magumu_agent::json_order::sorted(output),
+                )
+                .unwrap_or_else(|_| "结果无法格式化".into());
                 lines.extend(
                     json.lines()
                         .take(limit)

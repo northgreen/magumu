@@ -35,7 +35,8 @@ pub(super) fn resolve_role(
     role: &Role,
     strict: bool,
 ) -> Result<Selection> {
-    let mut selection = expand(entries, &role.tools, &role.capabilities, strict)?;
+    let mut selection =
+        expand(entries, &role.tools, &role.capabilities, strict)?;
     if role.disabled_tools.is_empty() && role.disabled_capabilities.is_empty() {
         return Ok(selection);
     }
@@ -115,7 +116,9 @@ impl Walk<'_> {
     }
     fn group(&mut self, name: &str, path: &mut Vec<Source>) -> Result<()> {
         self.visit()?;
-        if path.len() >= MAX_DEPTH || path.iter().any(|source| source.name == name) {
+        if path.len() >= MAX_DEPTH
+            || path.iter().any(|source| source.name == name)
+        {
             return Err(Error::Configuration(format!(
                 "能力循环或深度超过16：{name}"
             )));

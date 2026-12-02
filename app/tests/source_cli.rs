@@ -22,7 +22,8 @@ fn source_cli_is_redacted_and_project_trust_is_explicit() {
     let root = fixture();
     let project = root.path().join("project");
     fs::create_dir_all(project.join(".magumu")).unwrap();
-    fs::write(project.join("AGENTS.md"), "PROJECT_BODY_NEVER_IN_INVENTORY").unwrap();
+    fs::write(project.join("AGENTS.md"), "PROJECT_BODY_NEVER_IN_INVENTORY")
+        .unwrap();
     fs::write(project.join(".magumu/config.json"), "{\"typo\":true}").unwrap();
     let output = command(root.path())
         .args(["--config-sources", "--instruction-sources"])
@@ -96,7 +97,10 @@ fn removed_demo_option_is_rejected_before_automatic_configuration() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option --demo"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("unknown option --demo")
+    );
 }
 
 #[test]
@@ -116,5 +120,7 @@ fn bare_relative_explicit_config_uses_launch_directory() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("standalone.json"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("standalone.json")
+    );
 }

@@ -1,7 +1,8 @@
 //! 源码切换进入统一命令/Action目录，不另设绕过Keymap的物理按键
 use crate::{components::command_registry as registry, state::Ui};
 use composition_compat::{
-    ExportObject, GuestContext, LocalExecutor, ObjectRef, Result, component_interface,
+    ExportObject, GuestContext, LocalExecutor, ObjectRef, Result,
+    component_interface,
 };
 use composition_host::Application;
 use std::{cell::RefCell, rc::Rc};
@@ -82,7 +83,10 @@ async fn activate(
                 syntax: crate::command_syntax::CommandSyntax::sequence(vec![
                     crate::command_syntax::ArgumentSpec::required(
                         "状态",
-                        crate::command_syntax::ArgumentKind::Enum(vec!["on".into(), "off".into()]),
+                        crate::command_syntax::ArgumentKind::Enum(vec![
+                            "on".into(),
+                            "off".into(),
+                        ]),
                     )
                     .optional(),
                 ]),
@@ -102,7 +106,10 @@ pub(crate) async fn install_commands(
     changes: watch::Sender<u64>,
 ) -> Result<()> {
     application
-        .install_in::<DiagramCommands>(owner, DiagramCommandsInputs { state, changes })
+        .install_in::<DiagramCommands>(
+            owner,
+            DiagramCommandsInputs { state, changes },
+        )
         .await?;
     Ok(())
 }

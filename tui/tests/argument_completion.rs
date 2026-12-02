@@ -78,7 +78,8 @@ async fn close(app: Application, client: Client, desktop: DesktopSession) {
     assert_eq!(app.executor().live_endpoints(), 0);
 }
 #[tokio::test]
-async fn unused_model_alias_is_a_candidate_but_acceptance_does_not_change_model() {
+async fn unused_model_alias_is_a_candidate_but_acceptance_does_not_change_model()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
@@ -107,7 +108,8 @@ async fn unused_model_alias_is_a_candidate_but_acceptance_does_not_change_model(
         .await;
 }
 #[tokio::test]
-async fn parameter_enter_is_normal_submission_until_navigation_activates_a_choice() {
+async fn parameter_enter_is_normal_submission_until_navigation_activates_a_choice()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
@@ -155,21 +157,26 @@ async fn parameter_enter_is_normal_submission_until_navigation_activates_a_choic
         .await;
 }
 #[tokio::test]
-async fn unicode_unclosed_path_has_multiple_results_and_replaces_only_the_current_token() {
+async fn unicode_unclosed_path_has_multiple_results_and_replaces_only_the_current_token()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (app, client, desktop, directory) = setup().await;
             for name in ["中文 😀 one.json", "中文 😀 two.json"] {
                 std::fs::write(directory.path().join(name), "{}").unwrap();
             }
-            let prefix = format!("/role \"{}/中文 😀 ", directory.path().display());
+            let prefix =
+                format!("/role \"{}/中文 😀 ", directory.path().display());
             desktop.dispatch(InputAction::Paste(prefix)).await.unwrap();
             settle(&desktop).await;
             // Down activates the first sorted result; a second Down selects the other one.
             key(&desktop, KeyCode::Down).await;
             key(&desktop, KeyCode::Down).await;
             key(&desktop, KeyCode::Tab).await;
-            let expected = format!("/role \"{}/中文 😀 two.json\" ", directory.path().display());
+            let expected = format!(
+                "/role \"{}/中文 😀 two.json\" ",
+                directory.path().display()
+            );
             wait_text(&desktop, &expected).await;
             assert!(desktop.take_action_reply().is_none());
             close(app, client, desktop).await;

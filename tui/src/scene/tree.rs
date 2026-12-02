@@ -158,8 +158,12 @@ impl Content {
     pub fn children(&self) -> &[NodeId] {
         match self {
             Self::Text { .. } => &[],
-            Self::Row { children, .. } | Self::Column { children, .. } => children,
-            Self::Box { child, .. } | Self::Scroll { child } => std::slice::from_ref(child),
+            Self::Row { children, .. } | Self::Column { children, .. } => {
+                children
+            }
+            Self::Box { child, .. } | Self::Scroll { child } => {
+                std::slice::from_ref(child)
+            }
         }
     }
 }
@@ -202,10 +206,14 @@ struct ActionData {
     arguments: crate::components::data_tree::DataTree,
 }
 impl composition_compat::ComponentValue for Action {
-    fn shape(types: &mut BTreeMap<String, composition_compat::Shape>) -> composition_compat::Shape {
+    fn shape(
+        types: &mut BTreeMap<String, composition_compat::Shape>,
+    ) -> composition_compat::Shape {
         ActionData::shape(types)
     }
-    fn into_value(self) -> composition_compat::Result<composition_compat::Value> {
+    fn into_value(
+        self,
+    ) -> composition_compat::Result<composition_compat::Value> {
         ActionData {
             id: self.id,
             version: self.version,
@@ -213,7 +221,9 @@ impl composition_compat::ComponentValue for Action {
         }
         .into_value()
     }
-    fn from_value(value: composition_compat::Value) -> composition_compat::Result<Self> {
+    fn from_value(
+        value: composition_compat::Value,
+    ) -> composition_compat::Result<Self> {
         let data = ActionData::from_value(value)?;
         Ok(Self {
             id: data.id,
@@ -273,27 +283,32 @@ impl Node {
     fn payload_size(&self) -> usize {
         let content = match &self.content {
             Content::Text { runs, .. } => runs.iter().fold(0usize, |n, run| {
-                n.saturating_add(crate::components::data_tree::string_size(&run.text))
-                    .saturating_add(run.highlight.as_ref().map_or(0, String::len))
-                    .saturating_add(
-                        run.groups
-                            .iter()
-                            .map(|group| crate::components::data_tree::string_size(group))
-                            .sum::<usize>(),
-                    )
-                    .saturating_add(64)
+                n.saturating_add(crate::components::data_tree::string_size(
+                    &run.text,
+                ))
+                .saturating_add(run.highlight.as_ref().map_or(0, String::len))
+                .saturating_add(
+                    run.groups
+                        .iter()
+                        .map(|group| {
+                            crate::components::data_tree::string_size(group)
+                        })
+                        .sum::<usize>(),
+                )
+                .saturating_add(64)
             }),
-            Content::Row { children, .. } | Content::Column { children, .. } => {
+            Content::Row { children, .. }
+            | Content::Column { children, .. } => {
                 children.len().saturating_mul(24)
             }
             _ => 64,
         };
-        let action = self.click.as_ref().map_or(0, |action| {
-            action
-                .id
-                .len()
-                .saturating_add(crate::components::data_tree::size(&action.arguments))
-        });
+        let action =
+            self.click.as_ref().map_or(0, |action| {
+                action.id.len().saturating_add(
+                    crate::components::data_tree::size(&action.arguments),
+                )
+            });
         512usize
             .saturating_add(content)
             .saturating_add(action)
@@ -321,7 +336,8 @@ struct NodeCheck {
 }
 impl NodeCheck {
     fn groups(node: &Node) -> BTreeSet<String> {
-        let mut groups = node.highlight.iter().cloned().collect::<BTreeSet<_>>();
+        let mut groups =
+            node.highlight.iter().cloned().collect::<BTreeSet<_>>();
         if let Content::Text { runs, .. } = &node.content {
             for run in runs {
                 groups.extend(run.highlight.iter().cloned());
@@ -347,7 +363,11 @@ impl Tree {
         while let Some(id) = pending.pop() {
             let node = &self.nodes[&id];
             if let Content::Text { runs, .. } = &node.content {
-                lines.push(runs.iter().map(|run| run.text.as_str()).collect::<String>());
+                lines.push(
+                    runs.iter()
+                        .map(|run| run.text.as_str())
+                        .collect::<String>(),
+                );
             }
             pending.extend(node.content.children().iter().rev().copied());
         }
@@ -389,7 +409,11 @@ impl Tree {
     ///
     /// groups是本次有效声明集合。版本、身份、图结构、样式引用或8MiB载荷预算
     /// 不合法时返回InvalidOutput；最多4096节点、64层，不执行异步工作
-    pub fn apply(&mut self, batch: Batch, groups: &BTreeSet<String>) -> Result<Commit> {
+    pub fn apply(
+        &mut self,
+        batch: Batch,
+        groups: &BTreeSet<String>,
+    ) -> Result<Commit> {
         self.apply_limited(batch, groups, 4096, 8192)
     }
     /// 已校验Document的源行节点；独立预算不扩大公开Surface的4096节点边界
@@ -409,7 +433,9 @@ impl Tree {
         for edit in batch.edits {
             match edit {
                 Edit::Put { node } => {
-                    if !self.nodes.contains_key(&node.id) && node.id <= previous_high_water {
+                    if !self.nodes.contains_key(&node.id)
+                        && node.id <= previous_high_water
+                    {
                         return Err(invalid("显示节点ID已退役或未单调递增"));
                     }
                     self.high_water = self.high_water.max(node.id);
@@ -421,7 +447,9 @@ impl Tree {
                     self.versions.remove(&id);
                 }
                 Edit::Root { id } => self.root = Some(id),
-                Edit::Clear => return Err(invalid("Document适配器不能清空场景身份")),
+                Edit::Clear => {
+                    return Err(invalid("Document适配器不能清空场景身份"));
+                }
             }
         }
         self.parents = self.validate(groups, 65_538)?;
@@ -446,7 +474,9 @@ impl Tree {
         for edit in batch.edits {
             match edit {
                 Edit::Put { node } => {
-                    if !self.nodes.contains_key(&node.id) && node.id <= self.high_water {
+                    if !self.nodes.contains_key(&node.id)
+                        && node.id <= self.high_water
+                    {
                         return Err(invalid("显示节点ID已退役或未单调递增"));
                     }
                     next.high_water = next.high_water.max(node.id);
@@ -527,7 +557,9 @@ impl Tree {
             .retain(|id, _| self.nodes.contains_key(id));
         while let Some((id, depth)) = pending.pop() {
             if depth >= 64 || !visited.insert(id) {
-                return Err(invalid("显示树存在循环、共享子节点或深度超过64层"));
+                return Err(invalid(
+                    "显示树存在循环、共享子节点或深度超过64层",
+                ));
             }
             let node = self
                 .nodes
@@ -537,7 +569,9 @@ impl Tree {
                 return Err(invalid("显示节点ID无效"));
             }
             if node.content.children().len() > max_nodes {
-                return Err(invalid(format!("单节点子节点数量超过{max_nodes}")));
+                return Err(invalid(format!(
+                    "单节点子节点数量超过{max_nodes}"
+                )));
             }
             let cached = self
                 .checks
@@ -558,14 +592,17 @@ impl Tree {
                     if !valid_name(&action.id) || action.version == 0 {
                         return Err(invalid("节点动作引用无效"));
                     }
-                    let size = crate::components::data_tree::size(&action.arguments);
+                    let size =
+                        crate::components::data_tree::size(&action.arguments);
                     if size > 65536 {
                         return Err(invalid("节点动作参数超过64KiB"));
                     }
                     bytes = bytes.saturating_add(size);
                 }
                 if node.content.children().len() > max_nodes {
-                    return Err(invalid(format!("单节点子节点数量超过{max_nodes}")));
+                    return Err(invalid(format!(
+                        "单节点子节点数量超过{max_nodes}"
+                    )));
                 }
                 let g = &node.geometry;
                 if g.max_width.is_some_and(|max| max < g.min_width)
@@ -583,18 +620,20 @@ impl Tree {
                         for run in runs {
                             check_group(run.highlight.as_deref(), groups)?;
                             if run.groups.len() > 16 {
-                                return Err(invalid("文本片段最多组合16个高亮组"));
+                                return Err(invalid(
+                                    "文本片段最多组合16个高亮组",
+                                ));
                             }
                             for group in &run.groups {
                                 check_group(Some(group), groups)?;
                             }
                             bytes = bytes.saturating_add(run.text.len());
-                            if run
-                                .text
-                                .chars()
-                                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-                            {
-                                return Err(invalid("显示文本包含终端控制字符"));
+                            if run.text.chars().any(|c| {
+                                c.is_control() && !matches!(c, '\n' | '\t')
+                            }) {
+                                return Err(invalid(
+                                    "显示文本包含终端控制字符",
+                                ));
                             }
                         }
                     }

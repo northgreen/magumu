@@ -21,7 +21,9 @@ impl Isolation {
 /// 仅能在独立 worker 调用，失败返回 OS 错误；已降低的限额不会回滚
 #[cfg(unix)]
 pub fn limits() -> std::io::Result<()> {
-    for (resource, amount) in [(libc::RLIMIT_AS, 192 * 1024 * 1024), (libc::RLIMIT_CPU, 1)] {
+    for (resource, amount) in
+        [(libc::RLIMIT_AS, 192 * 1024 * 1024), (libc::RLIMIT_CPU, 1)]
+    {
         let limit = libc::rlimit {
             rlim_cur: amount,
             rlim_max: amount,

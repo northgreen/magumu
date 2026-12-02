@@ -7,7 +7,10 @@ use unicode_segmentation::UnicodeSegmentation;
 pub(crate) struct Rank(pub u8, pub usize);
 
 /// 返回排序键与标签字素范围；空查询保留全部候选且无高亮。
-pub(crate) fn matches(query: &str, value: &str) -> Option<(Rank, Vec<Range<usize>>)> {
+pub(crate) fn matches(
+    query: &str,
+    value: &str,
+) -> Option<(Rank, Vec<Range<usize>>)> {
     let query = query.trim_start_matches('/').to_lowercase();
     let offset = usize::from(value.starts_with('/'));
     let label = &value[offset..];
@@ -19,7 +22,8 @@ pub(crate) fn matches(query: &str, value: &str) -> Option<(Rank, Vec<Range<usize
     let mut indices = Vec::with_capacity(needle.len());
     let mut next = 0;
     for part in needle {
-        let found = (next..units.len()).find(|&index| units[index].1.to_lowercase() == part)?;
+        let found = (next..units.len())
+            .find(|&index| units[index].1.to_lowercase() == part)?;
         indices.push(found);
         next = found + 1;
     }

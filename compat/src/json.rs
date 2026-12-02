@@ -10,10 +10,11 @@ pub fn json_decode(input: &str) -> Result<Value> {
             expected: "JSON不超过16MiB".into(),
         });
     }
-    let data = serde_json::from_str(input).map_err(|error| Error::InvalidValue {
-        path: "json".into(),
-        expected: error.to_string(),
-    })?;
+    let data =
+        serde_json::from_str(input).map_err(|error| Error::InvalidValue {
+            path: "json".into(),
+            expected: error.to_string(),
+        })?;
     decode(data, 0)
 }
 fn decode(value: serde_json::Value, depth: usize) -> Result<Value> {
@@ -54,7 +55,8 @@ fn decode(value: serde_json::Value, depth: usize) -> Result<Value> {
 /// 消费纯数据Value输出最多16MiB的JSON；拒绝能力、字节、名义值和非有限数
 pub fn json_encode(value: Value) -> Result<String> {
     let data = encode(value, 0)?;
-    let result = serde_json::to_string(&data).map_err(|_| Error::ValueType("JSON data"))?;
+    let result = serde_json::to_string(&data)
+        .map_err(|_| Error::ValueType("JSON data"))?;
     if result.len() > 16_777_216 {
         return Err(Error::ValueType("JSON <= 16MiB"));
     }

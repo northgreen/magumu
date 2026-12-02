@@ -9,7 +9,9 @@ mod stream_capture;
 mod types;
 use crate::{Application, Error, Result};
 use composition_compat::{TypedEffect, component_interface};
-pub use content::{BodyPage, BodyPart, CaptureMode, CaptureSettings, Direction};
+pub use content::{
+    BodyPage, BodyPart, CaptureMode, CaptureSettings, Direction,
+};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -22,7 +24,9 @@ pub type SecretRegistry = Arc<std::sync::RwLock<Vec<String>>>;
 pub const INTERFACE: &str = "network.audit/v1";
 
 /// 审计设置；宿主注入存储根，配置本身无法重定向任意文件。
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 #[schemars(extend("examples" = [{
     "mode": "best_effort", "max_records": 1024, "retention_ms": 86400000
@@ -91,7 +95,9 @@ pub struct NetworkAudit {
 #[component_interface(namespace = "network", name = "audit", version = 1)]
 impl NetworkAudit {
     /// 取得显式内容方式；结构模式始终隐藏全部字符串。
-    pub async fn capture_mode(&self) -> composition_compat::Result<CaptureMode> {
+    pub async fn capture_mode(
+        &self,
+    ) -> composition_compat::Result<CaptureMode> {
         Ok(work(self.store.clone(), |store| Ok(store.capture_mode()))
             .await
             .unwrap_or_default())
@@ -101,7 +107,10 @@ impl NetworkAudit {
         &self,
         secret: String,
     ) -> composition_compat::Result<std::result::Result<(), Failure>> {
-        Ok(work(self.store.clone(), |store| store.register_secret(secret)).await)
+        Ok(
+            work(self.store.clone(), |store| store.register_secret(secret))
+                .await,
+        )
     }
     /// 完整SSE协议重组后才脱敏保存；原始帧永远不写磁盘。
     pub async fn capture_stream(
@@ -122,7 +131,10 @@ impl NetworkAudit {
         Ok(work(self.store.clone(), move |store| store.record(id)).await)
     }
     /// 是否显式授权此用途的结构投影，调用者可据此跳过序列化开销。
-    pub async fn captures(&self, purpose: Purpose) -> composition_compat::Result<bool> {
+    pub async fn captures(
+        &self,
+        purpose: Purpose,
+    ) -> composition_compat::Result<bool> {
         Ok(
             work(self.store.clone(), move |store| Ok(store.captures(purpose)))
                 .await
@@ -153,14 +165,17 @@ impl NetworkAudit {
         &self,
         id: u64,
         index: u32,
-    ) -> composition_compat::Result<std::result::Result<BodyPage, Failure>> {
+    ) -> composition_compat::Result<std::result::Result<BodyPage, Failure>>
+    {
         Ok(work(self.store.clone(), move |store| store.body(id, index)).await)
     }
     /// 持久化开始记录，返回作用域清理回执。required失败时ID缺席。
     pub async fn begin(
         &self,
         start: Start,
-    ) -> composition_compat::Result<TypedEffect<std::result::Result<u64, Failure>>> {
+    ) -> composition_compat::Result<
+        TypedEffect<std::result::Result<u64, Failure>>,
+    > {
         let result = self.begin_record(start).await;
         let store = self.store.clone();
         let id = result.as_ref().ok().copied();
@@ -170,7 +185,11 @@ impl NetworkAudit {
                 Box::pin(async move {
                     if let Some(id) = id {
                         work(store, move |store| {
-                            store.finish(id, Outcome::Interrupted, Progress::default())
+                            store.finish(
+                                id,
+                                Outcome::Interrupted,
+                                Progress::default(),
+                            )
                         })
                         .await
                         .map_err(|_| {
@@ -211,14 +230,16 @@ impl NetworkAudit {
         if !(1..=100).contains(&limit) {
             return Ok(Err(Failure::InvalidMetadata));
         }
-        let result = work(self.store.clone(), move |store| store.page(after, limit))
-            .await
-            .map(|mut page| {
-                page.gaps = page
-                    .gaps
-                    .saturating_add(self.rejected.load(std::sync::atomic::Ordering::Relaxed));
-                page
-            });
+        let result =
+            work(self.store.clone(), move |store| store.page(after, limit))
+                .await
+                .map(|mut page| {
+                    page.gaps = page.gaps.saturating_add(
+                        self.rejected
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                    );
+                    page
+                });
         Ok(result)
     }
     /// 宿主失败策略；调用者在begin失败后据此决定发送边界。
@@ -239,27 +260,32 @@ impl NetworkAudit {
     }
 }
 impl NetworkAudit {
-    async fn begin_record(&self, start: Start) -> std::result::Result<u64, Failure> {
+    async fn begin_record(
+        &self,
+        start: Start,
+    ) -> std::result::Result<u64, Failure> {
         let admission = self.admission.clone().try_acquire_owned();
         let Ok(_permit) = admission else {
             return self.reject(Failure::Capacity).await;
         };
         if !matches!(start.route.as_str(), "http" | "https")
-            || start
-                .correlation
-                .project
-                .as_ref()
-                .is_some_and(|v| v.len() > 128 || !v.bytes().all(|b| b.is_ascii_hexdigit()))
+            || start.correlation.project.as_ref().is_some_and(|v| {
+                v.len() > 128 || !v.bytes().all(|b| b.is_ascii_hexdigit())
+            })
         {
             return self.reject(Failure::InvalidMetadata).await;
         }
-        let result = work(self.store.clone(), move |store| store.begin(start)).await;
+        let result =
+            work(self.store.clone(), move |store| store.begin(start)).await;
         if let Err(failure) = result {
             return self.reject(failure).await;
         }
         result
     }
-    async fn reject(&self, failure: Failure) -> std::result::Result<u64, Failure> {
+    async fn reject(
+        &self,
+        failure: Failure,
+    ) -> std::result::Result<u64, Failure> {
         self.rejected
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Err(failure)
@@ -267,7 +293,9 @@ impl NetworkAudit {
 }
 async fn work<T: Send + 'static>(
     store: Shared,
-    operation: impl FnOnce(&mut store::Store) -> std::result::Result<T, Failure> + Send + 'static,
+    operation: impl FnOnce(&mut store::Store) -> std::result::Result<T, Failure>
+    + Send
+    + 'static,
 ) -> std::result::Result<T, Failure> {
     // 后端最多32项已接受阻塞工作；终态等待空位，禁止因队列满而丢回执。
     let permit = store

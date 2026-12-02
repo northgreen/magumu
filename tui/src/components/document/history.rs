@@ -78,7 +78,9 @@ impl HistoryCache {
         }])?;
         block.lines = self.lines(&block.lines, cancel)?;
         if let Some(table) = &mut block.table {
-            validate_lines(table.headings.iter().chain(table.rows.iter().flatten()))?;
+            validate_lines(
+                table.headings.iter().chain(table.rows.iter().flatten()),
+            )?;
             check_cancel(cancel)?;
             let mut wrapper = NativeBlock {
                 table: Some(table.clone()),
@@ -134,7 +136,8 @@ impl HistoryCache {
                 let mut line = line.clone();
                 if needs_cleaning {
                     for span in &mut line.spans {
-                        span.content = safe_cancelled(&span.content, cancel)?.into();
+                        span.content =
+                            safe_cancelled(&span.content, cancel)?.into();
                     }
                 }
                 output.push(line);
@@ -145,7 +148,9 @@ impl HistoryCache {
         let cleaned = cleaned.map_or_else(|| source.clone(), Arc::new);
         if bytes <= CACHE_BYTES {
             // 字节和条目上限只影响复用率，绝不改变当前投影。
-            if self.retained_bytes + bytes > CACHE_BYTES || self.entries.len() >= 4096 {
+            if self.retained_bytes + bytes > CACHE_BYTES
+                || self.entries.len() >= 4096
+            {
                 self.entries.clear();
                 self.retained_bytes = 0;
             }
@@ -155,7 +160,8 @@ impl HistoryCache {
                 CheckedLines {
                     source: Arc::downgrade(source),
                     cleaned: Arc::downgrade(&cleaned),
-                    _sanitized: (!Arc::ptr_eq(source, &cleaned)).then(|| cleaned.clone()),
+                    _sanitized: (!Arc::ptr_eq(source, &cleaned))
+                        .then(|| cleaned.clone()),
                     bytes,
                 },
             );
@@ -170,7 +176,10 @@ fn check_cancel(cancel: &CancellationToken) -> Result<()> {
         Ok(())
     }
 }
-fn line_needs_cleaning(line: &Line<'_>, cancel: &CancellationToken) -> Result<bool> {
+fn line_needs_cleaning(
+    line: &Line<'_>,
+    cancel: &CancellationToken,
+) -> Result<bool> {
     for span in &line.spans {
         for (index, c) in span.content.chars().enumerate() {
             if index % 4096 == 0 {
@@ -223,7 +232,9 @@ impl NativeDocument {
         }
         for block in &mut projection.blocks {
             if block.depth() > 8 || !block.valid_shape() {
-                return Err(Error::InvalidOutput("历史块结构或嵌套无效".into()));
+                return Err(Error::InvalidOutput(
+                    "历史块结构或嵌套无效".into(),
+                ));
             }
             validate_block_ranges(block)?;
             // 保留原始Arc及块边界，不把范围边界变成卡片padding或屏幕空行
@@ -248,7 +259,9 @@ fn validate_block_ranges(block: &NativeBlock) -> Result<()> {
     capture_range(vec![metadata])?;
     validate_lines(block.lines.iter())?;
     if let Some(table) = &block.table {
-        validate_lines(table.headings.iter().chain(table.rows.iter().flatten()))?;
+        validate_lines(
+            table.headings.iter().chain(table.rows.iter().flatten()),
+        )?;
     }
     for child in block.children.iter() {
         validate_block_ranges(child)?;
@@ -257,7 +270,9 @@ fn validate_block_ranges(block: &NativeBlock) -> Result<()> {
 }
 /// 原生行的样式和对齐已由类型保证；借用原行计数，不能为校验复制整份历史。
 /// 范围只记录行数和精确编码成本，字符清理由原块统一完成一次。
-fn validate_lines<'a>(lines: impl Iterator<Item = &'a Line<'static>>) -> Result<()> {
+fn validate_lines<'a>(
+    lines: impl Iterator<Item = &'a Line<'static>>,
+) -> Result<()> {
     let overhead = sizing::projection_size(&Projection {
         blocks: vec![NativeBlock::default()],
         lines: vec![],
@@ -274,7 +289,8 @@ fn validate_lines<'a>(lines: impl Iterator<Item = &'a Line<'static>>) -> Result<
                 "历史单行超过8MiB；原文仍保存在会话记录中".into(),
             ));
         }
-        if count > 0 && (bytes + 1 + cost > RANGE_BYTES || count >= RANGE_LINES) {
+        if count > 0 && (bytes + 1 + cost > RANGE_BYTES || count >= RANGE_LINES)
+        {
             count = 0;
             bytes = overhead;
         }
@@ -340,7 +356,8 @@ mod tests {
     #[test]
     fn indivisible_error_does_not_poison_later_history() {
         let mut projection = history(1);
-        projection.blocks[0].lines = vec![Line::raw("a".repeat(8_388_608))].into();
+        projection.blocks[0].lines =
+            vec![Line::raw("a".repeat(8_388_608))].into();
         assert!(matches!(
             NativeDocument::capture_history(projection),
             Err(Error::InvalidOutput(_))

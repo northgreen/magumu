@@ -51,7 +51,8 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
-    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    let turn: magumu_agent::ConversationTurn =
+        serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
     assert!(
         turn.execution
@@ -120,8 +121,7 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
                 }
             }
         }
-        let body =
-            r#"{"error":{"message":"Rejected TEST_CREDENTIAL_SENTINEL ERROR_BODY_SENTINEL"}}"#;
+        let body = r#"{"error":{"message":"Rejected TEST_CREDENTIAL_SENTINEL ERROR_BODY_SENTINEL"}}"#;
         socket.write_all(format!("HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).unwrap();
     });
     let dir = tempfile::tempdir().unwrap();
@@ -266,7 +266,8 @@ fn log_controls_and_invalid_paths_are_explicit() {
     let audit = state.join("network-audit");
     assert!(audit.join("1.json").is_file());
     let record: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(audit.join("1.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(audit.join("1.json")).unwrap())
+            .unwrap();
     assert_eq!(record["outcome"], "Completed");
     assert!(!audit.join("diagnostic.jsonl").exists());
     let quiet = dir.path().join("quiet");

@@ -1,6 +1,8 @@
 //! 只委托取消观察能力，不将CancellationToken跨语言传递
 use crate::*;
-use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, LocalExecutor, Object, component_interface,
+};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 /// 本地取消观察的所有权 guard；释放时唤醒所有受管等待。

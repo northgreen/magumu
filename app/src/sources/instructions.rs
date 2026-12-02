@@ -2,8 +2,13 @@
 //!
 //! Loader 读取可信祖先链，Store 持有已发布 Rc；请求不从磁盘拼接新正文
 //! reload 整批读取、验证后一次发布；失败时旧 Rc、generation 和 digest 不变
-use super::{SourceError, SourceErrorKind, SourceResult, configuration::digest, files::read_text};
-use magumu_agent::instructions::{InstructionSection, InstructionSnapshot, InstructionSource};
+use super::{
+    SourceError, SourceErrorKind, SourceResult, configuration::digest,
+    files::read_text,
+};
+use magumu_agent::instructions::{
+    InstructionSection, InstructionSnapshot, InstructionSource,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -29,11 +34,18 @@ pub struct ProjectScope {
 }
 impl ProjectScope {
     /// 规范化目录并发现项目根；越界、嵌套仓库或不存在目录返回 InvalidScope
-    pub fn discover(workspace: &Path, active: &Path, trusted: bool) -> SourceResult<Self> {
+    pub fn discover(
+        workspace: &Path,
+        active: &Path,
+        trusted: bool,
+    ) -> SourceResult<Self> {
         let workspace = canonical_directory(workspace)?;
         let active = canonical_directory(active)?;
         if !active.starts_with(&workspace) {
-            return Err(SourceError::new(SourceErrorKind::InvalidScope, &active));
+            return Err(SourceError::new(
+                SourceErrorKind::InvalidScope,
+                &active,
+            ));
         }
         let root = workspace
             .ancestors()
@@ -42,7 +54,10 @@ impl ProjectScope {
             .to_owned();
         for path in active.ancestors().take_while(|p| *p != workspace) {
             if boundary(path) {
-                return Err(SourceError::new(SourceErrorKind::InvalidScope, path));
+                return Err(SourceError::new(
+                    SourceErrorKind::InvalidScope,
+                    path,
+                ));
             }
         }
         Ok(Self {
@@ -89,7 +104,8 @@ impl InstructionLoader {
         extensions: &[&str],
     ) -> SourceResult<InstructionSnapshot> {
         let mut draft = Draft::default();
-        let global = super::formats::select_with(&self.global, "AGENTS", extensions)?;
+        let global =
+            super::formats::select_with(&self.global, "AGENTS", extensions)?;
         if !draft.copy_frozen(frozen, &global)? {
             draft.optional(&global, &self.global, "global", true)?;
         }
@@ -97,7 +113,11 @@ impl InstructionLoader {
         self.load_append(&mut draft, frozen, extensions)?;
         Ok(draft.freeze(generation))
     }
-    fn load_project_rules(&self, draft: &mut Draft, extensions: &[&str]) -> SourceResult<()> {
+    fn load_project_rules(
+        &self,
+        draft: &mut Draft,
+        extensions: &[&str],
+    ) -> SourceResult<()> {
         let mut chain = self
             .project
             .active
@@ -109,7 +129,9 @@ impl InstructionLoader {
         for directory in chain {
             draft.optional(
                 &if self.project.trusted {
-                    super::formats::select_with(&directory, "AGENTS", extensions)?
+                    super::formats::select_with(
+                        &directory, "AGENTS", extensions,
+                    )?
                 } else {
                     directory.join("AGENTS.md")
                 },
@@ -135,9 +157,18 @@ impl InstructionLoader {
         } else {
             self.project.root.join(".magumu/APPEND_SYSTEM.md")
         };
-        let loaded = draft.optional(&append, &self.project.root, "append", self.project.trusted)?;
+        let loaded = draft.optional(
+            &append,
+            &self.project.root,
+            "append",
+            self.project.trusted,
+        )?;
         if !loaded {
-            let append = super::formats::select_with(&self.global, "APPEND_SYSTEM", extensions)?;
+            let append = super::formats::select_with(
+                &self.global,
+                "APPEND_SYSTEM",
+                extensions,
+            )?;
             if !draft.copy_frozen(frozen, &append)? {
                 draft.optional(&append, &self.global, "append", true)?;
             }
@@ -157,12 +188,15 @@ impl Draft {
         let mut identity = Vec::new();
         for source in &self.sources {
             // 长度分隔防止来源路径或 scope 拼接歧义；不把权限缓存进 digest。
-            for field in [&source.path, &source.scope, &source.status, &source.digest] {
+            for field in
+                [&source.path, &source.scope, &source.status, &source.digest]
+            {
                 identity.extend_from_slice(&(field.len() as u64).to_le_bytes());
                 identity.extend_from_slice(field.as_bytes());
             }
             if let Some(canonical) = &source.canonical_path {
-                identity.extend_from_slice(&(canonical.len() as u64).to_le_bytes());
+                identity
+                    .extend_from_slice(&(canonical.len() as u64).to_le_bytes());
                 identity.extend_from_slice(canonical.as_bytes());
             }
         }
@@ -182,7 +216,8 @@ impl Draft {
             return Ok(false);
         };
         let logical = path.display().to_string();
-        let Some(source) = frozen.sources.iter().find(|s| s.path == logical) else {
+        let Some(source) = frozen.sources.iter().find(|s| s.path == logical)
+        else {
             return Ok(false);
         };
         self.sources.push(source.clone());
@@ -190,7 +225,9 @@ impl Draft {
         if let Some(canonical) = &source.canonical_path {
             self.seen.insert(PathBuf::from(canonical));
         }
-        if let Some(section) = frozen.sections.iter().find(|s| s.source.path == logical) {
+        if let Some(section) =
+            frozen.sections.iter().find(|s| s.source.path == logical)
+        {
             self.reserve(section.text.len(), path)?;
             self.sections.push(section.clone());
         }
@@ -269,7 +306,8 @@ pub(super) struct PromptBatch {
     pub role: Option<Vec<magumu_agent::InstructionSection>>,
     pub model: Option<super::model_prompts::Selection>,
 }
-pub(super) type RolePrompts = BTreeMap<String, Vec<magumu_agent::InstructionSection>>;
+pub(super) type RolePrompts =
+    BTreeMap<String, Vec<magumu_agent::InstructionSection>>;
 struct ScopedSnapshot {
     loader: InstructionLoader,
     snapshot: Rc<InstructionSnapshot>,
@@ -292,7 +330,10 @@ impl InstructionStore {
         })
     }
     /// Attach the approved loader before cloning or installing this store.
-    pub fn with_model_prompts(mut self, catalog: super::model_prompts::ModelPrompts) -> Self {
+    pub fn with_model_prompts(
+        mut self,
+        catalog: super::model_prompts::ModelPrompts,
+    ) -> Self {
         self.model_prompts = Some(catalog);
         self
     }
@@ -303,12 +344,20 @@ impl InstructionStore {
     /// 由宿主在 agent 创建/切换工作区时显式准备独立来源。
     /// 同仓库其他 worktree/jj workspace 不继承当前工作树的项目批准。
     /// 返回独立存储；目录、信任边界或来源预算失败通过 SourceError 返回
-    pub fn for_workspace(&self, workspace: &Path, active: &Path) -> SourceResult<Self> {
+    pub fn for_workspace(
+        &self,
+        workspace: &Path,
+        active: &Path,
+    ) -> SourceResult<Self> {
         if self.reader.is_some() {
-            return Err(SourceError::new(SourceErrorKind::ReaderUnavailable, active));
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                active,
+            ));
         }
         let mut project = ProjectScope::discover(workspace, active, false)?;
-        project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
+        project.trusted = self.loader.project.trusted
+            && project.root == self.loader.project.root;
         let mut store = Self::open(InstructionLoader {
             global: self.loader.global.clone(),
             project,
@@ -325,10 +374,14 @@ impl InstructionStore {
         active: &Path,
     ) -> SourceResult<Rc<InstructionSnapshot>> {
         if self.reader.is_some() {
-            return Err(SourceError::new(SourceErrorKind::ReaderUnavailable, active));
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                active,
+            ));
         }
         let mut project = ProjectScope::discover(workspace, active, false)?;
-        project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
+        project.trusted = self.loader.project.trusted
+            && project.root == self.loader.project.root;
         let current = self.current.borrow();
         if project.workspace == self.loader.project.workspace
             && project.active == self.loader.project.active
@@ -349,7 +402,10 @@ impl InstructionStore {
             project,
         };
         let snapshot =
-            Rc::new(loader.load_using(current.primary.generation, Some(&current.primary))?);
+            Rc::new(loader.load_using(
+                current.primary.generation,
+                Some(&current.primary),
+            )?);
         drop(current);
         self.current.borrow_mut().scoped.push(ScopedSnapshot {
             loader,
@@ -376,7 +432,10 @@ impl InstructionStore {
         }
         let generation =
             self.snapshot().generation.checked_add(1).ok_or_else(|| {
-                SourceError::new(SourceErrorKind::InvalidScope, &self.loader.global)
+                SourceError::new(
+                    SourceErrorKind::InvalidScope,
+                    &self.loader.global,
+                )
             })?;
         let next = Rc::new(self.loader.load(generation)?);
         let scoped = self
@@ -387,12 +446,15 @@ impl InstructionStore {
             .map(|scope| {
                 Ok(ScopedSnapshot {
                     loader: scope.loader.clone(),
-                    snapshot: Rc::new(scope.loader.load_using(generation, Some(&next))?),
+                    snapshot: Rc::new(
+                        scope.loader.load_using(generation, Some(&next))?,
+                    ),
                 })
             })
             .collect::<SourceResult<Vec<_>>>()?;
         // 所有 fallible 工作结束后才取得可变借用，防止部分作用域先发布
-        let roles = roles.unwrap_or_else(|| self.current.borrow().roles.clone());
+        let roles =
+            roles.unwrap_or_else(|| self.current.borrow().roles.clone());
         let models = ModelPublication::load(
             self.model_prompts.as_ref(),
             self.current.borrow().models.targets(),
@@ -414,7 +476,8 @@ impl InstructionStore {
         let mut bytes = 0_usize;
         let mut prompts = BTreeMap::new();
         for (name, role) in roles {
-            let sections = magumu_agent::PromptInstructions::for_role(&role).role;
+            let sections =
+                magumu_agent::PromptInstructions::for_role(&role).role;
             bytes = bytes.saturating_add(name.len());
             for section in &sections {
                 bytes = bytes
@@ -447,7 +510,8 @@ mod prompt_publication_tests {
         std::fs::create_dir_all(&workspace).unwrap();
         let store = InstructionStore::open(InstructionLoader {
             global: global.clone(),
-            project: ProjectScope::discover(&workspace, &workspace, true).unwrap(),
+            project: ProjectScope::discover(&workspace, &workspace, true)
+                .unwrap(),
         })
         .unwrap();
         let initial = store.snapshot();
@@ -456,7 +520,12 @@ mod prompt_publication_tests {
         let roles = BTreeMap::from([(role.name.clone(), role.clone())]);
         store.reload_with_role_snapshot(Some(roles)).await.unwrap();
         let batch = store
-            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), None)
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                Some(&role.name),
+                None,
+            )
             .await
             .unwrap();
         let published = batch.instructions;
@@ -482,7 +551,12 @@ mod prompt_publication_tests {
         let roles = BTreeMap::from([(role.name.clone(), role.clone())]);
         assert!(store.reload_with_role_snapshot(Some(roles)).await.is_err());
         let after = store
-            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), None)
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                Some(&role.name),
+                None,
+            )
             .await
             .unwrap();
         assert!(Rc::ptr_eq(&after.instructions, &published));

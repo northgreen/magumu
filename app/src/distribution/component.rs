@@ -7,7 +7,9 @@ use magumu_tui::components::theme_registry::{
     INPUTS, REGISTRY, ThemeDefinitions, ThemeRegistry, ThemeRegistryClient,
 };
 
-pub(super) async fn verify_artifact(artifact: &ModuleArtifact) -> Result<(), Error> {
+pub(super) async fn verify_artifact(
+    artifact: &ModuleArtifact,
+) -> Result<(), Error> {
     if matches!(
         artifact.name(),
         "magumu_theme_module"
@@ -60,12 +62,18 @@ async fn verify_theme_factory(artifact: &ModuleArtifact) -> Result<(), Error> {
     result?;
     closed?;
     if application.executor().live_endpoints() != 0 {
-        return Err(probe_failure(artifact.name(), "主题探测关闭后仍有存活端点"));
+        return Err(probe_failure(
+            artifact.name(),
+            "主题探测关闭后仍有存活端点",
+        ));
     }
     Ok(())
 }
 
-fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Result<(), Error> {
+fn check_component_export(
+    definition: &AssemblyDefinition,
+    module: &str,
+) -> Result<(), Error> {
     use composition_compat::ExportObject;
     let expected_requires = if module == "magumu_theme_module" {
         vec![ThemeRegistry::contract()]
@@ -88,9 +96,13 @@ fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Resu
         ));
     }
     let expected = match module {
-        "magumu_syntax_module" => magumu_tool_presenter::syntax::Syntax::contract(),
+        "magumu_syntax_module" => {
+            magumu_tool_presenter::syntax::Syntax::contract()
+        }
         "magumu_vcs_module" => magumu_agent::vcs::Directory::contract(),
-        "magumu_document_formats_module" => magumu_document_reader::DocumentReader::contract(),
+        "magumu_document_formats_module" => {
+            magumu_document_reader::DocumentReader::contract()
+        }
         _ => ThemeDefinitions::contract(),
     };
     let mismatch = || {
@@ -103,7 +115,9 @@ fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Resu
         .iter()
         .find(|contract| contract.interface == expected.interface)
         .ok_or_else(mismatch)?;
-    if provided.fingerprint().map_err(Error::Abi)? != expected.fingerprint().map_err(Error::Abi)? {
+    if provided.fingerprint().map_err(Error::Abi)?
+        != expected.fingerprint().map_err(Error::Abi)?
+    {
         return Err(mismatch());
     }
     Ok(())
@@ -120,7 +134,9 @@ async fn exercise_theme(
         .scope_root("official.theme.code", vec![])
         .await
         .map_err(Error::Abi)?;
-    let result = mount_theme(application, &library, &owner, definition, artifact.name()).await;
+    let result =
+        mount_theme(application, &library, &owner, definition, artifact.name())
+            .await;
     let closed = owner.close().await.map_err(Error::Abi);
     let drained = library.drain().await.map_err(Error::Abi);
     result?;
@@ -139,7 +155,9 @@ async fn mount_theme(
         let (changes, _) = tokio::sync::watch::channel(0);
         Some(
             magumu_tui::components::appearance::install(
-                application, &owner.context(), changes,
+                application,
+                &owner.context(),
+                changes,
             )
             .await
             .map_err(Error::Abi)?,
@@ -183,7 +201,10 @@ async fn mount_theme(
     Ok(())
 }
 
-async fn read_themes(application: &Application, module: &str) -> Result<(), Error> {
+async fn read_themes(
+    application: &Application,
+    module: &str,
+) -> Result<(), Error> {
     use magumu_tui::components::appearance::{MANAGEMENT, ThemeManagerClient};
     let scope = application
         .scope_root(
@@ -202,7 +223,10 @@ async fn read_themes(application: &Application, module: &str) -> Result<(), Erro
         let registered = registry.list().await.map_err(Error::Abi)?;
         for name in ["latte", "frappe", "macchiato", "mocha", "legacy"] {
             if !registered.iter().any(|entry| entry == name) {
-                return Err(probe_failure(module, format!("主题未注册：{name}")));
+                return Err(probe_failure(
+                    module,
+                    format!("主题未注册：{name}"),
+                ));
             }
             let before = manager.snapshot().await.map_err(Error::Abi)?;
             let revision = manager
@@ -211,10 +235,12 @@ async fn read_themes(application: &Application, module: &str) -> Result<(), Erro
                 .map_err(Error::Abi)?
                 .map_err(|error| probe_failure(module, error))?;
             let selected = manager.snapshot().await.map_err(Error::Abi)?;
-            if selected.revision != revision || selected.settings.theme != name {
+            if selected.revision != revision || selected.settings.theme != name
+            {
                 return Err(probe_failure(module, "主题激活回执与快照不符"));
             }
-            selected.theme
+            selected
+                .theme
                 .compile(revision)
                 .map_err(|error| probe_failure(module, error))?;
         }
@@ -239,7 +265,8 @@ impl ModuleArtifact {
         inputs: Value,
     ) -> Result<AssemblyDefinition, Error> {
         // SAFETY: 与本方法相同的官方代码信任边界。
-        let (definition, _) = unsafe { self.open_definition(application, inputs).await }?;
+        let (definition, _) =
+            unsafe { self.open_definition(application, inputs).await }?;
         Ok(definition)
     }
 
@@ -252,7 +279,8 @@ impl ModuleArtifact {
         &self,
         application: &Application,
         inputs: Value,
-    ) -> Result<(AssemblyDefinition, composition_native::NativeLibrary), Error> {
+    ) -> Result<(AssemblyDefinition, composition_native::NativeLibrary), Error>
+    {
         let started = std::time::Instant::now();
         // SAFETY: 原生代码的信任义务由本方法调用者承担。
         let library = unsafe { self.open().await }?;
@@ -267,7 +295,8 @@ impl ModuleArtifact {
             .scope_root("official.module.describe", vec![])
             .await
             .map_err(Error::Abi)?;
-        let result = describe_factory(application, &library, &scope, inputs).await;
+        let result =
+            describe_factory(application, &library, &scope, inputs).await;
         tracing::debug!(
             target: "magumu",
             event = "module_definition_stage",
@@ -290,12 +319,15 @@ async fn describe_factory(
     scope: &Scope,
     inputs: Value,
 ) -> Result<AssemblyDefinition, Error> {
-    use composition_compat::portable::factory::{ComponentModuleClient, factory_client};
+    use composition_compat::portable::factory::{
+        ComponentModuleClient, factory_client,
+    };
     let object = library
         .object_async(&application.executor(), scope.context())
         .await
         .map_err(Error::Abi)?;
-    let module = ComponentModuleClient::new(object, scope.context()).map_err(Error::Abi)?;
+    let module = ComponentModuleClient::new(object, scope.context())
+        .map_err(Error::Abi)?;
     module
         .describe()
         .await
@@ -303,7 +335,8 @@ async fn describe_factory(
         .check_arguments("inputs", std::slice::from_ref(&inputs))
         .map_err(Error::Abi)?;
     let factory = module.prepare(inputs.clone()).await.map_err(Error::Abi)?;
-    let factory = factory_client(factory.object, scope.context().into()).map_err(Error::Abi)?;
+    let factory = factory_client(factory.object, scope.context().into())
+        .map_err(Error::Abi)?;
     let definition = factory.describe().await.map_err(Error::Abi)?;
     definition.validate(&inputs).map_err(Error::Abi)?;
     Ok(definition)

@@ -1,7 +1,9 @@
 //! 独立受管文本剪贴板；调用者仅传文本，不取得进程或终端句柄。
 mod platform;
 pub(crate) mod terminal;
-use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, component_interface,
+};
 
 /// 文本剪贴板的稳定接口；读取仅访问平台剪贴板，不查询终端。
 pub const INTERFACE: &str = "ui.clipboard/v1";
@@ -67,7 +69,9 @@ impl Clipboard {
         Ok(self.write_terminal(text).await)
     }
     /// 读取有界UTF-8文本；终端OSC52读取始终禁用。
-    pub async fn read_text(&self) -> composition_compat::Result<Result<String, ClipboardError>> {
+    pub async fn read_text(
+        &self,
+    ) -> composition_compat::Result<Result<String, ClipboardError>> {
         Ok(platform::read().await)
     }
 }
@@ -91,6 +95,8 @@ pub(crate) async fn install(
             },
         )
         .await
-        .map_err(|error| magumu_agent::Error::Protocol(format!("剪贴板装配：{error}")))?;
+        .map_err(|error| {
+            magumu_agent::Error::Protocol(format!("剪贴板装配：{error}"))
+        })?;
     Ok(())
 }

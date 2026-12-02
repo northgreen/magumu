@@ -14,7 +14,8 @@ async fn run() -> acp::Result<()> {
     let root = PathBuf::from(std::env::args_os().nth(1).expect("test root"));
     let mode = std::env::args().nth(2).expect("test mode");
     assert!(std::env::var_os("HOME").is_none());
-    std::fs::write(root.join("remote-pid"), std::process::id().to_string()).unwrap();
+    std::fs::write(root.join("remote-pid"), std::process::id().to_string())
+        .unwrap();
     let stop = CancellationToken::new();
     let cancel = stop.clone();
     let root = Arc::new(root);
@@ -24,10 +25,12 @@ async fn run() -> acp::Result<()> {
         .on_receive_request(
             async move |_: InitializeRequest, responder, _| {
                 responder.respond(
-                    InitializeResponse::new(acp::schema::ProtocolVersion::V1).agent_capabilities(
-                        AgentCapabilities::new()
-                            .prompt_capabilities(PromptCapabilities::new().image(true)),
-                    ),
+                    InitializeResponse::new(acp::schema::ProtocolVersion::V1)
+                        .agent_capabilities(
+                            AgentCapabilities::new().prompt_capabilities(
+                                PromptCapabilities::new().image(true),
+                            ),
+                        ),
                 )
             },
             acp::on_receive_request!(),
@@ -53,16 +56,21 @@ async fn run() -> acp::Result<()> {
                 let stop = stop.clone();
                 let peer = cx.clone();
                 cx.spawn(async move {
-                    std::fs::write(root.join("received"), serde_json::to_vec(&request).unwrap())
-                        .unwrap();
+                    std::fs::write(
+                        root.join("received"),
+                        serde_json::to_vec(&request).unwrap(),
+                    )
+                    .unwrap();
                     if mode == "eof" {
                         std::process::exit(17);
                     }
                     peer.send_notification(SessionNotification::new(
                         request.session_id.clone(),
-                        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                            TextContent::new("official-prefix"),
-                        ))),
+                        SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                            ContentBlock::Text(TextContent::new(
+                                "official-prefix",
+                            )),
+                        )),
                     ))?;
                     let permission = RequestPermissionRequest::new(
                         request.session_id.clone(),
@@ -70,14 +78,28 @@ async fn run() -> acp::Result<()> {
                             "operation",
                             ToolCallUpdateFields::default()
                                 .kind(ToolKind::Execute)
-                                .raw_input(serde_json::json!({"command":"official"})),
+                                .raw_input(
+                                    serde_json::json!({"command":"official"}),
+                                ),
                         ),
                         vec![
-                            PermissionOption::new("allow", "允许", PermissionOptionKind::AllowOnce),
-                            PermissionOption::new("deny", "拒绝", PermissionOptionKind::RejectOnce),
+                            PermissionOption::new(
+                                "allow",
+                                "允许",
+                                PermissionOptionKind::AllowOnce,
+                            ),
+                            PermissionOption::new(
+                                "deny",
+                                "拒绝",
+                                PermissionOptionKind::RejectOnce,
+                            ),
                         ],
                     );
-                    let outcome = peer.send_request(permission).block_task().await?.outcome;
+                    let outcome = peer
+                        .send_request(permission)
+                        .block_task()
+                        .await?
+                        .outcome;
                     std::fs::write(
                         root.join("permission-outcome"),
                         serde_json::to_vec(&outcome).unwrap(),
@@ -85,7 +107,9 @@ async fn run() -> acp::Result<()> {
                     .unwrap();
                     if matches!(outcome, RequestPermissionOutcome::Cancelled) {
                         stop.cancelled().await;
-                        return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                        return responder.respond(PromptResponse::new(
+                            StopReason::Cancelled,
+                        ));
                     }
                     peer.send_notification(SessionNotification::new(
                         request.session_id.clone(),
@@ -96,9 +120,11 @@ async fn run() -> acp::Result<()> {
                     ))?;
                     peer.send_notification(SessionNotification::new(
                         request.session_id,
-                        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                            TextContent::new("official-finished"),
-                        ))),
+                        SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                            ContentBlock::Text(TextContent::new(
+                                "official-finished",
+                            )),
+                        )),
                     ))?;
                     responder.respond(PromptResponse::new(StopReason::EndTurn))
                 })

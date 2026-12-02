@@ -1,5 +1,7 @@
 //! 信任边缘把服务器JSON转换为类型化声明；组件内部不传原始JSON。
-use crate::{Connection, HttpSettings, Lifecycle, ServerSettings, StdioSettings};
+use crate::{
+    Connection, HttpSettings, Lifecycle, ServerSettings, StdioSettings,
+};
 use composition_compat::{ComponentValue, PortableValue};
 use std::collections::BTreeMap;
 
@@ -44,14 +46,24 @@ impl TryFrom<ServerSettings> for Declaration {
     fn try_from(settings: ServerSettings) -> Result<Self, Self::Error> {
         let connection = match settings.connection {
             Connection::Stdio(settings) => Transport::Stdio {
-                command: settings.command.to_str().ok_or_else(path_error)?.into(),
-                directory: settings.directory.to_str().ok_or_else(path_error)?.into(),
+                command: settings
+                    .command
+                    .to_str()
+                    .ok_or_else(path_error)?
+                    .into(),
+                directory: settings
+                    .directory
+                    .to_str()
+                    .ok_or_else(path_error)?
+                    .into(),
                 args: settings.args,
                 environment: settings.environment,
                 lifecycle: settings.lifecycle,
                 startup_ms: settings.startup_ms,
             },
-            Connection::StreamableHttp(settings) => Transport::StreamableHttp { settings },
+            Connection::StreamableHttp(settings) => {
+                Transport::StreamableHttp { settings }
+            }
         };
         Ok(Self {
             oauth: settings.oauth,
@@ -78,7 +90,9 @@ impl From<Declaration> for ServerSettings {
                 lifecycle,
                 startup_ms,
             }),
-            Transport::StreamableHttp { settings } => Connection::StreamableHttp(settings),
+            Transport::StreamableHttp { settings } => {
+                Connection::StreamableHttp(settings)
+            }
         };
         Self {
             oauth: declaration.oauth,

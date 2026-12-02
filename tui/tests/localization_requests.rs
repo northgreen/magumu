@@ -112,8 +112,11 @@ async fn check_requests() {
         .scope_root("test.locale", vec![CONTROL.into()])
         .await
         .unwrap();
-    let control =
-        LocaleControlClient::new(scope.require(CONTROL).await.unwrap(), scope.context()).unwrap();
+    let control = LocaleControlClient::new(
+        scope.require(CONTROL).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let model = components::model::client(app.clone(), "demo");
     for language in [Locale::Chinese, Locale::English] {
         let status = control.status().await.unwrap().unwrap();
@@ -190,7 +193,8 @@ async fn read_request(stream: &mut TcpStream) -> Value {
         let count = stream.read(&mut block).await.unwrap();
         assert!(count > 0);
         bytes.extend_from_slice(&block[..count]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        {
             break end + 4;
         }
     };

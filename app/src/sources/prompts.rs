@@ -143,7 +143,8 @@ impl Catalog {
     }
     fn roots(&self, trusted: bool) -> Vec<(PathBuf, PathBuf)> {
         // 角色模板已使用 prompts；独立目录避免将 system_prompt_file 误作预设。
-        let mut roots = vec![(self.global.join("presets"), self.global.clone())];
+        let mut roots =
+            vec![(self.global.join("presets"), self.global.clone())];
         if trusted {
             roots.push((
                 self.project.root.join(".magumu/presets"),
@@ -152,7 +153,11 @@ impl Catalog {
         }
         roots
     }
-    fn discover(&self, generation: u64, trusted: bool) -> SourceResult<Snapshot> {
+    fn discover(
+        &self,
+        generation: u64,
+        trusted: bool,
+    ) -> SourceResult<Snapshot> {
         let mut prompts: Vec<Metadata> = vec![];
         let mut conflicts = vec![];
         let mut budget = 4096;
@@ -161,13 +166,20 @@ impl Catalog {
             if root.symlink_metadata().is_ok() {
                 super::files::trusted_path(&root, &anchor)?;
             }
-            for path in super::skills::document::discover_documents(&root, &mut budget, true)? {
-                let (header, canonical) = super::skills::document::frontmatter(&path, &root)?;
+            for path in super::skills::document::discover_documents(
+                &root,
+                &mut budget,
+                true,
+            )? {
+                let (header, canonical) =
+                    super::skills::document::frontmatter(&path, &root)?;
                 if !seen.insert(canonical.clone()) {
                     continue;
                 }
                 let metadata = parse(&header, &canonical)?.0;
-                if let Some(winner) = prompts.iter().find(|p| p.name == metadata.name) {
+                if let Some(winner) =
+                    prompts.iter().find(|p| p.name == metadata.name)
+                {
                     conflicts.push(format!(
                         "{}: {} <- {}",
                         metadata.name, winner.location, metadata.location
@@ -175,7 +187,10 @@ impl Catalog {
                     continue;
                 }
                 if prompts.len() >= 256 {
-                    return Err(SourceError::new(SourceErrorKind::TooLarge, &root));
+                    return Err(SourceError::new(
+                        SourceErrorKind::TooLarge,
+                        &root,
+                    ));
                 }
                 prompts.push(metadata);
             }
@@ -202,11 +217,10 @@ impl Catalog {
                 "提示词目录已重载，候选失效".into(),
             ));
         }
-        let metadata = visible
-            .prompts
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| magumu_agent::Error::Unknown(format!("prompt:{name}")))?;
+        let metadata =
+            visible.prompts.iter().find(|p| p.name == name).ok_or_else(
+                || magumu_agent::Error::Unknown(format!("prompt:{name}")),
+            )?;
         let path = Path::new(&metadata.location);
         let roots = self.roots(self.current.borrow().trusted);
         let root = roots
@@ -214,9 +228,13 @@ impl Catalog {
             .filter_map(|(r, _)| r.canonicalize().ok())
             .find(|r| path.starts_with(r))
             .ok_or_else(|| {
-                source_error(SourceError::new(SourceErrorKind::OutsideTrustedRoot, path))
+                source_error(SourceError::new(
+                    SourceErrorKind::OutsideTrustedRoot,
+                    path,
+                ))
             })?;
-        let (text, canonical) = super::files::read_text(path, &root).map_err(source_error)?;
+        let (text, canonical) =
+            super::files::read_text(path, &root).map_err(source_error)?;
         let (actual, body) = parse(&text, &canonical).map_err(source_error)?;
         if &actual != metadata {
             return Err(magumu_agent::Error::InvalidTransition(
@@ -226,7 +244,11 @@ impl Catalog {
         expand_arguments(metadata, body, args)
     }
 }
-fn expand_arguments(metadata: &Metadata, body: &str, args: &str) -> magumu_agent::Result<String> {
+fn expand_arguments(
+    metadata: &Metadata,
+    body: &str,
+    args: &str,
+) -> magumu_agent::Result<String> {
     let tokens = magumu_tui::command_syntax::tokenize(args);
     if tokens.len() > metadata.parameters.len()
         || tokens
@@ -244,7 +266,10 @@ fn expand_arguments(metadata: &Metadata, body: &str, args: &str) -> magumu_agent
             .map(|t| t.value.clone())
             .or_else(|| parameter.default.clone())
             .ok_or_else(|| {
-                magumu_agent::Error::InvalidArguments(format!("提示词缺少参数：{}", parameter.name))
+                magumu_agent::Error::InvalidArguments(format!(
+                    "提示词缺少参数：{}",
+                    parameter.name
+                ))
             })?;
         values.insert(parameter.name.as_str(), value);
     }
@@ -254,10 +279,13 @@ fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Metadata, &'a str)> {
     if super::formats::org(path) {
         let (mut fields, body) = super::formats::org_header(text, path)?;
         let name = fields.remove("name").ok_or_else(|| invalid(path))?;
-        let description = fields.remove("description").ok_or_else(|| invalid(path))?;
+        let description =
+            fields.remove("description").ok_or_else(|| invalid(path))?;
         let parameters = fields
             .remove("parameters")
-            .map(|value| serde_yaml::from_str(&value).map_err(|_| invalid(path)))
+            .map(|value| {
+                serde_yaml::from_str(&value).map_err(|_| invalid(path))
+            })
             .transpose()?
             .unwrap_or_default();
         return Ok((
@@ -284,8 +312,8 @@ fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Metadata, &'a str)> {
             return Err(invalid(path));
         }
         if line.trim_end() == "---" {
-            let header: Header =
-                serde_yaml::from_str(&text[start..offset]).map_err(|_| invalid(path))?;
+            let header: Header = serde_yaml::from_str(&text[start..offset])
+                .map_err(|_| invalid(path))?;
             return Ok((validate(header, path)?, &text[offset + line.len()..]));
         }
         offset += line.len();
@@ -360,12 +388,14 @@ pub fn expand_template(
             output.push_str("}}");
             rest = tail;
         } else if let Some(tail) = rest.strip_prefix("{{") {
-            let end = tail
-                .find("}}")
-                .ok_or_else(|| magumu_agent::Error::InvalidArguments("模板占位符未闭合".into()))?;
+            let end = tail.find("}}").ok_or_else(|| {
+                magumu_agent::Error::InvalidArguments("模板占位符未闭合".into())
+            })?;
             let name = &tail[..end];
             let value = values.get(name).ok_or_else(|| {
-                magumu_agent::Error::InvalidArguments(format!("模板参数未声明：{name}"))
+                magumu_agent::Error::InvalidArguments(format!(
+                    "模板参数未声明：{name}"
+                ))
             })?;
             output.push_str(value);
             rest = &tail[end + 2..];

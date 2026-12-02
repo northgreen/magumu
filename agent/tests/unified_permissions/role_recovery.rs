@@ -30,9 +30,9 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
                 config.clone(),
                 BTreeMap::from([(
                     "test".into(),
-                    Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
-                        Ok(complete()),
-                    ])))) as Rc<dyn Model>,
+                    Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(
+                        complete(),
+                    )])))) as Rc<dyn Model>,
                 )]),
                 Tools::default(),
                 journal,
@@ -86,7 +86,10 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
                 BTreeMap::from([(
                     "test".into(),
                     Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
-                        Ok(vec![ModelEvent::Call(patch()), ModelEvent::Finished]),
+                        Ok(vec![
+                            ModelEvent::Call(patch()),
+                            ModelEvent::Finished,
+                        ]),
                         Ok(complete()),
                     ])))) as Rc<dyn Model>,
                 )]),
@@ -127,7 +130,8 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
                 std::fs::read_to_string(dir.path().join("a")).unwrap(),
                 "before"
             );
-            let failure = state.tools.iter().find(|tool| tool.agent == child).unwrap();
+            let failure =
+                state.tools.iter().find(|tool| tool.agent == child).unwrap();
             assert!(matches!(
                 &failure.error,
                 Some(Error::PermissionRejected(PermissionDenied {
@@ -136,9 +140,11 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
                     ..
                 }))
             ));
-            assert!(state.approval.audit.iter().any(|audit| audit.agent == child
-                && audit.source == "role"
-                && audit.decision == "deny"));
+            assert!(
+                state.approval.audit.iter().any(|audit| audit.agent == child
+                    && audit.source == "role"
+                    && audit.decision == "deny")
+            );
             client.shutdown().await.unwrap();
         })
         .await;

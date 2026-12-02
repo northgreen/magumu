@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 #[schemars(transform = rule_schema)]
 pub struct RetryRule {
     /// 稳定规则标识，1..=64 字节，限 ASCII 字母、数字、下划线和短横线
-    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9_-]+$"))]
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[A-Za-z0-9_-]+$")
+    )]
     pub id: String,
     /// HTTP 状态集合；省略时此条件中立，401/403 永远禁止重试
     #[serde(default)]
@@ -72,7 +75,8 @@ fn rule_schema(schema: &mut schemars::Schema) {
 }
 
 fn http_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let statuses: Vec<u16> = (400..=599).filter(|v| retry_http_status(*v)).collect();
+    let statuses: Vec<u16> =
+        (400..=599).filter(|v| retry_http_status(*v)).collect();
     serde_json::json!({
         "type": ["array", "null"], "minItems": 1, "maxItems": 200,
         "items": {"type": "integer", "enum": statuses}, "default": null
@@ -125,7 +129,9 @@ impl RetryRule {
                     || values.iter().any(|v| !retry_http_status(*v))
             })
             || self.code.as_ref().is_some_and(|values| {
-                values.is_empty() || values.len() > 32 || values.iter().any(|v| !valid_code(v))
+                values.is_empty()
+                    || values.len() > 32
+                    || values.iter().any(|v| !valid_code(v))
             })
         {
             return Err(invalid());
@@ -136,7 +142,8 @@ impl RetryRule {
         let attempts = self.max_attempts.unwrap_or(policy.max_attempts);
         let initial = self.initial_delay_ms.unwrap_or(policy.initial_delay_ms);
         let maximum = self.max_delay_ms.unwrap_or(policy.max_delay_ms);
-        let valid_delay = initial > 0 && initial <= maximum && maximum <= 3600000;
+        let valid_delay =
+            initial > 0 && initial <= maximum && maximum <= 3600000;
         if !(1..=10).contains(&attempts) || !valid_delay {
             return Err(invalid());
         }

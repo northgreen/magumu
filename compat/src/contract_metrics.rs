@@ -39,7 +39,8 @@ impl Sample {
     pub(super) fn finish(self, interface: &InterfaceId, method: &str) {
         let visits = VISITS.with(Cell::get) - self.before;
         let mut methods = METHODS.lock().expect("output metrics");
-        let key = format!("{}.{}.{}", interface.namespace, interface.name, method);
+        let key =
+            format!("{}.{}.{}", interface.namespace, interface.name, method);
         if methods.len() >= 256 && !methods.contains_key(&key) {
             return;
         }

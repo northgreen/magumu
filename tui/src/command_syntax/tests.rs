@@ -3,7 +3,10 @@ use super::*;
 fn syntax() -> CommandSyntax {
     CommandSyntax::sequence(vec![
         ArgumentSpec::required("path", ArgumentKind::Text),
-        ArgumentSpec::required("tail", ArgumentKind::RawTail { attachments: false }),
+        ArgumentSpec::required(
+            "tail",
+            ArgumentKind::RawTail { attachments: false },
+        ),
     ])
 }
 #[test]
@@ -80,7 +83,8 @@ fn invalid_edits_and_control_characters_are_rejected() {
 }
 #[test]
 fn repeated_and_mutually_exclusive_options_are_rejected() {
-    let value = ArgumentSpec::required("N", ArgumentKind::Integer { min: 1, max: 8 });
+    let value =
+        ArgumentSpec::required("N", ArgumentKind::Integer { min: 1, max: 8 });
     let syntax = CommandSyntax {
         routes: vec![Route {
             arguments: vec![],

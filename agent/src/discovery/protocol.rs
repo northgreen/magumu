@@ -3,8 +3,8 @@
 use super::{Candidates, DiscoverySettings};
 use crate::{ModelTimeouts, Result};
 use composition_compat::{
-    ComponentValue, Contract, ExportObject, GuestContext, InterfaceId, LocalExecutor, Object,
-    ObjectRef, component_interface,
+    ComponentValue, Contract, ExportObject, GuestContext, InterfaceId,
+    LocalExecutor, Object, ObjectRef, component_interface,
 };
 use std::rc::Rc;
 
@@ -30,7 +30,11 @@ pub struct Request {
 pub struct Discovery {
     audit: crate::network_audit::Client,
 }
-#[component_interface(namespace = "api", name = "discovery_template", version = 2)]
+#[component_interface(
+    namespace = "api",
+    name = "discovery_template",
+    version = 2
+)]
 impl Discovery {
     /// 声明认证和分页方式；不联网。未知 Adapter 可实现同一协议。
     pub fn describe(&self) -> composition_compat::Result<Description> {
@@ -44,13 +48,21 @@ impl Discovery {
         &self,
         context: GuestContext,
         request: Request,
-        cancellation: ObjectRef<crate::components::control::CancellationService>,
+        cancellation: ObjectRef<
+            crate::components::control::CancellationService,
+        >,
     ) -> composition_compat::Result<Result<Candidates>> {
-        let cancel = crate::components::control::CancellationServiceClient::new(
-            cancellation.object,
-            context,
-        )?;
-        let result = super::http::discover_audited(request, Some(&self.audit), Some(&cancel)).await;
+        let cancel =
+            crate::components::control::CancellationServiceClient::new(
+                cancellation.object,
+                context,
+            )?;
+        let result = super::http::discover_audited(
+            request,
+            Some(&self.audit),
+            Some(&cancel),
+        )
+        .await;
         Ok(result)
     }
 }

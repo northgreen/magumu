@@ -69,7 +69,8 @@ fn directions_splits_merges_cycles_and_subgraphs_keep_every_arrow() {
         );
         let text = render(&source);
         assert_eq!(arrows(&text), 5, "{direction}\n{text}");
-        for label in ["开始", "判断", "处理", "跳过", "结束", "是", "否"] {
+        for label in ["开始", "判断", "处理", "跳过", "结束", "是", "否"]
+        {
             assert!(text.contains(label), "missing {label}\n{text}");
         }
     }

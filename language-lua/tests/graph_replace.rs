@@ -50,7 +50,8 @@ const SOURCE: &str = r#"return function(ctx,input)
 end"#;
 
 #[tokio::test]
-async fn graph_replace_keeps_old_vm_state_on_failure_and_publishes_new_instance_once() {
+async fn graph_replace_keeps_old_vm_state_on_failure_and_publishes_new_instance_once()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_replace())
         .await;
@@ -61,7 +62,8 @@ async fn check_replace() {
     let authority = GraphAuthority::new(app.clone());
     let scope = app.scope_root("graph-owner", vec![]).await.unwrap();
     let grant = authority.approve_graph_control(scope.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, scope.context()).unwrap();
+    let graph =
+        GraphControlClient::new(grant.control.object, scope.context()).unwrap();
     let revision = graph.define(0, definition(SOURCE)).await.unwrap().unwrap();
     let candidate = graph
         .prepare(revision, "replace".into(), Value::String("old".into()))
@@ -69,7 +71,8 @@ async fn check_replace() {
         .unwrap()
         .unwrap();
     graph.mount(revision, candidate).await.unwrap().unwrap();
-    let old_binding = app.provider("app.replace_test/v1").await.unwrap().unwrap();
+    let old_binding =
+        app.provider("app.replace_test/v1").await.unwrap().unwrap();
     let caller = app
         .scope_root("reader", vec!["app.replace_test/v1".into()])
         .await
@@ -84,7 +87,9 @@ async fn check_replace() {
     let revision = graph
         .define(
             revision,
-            definition("return function(ctx,input) error('candidate failure') end"),
+            definition(
+                "return function(ctx,input) error('candidate failure') end",
+            ),
         )
         .await
         .unwrap()
@@ -116,7 +121,8 @@ async fn check_replace() {
         .unwrap()
         .unwrap();
     graph.replace(revision, candidate).await.unwrap().unwrap();
-    let new_binding = app.provider("app.replace_test/v1").await.unwrap().unwrap();
+    let new_binding =
+        app.provider("app.replace_test/v1").await.unwrap().unwrap();
     assert_ne!(old_binding, new_binding);
     let caller = app
         .scope_root("new-reader", vec!["app.replace_test/v1".into()])

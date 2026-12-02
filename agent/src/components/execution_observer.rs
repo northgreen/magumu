@@ -43,7 +43,10 @@ impl Observer {
         ))
     }
     /// 转交远端文字增量，不伪造模型请求或供应商usage。
-    pub async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
+    pub async fn text(
+        &self,
+        text: String,
+    ) -> composition_compat::Result<Result<()>> {
         Ok(self
             .send(crate::runner::WorkerEvent::Delta {
                 run: self.run,
@@ -98,7 +101,12 @@ impl Observer {
             .map_err(|_| Error::Interrupted)
     }
 
-    async fn authorize(&self, id: String, kind: String, input: Data) -> Result<bool> {
+    async fn authorize(
+        &self,
+        id: String,
+        kind: String,
+        input: Data,
+    ) -> Result<bool> {
         let Some(spec) = self.bridge.clone() else {
             return Ok(false);
         };
@@ -112,20 +120,29 @@ impl Observer {
                     Error::Protocol(error.to_string()))?,
             }),
         };
-        let decision =
-            super::policy::authorize(&self.client, self.run, spec.clone(), call.clone(), false)
-                .await?;
+        let decision = super::policy::authorize(
+            &self.client,
+            self.run,
+            spec.clone(),
+            call.clone(),
+            false,
+        )
+        .await?;
         let answer = match decision {
             super::policy::Decision::Allowed => return Ok(true),
-            super::policy::Decision::Wait(answer) => answer.wait(&self.cancel).await?,
+            super::policy::Decision::Wait(answer) => {
+                answer.wait(&self.cancel).await?
+            }
             _ => return Ok(false),
         };
-        if !matches!(answer, super::policy::Answer::Approval { allowed: true }) {
+        if !matches!(answer, super::policy::Answer::Approval { allowed: true })
+        {
             return Ok(false);
         }
         // 真实角色、task ceiling、字段规则和lease在人工回答后重新复核。
         Ok(matches!(
-            super::policy::authorize(&self.client, self.run, spec, call, true).await?,
+            super::policy::authorize(&self.client, self.run, spec, call, true)
+                .await?,
             super::policy::Decision::Allowed
         ))
     }

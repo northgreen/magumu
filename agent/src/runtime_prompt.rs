@@ -7,7 +7,9 @@ use std::time::SystemTime;
 pub const TEMPLATE: &str = include_str!("../prompts/runtime-context.md");
 
 /// 随实际目标冻结的数据；不参与稳定 system 前缀的正文组装。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "agent.runtime_prompt", version = 1)]
 pub struct RuntimePrompt {
     /// 应用启动时冻结的 UTC 日期，格式为 YYYY-MM-DD。
@@ -84,7 +86,8 @@ fn render_slots(template: &str, slots: &[(&str, &str)]) -> String {
     let mut output = String::new();
     while let Some((before, after)) = remaining.split_once("{{") {
         output.push_str(before);
-        let (name, rest) = after.split_once("}}").expect("embedded slot terminator");
+        let (name, rest) =
+            after.split_once("}}").expect("embedded slot terminator");
         let value = slots
             .iter()
             .find(|(key, _)| *key == name)
@@ -103,7 +106,10 @@ pub fn model_filename(model: &str) -> String {
     use std::fmt::Write;
     let mut name = String::new();
     for byte in model.bytes() {
-        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_') {
+        if byte.is_ascii_lowercase()
+            || byte.is_ascii_digit()
+            || matches!(byte, b'-' | b'_')
+        {
             name.push(char::from(byte));
         } else {
             write!(name, "%{byte:02X}").expect("string write");
@@ -121,7 +127,8 @@ pub fn model_filename(model: &str) -> String {
     if name.len() > 230 {
         use sha2::{Digest, Sha256};
         name.truncate(160);
-        write!(name, "--{:x}", Sha256::digest(model.as_bytes())).expect("string write");
+        write!(name, "--{:x}", Sha256::digest(model.as_bytes()))
+            .expect("string write");
     }
     name.push_str(".md");
     name

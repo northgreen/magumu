@@ -67,7 +67,11 @@ impl TrustStore {
     }
 
     /// 仅对匹配路径/名称的批准签发租约；旧代次先撤销，不因重新批准复活
-    pub fn grant(&mut self, path: Option<&Path>, name: &str) -> Result<Option<CapabilityGrant>> {
+    pub fn grant(
+        &mut self,
+        path: Option<&Path>,
+        name: &str,
+    ) -> Result<Option<CapabilityGrant>> {
         let Some(path) = path else {
             return Ok(None);
         };
@@ -92,7 +96,12 @@ impl TrustStore {
             grant.revoke();
         }
         let grant = if let Some(file) = &self.path {
-            storage::persistent_grant(file.clone(), path.clone(), name.into(), generation)?
+            storage::persistent_grant(
+                file.clone(),
+                path.clone(),
+                name.into(),
+                generation,
+            )?
         } else {
             CapabilityGrant::default()
         };
@@ -146,7 +155,10 @@ impl Manager {
     pub async fn approve_full_product(&self, path: &Path) -> Result<String> {
         let path = tokio::fs::canonicalize(path).await?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
-        let config = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
+        let config = ComponentConfig::parse(
+            &source,
+            path.parent().unwrap_or(Path::new(".")),
+        )?;
         self.trust
             .borrow_mut()
             .approve_canonical(path, config.name.clone())?;

@@ -23,7 +23,9 @@ fn missing_null_wrong_type_are_distinct() {
         ),
         (FieldTest::Regex("^ok$".into()), [false, false, false, true]),
     ] {
-        let compiled = CompiledRules::compile(&[rule(Effect::ConditionalDeny, test)]).unwrap();
+        let compiled =
+            CompiledRules::compile(&[rule(Effect::ConditionalDeny, test)])
+                .unwrap();
         for (input, expected) in [
             json!({}),
             json!({"path":null}),
@@ -90,9 +92,15 @@ fn invalid_rules_fail_at_compile_boundary() {
         FieldTest::Enum(vec![]),
         FieldTest::Regex("a".repeat(4097)),
     ] {
-        assert!(CompiledRules::compile(&[rule(Effect::ConditionalAllow, test)]).is_err());
+        assert!(
+            CompiledRules::compile(&[rule(Effect::ConditionalAllow, test)])
+                .is_err()
+        );
     }
-    assert!(CompiledRules::compile(&[rule(Effect::Allow, FieldTest::Missing)]).is_err());
+    assert!(
+        CompiledRules::compile(&[rule(Effect::Allow, FieldTest::Missing)])
+            .is_err()
+    );
 }
 
 #[test]
@@ -102,16 +110,23 @@ fn canonical_builtin_paths_cannot_be_hidden_behind_symlinks() {
     std::fs::write(root.join("secret"), "data").unwrap();
     let mut rule = rule(
         Effect::ConditionalDeny,
-        FieldTest::Eq(Scalar::String(root.join("secret").to_str().unwrap().into())),
+        FieldTest::Eq(Scalar::String(
+            root.join("secret").to_str().unwrap().into(),
+        )),
     );
     rule.tool = "fs.read".into();
     let compiled = CompiledRules::compile(&[rule]).unwrap();
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(root.join("secret"), root.join("alias")).unwrap();
+        std::os::unix::fs::symlink(root.join("secret"), root.join("alias"))
+            .unwrap();
         assert!(
             compiled
-                .matches("fs.read", &json!({"arguments":{"path":"alias"}}), &root)
+                .matches(
+                    "fs.read",
+                    &json!({"arguments":{"path":"alias"}}),
+                    &root
+                )
                 .unwrap()
                 .unwrap()
                 .denied
@@ -129,7 +144,11 @@ fn canonical_builtin_paths_cannot_be_hidden_behind_symlinks() {
     }
     assert!(
         compiled
-            .matches("fs.read", &json!({"arguments":{"path":"../secret"}}), &root)
+            .matches(
+                "fs.read",
+                &json!({"arguments":{"path":"../secret"}}),
+                &root
+            )
             .is_err()
     );
 }

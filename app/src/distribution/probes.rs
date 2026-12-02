@@ -3,9 +3,13 @@ use super::{Error, component::probe_failure};
 use composition_host::Application;
 
 /// 发现真实目录并逐格式通过固定DTO读取Unicode指令，失败仍关闭调用Scope。
-pub(super) async fn read_documents(application: &Application) -> Result<(), Error> {
+pub(super) async fn read_documents(
+    application: &Application,
+) -> Result<(), Error> {
     use composition_compat::ExportObject;
-    use magumu_document_reader::{DocumentReader, DocumentReaderClient, Input, Kind};
+    use magumu_document_reader::{
+        DocumentReader, DocumentReaderClient, Input, Kind,
+    };
     let interface = DocumentReader::interface_id().key();
     let scope = application
         .scope_root("official.documents.check", vec![interface.clone()])
@@ -36,7 +40,10 @@ pub(super) async fn read_documents(application: &Application) -> Result<(), Erro
                 .await
                 .map_err(Error::Abi)?
                 .map_err(|failure| {
-                    probe_failure("magumu_document_formats_module", format!("{failure:?}"))
+                    probe_failure(
+                        "magumu_document_formats_module",
+                        format!("{failure:?}"),
+                    )
                 })?;
             if output.body != text
                 || output.metadata.is_some()
@@ -56,7 +63,9 @@ pub(super) async fn read_documents(application: &Application) -> Result<(), Erro
     closed
 }
 
-pub(super) async fn read_syntax(application: &Application) -> Result<(), Error> {
+pub(super) async fn read_syntax(
+    application: &Application,
+) -> Result<(), Error> {
     use magumu_tool_presenter::syntax::{INTERFACE, Request, SyntaxClient};
     let scope = application
         .scope_root("official.syntax.check", vec![INTERFACE.into()])
@@ -64,7 +73,8 @@ pub(super) async fn read_syntax(application: &Application) -> Result<(), Error> 
         .map_err(Error::Abi)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(Error::Abi)?;
-        let client = SyntaxClient::new(object, scope.context()).map_err(Error::Abi)?;
+        let client =
+            SyntaxClient::new(object, scope.context()).map_err(Error::Abi)?;
         let source = "fn main() { let value = 42; }";
         let lines = client
             .highlight(Request {
@@ -78,12 +88,13 @@ pub(super) async fn read_syntax(application: &Application) -> Result<(), Error> 
             .iter()
             .flat_map(|line| line.spans.iter().map(|span| span.text.as_str()))
             .collect();
-        let highlighted = lines.iter().flat_map(|line| &line.spans).any(|span| {
-            span.style
-                .groups
-                .iter()
-                .any(|group| group == "syntax.keyword")
-        });
+        let highlighted =
+            lines.iter().flat_map(|line| &line.spans).any(|span| {
+                span.style
+                    .groups
+                    .iter()
+                    .any(|group| group == "syntax.keyword")
+            });
         if text != source || !highlighted {
             return Err(probe_failure(
                 "magumu_syntax_module",
@@ -100,20 +111,24 @@ pub(super) async fn read_syntax(application: &Application) -> Result<(), Error> 
 
 pub(super) async fn read_vcs(application: &Application) -> Result<(), Error> {
     use magumu_agent::vcs::{DIRECTORY, DirectoryClient};
-    let directory = tempfile::tempdir()
-        .map_err(|source| super::io_error(std::path::Path::new("<vcs-probe>"), source))?;
+    let directory = tempfile::tempdir().map_err(|source| {
+        super::io_error(std::path::Path::new("<vcs-probe>"), source)
+    })?;
     let scope = application
         .scope_root("official.vcs.check", vec![DIRECTORY.into()])
         .await
         .map_err(Error::Abi)?;
     let result = async {
         let object = scope.require(DIRECTORY).await.map_err(Error::Abi)?;
-        let client = DirectoryClient::new(object, scope.context()).map_err(Error::Abi)?;
+        let client = DirectoryClient::new(object, scope.context())
+            .map_err(Error::Abi)?;
         let found = client
             .probe(directory.path().to_owned().into())
             .await
             .map_err(Error::Abi)?
-            .map_err(|failure| probe_failure("magumu_vcs_module", format!("{failure:?}")))?;
+            .map_err(|failure| {
+                probe_failure("magumu_vcs_module", format!("{failure:?}"))
+            })?;
         if found.is_some() {
             return Err(probe_failure(
                 "magumu_vcs_module",

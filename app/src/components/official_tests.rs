@@ -15,7 +15,8 @@ fn one_frozen_open_reuses_code_and_rejects_changed_source_and_candidate() {
         root.join("dual-components"),
     );
     let source = include_str!("../../../dual-components-module/src/lib.rs");
-    let (library, _) = fixture.build_with_dependencies("official_reuse", source, &dependency);
+    let (library, _) =
+        fixture.build_with_dependencies("official_reuse", source, &dependency);
     let artifact = artifact(&library);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -29,7 +30,8 @@ fn artifact(library: &Path) -> ModuleArtifact {
     let executable = root.join("host");
     std::fs::write(&executable, "fixed test host").unwrap();
     let bytes = std::fs::read(library).unwrap();
-    let filename = format!("modules/{}", library.file_name().unwrap().to_str().unwrap(),);
+    let filename =
+        format!("modules/{}", library.file_name().unwrap().to_str().unwrap(),);
     std::fs::create_dir(root.join("modules")).unwrap();
     std::fs::copy(library, root.join(&filename)).unwrap();
     #[cfg(unix)]
@@ -71,7 +73,9 @@ fn artifact(library: &Path) -> ModuleArtifact {
 }
 
 async fn reuse(artifact: ModuleArtifact) {
-    use composition_dual_components::{Deployment, DeploymentInputs, EchoInputs, GreeterInputs};
+    use composition_dual_components::{
+        Deployment, DeploymentInputs, EchoInputs, GreeterInputs,
+    };
     let app = Application::new();
     app.start().await.unwrap();
     let authority = composition_host::graph::GraphAuthority::new(app.clone());
@@ -92,7 +96,8 @@ async fn reuse(artifact: ModuleArtifact) {
     .clone();
     // SAFETY: 唯一测试模块引用正式业务 crate，仍通过摘要与完整工厂协议。
     let (definition, library) =
-        unsafe { artifact.open_definition(&app, inputs.clone()).await }.unwrap();
+        unsafe { artifact.open_definition(&app, inputs.clone()).await }
+            .unwrap();
     let image = library.image_path().unwrap().to_owned();
     let config = official_config(
         "reuse-fixture",
@@ -137,7 +142,8 @@ async fn reuse(artifact: ModuleArtifact) {
     assert!(matches!(mismatch, Err(Error::Configuration(_))));
 
     let mut changed = config.clone();
-    let ComponentTarget::Assembly { definition, .. } = &mut changed.target else {
+    let ComponentTarget::Assembly { definition, .. } = &mut changed.target
+    else {
         unreachable!()
     };
     definition.provides[0]

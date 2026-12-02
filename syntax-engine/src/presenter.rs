@@ -10,18 +10,25 @@ pub struct ToolPresenter {
     highlighter: Highlighter,
 }
 
-#[component_interface(namespace = "ui", name = "tool_presenter", version = 2, portable)]
+#[component_interface(
+    namespace = "ui",
+    name = "tool_presenter",
+    version = 2,
+    portable
+)]
 impl ToolPresenter {
     /// 复用唯一投影，在有界计算线程生成语义组，不读取文件或执行工具。
     /// 无效请求仍返回原类型化错误；完成及取消均等待工作线程排空。
     pub async fn project(
         &self,
         request: magumu_tool_presenter::Request,
-    ) -> composition_compat::Result<magumu_tool_presenter::document::Document> {
+    ) -> composition_compat::Result<magumu_tool_presenter::document::Document>
+    {
         let highlighter = self.highlighter.clone();
-        magumu_tool_presenter::project_highlighted(request, move |source, language| {
-            highlighter.code(source, language)
-        })
+        magumu_tool_presenter::project_highlighted(
+            request,
+            move |source, language| highlighter.code(source, language),
+        )
         .await
     }
 }

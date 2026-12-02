@@ -41,8 +41,11 @@ where
     let session = coordinator.open().await.map_err(foreign)?;
     let loaded = crate::loader::Loaded::open(&app, &module).await?;
     let image = loaded.image_path().expect("isolated image").to_owned();
-    let endpoint =
-        crate::endpoint::Endpoint::streams(&app, Box::pin(streams.0), Box::pin(streams.1));
+    let endpoint = crate::endpoint::Endpoint::streams(
+        &app,
+        Box::pin(streams.0),
+        Box::pin(streams.1),
+    );
     let result = loaded
         .client
         .serve(

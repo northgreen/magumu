@@ -2,12 +2,16 @@
 //! 判断框采用完整多行方框与菱形角，参考beautiful-mermaid的视觉约定
 //! 不复制其实现；特殊形状和特殊边仍走原后端完整路径
 use super::cells::Canvas;
-use super::flowchart_layout::{horizontal_entry, separate_subgraph_titles, source_connection};
+use super::flowchart_layout::{
+    horizontal_entry, separate_subgraph_titles, source_connection,
+};
 use figurehead::core::{
-    Database, Direction, EdgeType, LayoutAlgorithm, NodeShape, Parser, wrap_label,
+    Database, Direction, EdgeType, LayoutAlgorithm, NodeShape, Parser,
+    wrap_label,
 };
 use figurehead::plugins::flowchart::{
-    FlowchartDatabase, FlowchartLayoutAlgorithm, FlowchartParser, LayoutConfig, PositionedEdge,
+    FlowchartDatabase, FlowchartLayoutAlgorithm, FlowchartParser, LayoutConfig,
+    PositionedEdge,
 };
 use unicode_width::UnicodeWidthStr;
 type Point = (usize, usize);
@@ -40,7 +44,10 @@ pub(super) fn render(source: &str) -> Option<Result<String, super::Failure>> {
 
 fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
     let config = LayoutConfig {
-        rank_sep: if matches!(db.direction(), Direction::LeftRight | Direction::RightLeft) {
+        rank_sep: if matches!(
+            db.direction(),
+            Direction::LeftRight | Direction::RightLeft
+        ) {
             6
         } else {
             3
@@ -61,14 +68,16 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
     }
     // 上游的节点布局不为边标签保留外侧空间；只扩充所需的有界空白，
     // 最终仍按请求预算检查完整网格，不裁掉长标签。
-    let labels: Vec<_> = db.edges().filter_map(|e| e.label.as_deref()).collect();
+    let labels: Vec<_> =
+        db.edges().filter_map(|e| e.label.as_deref()).collect();
     let label_width = labels
         .iter()
         .flat_map(|s| s.lines())
         .map(UnicodeWidthStr::width)
         .max()
         .unwrap_or(0);
-    let label_height = labels.iter().map(|s| s.lines().count()).max().unwrap_or(0);
+    let label_height =
+        labels.iter().map(|s| s.lines().count()).max().unwrap_or(0);
     if !labels.is_empty() {
         let last_x = layout
             .edges
@@ -81,7 +90,10 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
         layout.height += label_height.saturating_sub(1);
     }
     // 分配前检查，避免先建立超预算画布再回退
-    if layout.width > 512 || layout.height > 512 || layout.width * layout.height > 65_536 {
+    if layout.width > 512
+        || layout.height > 512
+        || layout.width * layout.height > 65_536
+    {
         return Err(());
     }
     let mut canvas = Canvas::new(layout.width, layout.height);
@@ -120,7 +132,8 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
         *occurrence += 1;
         let mut adjusted = edge.clone();
         adjust_endpoints(&mut adjusted, &layout);
-        let mut points = route(&adjusted, horizontal_entry(&adjusted, &layout)?);
+        let mut points =
+            route(&adjusted, horizontal_entry(&adjusted, &layout)?);
         if ensure_clear(&points, &layout, db).is_err() {
             points = super::detour::route(&points, &layout, db)?;
         }
@@ -154,7 +167,11 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
             if line.width() + 2 > n.width || row + 2 >= n.height {
                 return Err(());
             }
-            canvas.text(n.x + (n.width - line.width()) / 2, n.y + 1 + row, line)?;
+            canvas.text(
+                n.x + (n.width - line.width()) / 2,
+                n.y + 1 + row,
+                line,
+            )?;
         }
     }
     for (edge, points) in &routes {
@@ -237,9 +254,23 @@ fn route(edge: &PositionedEdge, horizontal: bool) -> Vec<Point> {
         let to = raw[1];
         if let (Some(j), Some(m)) = (edge.junction, edge.merge_junction) {
             raw = if horizontal {
-                vec![from, (j.0, from.1), (j.0, m.1), (m.0, m.1), (m.0, to.1), to]
+                vec![
+                    from,
+                    (j.0, from.1),
+                    (j.0, m.1),
+                    (m.0, m.1),
+                    (m.0, to.1),
+                    to,
+                ]
             } else {
-                vec![from, (from.0, j.1), (m.0, j.1), (m.0, m.1), (to.0, m.1), to]
+                vec![
+                    from,
+                    (from.0, j.1),
+                    (m.0, j.1),
+                    (m.0, m.1),
+                    (to.0, m.1),
+                    to,
+                ]
             };
         } else if let Some(j) = edge.junction.or(edge.merge_junction) {
             raw = if horizontal {
@@ -296,7 +327,11 @@ fn ensure_clear(
 }
 
 /// 独立方向的子图折叠后，跨边端点绑定到子图而非原始成员
-fn endpoint_matches(db: &FlowchartDatabase, positioned: &str, original: &str) -> bool {
+fn endpoint_matches(
+    db: &FlowchartDatabase,
+    positioned: &str,
+    original: &str,
+) -> bool {
     positioned == original
         || db.get_subgraph(positioned).is_some()
             && db

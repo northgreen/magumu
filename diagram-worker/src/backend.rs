@@ -27,11 +27,14 @@ fn protect_graphemes(source: &str) -> (String, Vec<(String, String)>) {
         }
         let token = loop {
             let base = if run.width() == 2 { 0x20000 } else { 0x100 };
-            let character = char::from_u32(base + nonce).expect("8192字节源码不可能耗尽占位区");
+            let character = char::from_u32(base + nonce)
+                .expect("8192字节源码不可能耗尽占位区");
             nonce += 1;
             let token = character.to_string();
             // 字母占位也可用在上游要求标识符的位置；PUA不满足此约束
-            if character.is_alphabetic() && token.width() == run.width() && !source.contains(&token)
+            if character.is_alphabetic()
+                && token.width() == run.width()
+                && !source.contains(&token)
             {
                 break token;
             }
@@ -50,7 +53,11 @@ fn protect_graphemes(source: &str) -> (String, Vec<(String, String)>) {
 /// 后端 panic 和警告分别映射为 Backend 与 InvalidSource，不吞成部分成功
 pub fn render_in_worker(request: &Request) -> Reply {
     if let Err(failure) = validate(request) {
-        return Reply::failed(request, failure, "Mermaid输入或预算不受支持，保留源码");
+        return Reply::failed(
+            request,
+            failure,
+            "Mermaid输入或预算不受支持，保留源码",
+        );
     }
     let now = std::time::Instant::now();
     // 孤立的零宽字素不能独立占终端单元格；明确拒绝，不能还原后列漂移
@@ -66,16 +73,31 @@ pub fn render_in_worker(request: &Request) -> Reply {
         );
     }
     let (encoded, substitutions) = protect_graphemes(&request.source);
-    let result = std::panic::catch_unwind(|| super::diagnostics::render(&encoded));
+    let result =
+        std::panic::catch_unwind(|| super::diagnostics::render(&encoded));
     let mut text = match result {
         Ok(Ok(text)) => text,
         Ok(Err(failure)) => {
-            return Reply::failed(request, failure, "Mermaid语法或显示网格无法布局");
+            return Reply::failed(
+                request,
+                failure,
+                "Mermaid语法或显示网格无法布局",
+            );
         }
-        Err(_) => return Reply::failed(request, Failure::Backend, "Mermaid后端布局失败"),
+        Err(_) => {
+            return Reply::failed(
+                request,
+                Failure::Backend,
+                "Mermaid后端布局失败",
+            );
+        }
     };
     if now.elapsed().as_millis() > request.options.timeout_ms as u128 {
-        return Reply::failed(request, Failure::Timeout, "Mermaid布局超时，保留源码");
+        return Reply::failed(
+            request,
+            Failure::Timeout,
+            "Mermaid布局超时，保留源码",
+        );
     }
     for (token, replacement) in substitutions {
         text = text.replace(&token, &replacement);

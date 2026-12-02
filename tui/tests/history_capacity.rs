@@ -1,5 +1,7 @@
 //! 本地真实组件调用验证：超长历史、跨范围滚动、双窗口和容量故障恢复
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
+};
 use magumu_agent::*;
 use magumu_tui::{
     Bindings,
@@ -23,7 +25,9 @@ async fn key(desktop: &DesktopSession, code: KeyCode, modifiers: KeyModifiers) {
         .unwrap();
 }
 fn screen(desktop: &DesktopSession) -> String {
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35))
+            .unwrap();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
     terminal
         .backend()
@@ -34,7 +38,8 @@ fn screen(desktop: &DesktopSession) -> String {
         .collect()
 }
 #[tokio::test]
-async fn long_history_is_continuous_and_provider_recovers_from_oversized_line() {
+async fn long_history_is_continuous_and_provider_recovers_from_oversized_line()
+{
     tokio::task::LocalSet::new()
         .run_until(verify_history())
         .await;
@@ -86,11 +91,9 @@ async fn verify_history() {
     assert!(!conversation.offline, "{}", inspect.message);
     assert!(conversation.text.contains("HISTORY_00000"));
     // 全文读取/搜索不受内部范围边界影响，也没有可见分页插入的空行
-    assert!(
-        conversation
-            .text
-            .contains("HISTORY_01023 中文连续原始历史\nHISTORY_01024 中文连续原始历史")
-    );
+    assert!(conversation.text.contains(
+        "HISTORY_01023 中文连续原始历史\nHISTORY_01024 中文连续原始历史"
+    ));
     assert!(screen(&desktop).contains("HISTORY_49999"));
     let buffer = conversation.id;
 
@@ -100,11 +103,9 @@ async fn verify_history() {
     // 从默认输入循环寻找正文焦点，避免依赖内部Window编号
     for _ in 0..8 {
         let view = desktop.inspect().await.unwrap();
-        if view
-            .windows
-            .iter()
-            .any(|window| Some(window.id) == view.focused && window.buffer == buffer)
-        {
+        if view.windows.iter().any(|window| {
+            Some(window.id) == view.focused && window.buffer == buffer
+        }) {
             break;
         }
         key(&desktop, KeyCode::Char('w'), KeyModifiers::CONTROL).await;
@@ -139,7 +140,8 @@ async fn verify_history() {
     prepare(&desktop).await;
     let now = std::time::Instant::now();
     for frame in 1..100 {
-        desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+        desktop
+            .advance_scroll(now + std::time::Duration::from_millis(frame * 33));
     }
     prepare(&desktop).await;
     let before = desktop.inspect().await.unwrap();
@@ -202,7 +204,9 @@ async fn verify_history() {
     let final_state = desktop.inspect().await.unwrap();
     assert!(
         final_state.buffers.iter().any(|entry| {
-            entry.id == buffer && !entry.offline && entry.text.contains("RECOVERED_PROVIDER")
+            entry.id == buffer
+                && !entry.offline
+                && entry.text.contains("RECOVERED_PROVIDER")
         }),
         "{}",
         final_state.message

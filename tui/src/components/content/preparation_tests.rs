@@ -3,7 +3,8 @@ use super::*;
 use magumu_agent::*;
 use std::collections::BTreeMap;
 
-const DIAGRAM: &str = "```mermaid\nflowchart LR\n A[PreparedStart] --> B[PreparedEnd]\n```\n";
+const DIAGRAM: &str =
+    "```mermaid\nflowchart LR\n A[PreparedStart] --> B[PreparedEnd]\n```\n";
 
 #[tokio::test]
 async fn stale_native_projection_cannot_poison_stable_markdown_history() {
@@ -103,12 +104,17 @@ async fn verify() {
     }
 
     // 新批次仍能发现完整正文，经真实renderer准备后恢复，不靠切主题或重跑模型。
-    let preparation = crate::diagram::Preparation::new(state.borrow().diagram_preparation.clone());
+    let preparation = crate::diagram::Preparation::new(
+        state.borrow().diagram_preparation.clone(),
+    );
     let sources = crate::render::content::markdown_sources(&state.borrow());
     assert!(sources.iter().any(|source| source.text == DIAGRAM));
-    let _markdown = crate::render::markdown::prepare_guarded(sources, Some(preparation.clone()))
-        .await
-        .unwrap();
+    let _markdown = crate::render::markdown::prepare_guarded(
+        sources,
+        Some(preparation.clone()),
+    )
+    .await
+    .unwrap();
     let generation = state.borrow().content_generation;
     state.borrow_mut().native_documents.insert(
         source_id,

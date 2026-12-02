@@ -3,7 +3,8 @@ use super::*;
 fn image() -> (tempfile::TempDir, crate::AttachmentStore, crate::ImageRef) {
     let directory = tempfile::tempdir().unwrap();
     let store = crate::AttachmentStore::new(directory.path().into());
-    let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+    let pixels =
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
     let mut bytes = std::io::Cursor::new(Vec::new());
     pixels
         .write_to(&mut bytes, image::ImageFormat::Png)

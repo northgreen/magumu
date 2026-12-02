@@ -148,7 +148,10 @@ fn declarations_cannot_supply_colors_and_nodes_cannot_inline_styles() {
         tree.apply(
             Batch {
                 revision: 0,
-                edits: vec![Edit::Put { node: text(1, "x") }, Edit::Root { id: 1 }]
+                edits: vec![
+                    Edit::Put { node: text(1, "x") },
+                    Edit::Root { id: 1 }
+                ]
             },
             &BTreeSet::new()
         )

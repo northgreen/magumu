@@ -53,7 +53,9 @@ fn interaction_settings_use_the_real_file_schema() {
         json!({"which_key":{"width":15}}),
         json!({"which_key":{"delay_ms":60001}}),
     ] {
-        assert!(magumu::configuration::parse_keymap(&value.to_string()).is_err());
+        assert!(
+            magumu::configuration::parse_keymap(&value.to_string()).is_err()
+        );
     }
 }
 #[test]
@@ -92,7 +94,8 @@ fn default_role_schema_and_check_use_existing_roles_before_startup() {
     assert!(!root.join("home").exists());
 }
 #[test]
-fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() {
+fn schema_and_docs_export_the_declared_documentation_without_starting_the_app()
+{
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
     let output = run(root, &["config", "schema"]);
@@ -116,7 +119,8 @@ fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() 
         schema["properties"]["permissions"]["$ref"],
         "#/definitions/agent/properties/permissions"
     );
-    let permissions = &schema["definitions"]["agent"]["properties"]["permissions"];
+    let permissions =
+        &schema["definitions"]["agent"]["properties"]["permissions"];
     assert_eq!(permissions["default"], serde_json::json!([]));
     assert_eq!(permissions["maxItems"], 128);
     assert!(
@@ -126,7 +130,9 @@ fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() 
             .contains("权限")
     );
     assert_eq!(permissions["examples"][0][0]["effect"], "deny");
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("MUST_NOT_APPEAR"));
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("MUST_NOT_APPEAR")
+    );
     assert!(
         !schema["properties"]
             .as_object()
@@ -148,8 +154,13 @@ fn editor_association_does_not_fetch_remote_schema_or_create_a_session() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut value = serde_json::to_value(Config::demo()).unwrap();
-    value["$schema"] = json!(format!("http://{}/schema", listener.local_addr().unwrap()));
-    std::fs::write(root.join("valid.json"), serde_json::to_vec(&value).unwrap()).unwrap();
+    value["$schema"] =
+        json!(format!("http://{}/schema", listener.local_addr().unwrap()));
+    std::fs::write(
+        root.join("valid.json"),
+        serde_json::to_vec(&value).unwrap(),
+    )
+    .unwrap();
     success(&run(root, &["config", "check", "--config", "valid.json"]));
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -197,7 +208,8 @@ fn standalone_keymap_and_startup_have_real_check_and_documentation_entries() {
         .status
         .success()
     );
-    std::fs::write(root.join("startup.json"), r#"{"log_level":"info"}"#).unwrap();
+    std::fs::write(root.join("startup.json"), r#"{"log_level":"info"}"#)
+        .unwrap();
     success(&run(
         root,
         &[

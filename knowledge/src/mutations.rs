@@ -51,7 +51,10 @@ fn merge_candidates(
     }
     Ok(old)
 }
-pub(crate) fn insert_draft(tx: &Transaction<'_>, draft: &Draft) -> Result<Entry> {
+pub(crate) fn insert_draft(
+    tx: &Transaction<'_>,
+    draft: &Draft,
+) -> Result<Entry> {
     tx.execute("INSERT INTO entries(revision,payload) VALUES(1,'')", [])?;
     let recorded_at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -72,7 +75,8 @@ pub(crate) fn insert_draft(tx: &Transaction<'_>, draft: &Draft) -> Result<Entry>
 }
 
 pub(crate) fn delete_dependents(tx: &Transaction<'_>, key: &str) -> Result<()> {
-    let mut statement = tx.prepare("SELECT id,payload FROM revisions ORDER BY id,revision")?;
+    let mut statement =
+        tx.prepare("SELECT id,payload FROM revisions ORDER BY id,revision")?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
     })?;

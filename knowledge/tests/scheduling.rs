@@ -53,7 +53,9 @@ fn note(store: &KnowledgeStore) -> Entry {
             Draft {
                 kind: EntryKind::Note {
                     session: None,
-                    condition: Some(r#"{"checker":"fixture","arguments":{}}"#.into()),
+                    condition: Some(
+                        r#"{"checker":"fixture","arguments":{}}"#.into(),
+                    ),
                 },
                 content: "观察外部条件".into(),
                 sources: vec![source()],
@@ -97,7 +99,8 @@ async fn paid_failures_do_not_starve_free_ready_publication_or_other_jobs() {
             error: error.clone(),
             calls: RefCell::new(Vec::new()),
         });
-        let worker = runner(store.clone(), model.clone(), checks.clone(), config());
+        let worker =
+            runner(store.clone(), model.clone(), checks.clone(), config());
 
         assert_eq!(worker.run_due().await.unwrap_err(), error);
 
@@ -178,7 +181,8 @@ async fn each_disabled_job_is_skipped_without_blocking_enabled_jobs() {
             JobKind::EvaluateNotes => config.jobs.evaluate_notes = false,
             JobKind::Historian => config.jobs.historian = false,
         }
-        let worker = runner(store.clone(), model.clone(), checks.clone(), config);
+        let worker =
+            runner(store.clone(), model.clone(), checks.clone(), config);
 
         let _ = worker.run_due().await;
         assert_eq!(
@@ -305,7 +309,12 @@ async fn independent_checker_rechecks_pending_while_model_remains_in_flight() {
             EntryState::Pending
         );
         assert!(matches!(
-            store.acquire_lease("verify", "competitor", SystemClock.now_ms(), 100),
+            store.acquire_lease(
+                "verify",
+                "competitor",
+                SystemClock.now_ms(),
+                100
+            ),
             Err(Error::LeaseLost)
         ));
         // 首次Pending已持久化；不解挂模型，只改变外部条件。
@@ -340,8 +349,11 @@ async fn independent_checker_rechecks_pending_while_model_remains_in_flight() {
         shutdown.cancel();
     };
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let (result, ()) =
-            futures_util::future::join(worker.serve(shutdown.clone()), exercise).await;
+        let (result, ()) = futures_util::future::join(
+            worker.serve(shutdown.clone()),
+            exercise,
+        )
+        .await;
         result.unwrap();
     })
     .await
@@ -406,5 +418,6 @@ fn job_switches_are_strict_and_notes_only_need_no_model() {
         historian: false,
     };
     assert!(!config.needs_model());
-    MaintenanceConfig::parse_json(&serde_json::to_string(&config).unwrap()).unwrap();
+    MaintenanceConfig::parse_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
 }

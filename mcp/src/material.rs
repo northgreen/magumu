@@ -1,10 +1,12 @@
 //! 显式资源和提示词选取；服务器文本始终是外部数据，绝无system注入。
 use crate::bridge::{Bridge, protocol};
 use magumu_agent::{Error, Result};
-pub use magumu_mcp_protocol::material::{Entry, Page, PromptMessage, ResourceContent};
+pub use magumu_mcp_protocol::material::{
+    Entry, Page, PromptMessage, ResourceContent,
+};
 use rmcp::model::{
-    ContentBlock, GetPromptRequestParams, PaginatedRequestParams, ReadResourceRequestParams,
-    ResourceContents,
+    ContentBlock, GetPromptRequestParams, PaginatedRequestParams,
+    ReadResourceRequestParams, ResourceContents,
 };
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
@@ -73,7 +75,9 @@ impl Bridge {
                     mime: mime_type,
                     text,
                 }),
-                _ => Err(Error::InvalidOutput("MCP资源载荷类型尚未支持".into())),
+                _ => {
+                    Err(Error::InvalidOutput("MCP资源载荷类型尚未支持".into()))
+                }
             })
             .collect()
     }
@@ -134,7 +138,9 @@ impl Bridge {
             .into_iter()
             .map(|message| {
                 let ContentBlock::Text(text) = message.content else {
-                    return Err(Error::InvalidOutput("MCP提示词载荷类型尚未支持".into()));
+                    return Err(Error::InvalidOutput(
+                        "MCP提示词载荷类型尚未支持".into(),
+                    ));
                 };
                 Ok(PromptMessage {
                     role: match message.role {

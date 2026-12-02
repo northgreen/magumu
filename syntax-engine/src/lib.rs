@@ -7,7 +7,9 @@ pub mod presenter;
 #[allow(dead_code)]
 mod text;
 /// 只供独立 grammar 合同测试检查查询配置，不由普通宿主依赖。
-pub fn configuration(name: &str) -> Option<tree_sitter_highlight::HighlightConfiguration> {
+pub fn configuration(
+    name: &str,
+) -> Option<tree_sitter_highlight::HighlightConfiguration> {
     highlight::configuration(name)
 }
 use magumu_tool_presenter::document;
@@ -44,7 +46,11 @@ pub fn stream(source: &str, language: &str) -> Vec<document::DocumentLine> {
 pub struct Highlighter(Arc<Mutex<RefCell<highlight::Engine>>>);
 impl Highlighter {
     /// 完整代码计算；缓存和查询都绑定此对象，而非 DLL 静态存储。
-    pub fn code(&self, source: &str, name: &str) -> Vec<document::DocumentLine> {
+    pub fn code(
+        &self,
+        source: &str,
+        name: &str,
+    ) -> Vec<document::DocumentLine> {
         let engine = self.0.lock().expect("syntax engine");
         highlight::code_with(&engine, source, name)
             .into_iter()
@@ -52,7 +58,11 @@ impl Highlighter {
             .collect()
     }
     /// 流式尾部计算，保持原 32 行重着色策略。
-    pub fn stream(&self, source: &str, name: &str) -> Vec<document::DocumentLine> {
+    pub fn stream(
+        &self,
+        source: &str,
+        name: &str,
+    ) -> Vec<document::DocumentLine> {
         let engine = self.0.lock().expect("syntax engine");
         highlight::stream_with(&engine, source, name)
             .into_iter()
@@ -67,7 +77,12 @@ pub struct Syntax {
     #[state]
     highlighter: Highlighter,
 }
-#[composition_compat::component_interface(namespace = "ui", name = "syntax", version = 1, portable)]
+#[composition_compat::component_interface(
+    namespace = "ui",
+    name = "syntax",
+    version = 1,
+    portable
+)]
 impl Syntax {
     /// 在组件调用阶段计算；调用方保持此代码代次租约直到结果交付。
     pub async fn highlight(

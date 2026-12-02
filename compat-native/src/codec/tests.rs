@@ -19,7 +19,9 @@ fn independent_golden_frames_fix_envelope_tags_and_binary() {
     ));
     let bytes = b"\x92\x02\x82\xa4kind\xa5Bytes\xa5value\xc4\x03\x00\x80\xff";
     assert_eq!(encode(&Wire::Bytes(vec![0, 128, 255])).unwrap(), bytes);
-    assert!(matches!(decode::<Wire>(bytes).unwrap(), Wire::Bytes(value) if value == [0,128,255]));
+    assert!(
+        matches!(decode::<Wire>(bytes).unwrap(), Wire::Bytes(value) if value == [0,128,255])
+    );
     let pending = b"\x92\x02\x81\xa5state\xa7Pending";
     assert_eq!(encode(&Response::Pending {}).unwrap(), pending);
     let minimum = b"\x92\x02\x82\xa4kind\xa7Integer\xa5value\xd3\x80\x00\x00\x00\x00\x00\x00\x00";
@@ -120,7 +122,9 @@ fn resource_limits_apply_in_both_directions() {
     assert_eq!(scan::validate(&deep), Err(CodecError::Limit("depth")));
     assert!(encode(&Wire::String("a".repeat(MAX_STRING_BYTES + 1))).is_err());
     assert!(encode(&Wire::Bytes(vec![0; MAX_BINARY_BYTES + 1])).is_err());
-    assert!(encode(&Wire::List(vec![Wire::Null; MAX_CONTAINER_ITEMS + 1])).is_err());
+    assert!(
+        encode(&Wire::List(vec![Wire::Null; MAX_CONTAINER_ITEMS + 1])).is_err()
+    );
     assert!(encode(&Wire::Float(f64::NAN)).is_err());
     let mut nested = Wire::Null;
     for _ in 0..128 {
@@ -141,7 +145,8 @@ fn output_budget_checks_headers_before_serializing_children() {
             &self,
             serializer: S,
         ) -> std::result::Result<S::Ok, S::Error> {
-            let _sequence = serializer.serialize_seq(Some(MAX_CONTAINER_ITEMS + 1))?;
+            let _sequence =
+                serializer.serialize_seq(Some(MAX_CONTAINER_ITEMS + 1))?;
             panic!("oversized header must fail before serializing any child");
         }
     }
@@ -186,7 +191,10 @@ fn callback_payload() -> Request {
                 fields: BTreeMap::from([
                     (
                         "stdout".into(),
-                        Wire::String("src/main.rs:31: finished processing input\n".repeat(100)),
+                        Wire::String(
+                            "src/main.rs:31: finished processing input\n"
+                                .repeat(100),
+                        ),
                     ),
                     (
                         "bytes".into(),

@@ -46,7 +46,8 @@ async fn file_repository_and_restricted_http_conditions_observe_real_signals() {
     }).await;
 }
 #[tokio::test]
-async fn unknown_lua_condition_component_uses_typed_protocol_without_shell_capability() {
+async fn unknown_lua_condition_component_uses_typed_protocol_without_shell_capability()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             use composition_compat::{Definition, Loader};

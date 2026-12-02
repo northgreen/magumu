@@ -5,8 +5,14 @@ use magumu_acp::{ModuleLocation, loader::Loaded};
 fn location_requires_absolute_path_and_complete_sha256() {
     assert!(ModuleLocation::new("relative.so".into(), "0".repeat(64)).is_err());
     let directory = tempfile::tempdir().unwrap();
-    assert!(ModuleLocation::new(directory.path().join("module"), "oops".into()).is_err());
-    assert!(ModuleLocation::new(directory.path().join("module"), "z".repeat(64)).is_err());
+    assert!(
+        ModuleLocation::new(directory.path().join("module"), "oops".into())
+            .is_err()
+    );
+    assert!(
+        ModuleLocation::new(directory.path().join("module"), "z".repeat(64))
+            .is_err()
+    );
 }
 #[tokio::test]
 async fn changed_bytes_are_rejected_before_native_loading() {

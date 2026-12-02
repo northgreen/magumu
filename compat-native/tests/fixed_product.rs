@@ -2,8 +2,12 @@
 #![cfg(target_os = "linux")]
 #[path = "performance/fixture.rs"]
 mod fixture;
-use composition_compat::portable::factory::{ComponentModule, ComponentModuleClient};
-use composition_compat::{Contract, Error, ExportObject, Shape, Value, ValueMap};
+use composition_compat::portable::factory::{
+    ComponentModule, ComponentModuleClient,
+};
+use composition_compat::{
+    Contract, Error, ExportObject, Shape, Value, ValueMap,
+};
 use composition_host::Application;
 use composition_native::NativeLibrary;
 
@@ -27,13 +31,17 @@ fn consume_official_presenter() {
         .unwrap();
     assert!(symbols.status.success());
     let symbols = String::from_utf8(symbols.stdout).unwrap();
-    for forbidden in ["magumu_tool_presenter::", "magumu_tui::", "magumu_agent::"] {
+    for forbidden in
+        ["magumu_tool_presenter::", "magumu_tui::", "magumu_agent::"]
+    {
         assert!(
             !symbols.contains(forbidden),
             "静态链接业务实现: {forbidden}"
         );
     }
-    println!("HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_agent symbols");
+    println!(
+        "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_agent symbols"
+    );
     let source = include_str!("../../tool-presenter-module/src/lib.rs");
     let path = fixture.build("official_presenter", source, true);
     if std::env::var("RUNTIME_PROJECT_MODE").as_deref() == Ok("per-thread") {
@@ -44,7 +52,10 @@ fn consume_official_presenter() {
                     .enable_all()
                     .build()
                     .unwrap()
-                    .block_on(tokio::task::LocalSet::new().run_until(exercise(&path, round)));
+                    .block_on(
+                        tokio::task::LocalSet::new()
+                            .run_until(exercise(&path, round)),
+                    );
             })
             .join()
             .unwrap();
@@ -158,7 +169,8 @@ async fn exercise(path: &std::path::Path, round: usize) {
         .await
         .unwrap();
     let object = prepare.require(&key).await.unwrap();
-    let module = ComponentModuleClient::new(object.clone(), prepare.context()).unwrap();
+    let module =
+        ComponentModuleClient::new(object.clone(), prepare.context()).unwrap();
     let schema = module.describe().await.unwrap();
     let inputs = sample(&schema, &schema.methods["inputs"].arguments[0], 0);
     let prepared = app
@@ -179,7 +191,8 @@ async fn exercise(path: &std::path::Path, round: usize) {
         .unwrap();
     let object = scope.require(&contract.interface.key()).await.unwrap();
     assert_eq!(object.fingerprint(), fingerprint);
-    let mut request = sample(&contract, &contract.methods["project"].arguments[0], 0);
+    let mut request =
+        sample(&contract, &contract.methods["project"].arguments[0], 0);
     fields(&mut request).insert("version".into(), Value::Unsigned(2));
     fields(&mut request).insert(
         "content_version".into(),

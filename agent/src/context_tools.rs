@@ -56,7 +56,8 @@ impl Client {
         match receiver.await.map_err(|_| Error::Interrupted)?? {
             Authorization::Special(value) => Ok(value),
             Authorization::Pending(receiver) => {
-                let answer = receiver.await.map_err(|_| Error::Interrupted)??;
+                let answer =
+                    receiver.await.map_err(|_| Error::Interrupted)??;
                 match answer {
                     crate::components::policy::Answer::Knowledge { page } => {
                         Ok(serde_json::to_value(page)?)
@@ -104,9 +105,14 @@ impl crate::coordinator::Engine {
             .ok_or_else(|| Error::Unknown(tool.name().into()))?;
         crate::schema::validate(&spec.input, &arguments)?;
         let modifies = matches!(tool, ContextTool::Memory | ContextTool::Note)
-            && !matches!(arguments["action"].as_str(), Some("get" | "read" | "list"));
+            && !matches!(
+                arguments["action"].as_str(),
+                Some("get" | "read" | "list")
+            );
         if modifies && !role.write {
-            return Err(Error::PermissionDenied("ctx修改需要角色写权限".into()));
+            return Err(Error::PermissionDenied(
+                "ctx修改需要角色写权限".into(),
+            ));
         }
         let task = agent
             .current
@@ -117,13 +123,13 @@ impl crate::coordinator::Engine {
                     .filter(|task| task.assigned == Some(id))
                     .max_by_key(|task| task.id)
             })
-            .ok_or_else(|| Error::InvalidTransition("ctx需要已执行的任务来源".into()))?
+            .ok_or_else(|| {
+                Error::InvalidTransition("ctx需要已执行的任务来源".into())
+            })?
             .clone();
-        let run = task
-            .attempts
-            .last()
-            .copied()
-            .ok_or_else(|| Error::InvalidTransition("ctx任务尚无原文执行来源".into()))?;
+        let run = task.attempts.last().copied().ok_or_else(|| {
+            Error::InvalidTransition("ctx任务尚无原文执行来源".into())
+        })?;
         let permission = if modifies {
             Permission::Write
         } else {
@@ -131,14 +137,12 @@ impl crate::coordinator::Engine {
         };
         if !self.role_allows(role, tool.name(), &permission)
             || !self.task_allows(task.id, tool.name(), &permission)
-            || task
-                .authority
-                .as_ref()
-                .is_some_and(|tools| !tools.iter().any(|name| name == tool.name()))
-            || task
-                .ceiling
-                .as_ref()
-                .is_some_and(|ceiling| !self.role_allows(ceiling, tool.name(), &permission))
+            || task.authority.as_ref().is_some_and(|tools| {
+                !tools.iter().any(|name| name == tool.name())
+            })
+            || task.ceiling.as_ref().is_some_and(|ceiling| {
+                !self.role_allows(ceiling, tool.name(), &permission)
+            })
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::HardBoundary,
@@ -153,8 +157,13 @@ impl crate::coordinator::Engine {
             arguments: arguments.clone(),
         };
         // 显式用户命令已包含人工意图，仍受字段拒绝和角色硬边界约束。
-        if let crate::permission::Decision::Deny(denial) =
-            self.review_permission((id, task.id, run), &agent.workspace, &spec, &call)?
+        if let crate::permission::Decision::Deny(denial) = self
+            .review_permission(
+                (id, task.id, run),
+                &agent.workspace,
+                &spec,
+                &call,
+            )?
         {
             return Err(Error::PermissionRejected(denial));
         }

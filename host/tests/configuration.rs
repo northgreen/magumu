@@ -18,10 +18,15 @@ fn definition(name: &str) -> Definition {
 fn value(secret: &str) -> Data {
     Data::from_json(json!({"secret":secret})).unwrap()
 }
-async fn controller(app: &Application, name: &str) -> (Scope, Object, ConfigurationControlClient) {
+async fn controller(
+    app: &Application,
+    name: &str,
+) -> (Scope, Object, ConfigurationControlClient) {
     let scope = app.scope_root(name, vec![CONTROL.into()]).await.unwrap();
     let object = scope.require(CONTROL).await.unwrap();
-    let client = ConfigurationControlClient::new(object.clone(), scope.context()).unwrap();
+    let client =
+        ConfigurationControlClient::new(object.clone(), scope.context())
+            .unwrap();
     (scope, object, client)
 }
 
@@ -32,7 +37,8 @@ async fn readers_are_scoped_and_metadata_never_contains_effective_values() {
             let app = Application::new();
             app.start().await.unwrap();
             install(&app).await.unwrap();
-            let (publisher, object, control) = controller(&app, "publisher").await;
+            let (publisher, object, control) =
+                controller(&app, "publisher").await;
             control
                 .register(definition("first"), value("SECRET_FIRST"))
                 .await
@@ -60,26 +66,44 @@ async fn readers_are_scoped_and_metadata_never_contains_effective_values() {
             let definitions = catalog.definitions().await.unwrap();
             assert_eq!(definitions.len(), 2);
             assert!(!format!("{definitions:?}").contains("SECRET_"));
-            assert!(!ConfigurationReader::contract().methods.contains_key("bind"));
+            assert!(
+                !ConfigurationReader::contract().methods.contains_key("bind")
+            );
 
             // 可信装配方持有control对象，在消费者的真实上下文签发，只交付Reader。
-            let factory = ConfigurationControlClient::new(object, consumer.context()).unwrap();
+            let factory =
+                ConfigurationControlClient::new(object, consumer.context())
+                    .unwrap();
             let binder = factory.binder("first".into()).await.unwrap().unwrap();
-            let binder = ConfigurationBinderClient::new(binder.object, consumer.context()).unwrap();
+            let binder = ConfigurationBinderClient::new(
+                binder.object,
+                consumer.context(),
+            )
+            .unwrap();
             let bound = binder.activate().await.unwrap();
             let reader_object = bound.object.clone();
-            let composition_compat::Value::Object(raw_reader) = reader_object.clone().into_value()
+            let composition_compat::Value::Object(raw_reader) =
+                reader_object.clone().into_value()
             else {
                 panic!("本地Reader必须保留真实Object");
             };
             let issuer = app.provider(CATALOG).await.unwrap().unwrap();
             assert!(raw_reader.originates_from(&app.runtime(), issuer));
-            let reader = ConfigurationReaderClient::new(bound.object, consumer.context()).unwrap();
-            assert_eq!(reader.read().await.unwrap().value, value("SECRET_FIRST"));
+            let reader = ConfigurationReaderClient::new(
+                bound.object,
+                consumer.context(),
+            )
+            .unwrap();
+            assert_eq!(
+                reader.read().await.unwrap().value,
+                value("SECRET_FIRST")
+            );
 
             consumer.close().await.unwrap();
             let fresh = app.scope_root("fresh", vec![]).await.unwrap();
-            let stale = ConfigurationReaderClient::new(reader_object, fresh.context()).unwrap();
+            let stale =
+                ConfigurationReaderClient::new(reader_object, fresh.context())
+                    .unwrap();
             assert!(
                 stale.read().await.is_err(),
                 "新调用者不能复活已关闭消费者的Reader"
@@ -93,7 +117,8 @@ async fn readers_are_scoped_and_metadata_never_contains_effective_values() {
 }
 
 #[tokio::test]
-async fn invalid_registration_and_conflicts_leave_the_original_configuration_intact() {
+async fn invalid_registration_and_conflicts_leave_the_original_configuration_intact()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -124,21 +149,28 @@ async fn invalid_registration_and_conflicts_leave_the_original_configuration_int
                     .kind,
                 ErrorKind::Conflict
             );
-            let binder = control.binder("settings".into()).await.unwrap().unwrap();
-            let binder = ConfigurationBinderClient::new(binder.object, scope.context()).unwrap();
+            let binder =
+                control.binder("settings".into()).await.unwrap().unwrap();
+            let binder =
+                ConfigurationBinderClient::new(binder.object, scope.context())
+                    .unwrap();
             let bound = binder.activate().await.unwrap();
             let object = bound.object.clone();
-            let reader = ConfigurationReaderClient::new(bound.object, scope.context()).unwrap();
+            let reader =
+                ConfigurationReaderClient::new(bound.object, scope.context())
+                    .unwrap();
             assert_eq!(reader.read().await.unwrap().value, value("original"));
             scope.close().await.unwrap();
-            let (replacement, _, new_control) = controller(&app, "new-publisher").await;
+            let (replacement, _, new_control) =
+                controller(&app, "new-publisher").await;
             new_control
                 .register(definition("settings"), value("new-instance"))
                 .await
                 .unwrap()
                 .unwrap();
             let fresh = app.scope_root("stale-check", vec![]).await.unwrap();
-            let stale = ConfigurationReaderClient::new(object, fresh.context()).unwrap();
+            let stale = ConfigurationReaderClient::new(object, fresh.context())
+                .unwrap();
             assert!(
                 stale.read().await.is_err(),
                 "新调用者不能借同名对象复活旧Reader"

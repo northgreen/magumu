@@ -3,12 +3,14 @@
 //! 依赖可信来源服务和同一 Application；请求以 Projection 的工作区为准
 //! 只增补本次请求的 system/来源元数据，历史、取消与预算权威仍归 ContextService
 use super::service::SourceServiceClient;
-use composition_compat::{ExportObject, GuestContext, ObjectRef, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, ObjectRef, component_interface,
+};
 use magumu_agent::{
     components::{
         context::{
-            Compression, ContextService, HistorianWork, HistorySearch, Projected, Projection,
-            RecoveryRead,
+            Compression, ContextService, HistorianWork, HistorySearch,
+            Projected, Projection, RecoveryRead,
         },
         control::CancellationService,
     },
@@ -65,7 +67,10 @@ impl InstructionContext {
     }
 
     /// 原样转交历史检索，不触发指令读取或绕过原文可见性
-    pub fn search(&self, input: HistorySearch) -> composition_compat::Result<Vec<HistoryHit>> {
+    pub fn search(
+        &self,
+        input: HistorySearch,
+    ) -> composition_compat::Result<Vec<HistoryHit>> {
         self.native().search(input)
     }
 
@@ -93,7 +98,9 @@ impl InstructionContext {
     async fn decorate(
         &self,
         input: &mut Projection,
-    ) -> composition_compat::Result<Result<magumu_agent::instructions::InstructionInventory>> {
+    ) -> composition_compat::Result<
+        Result<magumu_agent::instructions::InstructionInventory>,
+    > {
         // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
         let scope = magumu_agent::instructions::InstructionScope {
             active: input.workspace.clone(),
@@ -127,10 +134,11 @@ impl InstructionContext {
         }
         // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
         // 真正的指令正文变化仍由物化器签名立即触发新代次。
-        let skills = match self.skills.snapshot_for(input.workspace.clone()).await? {
-            Ok(skills) => skills,
-            Err(error) => return Ok(Err(error.into_agent_error())),
-        };
+        let skills =
+            match self.skills.snapshot_for(input.workspace.clone()).await? {
+                Ok(skills) => skills,
+                Err(error) => return Ok(Err(error.into_agent_error())),
+            };
         snapshot.apply_to(&mut input.system);
         let skill_text = skills.system();
         input.system.skills.push(magumu_agent::InstructionSection {
@@ -173,10 +181,9 @@ impl InstructionContext {
         let result = async {
             let object = scope.require(INTERFACE).await?;
             let client = LocaleServiceClient::new(object, scope.context())?;
-            let status = client
-                .status()
-                .await?
-                .map_err(|_| composition_compat::Error::ValueType("语言快照无效"))?;
+            let status = client.status().await?.map_err(|_| {
+                composition_compat::Error::ValueType("语言快照无效")
+            })?;
             Ok(status.language.as_str().to_owned())
         }
         .await;
@@ -192,9 +199,14 @@ pub async fn install(application: &Application) -> Result<()> {
 }
 
 /// 生产宿主传入已批准来源和有效 headless 配置；UI 存在时逐请求查询其快照。
-pub async fn install_with_runtime(application: &Application, language: String) -> Result<()> {
+pub async fn install_with_runtime(
+    application: &Application,
+    language: String,
+) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
-    if InstructionContext::contract() != magumu_agent::components::context::contract() {
+    if InstructionContext::contract()
+        != magumu_agent::components::context::contract()
+    {
         return Err(Error::Configuration("指令上下文适配器契约不一致".into()));
     }
     application

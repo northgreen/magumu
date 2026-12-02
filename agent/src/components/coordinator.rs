@@ -1,8 +1,8 @@
 //! 业务状态仍由单写者处理；此服务只提供受管的命令、快照和事件能力
 use crate::*;
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, TypedEffect,
-    Value as Wire, component_interface,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object,
+    ObjectRef, TypedEffect, Value as Wire, component_interface,
 };
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Mutex, broadcast, watch};
@@ -57,11 +57,16 @@ impl CoordinatorService {
         Ok(receiver.await.unwrap_or(Err(Error::Interrupted)))
     }
     /// 提交可信 command，内层保留 CAS/状态/权限及落盘失败，不重放副作用
-    pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {
+    pub async fn command(
+        &self,
+        command: Command,
+    ) -> composition_compat::Result<Result<Id>> {
         Ok(self.client.raw_command(command).await)
     }
     /// 读取当前内存业务快照并附当前目录/组件诊断，不承诺已持久化
-    pub async fn snapshot(&self) -> composition_compat::Result<Result<Snapshot>> {
+    pub async fn snapshot(
+        &self,
+    ) -> composition_compat::Result<Result<Snapshot>> {
         Ok(snapshot_with_catalog(&self.client).await)
     }
     /// 在 caller 作用域导出有界事件流，TypedEffect 的 undo 撤销订阅
@@ -113,20 +118,26 @@ pub(crate) async fn install(
         .map_err(bridge)?;
 
     let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
-    let source = export_coordinator(&application.executor(), owner.clone(), state_client.clone())
-        .map_err(bridge)?;
-    let authority =
-        composition_host::authority::Authority::new_typed::<Snapshot, _>(vec![source], move |_| {
-            let client = state_client.clone();
-            Box::pin(async move {
-                use composition_compat::ComponentValue;
-                snapshot_with_catalog(&client)
-                    .await
-                    .map_err(foreign)?
-                    .into_value()
-            })
+    let source = export_coordinator(
+        &application.executor(),
+        owner.clone(),
+        state_client.clone(),
+    )
+    .map_err(bridge)?;
+    let authority = composition_host::authority::Authority::new_typed::<
+        Snapshot,
+        _,
+    >(vec![source], move |_| {
+        let client = state_client.clone();
+        Box::pin(async move {
+            use composition_compat::ComponentValue;
+            snapshot_with_catalog(&client)
+                .await
+                .map_err(foreign)?
+                .into_value()
         })
-        .map_err(bridge)?;
+    })
+    .map_err(bridge)?;
     authority
         .install_facade(application, &owner, "coordinator", vec![ENGINE.into()])
         .await
@@ -172,7 +183,11 @@ fn export_assembly(
             client: instance.client.clone(),
             executor: executor.clone(),
         })
-        .export_owned(&executor, owner.core_owner(), engine_contract().interface)?,
+        .export_owned(
+            &executor,
+            owner.core_owner(),
+            engine_contract().interface,
+        )?,
     ])
 }
 
@@ -189,7 +204,9 @@ async fn register_shutdown(
         Box::pin(async move {
             Ok(Effect::new(
                 Wire::Null,
-                Box::new(move |context| Box::pin(shutdown_actor(client, done, context))),
+                Box::new(move |context| {
+                    Box::pin(shutdown_actor(client, done, context))
+                }),
             ))
         })
     })?;
@@ -303,7 +320,8 @@ where
         object = scope.require(INTERFACE).await.map_err(bridge)?;
     }
     let result = async {
-        let service = CoordinatorServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let service = CoordinatorServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         operation(service).await.map_err(bridge)?
     }
     .await;
@@ -426,7 +444,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancellation_wakes_waiters_and_takes_priority_over_queued_events() {
+    async fn cancellation_wakes_waiters_and_takes_priority_over_queued_events()
+    {
         let (sender, receiver) = broadcast::channel(1);
         let events = Mutex::new(receiver);
         let cancel = CancellationToken::new();

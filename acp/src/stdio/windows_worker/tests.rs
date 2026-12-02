@@ -17,7 +17,10 @@ fn pipe() -> (File, File) {
     let mut write = std::ptr::null_mut();
     // SAFETY: 两个新句柄各自转交一个File；匿名管道不继承。
     unsafe {
-        assert_ne!(CreatePipe(&mut read, &mut write, std::ptr::null(), 4096), 0);
+        assert_ne!(
+            CreatePipe(&mut read, &mut write, std::ptr::null(), 4096),
+            0
+        );
         (File::from_raw_handle(read), File::from_raw_handle(write))
     }
 }
@@ -29,7 +32,8 @@ fn complete(worker: &Worker) -> io::Result<Completed> {
     let start = Instant::now();
     loop {
         let mut cx = Context::from_waker(Waker::noop());
-        if let Poll::Ready(result) = worker.poll(&mut cx, || panic!("重复提交")) {
+        if let Poll::Ready(result) = worker.poll(&mut cx, || panic!("重复提交"))
+        {
             return result;
         }
         assert!(start.elapsed() < Duration::from_secs(5));

@@ -27,7 +27,10 @@ pub(crate) fn select_with(
             continue;
         }
         if found.is_some() {
-            return Err(SourceError::new(SourceErrorKind::AmbiguousFormat, &path));
+            return Err(SourceError::new(
+                SourceErrorKind::AmbiguousFormat,
+                &path,
+            ));
         }
         found = Some(path);
     }
@@ -64,7 +67,8 @@ pub(crate) fn org_header<'a>(
             }
             drawer = false;
         } else if let Some(keyword) = trimmed.strip_prefix("#+") {
-            let (key, value) = keyword.split_once(':').ok_or_else(|| invalid(path))?;
+            let (key, value) =
+                keyword.split_once(':').ok_or_else(|| invalid(path))?;
             let (key, value) = if key.eq_ignore_ascii_case("PROPERTY") {
                 value
                     .trim()
@@ -75,8 +79,10 @@ pub(crate) fn org_header<'a>(
             };
             insert(&mut fields, key, value, path)?;
         } else if drawer {
-            let field = trimmed.strip_prefix(':').ok_or_else(|| invalid(path))?;
-            let (key, value) = field.split_once(':').ok_or_else(|| invalid(path))?;
+            let field =
+                trimmed.strip_prefix(':').ok_or_else(|| invalid(path))?;
+            let (key, value) =
+                field.split_once(':').ok_or_else(|| invalid(path))?;
             insert(&mut fields, key, value, path)?;
         } else {
             return Ok((fields, &text[offset..]));
@@ -107,7 +113,8 @@ fn invalid(path: &Path) -> SourceError {
 /// Org 的元数据前缀在首个正文行之前终止；发现只消费最多16KiB。
 pub(crate) fn header_complete(header: &str, path: &Path) -> bool {
     if !org(path) {
-        return header.lines().count() > 1 && header.lines().last() == Some("---");
+        return header.lines().count() > 1
+            && header.lines().last() == Some("---");
     }
     header
         .lines()

@@ -48,7 +48,8 @@ impl RecoveryState {
             requested_revision: revision,
             status: ProjectionStatus::Pending,
         });
-        let index = self.locate(&self.operations.last().unwrap().source, messages)?;
+        let index =
+            self.locate(&self.operations.last().unwrap().source, messages)?;
         self.stats.pending_tokens = self
             .stats
             .pending_tokens
@@ -86,14 +87,19 @@ impl RecoveryState {
             let ordinal = match self.locate(&source, messages) {
                 Ok(ordinal) => ordinal,
                 Err(error) => {
-                    self.operations[index].status = ProjectionStatus::Rejected { error };
+                    self.operations[index].status =
+                        ProjectionStatus::Rejected { error };
                     continue;
                 }
             };
-            let protected = protected_messages.contains(&ordinal) || ordinal >= durable_messages;
+            let protected = protected_messages.contains(&ordinal)
+                || ordinal >= durable_messages;
             if permitted
                 && !protected
-                && matches!(self.operations[index].status, ProjectionStatus::Pending)
+                && matches!(
+                    self.operations[index].status,
+                    ProjectionStatus::Pending
+                )
             {
                 self.revision += 1;
                 self.operations[index].status = ProjectionStatus::Applied {
@@ -104,7 +110,9 @@ impl RecoveryState {
                 ProjectionStatus::Applied { .. } => {
                     stats.applied_tokens += mass(&messages[ordinal])
                 }
-                ProjectionStatus::Pending => stats.pending_tokens += mass(&messages[ordinal]),
+                ProjectionStatus::Pending => {
+                    stats.pending_tokens += mass(&messages[ordinal])
+                }
                 ProjectionStatus::Rejected { .. } => {}
             }
         }
@@ -117,13 +125,17 @@ impl RecoveryState {
         !self.restored.contains(&message)
             && self.operations.iter().any(|operation| {
                 operation.source.message == message
-                    && matches!(operation.status, ProjectionStatus::Applied { .. })
+                    && matches!(
+                        operation.status,
+                        ProjectionStatus::Applied { .. }
+                    )
             })
     }
 
     /// 每次投影只建一次索引，避免大摘要覆盖范围使逐消息扫描变成平方复杂度。
     pub(crate) fn hidden_messages(&self) -> std::collections::BTreeSet<u64> {
-        let restored: std::collections::BTreeSet<_> = self.restored.iter().copied().collect();
+        let restored: std::collections::BTreeSet<_> =
+            self.restored.iter().copied().collect();
         self.operations
             .iter()
             .filter(|operation| {
@@ -137,7 +149,9 @@ impl RecoveryState {
 
     /// 当前物化视图里完整可见的稳定消息ID；摘要和预算摘录不冒充全文。
     /// 缓存只含来源坐标，不按正文或call_id反查；无物化时沿用回收账本。
-    pub(crate) fn visible_message_ids(&self) -> std::collections::BTreeSet<u64> {
+    pub(crate) fn visible_message_ids(
+        &self,
+    ) -> std::collections::BTreeSet<u64> {
         let hidden = self.hidden_messages();
         let complete = self.materialized.as_ref().map(|view| {
             view.entries
@@ -152,7 +166,10 @@ impl RecoveryState {
                 !hidden.contains(&entry.reference.message)
                     && self.materialized.as_ref().is_none_or(|view| {
                         entry.ordinal >= view.source_count
-                            || complete.as_ref().unwrap().contains(&entry.ordinal)
+                            || complete
+                                .as_ref()
+                                .unwrap()
+                                .contains(&entry.ordinal)
                     })
             })
             .map(|entry| entry.reference.message)
@@ -160,7 +177,11 @@ impl RecoveryState {
     }
 
     /// 原文恢复并不触发工具；标记保护在模型完整响应后才消费。
-    pub fn restore(&mut self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<()> {
+    pub fn restore(
+        &mut self,
+        source: &SourceRef,
+        messages: &[Message],
+    ) -> RecoveryResult<()> {
         self.locate(source, messages)?;
         if !self.restored.contains(&source.message) {
             self.restored.push(source.message);
@@ -189,7 +210,9 @@ impl RecoveryState {
             let mut visible = message.clone();
             visible.content = format!(
                 "[source session={} message={} ordinal={index}]\n{}",
-                entry.reference.session, entry.reference.message, message.content,
+                entry.reference.session,
+                entry.reference.message,
+                message.content,
             );
             return visible;
         }

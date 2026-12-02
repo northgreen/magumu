@@ -87,7 +87,8 @@ async fn wait_for(client: &Client, turn: Option<Id>) -> Snapshot {
                     "{:?}",
                     snapshot.turns[&turn].execution.error
                 );
-                if snapshot.turns[&turn].execution.state == TaskState::Completed {
+                if snapshot.turns[&turn].execution.state == TaskState::Completed
+                {
                     return snapshot;
                 }
             } else if !snapshot.sessions[&2].recovery.compartments.is_empty() {
@@ -107,7 +108,8 @@ async fn exercise(explicit: bool) {
     let path = root.path().join("raw.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
     let snapshot = seed(root.path());
-    let original = serde_json::to_string(&snapshot.sessions[&2].messages).unwrap();
+    let original =
+        serde_json::to_string(&snapshot.sessions[&2].messages).unwrap();
     let (model, requests, server) = http_capture(2).await;
     let models = BTreeMap::from([("test".into(), model)]);
     let mut config = Config::demo();
@@ -118,7 +120,8 @@ async fn exercise(explicit: bool) {
     config.roles[1].tools = vec!["fs.list".into()];
     config.context_limit = 33000;
     config.output_reserve = 2000;
-    let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let client =
+        start(config, models, Tools::default(), journal, snapshot).unwrap();
     let turn = if explicit {
         client
             .command(Command::Compress { agent: 1 })
@@ -170,17 +173,16 @@ async fn exercise(explicit: bool) {
             .contains("DELETED_COMPRESSION_SECRET")
     }));
     assert!(
-        requests
-            .borrow()
-            .iter()
-            .any(|request| request["messages"][0]["content"]
+        requests.borrow().iter().any(|request| {
+            request["messages"][0]["content"]
                 .as_str()
                 .unwrap()
                 .contains(if explicit {
                     "P1"
                 } else {
                     "Summarize historical DATA"
-                })),
+                })
+        }),
         "compression never ran"
     );
     if explicit {
@@ -205,7 +207,9 @@ async fn exercise(explicit: bool) {
 
 type HttpRequests = Rc<RefCell<Vec<serde_json::Value>>>;
 /// 捕获供应商线上格式，且只监听回环地址，不接触付费服务。
-async fn http_capture(count: usize) -> (Rc<dyn Model>, HttpRequests, tokio::task::JoinHandle<()>) {
+async fn http_capture(
+    count: usize,
+) -> (Rc<dyn Model>, HttpRequests, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let requests = Rc::new(RefCell::new(vec![]));
@@ -219,7 +223,8 @@ async fn http_capture(count: usize) -> (Rc<dyn Model>, HttpRequests, tokio::task
                 let read = socket.read(&mut buffer).await.unwrap();
                 assert_ne!(read, 0);
                 bytes.extend_from_slice(&buffer[..read]);
-                let Some(end) = bytes.windows(4).position(|s| s == b"\r\n\r\n") else {
+                let Some(end) = bytes.windows(4).position(|s| s == b"\r\n\r\n")
+                else {
                     continue;
                 };
                 let headers = String::from_utf8_lossy(&bytes[..end]);
@@ -234,9 +239,10 @@ async fn http_capture(count: usize) -> (Rc<dyn Model>, HttpRequests, tokio::task
                 if bytes.len() < end + 4 + length {
                     continue;
                 }
-                captured
-                    .borrow_mut()
-                    .push(serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap());
+                captured.borrow_mut().push(
+                    serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                        .unwrap(),
+                );
                 break;
             }
             let frame = serde_json::json!({
@@ -266,7 +272,8 @@ async fn http_capture(count: usize) -> (Rc<dyn Model>, HttpRequests, tokio::task
 }
 
 #[tokio::test]
-async fn automatic_compression_never_sends_deleted_body_and_preserves_journal() {
+async fn automatic_compression_never_sends_deleted_body_and_preserves_journal()
+{
     tokio::task::LocalSet::new()
         .run_until(exercise(false))
         .await;
@@ -306,7 +313,10 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             session.messages.splice(
                 0..0,
                 [
-                    Message::text("assistant", "OLD_ASSISTANT_BODY ".repeat(5000)),
+                    Message::text(
+                        "assistant",
+                        "OLD_ASSISTANT_BODY ".repeat(5000),
+                    ),
                     call,
                     result,
                 ],
@@ -343,14 +353,16 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             }));
             let tool = projected.iter().find(|m| m.role == "tool").unwrap();
             assert_eq!(tool.call_id.as_deref(), Some("prefix-call"));
-            let preview: serde_json::Value = serde_json::from_str(&tool.content).unwrap();
+            let preview: serde_json::Value =
+                serde_json::from_str(&tool.content).unwrap();
             assert_eq!(preview["source_message"], 2);
-            assert!(
-                projected
-                    .iter()
-                    .any(|message| { message.calls.iter().any(|call| call.id == "prefix-call") })
+            assert!(projected.iter().any(|message| {
+                message.calls.iter().any(|call| call.id == "prefix-call")
+            }));
+            assert_eq!(
+                serde_json::to_string(&session.messages).unwrap(),
+                original
             );
-            assert_eq!(serde_json::to_string(&session.messages).unwrap(), original);
 
             // 从无摘要状态启动真实 Worker，验证自动压缩发布与落盘原文。
             session.summaries.clear();
@@ -394,7 +406,8 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             let captured = requests.borrow().clone();
             assert_eq!(captured.len(), 3);
             for request in &captured[..2] {
-                let system = request["messages"][0]["content"].as_str().unwrap();
+                let system =
+                    request["messages"][0]["content"].as_str().unwrap();
                 assert!(!system.contains("# 公共运行规范"));
                 assert!(!system.contains("只读审查，保留来源与原文"));
             }
@@ -426,16 +439,22 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 .position(|message| message["role"] == "tool")
                 .unwrap();
             assert_eq!(sent[tool_index]["tool_call_id"], "prefix-call");
-            assert_eq!(sent[tool_index - 1]["tool_calls"][0]["id"], "prefix-call");
-            let preview: serde_json::Value =
-                serde_json::from_str(sent[tool_index]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                sent[tool_index - 1]["tool_calls"][0]["id"],
+                "prefix-call"
+            );
+            let preview: serde_json::Value = serde_json::from_str(
+                sent[tool_index]["content"].as_str().unwrap(),
+            )
+            .unwrap();
             assert_eq!(preview["source_message"], 2);
             client.shutdown().await.unwrap();
             drop(client);
             let (_, restored) = Journal::open(&path).unwrap();
             let restored = &restored.sessions[&2];
             assert_eq!(
-                serde_json::to_string(&restored.messages[..original_len]).unwrap(),
+                serde_json::to_string(&restored.messages[..original_len])
+                    .unwrap(),
                 original
             );
             assert_eq!(restored.recovery.deleted_sources, vec![deleted]);
@@ -444,7 +463,8 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
 }
 
 #[tokio::test]
-async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generates() {
+async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generates()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -463,11 +483,11 @@ async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generat
                 session.messages[2].content = "GROUP_RESULT_SENTINEL".into();
                 session.recovery = RecoveryState::default();
                 synchronize(session).unwrap();
-                session
-                    .recovery
-                    .deleted_sources
-                    .push(session.recovery.sources[deleted_ordinal].reference.message);
-                let original = serde_json::to_string(&session.messages).unwrap();
+                session.recovery.deleted_sources.push(
+                    session.recovery.sources[deleted_ordinal].reference.message,
+                );
+                let original =
+                    serde_json::to_string(&session.messages).unwrap();
                 let requests = Rc::new(RefCell::new(vec![]));
                 let model = Rc::new(Capture(requests.clone()));
                 let builder = ContextBuilder {
@@ -481,7 +501,8 @@ async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generat
                     .unwrap()
                     .unwrap();
                 assert_eq!((summary.start, summary.end), (3, 8));
-                let mut plan = HistorianPlan::closed(session.clone(), vec![1000]);
+                let mut plan =
+                    HistorianPlan::closed(session.clone(), vec![1000]);
                 let layers = generate_compartments(
                     plan.clone(),
                     builder.clone(),
@@ -496,12 +517,16 @@ async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generat
                     .publish_layers(&session.messages, 0, 0, layers)
                     .unwrap();
                 assert!(requests.borrow().iter().all(|request| {
-                    let body = serde_json::to_string(&request.messages).unwrap();
+                    let body =
+                        serde_json::to_string(&request.messages).unwrap();
                     !body.contains("GROUP_ARGUMENT_SENTINEL")
                         && !body.contains("GROUP_RESULT_SENTINEL")
                         && body.contains("[message 3]")
                 }));
-                assert_eq!(serde_json::to_string(&session.messages).unwrap(), original);
+                assert_eq!(
+                    serde_json::to_string(&session.messages).unwrap(),
+                    original
+                );
 
                 // 空范围不能发出请求，也不能推进发布范围。
                 plan.session
@@ -512,13 +537,22 @@ async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generat
                 let count = requests.borrow().len();
                 assert!(
                     builder
-                        .compress(&plan.session, model.clone(), CancellationToken::new())
+                        .compress(
+                            &plan.session,
+                            model.clone(),
+                            CancellationToken::new()
+                        )
                         .await
                         .unwrap()
                         .is_none()
                 );
-                let result =
-                    generate_compartments(plan, builder, model, CancellationToken::new()).await;
+                let result = generate_compartments(
+                    plan,
+                    builder,
+                    model,
+                    CancellationToken::new(),
+                )
+                .await;
                 assert!(matches!(result,
                     Err(Error::Protocol(error)) if error == "SourceDeleted"));
                 assert_eq!(requests.borrow().len(), count);

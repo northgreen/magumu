@@ -52,7 +52,8 @@ fn contract_checks_exact_fields_ranges_unknown_refs_and_fingerprints() {
         "Node".into(),
         Shape::Record(BTreeMap::from([("label".into(), Shape::String)])),
     );
-    c.methods.get_mut("add").unwrap().arguments = vec![Shape::Ref("Node".into())];
+    c.methods.get_mut("add").unwrap().arguments =
+        vec![Shape::Ref("Node".into())];
     assert!(
         c.check_arguments(
             "add",
@@ -78,7 +79,8 @@ fn contract_checks_exact_fields_ranges_unknown_refs_and_fingerprints() {
     );
 }
 #[tokio::test]
-async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_stale_owner() {
+async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_stale_owner()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let executor = LocalExecutor::new();
@@ -106,34 +108,39 @@ async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_s
                         },
                     )
                     .unwrap();
-                ids.push(runtime.insert(component, View::default()).await.unwrap());
+                ids.push(
+                    runtime.insert(component, View::default()).await.unwrap(),
+                );
                 runtime.settle().await.unwrap();
             }
             let owner = saved.borrow()[0].clone();
             let caller = saved.borrow()[1].clone();
             let effects = Rc::new(Cell::new(0));
             let count = effects.clone();
-            let object = Object::export(&executor, owner, contract(), move |_, _, _| {
-                let count = count.clone();
-                Box::pin(async move {
-                    count.set(count.get() + 1);
-                    Ok(Effect::new(
-                        Value::String("wrong result".into()),
-                        Box::new(move |_| {
-                            Box::pin(async move {
-                                count.set(count.get() - 1);
-                                Ok(())
-                            })
-                        }),
-                    ))
+            let object =
+                Object::export(&executor, owner, contract(), move |_, _, _| {
+                    let count = count.clone();
+                    Box::pin(async move {
+                        count.set(count.get() + 1);
+                        Ok(Effect::new(
+                            Value::String("wrong result".into()),
+                            Box::new(move |_| {
+                                Box::pin(async move {
+                                    count.set(count.get() - 1);
+                                    Ok(())
+                                })
+                            }),
+                        ))
+                    })
                 })
-            })
-            .unwrap();
+                .unwrap();
             let issuer = object.owner_identity();
-            let Value::Object(delegated) =
-                language::bind_value(&executor, caller.clone(), Value::Object(object.clone()))
-                    .unwrap()
-            else {
+            let Value::Object(delegated) = language::bind_value(
+                &executor,
+                caller.clone(),
+                Value::Object(object.clone()),
+            )
+            .unwrap() else {
                 panic!("object proxy required")
             };
             assert_eq!(delegated.owner_identity(), caller.identity());
@@ -141,9 +148,14 @@ async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_s
                 delegated.originates_from(&runtime, issuer),
                 "语言包装保留签发者，不改变调用保护所属业务代次"
             );
-            let fake = Object::export(&executor, caller.clone(), contract(), |_, _, _| {
-                Box::pin(async { Ok(Effect::read(Value::Integer(1))) })
-            })
+            let fake = Object::export(
+                &executor,
+                caller.clone(),
+                contract(),
+                |_, _, _| {
+                    Box::pin(async { Ok(Effect::read(Value::Integer(1))) })
+                },
+            )
             .unwrap();
             assert!(
                 !fake.originates_from(&runtime, issuer),

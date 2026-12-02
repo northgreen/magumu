@@ -125,7 +125,11 @@ pub(crate) struct Fiber {
     pub error: Option<Error>,
 }
 impl Fiber {
-    pub fn new(component: Component, parent: Option<FiberId>, view: View) -> Self {
+    pub fn new(
+        component: Component,
+        parent: Option<FiberId>,
+        view: View,
+    ) -> Self {
         Self {
             component,
             parent,
@@ -157,7 +161,10 @@ impl Fiber {
     pub fn installed(&self) -> bool {
         matches!(
             self.state,
-            FiberState::Loading | FiberState::Active | FiberState::Unloading | FiberState::Faulted
+            FiberState::Loading
+                | FiberState::Active
+                | FiberState::Unloading
+                | FiberState::Faulted
         )
     }
     /// 比较绑定身份不需要构造临时映射，仍区分None与空依赖集合。

@@ -22,7 +22,9 @@ fn transport_checks_instance_and_preserves_known_object_contract() {
         codec::encode(value.clone(), 42),
         Err(Error::InvalidOperation(_))
     ));
-    assert!(matches!(codec::encode(value, 41), Ok(Wire::Host(cap)) if cap.id == 7));
+    assert!(
+        matches!(codec::encode(value, 41), Ok(Wire::Host(cap)) if cap.id == 7)
+    );
     let shape = <ServiceRef<ComponentFactory> as ComponentValue>::shape(
         &mut std::collections::BTreeMap::new(),
     );

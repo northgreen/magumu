@@ -81,7 +81,8 @@ async fn disabled_target() {
 }
 
 #[test]
-fn strict_configuration_resolves_thinking_metadata_and_rejects_unknown_levels() {
+fn strict_configuration_resolves_thinking_metadata_and_rejects_unknown_levels()
+{
     let mut config = Config::demo();
     config.providers = definitions("http://127.0.0.1:9/test");
     config.thinking = Some(Thinking::Low);
@@ -109,7 +110,8 @@ fn strict_configuration_resolves_thinking_metadata_and_rejects_unknown_levels() 
 }
 
 #[tokio::test]
-async fn timeout_exhaustion_transfers_actual_model_budget_and_freezes_thinking() {
+async fn timeout_exhaustion_transfers_actual_model_budget_and_freezes_thinking()
+{
     tokio::task::LocalSet::new().run_until(run_transfer()).await;
 }
 
@@ -202,7 +204,10 @@ async fn run_transfer() {
     app.shutdown().await.unwrap();
 }
 
-async fn serve_transfer(listener: TcpListener, first: tokio::sync::oneshot::Sender<()>) {
+async fn serve_transfer(
+    listener: TcpListener,
+    first: tokio::sync::oneshot::Sender<()>,
+) {
     let mut first = Some(first);
     let mut stalled = Vec::new();
     for index in 0..3 {
@@ -238,8 +243,10 @@ async fn mixed_failures_and_first_consumer_event_freeze_transfer() {
 async fn run_boundaries() {
     for published in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/test", listener.local_addr().unwrap());
-        let server = tokio::task::spawn_local(serve_boundary(listener, published));
+        let endpoint =
+            format!("http://{}/test", listener.local_addr().unwrap());
+        let server =
+            tokio::task::spawn_local(serve_boundary(listener, published));
         let app = Application::new();
         app.start().await.unwrap();
         components::model_budget::install(&app, 4).await.unwrap();

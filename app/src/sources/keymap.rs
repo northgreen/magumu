@@ -21,11 +21,14 @@ pub fn load_keymap(
     };
     let (text, _) = match files::read_raw_text(&path, root) {
         Ok(source) => source,
-        Err(error) if explicit.is_none() && error.kind == SourceErrorKind::Missing => {
+        Err(error)
+            if explicit.is_none() && error.kind == SourceErrorKind::Missing =>
+        {
             return Ok(magumu_tui::Bindings::default());
         }
         Err(error) => return Err(error.into()),
     };
-    crate::configuration::parse_keymap(&text)
-        .map_err(|error| Error::Configuration(format!("{}: {error}", path.display())))
+    crate::configuration::parse_keymap(&text).map_err(|error| {
+        Error::Configuration(format!("{}: {error}", path.display()))
+    })
 }

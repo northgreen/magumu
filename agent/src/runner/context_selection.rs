@@ -28,7 +28,8 @@ impl Selection {
         }
         let mut part = part(args)?;
         let ids = if let Some(tag) = args.get("tag") {
-            let tag = tag.as_str().ok_or_else(|| invalid("tag须为稳定ID字符串"))?;
+            let tag =
+                tag.as_str().ok_or_else(|| invalid("tag须为稳定ID字符串"))?;
             let fields = tag.split(':').collect::<Vec<_>>();
             let id = positive(fields[0])?;
             part = match fields.as_slice() {
@@ -37,7 +38,11 @@ impl Selection {
                 [_, "call", slot] => SourcePart::Call {
                     slot: slot.parse().map_err(|_| invalid("tag call slot"))?,
                 },
-                _ => return Err(invalid("tag格式为ID、ID:content或ID:call:slot")),
+                _ => {
+                    return Err(invalid(
+                        "tag格式为ID、ID:content或ID:call:slot",
+                    ));
+                }
             };
             vec![id]
         } else if let Some(drop) = args.get("drop") {
@@ -161,11 +166,17 @@ fn invalid(text: &str) -> Error {
 }
 pub(super) fn recovery_error(error: RecoveryError) -> Error {
     match error {
-        RecoveryError::SourceDeleted => Error::Knowledge(KnowledgeError::DeletedSource),
+        RecoveryError::SourceDeleted => {
+            Error::Knowledge(KnowledgeError::DeletedSource)
+        }
         error => Error::Protocol(format!("{error:?}")),
     }
 }
-pub(super) fn page_number(args: &Value, key: &str, default: u64) -> Result<usize> {
+pub(super) fn page_number(
+    args: &Value,
+    key: &str,
+    default: u64,
+) -> Result<usize> {
     usize::try_from(args[key].as_u64().unwrap_or(default))
         .map_err(|_| invalid(&format!("{key}超出平台范围")))
 }
@@ -192,15 +203,19 @@ mod tests {
         };
         synchronize(&mut session).unwrap();
         let encoded = serde_json::to_value(&session.messages).unwrap();
-        let selection = Selection::parse(&session, &json!({"tag":"901:content"})).unwrap();
+        let selection =
+            Selection::parse(&session, &json!({"tag":"901:content"})).unwrap();
         assert_eq!(selection.sources[0].message, 901);
         let page = session
             .recovery
             .expand(&session.messages, &selection.sources[0], 1, 2)
             .unwrap();
         assert_eq!(page.text, "乙原");
-        let range =
-            Selection::parse(&session, &json!({"start":901,"end":902,"verbose":true})).unwrap();
+        let range = Selection::parse(
+            &session,
+            &json!({"start":901,"end":902,"verbose":true}),
+        )
+        .unwrap();
         assert_eq!(range.sources.len(), 2);
         assert_eq!(range.sources[0].part, SourcePart::Message);
         for args in [
@@ -214,13 +229,17 @@ mod tests {
         }
         assert_eq!(serde_json::to_value(&session.messages).unwrap(), encoded);
         session.recovery.deleted_sources.push(902);
-        assert!(Selection::parse(&session, &json!({"drop":"901-902"})).is_err());
+        assert!(
+            Selection::parse(&session, &json!({"drop":"901-902"})).is_err()
+        );
         assert!(session.recovery.operations.is_empty());
     }
     #[test]
     fn drop_is_bounded_and_deduplicated() {
         assert_eq!(parse_drop(&json!("3-5,4,8")).unwrap(), vec![3, 4, 5, 8]);
-        for text in ["", "0", "9-3", "1-51", "1--3", "1,", "18446744073709551616"] {
+        for text in
+            ["", "0", "9-3", "1-51", "1--3", "1,", "18446744073709551616"]
+        {
             assert!(parse_drop(&json!(text)).is_err(), "{text}");
         }
     }

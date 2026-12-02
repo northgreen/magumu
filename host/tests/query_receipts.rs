@@ -27,9 +27,18 @@ async fn long_lived_read_only_calls_do_not_accumulate_empty_receipts() {
                 .provide(contract.clone(), move |owner, executor| {
                     let contract = contract.clone();
                     Box::pin(async move {
-                        Object::export(&executor, owner, contract, move |_, _, _| {
-                            Box::pin(async { Ok(Effect::read(Value::String("read".into()))) })
-                        })
+                        Object::export(
+                            &executor,
+                            owner,
+                            contract,
+                            move |_, _, _| {
+                                Box::pin(async {
+                                    Ok(Effect::read(Value::String(
+                                        "read".into(),
+                                    )))
+                                })
+                            },
+                        )
                     })
                 })
                 .await

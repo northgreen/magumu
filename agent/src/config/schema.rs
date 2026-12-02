@@ -33,7 +33,8 @@ pub(super) fn retention(schema: &mut schemars::Schema) {
 
 /// 判别字段没有 Rust 成员，沿用所属变体的 Rust 文档说明。
 pub(super) fn describe_kind(schema: &mut schemars::Schema) {
-    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut())
+    else {
         return;
     };
     for branch in branches {

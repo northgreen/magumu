@@ -118,7 +118,8 @@ fn anthropic_compatibility_marks_three_boundaries_without_reordering() {
 }
 #[test]
 fn keys_are_stable_scoped_and_contain_no_source_values() {
-    let scope = prompt_cache_scope("private/project", 12, "conversation").unwrap();
+    let scope =
+        prompt_cache_scope("private/project", 12, "conversation").unwrap();
     assert_eq!(
         scope,
         prompt_cache_scope("private/project", 12, "conversation").unwrap()

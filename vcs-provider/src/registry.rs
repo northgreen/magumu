@@ -74,17 +74,17 @@ impl Registry {
         if bytes.len() > 1_048_576 {
             return Err(Failure::InvalidOutput);
         }
-        let entries: Vec<Entry> =
-            serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidOutput)?;
+        let entries: Vec<Entry> = serde_json::from_slice(&bytes)
+            .map_err(|_| Failure::InvalidOutput)?;
         if entries.len() > 4096 {
             return Err(Failure::InvalidOutput);
         }
         for (index, entry) in entries.iter().enumerate() {
             if entry.name.is_empty()
                 || entry.name.contains('\0')
-                || entries[..index]
-                    .iter()
-                    .any(|previous| previous.path == entry.path || previous.name == entry.name)
+                || entries[..index].iter().any(|previous| {
+                    previous.path == entry.path || previous.name == entry.name
+                })
             {
                 return Err(Failure::InvalidOutput);
             }
@@ -115,14 +115,22 @@ impl Registry {
     }
     pub(super) fn remove(&self, workspace: &Workspace) -> Result<()> {
         let mut entries = self.read()?;
-        entries.retain(|entry| entry.path != workspace.path || entry.name != workspace.name);
+        entries.retain(|entry| {
+            entry.path != workspace.path || entry.name != workspace.name
+        });
         self.save(&entries)
     }
-    pub(super) fn bind(&self, workspace: &Workspace, state: State) -> Result<()> {
+    pub(super) fn bind(
+        &self,
+        workspace: &Workspace,
+        state: State,
+    ) -> Result<()> {
         let mut entries = self.read()?;
         let entry = entries
             .iter_mut()
-            .find(|entry| entry.path == workspace.path && entry.name == workspace.name)
+            .find(|entry| {
+                entry.path == workspace.path && entry.name == workspace.name
+            })
             .ok_or(Failure::NotManaged)?;
         entry.state = state;
         self.save(&entries)
@@ -131,12 +139,15 @@ impl Registry {
         let entry = self
             .read()?
             .into_iter()
-            .find(|entry| entry.path == workspace.path && entry.name == workspace.name)
+            .find(|entry| {
+                entry.path == workspace.path && entry.name == workspace.name
+            })
             .ok_or(Failure::NotManaged)?;
         Ok(entry.state)
     }
     fn save(&self, entries: &[Entry]) -> Result<()> {
-        let bytes = serde_json::to_vec(entries).map_err(|_| Failure::InvalidOutput)?;
+        let bytes =
+            serde_json::to_vec(entries).map_err(|_| Failure::InvalidOutput)?;
         if bytes.len() > 1_048_576 || entries.len() > 4096 {
             return Err(Failure::InvalidOutput);
         }
@@ -155,7 +166,12 @@ impl Registry {
         }
         result
     }
-    fn write_snapshot(&self, file: &mut File, path: &Path, bytes: &[u8]) -> Result<()> {
+    fn write_snapshot(
+        &self,
+        file: &mut File,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<()> {
         file.write_all(bytes).map_err(command::io)?;
         file.sync_all().map_err(command::io)?;
         std::fs::rename(path, self.path()).map_err(command::io)?;

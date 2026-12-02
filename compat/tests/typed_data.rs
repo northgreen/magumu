@@ -39,7 +39,9 @@ struct DefaultIdentity<T> {
     value: T,
 }
 
-fn round_trip<T: ComponentValue + Clone + std::fmt::Debug + PartialEq>(value: T) {
+fn round_trip<T: ComponentValue + Clone + std::fmt::Debug + PartialEq>(
+    value: T,
+) {
     let wire = value.clone().into_value().unwrap();
     assert_eq!(T::from_value(wire).unwrap(), value);
 }
@@ -86,7 +88,10 @@ fn default_generic_identity_and_nominal_strictness_are_preserved() {
         .is_err()
     );
     fields.insert("unknown".into(), Value::Null);
-    assert!(DefaultIdentity::<u64>::from_value(Value::Record { type_name, fields }).is_err());
+    assert!(
+        DefaultIdentity::<u64>::from_value(Value::Record { type_name, fields })
+            .is_err()
+    );
     for case in ["none", "some"] {
         assert!(
             Option::<()>::from_value(Value::Variant {
@@ -148,16 +153,17 @@ fn nested_data_rejects_nominal_values_and_nonfinite_floats() {
     ];
     for value in invalid {
         assert!(
-            Data::from_value(Value::Map(composition_compat::ValueMap::from([(
-                "nested".into(),
-                value
-            )])))
+            Data::from_value(Value::Map(composition_compat::ValueMap::from([
+                ("nested".into(), value)
+            ])))
             .is_err()
         );
     }
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(Data::Float(value).into_value().is_err());
-        assert!(Data::from_value(Value::List(vec![Value::Float(value)])).is_err());
+        assert!(
+            Data::from_value(Value::List(vec![Value::Float(value)])).is_err()
+        );
         assert!(Data::Float(value).into_json().is_err());
     }
 }
@@ -205,7 +211,9 @@ fn nominal_enums_options_and_business_results_keep_layers() {
         Value::Variant { type_name, case, .. }
             if type_name == "Result" && case == "error"
     ));
-    let decoded = <std::result::Result<Option<Response>, Response>>::from_value(wire).unwrap();
+    let decoded =
+        <std::result::Result<Option<Response>, Response>>::from_value(wire)
+            .unwrap();
     assert!(matches!(
         decoded,
         Err(Response::Failure {
@@ -214,7 +222,8 @@ fn nominal_enums_options_and_business_results_keep_layers() {
         })
     ));
     assert_eq!(
-        Option::<Data>::from_value(Some(Data::Null).into_value().unwrap()).unwrap(),
+        Option::<Data>::from_value(Some(Data::Null).into_value().unwrap())
+            .unwrap(),
         Some(Data::Null)
     );
     assert_eq!(
@@ -244,7 +253,10 @@ fn standard_containers_preserve_shape_and_reject_bad_values() {
     round_trip(usize::MAX);
     round_trip(isize::MIN);
     assert!(<[u64; 2]>::from_value(Value::List(vec![])).is_err());
-    assert!(BTreeSet::<u64>::from_value(vec![1u64, 1].into_value().unwrap()).is_err());
+    assert!(
+        BTreeSet::<u64>::from_value(vec![1u64, 1].into_value().unwrap())
+            .is_err()
+    );
     assert!(u8::from_value(Value::Unsigned(256)).is_err());
     assert!(u64::from_value(Value::Integer(-1)).is_err());
     assert!(i64::from_value(Value::Unsigned(u64::MAX)).is_err());
@@ -274,7 +286,10 @@ async fn reject_capabilities() {
     let handle = executor
         .endpoint(|_, _| Box::pin(async { Ok(Effect::read(Value::Null)) }))
         .unwrap();
-    assert!(Data::from_value(Value::List(vec![Value::Handle(handle.clone())])).is_err());
+    assert!(
+        Data::from_value(Value::List(vec![Value::Handle(handle.clone())]))
+            .is_err()
+    );
     assert!(
         DataEcho
             .dispatch_portable("echo".into(), vec![Value::Handle(handle)])
@@ -337,18 +352,27 @@ async fn generated_output_conversion_failure_keeps_undo_for_runtime_cleanup() {
                         let observed = observed.clone();
                         let object_executor = object_executor.clone();
                         Box::pin(async move {
-                            let object =
-                                Rc::new(DataEcho).export(&object_executor, context.clone())?;
-                            assert!(Data::from_value(Value::Object(object.clone())).is_err());
+                            let object = Rc::new(DataEcho)
+                                .export(&object_executor, context.clone())?;
+                            assert!(
+                                Data::from_value(Value::Object(object.clone()))
+                                    .is_err()
+                            );
                             assert!(
                                 DataEcho
-                                    .dispatch_portable("echo".into(), vec![Value::Object(object)])
+                                    .dispatch_portable(
+                                        "echo".into(),
+                                        vec![Value::Object(object)]
+                                    )
                                     .await
                                     .is_err()
                             );
-                            let effect =
-                                service.dispatch(context, "acquire".into(), vec![]).await?;
-                            observed.set(effect.value.is_err() && effect.undo.is_some());
+                            let effect = service
+                                .dispatch(context, "acquire".into(), vec![])
+                                .await?;
+                            observed.set(
+                                effect.value.is_err() && effect.undo.is_some(),
+                            );
                             Ok(effect)
                         })
                     },

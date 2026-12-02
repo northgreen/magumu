@@ -1,6 +1,8 @@
 //! 对照原解析器逐一比较实时目标，覆盖空目标、缺失、退休、错误和代次变化。
 use super::*;
-use crate::{Activation, BoxFuture, Component, ComponentSpec, Context, Key, Step, View};
+use crate::{
+    Activation, BoxFuture, Component, ComponentSpec, Context, Key, Step, View,
+};
 use std::sync::Arc;
 struct Idle;
 impl Activation for Idle {
@@ -66,11 +68,13 @@ fn borrowed_target_matches_allocating_reference_for_all_states() {
                         ] {
                             let fiber = state.fibers.get_mut(&caller).unwrap();
                             fiber.retired = retired;
-                            fiber.error = failed.then_some(Error::TargetChanged);
+                            fiber.error =
+                                failed.then_some(Error::TargetChanged);
                             fiber.target = target;
                             assert_eq!(
                                 state.target_is_current(caller),
-                                state.target(caller) == state.fibers[&caller].target
+                                state.target(caller)
+                                    == state.fibers[&caller].target
                             );
                         }
                     }

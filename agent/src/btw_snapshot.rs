@@ -7,7 +7,10 @@ use magumu_knowledge::Error as KnowledgeError;
 mod tests;
 
 /// 克隆派生账本并显式重绑定所有本地引用，物化缓存重新构建。
-pub(crate) fn fork_recovery(parent: &Session, session: Id) -> Result<RecoveryState> {
+pub(crate) fn fork_recovery(
+    parent: &Session,
+    session: Id,
+) -> Result<RecoveryState> {
     let mut recovery = parent.recovery.clone();
     recovery
         .synchronize(parent.id, &parent.messages)
@@ -31,7 +34,9 @@ pub(crate) fn fork_recovery(parent: &Session, session: Id) -> Result<RecoverySta
 
 fn source_error(error: RecoveryError) -> Error {
     match error {
-        RecoveryError::SourceDeleted => Error::Knowledge(KnowledgeError::DeletedSource),
+        RecoveryError::SourceDeleted => {
+            Error::Knowledge(KnowledgeError::DeletedSource)
+        }
         error => Error::Protocol(format!("btw snapshot: {error:?}")),
     }
 }
@@ -73,11 +78,9 @@ pub(crate) fn validate_mapping(
         .internal_executions
         .get(&domain.task)
         .ok_or_else(|| Error::Configuration("btw 子任务缺失".into()))?;
-    if task
-        .ceiling
-        .as_ref()
-        .is_none_or(|ceiling| ceiling.write || ceiling.execute || ceiling.manage)
-    {
+    if task.ceiling.as_ref().is_none_or(|ceiling| {
+        ceiling.write || ceiling.execute || ceiling.manage
+    }) {
         return Err(Error::Configuration("btw 只读上限无效".into()));
     }
     Ok(())
@@ -85,7 +88,10 @@ pub(crate) fn validate_mapping(
 
 impl Engine {
     /// 后续查询沿真实父来源检查墓碑，临时索引只用于读取定位。
-    pub(crate) fn btw_recent_messages(&self, session: Id) -> Result<Vec<serde_json::Value>> {
+    pub(crate) fn btw_recent_messages(
+        &self,
+        session: Id,
+    ) -> Result<Vec<serde_json::Value>> {
         let state = self
             .snapshot
             .sessions
@@ -155,7 +161,9 @@ impl Engine {
                     .source_deleted(&source)
                     .map_err(Error::Knowledge)?
                 {
-                    return Err(Error::Knowledge(KnowledgeError::DeletedSource));
+                    return Err(Error::Knowledge(
+                        KnowledgeError::DeletedSource,
+                    ));
                 }
             }
         }
@@ -180,7 +188,8 @@ impl Engine {
                 .sessions
                 .get(&source.session)
                 .ok_or(Error::Cancelled)?;
-            let local = parent.recovery.deleted_sources.contains(&source.message);
+            let local =
+                parent.recovery.deleted_sources.contains(&source.message);
             let archived = if let Some(runtime) = &self.knowledge {
                 runtime
                     .store

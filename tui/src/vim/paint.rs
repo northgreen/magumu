@@ -38,7 +38,9 @@ pub(crate) fn selected(
         }
         let visible = if grapheme == "\t" {
             "    "
-        } else if grapheme.chars().any(char::is_control) || grapheme.width() > width {
+        } else if grapheme.chars().any(char::is_control)
+            || grapheme.width() > width
+        {
             "�"
         } else {
             grapheme

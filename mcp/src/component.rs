@@ -1,6 +1,8 @@
 //! MCP管理门面和受管会话回收；普通工具无法获得管理入口。
 use crate::bridge::Bridge;
-use composition_compat::{Effect, GuestContext, LocalExecutor, Value, component_interface};
+use composition_compat::{
+    Effect, GuestContext, LocalExecutor, Value, component_interface,
+};
 use magumu_agent::{Result, ToolSpec};
 use std::{cell::RefCell, rc::Rc};
 use tokio_util::sync::CancellationToken;
@@ -20,7 +22,10 @@ pub struct McpService {
 #[component_interface(namespace = "app", name = "mcp", version = 1)]
 impl McpService {
     /// 将当前服务器目录登记成候选组；真实批准须走可信Coordinator命令。
-    pub async fn group(&self, server: String) -> composition_compat::Result<Result<u64>> {
+    pub async fn group(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<u64>> {
         Ok(self.bridge.publish_group(&server).await)
     }
     /// 显式批准当前候选；不会修改角色或任务的工具上限。
@@ -30,10 +35,9 @@ impl McpService {
     ) -> composition_compat::Result<Result<Vec<ToolSpec>>> {
         let approved = self.bridge.approve(&server);
         if approved.is_ok() {
-            self.bridge
-                .ready()
-                .await
-                .map_err(|_| composition_compat::Error::Script("MCP工具发布失败".into()))?;
+            self.bridge.ready().await.map_err(|_| {
+                composition_compat::Error::Script("MCP工具发布失败".into())
+            })?;
         }
         Ok(approved)
     }
@@ -44,12 +48,18 @@ impl McpService {
     }
 
     /// 用户明确选择声明后才启动；候选需另行approve。
-    pub async fn open(&self, server: String) -> composition_compat::Result<Result<Vec<ToolSpec>>> {
-        let Some(settings) = self.settings.borrow().servers.get(&server).cloned() else {
+    pub async fn open(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<Vec<ToolSpec>>> {
+        let Some(settings) =
+            self.settings.borrow().servers.get(&server).cloned()
+        else {
             return Ok(Err(magumu_agent::Error::Unknown("MCP服务器".into())));
         };
         if settings.oauth.is_some() {
-            let crate::Connection::StreamableHttp(http) = &settings.connection else {
+            let crate::Connection::StreamableHttp(http) = &settings.connection
+            else {
                 return Ok(Err(magumu_agent::Error::Configuration(
                     "OAuth仅适用于HTTP服务器".into(),
                 )));
@@ -66,7 +76,10 @@ impl McpService {
     }
 
     /// 可信用户显式发起PKCE授权，返回仅用于界面显示的授权URL。
-    pub async fn login(&self, server: String) -> composition_compat::Result<Result<String>> {
+    pub async fn login(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<String>> {
         let settings = self.settings.borrow().servers.get(&server).cloned();
         let Some(settings) = settings else {
             return Ok(Err(magumu_agent::Error::Unknown("MCP服务器".into())));
@@ -85,7 +98,10 @@ impl McpService {
     }
 
     /// 继续用户已开始的授权，回调state由官方SDK及本地回环检查。
-    pub async fn authorize(&self, server: String) -> composition_compat::Result<Result<()>> {
+    pub async fn authorize(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<()>> {
         Ok(self
             .bridge
             .authorize(&server, &CancellationToken::new())
@@ -93,7 +109,10 @@ impl McpService {
     }
 
     /// 用户取消待决授权或登出：撤回工具并删除私有token。
-    pub async fn logout(&self, server: String) -> composition_compat::Result<Result<()>> {
+    pub async fn logout(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<()>> {
         Ok(self.bridge.logout(&server).await)
     }
 
@@ -127,7 +146,8 @@ impl McpService {
     pub fn declaration(
         &self,
         server: String,
-    ) -> composition_compat::Result<Result<crate::declaration::Declaration>> {
+    ) -> composition_compat::Result<Result<crate::declaration::Declaration>>
+    {
         Ok(self
             .settings
             .borrow()
@@ -155,7 +175,8 @@ impl McpService {
         &self,
         server: String,
         uri: String,
-    ) -> composition_compat::Result<Result<Vec<crate::material::ResourceContent>>> {
+    ) -> composition_compat::Result<Result<Vec<crate::material::ResourceContent>>>
+    {
         Ok(self
             .bridge
             .resource(&server, uri, &CancellationToken::new())
@@ -180,7 +201,8 @@ impl McpService {
         server: String,
         name: String,
         arguments: std::collections::BTreeMap<String, String>,
-    ) -> composition_compat::Result<Result<Vec<crate::material::PromptMessage>>> {
+    ) -> composition_compat::Result<Result<Vec<crate::material::PromptMessage>>>
+    {
         Ok(self
             .bridge
             .prompt(&server, name, arguments, &CancellationToken::new())
@@ -199,7 +221,10 @@ impl McpService {
     }
 
     /// 关闭先撤回注册，已接受调用排空后才关闭真实进程。
-    pub async fn close(&self, server: String) -> composition_compat::Result<Result<()>> {
+    pub async fn close(
+        &self,
+        server: String,
+    ) -> composition_compat::Result<Result<()>> {
         Ok(self.bridge.close(&server).await)
     }
 }
@@ -227,12 +252,11 @@ async fn initialize(
     })?;
     owner.invoke(cleanup, Value::Null).await?;
     let maintained = instance.bridge.clone();
-    *task.borrow_mut() = Some(tokio::task::spawn_local(composition_compat::in_context(
-        owner,
-        async move {
+    *task.borrow_mut() = Some(tokio::task::spawn_local(
+        composition_compat::in_context(owner, async move {
             maintained.maintain(cancel).await;
-        },
-    )));
+        }),
+    ));
     Ok(instance)
 }
 
@@ -245,11 +269,11 @@ async fn close(
     cancel.cancel();
     let task = task.borrow_mut().take();
     if let Some(task) = task {
-        task.await
-            .map_err(|_| composition_compat::Error::Script("MCP目录维护任务失败".into()))?;
+        task.await.map_err(|_| {
+            composition_compat::Error::Script("MCP目录维护任务失败".into())
+        })?;
     }
-    bridge
-        .close_all()
-        .await
-        .map_err(|_| composition_compat::Error::Script("MCP会话回收失败".into()))
+    bridge.close_all().await.map_err(|_| {
+        composition_compat::Error::Script("MCP会话回收失败".into())
+    })
 }

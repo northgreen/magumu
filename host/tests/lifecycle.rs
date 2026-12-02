@@ -28,9 +28,11 @@ async fn root_is_shared_and_scoped_calls_are_accounted_and_stale_after_close() {
             a.unwrap();
             b.unwrap();
             assert_eq!(application.status().await.unwrap().fibers.len(), 1);
-            let baseline = application.status().await.unwrap().fibers[0].pending_effects;
+            let baseline =
+                application.status().await.unwrap().fibers[0].pending_effects;
             for _ in 0..20 {
-                let scope = application.scope("short-lived", vec![]).await.unwrap();
+                let scope =
+                    application.scope("short-lived", vec![]).await.unwrap();
                 scope.close().await.unwrap();
             }
             assert_eq!(
@@ -44,21 +46,27 @@ async fn root_is_shared_and_scoped_calls_are_accounted_and_stale_after_close() {
                 .provide(contract(), move |owner, executor| {
                     let resource = resource.clone();
                     Box::pin(async move {
-                        Object::export(&executor, owner, contract(), move |_, _, _| {
-                            let resource = resource.clone();
-                            Box::pin(async move {
-                                resource.set(resource.get() + 1);
-                                Ok(Effect::new(
-                                    Value::String("observable".into()),
-                                    Box::new(move |_| {
-                                        Box::pin(async move {
-                                            resource.set(resource.get() - 1);
-                                            Ok(())
-                                        })
-                                    }),
-                                ))
-                            })
-                        })
+                        Object::export(
+                            &executor,
+                            owner,
+                            contract(),
+                            move |_, _, _| {
+                                let resource = resource.clone();
+                                Box::pin(async move {
+                                    resource.set(resource.get() + 1);
+                                    Ok(Effect::new(
+                                        Value::String("observable".into()),
+                                        Box::new(move |_| {
+                                            Box::pin(async move {
+                                                resource
+                                                    .set(resource.get() - 1);
+                                                Ok(())
+                                            })
+                                        }),
+                                    ))
+                                })
+                            },
+                        )
                     })
                 })
                 .await

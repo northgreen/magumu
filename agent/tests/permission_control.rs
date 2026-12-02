@@ -3,7 +3,8 @@ use magumu_agent::{components::policy::PermissionControlClient, *};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[tokio::test]
-async fn trusted_control_owns_commands_and_describe_never_grants_policy_write() {
+async fn trusted_control_owns_commands_and_describe_never_grants_policy_write()
+{
     tokio::task::LocalSet::new().run_until(async {
         let dir = tempfile::tempdir().unwrap();
         let application = Application::new();
@@ -55,8 +56,11 @@ fn ordinary_manifest_cannot_request_or_replace_permission_control() {
             "name": "permissions", "backend": "lua", "path": "module.lua",
             "target": target, "requires": requires,
         });
-        let component =
-            ComponentConfig::parse(&document.to_string(), std::path::Path::new("/config")).unwrap();
+        let component = ComponentConfig::parse(
+            &document.to_string(),
+            std::path::Path::new("/config"),
+        )
+        .unwrap();
         assert!(component.validate().is_err());
         assert!(component.validate_for_profile(true).is_ok());
     }

@@ -26,7 +26,12 @@ pub struct Nested {
 /// 每次调用递增计数，观察真实业务副作用
 #[derive(Default)]
 pub struct LeaseCounter(Cell<u64>);
-#[component_interface(namespace = "lease", name = "counter", version = 1, portable)]
+#[component_interface(
+    namespace = "lease",
+    name = "counter",
+    version = 1,
+    portable
+)]
 impl LeaseCounter {
     /// 同一对象连续调用必须观察连续计数
     pub fn bump(&self) -> Result<u64> {
@@ -40,10 +45,19 @@ impl LeaseCounter {
 pub struct LeaseService {
     saved: RefCell<Option<Nested>>,
 }
-#[component_interface(namespace = "lease", name = "service", version = 1, portable)]
+#[component_interface(
+    namespace = "lease",
+    name = "service",
+    version = 1,
+    portable
+)]
 impl LeaseService {
     /// 宿主回调内撤权并返回同实例能力，保留原始明确错误
-    pub async fn revoke_return(&self, context: CallContext, callback: Callback) -> Result<()> {
+    pub async fn revoke_return(
+        &self,
+        context: CallContext,
+        callback: Callback,
+    ) -> Result<()> {
         let _: Callback = callback.call(&context, ()).await?;
         Ok(())
     }
@@ -55,18 +69,28 @@ impl LeaseService {
         Ok(Nested {
             callback: callback.clone(),
             callbacks: vec![None, Some(callback)],
-            object: ServiceRef::new(context.publish(Rc::new(LeaseCounter::default()))?)?,
+            object: ServiceRef::new(
+                context.publish(Rc::new(LeaseCounter::default()))?,
+            )?,
         })
     }
     /// 调用宿主签发的能力，再原样回传 DTO，宿主可在后续请求继续调用
-    pub async fn exchange(&self, context: CallContext, nested: Nested) -> Result<Nested> {
+    pub async fn exchange(
+        &self,
+        context: CallContext,
+        nested: Nested,
+    ) -> Result<Nested> {
         assert_eq!(nested.callbacks.len(), 2);
         assert!(nested.callbacks[0].is_none());
-        for callback in [&nested.callback, nested.callbacks[1].as_ref().unwrap()] {
-            let text: String = callback.call(&context, "module".to_owned()).await?;
+        for callback in
+            [&nested.callback, nested.callbacks[1].as_ref().unwrap()]
+        {
+            let text: String =
+                callback.call(&context, "module".to_owned()).await?;
             assert_eq!(text, "host:module");
         }
-        let counter = LeaseCounterClient::new(nested.object.object.clone(), context)?;
+        let counter =
+            LeaseCounterClient::new(nested.object.object.clone(), context)?;
         assert_eq!(counter.bump().await?, 1);
         Ok(nested)
     }
@@ -80,11 +104,13 @@ impl LeaseService {
     pub async fn own_twice(&self, context: CallContext) -> Result<u64> {
         let nested = self.nested(context.clone())?;
         for text in ["first", "second"] {
-            let output: String = nested.callback.call(&context, text.to_owned()).await?;
+            let output: String =
+                nested.callback.call(&context, text.to_owned()).await?;
             assert_eq!(output, text);
             context.sleep(0).await?;
         }
-        let counter = LeaseCounterClient::new(nested.object.object, context.clone())?;
+        let counter =
+            LeaseCounterClient::new(nested.object.object, context.clone())?;
         assert_eq!(counter.bump().await?, 1);
         context.sleep(0).await?;
         counter.bump().await
@@ -95,7 +121,11 @@ impl LeaseService {
         Ok(())
     }
     /// 在新请求中使用此前保存的嵌套能力
-    pub async fn recall(&self, context: CallContext, text: String) -> Result<(String, u64)> {
+    pub async fn recall(
+        &self,
+        context: CallContext,
+        text: String,
+    ) -> Result<(String, u64)> {
         let nested = self.saved.borrow().as_ref().unwrap().clone();
         let text = nested.callback.call(&context, text).await?;
         let counter = LeaseCounterClient::new(nested.object.object, context)?;

@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 struct Never;
 impl Activation for Never {
-    fn next(&mut self, _: crate::Context) -> crate::BoxFuture<'_, Result<Step>> {
+    fn next(
+        &mut self,
+        _: crate::Context,
+    ) -> crate::BoxFuture<'_, Result<Step>> {
         Box::pin(async { panic!("stable graph must not activate") })
     }
 }

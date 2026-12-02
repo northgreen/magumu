@@ -27,7 +27,10 @@ impl Options {
         Ok(options)
     }
 
-    fn parse_option(&mut self, meta: syn::meta::ParseNestedMeta) -> syn::Result<()> {
+    fn parse_option(
+        &mut self,
+        meta: syn::meta::ParseNestedMeta,
+    ) -> syn::Result<()> {
         if meta.path.is_ident("input_name") {
             if self.input_name.is_some() {
                 return Err(meta.error("重复input_name"));
@@ -44,7 +47,9 @@ impl Options {
         }
         let target = if meta.path.is_ident("initialize") {
             &mut self.initialize
-        } else if meta.path.is_ident("exports") || meta.path.is_ident("exports_async") {
+        } else if meta.path.is_ident("exports")
+            || meta.path.is_ident("exports_async")
+        {
             self.async_exports = meta.path.is_ident("exports_async");
             &mut self.exports
         } else if meta.path.is_ident("contracts") {
@@ -68,7 +73,9 @@ impl Options {
             "多接口必须同时声明contracts与exports"
         } else if self.exports.is_some() && self.identity.is_some() {
             "多接口身份由contracts提供"
-        } else if (self.children.is_some() || self.input_name.is_some()) && !self.portable {
+        } else if (self.children.is_some() || self.input_name.is_some())
+            && !self.portable
+        {
             "children/input_name需要portable装配"
         } else if self.portable && self.async_exports {
             "portable导出只发布处理器，异步工作放到initialize"

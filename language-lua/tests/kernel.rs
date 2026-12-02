@@ -1,10 +1,13 @@
-use composition_compat::{Contract, Definition, Effect, Loader, Method, Shape, Value, language};
+use composition_compat::{
+    Contract, Definition, Effect, Loader, Method, Shape, Value, language,
+};
 use composition_core::View;
 use composition_host::Application;
 #[path = "../../test-support/language.rs"]
 mod runtime;
 #[tokio::test]
-async fn portable_lua_preserves_values_child_limits_kernel_resources_and_inverse_order() {
+async fn portable_lua_preserves_values_child_limits_kernel_resources_and_inverse_order()
+ {
     tokio::task::LocalSet::new().run_until(check_kernel()).await;
 }
 async fn check_kernel() {

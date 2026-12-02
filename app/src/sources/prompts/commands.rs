@@ -6,7 +6,9 @@ use composition_compat::{
 };
 use magumu_tui::{
     SlashCommand,
-    command_syntax::{ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, Route},
+    command_syntax::{
+        ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, Route,
+    },
     components::{BufferClient, DesktopClient, command_registry as registry},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -53,7 +55,8 @@ impl Invocation {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         self.handler.invoke(request, self.generation).await
     }
 }
@@ -62,12 +65,18 @@ struct Completer {
     name: Option<String>,
     generation: Option<u64>,
 }
-#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+#[component_interface(
+    namespace = "ui",
+    name = "argument_completer",
+    version = 1
+)]
 impl Completer {
     pub async fn complete(
         &self,
         input: registry::CompleteInput,
-    ) -> composition_compat::Result<magumu_agent::Result<Vec<registry::CompleteValue>>> {
+    ) -> composition_compat::Result<
+        magumu_agent::Result<Vec<registry::CompleteValue>>,
+    > {
         let snapshot = self.prompts.snapshot().await?;
         if self.generation.is_some_and(|g| g != snapshot.generation) {
             return Ok(Ok(vec![]));
@@ -117,17 +126,22 @@ impl Handler {
         &self,
         request: registry::Invocation,
         generation: Option<u64>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let snapshot = self.prompts.snapshot().await?;
         if generation.is_some_and(|g| g != snapshot.generation) {
             return Ok(Err(magumu_agent::Error::InvalidTransition(
-                messages::label(&self.locale, messages::DIRECTORY_CHANGED).await?,
+                messages::label(&self.locale, messages::DIRECTORY_CHANGED)
+                    .await?,
             )));
         }
         let tokens = magumu_tui::command_syntax::tokenize(&request.text);
-        let values = tokens.iter().map(|t| t.value.as_str()).collect::<Vec<_>>();
+        let values =
+            tokens.iter().map(|t| t.value.as_str()).collect::<Vec<_>>();
         match values.as_slice() {
-            ["/prompt", "list"] | ["/prompt"] => self.show(snapshot, None).await,
+            ["/prompt", "list"] | ["/prompt"] => {
+                self.show(snapshot, None).await
+            }
             ["/prompt", "show", name] => self.show(snapshot, Some(name)).await,
             ["/prompt", "reload"] => {
                 let snapshot = match self.prompts.reload().await? {
@@ -138,8 +152,12 @@ impl Handler {
                     handler.aliases(&snapshot).await?;
                 }
                 Ok(Ok(registry::Execution::Notice(
-                    messages::generation(&self.locale, "prompt-reloaded", snapshot.generation)
-                        .await?,
+                    messages::generation(
+                        &self.locale,
+                        "prompt-reloaded",
+                        snapshot.generation,
+                    )
+                    .await?,
                 )))
             }
             ["/prompt", "use", name, ..] => {
@@ -176,7 +194,8 @@ impl Handler {
         name: &str,
         generation: u64,
         args: String,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
         let state = match self.client.snapshot().await {
             Ok(s) => s,
             Err(e) => return Ok(Err(e)),
@@ -199,8 +218,10 @@ impl Handler {
         &self,
         snapshot: Snapshot,
         name: Option<&str>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
-        let title = messages::label(&self.locale, messages::DIRECTORY_TITLE).await?;
+    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
+    {
+        let title =
+            messages::label(&self.locale, messages::DIRECTORY_TITLE).await?;
         let changed = *self.presentation_title.borrow() != title;
         if changed {
             // 同owner的attach复用原Buffer，只更新目录标题与已有归属。
@@ -209,8 +230,14 @@ impl Handler {
                 .await?;
             *self.presentation_title.borrow_mut() = title;
         }
-        let mut lines =
-            vec![messages::generation(&self.locale, "prompt-heading", snapshot.generation).await?];
+        let mut lines = vec![
+            messages::generation(
+                &self.locale,
+                "prompt-heading",
+                snapshot.generation,
+            )
+            .await?,
+        ];
         for prompt in snapshot
             .prompts
             .iter()
@@ -238,7 +265,10 @@ impl Handler {
             messages::label(&self.locale, messages::METADATA_SHOWN).await?,
         )))
     }
-    async fn aliases(self: &Rc<Self>, snapshot: &Snapshot) -> composition_compat::Result<()> {
+    async fn aliases(
+        self: &Rc<Self>,
+        snapshot: &Snapshot,
+    ) -> composition_compat::Result<()> {
         for name in self.aliases.take() {
             self.registry.unregister(name).await?;
         }
@@ -314,7 +344,8 @@ fn alias_syntax(prompt: &Metadata) -> CommandSyntax {
 }
 fn primary_syntax() -> CommandSyntax {
     let literal = |s: &str| A::required(s, K::Literal(s.into()));
-    let name = || A::required("预设", K::Entity(Entity::Custom("prompts".into())));
+    let name =
+        || A::required("预设", K::Entity(Entity::Custom("prompts".into())));
     CommandSyntax {
         routes: vec![
             Route::default(),
@@ -338,7 +369,8 @@ fn primary_syntax() -> CommandSyntax {
                     literal("use"),
                     name(),
                     literal("--"),
-                    A::required("参数", K::RawTail { attachments: false }).optional(),
+                    A::required("参数", K::RawTail { attachments: false })
+                        .optional(),
                 ],
                 ..Default::default()
             },
@@ -356,7 +388,8 @@ async fn activate(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Commands> {
-    let title = messages::label(&instance.locale, messages::DIRECTORY_TITLE).await?;
+    let title =
+        messages::label(&instance.locale, messages::DIRECTORY_TITLE).await?;
     let attached = instance
         .desktop
         .attach("app.prompts".into(), title.clone())
@@ -379,7 +412,8 @@ async fn activate(
         .register(
             "/prompt".into(),
             primary_syntax(),
-            messages::label(&instance.locale, messages::COMMAND_DESCRIPTION).await?,
+            messages::label(&instance.locale, messages::COMMAND_DESCRIPTION)
+                .await?,
             None,
             None,
         )

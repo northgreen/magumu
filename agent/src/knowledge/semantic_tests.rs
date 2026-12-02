@@ -24,7 +24,9 @@ fn retrieval_configuration_and_runnable_example_are_strict() {
     ] {
         let previous = value["retrieval"]["embedding"][key].clone();
         value["retrieval"]["embedding"][key] = match key {
-            "endpoint" => serde_json::json!("http://unapproved.invalid/embedding"),
+            "endpoint" => {
+                serde_json::json!("http://unapproved.invalid/embedding")
+            }
             _ => serde_json::json!(0),
         };
         assert!(Config::parse(&value.to_string()).is_err(), "{key}");
@@ -70,8 +72,13 @@ async fn optional_request(socket: &mut TcpStream) -> Option<serde_json::Value> {
                 })
                 .unwrap();
             if bytes.len() >= end + 4 + size {
-                assert!(!header.to_ascii_lowercase().contains("authorization:"));
-                return Some(serde_json::from_slice(&bytes[end + 4..end + 4 + size]).unwrap());
+                assert!(
+                    !header.to_ascii_lowercase().contains("authorization:")
+                );
+                return Some(
+                    serde_json::from_slice(&bytes[end + 4..end + 4 + size])
+                        .unwrap(),
+                );
             }
         }
     }
@@ -117,7 +124,8 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+            let url =
+                format!("http://{}/embeddings", listener.local_addr().unwrap());
             let (runtime, mut semantic) = setup(&url).await;
             let mut rerank = model(&url.replace("embeddings", "rerank"));
             rerank.model = "rerank-local".into();
@@ -132,7 +140,12 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                         knowledge::Draft {
                             kind: knowledge::EntryKind::Note {
                                 session: Some(
-                                    if index % 2 == 0 { "scope" } else { "foreign" }.into(),
+                                    if index % 2 == 0 {
+                                        "scope"
+                                    } else {
+                                        "foreign"
+                                    }
+                                    .into(),
                                 ),
                                 condition: None,
                             },
@@ -143,7 +156,8 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                     .unwrap();
             }
             let mut ids = Vec::new();
-            for content in ["needle already visible", "needle selected memory"] {
+            for content in ["needle already visible", "needle selected memory"]
+            {
                 ids.push(
                     runtime
                         .store
@@ -181,7 +195,8 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                         .await;
                     } else {
                         assert_eq!(body["input"], input);
-                        response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
+                        response(&mut socket, embedding_reply(&[1.0, 0.1]))
+                            .await;
                     }
                 }
             });
@@ -196,17 +211,19 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                 .into_iter()
                 .map(|hit| hit.entry)
                 .collect();
-            let crate::runner::Authorization::Pending(rx) = runtime.start_semantic(
-                "reader".into(),
-                "reader".into(),
-                query,
-                SearchPage {
-                    entries,
-                    hits: vec![],
-                    next_offset: None,
-                },
-                10,
-            ) else {
+            let crate::runner::Authorization::Pending(rx) = runtime
+                .start_semantic(
+                    "reader".into(),
+                    "reader".into(),
+                    query,
+                    SearchPage {
+                        entries,
+                        hits: vec![],
+                        next_offset: None,
+                    },
+                    10,
+                )
+            else {
                 panic!()
             };
             let crate::components::policy::Answer::Knowledge { page } =
@@ -251,11 +268,13 @@ fn model(url: &str) -> SemanticModel {
 }
 
 #[tokio::test]
-async fn maintenance_and_semantic_requests_consume_one_persistent_project_limit() {
+async fn maintenance_and_semantic_requests_consume_one_persistent_project_limit()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+            let url =
+                format!("http://{}/embeddings", listener.local_addr().unwrap());
             let (runtime, semantic) = setup(&url).await;
             let mut model = model(&url);
             model.window_tokens = 2048;
@@ -303,9 +322,12 @@ async fn maintenance_and_semantic_requests_consume_one_persistent_project_limit(
             ));
             let listener = server.await.unwrap();
             assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(50),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
             assert_eq!(
                 runtime
@@ -443,11 +465,15 @@ fn visible_ids_do_not_hide_new_revisions_or_bypass_current_authority() {
     assert!(runtime.visible_ids("reader", &[updated, second]).is_empty());
 }
 #[tokio::test]
-async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admission() {
+async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admission()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/v1/embeddings", listener.local_addr().unwrap());
+            let url = format!(
+                "http://{}/v1/embeddings",
+                listener.local_addr().unwrap()
+            );
             let (runtime, mut semantic) = setup(&url).await;
             let mut rerank = model(&url.replace("embeddings", "rerank"));
             rerank.model = "rerank-local".into();
@@ -459,7 +485,9 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                     .write(
                         "reader",
                         knowledge::Draft {
-                            kind: knowledge::EntryKind::Memory(knowledge::Category::Architecture),
+                            kind: knowledge::EntryKind::Memory(
+                                knowledge::Category::Architecture,
+                            ),
                             content: text.into(),
                             sources: vec![source.clone()],
                         },
@@ -474,7 +502,10 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                     assert!(body.get("messages").is_none());
                     if index == 3 {
                         assert_eq!(body["model"], "rerank-local");
-                        assert_eq!(body["documents"].as_array().unwrap().len(), 2);
+                        assert_eq!(
+                            body["documents"].as_array().unwrap().len(),
+                            2
+                        );
                         response(
                             &mut socket,
                             serde_json::json!({
@@ -486,7 +517,8 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                     } else {
                         assert_eq!(body["model"], "embedding-local");
                         assert_eq!(body["dimensions"], 2);
-                        response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
+                        response(&mut socket, embedding_reply(&[1.0, 0.1]))
+                            .await;
                     }
                 }
             });
@@ -501,11 +533,13 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                 },
                 10,
             );
-            let crate::runner::Authorization::Pending(rx) = authorization else {
+            let crate::runner::Authorization::Pending(rx) = authorization
+            else {
                 panic!()
             };
             let answer = rx.await.unwrap().unwrap();
-            let crate::components::policy::Answer::Knowledge { page } = answer else {
+            let crate::components::policy::Answer::Knowledge { page } = answer
+            else {
                 panic!()
             };
             assert_eq!(page.entries.len(), 2);
@@ -528,10 +562,12 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+            let url =
+                format!("http://{}/embeddings", listener.local_addr().unwrap());
             let (runtime, semantic) = setup(&url).await;
             let config = model(&url);
-            let (cancel_ready, cancel_received) = tokio::sync::oneshot::channel();
+            let (cancel_ready, cancel_received) =
+                tokio::sync::oneshot::channel();
             let server = tokio::task::spawn_local(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 request(&mut socket).await;
@@ -595,7 +631,12 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
             });
             assert_eq!(
                 semantic
-                    .embed(&runtime.store, &config, "cancel-fixture".into(), cancel)
+                    .embed(
+                        &runtime.store,
+                        &config,
+                        "cancel-fixture".into(),
+                        cancel
+                    )
                     .await
                     .unwrap_err(),
                 Error::Cancelled
@@ -693,20 +734,27 @@ async fn queued_semantic_request_rechecks_authority_before_sending_any_text() {
 }
 
 #[tokio::test]
-async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revocation() {
+async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revocation()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             for action in ["update", "delete", "revoke", "search_only"] {
                 let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+                let url = format!(
+                    "http://{}/embeddings",
+                    listener.local_addr().unwrap()
+                );
                 let (runtime, semantic) = setup(&url).await;
                 let source = evidence(&runtime);
                 let draft = knowledge::Draft {
-                    kind: knowledge::EntryKind::Memory(knowledge::Category::Architecture),
+                    kind: knowledge::EntryKind::Memory(
+                        knowledge::Category::Architecture,
+                    ),
                     content: "old revision".into(),
                     sources: vec![source.clone()],
                 };
-                let entry = runtime.store.write("reader", draft.clone()).unwrap();
+                let entry =
+                    runtime.store.write("reader", draft.clone()).unwrap();
                 *runtime.semantic.borrow_mut() = Some(semantic.clone());
                 let (observed, started) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
@@ -718,17 +766,19 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                     resume.await.unwrap();
                     response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
                 });
-                let crate::runner::Authorization::Pending(answer) = runtime.start_semantic(
-                    "reader".into(),
-                    "reader".into(),
-                    search_query("unmatched"),
-                    SearchPage {
-                        entries: vec![],
-                        hits: vec![],
-                        next_offset: None,
-                    },
-                    10,
-                ) else {
+                let crate::runner::Authorization::Pending(answer) = runtime
+                    .start_semantic(
+                        "reader".into(),
+                        "reader".into(),
+                        search_query("unmatched"),
+                        SearchPage {
+                            entries: vec![],
+                            hits: vec![],
+                            next_offset: None,
+                        },
+                        10,
+                    )
+                else {
                     panic!()
                 };
                 started.await.unwrap();
@@ -746,7 +796,11 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                         runtime.authority.grants.borrow_mut().remove("reader");
                     }
                     "search_only" => {
-                        runtime.authority.searchers.borrow_mut().remove("reader");
+                        runtime
+                            .authority
+                            .searchers
+                            .borrow_mut()
+                            .remove("reader");
                     }
                     _ => unreachable!(),
                 }

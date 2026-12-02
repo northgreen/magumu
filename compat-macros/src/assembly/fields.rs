@@ -24,7 +24,12 @@ impl FieldParts {
         Ok(parts)
     }
 
-    fn push(&mut self, field: &Field, index: usize, portable: bool) -> syn::Result<()> {
+    fn push(
+        &mut self,
+        field: &Field,
+        index: usize,
+        portable: bool,
+    ) -> syn::Result<()> {
         let attrs = field
             .attrs
             .iter()
@@ -80,8 +85,11 @@ impl FieldParts {
             });
             return Ok(());
         }
-        let identity =
-            expression_option(attr, "identity", "portable config只接受一个identity表达式")?;
+        let identity = expression_option(
+            attr,
+            "identity",
+            "portable config只接受一个identity表达式",
+        )?;
         let identity = identity.ok_or_else(|| {
             syn::Error::new_spanned(
                 attr,
@@ -115,11 +123,17 @@ impl FieldParts {
         Ok(())
     }
 
-    fn state(&mut self, field: &Field, attr: &syn::Attribute, portable: bool) -> syn::Result<()> {
+    fn state(
+        &mut self,
+        field: &Field,
+        attr: &syn::Attribute,
+        portable: bool,
+    ) -> syn::Result<()> {
         if !portable {
             return Err(syn::Error::new_spanned(attr, "state需要portable装配"));
         }
-        let create = expression_option(attr, "create", "state只接受一个create函数")?;
+        let create =
+            expression_option(attr, "create", "state只接受一个create函数")?;
         let name = field.ident.as_ref().unwrap();
         self.construct.push(match create {
             Some(path) => quote! { #name: (#path)(&inputs)? },
@@ -130,7 +144,12 @@ impl FieldParts {
         Ok(())
     }
 
-    fn input(&mut self, field: &Field, attr: &syn::Attribute, portable: bool) -> syn::Result<()> {
+    fn input(
+        &mut self,
+        field: &Field,
+        attr: &syn::Attribute,
+        portable: bool,
+    ) -> syn::Result<()> {
         if !matches!(attr.meta, syn::Meta::Path(_)) {
             return Err(syn::Error::new_spanned(attr, "input不接受选项"));
         }
@@ -161,7 +180,11 @@ impl FieldParts {
         index: usize,
         portable: bool,
     ) -> syn::Result<()> {
-        let identity = expression_option(attr, "identity", "inject只接受一个identity表达式")?;
+        let identity = expression_option(
+            attr,
+            "identity",
+            "inject只接受一个identity表达式",
+        )?;
         let name = field.ident.as_ref().unwrap();
         let ty = &field.ty;
         let binding = format_ident!("__dependency_{index}");
@@ -201,7 +224,8 @@ fn config_type(field: &Field) -> syn::Result<&syn::Type> {
     if let syn::Type::Path(path) = &field.ty
         && let Some(segment) = path.path.segments.last()
         && segment.ident == "ConfigRef"
-        && let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
+        && let syn::PathArguments::AngleBracketed(arguments) =
+            &segment.arguments
         && arguments.args.len() == 1
         && let syn::GenericArgument::Type(ty) = &arguments.args[0]
     {
@@ -214,7 +238,11 @@ fn config_type(field: &Field) -> syn::Result<&syn::Type> {
 }
 
 /// state/inject选项共用严格的单表达式解析，不接受重复或未知选项。
-fn expression_option(attr: &syn::Attribute, key: &str, error: &str) -> syn::Result<Option<Expr>> {
+fn expression_option(
+    attr: &syn::Attribute,
+    key: &str,
+    error: &str,
+) -> syn::Result<Option<Expr>> {
     let mut expression = None;
     if !matches!(attr.meta, syn::Meta::Path(_)) {
         attr.parse_nested_meta(|meta| {

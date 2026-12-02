@@ -32,9 +32,13 @@ async fn required_unavailable_store_never_connects_to_real_http_listener() {
             )
             .await
             .unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let model = HttpModel::new(&HttpModelSettings {
-                endpoint: format!("http://{}/chat", listener.local_addr().unwrap()),
+                endpoint: format!(
+                    "http://{}/chat",
+                    listener.local_addr().unwrap()
+                ),
                 name: "local".into(),
                 model: "local".into(),
                 api_key_env: None,
@@ -51,9 +55,12 @@ async fn required_unavailable_store_never_connects_to_real_http_listener() {
                 Err(Error::NetworkAuditBeforeSend)
             );
             assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(40), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(40),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
             app.shutdown().await.unwrap();
         })
@@ -104,7 +111,8 @@ fn content_reopens_and_expires_with_its_owner_and_lock_conflict_is_explicit() {
         },
         ..Default::default()
     };
-    let mut store = store::Store::open(settings.clone(), Some(root.path().into()));
+    let mut store =
+        store::Store::open(settings.clone(), Some(root.path().into()));
     let start = || Start {
         purpose: Purpose::OAuth,
         route: "https".into(),
@@ -122,7 +130,8 @@ fn content_reopens_and_expires_with_its_owner_and_lock_conflict_is_explicit() {
     store
         .finish(id, Outcome::Completed, Progress::default())
         .unwrap();
-    let mut conflict = store::Store::open(settings.clone(), Some(root.path().into()));
+    let mut conflict =
+        store::Store::open(settings.clone(), Some(root.path().into()));
     assert_eq!(conflict.begin(start()), Err(Failure::Storage));
     drop(conflict);
     drop(store);
@@ -132,11 +141,13 @@ fn content_reopens_and_expires_with_its_owner_and_lock_conflict_is_explicit() {
     assert!(json.contains("ordinary"));
     assert!(!json.contains("PRIVATE"));
     let metadata = root.path().join(format!("{id}.json"));
-    let mut record: Record = serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
+    let mut record: Record =
+        serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
     record.finished_ms = Some(1);
     std::fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
     drop(reopened);
-    let mut expired = store::Store::open(Settings::default(), Some(root.path().into()));
+    let mut expired =
+        store::Store::open(Settings::default(), Some(root.path().into()));
     assert!(expired.page(0, 100).unwrap().records.is_empty());
     assert!(!root.path().join("bodies").join(id.to_string()).exists());
 }

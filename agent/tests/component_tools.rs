@@ -4,7 +4,8 @@ use std::{cell::Cell, rc::Rc};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 #[tokio::test]
-async fn existing_lua_service_is_a_tool_without_a_language_specific_tool_binding() {
+async fn existing_lua_service_is_a_tool_without_a_language_specific_tool_binding()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let application = Application::new();
@@ -99,14 +100,16 @@ fn spec() -> ToolSpec {
     }
 }
 #[tokio::test]
-async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() {
+async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
             let tools = Tools::in_application(application.clone());
             let count = Rc::new(Cell::new(0));
-            let registration = tools.register(spec(), Counter(count.clone())).unwrap();
+            let registration =
+                tools.register(spec(), Counter(count.clone())).unwrap();
             let current = tools.snapshot().remove(0);
             let (tx, _rx) = mpsc::channel(8);
             let context = ToolContext {
@@ -125,7 +128,8 @@ async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() 
                     .unwrap()["count"],
                 1
             );
-            let interface = components::tool::contract(&current).interface.key();
+            let interface =
+                components::tool::contract(&current).interface.key();
             let scope = application
                 .scope("old-tool-observer", vec![interface.clone()])
                 .await
@@ -148,14 +152,9 @@ async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() 
             .unwrap();
             drop(registration);
             for _ in 0..100 {
-                if application
-                    .status()
-                    .await
-                    .unwrap()
-                    .fibers
-                    .iter()
-                    .any(|status| status.name.contains(&interface) && status.retired)
-                {
+                if application.status().await.unwrap().fibers.iter().any(
+                    |status| status.name.contains(&interface) && status.retired,
+                ) {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -182,7 +181,8 @@ async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() 
             );
             assert_eq!(count.get(), 1);
             scope.close().await.unwrap();
-            let _replacement = tools.register(spec(), Counter(count.clone())).unwrap();
+            let _replacement =
+                tools.register(spec(), Counter(count.clone())).unwrap();
             let next = tools.snapshot().remove(0);
             assert_ne!(current.generation, next.generation);
             assert!(matches!(

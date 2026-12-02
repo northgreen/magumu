@@ -4,7 +4,8 @@ use magumu_knowledge::*;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 #[tokio::test(flavor = "current_thread")]
-async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and_cancel() {
+async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and_cancel()
+ {
     let root = tempfile::tempdir().unwrap();
     let (store, authority) = store(&root.path().join("db"));
     let identity = VectorIdentity {
@@ -18,7 +19,13 @@ async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and
             .write("reader", memory(&format!("archive row {n}")))
             .unwrap();
         store
-            .index_vector("reader", entry.id, entry.revision, &identity, &vector)
+            .index_vector(
+                "reader",
+                entry.id,
+                entry.revision,
+                &identity,
+                &vector,
+            )
             .unwrap();
     }
     let search = store.search_vector_async(
@@ -47,7 +54,9 @@ async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and
     assert!(metrics.sqlite_cache_bytes > 0);
     eprintln!(
         "vector encoded={}B active SQLite cache={}B database={}B",
-        metrics.vector_encoded_bytes, metrics.sqlite_cache_bytes, metrics.database_allocated_bytes
+        metrics.vector_encoded_bytes,
+        metrics.sqlite_cache_bytes,
+        metrics.database_allocated_bytes
     );
     assert!(
         samples.len() > 1,
@@ -93,7 +102,13 @@ async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and
     cancel.cancel();
     assert_eq!(
         store
-            .search_vector_async("reader", query("unmatched-query"), identity, vector, cancel)
+            .search_vector_async(
+                "reader",
+                query("unmatched-query"),
+                identity,
+                vector,
+                cancel
+            )
             .await
             .unwrap_err(),
         Error::Cancelled

@@ -30,7 +30,8 @@ fn original_date_predicates_precede_page_truncation_and_visible_dedup() {
             &sources[..1],
             Some(ArchiveKind::Message),
             |original| {
-                let payload: serde_json::Value = serde_json::from_str(&original.payload)?;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&original.payload)?;
                 Ok(payload["utc_ms"].as_u64() == Some(3))
             },
         )
@@ -46,7 +47,8 @@ fn original_date_predicates_precede_page_truncation_and_visible_dedup() {
             &sources[..1],
             Some(ArchiveKind::Message),
             |original| {
-                let payload: serde_json::Value = serde_json::from_str(&original.payload)?;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&original.payload)?;
                 Ok(payload["utc_ms"].as_u64() == Some(3))
             },
         )

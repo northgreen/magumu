@@ -15,7 +15,8 @@ pub(super) async fn ensure(
     directory: &Directory,
     specs: &[magumu_agent::ToolSpec],
 ) -> Result<()> {
-    let provider = app.provider("ui.tool_presenter/v2").await.map_err(bridge)?;
+    let provider =
+        app.provider("ui.tool_presenter/v2").await.map_err(bridge)?;
     let previous = directory.official.borrow().provider;
     let keys: Vec<_> = directory
         .official
@@ -81,7 +82,9 @@ async fn bind(
             || tool_binding.fingerprint()
                 != bindings::contract(spec).fingerprint().map_err(bridge)?
         {
-            return Err(Error::Protocol("官方展示器的工具绑定来源或指纹错误".into()));
+            return Err(Error::Protocol(
+                "官方展示器的工具绑定来源或指纹错误".into(),
+            ));
         }
         let tool = app
             .provider(

@@ -29,7 +29,8 @@ impl MaintenanceModel for LocalModel {
     }
 }
 #[tokio::test]
-async fn maintenance_control_is_separate_typed_capability_and_does_not_autostart() {
+async fn maintenance_control_is_separate_typed_capability_and_does_not_autostart()
+ {
     tokio::task::LocalSet::new()
         .run_until(control_roundtrip())
         .await;
@@ -64,9 +65,11 @@ async fn control_roundtrip() {
         .scope_root("maintenance-controller", vec![interface.clone()])
         .await
         .unwrap();
-    let client =
-        MaintenanceControlClient::new(scope.require(&interface).await.unwrap(), scope.context())
-            .unwrap();
+    let client = MaintenanceControlClient::new(
+        scope.require(&interface).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     assert!(!client.enabled().await.unwrap());
     assert_eq!(calls.get(), 0);
     assert!(matches!(

@@ -1,7 +1,9 @@
 //! 普通正文沿真实 Actor/Worker/core/Journal 链执行，业务任务目录保持为空。
 use magumu_agent::*;
 use proptest::prelude::*;
-use std::{cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc};
+use std::{
+    cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc,
+};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
@@ -108,13 +110,17 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
         assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
         assert_eq!(run.requests.len(), 2);
         assert!(snapshot.sessions[&session].messages.iter().any(|message| {
-            message.run == Some(run.id) && message.role == "user" && message.content == text
+            message.run == Some(run.id)
+                && message.role == "user"
+                && message.content == text
         }));
         assert_eq!(
             snapshot
                 .tools
                 .iter()
-                .filter(|tool| { tool.run == run.id && tool.finished_ms.is_some() })
+                .filter(|tool| {
+                    tool.run == run.id && tool.finished_ms.is_some()
+                })
                 .count(),
             1
         );

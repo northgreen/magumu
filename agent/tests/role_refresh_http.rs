@@ -3,7 +3,8 @@
 mod fixture;
 
 #[tokio::test]
-async fn role_refresh_path_failure_closes_pending_call_and_commits_consistently() {
+async fn role_refresh_path_failure_closes_pending_call_and_commits_consistently()
+ {
     tokio::task::LocalSet::new()
         .run_until(fixture::scenario("refresh"))
         .await;

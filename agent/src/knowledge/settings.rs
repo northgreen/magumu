@@ -39,7 +39,10 @@ impl KnowledgeSettings {
     }
 
     /// 在组合边缘选择模型预算和检索所需 Provider，不启动后台工作。
-    pub fn new(maintenance: magumu_knowledge::MaintenanceConfig, agent: &AgentSettings) -> Self {
+    pub fn new(
+        maintenance: magumu_knowledge::MaintenanceConfig,
+        agent: &AgentSettings,
+    ) -> Self {
         let model = agent.providers.iter().find_map(|provider| {
             provider
                 .models
@@ -47,7 +50,8 @@ impl KnowledgeSettings {
                 .find(|model| provider.model_id(model) == maintenance.model)
         });
         let model_budget = MaintenanceModelBudget {
-            context_length: model.map_or(agent.context_limit, |m| m.context_length),
+            context_length: model
+                .map_or(agent.context_limit, |m| m.context_length),
             output_limit: model
                 .and_then(|m| m.output_limit())
                 .unwrap_or(agent.output_reserve),
@@ -73,7 +77,9 @@ impl KnowledgeSettings {
                             provider.model_id(model),
                             MaintenanceModelBudget {
                                 context_length: model.context_length,
-                                output_limit: model.output_limit().unwrap_or(agent.output_reserve),
+                                output_limit: model
+                                    .output_limit()
+                                    .unwrap_or(agent.output_reserve),
                             },
                         )
                     })

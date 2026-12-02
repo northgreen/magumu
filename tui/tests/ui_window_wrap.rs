@@ -2,7 +2,9 @@
 use magumu_agent::{Agent, Message, Session, Snapshot};
 use magumu_tui::{
     BufferKind, Ui,
-    framework::{Axis, FloatPlacement, SplitSize, Tile, WindowId, WindowOptions},
+    framework::{
+        Axis, FloatPlacement, SplitSize, Tile, WindowId, WindowOptions,
+    },
     prepare, render,
     scene::text::{Line, Span, Style},
 };
@@ -74,7 +76,8 @@ fn area(ui: &Ui, window: WindowId, screen: Rect) -> Rect {
 }
 fn frame(ui: &mut Ui, screen: Rect) -> Buffer {
     prepare(ui, screen);
-    let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+    let mut terminal =
+        Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
     terminal.draw(|f| render(f, ui)).unwrap();
     terminal.backend().buffer().clone()
 }
@@ -91,7 +94,9 @@ fn assert_inside(cells: &Buffer, area: Rect) {
 }
 fn compact(cells: &Buffer, area: Rect) -> String {
     (area.y..area.bottom())
-        .flat_map(|y| (area.x..area.right()).map(move |x| cells[(x, y)].symbol()))
+        .flat_map(|y| {
+            (area.x..area.right()).map(move |x| cells[(x, y)].symbol())
+        })
         .collect::<String>()
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -123,7 +128,8 @@ fn single_window_narrow_widths_keep_the_complete_source() {
 }
 
 #[test]
-fn shared_buffer_different_widths_resize_stream_scroll_and_borderless_separators() {
+fn shared_buffer_different_widths_resize_stream_scroll_and_borderless_separators()
+ {
     let source = "a界Z👩‍💻é\u{301}🇨🇳".repeat(12);
     let (mut ui, first) = setup(&source, true);
     let second = ui.split_focused(Axis::Horizontal).unwrap();
@@ -167,10 +173,14 @@ fn shared_buffer_different_widths_resize_stream_scroll_and_borderless_separators
             }
             // 缩放后Prepare尚未完成时仍需保证旧帧在新正文内。
             let smaller = Rect::new(0, 0, width - 1, 100);
-            let mut terminal = Terminal::new(TestBackend::new(width - 1, 100)).unwrap();
+            let mut terminal =
+                Terminal::new(TestBackend::new(width - 1, 100)).unwrap();
             terminal.draw(|f| render(f, &ui)).unwrap();
             for id in [first, second] {
-                assert_inside(terminal.backend().buffer(), area(&ui, id, smaller));
+                assert_inside(
+                    terminal.backend().buffer(),
+                    area(&ui, id, smaller),
+                );
             }
             // 仅改变正文revision，第二个窗口的宽度分区须保留独立身份。
             ui.desktop

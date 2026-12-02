@@ -133,7 +133,9 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
         )
         .collect()
 }
-pub(crate) fn builtin_syntax(name: &str) -> Option<crate::command_syntax::CommandSyntax> {
+pub(crate) fn builtin_syntax(
+    name: &str,
+) -> Option<crate::command_syntax::CommandSyntax> {
     if let Some(d) = magumu_agent::permission::commands::descriptors()
         .into_iter()
         .find(|d| d.name == name)
@@ -179,7 +181,9 @@ pub(crate) struct MenuItem {
 impl Completion {
     /// Esc 隐藏当前草稿的菜单后，不再刷新它的后台源；修改文本或光标会恢复。
     pub fn allows_query(&self, editor: &Editor) -> bool {
-        !self.dismissed || self.query != editor.text || self.query_cursor != editor.cursor
+        !self.dismissed
+            || self.query != editor.text
+            || self.query_cursor != editor.cursor
     }
     pub fn candidates(&mut self, editor: &Editor) -> Vec<MenuItem> {
         if self.query != editor.text || self.query_cursor != editor.cursor {
@@ -215,7 +219,9 @@ impl Completion {
             return vec![];
         }
         let candidates = if let Some(projection) = &self.projection {
-            if projection.text != editor.text || projection.cursor != editor.cursor {
+            if projection.text != editor.text
+                || projection.cursor != editor.cursor
+            {
                 return vec![];
             }
             projection
@@ -223,7 +229,8 @@ impl Completion {
                 .iter()
                 .filter(|command| {
                     self.catalogue.iter().any(|current| {
-                        current.name == command.name && current.generation == command.generation
+                        current.name == command.name
+                            && current.generation == command.generation
                     })
                 })
                 .cloned()
@@ -231,14 +238,17 @@ impl Completion {
         } else {
             self.catalogue
                 .iter()
-                .filter(|command| matcher::matches(&editor.text, &command.name).is_some())
+                .filter(|command| {
+                    matcher::matches(&editor.text, &command.name).is_some()
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         };
         let mut candidates = candidates;
         if self.projection.is_none() {
-            candidates
-                .sort_by_key(|command| matcher::matches(&editor.text, &command.name).map(|m| m.0));
+            candidates.sort_by_key(|command| {
+                matcher::matches(&editor.text, &command.name).map(|m| m.0)
+            });
         }
         candidates
             .into_iter()
@@ -262,7 +272,8 @@ impl Completion {
         }) else {
             return vec![];
         };
-        let Some(context) = command.syntax.locate(&editor.text, editor.cursor) else {
+        let Some(context) = command.syntax.locate(&editor.text, editor.cursor)
+        else {
             return vec![];
         };
         let mut values = vec![];
@@ -280,7 +291,9 @@ impl Completion {
                     self.values
                         .iter()
                         .filter(|(source, _, _)| source == entity)
-                        .map(|(_, value, label)| (value.clone(), label.clone(), false)),
+                        .map(|(_, value, label)| {
+                            (value.clone(), label.clone(), false)
+                        }),
                 ),
                 _ => {}
             }
@@ -293,7 +306,8 @@ impl Completion {
                 if !fuzzy && !value.starts_with(&context.prefix) {
                     return None;
                 }
-                let (rank, matches) = matcher::matches(&context.prefix, &value)?;
+                let (rank, matches) =
+                    matcher::matches(&context.prefix, &value)?;
                 Some((rank, value, label, matches))
             })
             .collect::<Vec<_>>();
@@ -327,9 +341,13 @@ impl Completion {
                 .iter()
                 .filter(|value| value.value.starts_with(&path.context().prefix))
                 .filter_map(|value| {
-                    let directory = path.context().kinds.iter().any(|kind| {
-                        matches!(kind, crate::command_syntax::ArgumentKind::Path { .. })
-                    }) && value.value.ends_with(std::path::MAIN_SEPARATOR);
+                    let directory =
+                        path.context().kinds.iter().any(|kind| {
+                            matches!(
+                                kind,
+                                crate::command_syntax::ArgumentKind::Path { .. }
+                            )
+                        }) && value.value.ends_with(std::path::MAIN_SEPARATOR);
                     let edit = path
                         .context()
                         .edit(&editor.text, &value.value, !directory)
@@ -359,7 +377,12 @@ impl Completion {
                 Some(MenuItem {
                     matches: vec![],
                     name: entry.value.clone(),
-                    description: if entry.directory { "目录" } else { "文件" }.into(),
+                    description: if entry.directory {
+                        "目录"
+                    } else {
+                        "文件"
+                    }
+                    .into(),
                     usage: "Tab填入 · 输入前缀缩小范围".into(),
                     edit: Some(edit),
                 })
@@ -383,12 +406,15 @@ impl Completion {
     }
     pub fn navigate(&mut self, delta: isize, len: usize) {
         if len > 0 {
-            self.selected =
-                if !self.active && delta > 0 && self.query.chars().any(char::is_whitespace) {
-                    0
-                } else {
-                    (self.selected as isize + delta).rem_euclid(len as isize) as usize
-                };
+            self.selected = if !self.active
+                && delta > 0
+                && self.query.chars().any(char::is_whitespace)
+            {
+                0
+            } else {
+                (self.selected as isize + delta).rem_euclid(len as isize)
+                    as usize
+            };
             self.active = true;
         }
     }
@@ -520,7 +546,9 @@ mod tests {
     }
     #[test]
     fn unknown_commands_multiline_and_midline_edits_do_not_complete() {
-        for text in ["普通文本", "/unknown", "/model main", "/model\n", " /model"] {
+        for text in
+            ["普通文本", "/unknown", "/model main", "/model\n", " /model"]
+        {
             let mut editor = Editor::default();
             editor.insert(text);
             assert!(Completion::default().candidates(&editor).is_empty());

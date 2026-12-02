@@ -25,7 +25,8 @@ use targets::Targets;
 pub(crate) use targets::{Exports, LocalTarget};
 
 /// 模块所属线程上轮询的 future；Pending 后由宿主继续驱动，不要求 Send
-pub type NativeFuture<T> = Pin<Box<dyn Future<Output = std::result::Result<T, String>>>>;
+pub type NativeFuture<T> =
+    Pin<Box<dyn Future<Output = std::result::Result<T, String>>>>;
 /// 消费一次的逆操作；使用宿主提供的清理调用通道，不能返回新的逆操作
 pub type Inverse = Box<dyn FnOnce(Host) -> NativeFuture<Wire>>;
 /// 模块调用结果与独立清理责任；value 失败不影响 undo 回执登记
@@ -44,7 +45,8 @@ impl NativeEffect {
         }
     }
 }
-type Handler = Rc<dyn Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect>>;
+type Handler =
+    Rc<dyn Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect>>;
 #[derive(Default)]
 struct Channel {
     pending: Option<(u64, String, Vec<Wire>)>,
@@ -99,12 +101,15 @@ impl Host {
                 },
             )]),
         };
-        let value = self.object(descriptor, move |host, method, mut args| {
-            if method != "$call" || args.len() != 1 {
-                return Box::pin(async { Err("回调参数无效".into()) });
-            }
-            handler(host, args.remove(0))
-        })?;
+        let value =
+            self.object(descriptor, move |host, method, mut args| {
+                if method != "$call" || args.len() != 1 {
+                    return Box::pin(async {
+                        Err("回调参数无效".into())
+                    });
+                }
+                handler(host, args.remove(0))
+            })?;
         let Wire::Guest(mut capability) = value else {
             unreachable!()
         };
@@ -112,13 +117,19 @@ impl Host {
         Ok(Wire::Guest(capability))
     }
     /// 通过宿主异步计时，不阻塞 step；超过宿主允许的 24 小时范围返回错误
-    pub async fn sleep(&self, milliseconds: u64) -> std::result::Result<(), String> {
+    pub async fn sleep(
+        &self,
+        milliseconds: u64,
+    ) -> std::result::Result<(), String> {
         self.call(0, "$sleep", vec![Wire::Unsigned(milliseconds)])
             .await
             .map(|_| ())
     }
     /// 请求删除宿主能力表中的 target；不会代替模块派生对象的 Release 消息
-    pub async fn release(&self, target: u64) -> std::result::Result<(), String> {
+    pub async fn release(
+        &self,
+        target: u64,
+    ) -> std::result::Result<(), String> {
         self.call(target, "$release", vec![]).await.map(|_| ())
     }
     /// 校验契约并登记派生对象，返回 Guest 能力；无效契约或 ID 耗尽返回错误
@@ -127,11 +138,13 @@ impl Host {
     pub fn object(
         &self,
         contract: Contract,
-        handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect> + 'static,
+        handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect>
+        + 'static,
     ) -> std::result::Result<Wire, String> {
         contract.validate().map_err(|e| e.to_string())?;
         let mut objects = self.1.borrow_mut();
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let id = NEXT
             .fetch_update(
                 std::sync::atomic::Ordering::Relaxed,
@@ -171,7 +184,9 @@ impl Host {
         {
             let mut channel = self.0.borrow_mut();
             if channel.busy {
-                return Err("一个调用作用域中不能重叠发起未等待的宿主调用".into());
+                return Err(
+                    "一个调用作用域中不能重叠发起未等待的宿主调用".into()
+                );
             }
             channel.busy = true;
             channel.pending = Some((target, method, arguments));
@@ -225,11 +240,13 @@ impl Module {
     /// handler 的 future 每次 step 只轮询一次；不得同步阻塞或在借用实例时重入
     pub fn new(
         contract: Contract,
-        handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect> + 'static,
+        handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect>
+        + 'static,
     ) -> Self {
         Self {
             domain: {
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                static NEXT: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             contract,
@@ -302,7 +319,8 @@ impl Module {
                 if self.calls.contains_key(&request) {
                     return failure("重复请求ID");
                 }
-                let Some(handler) = self.objects.borrow().get(&target).cloned() else {
+                let Some(handler) = self.objects.borrow().get(&target).cloned()
+                else {
                     return failure("未知对象");
                 };
                 let host = Host(
@@ -321,7 +339,10 @@ impl Module {
                     return failure("未知恢复请求");
                 };
                 let mut channel = call.host.0.borrow_mut();
-                if !channel.busy || channel.pending.is_some() || channel.reply.is_some() {
+                if !channel.busy
+                    || channel.pending.is_some()
+                    || channel.reply.is_some()
+                {
                     return failure("请求没有等待宿主回复");
                 }
                 channel.reply = Some(result);
@@ -350,7 +371,9 @@ impl Module {
                     request,
                     Call {
                         host,
-                        future: Box::pin(async move { Ok(NativeEffect::read(future.await?)) }),
+                        future: Box::pin(async move {
+                            Ok(NativeEffect::read(future.await?))
+                        }),
                     },
                 );
                 self.poll(request)

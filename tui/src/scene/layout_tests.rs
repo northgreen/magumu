@@ -76,7 +76,8 @@ fn text_constraint_reuse_matches_fresh_layout_inside_nested_scrolls() {
             let area = Rect::new(0, 0, width, height);
             let offsets = BTreeMap::from([(4, Offset { x: 0, y: 1 })]);
             let actual = cached.layout(&tree, area, &offsets).unwrap();
-            let fresh = Engine::default().layout(&tree, area, &offsets).unwrap();
+            let fresh =
+                Engine::default().layout(&tree, area, &offsets).unwrap();
             assert_eq!(actual.scroll_bounds, fresh.scroll_bounds);
             assert_eq!(
                 actual
@@ -150,7 +151,8 @@ fn row_distributes_flex_cells_and_theme_change_reuses_geometry_and_text() {
     assert_eq!(tree.revision(), 1);
 }
 #[test]
-fn scroll_clips_to_viewport_and_clamps_extreme_offsets_without_changing_shared_tree() {
+fn scroll_clips_to_viewport_and_clamps_extreme_offsets_without_changing_shared_tree()
+ {
     let tree = tree(
         vec![
             text(1, "one\ntwo\nthree\nfour"),
@@ -207,7 +209,8 @@ fn scroll_clips_to_viewport_and_clamps_extreme_offsets_without_changing_shared_t
     assert_eq!(line(&buffer, 0).trim(), "one");
 }
 #[test]
-fn unicode_box_background_and_width_specific_layout_do_not_split_cross_run_graphemes() {
+fn unicode_box_background_and_width_specific_layout_do_not_split_cross_run_graphemes()
+ {
     let leaf = node(
         1,
         Content::Text {
@@ -247,7 +250,8 @@ fn unicode_box_background_and_width_specific_layout_do_not_split_cross_run_graph
     )
     .unwrap();
     let mut buffer = Buffer::empty(area);
-    paint::paint(&tree, &layout, &theme.compile(1).unwrap(), &mut buffer).unwrap();
+    paint::paint(&tree, &layout, &theme.compile(1).unwrap(), &mut buffer)
+        .unwrap();
     assert_eq!(buffer[(2, 2)].bg, Color::Blue);
     assert_eq!(buffer[(3, 2)].bg, Color::Blue);
     assert_eq!(buffer[(0, 0)].symbol(), "┌");

@@ -7,7 +7,8 @@ use crate::{
 pub(super) use magumu_syntax_engine::configuration;
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
-pub(crate) type Snapshot = Arc<BTreeMap<(String, String, bool), Vec<DocumentLine>>>;
+pub(crate) type Snapshot =
+    Arc<BTreeMap<(String, String, bool), Vec<DocumentLine>>>;
 type Cached = (
     Vec<u64>,
     String,
@@ -20,7 +21,9 @@ thread_local! {
     static CACHE: RefCell<std::collections::VecDeque<Cached>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 pub(super) fn release_owner(owner: u64) {
-    CACHE.with(|slot| slot.borrow_mut().retain(|entry| !entry.0.contains(&owner)));
+    CACHE.with(|slot| {
+        slot.borrow_mut().retain(|entry| !entry.0.contains(&owner))
+    });
 }
 fn cached(
     owners: &[u64],
@@ -31,12 +34,19 @@ fn cached(
         slot.borrow()
             .iter()
             .find(|(cached_owners, generation, request, _, _)| {
-                cached_owners == owners && generation == identity && request == key
+                cached_owners == owners
+                    && generation == identity
+                    && request == key
             })
             .map(|(_, _, _, lines, _)| lines.clone())
     })
 }
-fn remember(owners: &[u64], identity: &str, key: (String, String, bool), lines: &[DocumentLine]) {
+fn remember(
+    owners: &[u64],
+    identity: &str,
+    key: (String, String, bool),
+    lines: &[DocumentLine],
+) {
     let bytes = std::mem::size_of::<Cached>()
         + std::mem::size_of_val(owners)
         + identity.len()
@@ -49,11 +59,15 @@ fn remember(owners: &[u64], identity: &str, key: (String, String, bool), lines: 
                     + style_bytes(&line.style)
                     + line.alignment.as_ref().map_or(0, String::capacity)
                     + line.spans.capacity()
-                        * std::mem::size_of::<crate::components::document::DocumentSpan>()
+                        * std::mem::size_of::<
+                            crate::components::document::DocumentSpan,
+                        >()
                     + line
                         .spans
                         .iter()
-                        .map(|span| span.text.capacity() + style_bytes(&span.style))
+                        .map(|span| {
+                            span.text.capacity() + style_bytes(&span.style)
+                        })
                         .sum::<usize>()
             })
             .sum::<usize>();
@@ -62,8 +76,16 @@ fn remember(owners: &[u64], identity: &str, key: (String, String, bool), lines: 
     }
     CACHE.with(|slot| {
         let mut cache = slot.borrow_mut();
-        cache.push_back((owners.to_vec(), identity.into(), key, lines.to_vec(), bytes));
-        while cache.len() > 32 || cache.iter().map(|entry| entry.4).sum::<usize>() > 1_048_576 {
+        cache.push_back((
+            owners.to_vec(),
+            identity.into(),
+            key,
+            lines.to_vec(),
+            bytes,
+        ));
+        while cache.len() > 32
+            || cache.iter().map(|entry| entry.4).sum::<usize>() > 1_048_576
+        {
             cache.pop_front();
         }
     });
@@ -74,14 +96,18 @@ fn style_bytes(style: &crate::components::document::DocumentStyle) -> usize {
         + style.foreground.as_ref().map_or(0, String::capacity)
         + style.background.as_ref().map_or(0, String::capacity)
 }
-pub(super) fn with_snapshot<T>(snapshot: Snapshot, work: impl FnOnce() -> T) -> T {
+pub(super) fn with_snapshot<T>(
+    snapshot: Snapshot,
+    work: impl FnOnce() -> T,
+) -> T {
     struct Restore(Snapshot);
     impl Drop for Restore {
         fn drop(&mut self) {
             CURRENT.with(|slot| *slot.borrow_mut() = self.0.clone());
         }
     }
-    let previous = CURRENT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), snapshot));
+    let previous = CURRENT
+        .with(|slot| std::mem::replace(&mut *slot.borrow_mut(), snapshot));
     let _restore = Restore(previous);
     work()
 }
@@ -114,7 +140,9 @@ pub(crate) async fn prepare(
     parent: &composition_compat::GuestContext,
     sources: &[super::Source],
 ) -> magumu_agent::Result<(String, Snapshot)> {
-    use magumu_tool_presenter::syntax::{INTERFACE, MAX_SOURCE_BYTES, Request, SyntaxClient};
+    use magumu_tool_presenter::syntax::{
+        INTERFACE, MAX_SOURCE_BYTES, Request, SyntaxClient,
+    };
     let provider = application.provider(INTERFACE).await.map_err(foreign)?;
     let owners: Vec<_> = sources
         .iter()
@@ -132,7 +160,8 @@ pub(crate) async fn prepare(
         .map_err(foreign)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(foreign)?;
-        let client = SyntaxClient::new(object, scope.context()).map_err(foreign)?;
+        let client =
+            SyntaxClient::new(object, scope.context()).map_err(foreign)?;
         let mut results = BTreeMap::new();
         let documents = sources
             .iter()
@@ -161,7 +190,9 @@ pub(crate) async fn prepare(
             for line in &lines {
                 line.clone().native().map_err(foreign)?;
             }
-            if application.provider(INTERFACE).await.map_err(foreign)? != provider {
+            if application.provider(INTERFACE).await.map_err(foreign)?
+                != provider
+            {
                 return Err(magumu_agent::Error::Protocol(
                     "语法提供者已替换，拒绝迟到结果".into(),
                 ));
@@ -201,7 +232,8 @@ fn fences(sources: Vec<(String, bool)>) -> Vec<(String, String, bool)> {
                     if let Some((body, name)) = block.take()
                         && name != "mermaid"
                     {
-                        let live = streaming && !super::fence_closed(&text[range]);
+                        let live =
+                            streaming && !super::fence_closed(&text[range]);
                         output.push((body, name, live));
                     }
                 }
@@ -232,7 +264,9 @@ mod tests {
 
     #[test]
     fn syntax_admission_uses_utf8_bytes_inclusively() {
-        for bytes in [MAX_SOURCE_BYTES - 1, MAX_SOURCE_BYTES, MAX_SOURCE_BYTES + 1] {
+        for bytes in
+            [MAX_SOURCE_BYTES - 1, MAX_SOURCE_BYTES, MAX_SOURCE_BYTES + 1]
+        {
             let request = Request {
                 source: chinese_source(bytes),
                 language: "rust".into(),
@@ -251,7 +285,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepare_skips_oversized_fences_and_preserves_full_source_mapping() {
+    async fn prepare_skips_oversized_fences_and_preserves_full_source_mapping()
+    {
         tokio::task::LocalSet::new()
             .run_until(check_prepare_source_budget())
             .await;
@@ -262,7 +297,9 @@ mod tests {
         application.start().await.unwrap();
         // 正式实现会拒绝超限请求；prepare 必须在调用客户端前完成分流。
         application
-            .install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
+            .install::<magumu_syntax_engine::Syntax>(
+                magumu_syntax_engine::SyntaxInputs {},
+            )
             .await
             .unwrap();
         let root = application
@@ -277,7 +314,10 @@ mod tests {
         ] {
             for live in [false, true] {
                 let source = chinese_source(bytes);
-                let text = format!("```rust\n{source}{}", if live { "" } else { "```\n" });
+                let text = format!(
+                    "```rust\n{source}{}",
+                    if live { "" } else { "```\n" }
+                );
                 let owner = super::super::new_owner();
                 let sources = [
                     super::super::Source {
@@ -293,19 +333,27 @@ mod tests {
                         run: None,
                     },
                 ];
-                let (_, snapshot) = prepare(&application, &root.context(), &sources)
-                    .await
-                    .unwrap();
-                assert!(snapshot.contains_key(&("fn small() {}\n".into(), "rust".into(), false)));
-                let highlighted = snapshot.get(&(source.clone(), "rust".into(), live));
+                let (_, snapshot) =
+                    prepare(&application, &root.context(), &sources)
+                        .await
+                        .unwrap();
+                assert!(snapshot.contains_key(&(
+                    "fn small() {}\n".into(),
+                    "rust".into(),
+                    false
+                )));
+                let highlighted =
+                    snapshot.get(&(source.clone(), "rust".into(), live));
                 assert_eq!(highlighted.is_some(), bytes <= MAX_SOURCE_BYTES);
                 if let Some(lines) = highlighted {
-                    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| {
-                        span.style
-                            .groups
-                            .iter()
-                            .any(|group| group == "syntax.keyword")
-                    }));
+                    assert!(lines.iter().flat_map(|line| &line.spans).any(
+                        |span| {
+                            span.style
+                                .groups
+                                .iter()
+                                .any(|group| group == "syntax.keyword")
+                        }
+                    ));
                 }
                 assert_source_mapping(snapshot, &text, &source, live);
                 release_owner(owner);
@@ -315,8 +363,14 @@ mod tests {
         application.shutdown().await.unwrap();
     }
 
-    fn assert_source_mapping(snapshot: Snapshot, text: &str, source: &str, live: bool) {
-        let blocks = with_snapshot(snapshot, || super::super::render_mode(text, live));
+    fn assert_source_mapping(
+        snapshot: Snapshot,
+        text: &str,
+        source: &str,
+        live: bool,
+    ) {
+        let blocks =
+            with_snapshot(snapshot, || super::super::render_mode(text, live));
         let lines: Vec<_> = blocks
             .iter()
             .flat_map(|block| block.source_lines())

@@ -28,7 +28,10 @@ impl SnapshotReader {
         service.snapshot().await.map_err(bridge)?
     }
 
-    async fn service(&self, app: &Application) -> Result<CoordinatorServiceClient> {
+    async fn service(
+        &self,
+        app: &Application,
+    ) -> Result<CoordinatorServiceClient> {
         let mut session = self.session.lock().await;
         if self.closed.get() {
             return Err(Error::Interrupted);
@@ -91,7 +94,8 @@ impl Session {
         let bound = async {
             let object = scope.require(INTERFACE).await.map_err(bridge)?;
             let context = scope.context();
-            let service = CoordinatorServiceClient::new(object.clone(), context);
+            let service =
+                CoordinatorServiceClient::new(object.clone(), context);
             let service = service.map_err(bridge)?;
             Ok::<_, Error>((object, service))
         }

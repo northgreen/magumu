@@ -58,14 +58,16 @@ pub(super) fn annotate(schema: &mut Value, document: &Value) -> Result<()> {
 fn decorate(schema: &mut Value, field: &str, keyword: &str, values: &[String]) {
     match schema {
         Value::Object(object) => {
-            if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut)
+            if let Some(properties) =
+                object.get_mut("properties").and_then(Value::as_object_mut)
                 && let Some(property) = properties.get_mut(field)
             {
                 property[keyword] = serde_json::json!(values);
                 if keyword == "enum" {
                     // 限定候选后，所有者的通用示例须同步为当前目录合法值。
-                    property["examples"] =
-                        serde_json::json!(values.iter().take(3).collect::<Vec<_>>());
+                    property["examples"] = serde_json::json!(
+                        values.iter().take(3).collect::<Vec<_>>()
+                    );
                 }
             }
             for value in object.values_mut() {

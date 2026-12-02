@@ -1,5 +1,7 @@
 //! 默认命令集只负责注册，不直接拥有Desktop或业务状态
-use super::{command_registry as registry, control::CommandInput, desktop::InputReply};
+use super::{
+    command_registry as registry, control::CommandInput, desktop::InputReply,
+};
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
@@ -48,18 +50,23 @@ impl CommandHandler {
         invocation: registry::Invocation,
     ) -> composition_compat::Result<Result<registry::Execution>> {
         let words = invocation.text.split_whitespace().collect::<Vec<_>>();
-        if matches!(words.first(), Some(&"/yolo" | &"/approve" | &"/permission")) {
+        if matches!(
+            words.first(),
+            Some(&"/yolo" | &"/approve" | &"/permission")
+        ) {
             let permission = self.permission.in_context(context.clone());
             match permission
                 .prepare(invocation.text.clone(), invocation.agent)
                 .await?
             {
                 Ok(Some(command)) => {
-                    return Ok(Ok(registry::Execution::Builtin(Box::new(InputReply {
-                        command: Some(command),
-                        auto_assign: None,
-                        quitting: false,
-                    }))));
+                    return Ok(Ok(registry::Execution::Builtin(Box::new(
+                        InputReply {
+                            command: Some(command),
+                            auto_assign: None,
+                            quitting: false,
+                        },
+                    ))));
                 }
                 Err(error) => return Ok(Err(error)),
                 Ok(None) => {}
@@ -76,7 +83,9 @@ impl CommandHandler {
                         agent: invocation.agent,
                     })
                     .await?;
-                return Ok(reply.map(|reply| registry::Execution::Builtin(Box::new(reply))));
+                return Ok(reply.map(|reply| {
+                    registry::Execution::Builtin(Box::new(reply))
+                }));
             }
             return Ok(permission
                 .execute(invocation.text, invocation.agent)
@@ -96,14 +105,20 @@ impl CommandHandler {
             return self.inspect_instructions(context, reload).await;
         }
         if invocation.text.split_whitespace().next() == Some("/theme") {
-            return theme::invoke(&self.theme.in_context(context), &invocation.text).await;
+            return theme::invoke(
+                &self.theme.in_context(context),
+                &invocation.text,
+            )
+            .await;
         }
         match load_file_command(&invocation.text).await {
-            Ok(Some(command)) => Ok(Ok(registry::Execution::Builtin(Box::new(InputReply {
-                command: Some(command),
-                auto_assign: None,
-                quitting: false,
-            })))),
+            Ok(Some(command)) => {
+                Ok(Ok(registry::Execution::Builtin(Box::new(InputReply {
+                    command: Some(command),
+                    auto_assign: None,
+                    quitting: false,
+                }))))
+            }
             Ok(None) => {
                 let request = CommandInput {
                     buffer: invocation.buffer,
@@ -111,8 +126,10 @@ impl CommandHandler {
                     window: invocation.window,
                     agent: invocation.agent,
                 };
-                let reply = self.control.in_context(context).command(request).await?;
-                Ok(reply.map(|reply| registry::Execution::Builtin(Box::new(reply))))
+                let reply =
+                    self.control.in_context(context).command(request).await?;
+                Ok(reply
+                    .map(|reply| registry::Execution::Builtin(Box::new(reply))))
             }
             Err(error) => Ok(Err(error)),
         }
@@ -146,7 +163,9 @@ impl CommandHandler {
             .require("application.instruction_inspector/v1")
             .await?;
         let inspector =
-            super::instruction_inspector::InstructionInspectorClient::new(object, caller)?;
+            super::instruction_inspector::InstructionInspectorClient::new(
+                object, caller,
+            )?;
         Ok(inspector
             .inspect(reload)
             .await?
@@ -157,7 +176,10 @@ impl CommandHandler {
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("默认命令组件：{error}"))
 }
-pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+) -> Result<()> {
     application
         .install_in::<BuiltinCommands>(
             root,
@@ -230,9 +252,9 @@ async fn load_file_command(text: &str) -> Result<Option<Command>> {
     if !matches!(name, "/role" | "/load") {
         return Ok(None);
     }
-    let path = words
-        .next()
-        .ok_or_else(|| Error::InvalidArguments(format!("{name} 配置文件路径")))?;
+    let path = words.next().ok_or_else(|| {
+        Error::InvalidArguments(format!("{name} 配置文件路径"))
+    })?;
     let content = read(path.as_ref()).await?;
     if name == "/load" {
         return Ok(Some(Command::LoadLua(serde_json::from_str(&content)?)));

@@ -7,16 +7,21 @@ use std::ffi::c_void;
 async fn resume_wakes_localset_worker_awaiting_host_reply() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let mut sdk = Module::new(module().contract.clone(), |host, _, _| {
-                Box::pin(async move {
-                    let task = tokio::task::spawn_local(async move {
-                        host.call(0, "audit.begin", vec![]).await
-                    });
-                    let value = task.await.map_err(|error| error.to_string())??;
-                    Ok(NativeEffect::read(value))
-                })
-            });
-            assert!(matches!(sdk.step(start(1, "worker")), Response::Pending {}));
+            let mut sdk =
+                Module::new(module().contract.clone(), |host, _, _| {
+                    Box::pin(async move {
+                        let task = tokio::task::spawn_local(async move {
+                            host.call(0, "audit.begin", vec![]).await
+                        });
+                        let value =
+                            task.await.map_err(|error| error.to_string())??;
+                        Ok(NativeEffect::read(value))
+                    })
+                });
+            assert!(matches!(
+                sdk.step(start(1, "worker")),
+                Response::Pending {}
+            ));
             tokio::task::yield_now().await;
             assert!(matches!(
                 sdk.step(Request::Poll { request: 1 }),
@@ -57,7 +62,8 @@ impl InvalidExport {
     pub fn invalid(
         &self,
         context: composition_compat::portable::CallContext,
-    ) -> composition_compat::Result<composition_compat::portable::Callback> {
+    ) -> composition_compat::Result<composition_compat::portable::Callback>
+    {
         use composition_compat::{
             ComponentValue, Value,
             portable::{CallEffect, Callback},
@@ -73,7 +79,9 @@ impl InvalidExport {
                     value: Ok(Value::List(vec![
                         callback.into_value()?,
                         if matches!(input, Value::Bool(true)) {
-                            Value::String("a".repeat(crate::codec::MAX_STRING_BYTES + 1))
+                            Value::String(
+                                "a".repeat(crate::codec::MAX_STRING_BYTES + 1),
+                            )
                         } else {
                             Value::Float(f64::NAN)
                         },
@@ -93,7 +101,8 @@ impl InvalidExport {
 #[test]
 fn full_response_encoding_failure_rolls_back_exports_not_undo() {
     let cleaned = Rc::new(std::cell::Cell::new(0));
-    let mut module = Module::from_shared(Rc::new(InvalidExport(cleaned.clone())));
+    let mut module =
+        Module::from_shared(Rc::new(InvalidExport(cleaned.clone())));
     let Response::Complete {
         result: Ok(Wire::Guest(cap)),
         ..
@@ -155,7 +164,8 @@ fn full_response_encoding_failure_rolls_back_exports_not_undo() {
 #[test]
 fn failed_shared_export_rolls_back_and_preserves_inverse_once() {
     let cleaned = Rc::new(std::cell::Cell::new(0));
-    let mut module = Module::from_shared(Rc::new(InvalidExport(cleaned.clone())));
+    let mut module =
+        Module::from_shared(Rc::new(InvalidExport(cleaned.clone())));
     for round in 0..4 {
         let Response::Complete {
             result: Ok(Wire::Guest(cap)),
@@ -230,7 +240,12 @@ fn cancelled_queued_shared_call_does_not_export_arguments() {
     );
     let context = host.call_context();
     let target = Callback::from_value(composition_compat::Value::Transport(
-        composition_compat::portable::TransportCapability::new(host.domain(), 99, false, None),
+        composition_compat::portable::TransportCapability::new(
+            host.domain(),
+            99,
+            false,
+            None,
+        ),
     ))
     .unwrap();
     let callback = Callback::publish(&context, |_, value| {
@@ -270,7 +285,12 @@ fn later_argument_encoding_failure_rolls_back_the_entire_batch() {
     })
     .unwrap();
     let mut call = Box::pin(context.invoke(
-        Value::Transport(TransportCapability::new(host.domain(), 99, false, None)),
+        Value::Transport(TransportCapability::new(
+            host.domain(),
+            99,
+            false,
+            None,
+        )),
         "multiple",
         vec![callback.into_value().unwrap(), Value::Float(f64::NAN)],
     ));
@@ -302,7 +322,9 @@ fn module() -> Module {
         |host, method, _| {
             Box::pin(async move {
                 if method == "callback" {
-                    let result = host.call(8, "$call", vec![Wire::Integer(i64::MIN)]).await?;
+                    let result = host
+                        .call(8, "$call", vec![Wire::Integer(i64::MIN)])
+                        .await?;
                     return Ok(NativeEffect::read(result));
                 }
                 if method == "wait" {
@@ -344,22 +366,24 @@ fn shared_local_callback_survives_host_release_until_local_drop() {
     };
     let retained = Rc::new(RefCell::new(None));
     let captured = retained.clone();
-    let mut module = Module::new(module().contract.clone(), move |host, _, _| {
-        let captured = captured.clone();
-        Box::pin(async move {
-            let callback = Callback::publish(&host.call_context(), |_, value| {
-                Box::pin(async move { Ok(CallEffect::read(value)) })
+    let mut module =
+        Module::new(module().contract.clone(), move |host, _, _| {
+            let captured = captured.clone();
+            Box::pin(async move {
+                let callback =
+                    Callback::publish(&host.call_context(), |_, value| {
+                        Box::pin(async move { Ok(CallEffect::read(value)) })
+                    })
+                    .unwrap();
+                let value = callback.clone().into_value().unwrap();
+                let Value::Transport(cap) = value else {
+                    panic!("module callback");
+                };
+                let (target, _) = cap.target(host.domain()).unwrap();
+                *captured.borrow_mut() = Some(callback);
+                Ok(NativeEffect::read(Wire::Unsigned(target)))
             })
-            .unwrap();
-            let value = callback.clone().into_value().unwrap();
-            let Value::Transport(cap) = value else {
-                panic!("module callback");
-            };
-            let (target, _) = cap.target(host.domain()).unwrap();
-            *captured.borrow_mut() = Some(callback);
-            Ok(NativeEffect::read(Wire::Unsigned(target)))
-        })
-    });
+        });
     let Response::Complete {
         result: Ok(Wire::Unsigned(target)),
         ..
@@ -420,7 +444,9 @@ fn abandoned_shared_capabilities_are_collected_at_the_next_step() {
             let object = context
                 .publish_handler(
                     object_contract,
-                    Rc::new(|_, _, _| Box::pin(async { Ok(CallEffect::read(Value::Null)) })),
+                    Rc::new(|_, _, _| {
+                        Box::pin(async { Ok(CallEffect::read(Value::Null)) })
+                    }),
                 )
                 .unwrap();
             drop((callback, object));
@@ -510,7 +536,8 @@ fn binary_callback_resume_and_order_errors_are_explicit() {
 }
 
 #[test]
-fn duplicate_undo_request_does_not_consume_receipt_and_root_cannot_be_released() {
+fn duplicate_undo_request_does_not_consume_receipt_and_root_cannot_be_released()
+{
     let mut module = module();
     assert!(matches!(
         exchange(&mut module, Request::Release { target: 0 }),
@@ -569,14 +596,20 @@ fn response_encoding_failure_keeps_registered_inverse() {
             Box::pin(async {
                 Ok(NativeEffect {
                     value: Ok(Wire::Float(f64::NAN)),
-                    undo: Some(Box::new(|_| Box::pin(async { Ok(Wire::Null) }))),
+                    undo: Some(Box::new(|_| {
+                        Box::pin(async { Ok(Wire::Null) })
+                    })),
                 })
             })
         }),
     );
     let bytes = crate::codec::encode(&start(1, "effect")).unwrap();
     let mut writes = 0usize;
-    unsafe extern "C" fn count_writer(user: *mut c_void, _: *const u8, _: usize) {
+    unsafe extern "C" fn count_writer(
+        user: *mut c_void,
+        _: *const u8,
+        _: usize,
+    ) {
         unsafe { *user.cast::<usize>() += 1 };
     }
     let code = unsafe {

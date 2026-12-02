@@ -1,5 +1,7 @@
 //! 独立对端核对真实图片、领域失败、坏帧及资源安全边界。
-use magumu_agent::{Application, AttachmentStore, ContentBlock, Error, ToolContext, Tools};
+use magumu_agent::{
+    Application, AttachmentStore, ContentBlock, Error, ToolContext, Tools,
+};
 use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -80,7 +82,10 @@ async fn content_case(mode: &str) {
             let pixels = image::load_from_memory(&bytes).unwrap().to_rgb8();
             assert_eq!(pixels.get_pixel(0, 0).0, [255, 0, 0]);
             assert_eq!(pixels.get_pixel(1, 0).0, [0, 255, 0]);
-            assert_eq!(output.value["content"][1]["image"]["digest"], image.digest);
+            assert_eq!(
+                output.value["content"][1]["image"]["digest"],
+                image.digest
+            );
             assert!(output.value["content"][1].get("data").is_none());
         } else {
             assert_eq!(output.value["content"][1]["type"], "resource_link");
@@ -116,7 +121,8 @@ async fn is_error_is_typed_failure_and_never_success() {
         .await;
 }
 #[tokio::test]
-async fn unsupported_second_content_is_rejected_instead_of_first_text_success() {
+async fn unsupported_second_content_is_rejected_instead_of_first_text_success()
+{
     tokio::task::LocalSet::new()
         .run_until(content_case("unsupported"))
         .await;
@@ -143,7 +149,11 @@ async fn cursor_cycle_oversized_frame_bad_json_and_bad_schema_are_bounded() {
                 let cancel = CancellationToken::new();
                 let result = tokio::time::timeout(
                     Duration::from_secs(5),
-                    bridge.connect("bad".into(), &settings(root.path(), mode), &cancel),
+                    bridge.connect(
+                        "bad".into(),
+                        &settings(root.path(), mode),
+                        &cancel,
+                    ),
                 )
                 .await;
                 assert!(result.is_ok(), "{mode}:对端拒绝须有界终止");
@@ -185,7 +195,11 @@ async fn explicit_non_text_resource_and_prompt_are_rejected() {
             );
             let cancel = CancellationToken::new();
             bridge
-                .connect("material".into(), &settings(root.path(), "image"), &cancel)
+                .connect(
+                    "material".into(),
+                    &settings(root.path(), "image"),
+                    &cancel,
+                )
                 .await
                 .unwrap();
             assert!(matches!(
@@ -196,7 +210,12 @@ async fn explicit_non_text_resource_and_prompt_are_rejected() {
             ));
             assert!(matches!(
                 bridge
-                    .prompt("material", "image-preset".into(), BTreeMap::new(), &cancel)
+                    .prompt(
+                        "material",
+                        "image-preset".into(),
+                        BTreeMap::new(),
+                        &cancel
+                    )
                     .await,
                 Err(Error::InvalidOutput(_))
             ));

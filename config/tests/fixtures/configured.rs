@@ -31,7 +31,12 @@ pub struct Configured {
     #[input]
     slot: String,
 }
-#[component_interface(namespace = "configured", name = "component", version = 1, portable)]
+#[component_interface(
+    namespace = "configured",
+    name = "component",
+    version = 1,
+    portable
+)]
 impl Configured {
     /// 缺少本次通道时显式拒绝，不复用已经结束的ABI激活请求。
     pub async fn requires_context(&self) -> Result<bool> {

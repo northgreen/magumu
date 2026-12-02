@@ -6,12 +6,15 @@ pub(crate) mod registry;
 mod sizing;
 mod which_key;
 mod wire;
-pub use config::{Binding, BufferRule, Config, Hydra, InputBehavior, Mode, Target, When};
+pub use config::{
+    Binding, BufferRule, Config, Hydra, InputBehavior, Mode, Target, When,
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;
 use magumu_agent::{Error, Result};
 pub use matcher::{
-    BindingEntry, BindingStatus, Context, Continuation, InputState, Keymaps, Resolution,
+    BindingEntry, BindingStatus, Context, Continuation, InputState, Keymaps,
+    Resolution,
 };
 pub use which_key::WhichKeySettings;
 /// 解析规范按键名称，支持Ctrl/Alt/Shift、编辑键及F1–F24
@@ -43,16 +46,24 @@ pub fn parse_key(text: &str) -> Result<KeyEvent> {
                 "Backspace" => KeyCode::Backspace,
                 "Delete" => KeyCode::Delete,
                 v if v.starts_with('F') && v.len() > 1 => {
-                    let number = v[1..]
-                        .parse::<u8>()
-                        .map_err(|_| Error::Configuration("无效功能键".into()))?;
+                    let number = v[1..].parse::<u8>().map_err(|_| {
+                        Error::Configuration("无效功能键".into())
+                    })?;
                     if !(1..=24).contains(&number) {
-                        return Err(Error::Configuration("功能键范围F1–F24".into()));
+                        return Err(Error::Configuration(
+                            "功能键范围F1–F24".into(),
+                        ));
                     }
                     KeyCode::F(number)
                 }
-                v if v.chars().count() == 1 => KeyCode::Char(v.chars().next().unwrap()),
-                _ => return Err(Error::Configuration(format!("无效按键：{text}"))),
+                v if v.chars().count() == 1 => {
+                    KeyCode::Char(v.chars().next().unwrap())
+                }
+                _ => {
+                    return Err(Error::Configuration(format!(
+                        "无效按键：{text}"
+                    )));
+                }
             };
             return Ok(KeyEvent::new(code, modifiers));
         }
@@ -60,7 +71,11 @@ pub fn parse_key(text: &str) -> Result<KeyEvent> {
             "Ctrl" => KeyModifiers::CONTROL,
             "Alt" => KeyModifiers::ALT,
             "Shift" => KeyModifiers::SHIFT,
-            _ => return Err(Error::Configuration(format!("无效修饰键：{part}"))),
+            _ => {
+                return Err(Error::Configuration(format!(
+                    "无效修饰键：{part}"
+                )));
+            }
         };
         if modifiers.contains(flag) {
             return Err(Error::Configuration(format!("重复修饰键：{part}")));
@@ -77,7 +92,9 @@ pub fn key_name(mut key: KeyEvent) -> String {
         key.modifiers |= KeyModifiers::SHIFT;
     }
     if let KeyCode::Char(character) = key.code {
-        if key.modifiers.contains(KeyModifiers::SHIFT) && character.is_ascii_lowercase() {
+        if key.modifiers.contains(KeyModifiers::SHIFT)
+            && character.is_ascii_lowercase()
+        {
             key.code = KeyCode::Char(character.to_ascii_uppercase());
         }
         if let KeyCode::Char(character) = key.code

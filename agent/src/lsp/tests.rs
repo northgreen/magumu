@@ -16,7 +16,8 @@ async fn crashed_server_has_typed_error_and_is_reaped() {
                 args: vec!["-c".into(), "import sys; sys.exit(0)".into()],
                 timeout_ms: 3000,
             };
-            let result = session::Session::connect(&server, &application, 1).await;
+            let result =
+                session::Session::connect(&server, &application, 1).await;
             assert!(matches!(result, Err(Error::Lsp(Failure::Crashed))));
             application.shutdown().await.unwrap();
         })
@@ -40,12 +41,17 @@ async fn local_server_tools_follow_disk_and_reject_old_push() {
                     language: "c".into(),
                     program: "python3".into(),
                     args: vec![
-                        concat!(env!("CARGO_MANIFEST_DIR"), "/src/lsp/fake_server.py").into(),
+                        concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/src/lsp/fake_server.py"
+                        )
+                        .into(),
                     ],
                     timeout_ms: 3000,
                 }],
             };
-            let runtime = install(&application, &tools, settings, true).unwrap();
+            let runtime =
+                install(&application, &tools, settings, true).unwrap();
             let (progress, _receiver) = tokio::sync::mpsc::channel(8);
             let context = ToolContext {
                 subject: crate::ExecutionSubject::ConversationTurn(1),
@@ -75,7 +81,9 @@ async fn local_server_tools_follow_disk_and_reject_old_push() {
                 .unwrap();
             assert_eq!(second["result"], json!([]));
             assert_ne!(first["sha256"], second["sha256"]);
-            for spec in specs.iter().filter(|spec| spec.name != "lsp.diagnostics") {
+            for spec in
+                specs.iter().filter(|spec| spec.name != "lsp.diagnostics")
+            {
                 let result = tools
                     .execute(spec, context.clone(), args.clone())
                     .await
@@ -95,7 +103,9 @@ async fn disabled_has_no_tools_and_untrusted_is_rejected() {
         .run_until(async {
             let application = crate::Application::new();
             let tools = Tools::in_application(application.clone());
-            let runtime = install(&application, &tools, Settings::default(), false).unwrap();
+            let runtime =
+                install(&application, &tools, Settings::default(), false)
+                    .unwrap();
             assert!(tools.snapshot().is_empty());
             assert!(runtime.servers.is_empty());
             let settings = Settings {
@@ -125,7 +135,10 @@ async fn utf16_boundary_and_cross_root_result_are_explicit() {
     assert!(validate_position(&path, 0, 1).await.is_ok());
     assert!(validate_position(&path, 0, 2).await.is_err());
     assert!(validate_position(&path, 0, 3).await.is_ok());
-    assert!(authorize_result(&json!({"uri":"file:///etc/passwd"}), root.path()).is_err());
+    assert!(
+        authorize_result(&json!({"uri":"file:///etc/passwd"}), root.path())
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -193,7 +206,10 @@ async fn real_clangd_saved_file_diagnostics_change() {
             .await
             .unwrap()
             .unwrap();
-            assert!(second["result"].as_array().unwrap().is_empty(), "{second}");
+            assert!(
+                second["result"].as_array().unwrap().is_empty(),
+                "{second}"
+            );
             assert_ne!(first["sha256"], second["sha256"]);
             session.transport.close().await.unwrap();
             application.shutdown().await.unwrap();

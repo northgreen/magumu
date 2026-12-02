@@ -31,13 +31,20 @@ fn io_failure(path: &Path, error: std::io::Error) -> SourceError {
     SourceError::new(kind, path)
 }
 /// 发现阶段只读取 frontmatter；正文仍留在文件中。
-pub(super) fn metadata(path: &Path, root: &Path) -> SourceResult<(Skill, PathBuf)> {
+pub(super) fn metadata(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(Skill, PathBuf)> {
     let (header, canonical) = frontmatter(path, root)?;
     Ok((parse(&header, &canonical)?.0, canonical))
 }
-pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+pub(crate) fn frontmatter(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(String, PathBuf)> {
     let canonical = super::super::files::trusted_path(path, root)?;
-    let info = fs::metadata(&canonical).map_err(|error| io_failure(path, error))?;
+    let info =
+        fs::metadata(&canonical).map_err(|error| io_failure(path, error))?;
     if !info.is_file() {
         return Err(SourceError::new(SourceErrorKind::NotRegularFile, path));
     }
@@ -61,7 +68,8 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
     {
         return Err(SourceError::new(SourceErrorKind::NotRegularFile, path));
     }
-    let mut reader = BufReader::new(std::io::Read::take(file, HEADER_LIMIT as u64 + 1));
+    let mut reader =
+        BufReader::new(std::io::Read::take(file, HEADER_LIMIT as u64 + 1));
     let mut header = String::new();
     let org = super::super::formats::org(&canonical);
     let mut drawer = false;
@@ -119,14 +127,22 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
     Ok((header, canonical))
 }
 /// 解析严格 YAML；path 如显式填写，须等于宿主发现的规范路径。
-pub(super) fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Skill, &'a str)> {
+pub(super) fn parse<'a>(
+    text: &'a str,
+    path: &Path,
+) -> SourceResult<(Skill, &'a str)> {
     if super::super::formats::org(path) {
         let (mut fields, body) = super::super::formats::org_header(text, path)?;
         let header = Header {
             name: fields.remove("name").ok_or_else(|| invalid(path))?,
-            description: fields.remove("description").ok_or_else(|| invalid(path))?,
+            description: fields
+                .remove("description")
+                .ok_or_else(|| invalid(path))?,
             path: fields.remove("path"),
-            disable_model_invocation: match fields.remove("disable-model-invocation").as_deref() {
+            disable_model_invocation: match fields
+                .remove("disable-model-invocation")
+                .as_deref()
+            {
                 None | Some("false") => false,
                 Some("true") => true,
                 _ => return Err(invalid(path)),
@@ -146,8 +162,8 @@ pub(super) fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Skill, &'a 
             return Err(SourceError::new(SourceErrorKind::TooLarge, path));
         }
         if line.trim_end() == "---" {
-            let header: Header =
-                serde_yaml::from_str(&text[start..offset]).map_err(|_| invalid(path))?;
+            let header: Header = serde_yaml::from_str(&text[start..offset])
+                .map_err(|_| invalid(path))?;
             return Ok((validate(header, path)?, &text[offset + line.len()..]));
         }
         offset += line.len();
@@ -202,7 +218,10 @@ pub(super) fn from_reader(
     )
 }
 /// 根内递归有界、排序稳定；目录软链留在根内且只遍历一次。
-pub(super) fn discover(root: &Path, budget: &mut usize) -> SourceResult<Vec<PathBuf>> {
+pub(super) fn discover(
+    root: &Path,
+    budget: &mut usize,
+) -> SourceResult<Vec<PathBuf>> {
     discover_documents(root, budget, false)
 }
 pub(crate) fn discover_documents(
@@ -210,7 +229,12 @@ pub(crate) fn discover_documents(
     budget: &mut usize,
     prompts: bool,
 ) -> SourceResult<Vec<PathBuf>> {
-    discover_documents_with(root, budget, prompts, super::super::formats::BUILTIN)
+    discover_documents_with(
+        root,
+        budget,
+        prompts,
+        super::super::formats::BUILTIN,
+    )
 }
 pub(crate) fn discover_documents_with(
     root: &Path,
@@ -231,16 +255,19 @@ pub(crate) fn discover_documents_with(
     let mut seen = BTreeSet::new();
     let mut found = vec![];
     while let Some(directory) = pending.pop() {
-        let resolved = super::super::files::trusted_path(&directory, &canonical)?;
+        let resolved =
+            super::super::files::trusted_path(&directory, &canonical)?;
         if !seen.insert(resolved) {
             continue;
         }
-        let entries = fs::read_dir(&directory).map_err(|error| io_failure(&directory, error))?;
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| io_failure(&directory, error))?;
         for entry in entries {
-            *budget = budget
-                .checked_sub(1)
-                .ok_or_else(|| SourceError::new(SourceErrorKind::TooLarge, root))?;
-            let path = entry.map_err(|error| io_failure(&directory, error))?.path();
+            *budget = budget.checked_sub(1).ok_or_else(|| {
+                SourceError::new(SourceErrorKind::TooLarge, root)
+            })?;
+            let path =
+                entry.map_err(|error| io_failure(&directory, error))?.path();
             let real = super::super::files::trusted_path(&path, &canonical)?;
             if real.is_dir() {
                 pending.push(path);

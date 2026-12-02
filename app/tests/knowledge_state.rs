@@ -52,7 +52,8 @@ fn memory_mode_does_not_create_state_and_non_vcs_projects_are_isolated() {
     drop((original, changed, other));
 }
 #[test]
-fn jj_repository_pointer_shares_one_state_database_without_sharing_workspace_paths() {
+fn jj_repository_pointer_shares_one_state_database_without_sharing_workspace_paths()
+ {
     let temporary = tempfile::tempdir().unwrap();
     let first = temporary.path().join("first");
     let second = temporary.path().join("second");

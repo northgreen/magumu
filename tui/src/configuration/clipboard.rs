@@ -1,6 +1,13 @@
 //! 文本剪贴板所有者的严格配置；OSC52只允许用户显式启用写入。
 /// 剪贴板设置；平台后端始终优先，修改后重新启动应用。
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct ClipboardSettings {
     /// 平台后端均不可用时允许OSC52写入当前终端，默认false。

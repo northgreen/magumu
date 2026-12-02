@@ -15,7 +15,10 @@ impl WrappedLines {
         self.lines.get(line).map(AsRef::as_ref)
     }
     /// 只枚举指定屏幕行的真实字素，返回源坐标及终端列。
-    pub(crate) fn source_cells(&self, screen: usize) -> Vec<(SourcePoint, u16, u16)> {
+    pub(crate) fn source_cells(
+        &self,
+        screen: usize,
+    ) -> Vec<(SourcePoint, u16, u16)> {
         let logical = self.logical_line(screen);
         let index = self.chunks.partition_point(|r| r.end <= logical);
         let Some(range) = self.chunks.get(index) else {
@@ -26,12 +29,14 @@ impl WrappedLines {
         };
         let id = self.ids[index];
         let start_row = self.screen_line(range.start);
-        let Some(row) = layout.text[&id].get(screen.saturating_sub(start_row)) else {
+        let Some(row) = layout.text[&id].get(screen.saturating_sub(start_row))
+        else {
             return vec![];
         };
         let mut offsets = vec![0];
         for line in &self.lines[range.clone()] {
-            let bytes = line.spans.iter().map(|s| s.content.len()).sum::<usize>();
+            let bytes =
+                line.spans.iter().map(|s| s.content.len()).sum::<usize>();
             offsets.push(offsets.last().unwrap() + bytes + 1);
         }
         row.sources
@@ -55,7 +60,11 @@ impl WrappedLines {
             .collect()
     }
     /// 鼠标两半宽字都命中同一字素；行尾命中最后完整字素。
-    pub(crate) fn source_hit(&self, row: usize, column: u16) -> Option<SourcePoint> {
+    pub(crate) fn source_hit(
+        &self,
+        row: usize,
+        column: u16,
+    ) -> Option<SourcePoint> {
         let cells = self.source_cells(row);
         cells
             .iter()
@@ -73,9 +82,9 @@ impl WrappedLines {
     }
     /// 源锚点映射回当前宽度的逻辑行，不扫描离屏历史。
     pub(crate) fn source_screen_line(&self, source: usize) -> usize {
-        self.source_rows
-            .get(&source)
-            .copied()
-            .map_or_else(|| self.screen_line(source), |line| self.screen_line(line))
+        self.source_rows.get(&source).copied().map_or_else(
+            || self.screen_line(source),
+            |line| self.screen_line(line),
+        )
     }
 }

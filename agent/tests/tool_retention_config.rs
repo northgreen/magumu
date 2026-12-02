@@ -25,7 +25,8 @@ fn retention_schema_defaults_roundtrips_and_rejects_invalid_values() {
         "case.Sensitive": 1024
     })))
     .unwrap();
-    let roundtrip = Config::parse(&serde_json::to_string(&config).unwrap()).unwrap();
+    let roundtrip =
+        Config::parse(&serde_json::to_string(&config).unwrap()).unwrap();
     assert_eq!(roundtrip.tool_retention, config.tool_retention);
     for invalid in [
         json!(null),
@@ -70,7 +71,8 @@ fn duplicate_names_and_unknown_root_keys_remain_errors() {
 fn user_example_declares_the_packaged_retention_schema() {
     // package.sh直接复制此单一来源；测试不能依赖被忽略的dist构建产物。
     let mut document =
-        Config::parse_document(include_str!("../../app/config.example.json")).unwrap();
+        Config::parse_document(include_str!("../../app/config.example.json"))
+            .unwrap();
     // 应用来源边界认领编辑器元数据和文档设置，agent校验自身启动DTO。
     assert_eq!(document["$schema"], "schema/application.schema.json");
     document.as_object_mut().unwrap().remove("$schema");

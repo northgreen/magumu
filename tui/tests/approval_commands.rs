@@ -32,7 +32,8 @@ fn ui() -> Ui {
     Ui::new(s)
 }
 #[test]
-fn slash_defaults_to_current_agent_and_supports_explicit_scopes_and_raw_regex() {
+fn slash_defaults_to_current_agent_and_supports_explicit_scopes_and_raw_regex()
+{
     let mut ui = ui();
     assert!(matches!(
         ui.command("/yolo on".into()).unwrap(),

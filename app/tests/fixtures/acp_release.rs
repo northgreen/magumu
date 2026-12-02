@@ -44,8 +44,9 @@ fn stage_module(
     );
     let relative = format!("modules/{filename}");
     let path = root.join(&relative);
-    std::fs::copy(&source, &path)
-        .unwrap_or_else(|error| panic!("复制测试模块 {} 失败：{error}", source.display()));
+    std::fs::copy(&source, &path).unwrap_or_else(|error| {
+        panic!("复制测试模块 {} 失败：{error}", source.display())
+    });
     let bytes = std::fs::read(&path).unwrap();
     #[cfg(unix)]
     let mode = {

@@ -40,7 +40,11 @@ pub(super) async fn wait_for_instances_to_close(library: &NativeLibrary) {
     .await
     .expect("原生展示器实例必须在端点释放后归零");
 }
-pub(super) async fn compile_presenter(directory: &Path, spec: &ToolSpec, version: &str) -> PathBuf {
+pub(super) async fn compile_presenter(
+    directory: &Path,
+    spec: &ToolSpec,
+    version: &str,
+) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -50,9 +54,11 @@ pub(super) async fn compile_presenter(directory: &Path, spec: &ToolSpec, version
         .replace("TOOL_NAME", &format!("{:?}", spec.name))
         .replace("TOOL_GENERATION", &spec.generation.to_string())
         .replace("NATIVE_DISPLAY_VERSION", version);
-    tokio::task::spawn_blocking(move || compile_module(&root, &directory, &source, false))
-        .await
-        .unwrap()
+    tokio::task::spawn_blocking(move || {
+        compile_module(&root, &directory, &source, false)
+    })
+    .await
+    .unwrap()
 }
 pub(super) async fn compile_shared(directory: &Path) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -61,11 +67,18 @@ pub(super) async fn compile_shared(directory: &Path) -> PathBuf {
         .to_owned();
     let directory = directory.to_owned();
     let source = include_str!("../../../tool-presenter-module/src/lib.rs");
-    tokio::task::spawn_blocking(move || compile_module(&root, &directory, source, true))
-        .await
-        .unwrap()
+    tokio::task::spawn_blocking(move || {
+        compile_module(&root, &directory, source, true)
+    })
+    .await
+    .unwrap()
 }
-fn compile_module(root: &Path, directory: &Path, source: &str, shared: bool) -> PathBuf {
+fn compile_module(
+    root: &Path,
+    directory: &Path,
+    source: &str,
+    shared: bool,
+) -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
@@ -151,7 +164,8 @@ struct BuildArtifacts {
 }
 impl Drop for BuildArtifacts {
     fn drop(&mut self) {
-        let library = format!("{}{}", std::env::consts::DLL_PREFIX, self.package);
+        let library =
+            format!("{}{}", std::env::consts::DLL_PREFIX, self.package);
         for directory in [
             self.target.clone(),
             self.target.join("deps"),
@@ -176,7 +190,10 @@ impl Drop for BuildArtifacts {
                     std::fs::remove_file(&path)
                 };
                 if let Err(error) = result {
-                    eprintln!("无法回收fixture产物 {}: {error}", path.display());
+                    eprintln!(
+                        "无法回收fixture产物 {}: {error}",
+                        path.display()
+                    );
                 }
             }
         }

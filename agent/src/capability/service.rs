@@ -1,7 +1,9 @@
 //! 外置工具组登记协议；注册只产生候选，可信发布权留在宿主。
 use super::*;
 use crate::Application;
-use composition_compat::{Contract, ExportObject, GuestContext, TypedEffect, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, TypedEffect, component_interface,
+};
 
 /// 独立目录协议；没有组件图或可信 approve 方法。
 pub const INTERFACE: &str = "agent.capabilities/v1";
@@ -96,8 +98,12 @@ impl CapabilityService {
         definition: Definition,
     ) -> Result<(String, u64)> {
         resolver::validate_definition(&definition)?;
-        if definition.name.starts_with("builtin.") || definition.name.starts_with("user.") {
-            return Err(Error::Configuration("能力命名空间由可信宿主保留".into()));
+        if definition.name.starts_with("builtin.")
+            || definition.name.starts_with("user.")
+        {
+            return Err(Error::Configuration(
+                "能力命名空间由可信宿主保留".into(),
+            ));
         }
         let mut state = self.directory.0.borrow_mut();
         if let Some(previous) = state.entries.get(&definition.name)
@@ -106,7 +112,9 @@ impl CapabilityService {
         {
             return Err(Error::Configuration("能力名称已有其他提供者".into()));
         }
-        if state.entries.len() >= 256 && !state.entries.contains_key(&definition.name) {
+        if state.entries.len() >= 256
+            && !state.entries.contains_key(&definition.name)
+        {
             return Err(Error::Configuration("能力目录超过256项".into()));
         }
         // 候选也必须是合法图；此临时视图只检查结构，绝不发布批准。
@@ -127,7 +135,11 @@ impl CapabilityService {
             entry.approved = true;
         }
         for entry in preview.values().filter(|entry| entry.live) {
-            resolver::resolve(&preview, &[], std::slice::from_ref(&entry.definition.name))?;
+            resolver::resolve(
+                &preview,
+                &[],
+                std::slice::from_ref(&entry.definition.name),
+            )?;
         }
         state.next = state
             .next
@@ -137,7 +149,8 @@ impl CapabilityService {
             .restored
             .remove(&definition.name)
             .filter(|grant| grant.definition == definition);
-        let revision = restored.as_ref().map_or(state.next, |grant| grant.revision);
+        let revision =
+            restored.as_ref().map_or(state.next, |grant| grant.revision);
         let approved = restored.is_some();
         let name = definition.name.clone();
         let instance = state.next;
@@ -160,7 +173,10 @@ fn bridge(error: impl std::fmt::Display) -> Error {
     Error::Protocol(format!("能力目录调用失败：{error}"))
 }
 /// 安装独立目录组件；句柄保留在可信宿主，扩展只获得目录协议。
-pub async fn install(application: &Application, directory: Directory) -> Result<()> {
+pub async fn install(
+    application: &Application,
+    directory: Directory,
+) -> Result<()> {
     if let Some(runtime) = &directory.0.borrow().runtime {
         return if runtime.same_instance(&application.runtime()) {
             Ok(())
@@ -186,7 +202,8 @@ pub async fn snapshot(application: &Application) -> Result<Vec<Candidate>> {
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = CapabilityServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = CapabilityServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.snapshot().await.map_err(bridge)
     }
     .await;

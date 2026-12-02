@@ -67,7 +67,8 @@ fn execute(
         return Err(Failure::Cancelled);
     }
     let mut process = Process::spawn(root, kind, args)?;
-    let (Some(stdout), Some(stderr)) = (process.child.stdout.take(), process.child.stderr.take())
+    let (Some(stdout), Some(stderr)) =
+        (process.child.stdout.take(), process.child.stderr.take())
     else {
         process.terminate();
         return Err(Failure::InvalidOutput);

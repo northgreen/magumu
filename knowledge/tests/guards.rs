@@ -45,7 +45,12 @@ async fn default_disabled_and_exhausted_currency_are_zero_model_calls() {
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = store(&dir.path().join("db"));
     let calls = Rc::new(Cell::new(0));
-    let runner = create_runner(store.clone(), MaintenanceConfig::default(), calls.clone()).unwrap();
+    let runner = create_runner(
+        store.clone(),
+        MaintenanceConfig::default(),
+        calls.clone(),
+    )
+    .unwrap();
     assert!(matches!(
         runner.run(JobKind::Verify, None).await,
         Err(Error::Disabled)
@@ -154,7 +159,9 @@ async fn scheduler_shutdown_cancels_disabled_service_without_requests() {
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = store(&dir.path().join("db"));
     let calls = Rc::new(Cell::new(0));
-    let runner = create_runner(store, MaintenanceConfig::default(), calls.clone()).unwrap();
+    let runner =
+        create_runner(store, MaintenanceConfig::default(), calls.clone())
+            .unwrap();
     let shutdown = CancellationToken::new();
     shutdown.cancel();
     runner.serve(shutdown).await.unwrap();

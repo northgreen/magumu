@@ -1,8 +1,8 @@
 //! 声明式跨语言子图：prepare冻结全部工厂，activate只实例化，不重新发现Backend
 use crate::{Application, PreparedAssembly};
 use composition_compat::{
-    Effect, Endpoint, Error, GuestContext, Interfaces, LocalFuture, Object, Result, Value,
-    assembly::AssemblyDefinition,
+    Effect, Endpoint, Error, GuestContext, Interfaces, LocalFuture, Object,
+    Result, Value, assembly::AssemblyDefinition,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,8 +44,14 @@ fn prepare_node(
             .await?;
         let mut children = Vec::new();
         for child in &definition.children {
-            children
-                .push(prepare_node(&app, *child.definition.clone(), child.inputs.clone()).await?);
+            children.push(
+                prepare_node(
+                    &app,
+                    *child.definition.clone(),
+                    child.inputs.clone(),
+                )
+                .await?,
+            );
         }
         Ok(PreparedGraph {
             definition,
@@ -84,7 +90,9 @@ impl PreparedGraph {
             runtime: app.runtime(),
             root: Some(installed.component),
         };
-        if let Err(error) = wait_graph(app, installed.component, self.node_count()).await {
+        if let Err(error) =
+            wait_graph(app, installed.component, self.node_count()).await
+        {
             installed.retire().await?;
             guard.root = None;
             return Err(error);
@@ -98,7 +106,11 @@ impl PreparedGraph {
     }
 
     /// 与Rust derive共用PreparedAssembly挂载路径；元数据声明不代表服务已发布
-    pub fn assembly(&self, app: &Application, interfaces: Interfaces) -> Result<PreparedAssembly> {
+    pub fn assembly(
+        &self,
+        app: &Application,
+        interfaces: Interfaces,
+    ) -> Result<PreparedAssembly> {
         self.register_contracts(&interfaces)?;
         self.node_assembly(app, interfaces)
     }
@@ -120,7 +132,11 @@ impl PreparedGraph {
         Ok(())
     }
 
-    fn node_assembly(&self, app: &Application, interfaces: Interfaces) -> Result<PreparedAssembly> {
+    fn node_assembly(
+        &self,
+        app: &Application,
+        interfaces: Interfaces,
+    ) -> Result<PreparedAssembly> {
         let children = self
             .children
             .iter()
@@ -138,9 +154,11 @@ impl PreparedGraph {
             .map(|contract| contract.interface.key())
             .collect::<Vec<_>>();
         let directory = interfaces.restricted(&names)?;
-        let endpoint = self
-            .compiled
-            .endpoint_with_inputs(app, directory, self.inputs.clone())?;
+        let endpoint = self.compiled.endpoint_with_inputs(
+            app,
+            directory,
+            self.inputs.clone(),
+        )?;
         let expected = self
             .definition
             .provides
@@ -185,10 +203,9 @@ pub(crate) async fn wait_graph(
             if graph_ready(&snapshot, root, expected_nodes)? {
                 return Ok(());
             }
-            changes
-                .changed()
-                .await
-                .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?;
+            changes.changed().await.map_err(|_| {
+                Error::Core(composition_core::Error::RuntimeClosed)
+            })?;
         }
     })
     .await
@@ -208,14 +225,19 @@ fn graph_ready(
         .filter(|status| owned.contains(&status.id))
     {
         match status.state {
-            composition_core::FiberState::Failed | composition_core::FiberState::Faulted => {
+            composition_core::FiberState::Failed
+            | composition_core::FiberState::Faulted => {
                 return Err(Error::Core(
                     status.error.as_deref().cloned().unwrap_or_else(|| {
-                        composition_core::Error::ActivationFailed(status.name.clone())
+                        composition_core::Error::ActivationFailed(
+                            status.name.clone(),
+                        )
                     }),
                 ));
             }
-            composition_core::FiberState::Active if !status.retired => active += 1,
+            composition_core::FiberState::Active if !status.retired => {
+                active += 1
+            }
             _ => return Ok(false),
         }
     }
@@ -262,7 +284,8 @@ fn checked_endpoint(
 ) -> Result<Endpoint> {
     let app = app.clone();
     app.executor().endpoint(move |owner, input| {
-        let (app, endpoint, expected) = (app.clone(), endpoint.clone(), expected.clone());
+        let (app, endpoint, expected) =
+            (app.clone(), endpoint.clone(), expected.clone());
         Box::pin(async move {
             let output = owner.invoke(endpoint, input).await?;
             process_stage(&app, owner, output, expected).await
@@ -282,7 +305,8 @@ async fn process_stage(
         value,
     } = output
     {
-        return next_stage(app, type_name, case, *value, expected).map(Effect::read);
+        return next_stage(app, type_name, case, *value, expected)
+            .map(Effect::read);
     }
     let objects = exports(output)?;
     check_exports(&objects, &expected)?;
@@ -327,13 +351,20 @@ fn exports(output: Value) -> Result<Vec<Object>> {
     }
 }
 
-fn check_exports(objects: &[Object], expected: &BTreeMap<String, String>) -> Result<()> {
+fn check_exports(
+    objects: &[Object],
+    expected: &BTreeMap<String, String>,
+) -> Result<()> {
     let actual = objects
         .iter()
         .map(|object| object.contract().interface.key())
         .collect::<BTreeSet<_>>();
-    if actual != expected.keys().cloned().collect() || objects.len() != expected.len() {
-        return Err(Error::InvalidDefinition("装配发布集合与声明不一致".into()));
+    if actual != expected.keys().cloned().collect()
+        || objects.len() != expected.len()
+    {
+        return Err(Error::InvalidDefinition(
+            "装配发布集合与声明不一致".into(),
+        ));
     }
     for object in objects {
         let name = object.contract().interface.key();

@@ -16,7 +16,10 @@ fn definition() -> AssemblyDefinition {
             backend_options: Data::Map(BTreeMap::new()),
             limits: language::Limits::tool(),
         },
-        input: Shape::Record(BTreeMap::from([("prefix".into(), Shape::String)])),
+        input: Shape::Record(BTreeMap::from([(
+            "prefix".into(),
+            Shape::String,
+        )])),
         types: BTreeMap::new(),
         requires: vec![],
         provides: vec![],
@@ -25,7 +28,9 @@ fn definition() -> AssemblyDefinition {
 }
 
 fn inputs() -> Value {
-    Value::Map([("prefix".into(), Value::String("instance-only".into()))].into())
+    Value::Map(
+        [("prefix".into(), Value::String("instance-only".into()))].into(),
+    )
 }
 
 #[test]
@@ -40,7 +45,9 @@ fn assembly_round_trip_preserves_inputs_and_separates_backend_options() {
     let decoded = AssemblyDefinition::from_value(encoded).unwrap();
     decoded.validate(&inputs()).unwrap();
     assert_eq!(decoded.children.len(), 1);
-    assert!(matches!(&decoded.factory.backend_options, Data::Map(values) if values.is_empty()));
+    assert!(
+        matches!(&decoded.factory.backend_options, Data::Map(values) if values.is_empty())
+    );
 }
 
 #[test]

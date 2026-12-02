@@ -63,7 +63,11 @@ impl Session {
         session.transport.notify("initialized", json!({})).await?;
         Ok(session)
     }
-    pub async fn sync(&mut self, path: &Path, language: &str) -> Result<Document> {
+    pub async fn sync(
+        &mut self,
+        path: &Path,
+        language: &str,
+    ) -> Result<Document> {
         let text = disk(path).await?;
         let digest = digest(&text);
         let uri = uri(path)?;
@@ -147,7 +151,11 @@ impl Session {
             end,
         })
     }
-    pub async fn query(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub async fn query(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let id = self.transport.request(method, params).await?;
         loop {
             let message = self.transport.read().await?;
@@ -171,7 +179,8 @@ impl Session {
             };
             // 缺版本的 push 无法证明属于当前磁盘，明确拒绝缓存。
             if let Some(document) = self.documents.get(uri)
-                && params["version"].as_i64() == Some(i64::from(document.version))
+                && params["version"].as_i64()
+                    == Some(i64::from(document.version))
                 && params["diagnostics"].is_array()
             {
                 self.diagnostics.insert(
@@ -184,7 +193,9 @@ impl Session {
         if let Some(id) = message.get("id") {
             let result = match message["method"].as_str() {
                 Some("workspace/configuration") => {
-                    let count = message["params"]["items"].as_array().map_or(0, Vec::len);
+                    let count = message["params"]["items"]
+                        .as_array()
+                        .map_or(0, Vec::len);
                     Some(Value::Array(vec![Value::Null; count]))
                 }
                 Some("window/workDoneProgress/create") => Some(Value::Null),
@@ -200,7 +211,11 @@ impl Session {
         }
         Ok(())
     }
-    pub async fn diagnostics(&mut self, uri: &str, version: i32) -> Result<Value> {
+    pub async fn diagnostics(
+        &mut self,
+        uri: &str,
+        version: i32,
+    ) -> Result<Value> {
         if self.capabilities["diagnosticProvider"].is_object()
             || self.capabilities["diagnosticProvider"] == true
         {
@@ -221,7 +236,9 @@ impl Session {
         if let Some(previous) = self.pull.get(uri) {
             params["previousResultId"] = json!(previous.result_id);
         }
-        if let Some(identifier) = self.capabilities["diagnosticProvider"]["identifier"].as_str() {
+        if let Some(identifier) =
+            self.capabilities["diagnosticProvider"]["identifier"].as_str()
+        {
             params["identifier"] = json!(identifier);
         }
         let report = self.query("textDocument/diagnostic", params).await?;

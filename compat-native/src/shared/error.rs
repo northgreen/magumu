@@ -77,7 +77,9 @@ fn unpack(message: &str) -> Option<Error> {
         if values.len() != 2 {
             return None;
         }
-        let (Wire::String(expected), Wire::String(path)) = (values.pop()?, values.pop()?) else {
+        let (Wire::String(expected), Wire::String(path)) =
+            (values.pop()?, values.pop()?)
+        else {
             return None;
         };
         return Some(Error::InvalidValue { path, expected });

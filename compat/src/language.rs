@@ -17,7 +17,10 @@ mod contract_tests {
         factory.validate().unwrap();
         backend.validate().unwrap();
         assert_eq!(factory.interface, factory_id.clone());
-        assert_eq!(backend.methods["prepare"].output, Shape::Object(factory_id));
+        assert_eq!(
+            backend.methods["prepare"].output,
+            Shape::Object(factory_id)
+        );
         assert!(matches!(backend.methods["describe"].output, Shape::Ref(_)));
         assert!(matches!(
             backend.methods["prepare"].arguments[0],
@@ -33,7 +36,11 @@ mod contract_tests {
 pub struct BackendInterface {
     delegate: BackendInterfaceClient,
 }
-#[component_interface(namespace = "composition", name = "backend_template", version = 2)]
+#[component_interface(
+    namespace = "composition",
+    name = "backend_template",
+    version = 2
+)]
 impl BackendInterface {
     /// 用真实caller转发自述请求；不复用代码owner的调用权限
     pub async fn describe(&self, caller: GuestContext) -> Result<Description> {
@@ -56,7 +63,9 @@ impl BackendInterface {
         identity: InterfaceId,
     ) -> Result<Self> {
         Ok(Self {
-            delegate: BackendInterfaceClient::new_at(object, context, identity)?,
+            delegate: BackendInterfaceClient::new_at(
+                object, context, identity,
+            )?,
         })
     }
 }
@@ -64,10 +73,18 @@ impl BackendInterface {
 pub struct FactoryInterface {
     delegate: FactoryInterfaceClient,
 }
-#[component_interface(namespace = "composition", name = "language_factory", version = 2)]
+#[component_interface(
+    namespace = "composition",
+    name = "language_factory",
+    version = 2
+)]
 impl FactoryInterface {
     /// 将显式Kernel及独立inputs交给工厂；返回值可保留Continue能力
-    pub async fn instantiate(&self, caller: GuestContext, input: Instantiate) -> Result<Value> {
+    pub async fn instantiate(
+        &self,
+        caller: GuestContext,
+        input: Instantiate,
+    ) -> Result<Value> {
         self.delegate.in_context(caller).instantiate(input).await
     }
 }
@@ -102,7 +119,11 @@ pub fn factory_contract() -> Contract {
     FactoryInterface::contract()
 }
 /// 把语言生成的能力绑定到业务激活，避免运行时代次长期存活使旧业务句柄仍可调用
-pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -> Result<Value> {
+pub fn bind_value(
+    executor: &LocalExecutor,
+    owner: GuestContext,
+    value: Value,
+) -> Result<Value> {
     Ok(match value {
         Value::Object(object) => {
             let original = object.clone();
@@ -132,7 +153,9 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                             let value = object
                                 .invoke(&caller, &method, args)
                                 .await
-                                .and_then(|value| bind_value(&ex, binding, value));
+                                .and_then(|value| {
+                                    bind_value(&ex, binding, value)
+                                });
                             // 内层调用已登记回执；外层代理只转交结果和原错误分类
                             Ok(Effect { value, undo: None })
                         })
@@ -156,7 +179,10 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                         Some(owner.pin_installed().await?)
                     };
                     let value = caller
-                        .invoke(endpoint, bind_value(&ex, owner.clone(), input)?)
+                        .invoke(
+                            endpoint,
+                            bind_value(&ex, owner.clone(), input)?,
+                        )
                         .await
                         .and_then(|value| bind_value(&ex, owner, value));
                     Ok(Effect { value, undo: None })

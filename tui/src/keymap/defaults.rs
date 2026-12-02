@@ -175,7 +175,10 @@ pub fn defaults() -> Config {
             Mode {
                 input: None,
                 extends: vec!["browse".into()],
-                bindings: bindings(&[("y", "agent.approval.allow"), ("n", "agent.approval.deny")]),
+                bindings: bindings(&[
+                    ("y", "agent.approval.allow"),
+                    ("n", "agent.approval.deny"),
+                ]),
             },
         ),
         (

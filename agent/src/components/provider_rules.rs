@@ -30,10 +30,12 @@ impl CompiledPolicy {
                     .transpose()?;
                 let mut selected = policy.clone();
                 selected.rules.clear();
-                selected.max_attempts = rule.max_attempts.unwrap_or(policy.max_attempts);
+                selected.max_attempts =
+                    rule.max_attempts.unwrap_or(policy.max_attempts);
                 selected.initial_delay_ms =
                     rule.initial_delay_ms.unwrap_or(policy.initial_delay_ms);
-                selected.max_delay_ms = rule.max_delay_ms.unwrap_or(policy.max_delay_ms);
+                selected.max_delay_ms =
+                    rule.max_delay_ms.unwrap_or(policy.max_delay_ms);
                 Ok(CompiledRule {
                     rule: rule.clone(),
                     message,
@@ -46,7 +48,11 @@ impl CompiledPolicy {
             rules,
         })
     }
-    pub fn select(&self, error: &Error, published: bool) -> Option<Decision<'_>> {
+    pub fn select(
+        &self,
+        error: &Error,
+        published: bool,
+    ) -> Option<Decision<'_>> {
         let failure = RetryFailure::new(error, published);
         if !failure.eligible() {
             return None;

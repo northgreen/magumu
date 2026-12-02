@@ -12,7 +12,12 @@ pub(crate) struct View {
     pub offsets: BTreeMap<NodeId, Offset>,
 }
 /// 返回true表示这是Surface窗口，即使画面尚未准备或没有可滚动目标也消费该输入
-pub(crate) fn scroll(ui: &mut Ui, window: WindowId, point: Option<(u16, u16)>, delta: i32) -> bool {
+pub(crate) fn scroll(
+    ui: &mut Ui,
+    window: WindowId,
+    point: Option<(u16, u16)>,
+    delta: i32,
+) -> bool {
     scroll_impl(ui, window, point, delta, false)
 }
 pub(crate) fn animate(
@@ -44,7 +49,8 @@ fn scroll_impl(
     let buffer = view.buffer;
     let page = view.viewport.selection;
     let owner = ui.desktop.buffer(buffer).unwrap().content.provider;
-    let Some(layout) = crate::render::scene_jobs::current_layout(ui, window) else {
+    let Some(layout) = crate::render::scene_jobs::current_layout(ui, window)
+    else {
         return true;
     };
     let state = ui.scene_views.entry((window, buffer)).or_default();
@@ -67,15 +73,17 @@ fn scroll_impl(
     let offset = state.offsets.entry(target).or_default();
     let key = (window, buffer, Some(target));
     if smooth {
-        let moving = ui
-            .scroll_motions
-            .entry(key)
-            .or_insert_with(|| super::motion::Moving {
-                motion: crate::scroll_motion::Motion::new(offset.y, std::time::Instant::now()),
+        let moving = ui.scroll_motions.entry(key).or_insert_with(|| {
+            super::motion::Moving {
+                motion: crate::scroll_motion::Motion::new(
+                    offset.y,
+                    std::time::Instant::now(),
+                ),
                 owner,
                 scene: Some(tree.identity.clone()),
                 page,
-            });
+            }
+        });
         moving.motion.retarget(delta, bounds.height);
         if !moving.motion.active() {
             ui.scroll_motions.remove(&key);
@@ -86,7 +94,8 @@ fn scroll_impl(
         .scroll_motions
         .remove(&key)
         .map_or(offset.y, |moving| moving.motion.target);
-    offset.y = (i64::from(base) + i64::from(delta)).clamp(0, i64::from(bounds.height)) as u32;
+    offset.y = (i64::from(base) + i64::from(delta))
+        .clamp(0, i64::from(bounds.height)) as u32;
     if offset.x == 0 && offset.y == 0 {
         state.offsets.remove(&target);
     }
@@ -136,12 +145,15 @@ pub(crate) fn advance(
         .and_then(|b| b.content.scene.as_ref());
     if tree
         .zip(moving.scene.as_ref())
-        .is_none_or(|(tree, identity)| !Arc::ptr_eq(&tree.tree.identity, identity))
+        .is_none_or(|(tree, identity)| {
+            !Arc::ptr_eq(&tree.tree.identity, identity)
+        })
     {
         moving.motion.relocate(0, 0);
         return false;
     }
-    let Some(layout) = crate::render::scene_jobs::current_layout(ui, key.0) else {
+    let Some(layout) = crate::render::scene_jobs::current_layout(ui, key.0)
+    else {
         moving.motion.target = 0;
         moving.motion.relocate(0, 0);
         return false;
@@ -165,8 +177,13 @@ pub(crate) fn advance(
     offset.y = moving.motion.tick(now, bounds.height);
     old != offset.y
 }
-pub(crate) fn finish(ui: &mut Ui, key: super::motion::Key, moving: &super::motion::Moving) {
-    let Some(layout) = crate::render::scene_jobs::current_layout(ui, key.0) else {
+pub(crate) fn finish(
+    ui: &mut Ui,
+    key: super::motion::Key,
+    moving: &super::motion::Moving,
+) {
+    let Some(layout) = crate::render::scene_jobs::current_layout(ui, key.0)
+    else {
         return;
     };
     let node = key.2.unwrap();
@@ -178,6 +195,7 @@ pub(crate) fn finish(ui: &mut Ui, key: super::motion::Key, moving: &super::motio
             .zip(moving.scene.as_ref())
             .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     {
-        state.offsets.entry(node).or_default().y = moving.motion.target.min(bounds.height);
+        state.offsets.entry(node).or_default().y =
+            moving.motion.target.min(bounds.height);
     }
 }

@@ -46,10 +46,14 @@ async fn multi_layer_generation_and_atomic_revision_lease_publication() {
                     ModelEvent::Finished,
                 ]),
             ]))));
-            let layers =
-                generate_compartments(plan.clone(), builder(), model, CancellationToken::new())
-                    .await
-                    .unwrap();
+            let layers = generate_compartments(
+                plan.clone(),
+                builder(),
+                model,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 layers.iter().map(|layer| layer.level).collect::<Vec<_>>(),
                 [1, 2]
@@ -58,12 +62,22 @@ async fn multi_layer_generation_and_atomic_revision_lease_publication() {
             let mut state = plan.session.recovery.clone();
             let original = serde_json::to_string(&state).unwrap();
             assert_eq!(
-                state.publish_layers(&plan.session.messages, 10, 0, layers.clone()),
+                state.publish_layers(
+                    &plan.session.messages,
+                    10,
+                    0,
+                    layers.clone()
+                ),
                 Err(RecoveryError::InvalidSummary)
             );
             assert_eq!(serde_json::to_string(&state).unwrap(), original);
             assert_eq!(
-                state.publish_layers(&plan.session.messages, 9, 1, layers.clone()),
+                state.publish_layers(
+                    &plan.session.messages,
+                    9,
+                    1,
+                    layers.clone()
+                ),
                 Err(RecoveryError::InvalidLease)
             );
             state
@@ -75,7 +89,8 @@ async fn multi_layer_generation_and_atomic_revision_lease_publication() {
                 state
                     .operations
                     .iter()
-                    .all(|operation| operation.status == ProjectionStatus::Pending)
+                    .all(|operation| operation.status
+                        == ProjectionStatus::Pending)
             );
             assert_eq!(state.historian_generation, 1);
         })
@@ -87,17 +102,26 @@ async fn truncated_or_cancelled_generation_cannot_advance_coverage() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let plan = plan();
-            let original = serde_json::to_string(&plan.session.recovery).unwrap();
-            let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-                ModelEvent::Text("partial".into()),
-                ModelEvent::End(ModelFinish {
-                    reason: StopReason::Length,
-                    raw_reason: None,
-                }),
-            ])]))));
+            let original =
+                serde_json::to_string(&plan.session.recovery).unwrap();
+            let model =
+                Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(
+                    vec![
+                        ModelEvent::Text("partial".into()),
+                        ModelEvent::End(ModelFinish {
+                            reason: StopReason::Length,
+                            raw_reason: None,
+                        }),
+                    ],
+                )]))));
             assert!(matches!(
-                generate_compartments(plan.clone(), builder(), model, CancellationToken::new())
-                    .await,
+                generate_compartments(
+                    plan.clone(),
+                    builder(),
+                    model,
+                    CancellationToken::new()
+                )
+                .await,
                 Err(Error::ModelIncomplete { .. })
             ));
             assert_eq!(

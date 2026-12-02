@@ -26,9 +26,12 @@ fn settings(root: &Path, lifecycle: Lifecycle) -> StdioSettings {
 async fn initialize_lists_and_calls_independent_peer() {
     let root = tempfile::tempdir().unwrap();
     let cancel = CancellationToken::new();
-    let session = Session::connect(&settings(root.path(), Lifecycle::Initialize), &cancel)
-        .await
-        .unwrap();
+    let session = Session::connect(
+        &settings(root.path(), Lifecycle::Initialize),
+        &cancel,
+    )
+    .await
+    .unwrap();
     let page = session.tools(&cancel).await.unwrap();
     assert_eq!(page.tools.len(), 1);
     assert_eq!(page.tools[0].name, "echo");
@@ -45,9 +48,12 @@ async fn initialize_lists_and_calls_independent_peer() {
 async fn cancelling_tool_notifies_peer_without_replaying() {
     let root = tempfile::tempdir().unwrap();
     let cancel = CancellationToken::new();
-    let session = Session::connect(&settings(root.path(), Lifecycle::Initialize), &cancel)
-        .await
-        .unwrap();
+    let session = Session::connect(
+        &settings(root.path(), Lifecycle::Initialize),
+        &cancel,
+    )
+    .await
+    .unwrap();
     let marker = root.path().join("cancelled");
     let trigger = async {
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -66,7 +72,9 @@ async fn cancelling_tool_notifies_peer_without_replaying() {
     assert!(matches!(result, Err(Error::Cancelled)));
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            if std::fs::read_to_string(&marker).is_ok_and(|text| text == "cancelled") {
+            if std::fs::read_to_string(&marker)
+                .is_ok_and(|text| text == "cancelled")
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -81,9 +89,10 @@ async fn cancelling_tool_notifies_peer_without_replaying() {
 async fn discover_is_an_explicit_independent_lifecycle() {
     let root = tempfile::tempdir().unwrap();
     let cancel = CancellationToken::new();
-    let session = Session::connect(&settings(root.path(), Lifecycle::Discover), &cancel)
-        .await
-        .unwrap();
+    let session =
+        Session::connect(&settings(root.path(), Lifecycle::Discover), &cancel)
+            .await
+            .unwrap();
     assert_eq!(session.tools(&cancel).await.unwrap().tools.len(), 1);
     session.close().await.unwrap();
 }

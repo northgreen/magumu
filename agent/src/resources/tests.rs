@@ -8,7 +8,9 @@ fn strict_positive_units_and_cross_limits() {
         let input = format!("{{\"task_disk_bytes\":{value}}}");
         assert!(serde_json::from_str::<ResourceSettings>(&input).is_err());
     }
-    assert!(serde_json::from_str::<ResourceSettings>("{\"unknown\":1}").is_err());
+    assert!(
+        serde_json::from_str::<ResourceSettings>("{\"unknown\":1}").is_err()
+    );
     let config = ResourceSettings {
         task_disk_bytes: NonZeroU64::new(u64::MAX).unwrap(),
         ..Default::default()
@@ -25,7 +27,8 @@ fn hardlinks_sparse_symlinks_and_overlapping_roots() {
     std::fs::hard_link(root.join("small"), root.join("nested/alias")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("/", root.join("escape")).unwrap();
-    let roots = sensor::canonical_roots(&[root.into(), root.join("nested")]).unwrap();
+    let roots =
+        sensor::canonical_roots(&[root.into(), root.join("nested")]).unwrap();
     assert_eq!(roots.len(), 1);
     let result = sensor::scan(&roots, &ResourceSettings::default());
     assert_eq!(result.logical_bytes, 1 << 20);
@@ -78,11 +81,17 @@ async fn shared_capacity_idempotency_alert_hysteresis_and_shutdown() {
                 .await
                 .unwrap();
             let object = scope.require(INTERFACE).await.unwrap();
-            let budget = ResourceBudgetClient::new(object, scope.context()).unwrap();
-            let first = budget.open(owner(1, temp.path())).await.unwrap().unwrap();
-            let first = ResourceScopeClient::new(first.object, scope.context()).unwrap();
-            let second = budget.open(owner(2, temp.path())).await.unwrap().unwrap();
-            let second = ResourceScopeClient::new(second.object, scope.context()).unwrap();
+            let budget =
+                ResourceBudgetClient::new(object, scope.context()).unwrap();
+            let first =
+                budget.open(owner(1, temp.path())).await.unwrap().unwrap();
+            let first = ResourceScopeClient::new(first.object, scope.context())
+                .unwrap();
+            let second =
+                budget.open(owner(2, temp.path())).await.unwrap().unwrap();
+            let second =
+                ResourceScopeClient::new(second.object, scope.context())
+                    .unwrap();
             assert_eq!(
                 first
                     .status()
@@ -93,7 +102,10 @@ async fn shared_capacity_idempotency_alert_hysteresis_and_shutdown() {
                 16384
             );
             let before = first.request(8192).await.unwrap().unwrap().revision;
-            assert_eq!(first.request(8192).await.unwrap().unwrap().revision, before);
+            assert_eq!(
+                first.request(8192).await.unwrap().unwrap().revision,
+                before
+            );
             assert_eq!(
                 budget.approved_extend(1, 12288).await.unwrap().unwrap_err(),
                 ResourceError::Overbooked
@@ -102,7 +114,8 @@ async fn shared_capacity_idempotency_alert_hysteresis_and_shutdown() {
                 first.request(12288).await.unwrap().unwrap_err(),
                 ResourceError::RequestLimit
             );
-            std::fs::write(temp.path().join("payload"), vec![0_u8; 16384]).unwrap();
+            std::fs::write(temp.path().join("payload"), vec![0_u8; 16384])
+                .unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(110)).await;
             first.sample().await.unwrap();
             assert!(first.poll_alert().await.unwrap().unwrap().1);

@@ -85,7 +85,9 @@ pub fn install(
 ) -> Result<Runtime> {
     settings.validate()?;
     if !trusted && !settings.servers.is_empty() {
-        return Err(Error::PermissionDenied("LSP requires project trust".into()));
+        return Err(Error::PermissionDenied(
+            "LSP requires project trust".into(),
+        ));
     }
     let servers = settings
         .servers
@@ -164,7 +166,11 @@ struct LspTool {
     provider: &'static str,
 }
 impl Tool for LspTool {
-    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>> {
         let application = self.application.clone();
         let servers = self.servers.clone();
         let method = self.method;
@@ -172,14 +178,21 @@ impl Tool for LspTool {
         Box::pin(async move {
             let server = servers
                 .iter()
-                .find(|server| args["server"].as_str() == Some(server.settings.name.as_str()))
-                .ok_or_else(|| Error::InvalidArguments("unknown LSP server".into()))?;
+                .find(|server| {
+                    args["server"].as_str()
+                        == Some(server.settings.name.as_str())
+                })
+                .ok_or_else(|| {
+                    Error::InvalidArguments("unknown LSP server".into())
+                })?;
             let root = crate::workspace_root(&server.settings.workspace)?;
             if server.retired.get() {
                 return Err(fail(Failure::Retired));
             }
             if root != context.workspace {
-                return Err(Error::PermissionDenied("LSP workspace mismatch".into()));
+                return Err(Error::PermissionDenied(
+                    "LSP workspace mismatch".into(),
+                ));
             }
             let path = crate::components::workspace::resolve_tool(
                 &context,
@@ -202,11 +215,16 @@ impl Tool for LspTool {
             let pending = async {
                 if session.is_none() {
                     *session = Some(
-                        session::Session::connect(&server.settings, &application, context.run)
-                            .await?,
+                        session::Session::connect(
+                            &server.settings,
+                            &application,
+                            context.run,
+                        )
+                        .await?,
                     );
                 }
-                let current = session.as_mut().ok_or_else(|| fail(Failure::Retired))?;
+                let current =
+                    session.as_mut().ok_or_else(|| fail(Failure::Retired))?;
                 query(
                     current,
                     &path,
@@ -257,12 +275,12 @@ async fn query(
     } else {
         let mut params = json!({"textDocument":{"uri":uri}});
         if method != "textDocument/documentSymbol" {
-            let line = args["line"]
-                .as_u64()
-                .ok_or_else(|| Error::InvalidArguments("line is required".into()))?;
-            let character = args["character"]
-                .as_u64()
-                .ok_or_else(|| Error::InvalidArguments("character is required".into()))?;
+            let line = args["line"].as_u64().ok_or_else(|| {
+                Error::InvalidArguments("line is required".into())
+            })?;
+            let character = args["character"].as_u64().ok_or_else(|| {
+                Error::InvalidArguments("character is required".into())
+            })?;
             validate_position(path, line, character).await?;
             params["position"] = json!({"line":line,"character":character});
         }
@@ -282,12 +300,18 @@ async fn query(
     Ok(json!({"uri":uri, "version":document.version,
         "sha256":document.digest,"position_encoding":"utf-16", "result":result}))
 }
-async fn validate_position(path: &std::path::Path, line: u64, character: u64) -> Result<()> {
+async fn validate_position(
+    path: &std::path::Path,
+    line: u64,
+    character: u64,
+) -> Result<()> {
     let text = session::disk(path).await?;
     let line = usize::try_from(line)
         .ok()
         .and_then(|index| text.split('\n').nth(index))
-        .ok_or_else(|| Error::InvalidArguments("line outside document".into()))?;
+        .ok_or_else(|| {
+            Error::InvalidArguments("line outside document".into())
+        })?;
     let mut offset = 0;
     for scalar in line.trim_end_matches('\r').chars() {
         if offset == character {
@@ -311,7 +335,8 @@ fn authorize_result(value: &Value, root: &std::path::Path) -> Result<()> {
                         .as_str()
                         .and_then(|value| reqwest::Url::parse(value).ok())
                         .ok_or_else(|| fail(Failure::Uri))?;
-                    let path = uri.to_file_path().map_err(|_| fail(Failure::Uri))?;
+                    let path =
+                        uri.to_file_path().map_err(|_| fail(Failure::Uri))?;
                     crate::resolve(
                         root,
                         path.to_str().ok_or_else(|| fail(Failure::Uri))?,

@@ -1,10 +1,15 @@
 //! UI的agent桥接组件；订阅泵归组件所有，关闭UI不会调用全局agent.shutdown
 use super::desktop::DesktopSession;
 use composition_compat::{
-    Effect, GuestContext, LocalExecutor, Object, Value as Wire, component_interface,
+    Effect, GuestContext, LocalExecutor, Object, Value as Wire,
+    component_interface,
 };
-use magumu_agent::components::coordinator::{CoordinatorServiceClient, EventStreamClient};
-use magumu_agent::{Application, Client, Command, Error, Event, Result, Snapshot};
+use magumu_agent::components::coordinator::{
+    CoordinatorServiceClient, EventStreamClient,
+};
+use magumu_agent::{
+    Application, Client, Command, Error, Event, Result, Snapshot,
+};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -72,7 +77,8 @@ impl Subscription {
         let stream = client.subscribe().await?.object;
         let client = EventStreamClient::new(stream.clone(), scope.context())?;
         let stop = CancellationToken::new();
-        let task = tokio::task::spawn_local(pump_events(client, events, stop.clone()));
+        let task =
+            tokio::task::spawn_local(pump_events(client, events, stop.clone()));
         Ok(Self {
             scope,
             stream,
@@ -80,7 +86,10 @@ impl Subscription {
             stop,
         })
     }
-    async fn close(self, context: GuestContext) -> composition_compat::Result<()> {
+    async fn close(
+        self,
+        context: GuestContext,
+    ) -> composition_compat::Result<()> {
         self.stop.cancel();
         let close = match EventStreamClient::new(self.stream, context) {
             Ok(client) => client.close().await,
@@ -138,7 +147,9 @@ async fn register_subscription(
         Box::pin(async move {
             Ok(Effect::new(
                 Wire::Null,
-                Box::new(move |context| Box::pin(close_subscription(state, context))),
+                Box::new(move |context| {
+                    Box::pin(close_subscription(state, context))
+                }),
             ))
         })
     })?;
@@ -188,7 +199,8 @@ impl AgentBridge {
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = BridgeServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = BridgeServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         Ok(Self {
             scope,
             client,

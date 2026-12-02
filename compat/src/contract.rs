@@ -27,7 +27,9 @@ const INTEGER_BITS: &[u8] = &[8, 16, 32, 64];
 const FLOAT_BITS: &[u8] = &[32, 64];
 
 /// 跨语言名义接口身份；根名称与非零主版本一起参与指纹
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceId {
     /// 非空ASCII命名空间，允许字母数字及._-
@@ -61,7 +63,9 @@ impl InterfaceId {
     }
 }
 /// 严格协议形状；名义类型通过Ref指向Contract.types，递归值限制64层
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 #[schemars(transform = describe_shape_tags)]
 pub enum Shape {
@@ -108,7 +112,8 @@ pub enum Shape {
 }
 // serde 的 kind/value 没有独立 Rust 字段；说明取自变体的 Rust 文档。
 fn describe_shape_tags(schema: &mut schemars::Schema) {
-    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut())
+    else {
         return;
     };
     for branch in branches {
@@ -128,7 +133,9 @@ fn describe_shape_tags(schema: &mut schemars::Schema) {
 }
 
 /// 一个方法的外部参数顺序与返回形状，不含宿主注入参数
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Method {
     /// 按位置排列的外部参数
@@ -138,7 +145,9 @@ pub struct Method {
 }
 /// 可发现的完整接口描述；可变描述每次公开校验都重新验证类型图。
 /// Ref 存在性、纯别名环、类型深度和非空方法名称由 Contract::validate 核对
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
     /// 根名义接口身份
@@ -150,7 +159,11 @@ pub struct Contract {
     pub methods: BTreeMap<String, Method>,
 }
 impl Contract {
-    fn check_dynamic(value: &Value, path: &ValuePath<'_>, depth: usize) -> Result<()> {
+    fn check_dynamic(
+        value: &Value,
+        path: &ValuePath<'_>,
+        depth: usize,
+    ) -> Result<()> {
         metrics::visit();
         if depth > 64 {
             return Err(Error::InvalidValue {
@@ -172,7 +185,9 @@ impl Contract {
                     Self::check_dynamic(value, path, depth + 1)?;
                 }
             }
-            Value::Variant { value, .. } => Self::check_dynamic(value, path, depth + 1)?,
+            Value::Variant { value, .. } => {
+                Self::check_dynamic(value, path, depth + 1)?
+            }
             _ => {}
         }
         Ok(())
@@ -223,10 +238,14 @@ impl Contract {
                 return Err(Error::InvalidContract("不支持的浮点位宽".into()));
             }
             Shape::Ref(name) if !self.types.contains_key(name) => {
-                return Err(Error::InvalidContract(format!("未知类型：{name}")));
+                return Err(Error::InvalidContract(format!(
+                    "未知类型：{name}"
+                )));
             }
             Shape::Object(id) => id.validate()?,
-            Shape::List(s) | Shape::Map(s) => self.validate_shape(s, depth + 1)?,
+            Shape::List(s) | Shape::Map(s) => {
+                self.validate_shape(s, depth + 1)?
+            }
             Shape::Tuple(shapes) => {
                 for s in shapes {
                     self.validate_shape(s, depth + 1)?;
@@ -235,7 +254,9 @@ impl Contract {
             Shape::Record(fields) | Shape::Variant(fields) => {
                 for (name, s) in fields {
                     if name.is_empty() {
-                        return Err(Error::InvalidContract("空字段或分支名".into()));
+                        return Err(Error::InvalidContract(
+                            "空字段或分支名".into(),
+                        ));
                     }
                     self.validate_shape(s, depth + 1)?;
                 }
@@ -247,7 +268,8 @@ impl Contract {
     /// 完整校验后对排序序列化描述计算SHA-256；不包含对象或权限状态
     pub fn fingerprint(&self) -> Result<String> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|e| Error::InvalidContract(e.to_string()))?;
+        let bytes = serde_json::to_vec(self)
+            .map_err(|e| Error::InvalidContract(e.to_string()))?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
     /// 重新验证描述并严格检查参数数量、字段和名义身份
@@ -257,7 +279,11 @@ impl Contract {
         self.validate()?;
         self.check_arguments_validated(name, values)
     }
-    pub(crate) fn check_arguments_validated(&self, name: &str, values: &[Value]) -> Result<()> {
+    pub(crate) fn check_arguments_validated(
+        &self,
+        name: &str,
+        values: &[Value],
+    ) -> Result<()> {
         let method = self
             .methods
             .get(name)
@@ -268,7 +294,9 @@ impl Contract {
                 expected: format!("{}个参数", method.arguments.len()),
             });
         }
-        for (index, (shape, value)) in method.arguments.iter().zip(values).enumerate() {
+        for (index, (shape, value)) in
+            method.arguments.iter().zip(values).enumerate()
+        {
             self.check(
                 shape,
                 value,
@@ -283,13 +311,18 @@ impl Contract {
         self.validate()?;
         self.check_output_validated(name, value)
     }
-    pub(crate) fn check_output_validated(&self, name: &str, value: &Value) -> Result<()> {
+    pub(crate) fn check_output_validated(
+        &self,
+        name: &str,
+        value: &Value,
+    ) -> Result<()> {
         let method = self
             .methods
             .get(name)
             .ok_or_else(|| Error::UnknownMethod(name.into()))?;
         let sample = metrics::Sample::start();
-        let result = self.check(&method.output, value, &ValuePath::Root("output"), 0);
+        let result =
+            self.check(&method.output, value, &ValuePath::Root("output"), 0);
         if let Some(sample) = sample {
             sample.finish(&self.interface, name);
         }
@@ -322,7 +355,9 @@ impl Contract {
             | (Shape::Bytes, Value::Bytes(_))
             | (Shape::Callable, Value::Handle(_)) => true,
             (Shape::Integer { signed: true, bits }, Value::Integer(v)) => {
-                *bits == 64 || (*v >= -(1_i64 << (*bits - 1)) && *v < (1_i64 << (*bits - 1)))
+                *bits == 64
+                    || (*v >= -(1_i64 << (*bits - 1))
+                        && *v < (1_i64 << (*bits - 1)))
             }
             (
                 Shape::Integer {
@@ -340,7 +375,9 @@ impl Contract {
                 }
                 true
             }
-            (Shape::Tuple(shapes), Value::List(values)) if shapes.len() == values.len() => {
+            (Shape::Tuple(shapes), Value::List(values))
+                if shapes.len() == values.len() =>
+            {
                 for (i, (s, v)) in shapes.iter().zip(values).enumerate() {
                     self.check(s, v, &ValuePath::Index(path, i), depth + 1)?;
                 }
@@ -356,7 +393,9 @@ impl Contract {
                 self.check_fields(fields, values, path, depth)?;
                 true
             }
-            (Shape::Ref(name), Value::Record { type_name, fields }) if name == type_name => {
+            (Shape::Ref(name), Value::Record { type_name, fields })
+                if name == type_name =>
+            {
                 let Some(Shape::Record(expected)) = self.types.get(name) else {
                     return Err(invalid());
                 };
@@ -378,7 +417,9 @@ impl Contract {
                 self.check(s, value, &ValuePath::Field(path, case), depth + 1)?;
                 true
             }
-            (Shape::Ref(_), Value::Record { .. } | Value::Variant { .. }) => false,
+            (Shape::Ref(_), Value::Record { .. } | Value::Variant { .. }) => {
+                false
+            }
             (Shape::Ref(name), v) => {
                 self.check(
                     self.types.get(name).ok_or_else(invalid)?,
@@ -403,7 +444,9 @@ impl Contract {
             (Shape::Object(expected), Value::Transport(cap)) => {
                 cap.contract().is_some_and(|c| &c.interface == expected)
             }
-            (Shape::Callable, Value::Transport(cap)) => cap.contract().is_none(),
+            (Shape::Callable, Value::Transport(cap)) => {
+                cap.contract().is_none()
+            }
             _ => false,
         };
         if matches { Ok(()) } else { Err(invalid()) }

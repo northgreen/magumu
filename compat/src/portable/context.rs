@@ -1,5 +1,7 @@
 //! 后端权威显式注入；调用、发布与清理都使用本次请求上下文
-use super::{CallHandler, Callback, CallbackHandler, PortableExport, ServiceObject};
+use super::{
+    CallHandler, Callback, CallbackHandler, PortableExport, ServiceObject,
+};
 use crate::{ComponentValue, Contract, LocalFuture, Result, Value};
 use std::rc::Rc;
 
@@ -51,7 +53,11 @@ pub trait CallBackend: 'static {
         arguments: Vec<Value>,
     ) -> LocalFuture<Result<Value>>;
     /// 在当前代码owner下发布处理器，不能绑定到调用者代次
-    fn publish(&self, contract: Contract, handler: CallHandler) -> Result<ServiceObject>;
+    fn publish(
+        &self,
+        contract: Contract,
+        handler: CallHandler,
+    ) -> Result<ServiceObject>;
     /// 发布没有对象契约的单参数能力
     fn callback(&self, handler: CallbackHandler) -> Result<Callback>;
     /// 等待宿主计时器；不得阻塞SDK轮询
@@ -75,7 +81,10 @@ impl CallContext {
         self.0.invoke(capability, method.into(), arguments).await
     }
     /// 发布完整类型化接口，派生对象仍绑定创建者代码owner
-    pub fn publish<T: PortableExport>(&self, value: Rc<T>) -> Result<ServiceObject> {
+    pub fn publish<T: PortableExport>(
+        &self,
+        value: Rc<T>,
+    ) -> Result<ServiceObject> {
         self.publish_at(value, T::contract())
     }
     /// 多接口或动态根身份使用冻结的完整描述
@@ -84,8 +93,12 @@ impl CallContext {
         value: Rc<T>,
         contract: Contract,
     ) -> Result<ServiceObject> {
-        if T::contract_at(contract.interface.clone()).fingerprint()? != contract.fingerprint()? {
-            return Err(crate::Error::ContractMismatch("完整portable导出".into()));
+        if T::contract_at(contract.interface.clone()).fingerprint()?
+            != contract.fingerprint()?
+        {
+            return Err(crate::Error::ContractMismatch(
+                "完整portable导出".into(),
+            ));
         }
         self.0.publish(
             contract,
@@ -102,7 +115,10 @@ impl CallContext {
     ) -> Result<ServiceObject> {
         self.0.publish(contract, handler)
     }
-    pub(crate) fn callback(&self, handler: CallbackHandler) -> Result<Callback> {
+    pub(crate) fn callback(
+        &self,
+        handler: CallbackHandler,
+    ) -> Result<Callback> {
         self.0.callback(handler)
     }
     /// 异步宿主计时；后端为共享通道上的并发等待非阻塞排队

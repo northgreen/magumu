@@ -63,7 +63,9 @@ async fn run_connection<T: acp::ConnectTo<acp::Agent>>(
         )
         .on_receive_request(
             async move |request: NewSessionRequest, responder, _| {
-                responder.respond_with_result(create_session(&new_session, request).await)
+                responder.respond_with_result(
+                    create_session(&new_session, request).await,
+                )
             },
             acp::on_receive_request!(),
         )
@@ -74,14 +76,17 @@ async fn run_connection<T: acp::ConnectTo<acp::Agent>>(
                 // and session/cancel while the real Run is executing.
                 let peer = cx.clone();
                 cx.spawn(async move {
-                    responder
-                        .respond_with_result(crate::prompt::prompt(&prompt, request, peer).await)
+                    responder.respond_with_result(
+                        crate::prompt::prompt(&prompt, request, peer).await,
+                    )
                 })
             },
             acp::on_receive_request!(),
         )
         .on_receive_notification(
-            async move |request: CancelNotification, _| cancel_session(&state, request).await,
+            async move |request: CancelNotification, _| {
+                cancel_session(&state, request).await
+            },
             acp::on_receive_notification!(),
         )
         .connect_to(transport)
@@ -100,11 +105,11 @@ async fn initialize_connection(
         return Err(acp::Error::invalid_params());
     }
     *initialized = true;
-    Ok(
-        InitializeResponse::new(acp::schema::ProtocolVersion::V1).agent_capabilities(
-            AgentCapabilities::new().prompt_capabilities(PromptCapabilities::new().image(true)),
-        ),
-    )
+    Ok(InitializeResponse::new(acp::schema::ProtocolVersion::V1)
+        .agent_capabilities(
+            AgentCapabilities::new()
+                .prompt_capabilities(PromptCapabilities::new().image(true)),
+        ))
 }
 
 async fn create_session(
@@ -146,7 +151,10 @@ async fn create_session(
     Ok(NewSessionResponse::new(id))
 }
 
-async fn cancel_session(state: &State, request: CancelNotification) -> acp::Result<()> {
+async fn cancel_session(
+    state: &State,
+    request: CancelNotification,
+) -> acp::Result<()> {
     let sessions = state.sessions.lock().await;
     let session = sessions
         .get(&request.session_id)

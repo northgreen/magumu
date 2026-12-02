@@ -30,7 +30,11 @@ impl ContractDescriptor {
         &self.0.fingerprint
     }
     /// 复用已验证类型图，但仍逐值严格校验参数及完整错误路径
-    pub fn check_arguments(&self, method: &str, values: &[Value]) -> Result<()> {
+    pub fn check_arguments(
+        &self,
+        method: &str,
+        values: &[Value],
+    ) -> Result<()> {
         self.0.contract.check_arguments_validated(method, values)
     }
     /// 按冻结形状检查输出；失败不替调用方释放或丢弃资源回执

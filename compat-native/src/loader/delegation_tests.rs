@@ -39,7 +39,9 @@ fn session() -> Rc<Session> {
         descriptors: RefCell::default(),
         transport: Transport::Local {
             code: Rc::new(LocalCode {
-                _library: Arc::new(libloading::os::unix::Library::this().into()),
+                _library: Arc::new(
+                    libloading::os::unix::Library::this().into(),
+                ),
                 artifact: None,
                 api: &API,
             }),
@@ -83,7 +85,9 @@ fn rejected_receipt_removes_only_its_unaccepted_host_ids() {
             live.store(false, Ordering::Release);
             let endpoint = app
                 .executor()
-                .endpoint(|_, _| Box::pin(async { Ok(Effect::read(Value::Null)) }))
+                .endpoint(|_, _| {
+                    Box::pin(async { Ok(Effect::read(Value::Null)) })
+                })
                 .unwrap();
             let result = session
                 .encode_delegated(
@@ -135,7 +139,9 @@ fn cancelled_observer_keeps_accepted_ids_until_caller_cleanup() {
             let session = session();
             let endpoint = app
                 .executor()
-                .endpoint(|_, _| Box::pin(async { Ok(Effect::read(Value::Null)) }))
+                .endpoint(|_, _| {
+                    Box::pin(async { Ok(Effect::read(Value::Null)) })
+                })
                 .unwrap();
             let caller = scope.context();
             let executor = app.executor();

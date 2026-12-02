@@ -1,7 +1,9 @@
 //! 单方法模型：wire 参数与注入上下文分开，描述/分派/客户端共享签名
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, GenericArgument, Ident, PathArguments, ReturnType, Signature, Type};
+use syn::{
+    FnArg, GenericArgument, Ident, PathArguments, ReturnType, Signature, Type,
+};
 
 pub(super) struct Method<'a> {
     pub name: &'a Ident,

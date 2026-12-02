@@ -10,7 +10,8 @@ use std::{
 fn models(events: Vec<Result<Vec<ModelEvent>>>) -> Models {
     BTreeMap::from([(
         "test".into(),
-        Rc::new(ScriptedModel(RefCell::new(VecDeque::from(events)))) as Rc<dyn Model>,
+        Rc::new(ScriptedModel(RefCell::new(VecDeque::from(events))))
+            as Rc<dyn Model>,
     )])
 }
 /// 记录真正送入模型的请求，区分失败的摘要调用与继续消费原文的回复调用。
@@ -91,7 +92,11 @@ fn complete(summary: &str) -> ModelEvent {
     })
 }
 
-async fn wait(client: &Client, id: Id, check: impl Fn(&Execution) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    id: Id,
+    check: impl Fn(&Execution) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut events = client.subscribe();
         loop {
@@ -136,7 +141,10 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
             Session {
                 recovery: RecoveryState::default(),
                 id: 2,
-                messages: vec![Message::text("user", "ORIGINAL_SOURCE_SENTINEL")],
+                messages: vec![Message::text(
+                    "user",
+                    "ORIGINAL_SOURCE_SENTINEL",
+                )],
                 summaries: vec![],
                 context_tokens: 0,
                 context_revision: 0,
@@ -220,7 +228,8 @@ fn in_budget_history(
     let count = if with_tool { 10 } else { 7 };
     let budget = config.context_limit - config.output_reserve - 512;
     let mut system = PromptInstructions::for_role(&config.roles[1]);
-    let mut runtime = runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+    let mut runtime =
+        runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
     runtime.workspace = root.display().to_string();
     runtime.provider = "本地组件".into();
     runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
@@ -235,8 +244,8 @@ fn in_budget_history(
         )),
     ];
     messages.extend((0..count).map(|_| Message::text("assistant", "")));
-    let fixed =
-        serde_json::to_vec(&messages).unwrap().len() + serde_json::to_vec(tools).unwrap().len();
+    let fixed = serde_json::to_vec(&messages).unwrap().len()
+        + serde_json::to_vec(tools).unwrap().len();
     let history_bytes = (budget * 9 / 10)
         .checked_sub(fixed)
         .expect("固定提示词须为完整历史留下空间");
@@ -257,7 +266,10 @@ async fn compression_timeout_frozen_configuration_reaches_real_worker() {
         .await;
 }
 
-async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64>>) {
+async fn compression_timing_scenario(
+    with_tool: bool,
+    timeout: Option<Option<u64>>,
+) {
     let root = tempfile::tempdir().unwrap();
     let mut config = Config::demo();
     if let Some(timeout) = timeout {
@@ -324,7 +336,8 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
             enabled: true,
         },
     );
-    let history = in_budget_history(&config, root.path(), &tools.snapshot(), with_tool);
+    let history =
+        in_budget_history(&config, root.path(), &tools.snapshot(), with_tool);
     snapshot.sessions.insert(
         2,
         Session {
@@ -363,9 +376,9 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     };
     let summary = RecordingModel {
         requests: requests.clone(),
-        scripted: ScriptedModel(RefCell::new(VecDeque::from([Err(Error::Model(
-            "summary temporarily unavailable".into(),
-        ))]))),
+        scripted: ScriptedModel(RefCell::new(VecDeque::from([Err(
+            Error::Model("summary temporarily unavailable".into()),
+        )]))),
         summary: true,
         compression_delay: timeout.map(|_| Duration::from_millis(35)),
         compression_cancelled: compression_cancelled.clone(),
@@ -448,12 +461,12 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
     {
         let requests = requests.borrow();
-        let (summaries, foreground): (Vec<_>, Vec<_>) = requests.iter().partition(|request| {
-            request
-                .messages
-                .first()
-                .is_some_and(|message| message.content.contains("Summarize historical DATA"))
-        });
+        let (summaries, foreground): (Vec<_>, Vec<_>) =
+            requests.iter().partition(|request| {
+                request.messages.first().is_some_and(|message| {
+                    message.content.contains("Summarize historical DATA")
+                })
+            });
         // 1ms可在受管模型入口之前到期；用途队列仍各自独立。
         let timed_out = timeout == Some(Some(1));
         assert!(summaries.len() <= 1, "摘要仅尝试一次");
@@ -511,7 +524,8 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     );
 }
 #[tokio::test]
-async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {
+async fn empty_model_generation_fails_explicitly_instead_of_completing_silently()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -567,7 +581,8 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
         .unwrap();
         let a = agent(&client, dir.path(), "reviewer").await;
         let t = task(&client, a, "inspect a").await;
-        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        let s =
+            wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
         assert_eq!(s.tools.len(), 2);
         assert_eq!(s.tools[1].name, "task_complete");
         assert!(s.tools[1].error.is_none());
@@ -723,7 +738,8 @@ async fn approval_rechecks_live_role_and_rejects_stale_task_commands() {
                 .await,
             Err(Error::InvalidTransition(_)),
         ));
-        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        let s =
+            wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
         assert!(matches!(
             s.tools[0].error,
             Some(Error::PermissionRejected(permission::PermissionDenied {
@@ -780,7 +796,10 @@ async fn journal_recovers_unfinished_runs_without_replaying_tools() {
 }
 #[tokio::test]
 async fn schema_configuration_and_workspace_boundaries_are_strict() {
-    assert!(Config::parse(r#"{"version":1,"roles":[],"models":[],"typo":true}"#).is_err());
+    assert!(
+        Config::parse(r#"{"version":1,"roles":[],"models":[],"typo":true}"#)
+            .is_err()
+    );
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(
         resolve(dir.path(), "../escape", true),
@@ -791,7 +810,11 @@ async fn schema_configuration_and_workspace_boundaries_are_strict() {
     ));
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(std::env::temp_dir(), dir.path().join("outside")).unwrap();
+        std::os::unix::fs::symlink(
+            std::env::temp_dir(),
+            dir.path().join("outside"),
+        )
+        .unwrap();
         assert!(matches!(
             resolve(dir.path(), "outside/file", true),
             Err(Error::FileAccess {

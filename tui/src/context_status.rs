@@ -115,11 +115,15 @@ impl ContextStatus {
         let mut cells = self
             .parts
             .iter()
-            .map(|part| (u128::from(part.tokens) * width as u128 / total) as usize)
+            .map(|part| {
+                (u128::from(part.tokens) * width as u128 / total) as usize
+            })
             .collect::<Vec<_>>();
         let mut order = (0..self.parts.len()).collect::<Vec<_>>();
         order.sort_by_key(|&index| {
-            std::cmp::Reverse(u128::from(self.parts[index].tokens) * width as u128 % total)
+            std::cmp::Reverse(
+                u128::from(self.parts[index].tokens) * width as u128 % total,
+            )
         });
         let missing = width.saturating_sub(cells.iter().sum());
         for index in order.into_iter().take(missing) {

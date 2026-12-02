@@ -74,8 +74,10 @@ fn fixed_host_roundtrips_role_rules_through_real_c_abi() {
             let app = Application::new();
             app.start().await.unwrap();
             // SAFETY: 本测试生成的可信模块，全部对象在卸载之前排空。
-            let library =
-                unsafe { composition_native::NativeLibrary::open_versioned(path) }.unwrap();
+            let library = unsafe {
+                composition_native::NativeLibrary::open_versioned(path)
+            }
+            .unwrap();
             assert_eq!(library.contract(), &role_module::contract());
             let interface = app
                 .interfaces()
@@ -132,13 +134,14 @@ async fn exercise(app: &Application) {
         .await
         .unwrap();
     assert_eq!(Role::from_value(output).unwrap(), role);
-    let error =
-        magumu_agent::Error::PermissionRejected(magumu_agent::permission::PermissionDenied {
+    let error = magumu_agent::Error::PermissionRejected(
+        magumu_agent::permission::PermissionDenied {
             kind: magumu_agent::permission::DenialKind::FieldRule,
             revision: 7,
             rule: Some(role.permissions[0].id.clone()),
             source: magumu_agent::permission::DenialSource::Role,
-        });
+        },
+    );
     let output = scope
         .call(&object, "error", vec![error.clone().into_value().unwrap()])
         .await

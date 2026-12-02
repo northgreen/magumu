@@ -58,12 +58,20 @@ pub struct ToolPresenter {
     #[state]
     engine: Engine,
 }
-#[component_interface(namespace = "ui", name = "tool_presenter", version = 2, portable)]
+#[component_interface(
+    namespace = "ui",
+    name = "tool_presenter",
+    version = 2,
+    portable
+)]
 impl ToolPresenter {
     /// 在受管计算线程构造文档；不读取文件、不重新执行工具
     ///
     /// 无效请求或超出 8MiB 文档返回 InvalidOperation；取消仍排空计算线程
-    pub async fn project(&self, request: Request) -> composition_compat::Result<Document> {
+    pub async fn project(
+        &self,
+        request: Request,
+    ) -> composition_compat::Result<Document> {
         request.validate().map_err(foreign)?;
         worker::project(request, self.engine.clone()).await
     }

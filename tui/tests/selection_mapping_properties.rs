@@ -9,7 +9,10 @@ fn map(parts: &[(usize, usize, usize)], line: usize) -> SourceMap {
     let mut ranges = Vec::new();
     for &(padding, display_len, source_len) in parts {
         display += padding;
-        ranges.push((display..display + display_len, source..source + source_len));
+        ranges.push((
+            display..display + display_len,
+            source..source + source_len,
+        ));
         display += display_len;
         source += source_len;
     }
@@ -30,7 +33,10 @@ fn point_reference(map: &SourceMap, byte: usize) -> Option<(usize, usize)> {
     None
 }
 
-fn range_reference(map: &SourceMap, bytes: Range<usize>) -> Option<Range<usize>> {
+fn range_reference(
+    map: &SourceMap,
+    bytes: Range<usize>,
+) -> Option<Range<usize>> {
     for (display, source) in &map.ranges {
         if display.contains(&bytes.start) {
             if display.len() != source.len() {

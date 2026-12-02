@@ -119,7 +119,8 @@ async fn exercise(
         .await
         .unwrap();
         let frozen = catalog.snapshot();
-        let metadata = frozen.skills.iter().find(|s| s.name == skill_name).unwrap();
+        let metadata =
+            frozen.skills.iter().find(|s| s.name == skill_name).unwrap();
         assert_eq!(metadata.description, desc);
         assert_eq!(metadata.disable_model_invocation, disabled);
         assert_eq!(Path::new(&metadata.location), path.canonicalize().unwrap());
@@ -186,19 +187,24 @@ async fn ffi_official_artifact_reads_and_retires() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let fixture = tempfile::tempdir().unwrap();
-            let module =
-                std::env::var_os("MAGUMU_TEST_DOCUMENT_MODULE").expect("official Reader artifact");
+            let module = std::env::var_os("MAGUMU_TEST_DOCUMENT_MODULE")
+                .expect("official Reader artifact");
             let artifact = artifact(fixture.path(), Path::new(&module));
             let app = Application::new();
             app.start().await.unwrap();
-            let reader = Reader::install_artifact(&app, &artifact).await.unwrap();
-            exercise(&app, reader, "ffi", "FFI metadata", "汉字éλ\n", false).await;
+            let reader =
+                Reader::install_artifact(&app, &artifact).await.unwrap();
+            exercise(&app, reader, "ffi", "FFI metadata", "汉字éλ\n", false)
+                .await;
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         })
         .await;
 }
-fn artifact(root: &Path, source: &Path) -> magumu::distribution::ModuleArtifact {
+fn artifact(
+    root: &Path,
+    source: &Path,
+) -> magumu::distribution::ModuleArtifact {
     use sha2::{Digest, Sha256};
     fs::create_dir(root.join("modules")).unwrap();
     let path = root.join("modules/reader.so");

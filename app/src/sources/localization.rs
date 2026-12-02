@@ -1,5 +1,8 @@
 //! 只读取用户显式选择的FTL；继承该配置层的可信根和路径基准。
-use super::{ConfigSnapshot, SourceError, SourceErrorKind, SourceResult, files::read_text};
+use super::{
+    ConfigSnapshot, SourceError, SourceErrorKind, SourceResult,
+    files::read_text,
+};
 use magumu_tui::localization::{Registration, Resource};
 use std::collections::BTreeMap;
 
@@ -15,7 +18,9 @@ pub fn load(
     let origin = snapshot
         .winners
         .get("/localization/resources")
-        .and_then(|path| snapshot.sources.iter().find(|source| &source.path == path))
+        .and_then(|path| {
+            snapshot.sources.iter().find(|source| &source.path == path)
+        })
         .ok_or_else(|| {
             SourceError::new(
                 SourceErrorKind::InvalidConfig,
@@ -33,8 +38,14 @@ pub fn load(
             ));
         }
         syntax
-            .override_resource(&resource.namespace, resource.language, text.clone())
-            .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, &resource.path))?;
+            .override_resource(
+                &resource.namespace,
+                resource.language,
+                text.clone(),
+            )
+            .map_err(|_| {
+                SourceError::new(SourceErrorKind::InvalidConfig, &resource.path)
+            })?;
         registrations
             .entry(resource.namespace.clone())
             .or_insert_with(|| Registration {

@@ -35,7 +35,8 @@ mod tests {
     use super::*;
     #[test]
     fn parser_binds_chinese_markup_and_indented_code_to_original_lines() {
-        let source = "## 标题 **粗体**\n\n```rust\n  let value = 1;\n    中文();\n```";
+        let source =
+            "## 标题 **粗体**\n\n```rust\n  let value = 1;\n    中文();\n```";
         let blocks = render_mode(source, false);
         let lines = blocks
             .iter()
@@ -63,7 +64,8 @@ mod tests {
 
     #[test]
     fn table_cells_keep_original_rows_including_markup_and_empty_cells() {
-        let source = "| 名称 | 描述 |\n| --- | --- |\n| **甲** | 中文😀 |\n| | 尾行 |";
+        let source =
+            "| 名称 | 描述 |\n| --- | --- |\n| **甲** | 中文😀 |\n| | 尾行 |";
         let blocks = render_mode(source, false);
         let table = blocks
             .iter()

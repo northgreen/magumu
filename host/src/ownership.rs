@@ -57,7 +57,9 @@ pub fn covered_roots(
                     .fibers
                     .iter()
                     .filter(|status| {
-                        owned.contains(&status.id) && !status.retired && !status.provided.is_empty()
+                        owned.contains(&status.id)
+                            && !status.retired
+                            && !status.provided.is_empty()
                     })
                     .all(|status| displaced.contains(&status.id))
         })

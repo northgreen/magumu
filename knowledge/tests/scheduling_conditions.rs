@@ -30,7 +30,9 @@ impl ConditionChecker for Checker {
         Box::pin(async move {
             self.calls.set(self.calls.get() + 1);
             match condition.checker.as_str() {
-                "unknown" => return Err(Error::Unsupported("未注册checker".into())),
+                "unknown" => {
+                    return Err(Error::Unsupported("未注册checker".into()));
+                }
                 "denied" => return Err(Error::Denied),
                 "slow" => {
                     tokio::time::sleep(Duration::from_millis(2)).await;
@@ -42,7 +44,8 @@ impl ConditionChecker for Checker {
                 "lost" => return Err(Error::LeaseLost),
                 "cancelled" => return Err(Error::Cancelled),
                 "wait" => {
-                    let _guard = CancelWitness(cancel, self.cancel_seen.clone());
+                    let _guard =
+                        CancelWitness(cancel, self.cancel_seen.clone());
                     self.entered.notify_one();
                     return std::future::pending().await;
                 }
@@ -61,7 +64,8 @@ impl ConditionChecker for Checker {
                 _ => {}
             }
             Ok(ConditionObservation {
-                evidence: (condition.checker != "pending").then(|| "实际条件已成立".into()),
+                evidence: (condition.checker != "pending")
+                    .then(|| "实际条件已成立".into()),
                 next_check_ms: 200,
             })
         })
@@ -87,7 +91,9 @@ fn note(store: &KnowledgeStore, kind: &str) -> Entry {
             Draft {
                 kind: EntryKind::Note {
                     session: None,
-                    condition: Some(format!(r#"{{"checker":"{kind}","arguments":{{}}}}"#)),
+                    condition: Some(format!(
+                        r#"{{"checker":"{kind}","arguments":{{}}}}"#
+                    )),
                 },
                 content: format!("观察{kind}"),
                 sources: vec![source()],
@@ -95,7 +101,11 @@ fn note(store: &KnowledgeStore, kind: &str) -> Entry {
         )
         .unwrap()
 }
-fn worker(store: KnowledgeStore, checker: Rc<Checker>, clock: Rc<TestClock>) -> MaintenanceRunner {
+fn worker(
+    store: KnowledgeStore,
+    checker: Rc<Checker>,
+    clock: Rc<TestClock>,
+) -> MaintenanceRunner {
     MaintenanceRunner::new(
         store,
         "reader".into(),
@@ -192,7 +202,8 @@ async fn bad_and_slow_conditions_preserve_neighbors_and_job_error() {
 }
 
 #[tokio::test]
-async fn persistent_failure_batch_cannot_starve_unchecked_notes_after_restart() {
+async fn persistent_failure_batch_cannot_starve_unchecked_notes_after_restart()
+{
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let (store, _) = store(&path);
@@ -206,11 +217,9 @@ async fn persistent_failure_batch_cannot_starve_unchecked_notes_after_restart() 
     drop(store);
 
     let (store, _) = common::store(&path);
-    assert!(
-        failed
-            .iter()
-            .all(|entry| { !store.condition_due(entry.id, entry.revision, 119).unwrap() })
-    );
+    assert!(failed.iter().all(|entry| {
+        !store.condition_due(entry.id, entry.revision, 119).unwrap()
+    }));
     let runner = worker(store.clone(), checker(), clock.clone());
     clock.0.set(120);
     runner.run_notes_due().await.unwrap();
@@ -267,7 +276,9 @@ async fn pending_check_time_survives_restart_without_early_recheck() {
 
 #[tokio::test]
 async fn lease_loss_and_cancellation_abort_without_partial_publication() {
-    for (kind, error) in [("lost", Error::LeaseLost), ("cancelled", Error::Cancelled)] {
+    for (kind, error) in
+        [("lost", Error::LeaseLost), ("cancelled", Error::Cancelled)]
+    {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) = store(&dir.path().join("db"));
         let before = note(&store, "ready");
@@ -306,7 +317,8 @@ async fn disabling_in_flight_checker_cancels_work_and_releases_lease() {
         checks.entered.notified().await;
         runner.set_enabled(false);
     };
-    let (result, ()) = futures_util::future::join(runner.run_notes_due(), disable).await;
+    let (result, ()) =
+        futures_util::future::join(runner.run_notes_due(), disable).await;
     assert_eq!(result.unwrap_err(), Error::Cancelled);
     assert!(checks.cancel_seen.get());
     assert_eq!(state(&store, &before), EntryState::Pending);

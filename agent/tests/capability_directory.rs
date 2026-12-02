@@ -15,13 +15,20 @@ fn definition(tools: &[&str]) -> Definition {
             .collect(),
     }
 }
-async fn register(app: &Application, value: Definition) -> (composition_host::Scope, u64) {
+async fn register(
+    app: &Application,
+    value: Definition,
+) -> (composition_host::Scope, u64) {
     let scope = app
         .scope("mcp.server", vec![capability::service::INTERFACE.into()])
         .await
         .unwrap();
     let object = scope.require(capability::service::INTERFACE).await.unwrap();
-    let api = capability::service::CapabilityServiceClient::new(object, scope.context()).unwrap();
+    let api = capability::service::CapabilityServiceClient::new(
+        object,
+        scope.context(),
+    )
+    .unwrap();
     let revision = api.register(value).await.unwrap().unwrap();
     (scope, revision)
 }
@@ -162,7 +169,8 @@ async fn preinstalled_owner_consumes_recovery_once_before_coordinator_start() {
         .await;
 }
 #[tokio::test]
-async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes() {
+async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -170,11 +178,14 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             let app = Application::new();
             app.start().await.unwrap();
             let config = config();
-            let directory = Directory::with_external(&[], &config.external_capabilities).unwrap();
+            let directory =
+                Directory::with_external(&[], &config.external_capabilities)
+                    .unwrap();
             capability::service::install(&app, directory.clone())
                 .await
                 .unwrap();
-            let tools = Tools::in_application(app.clone()).with_capabilities(directory.clone());
+            let tools = Tools::in_application(app.clone())
+                .with_capabilities(directory.clone());
             let (journal, snapshot) = Journal::open(&path).unwrap();
             let client = start_in_application(
                 app.clone(),
@@ -187,7 +198,8 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             .unwrap();
             // 公开管理入口等待装配；候选生命周期属于服务器作用域。
             client.snapshot().await.unwrap();
-            let (owner, revision) = register(&app, definition(&["fs.read"])).await;
+            let (owner, revision) =
+                register(&app, definition(&["fs.read"])).await;
             assert!(
                 !directory
                     .resolve(&config.roles[0])
@@ -229,7 +241,10 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
                     members: vec![Member::Capability(reference.into())],
                 };
                 assert!(api.register(invalid).await.unwrap().is_err());
-                assert_eq!(directory.resolve(&config.roles[0]).unwrap(), frozen);
+                assert_eq!(
+                    directory.resolve(&config.roles[0]).unwrap(),
+                    frozen
+                );
             }
             owner.close().await.unwrap();
             capability::service::snapshot(&app).await.unwrap();
@@ -247,11 +262,14 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             assert_eq!(snapshot.capability_grants[0].revision, revision);
             let app = Application::new();
             app.start().await.unwrap();
-            let directory = Directory::with_external(&[], &config.external_capabilities).unwrap();
+            let directory =
+                Directory::with_external(&[], &config.external_capabilities)
+                    .unwrap();
             capability::service::install(&app, directory.clone())
                 .await
                 .unwrap();
-            let tools = Tools::in_application(app.clone()).with_capabilities(directory.clone());
+            let tools = Tools::in_application(app.clone())
+                .with_capabilities(directory.clone());
             let client = start_in_application(
                 app.clone(),
                 config.clone(),
@@ -262,7 +280,8 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             )
             .unwrap();
             client.snapshot().await.unwrap();
-            let (owner, restored) = register(&app, definition(&["fs.read"])).await;
+            let (owner, restored) =
+                register(&app, definition(&["fs.read"])).await;
             assert_eq!(restored, revision);
             assert!(
                 !directory

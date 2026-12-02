@@ -45,7 +45,8 @@ async fn reload_scenario() {
     let manager = Manager::install(app.clone(), tools.clone()).await.unwrap();
     manager.protect_credentials_with(Rc::new(|_| Ok(())));
     let mut provider = fixture();
-    provider.endpoint = format!("http://{}/chat", listener.local_addr().unwrap());
+    provider.endpoint =
+        format!("http://{}/chat", listener.local_addr().unwrap());
     let client = start_in_application(
         app.clone(),
         Config::demo(),
@@ -105,7 +106,10 @@ async fn reload_scenario() {
     assert_eq!(app.executor().live_endpoints(), 0);
 }
 
-async fn retained_client_still_generates(app: &Application, listener: tokio::net::TcpListener) {
+async fn retained_client_still_generates(
+    app: &Application,
+    listener: tokio::net::TcpListener,
+) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let server = tokio::task::spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -115,8 +119,11 @@ async fn retained_client_still_generates(app: &Application, listener: tokio::net
             let count = socket.read(&mut block).await.unwrap();
             assert!(count > 0);
             bytes.extend_from_slice(&block[..count]);
-            if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+            if let Some(end) =
+                bytes.windows(4).position(|part| part == b"\r\n\r\n")
+            {
+                let headers =
+                    String::from_utf8_lossy(&bytes[..end]).to_lowercase();
                 let length: usize = headers
                     .lines()
                     .find_map(|line| {
@@ -124,7 +131,10 @@ async fn retained_client_still_generates(app: &Application, listener: tokio::net
                             .map(|value| value.parse().unwrap())
                     })
                     .unwrap();
-                assert!(headers.contains(&format!("authorization: bearer {SENTINEL}")));
+                assert!(
+                    headers
+                        .contains(&format!("authorization: bearer {SENTINEL}"))
+                );
                 if bytes.len() >= end + 4 + length {
                     break;
                 }
@@ -140,7 +150,8 @@ async fn retained_client_still_generates(app: &Application, listener: tokio::net
         );
         socket.write_all(response.as_bytes()).await.unwrap();
     });
-    let model = magumu_agent::components::model::client(app.clone(), "reload/model");
+    let model =
+        magumu_agent::components::model::client(app.clone(), "reload/model");
     let (sender, mut receiver) = tokio::sync::mpsc::channel(16);
     model
         .generate(
@@ -157,7 +168,9 @@ async fn retained_client_still_generates(app: &Application, listener: tokio::net
         )
         .await
         .unwrap();
-    assert!(matches!(receiver.recv().await, Some(ModelEvent::Text(text)) if text == "retained"));
+    assert!(
+        matches!(receiver.recv().await, Some(ModelEvent::Text(text)) if text == "retained")
+    );
     server.await.unwrap();
 }
 

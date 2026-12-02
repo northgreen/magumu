@@ -40,10 +40,16 @@ impl Engine {
             .chain(turns)
             .filter(|id| requested.is_none_or(|requested| requested == *id))
             .max()
-            .ok_or_else(|| Error::InvalidTransition("输入已交付、已撤回或身份无效".into()))
+            .ok_or_else(|| {
+                Error::InvalidTransition("输入已交付、已撤回或身份无效".into())
+            })
     }
 
-    pub(crate) fn withdraw_input(&mut self, agent: Id, requested: Option<Id>) -> Result<Id> {
+    pub(crate) fn withdraw_input(
+        &mut self,
+        agent: Id,
+        requested: Option<Id>,
+    ) -> Result<Id> {
         let id = self.pending_input(agent, requested)?;
         if let Some(item) = self
             .snapshot
@@ -74,8 +80,12 @@ impl Engine {
         text: String,
         blocks: Vec<ContentBlock>,
     ) -> Result<Id> {
-        if (text.trim().is_empty() && blocks.is_empty()) || text.len() > 2_097_152 {
-            return Err(Error::InvalidArguments("输入需要 1..2MiB 正文".into()));
+        if (text.trim().is_empty() && blocks.is_empty())
+            || text.len() > 2_097_152
+        {
+            return Err(Error::InvalidArguments(
+                "输入需要 1..2MiB 正文".into(),
+            ));
         }
         crate::attachments::validate_blocks(&blocks)?;
         self.pending_input(agent, Some(id))?;
@@ -103,7 +113,9 @@ impl Engine {
             .snapshot
             .interjections
             .iter_mut()
-            .filter(|item| item.run == Some(run) && !item.delivered && !item.withdrawn)
+            .filter(|item| {
+                item.run == Some(run) && !item.delivered && !item.withdrawn
+            })
             .map(|item| {
                 item.delivered = true;
                 (item.id, item.agent, item.text.clone(), item.blocks.clone())
@@ -111,12 +123,13 @@ impl Engine {
             .collect::<Vec<_>>();
         for (id, agent, text, blocks) in pending {
             // 内容已经在接受和修改边界校验；主体在 Run 排空前仍然存在。
-            if let Err(error) = self.queue_message_with_id(
-                agent, text, blocks, Some(id),
-            ) {
-                self.snapshot
-                    .notices
-                    .push(format!("Run {run} 待发输入转移失败：{}", error.kind(),));
+            if let Err(error) =
+                self.queue_message_with_id(agent, text, blocks, Some(id))
+            {
+                self.snapshot.notices.push(format!(
+                    "Run {run} 待发输入转移失败：{}",
+                    error.kind(),
+                ));
             }
         }
     }

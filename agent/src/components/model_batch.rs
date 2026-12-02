@@ -36,10 +36,11 @@ impl TextBatch {
             if text.len() >= BYTES {
                 break;
             }
-            let event = match tokio::time::timeout_at(deadline, events.recv()).await {
-                Ok(Some(event)) => event,
-                _ => break,
-            };
+            let event =
+                match tokio::time::timeout_at(deadline, events.recv()).await {
+                    Ok(Some(event)) => event,
+                    _ => break,
+                };
             self.received += 1;
             match event {
                 ModelEvent::Text(next) if text.len() + next.len() <= BYTES => {

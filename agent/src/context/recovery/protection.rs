@@ -7,7 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// 保守UTF-8窗口与每工具最近调用数共同保护投影回收；不扩大输入硬预算。
 #[derive(
-    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.projection_protection", version = 1)]
 pub struct ProjectionProtection {
@@ -23,20 +29,17 @@ impl RecoveryState {
         messages: &[Message],
         policy: &ProjectionProtection,
     ) -> BTreeSet<usize> {
-        let start = super::projection::protection_start(messages, policy.recent_tokens);
+        let start =
+            super::projection::protection_start(messages, policy.recent_tokens);
         let mut protected: BTreeSet<_> = (start..messages.len()).collect();
-        protected.extend(
-            messages
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, message)| {
-                    let restored = self
-                        .sources
-                        .get(ordinal)
-                        .is_some_and(|entry| self.restored.contains(&entry.reference.message));
-                    (message.role == "system" || restored).then_some(ordinal)
-                }),
-        );
+        protected.extend(messages.iter().enumerate().filter_map(
+            |(ordinal, message)| {
+                let restored = self.sources.get(ordinal).is_some_and(|entry| {
+                    self.restored.contains(&entry.reference.message)
+                });
+                (message.role == "system" || restored).then_some(ordinal)
+            },
+        ));
         let groups = self.tool_groups(messages);
         protected.extend(self.retained_tools(messages, &groups, policy));
         // 一条结果或调用owner受保护时，整批调用和结果正文都不能被回收。

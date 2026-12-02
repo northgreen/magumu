@@ -56,7 +56,12 @@ pub(super) fn validate(schema: &Value, value: &Value) -> Result<()> {
     Err(Error::InvalidArguments("参数违反工具Schema".into()))
 }
 
-fn inspect(root: &Value, schema: &Value, depth: usize, nodes: &mut usize) -> Result<()> {
+fn inspect(
+    root: &Value,
+    schema: &Value,
+    depth: usize,
+    nodes: &mut usize,
+) -> Result<()> {
     *nodes += 1;
     if depth > 64 || *nodes > 4096 {
         return Err(invalid());
@@ -70,12 +75,15 @@ fn inspect(root: &Value, schema: &Value, depth: usize, nodes: &mut usize) -> Res
             "$schema" if value.as_str() == Some(DRAFT) => {}
             "$ref" => {
                 let reference = value.as_str().ok_or_else(invalid)?;
-                let pointer = reference.strip_prefix('#').ok_or_else(invalid)?;
-                if !pointer.starts_with('/') || root.pointer(pointer).is_none() {
+                let pointer =
+                    reference.strip_prefix('#').ok_or_else(invalid)?;
+                if !pointer.starts_with('/') || root.pointer(pointer).is_none()
+                {
                     return Err(invalid());
                 }
             }
-            "$defs" | "properties" | "patternProperties" | "dependentSchemas" => {
+            "$defs" | "properties" | "patternProperties"
+            | "dependentSchemas" => {
                 for child in value.as_object().ok_or_else(invalid)?.values() {
                     inspect(root, child, depth + 1, nodes)?;
                 }
@@ -120,11 +128,13 @@ fn inspect(root: &Value, schema: &Value, depth: usize, nodes: &mut usize) -> Res
                     return Err(invalid());
                 }
             }
-            "type" | "title" | "description" | "default" | "examples" | "enum" | "const"
-            | "required" | "dependentRequired" | "minimum" | "maximum" | "exclusiveMinimum"
-            | "exclusiveMaximum" | "multipleOf" | "minLength" | "maxLength" | "pattern"
-            | "minItems" | "maxItems" | "uniqueItems" | "minContains" | "maxContains"
-            | "minProperties" | "maxProperties" | "readOnly" | "writeOnly" | "deprecated" => {}
+            "type" | "title" | "description" | "default" | "examples"
+            | "enum" | "const" | "required" | "dependentRequired"
+            | "minimum" | "maximum" | "exclusiveMinimum"
+            | "exclusiveMaximum" | "multipleOf" | "minLength" | "maxLength"
+            | "pattern" | "minItems" | "maxItems" | "uniqueItems"
+            | "minContains" | "maxContains" | "minProperties"
+            | "maxProperties" | "readOnly" | "writeOnly" | "deprecated" => {}
             _ => return Err(invalid()),
         }
     }

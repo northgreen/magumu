@@ -1,6 +1,8 @@
 //! ACP 接线复用共享附件 owner，并保留完整契约校验。
 use composition_compat::{ExportObject, Shape};
-use magumu_agent::{Application, AttachmentStore, module_capabilities::attachments};
+use magumu_agent::{
+    Application, AttachmentStore, module_capabilities::attachments,
+};
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -13,7 +15,8 @@ async fn managed_read_preserves_authority_and_store_validation() {
             let store = AttachmentStore::new(root.path().into());
             attachments::install(&app, store.clone()).await.unwrap();
             let name = attachments::Attachments::interface_id().key();
-            let denied = app.scope_root("no-attachments", vec![]).await.unwrap();
+            let denied =
+                app.scope_root("no-attachments", vec![]).await.unwrap();
             assert!(denied.require(&name).await.is_err());
             denied.close().await.unwrap();
             let scope = app
@@ -61,7 +64,8 @@ async fn managed_read_preserves_authority_and_store_validation() {
                 .set_len(magumu_agent::attachments::MAX_IMAGE_BYTES as u64 + 1)
                 .unwrap();
             let mut oversized = image.clone();
-            oversized.bytes = magumu_agent::attachments::MAX_IMAGE_BYTES as u64 + 1;
+            oversized.bytes =
+                magumu_agent::attachments::MAX_IMAGE_BYTES as u64 + 1;
             assert_invalid(client.read(oversized).await.unwrap(), "大小");
             std::fs::remove_file(path).unwrap();
             assert_invalid(client.read(image).await.unwrap(), "缺失");
@@ -73,7 +77,10 @@ async fn managed_read_preserves_authority_and_store_validation() {
         .await;
 }
 
-fn assert_invalid(result: magumu_agent::Result<composition_compat::Bytes>, reason: &str) {
+fn assert_invalid(
+    result: magumu_agent::Result<composition_compat::Bytes>,
+    reason: &str,
+) {
     assert!(matches!(
         result,
         Err(magumu_agent::Error::InvalidArguments(message))
@@ -88,9 +95,12 @@ async fn backend_reuses_existing_attachment_owner() {
             let root = tempfile::tempdir().unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            attachments::install(&app, AttachmentStore::new(root.path().into()))
-                .await
-                .unwrap();
+            attachments::install(
+                &app,
+                AttachmentStore::new(root.path().into()),
+            )
+            .await
+            .unwrap();
             let name = attachments::Attachments::interface_id().key();
             let before = app.provider(&name).await.unwrap().unwrap();
 

@@ -9,7 +9,11 @@ struct BoundCompletion {
     run: Id,
     lease: u64,
 }
-#[component_interface(namespace = "agent", name = "bound_task_completion", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "bound_task_completion",
+    version = 1
+)]
 impl BoundCompletion {
     /// 参数只能是摘要，caller/task/run/lease 由 Worker 导出的对象固定。
     pub async fn complete(

@@ -8,7 +8,12 @@ use std::{cell::Cell, rc::Rc};
 
 /// Lua依赖与原生消费者共用的资源计数契约
 pub struct Echo(Cell<i64>);
-#[component_interface(namespace = "manager_native", name = "echo", version = 1, portable)]
+#[component_interface(
+    namespace = "manager_native",
+    name = "echo",
+    version = 1,
+    portable
+)]
 impl Echo {
     /// 返回固定前缀及原文
     pub fn echo(&self, text: String) -> Result<String> {
@@ -32,7 +37,12 @@ impl Echo {
 
 /// 同一模块根及子服务的只读接口
 pub struct Panel(String);
-#[component_interface(namespace = "manager_native", name = "panel", version = 1, portable)]
+#[component_interface(
+    namespace = "manager_native",
+    name = "panel",
+    version = 1,
+    portable
+)]
 impl Panel {
     /// 返回激活时经真实依赖求得的文本
     pub fn get(&self) -> Result<String> {
@@ -56,7 +66,9 @@ impl PortableAssembly for Panel {
             vec![panel_contract(&inputs)],
             dependencies,
             children,
-            move |context, dependencies| Box::pin(activate(context, dependencies, inputs.clone())),
+            move |context, dependencies| {
+                Box::pin(activate(context, dependencies, inputs.clone()))
+            },
         )
     }
 }
@@ -73,10 +85,10 @@ async fn activate(
     input: String,
 ) -> Result<CallEffect<Value>> {
     if input.starts_with("child:") {
-        let parent = composition_compat::portable::assembly::dependency::<PanelClient>(
-            &dependencies,
-            context.clone(),
-            &Panel::contract(),
+        let parent = composition_compat::portable::assembly::dependency::<
+            PanelClient,
+        >(
+            &dependencies, context.clone(), &Panel::contract()
         )?;
         assert!(parent.get().await?.starts_with("echo:"));
     }

@@ -1,6 +1,8 @@
 use composition_compat::{ComponentValue, Value};
 use magumu_agent::*;
-use magumu_tui::components::{Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle};
+use magumu_tui::components::{
+    Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle,
+};
 use magumu_tui::framework::Viewport;
 use magumu_tui::{
     Bindings,
@@ -58,7 +60,8 @@ async fn first_visible(desktop: &DesktopSession, width: u16) -> String {
         .await
         .unwrap();
     let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 50)).unwrap();
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 50))
+            .unwrap();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
     let cells = terminal.backend().buffer();
     (0..50)
@@ -74,7 +77,8 @@ async fn first_visible(desktop: &DesktopSession, width: u16) -> String {
         .expect("reader marker must be visible")
 }
 #[tokio::test]
-async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_block() {
+async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_block()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();

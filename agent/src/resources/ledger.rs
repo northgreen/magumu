@@ -8,7 +8,13 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 /// 可信宿主冻结的身份；模型参数中没有这些字段。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "agent.resource_owner", version = 1)]
 #[derive(composition_compat::PortableValue)]
@@ -48,7 +54,13 @@ mod path_json {
 }
 /// 可解释的资源失败，作为组件内层业务错误返回。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "agent.resource_error", version = 1)]
 #[derive(composition_compat::PortableValue)]
@@ -69,7 +81,9 @@ pub enum ResourceError {
     WorkspaceLimit,
 }
 /// scope 状态，包含批准量和实际共享事实，永远分开预留与物理空闲。
-#[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
 #[component_value(name = "agent.resource_status", version = 1)]
 #[derive(composition_compat::PortableValue)]
 pub struct Status {
@@ -170,7 +184,11 @@ impl Ledger {
             self.global = Default::default();
         }
     }
-    pub fn request(&mut self, run: crate::Id, bytes: u64) -> Result<Status, ResourceError> {
+    pub fn request(
+        &mut self,
+        run: crate::Id,
+        bytes: u64,
+    ) -> Result<Status, ResourceError> {
         if bytes == 0 {
             return Err(ResourceError::Invalid);
         }
@@ -324,7 +342,13 @@ impl Ledger {
                 .filesystem_available_bytes
                 .iter()
                 .flatten()
-                .chain(self.global.disk.filesystem_available_bytes.iter().flatten())
+                .chain(
+                    self.global
+                        .disk
+                        .filesystem_available_bytes
+                        .iter()
+                        .flatten(),
+                )
                 .any(|n| *n < self.config.filesystem_floor_bytes.get());
             let memory = claim
                 .process
@@ -334,20 +358,24 @@ impl Ledger {
                 .process
                 .child_tree_cpu_ms
                 .is_some_and(|n| n >= claim.cpu_seconds.saturating_mul(1000));
-            let reached = low || memory || cpu || added.is_some_and(|n| n >= claim.approved);
-            let recovered = !low
-                && !memory
-                && !cpu
-                && added.is_some_and(|n| {
-                    n <= claim
-                        .approved
-                        .saturating_mul(u64::from(self.config.recovery_percent))
-                        / 100
-                });
-            let cooled = claim
-                .last_alert_ms
-                .is_none_or(|last| now.saturating_sub(last) >= self.config.alert_cooldown_ms.get());
-            if (!claim.alerted && reached && cooled) || (claim.alerted && recovered) {
+            let reached = low
+                || memory
+                || cpu
+                || added.is_some_and(|n| n >= claim.approved);
+            let recovered =
+                !low && !memory
+                    && !cpu
+                    && added.is_some_and(|n| {
+                        n <= claim.approved.saturating_mul(u64::from(
+                            self.config.recovery_percent,
+                        )) / 100
+                    });
+            let cooled = claim.last_alert_ms.is_none_or(|last| {
+                now.saturating_sub(last) >= self.config.alert_cooldown_ms.get()
+            });
+            if (!claim.alerted && reached && cooled)
+                || (claim.alerted && recovered)
+            {
                 claim.alerted = !claim.alerted;
                 claim.revision += 1;
                 if claim.alerted {

@@ -7,7 +7,10 @@ use magumu_document_reader::{DocumentReader, Failure, Input, Kind, Output};
 struct Probe;
 #[component_interface(namespace = "test", name = "document_proxy", version = 1)]
 impl Probe {
-    pub fn read(&self, input: Input) -> composition_compat::Result<Result<Output, Failure>> {
+    pub fn read(
+        &self,
+        input: Input,
+    ) -> composition_compat::Result<Result<Output, Failure>> {
         let _ = input;
         unreachable!("实际对象由Lua创建")
     }
@@ -18,7 +21,8 @@ async fn lua_calls_fixed_owned_document_contract() {
         .run_until(async {
             let app = Application::new();
             app.start().await.unwrap();
-            let reader = app.install::<Formats>(FormatsInputs {}).await.unwrap();
+            let reader =
+                app.install::<Formats>(FormatsInputs {}).await.unwrap();
             let definition = composition_compat::Definition {
                 name: "test.document-proxy".into(),
                 backend: "lua".into(),
@@ -46,7 +50,9 @@ end
                         let value = owner.invoke(endpoint, Value::Null).await?;
                         match value {
                             Value::Object(object) => Ok(vec![object]),
-                            _ => Err(composition_compat::Error::ValueType("Lua object")),
+                            _ => Err(composition_compat::Error::ValueType(
+                                "Lua object",
+                            )),
                         }
                     })
                 },
@@ -69,7 +75,9 @@ end
             let output = client
                 .read(Input {
                     format: "rst".into(),
-                    text: format!(":name: unicode\n:description: Lua原文\n{body}"),
+                    text: format!(
+                        ":name: unicode\n:description: Lua原文\n{body}"
+                    ),
                     kind: Kind::Skill,
                     metadata_only: false,
                 })

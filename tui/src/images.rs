@@ -22,7 +22,8 @@ pub(crate) fn content_blocks(content: &[ContentBlock]) -> Vec<NativeBlock> {
             };
             Some(NativeBlock {
                 image: Some(image.clone()),
-                lines: vec![crate::scene::text::Line::raw(description(image))].into(),
+                lines: vec![crate::scene::text::Line::raw(description(image))]
+                    .into(),
                 ..Default::default()
             })
         })
@@ -30,7 +31,10 @@ pub(crate) fn content_blocks(content: &[ContentBlock]) -> Vec<NativeBlock> {
 }
 
 /// 工具审计记录没有另存多模态内容，从原Run内的权威tool消息取同一引用。
-pub(crate) fn tool_blocks(snapshot: &Snapshot, source: &ToolExecution) -> Vec<NativeBlock> {
+pub(crate) fn tool_blocks(
+    snapshot: &Snapshot,
+    source: &ToolExecution,
+) -> Vec<NativeBlock> {
     let Some(agent) = snapshot.agents.get(&source.agent) else {
         return Vec::new();
     };

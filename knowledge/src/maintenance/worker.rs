@@ -133,8 +133,11 @@ impl MaintenanceRunner {
     }
 
     async fn serve_lane(&self, shutdown: CancellationToken, notes: bool) {
-        let mut interval = tokio::time::interval(Duration::from_millis(self.config.schedule_ms));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut interval = tokio::time::interval(Duration::from_millis(
+            self.config.schedule_ms,
+        ));
+        interval
+            .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
@@ -170,8 +173,11 @@ impl MaintenanceRunner {
     ///
     /// 另一通道已成功持久发布的结果不会回滚，可通过 publications 恢复
     pub async fn run_due(&self) -> Result<Vec<Publication>> {
-        let (paid, notes) =
-            futures_util::future::join(self.run_paid_due(), self.run_notes_due()).await;
+        let (paid, notes) = futures_util::future::join(
+            self.run_paid_due(),
+            self.run_notes_due(),
+        )
+        .await;
         let mut publications = paid?;
         publications.extend(notes?);
         Ok(publications)
@@ -181,7 +187,9 @@ impl MaintenanceRunner {
     ///
     /// 未到周期/分项关闭返回空；总开关关闭为 Disabled，租约丢失原样传播
     pub async fn run_notes_due(&self) -> Result<Vec<Publication>> {
-        if !self.admit_due(&self.last_notes_run)? || !self.job_enabled(&JobKind::EvaluateNotes) {
+        if !self.admit_due(&self.last_notes_run)?
+            || !self.job_enabled(&JobKind::EvaluateNotes)
+        {
             return Ok(Vec::new());
         }
         self.run(JobKind::EvaluateNotes, None)
@@ -194,10 +202,9 @@ impl MaintenanceRunner {
             return Err(Error::Disabled);
         }
         let now = self.clock.now_ms();
-        if last_run
-            .get()
-            .is_some_and(|last| now.saturating_sub(last) < self.config.schedule_ms)
-        {
+        if last_run.get().is_some_and(|last| {
+            now.saturating_sub(last) < self.config.schedule_ms
+        }) {
             return Ok(false);
         }
         last_run.set(Some(now));
@@ -270,7 +277,11 @@ impl MaintenanceRunner {
     /// 获取租约、预留费用、生成和事务发布；费用取消不退款
     /// Disabled/Cancelled/LeaseLost/Budget 保持明确分类；future 丢弃也释放租约
     /// 普通 checker 错误逐 note 退避并保留诊断，不丢弃同批成功结果
-    pub async fn run(&self, kind: JobKind, prefix: Option<ClosedPrefix>) -> Result<Publication> {
+    pub async fn run(
+        &self,
+        kind: JobKind,
+        prefix: Option<ClosedPrefix>,
+    ) -> Result<Publication> {
         if !self.job_enabled(&kind) {
             return Err(Error::Disabled);
         }
@@ -305,7 +316,9 @@ impl MaintenanceRunner {
             return Err(Error::Invalid("维护模型未指定".into()));
         }
         if (kind == JobKind::Historian) != prefix.is_some() {
-            return Err(Error::Invalid("只有Historian接受且必须提供闭合前缀".into()));
+            return Err(Error::Invalid(
+                "只有Historian接受且必须提供闭合前缀".into(),
+            ));
         }
         let cancel = self.cancel.borrow().child_token();
         let lease = self.store.acquire_lease(
@@ -319,7 +332,8 @@ impl MaintenanceRunner {
             lease: lease.clone(),
             cancel: cancel.clone(),
         };
-        let result = self.run_leased(kind, prefix, &lease, cancel.clone()).await;
+        let result =
+            self.run_leased(kind, prefix, &lease, cancel.clone()).await;
         cancel.cancel();
         self.store.release_lease(&lease)?;
         result
@@ -339,8 +353,11 @@ impl MaintenanceRunner {
             .filter(|entry| crate::store::searchable(&entry.state))
             .collect();
         let sources = request_sources(&entries, prefix.as_ref());
-        self.store
-            .authorize(&self.store.db.borrow(), &self.principal, &sources)?;
+        self.store.authorize(
+            &self.store.db.borrow(),
+            &self.principal,
+            &sources,
+        )?;
         if kind == JobKind::Historian && prefix.is_none() {
             return Err(Error::Invalid("Historian需要闭合前缀".into()));
         }
@@ -373,8 +390,8 @@ impl MaintenanceRunner {
         validate_prefix(&prefix, &reply.actions)?;
         // 派生知识必须保留实际模型输入的证据，模型不能主动丢弃依赖锚点
         for action in &mut reply.actions {
-            if let MaintenanceAction::Primer(draft) | MaintenanceAction::Deduplicate { draft, .. } =
-                action
+            if let MaintenanceAction::Primer(draft)
+            | MaintenanceAction::Deduplicate { draft, .. } = action
             {
                 for source in &sources {
                     if !draft.sources.contains(source) {
@@ -422,8 +439,11 @@ impl MaintenanceRunner {
             }
             let prefix = request.prefix.as_ref();
             let sources = request_sources(&request.entries, prefix);
-            self.store
-                .authorize(&self.store.db.borrow(), &self.principal, &sources)?;
+            self.store.authorize(
+                &self.store.db.borrow(),
+                &self.principal,
+                &sources,
+            )?;
             // 每次实际尝试单独持久预留；失败的请求也可能已经产生费用。
             let (reserved, price) = self.reserve()?;
             tokens = tokens.checked_add(reserved).ok_or(Error::Budget)?;
@@ -432,7 +452,8 @@ impl MaintenanceRunner {
             attempt.model = model;
             attempt.thinking = route.thinking.clone();
             let result = self.execute(attempt, lease, cancel.clone()).await;
-            let (retry_tokens, retry_money) = self.model.take_retry_reservations();
+            let (retry_tokens, retry_money) =
+                self.model.take_retry_reservations();
             tokens = tokens.checked_add(retry_tokens).ok_or(Error::Budget)?;
             money = money.checked_add(retry_money).ok_or(Error::Budget)?;
             match result {
@@ -443,7 +464,8 @@ impl MaintenanceRunner {
                 Err(error) => return Err(error),
             }
         }
-        Err(first_error.unwrap_or_else(|| Error::Invalid("任务模型候选为空".into())))
+        Err(first_error
+            .unwrap_or_else(|| Error::Invalid("任务模型候选为空".into())))
     }
 
     async fn execute(
@@ -454,7 +476,9 @@ impl MaintenanceRunner {
     ) -> Result<GeneratedReply> {
         let work = self.generate(request, cancel.clone());
         tokio::pin!(work);
-        let mut heartbeat = tokio::time::interval(Duration::from_millis(self.config.lease_ms / 3));
+        let mut heartbeat = tokio::time::interval(Duration::from_millis(
+            self.config.lease_ms / 3,
+        ));
         loop {
             tokio::select! {
                 biased;
@@ -477,14 +501,12 @@ impl MaintenanceRunner {
         cancel: CancellationToken,
     ) -> Result<GeneratedReply> {
         if request.kind != JobKind::EvaluateNotes {
-            return self
-                .model
-                .generate(request, cancel)
-                .await
-                .map(|reply| GeneratedReply {
+            return self.model.generate(request, cancel).await.map(|reply| {
+                GeneratedReply {
                     reply,
                     condition_error: None,
-                });
+                }
+            });
         }
         let checker = self
             .checker
@@ -501,7 +523,11 @@ impl MaintenanceRunner {
                 .await
             {
                 Ok(action) => action,
-                Err(error @ (Error::Cancelled | Error::LeaseLost | Error::Disabled)) => {
+                Err(
+                    error @ (Error::Cancelled
+                    | Error::LeaseLost
+                    | Error::Disabled),
+                ) => {
                     return Err(error);
                 }
                 Err(error) => {
@@ -510,7 +536,10 @@ impl MaintenanceRunner {
                     MaintenanceAction::ScheduleCondition {
                         id: entry.id,
                         revision: entry.revision,
-                        next_check_ms: self.clock.now_ms().saturating_add(self.config.schedule_ms),
+                        next_check_ms: self
+                            .clock
+                            .now_ms()
+                            .saturating_add(self.config.schedule_ms),
                     }
                 }
             };
@@ -578,7 +607,8 @@ impl MaintenanceRunner {
         else {
             return Err(Error::Invalid("条件批次包含非smart note".into()));
         };
-        let observation = checker.check(Condition::parse(condition)?, cancel).await?;
+        let observation =
+            checker.check(Condition::parse(condition)?, cancel).await?;
         if let Some(evidence) = observation.evidence {
             if evidence.trim().is_empty() || evidence.len() > 262_144 {
                 return Err(Error::Invalid("维护结果需要有界非空证据".into()));
@@ -621,7 +651,10 @@ impl Drop for RunningLease {
         let _ = self.store.release_lease(&self.lease);
     }
 }
-fn request_sources(entries: &[Entry], prefix: Option<&ClosedPrefix>) -> Vec<SourceRef> {
+fn request_sources(
+    entries: &[Entry],
+    prefix: Option<&ClosedPrefix>,
+) -> Vec<SourceRef> {
     let mut sources: Vec<_> = entries
         .iter()
         .flat_map(|entry| entry.sources.clone())
@@ -631,7 +664,10 @@ fn request_sources(entries: &[Entry], prefix: Option<&ClosedPrefix>) -> Vec<Sour
     }
     sources
 }
-fn validate_prefix(prefix: &Option<ClosedPrefix>, actions: &[MaintenanceAction]) -> Result<()> {
+fn validate_prefix(
+    prefix: &Option<ClosedPrefix>,
+    actions: &[MaintenanceAction],
+) -> Result<()> {
     if prefix.is_some() && actions.len() != 1 {
         return Err(Error::Invalid(
             "Historian必须发布一个非空分层摘要候选".into(),

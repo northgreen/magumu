@@ -1,6 +1,8 @@
 //! 公开模型别名的只读目录；不从内部接口名称逆解别名，不含连接或凭据
 use crate::{Application, Error, Result};
-use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, LocalExecutor, Object, component_interface,
+};
 use std::{cell::RefCell, rc::Rc};
 /// 只读目录和受管元数据登记接口；登记不会装配或调用模型
 pub const INTERFACE: &str = "agent.model_directory/v1";
@@ -25,7 +27,11 @@ pub struct ModelDirectory {
     #[input]
     aliases: Rc<RefCell<Vec<String>>>,
 }
-#[component_interface(namespace = "agent", name = "model_directory", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "model_directory",
+    version = 1
+)]
 impl ModelDirectory {
     /// 只返回仍可发现的服务；退役立即从快照消失，同名替换改变epoch
     pub async fn snapshot(&self) -> composition_compat::Result<Vec<Entry>> {
@@ -50,7 +56,11 @@ impl ModelDirectory {
 struct ModelDirectoryControl {
     aliases: Rc<RefCell<Vec<String>>>,
 }
-#[component_interface(namespace = "agent", name = "model_directory_control", version = 2)]
+#[component_interface(
+    namespace = "agent",
+    name = "model_directory_control",
+    version = 2
+)]
 impl ModelDirectoryControl {
     /// 显式卸载移除顺序槽；同名重新发布追加到末尾。
     pub fn remove(&self, alias: String) -> composition_compat::Result<()> {
@@ -61,7 +71,8 @@ impl ModelDirectoryControl {
         if alias.is_empty()
             || alias.len() > 256
             || alias.chars().any(char::is_control)
-            || (self.aliases.borrow().len() >= 1024 && !self.aliases.borrow().contains(&alias))
+            || (self.aliases.borrow().len() >= 1024
+                && !self.aliases.borrow().contains(&alias))
         {
             return Err(composition_compat::Error::InvalidOperation(
                 "模型目录别名无效或超限".into(),
@@ -108,7 +119,11 @@ pub async fn declare(application: &Application, alias: &str) -> Result<()> {
 pub async fn remove(application: &Application, alias: &str) -> Result<()> {
     change(application, alias, true).await
 }
-async fn change(application: &Application, alias: &str, remove: bool) -> Result<()> {
+async fn change(
+    application: &Application,
+    alias: &str,
+    remove: bool,
+) -> Result<()> {
     ensure(application).await?;
     let interface = "agent.model_directory_control/v2";
     let scope = application
@@ -117,7 +132,8 @@ async fn change(application: &Application, alias: &str, remove: bool) -> Result<
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(interface).await.map_err(bridge)?;
-        let client = ModelDirectoryControlClient::new(object, scope.context()).map_err(bridge)?;
+        let client = ModelDirectoryControlClient::new(object, scope.context())
+            .map_err(bridge)?;
         if remove {
             client.remove(alias.to_owned()).await.map_err(bridge)
         } else {

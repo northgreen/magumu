@@ -14,7 +14,9 @@ impl PromptService {
         Ok(self.catalog.snapshot())
     }
     /// 原子重载目录；内层错误保留业务诊断，失败不替换旧快照。
-    pub async fn reload(&self) -> composition_compat::Result<magumu_agent::Result<Snapshot>> {
+    pub async fn reload(
+        &self,
+    ) -> composition_compat::Result<magumu_agent::Result<Snapshot>> {
         Ok(self
             .catalog
             .reload_async()

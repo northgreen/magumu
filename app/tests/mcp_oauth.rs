@@ -1,12 +1,13 @@
 //! 真实用户控制面login→手工浏览器回调→授权→open→refresh→logout，逐请求审计。
 use magumu_agent::{Application, AttachmentStore, Tools, network_audit};
 use magumu_mcp::{
-    Connection, HttpSettings, Lifecycle, ServerSettings, Settings, bridge::Bridge, component::*,
-    oauth,
+    Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
+    bridge::Bridge, component::*, oauth,
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell, collections::BTreeMap, path::Path, process::Stdio, rc::Rc, time::Duration,
+    cell::RefCell, collections::BTreeMap, path::Path, process::Stdio, rc::Rc,
+    time::Duration,
 };
 
 #[tokio::test]
@@ -33,12 +34,17 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
             })
             .await
             .unwrap();
-            let base = std::fs::read_to_string(root.path().join("address")).unwrap();
+            let base =
+                std::fs::read_to_string(root.path().join("address")).unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            network_audit::install(&app, network_audit::Settings::default(), None)
-                .await
-                .unwrap();
+            network_audit::install(
+                &app,
+                network_audit::Settings::default(),
+                None,
+            )
+            .await
+            .unwrap();
             let tools = Tools::in_application(app.clone());
             let bridge = Rc::new(Bridge::new(
                 tools.clone(),
@@ -75,9 +81,11 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
                 .scope("trusted-oauth-user", vec!["app.mcp/v1".into()])
                 .await
                 .unwrap();
-            let client =
-                McpServiceClient::new(scope.require("app.mcp/v1").await.unwrap(), scope.context())
-                    .unwrap();
+            let client = McpServiceClient::new(
+                scope.require("app.mcp/v1").await.unwrap(),
+                scope.context(),
+            )
+            .unwrap();
             let url = client.login("local".into()).await.unwrap().unwrap();
             assert!(tools.snapshot().is_empty());
             let browser = reqwest::Client::builder()
@@ -87,7 +95,10 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
                 .unwrap();
             let response = browser.get(url).send().await.unwrap();
             let callback = response.headers()["location"].to_str().unwrap();
-            assert_eq!(browser.get(callback).send().await.unwrap().status(), 200);
+            assert_eq!(
+                browser.get(callback).send().await.unwrap().status(),
+                200
+            );
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     match client.authorize("local".into()).await.unwrap() {
@@ -102,18 +113,21 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
             .await
             .unwrap();
             tokio::time::sleep(Duration::from_millis(1200)).await;
-            let candidates = client.open("local".into()).await.unwrap().unwrap();
+            let candidates =
+                client.open("local".into()).await.unwrap().unwrap();
             assert_eq!(candidates.len(), 1);
             assert!(tools.snapshot().is_empty());
-            let approved = client.approve("local".into()).await.unwrap().unwrap();
+            let approved =
+                client.approve("local".into()).await.unwrap().unwrap();
             assert_eq!(approved.len(), 1);
             client.logout("local".into()).await.unwrap().unwrap();
             assert!(!tools.available(&approved[0]));
-            let events: Vec<Value> = std::fs::read_to_string(root.path().join("events.jsonl"))
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
+            let events: Vec<Value> =
+                std::fs::read_to_string(root.path().join("events.jsonl"))
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
             assert_eq!(
                 events
                     .iter()
@@ -127,19 +141,25 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
                 .unwrap();
             let mcp = events
                 .iter()
-                .filter(|event| matches!(event["event"].as_str(), Some("mcp" | "delete")))
+                .filter(|event| {
+                    matches!(event["event"].as_str(), Some("mcp" | "delete"))
+                })
                 .count();
             let records = audit
                 .records
                 .iter()
-                .filter(|record| record.start.purpose == network_audit::Purpose::Mcp)
+                .filter(|record| {
+                    record.start.purpose == network_audit::Purpose::Mcp
+                })
                 .count();
             // 独立对端GET405不记入业务事件，但SDK尝试同样必须有审计。
             assert!(records >= mcp);
             let oauth = audit
                 .records
                 .iter()
-                .filter(|record| record.start.purpose == network_audit::Purpose::OAuth)
+                .filter(|record| {
+                    record.start.purpose == network_audit::Purpose::OAuth
+                })
                 .count();
             assert!(oauth >= 4);
             assert!(

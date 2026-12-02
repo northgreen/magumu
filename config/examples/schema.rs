@@ -12,7 +12,8 @@ struct Waiting {
     read_idle_ms: Option<u64>,
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let definition = Definition::typed::<Waiting>("example.transport")?.compile()?;
+    let definition =
+        Definition::typed::<Waiting>("example.transport")?.compile()?;
     println!("{}", serde_json::to_string_pretty(definition.schema())?);
     Ok(())
 }

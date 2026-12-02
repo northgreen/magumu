@@ -29,7 +29,8 @@ pub use json::{json_decode, json_encode};
 pub use portable_value::PortableValue;
 mod object;
 pub use composition_compat_macros::{
-    Component, ComponentValue, PortableValue, component_interface, native_interface,
+    Component, ComponentValue, PortableValue, component_interface,
+    native_interface,
 };
 pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
 pub use kernel::Kernel;
@@ -39,8 +40,8 @@ pub use contract::{Contract, InterfaceId, Method, Shape};
 pub use object::Object;
 
 pub use executor::{
-    Effect, Endpoint, LocalDispatcher, LocalExecutor, LocalFuture, LocalUndo, active_context,
-    in_context,
+    Effect, Endpoint, LocalDispatcher, LocalExecutor, LocalFuture, LocalUndo,
+    active_context, in_context,
 };
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
 pub use resources::{StreamHandle, StreamSender, TaskHandle};

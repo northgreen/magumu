@@ -1,7 +1,7 @@
 //! 同源配置能力协议；实现留在宿主，ABI只传结构化值与对象能力。
 use composition_compat::{
-    ComponentValue, Data, LocalFuture, PortableValue, Result, component_interface,
-    portable::ServiceRef,
+    ComponentValue, Data, LocalFuture, PortableValue, Result,
+    component_interface, portable::ServiceRef,
 };
 use std::rc::Rc;
 
@@ -37,7 +37,12 @@ impl ConfigurationReader {
         }
     }
 }
-#[component_interface(namespace = "configuration", name = "reader", version = 1, portable)]
+#[component_interface(
+    namespace = "configuration",
+    name = "reader",
+    version = 1,
+    portable
+)]
 impl ConfigurationReader {
     /// 返回绑定时的快照；退役检查由原签发来源执行。
     pub async fn read(&self) -> Result<ConfigurationSnapshot> {
@@ -63,7 +68,12 @@ impl ConfigurationBinder {
         }
     }
 }
-#[component_interface(namespace = "configuration", name = "binder", version = 1, portable)]
+#[component_interface(
+    namespace = "configuration",
+    name = "binder",
+    version = 1,
+    portable
+)]
 impl ConfigurationBinder {
     /// 使用本次真实调用者绑定，不接受namespace或消费者身份参数。
     pub async fn activate(&self) -> Result<ServiceRef<ConfigurationReader>> {

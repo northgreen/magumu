@@ -9,13 +9,20 @@ fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(error.to_string())
 }
 struct Observer(CancellationToken);
-#[component_interface(namespace = "agent", name = "model_observer", version = 2)]
+#[component_interface(
+    namespace = "agent",
+    name = "model_observer",
+    version = 2
+)]
 impl Observer {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.0.cancelled().await;
         Ok(())
     }
-    pub fn push(&self, _event: crate::ModelEvent) -> composition_compat::Result<Result<()>> {
+    pub fn push(
+        &self,
+        _event: crate::ModelEvent,
+    ) -> composition_compat::Result<Result<()>> {
         Ok(Err(Error::Protocol("发现不允许模型事件".into())))
     }
 }
@@ -27,10 +34,9 @@ pub async fn refresh(
     cancel: CancellationToken,
 ) -> Result<Candidates> {
     provider.validate()?;
-    let settings = provider
-        .discovery
-        .clone()
-        .ok_or_else(|| Error::Configuration("Provider未配置discovery.endpoint".into()))?;
+    let settings = provider.discovery.clone().ok_or_else(|| {
+        Error::Configuration("Provider未配置discovery.endpoint".into())
+    })?;
     let contract = protocol::contract(&provider.adapter);
     let identity = contract.interface.clone();
     let scope = application
@@ -71,11 +77,15 @@ async fn refresh_in_scope(
 ) -> Result<Candidates> {
     let object = scope.require(&identity.key()).await.map_err(bridge)?;
     let client =
-        protocol::DiscoveryClient::new_at(object, scope.context(), identity).map_err(bridge)?;
+        protocol::DiscoveryClient::new_at(object, scope.context(), identity)
+            .map_err(bridge)?;
     // 能力必须由所选组件声明；不使用 Adapter 名称推测协议。
     client.describe().await.map_err(bridge)?;
-    let (cancellation, guard) =
-        crate::components::control::export(&application.executor(), scope.context(), stop)?;
+    let (cancellation, guard) = crate::components::control::export(
+        &application.executor(),
+        scope.context(),
+        stop,
+    )?;
     let observer = Rc::new(Observer(stop.clone()))
         .export(&application.executor(), scope.context())
         .map_err(bridge)?;
@@ -102,11 +112,18 @@ async fn refresh_in_scope(
         }
         let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
         if attempt >= provider.retry.max_attempts
-            || !crate::components::providers::retryable(&status, &provider.retry)
+            || !crate::components::providers::retryable(
+                &status,
+                &provider.retry,
+            )
         {
             break result;
         }
-        let delay = crate::components::providers::retry_delay(&status, &provider.retry, attempt);
+        let delay = crate::components::providers::retry_delay(
+            &status,
+            &provider.retry,
+            attempt,
+        );
         tokio::select! {
             biased;
             _ = stop.cancelled() => break Err(Error::Cancelled),

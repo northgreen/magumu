@@ -7,7 +7,10 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(crate) fn applied(ui: &mut Ui, before: &Option<(WindowId, BufferId, String)>) {
+pub(crate) fn applied(
+    ui: &mut Ui,
+    before: &Option<(WindowId, BufferId, String)>,
+) {
     let Some((window, buffer, old)) = before else {
         return;
     };
@@ -31,8 +34,8 @@ pub(crate) fn applied(ui: &mut Ui, before: &Option<(WindowId, BufferId, String)>
         .zip(new.bytes())
         .take_while(|(a, b)| a == b)
         .count();
-    let prefix =
-        paint::boundary(old, common.min(cursor)).min(paint::boundary(new, common.min(cursor)));
+    let prefix = paint::boundary(old, common.min(cursor))
+        .min(paint::boundary(new, common.min(cursor)));
     let mut suffix = old[prefix..]
         .bytes()
         .rev()
@@ -65,7 +68,12 @@ pub(crate) fn applied(ui: &mut Ui, before: &Option<(WindowId, BufferId, String)>
     }
 }
 /// 只执行候选已提交的相对修改；目录、revision复核仍由原候选服务负责。
-pub(super) fn replay(editor: &mut crate::Editor, left: usize, right: usize, text: &str) {
+pub(super) fn replay(
+    editor: &mut crate::Editor,
+    left: usize,
+    right: usize,
+    text: &str,
+) {
     for _ in 0..left {
         editor.backspace();
     }

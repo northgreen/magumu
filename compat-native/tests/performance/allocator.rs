@@ -34,7 +34,12 @@ unsafe impl GlobalAlloc for Meter {
         LIVE.fetch_sub(layout.size() as u64, Relaxed);
         unsafe { System.dealloc(pointer, layout) };
     }
-    unsafe fn realloc(&self, pointer: *mut u8, old: Layout, size: usize) -> *mut u8 {
+    unsafe fn realloc(
+        &self,
+        pointer: *mut u8,
+        old: Layout,
+        size: usize,
+    ) -> *mut u8 {
         let next = unsafe { System.realloc(pointer, old, size) };
         if !next.is_null() {
             LIVE.fetch_sub(old.size() as u64, Relaxed);

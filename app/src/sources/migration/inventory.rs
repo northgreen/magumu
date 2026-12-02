@@ -40,7 +40,8 @@ impl Inventory {
                         path.display()
                     )));
                 }
-                if inventory.files.len() + inventory.directories.len() > 100_000 {
+                if inventory.files.len() + inventory.directories.len() > 100_000
+                {
                     return Err(invalid("目录清单超过100000项"));
                 }
             }
@@ -51,7 +52,9 @@ impl Inventory {
 
     pub fn copy(&self, root: &Path, destination: &Path) -> Result<()> {
         for directory in &self.directories {
-            super::super::files::create_private_directory(&destination.join(directory))?;
+            super::super::files::create_private_directory(
+                &destination.join(directory),
+            )?;
         }
         for relative in self.files.keys() {
             let target = destination.join(relative);
@@ -113,9 +116,11 @@ impl Locks {
         for relative in inventory.files.keys() {
             let path = root.join(relative);
             if path.extension().is_some_and(|v| v == "lock") {
-                let file = OpenOptions::new().read(true).write(true).open(&path)?;
-                file.try_lock()
-                    .map_err(|_| invalid(format!("文件正在使用：{}", path.display())))?;
+                let file =
+                    OpenOptions::new().read(true).write(true).open(&path)?;
+                file.try_lock().map_err(|_| {
+                    invalid(format!("文件正在使用：{}", path.display()))
+                })?;
                 locks._files.push(file);
             }
             if path.extension().is_some_and(|v| v == "sqlite3") {
@@ -153,8 +158,8 @@ pub(super) fn validate_history(root: &Path) -> Result<()> {
             }
         }
         // 默认业务Journal位于state根。诊断子目录JSONL并非Snapshot。
-        let journal_root =
-            relative.components().count() == 1 || relative.parent() == Some(Path::new("state"));
+        let journal_root = relative.components().count() == 1
+            || relative.parent() == Some(Path::new("state"));
         if journal_root && path.extension().is_some_and(|v| v == "jsonl") {
             let mut reader = BufReader::new(File::open(path)?);
             let mut line = Vec::new();

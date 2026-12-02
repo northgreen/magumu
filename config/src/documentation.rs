@@ -49,8 +49,13 @@ where
     }
 
     /// 仅展开同一对象的本地引用和allOf；不纳入互斥或条件分支。
-    fn object_scope(&self, sources: &[&'a Value], path: &str) -> Result<Vec<&'a Value>> {
-        let mut pending: Vec<_> = sources.iter().map(|node| (*node, 0)).collect();
+    fn object_scope(
+        &self,
+        sources: &[&'a Value],
+        path: &str,
+    ) -> Result<Vec<&'a Value>> {
+        let mut pending: Vec<_> =
+            sources.iter().map(|node| (*node, 0)).collect();
         let mut seen = std::collections::HashSet::new();
         let mut scope = Vec::new();
         while let Some((node, depth)) = pending.pop() {
@@ -66,7 +71,12 @@ where
         Ok(scope)
     }
 
-    fn scope_children(&self, node: &'a Value, depth: usize, pending: &mut Vec<(&'a Value, usize)>) {
+    fn scope_children(
+        &self,
+        node: &'a Value,
+        depth: usize,
+        pending: &mut Vec<(&'a Value, usize)>,
+    ) {
         if let Some(target) = node
             .get("$ref")
             .and_then(Value::as_str)
@@ -80,7 +90,12 @@ where
         }
     }
 
-    fn field_context(&self, context: &Context<'a>, keyword: &str, key: &str) -> Context<'a> {
+    fn field_context(
+        &self,
+        context: &Context<'a>,
+        keyword: &str,
+        key: &str,
+    ) -> Context<'a> {
         let scope: Vec<_> = context
             .scope
             .iter()
@@ -136,7 +151,8 @@ where
         context: &Context<'a>,
     ) -> Result<()> {
         for keyword in ["allOf", "anyOf", "oneOf", "items"] {
-            let Some(children) = node.get(keyword).and_then(Value::as_array) else {
+            let Some(children) = node.get(keyword).and_then(Value::as_array)
+            else {
                 continue;
             };
             for (index, child) in children.iter().enumerate() {
@@ -170,7 +186,9 @@ where
             "then",
             "else",
         ] {
-            let Some(child) = node.get(keyword).filter(|child| child.is_object()) else {
+            let Some(child) =
+                node.get(keyword).filter(|child| child.is_object())
+            else {
                 continue;
             };
             let next = match keyword {
@@ -263,8 +281,11 @@ pub(crate) fn check_structure(id: &str, root: &Value) -> Result<()> {
             ));
         }
         if let Some(reference) = node.get("$ref") {
-            let local = reference.as_str().filter(|value| value.starts_with('#'));
-            if local.is_none_or(|reference| root.pointer(&reference[1..]).is_none()) {
+            let local =
+                reference.as_str().filter(|value| value.starts_with('#'));
+            if local
+                .is_none_or(|reference| root.pointer(&reference[1..]).is_none())
+            {
                 return Err(Error::at(
                     ErrorKind::InvalidSchema,
                     id,
@@ -305,12 +326,15 @@ fn example_registry(root: &Value) -> Result<jsonschema::Registry<'static>> {
     jsonschema::Registry::new()
         .add(EXAMPLE_ROOT, embedded)
         .and_then(|builder| builder.prepare())
-        .map_err(|_| Error::at(ErrorKind::InvalidSchema, "", "", "example-registry"))
+        .map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, "", "", "example-registry")
+        })
 }
 fn rebase_references(node: &mut Value) {
     // 此变换仅服务于已验证的Schema节点，不改变默认值/示例内部的同名业务键。
     if let Some(reference) = node.get_mut("$ref")
-        && let Some(pointer) = reference.as_str().and_then(|value| value.strip_prefix('#'))
+        && let Some(pointer) =
+            reference.as_str().and_then(|value| value.strip_prefix('#'))
     {
         *reference = Value::String(format!("{EXAMPLE_ROOT}#{pointer}"));
     }
@@ -320,14 +344,17 @@ fn rebase_references(node: &mut Value) {
         "definitions",
         "dependencies",
     ] {
-        if let Some(map) = node.get_mut(keyword).and_then(Value::as_object_mut) {
+        if let Some(map) = node.get_mut(keyword).and_then(Value::as_object_mut)
+        {
             for child in map.values_mut().filter(|child| child.is_object()) {
                 rebase_references(child);
             }
         }
     }
     for keyword in ["allOf", "anyOf", "oneOf", "items"] {
-        if let Some(children) = node.get_mut(keyword).and_then(Value::as_array_mut) {
+        if let Some(children) =
+            node.get_mut(keyword).and_then(Value::as_array_mut)
+        {
             for child in children {
                 rebase_references(child);
             }
@@ -344,7 +371,9 @@ fn rebase_references(node: &mut Value) {
         "then",
         "else",
     ] {
-        if let Some(child) = node.get_mut(keyword).filter(|child| child.is_object()) {
+        if let Some(child) =
+            node.get_mut(keyword).filter(|child| child.is_object())
+        {
             rebase_references(child);
         }
     }
@@ -374,7 +403,9 @@ pub(crate) fn check_examples(
             .with_registry(&registry)
             .with_pattern_cache(patterns.clone())
             .build(&json!({"$ref": format!("{EXAMPLE_ROOT}#{path}")}))
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, id, path, "example-schema"))?;
+            .map_err(|_| {
+                Error::at(ErrorKind::InvalidSchema, id, path, "example-schema")
+            })?;
         if values.iter().any(|value| !validator.is_valid(value)) {
             return Err(Error::at(
                 ErrorKind::InvalidExample,

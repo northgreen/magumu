@@ -15,7 +15,14 @@ use std::{
 };
 
 /// Skills 所有者独立声明的启动设置。
-#[derive(Clone, Debug, Default, Deserialize, Serialize, composition_config::JsonSchema)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Deserialize,
+    Serialize,
+    composition_config::JsonSchema,
+)]
 #[schemars(crate = "composition_config::schemars")]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -91,7 +98,11 @@ pub struct SkillCatalog {
 }
 impl SkillCatalog {
     /// 发现全局、额外根和可信项目根；错误时整批拒绝。
-    pub fn open(global: PathBuf, project: ProjectScope, settings: Settings) -> SourceResult<Self> {
+    pub fn open(
+        global: PathBuf,
+        project: ProjectScope,
+        settings: Settings,
+    ) -> SourceResult<Self> {
         Self::open_scoped(global, project, settings, false)
     }
     /// 配置来源为项目层时，其额外根也随项目批准撤回。
@@ -101,7 +112,8 @@ impl SkillCatalog {
         settings: Settings,
         project_settings: bool,
     ) -> SourceResult<Self> {
-        let catalog = Self::empty(global, project, settings, project_settings, None)?;
+        let catalog =
+            Self::empty(global, project, settings, project_settings, None)?;
         catalog.reload()?;
         Ok(catalog)
     }
@@ -119,7 +131,10 @@ impl SkillCatalog {
                 .iter()
                 .any(|path| path.as_os_str().is_empty() || !path.is_absolute())
         {
-            return Err(SourceError::new(SourceErrorKind::InvalidConfig, &global));
+            return Err(SourceError::new(
+                SourceErrorKind::InvalidConfig,
+                &global,
+            ));
         }
         Ok(Self {
             global,
@@ -162,12 +177,12 @@ impl SkillCatalog {
                 &self.global,
             ));
         }
-        let generation = self
-            .snapshot()
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, &self.global))?;
-        let next = Rc::new(self.discover(generation, self.current.borrow().trusted)?);
+        let generation =
+            self.snapshot().generation.checked_add(1).ok_or_else(|| {
+                SourceError::new(SourceErrorKind::InvalidScope, &self.global)
+            })?;
+        let next =
+            Rc::new(self.discover(generation, self.current.borrow().trusted)?);
         let global = Rc::new(self.discover(generation, false)?);
         let trusted = self.current.borrow().trusted;
         *self.current.borrow_mut() = Published {
@@ -191,7 +206,12 @@ impl SkillCatalog {
         Ok(())
     }
     /// 显式使用时复核代次、信任、规范路径和 frontmatter。
-    pub fn expand(&self, name: &str, generation: u64, args: &str) -> SourceResult<String> {
+    pub fn expand(
+        &self,
+        name: &str,
+        generation: u64,
+        args: &str,
+    ) -> SourceResult<String> {
         let snapshot = self.snapshot();
         if snapshot.generation != generation {
             return Err(SourceError::new(
@@ -203,14 +223,18 @@ impl SkillCatalog {
             .skills
             .iter()
             .find(|skill| skill.name == name)
-            .ok_or_else(|| SourceError::new(SourceErrorKind::Missing, Path::new(name)))?;
+            .ok_or_else(|| {
+                SourceError::new(SourceErrorKind::Missing, Path::new(name))
+            })?;
         let path = Path::new(&skill.location);
         let root = self
             .roots(self.current.borrow().trusted)
             .into_iter()
             .filter_map(|root| root.canonicalize().ok())
             .find(|root| path.starts_with(root))
-            .ok_or_else(|| SourceError::new(SourceErrorKind::OutsideTrustedRoot, path))?;
+            .ok_or_else(|| {
+                SourceError::new(SourceErrorKind::OutsideTrustedRoot, path)
+            })?;
         let (text, canonical) = super::files::read_text(path, &root)?;
         let (actual, body) = document::parse(&text, &canonical)?;
         if &actual != skill {
@@ -232,7 +256,11 @@ impl SkillCatalog {
         }
         roots
     }
-    fn discover(&self, generation: u64, trusted: bool) -> SourceResult<Snapshot> {
+    fn discover(
+        &self,
+        generation: u64,
+        trusted: bool,
+    ) -> SourceResult<Snapshot> {
         let mut skills: Vec<Skill> = vec![];
         let mut seen = BTreeSet::new();
         let mut conflicts = vec![];
@@ -257,14 +285,19 @@ impl SkillCatalog {
                 if !seen.insert(canonical.clone()) {
                     continue;
                 }
-                if let Some(winner) = skills.iter().find(|s| s.name == skill.name) {
+                if let Some(winner) =
+                    skills.iter().find(|s| s.name == skill.name)
+                {
                     conflicts.push(format!(
                         "{}: {} <- {}",
                         skill.name, winner.location, skill.location
                     ));
                 } else {
                     if skills.len() >= 256 {
-                        return Err(SourceError::new(SourceErrorKind::TooLarge, &root));
+                        return Err(SourceError::new(
+                            SourceErrorKind::TooLarge,
+                            &root,
+                        ));
                     }
                     skills.push(skill);
                 }

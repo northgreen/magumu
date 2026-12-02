@@ -3,8 +3,9 @@ use composition_compat::{ComponentValue, ExportObject};
 use composition_host::{Application, ComponentAssembly};
 use composition_native::NativeLibrary;
 use magumu_agent::{
-    Client, Command, Config, Journal, Snapshot, TaskState, Tools, components::execution,
-    module_capabilities::execution::host_provider, start_in_application,
+    Client, Command, Config, Journal, Snapshot, TaskState, Tools,
+    components::execution, module_capabilities::execution::host_provider,
+    start_in_application,
 };
 use std::{collections::BTreeMap, path::Path, time::Duration};
 #[path = "../../compat-native/tests/dynamic/fixture.rs"]
@@ -41,7 +42,9 @@ fn external_run_uses_real_actor_permission_events_and_cancellation() {
             exercise(None).await;
             for _ in 0..8 {
                 // SAFETY: 固定宿主后晚编译的可信模块，无跨线程 Rust 对象。
-                let library = unsafe { NativeLibrary::open_isolated(&path, None).await }.unwrap();
+                let library =
+                    unsafe { NativeLibrary::open_isolated(&path, None).await }
+                        .unwrap();
                 let image = library.image_path().unwrap().to_owned();
                 exercise(Some(&library)).await;
                 library.drain().await.unwrap();
@@ -88,14 +91,17 @@ async fn exercise(library: Option<&NativeLibrary>) {
     )
     .unwrap();
     client.snapshot().await.unwrap();
-    let builtin = probe::ExternalProbe::prepare(probe::ExternalProbeInputs {}).unwrap();
+    let builtin =
+        probe::ExternalProbe::prepare(probe::ExternalProbeInputs {}).unwrap();
     let mut module_service = None;
     let prepared = if let Some(library) = library {
         let native = library.clone();
         module_service = Some(
             app.provide(library.contract().clone(), move |owner, executor| {
                 let native = native.clone();
-                Box::pin(async move { native.object_async(&executor, owner).await })
+                Box::pin(
+                    async move { native.object_async(&executor, owner).await },
+                )
             })
             .await
             .unwrap(),
@@ -127,9 +133,11 @@ async fn exercise(library: Option<&NativeLibrary>) {
         .scope_root("external-owner", vec![name.clone()])
         .await
         .unwrap();
-    let factory =
-        probe::ExternalProbeClient::new(scope.require(&name).await.unwrap(), scope.context())
-            .unwrap();
+    let factory = probe::ExternalProbeClient::new(
+        scope.require(&name).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let provider = factory.provider().await.unwrap();
     execution::install(
         &app,
@@ -179,12 +187,9 @@ async fn exercise(library: Option<&NativeLibrary>) {
         completed.runs[&run].requests.is_empty(),
         "完整 Agent 执行不能伪造模型请求"
     );
-    assert!(
-        completed
-            .tools
-            .iter()
-            .any(|tool| tool.run == run && tool.state == "remote_reported:completed")
-    );
+    assert!(completed.tools.iter().any(
+        |tool| tool.run == run && tool.state == "remote_reported:completed"
+    ));
 
     let mut role = completed.roles["reviewer"].clone();
     role.tools.clear();
@@ -257,7 +262,10 @@ async fn assign(client: &Client, agent: u64, title: &str) -> u64 {
         .await
         .unwrap()
 }
-async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {

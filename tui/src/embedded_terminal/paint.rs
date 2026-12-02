@@ -4,7 +4,12 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
 };
-pub(crate) fn draw(frame: &mut Frame, ui: &crate::Ui, id: crate::framework::WindowId, area: Rect) {
+pub(crate) fn draw(
+    frame: &mut Frame,
+    ui: &crate::Ui,
+    id: crate::framework::WindowId,
+    area: Rect,
+) {
     let window = ui.desktop.window(id).unwrap();
     let Some(screen) = ui.embedded_terminal.screens.get(&window.buffer) else {
         return;

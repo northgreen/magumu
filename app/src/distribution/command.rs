@@ -20,9 +20,13 @@ struct Report {
 ///
 /// `verify` 对固定纯数据组件执行受管业务探测，随后排空 ABI 工作线程；
 /// 正式服务装配和权限准入仍由唯一宿主负责。
-pub async fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
+pub async fn command(
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<()> {
     let action = arguments.next().unwrap_or_else(|| "list".into());
-    if !matches!(action.as_str(), "list" | "verify") || arguments.next().is_some() {
+    if !matches!(action.as_str(), "list" | "verify")
+        || arguments.next().is_some()
+    {
         return Err(Error::InvalidArguments("modules list|verify".into()));
     }
     let installation = Installation::current().map_err(foreign)?;

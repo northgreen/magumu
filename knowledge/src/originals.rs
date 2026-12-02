@@ -4,7 +4,9 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 /// 原文档案来源类别，用于候选截断前筛选
-#[derive(Clone, Copy, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, composition_compat::ComponentValue,
+)]
 #[component_value(name = "knowledge.archive_kind", version = 1)]
 pub enum ArchiveKind {
     /// 已确认的会话消息
@@ -33,7 +35,10 @@ pub struct Original {
 }
 impl KnowledgeStore {
     /// 增量同步不可变来源授权元数据，不驻留历史正文。
-    pub fn original_metadata_since(&self, cursor: u64) -> Result<(u64, Vec<Original>)> {
+    pub fn original_metadata_since(
+        &self,
+        cursor: u64,
+    ) -> Result<(u64, Vec<Original>)> {
         let db = self.db.borrow();
         let mut query = db.prepare(
             "SELECT sequence,reference,owner,task FROM original_events \
@@ -66,7 +71,9 @@ impl KnowledgeStore {
     /// 宿主启动只加载授权元数据，不把历史正文整体驻留内存。
     pub fn original_metadata(&self) -> Result<Vec<Original>> {
         let db = self.db.borrow();
-        let mut query = db.prepare("SELECT reference,owner,task FROM originals ORDER BY source")?;
+        let mut query = db.prepare(
+            "SELECT reference,owner,task FROM originals ORDER BY source",
+        )?;
         let rows = query.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -94,7 +101,8 @@ impl KnowledgeStore {
         }
         let key = crate::store::source_key(&original.source)?;
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx =
+            db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let deleted: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM tombstones WHERE source=?1)",
             [&key],
@@ -123,7 +131,10 @@ impl KnowledgeStore {
             )?;
             if deleted {
                 // 拒绝派生副本也留下身份墓碑，后续去掉依赖不能复活。
-                tx.execute("INSERT OR IGNORE INTO tombstones VALUES(?1)", [&key])?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO tombstones VALUES(?1)",
+                    [&key],
+                )?;
                 tx.execute("DELETE FROM originals WHERE source=?1", [&key])?;
                 tx.execute("DELETE FROM original_fts WHERE source=?1", [&key])?;
                 crate::mutations::delete_dependents(&tx, &key)?;
@@ -132,7 +143,11 @@ impl KnowledgeStore {
             }
             tx.execute(
                 "INSERT OR IGNORE INTO original_dependencies VALUES(?1,?2,?3)",
-                params![key, dependency_key, serde_json::to_string(dependency)?],
+                params![
+                    key,
+                    dependency_key,
+                    serde_json::to_string(dependency)?
+                ],
             )?;
         }
         if let Some((old_reference, payload)) = existing {
@@ -193,7 +208,11 @@ impl KnowledgeStore {
     ///
     /// 缺失为 NotFound，修订/摘要值不匹配为 Conflict；墓碑为 DeletedSource
     /// 共享事实证据不授予这里的原文读取权限
-    pub fn original(&self, principal: &str, source: &SourceRef) -> Result<Original> {
+    pub fn original(
+        &self,
+        principal: &str,
+        source: &SourceRef,
+    ) -> Result<Original> {
         let db = self.db.borrow();
         self.authorize(&db, principal, std::slice::from_ref(source))?;
         let row = db
@@ -258,7 +277,14 @@ impl KnowledgeStore {
         visible: &[SourceRef],
         kind: Option<ArchiveKind>,
     ) -> Result<Vec<Original>> {
-        self.search_originals_filtered(principal, query, limit, visible, kind, |_| Ok(true))
+        self.search_originals_filtered(
+            principal,
+            query,
+            limit,
+            visible,
+            kind,
+            |_| Ok(true),
+        )
     }
 
     /// 在实时授权后、截断前执行宿主的纯元数据约束。
@@ -272,7 +298,10 @@ impl KnowledgeStore {
         kind: Option<ArchiveKind>,
         eligible: impl Fn(&Original) -> Result<bool>,
     ) -> Result<Vec<Original>> {
-        if query.trim().is_empty() || query.len() > 4096 || !(1..=10051).contains(&limit) {
+        if query.trim().is_empty()
+            || query.len() > 4096
+            || !(1..=10051).contains(&limit)
+        {
             return Err(Error::Invalid("档案query/limit边界".into()));
         }
         let db = self.db.borrow();
@@ -293,8 +322,10 @@ impl KnowledgeStore {
             Some(ArchiveKind::Message) => 1,
             Some(ArchiveKind::GitCommit) => 2,
         };
-        let refs =
-            statement.query_map(params![literal, query, kind], |row| row.get::<_, String>(0))?;
+        let refs = statement
+            .query_map(params![literal, query, kind], |row| {
+                row.get::<_, String>(0)
+            })?;
         let mut output = Vec::new();
         let visible = visible
             .iter()

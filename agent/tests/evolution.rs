@@ -9,11 +9,14 @@ use std::{
     time::Duration,
 };
 #[tokio::test]
-async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boundary() {
+async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boundary()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let definition: LuaToolDefinition =
-                serde_json::from_str(include_str!("../../app/tools/greet.json")).unwrap();
+            let definition: LuaToolDefinition = serde_json::from_str(
+                include_str!("../../app/tools/greet.json"),
+            )
+            .unwrap();
             let model = ScriptedModel(RefCell::new(VecDeque::from([
                 Ok(vec![
                     ModelEvent::Call(ToolCall {
@@ -43,7 +46,10 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
             let client = start_in_application(
                 app.clone(),
                 config,
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(model) as Rc<dyn Model>,
+                )]),
                 Tools::default(),
                 Journal::memory(),
                 Snapshot::default(),
@@ -86,9 +92,17 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
                     }
                     if s.turns[&turn].execution.state == TaskState::Completed {
                         let r = s.runs.values().next().unwrap();
-                        assert!(!r.requests[0].tools.iter().any(|s| s.name == "lua.greet"));
                         assert!(
-                            r.requests[1].tools.iter().any(|s| s.name == "lua.greet"),
+                            !r.requests[0]
+                                .tools
+                                .iter()
+                                .any(|s| s.name == "lua.greet")
+                        );
+                        assert!(
+                            r.requests[1]
+                                .tools
+                                .iter()
+                                .any(|s| s.name == "lua.greet"),
                             "{:?}",
                             s.tools
                         );

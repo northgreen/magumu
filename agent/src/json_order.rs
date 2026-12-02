@@ -18,13 +18,15 @@ mod tests {
 
     #[test]
     fn object_order_is_stable_and_array_and_input_remain_unchanged() {
-        let left: Value =
-            serde_json::from_str(r#"{"program":"cargo","args":[{"z":2,"a":1},"--version"]}"#)
-                .unwrap();
+        let left: Value = serde_json::from_str(
+            r#"{"program":"cargo","args":[{"z":2,"a":1},"--version"]}"#,
+        )
+        .unwrap();
         let before = left.to_string();
-        let right: Value =
-            serde_json::from_str(r#"{"args":[{"a":1,"z":2},"--version"],"program":"cargo"}"#)
-                .unwrap();
+        let right: Value = serde_json::from_str(
+            r#"{"args":[{"a":1,"z":2},"--version"],"program":"cargo"}"#,
+        )
+        .unwrap();
         assert_eq!(sorted(&left).to_string(), sorted(&right).to_string());
         assert_eq!(left.to_string(), before);
         assert_eq!(sorted(&left)["args"][1], "--version");

@@ -72,14 +72,19 @@ fn visit(
         ("const", "固定值"),
     ] {
         if let Some(value) = node.get(keyword).or_else(|| target.get(keyword)) {
-            let _ = writeln!(output, "- {label}：`{}`", safe(&value.to_string()));
+            let _ =
+                writeln!(output, "- {label}：`{}`", safe(&value.to_string()));
         }
     }
-    let sensitive =
-        node.get("writeOnly").or_else(|| target.get("writeOnly")) == Some(&Value::Bool(true));
+    let sensitive = node.get("writeOnly").or_else(|| target.get("writeOnly"))
+        == Some(&Value::Bool(true));
     for (keyword, label) in [("default", "默认值"), ("examples", "示例")] {
-        if !sensitive && let Some(value) = node.get(keyword).or_else(|| target.get(keyword)) {
-            let _ = writeln!(output, "- {label}：`{}`", safe(&value.to_string()));
+        if !sensitive
+            && let Some(value) =
+                node.get(keyword).or_else(|| target.get(keyword))
+        {
+            let _ =
+                writeln!(output, "- {label}：`{}`", safe(&value.to_string()));
         }
     }
     output.push('\n');
@@ -89,16 +94,23 @@ fn visit(
         output.push_str("递归引用不重复展开；完整约束见 Schema。\n\n");
         return;
     }
-    if let Some(properties) = target.get("properties").and_then(Value::as_object) {
+    if let Some(properties) =
+        target.get("properties").and_then(Value::as_object)
+    {
         for (name, child) in properties {
             let child_required = target
                 .get("required")
                 .and_then(Value::as_array)
-                .is_some_and(|names| names.iter().any(|value| value.as_str() == Some(name)));
+                .is_some_and(|names| {
+                    names.iter().any(|value| value.as_str() == Some(name))
+                });
             visit(
                 root,
                 child,
-                &format!("{path}/{}", name.replace('~', "~0").replace('/', "~1")),
+                &format!(
+                    "{path}/{}",
+                    name.replace('~', "~0").replace('/', "~1")
+                ),
                 child_required,
                 depth + 1,
                 references,
@@ -134,7 +146,9 @@ fn visit(
         ("propertyNames", "属性名称"),
         ("additionalProperties", "动态键"),
     ] {
-        if let Some(child) = target.get(keyword).filter(|value| value.is_object()) {
+        if let Some(child) =
+            target.get(keyword).filter(|value| value.is_object())
+        {
             let _ = writeln!(output, "### {label}\n");
             let child_path = match keyword {
                 "additionalProperties" | "contains" => format!("{path}/*"),

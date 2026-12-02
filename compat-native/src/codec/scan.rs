@@ -63,9 +63,15 @@ impl<'a> Scanner<'a> {
         if length > MAX_STRING_BYTES {
             return Err(CodecError::Limit("string"));
         }
-        std::str::from_utf8(self.take(length)?).map_err(|_| CodecError::Invalid("UTF-8"))
+        std::str::from_utf8(self.take(length)?)
+            .map_err(|_| CodecError::Invalid("UTF-8"))
     }
-    fn container(&mut self, count: usize, map: bool, depth: usize) -> Result<()> {
+    fn container(
+        &mut self,
+        count: usize,
+        map: bool,
+        depth: usize,
+    ) -> Result<()> {
         if count > MAX_CONTAINER_ITEMS {
             return Err(CodecError::Limit("container"));
         }
@@ -99,7 +105,8 @@ impl<'a> Scanner<'a> {
         if !matches!(key, "kind" | "operation" | "state") {
             return Ok(());
         }
-        let marker = *self.bytes.get(self.position).ok_or(CodecError::Truncated)?;
+        let marker =
+            *self.bytes.get(self.position).ok_or(CodecError::Truncated)?;
         if matches!(marker, 0x00..=0x7f | 0xcc..=0xd3 | 0xe0..=0xff) {
             return Err(CodecError::Invalid("enum tag must be a string"));
         }
@@ -137,8 +144,12 @@ impl<'a> Scanner<'a> {
         match marker {
             0x00..=0x7f | 0xe0..=0xff | 0xc0 | 0xc2 | 0xc3 => Ok(()),
             0xa0..=0xbf | 0xd9..=0xdb => self.string(marker).map(|_| ()),
-            0x90..=0x9f => self.container(usize::from(marker & 0x0f), false, depth),
-            0x80..=0x8f => self.container(usize::from(marker & 0x0f), true, depth),
+            0x90..=0x9f => {
+                self.container(usize::from(marker & 0x0f), false, depth)
+            }
+            0x80..=0x8f => {
+                self.container(usize::from(marker & 0x0f), true, depth)
+            }
             0xc4 => self.binary(1),
             0xc5 => self.binary(2),
             0xc6 => self.binary(4),

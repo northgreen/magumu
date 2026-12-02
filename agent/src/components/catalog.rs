@@ -1,6 +1,8 @@
 //! 工具目录是独立core服务，注册回执归实际ToolProvider而不是临时查询者
 use crate::*;
-use composition_compat::{Contract, ExportObject, GuestContext, TypedEffect, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, TypedEffect, component_interface,
+};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 /// 应用级工具目录接口，不包含任意执行权限
 pub const INTERFACE: &str = "agent.tools/v2";
@@ -57,9 +59,9 @@ impl CatalogService {
             ))));
         }
         if let Some(previous) = self.entries.borrow().get(&spec.name)
-            && status
-                .get(previous.owner.fiber)
-                .is_some_and(|fiber| fiber.epoch == previous.owner.epoch && !fiber.retired)
+            && status.get(previous.owner.fiber).is_some_and(|fiber| {
+                fiber.epoch == previous.owner.epoch && !fiber.retired
+            })
         {
             return Ok(TypedEffect::read(Err(Error::ToolUnavailable(
                 "工具名已有活跃提供者".into(),
@@ -95,7 +97,9 @@ impl CatalogService {
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
     if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)? {
+        if previous.fingerprint().map_err(bridge)?
+            != contract().fingerprint().map_err(bridge)?
+        {
             return Err(Error::Configuration("工具目录契约不匹配".into()));
         }
         return Ok(());
@@ -108,14 +112,17 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
         .map_err(bridge)?;
     Ok(())
 }
-pub(crate) async fn snapshot(application: &Application) -> Result<Vec<ToolSpec>> {
+pub(crate) async fn snapshot(
+    application: &Application,
+) -> Result<Vec<ToolSpec>> {
     let scope = application
         .scope("tool.catalog", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = CatalogServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = CatalogServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         let specs = client.snapshot().await.map_err(bridge)?;
         for spec in &specs {
             crate::tools::validate_spec(spec)?;

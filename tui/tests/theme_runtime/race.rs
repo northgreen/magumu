@@ -37,7 +37,9 @@ struct DeferredV2 {
 }
 #[component_interface(namespace = "ui", name = "theme_provider", version = 2)]
 impl DeferredV2 {
-    pub async fn snapshot(&self) -> Result<magumu_tui::scene::highlight::Theme> {
+    pub async fn snapshot(
+        &self,
+    ) -> Result<magumu_tui::scene::highlight::Theme> {
         Ok(self.inner.snapshot().await?.theme)
     }
 }
@@ -91,7 +93,8 @@ async fn check_race(modern: bool) {
                 if modern {
                     service.export(&executor, owner)
                 } else {
-                    Rc::new(DeferredV2 { inner: service }).export(&executor, owner)
+                    Rc::new(DeferredV2 { inner: service })
+                        .export(&executor, owner)
                 }
             })
         })
@@ -121,18 +124,23 @@ async fn verify_cutover(
     release: Rc<Notify>,
     modern: bool,
 ) {
-    let (old_app, old_parent, old_appearance) = (app.clone(), parent.clone(), appearance.clone());
-    let old =
-        tokio::task::spawn_local(async move { old_appearance.reload(&old_app, &old_parent).await });
+    let (old_app, old_parent, old_appearance) =
+        (app.clone(), parent.clone(), appearance.clone());
+    let old = tokio::task::spawn_local(async move {
+        old_appearance.reload(&old_app, &old_parent).await
+    });
     tokio::time::timeout(Duration::from_secs(3), started.notified())
         .await
         .unwrap();
     source.borrow_mut().revision = 2;
     source.borrow_mut().theme = magumu_theme_module::theme("latte").unwrap();
-    tokio::time::timeout(Duration::from_secs(3), appearance.reload(app, parent))
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        appearance.reload(app, parent),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let valid = appearance.theme();
     assert_eq!(appearance.snapshot().provider_revision, modern.then_some(2));
     release.notify_one();

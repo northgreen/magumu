@@ -2,7 +2,9 @@
 use super::{LocaleControlClient, LocaleServiceClient};
 use crate::{SlashCommand, command_syntax::*, components::command_registry};
 use composition_compat::component_interface;
-use composition_compat::{ExportObject, GuestContext, LocalExecutor, ObjectRef};
+use composition_compat::{
+    ExportObject, GuestContext, LocalExecutor, ObjectRef,
+};
 use composition_host::{Application, Component};
 use magumu_agent::{Error, Result};
 use magumu_i18n::{Argument, Locale, Message};
@@ -48,7 +50,9 @@ impl Handler {
         syntax().parse(input).map_err(Error::InvalidArguments)?;
         let words = tokenize(input);
         if words.first().is_none_or(|token| token.value != "/language") {
-            return Err(Error::InvalidArguments("/language [zh-CN|en-US]".into()));
+            return Err(Error::InvalidArguments(
+                "/language [zh-CN|en-US]".into(),
+            ));
         }
         let mut status = self
             .control
@@ -60,7 +64,11 @@ impl Handler {
             let language = match language.value.as_str() {
                 "zh-CN" => Locale::Chinese,
                 "en-US" => Locale::English,
-                _ => return Err(Error::InvalidArguments("/language [zh-CN|en-US]".into())),
+                _ => {
+                    return Err(Error::InvalidArguments(
+                        "/language [zh-CN|en-US]".into(),
+                    ));
+                }
             };
             status.revision = self
                 .control
@@ -139,7 +147,10 @@ async fn activate(
     Ok(instance)
 }
 
-pub(crate) async fn install(application: &Application, owner: &GuestContext) -> Result<()> {
+pub(crate) async fn install(
+    application: &Application,
+    owner: &GuestContext,
+) -> Result<()> {
     application
         .install_in::<Commands>(owner, CommandsInputs {})
         .await

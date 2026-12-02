@@ -239,22 +239,23 @@ async fn inherited_dependencies_pin_provider_until_child_cleanup_finishes() {
         component("parent", ComponentSpec::new().inject(KEY), move |ctx| {
             let log = log.clone();
             async move {
-                let child = component("child", ComponentSpec::new(), move |ctx| {
-                    let log = log.clone();
-                    async move {
-                        ctx.effect("child", move || async move {
-                            Ok(Effect::new(
-                                (),
-                                Undo::new(move |ctx| async move {
-                                    ctx.call(KEY, Count).await?;
-                                    record(&log, "child undo");
-                                    Ok(())
-                                }),
-                            ))
-                        })
-                        .await
-                    }
-                });
+                let child =
+                    component("child", ComponentSpec::new(), move |ctx| {
+                        let log = log.clone();
+                        async move {
+                            ctx.effect("child", move || async move {
+                                Ok(Effect::new(
+                                    (),
+                                    Undo::new(move |ctx| async move {
+                                        ctx.call(KEY, Count).await?;
+                                        record(&log, "child undo");
+                                        Ok(())
+                                    }),
+                                ))
+                            })
+                            .await
+                        }
+                    });
                 ctx.spawn(child, ctx.view()).await?;
                 Ok(())
             }

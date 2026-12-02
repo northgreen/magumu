@@ -1,8 +1,8 @@
 //! 宿主工具适配：目录回执、会话和附件共享原Application权威。
 use crate::{Connection, Session, StdioSettings};
 use magumu_agent::{
-    AttachmentStore, Error, LocalFuture, Permission, Registration, Result, Tool, ToolContext,
-    ToolOutput, ToolSpec, Tools,
+    AttachmentStore, Error, LocalFuture, Permission, Registration, Result,
+    Tool, ToolContext, ToolOutput, ToolSpec, Tools,
 };
 use rmcp::model::{CallToolRequestParams, PaginatedRequestParams};
 use serde_json::{Value, json};
@@ -31,7 +31,9 @@ pub(crate) struct Connected {
 /// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
 struct PendingOAuth {
     cancel: CancellationToken,
-    task: tokio::task::JoinHandle<std::result::Result<Arc<crate::oauth::Authorized>, crate::Error>>,
+    task: tokio::task::JoinHandle<
+        std::result::Result<Arc<crate::oauth::Authorized>, crate::Error>,
+    >,
 }
 /// 组合根注入的MCP管理边缘；复用原工具目录、附件和应用作用域权威。
 pub struct Bridge {
@@ -79,7 +81,9 @@ impl Bridge {
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolSpec>> {
         match connection {
-            Connection::Stdio(settings) => self.connect(server, settings, cancel).await,
+            Connection::Stdio(settings) => {
+                self.connect(server, settings, cancel).await
+            }
             Connection::StreamableHttp(settings) => {
                 self.check_identity(&server)?;
                 let port = self
@@ -88,7 +92,9 @@ impl Bridge {
                     .as_ref()
                     .map(crate::audit::Port::session);
                 let session = if let Some(port) = port.clone() {
-                    let inner = crate::http::client(settings).await.map_err(protocol)?;
+                    let inner = crate::http::client(settings)
+                        .await
+                        .map_err(protocol)?;
                     Session::connect_http_with_client(
                         settings,
                         crate::audit_client::Audited { inner, port },
@@ -98,9 +104,13 @@ impl Bridge {
                     .await
                     .map_err(protocol)?
                 } else {
-                    Session::connect_http_notifying(settings, cancel, self.notify.clone())
-                        .await
-                        .map_err(protocol)?
+                    Session::connect_http_notifying(
+                        settings,
+                        cancel,
+                        self.notify.clone(),
+                    )
+                    .await
+                    .map_err(protocol)?
                 };
                 self.accept_audited(server, session, cancel, port).await
             }
@@ -108,7 +118,10 @@ impl Bridge {
     }
 
     fn check_identity(&self, server: &str) -> Result<()> {
-        if server.is_empty() || server.len() > 128 || self.servers.borrow().contains_key(server) {
+        if server.is_empty()
+            || server.len() > 128
+            || self.servers.borrow().contains_key(server)
+        {
             return Err(Error::Configuration("MCP服务器身份重复或无效".into()));
         }
         Ok(())
@@ -152,11 +165,10 @@ impl Bridge {
         if let Some(remote) = &self.remote {
             return remote.publish_group(server, self).await;
         }
-        let app = self
-            .application
-            .borrow()
-            .clone()
-            .ok_or_else(|| Error::Configuration("MCP宿主尚未装配".into()))?;
+        let app =
+            self.application.borrow().clone().ok_or_else(|| {
+                Error::Configuration("MCP宿主尚未装配".into())
+            })?;
         let members = self
             .servers
             .borrow()
@@ -181,8 +193,9 @@ impl Bridge {
             .require(service::INTERFACE)
             .await
             .map_err(|_| Error::Protocol("MCP能力目录缺失".into()))?;
-        let client = service::CapabilityServiceClient::new(object, scope.context())
-            .map_err(|_| Error::Protocol("MCP能力目录绑定失败".into()))?;
+        let client =
+            service::CapabilityServiceClient::new(object, scope.context())
+                .map_err(|_| Error::Protocol("MCP能力目录绑定失败".into()))?;
         let revision = client
             .register(Definition {
                 name: group_name(server),
@@ -208,11 +221,9 @@ impl Bridge {
         oauth: &crate::oauth::Settings,
         cancel: &CancellationToken,
     ) -> Result<String> {
-        let root = self
-            .oauth_root
-            .borrow()
-            .clone()
-            .ok_or_else(|| Error::Configuration("MCP OAuth私有存储根尚未装配".into()))?;
+        let root = self.oauth_root.borrow().clone().ok_or_else(|| {
+            Error::Configuration("MCP OAuth私有存储根尚未装配".into())
+        })?;
         let domain = format!("{server}\n{}", settings.endpoint);
         let audit = self.audit.borrow().clone();
         let pending = crate::oauth::Pending::begin(
@@ -231,7 +242,10 @@ impl Bridge {
         let url = pending.authorization_url().to_owned();
         let shutdown = cancel.child_token();
         let token = shutdown.clone();
-        let task = tokio::task::spawn_local(async move { pending.finish(&token).await });
+        let task =
+            tokio::task::spawn_local(
+                async move { pending.finish(&token).await },
+            );
         let previous = self.pending_oauth.borrow_mut().insert(
             server,
             PendingOAuth {
@@ -247,7 +261,11 @@ impl Bridge {
     }
 
     /// 等待用户本地回调，成功后只保存授权能力，不自动扩大工具白名单。
-    pub async fn authorize(&self, server: &str, cancel: &CancellationToken) -> Result<()> {
+    pub async fn authorize(
+        &self,
+        server: &str,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         if self
             .pending_oauth
             .borrow()
@@ -303,14 +321,13 @@ impl Bridge {
         if settings.bearer_env.is_some() {
             return Err(Error::Configuration("OAuth与环境Bearer互斥".into()));
         }
-        let mut authorization = self.authorization.borrow().get(&server).cloned();
+        let mut authorization =
+            self.authorization.borrow().get(&server).cloned();
         if authorization.is_none() {
             let audit = self.audit.borrow().clone();
-            let root = self
-                .oauth_root
-                .borrow()
-                .clone()
-                .ok_or_else(|| Error::Configuration("MCP OAuth存储根缺失".into()))?;
+            let root = self.oauth_root.borrow().clone().ok_or_else(|| {
+                Error::Configuration("MCP OAuth存储根缺失".into())
+            })?;
             authorization = crate::oauth::Authorized::restore(
                 settings,
                 root,
@@ -324,8 +341,9 @@ impl Bridge {
             .await
             .map_err(protocol)?;
         }
-        let authorization = authorization
-            .ok_or_else(|| Error::PermissionDenied("请先显式完成MCP OAuth授权".into()))?;
+        let authorization = authorization.ok_or_else(|| {
+            Error::PermissionDenied("请先显式完成MCP OAuth授权".into())
+        })?;
         self.authorization
             .borrow_mut()
             .insert(server.clone(), authorization.clone());
@@ -347,13 +365,23 @@ impl Bridge {
                 },
                 authorization: transport.authorization,
             };
-            Session::connect_http_with_client(settings, transport, cancel, self.notify.clone())
-                .await
-                .map_err(protocol)?
+            Session::connect_http_with_client(
+                settings,
+                transport,
+                cancel,
+                self.notify.clone(),
+            )
+            .await
+            .map_err(protocol)?
         } else {
-            Session::connect_http_with_client(settings, transport, cancel, self.notify.clone())
-                .await
-                .map_err(protocol)?
+            Session::connect_http_with_client(
+                settings,
+                transport,
+                cancel,
+                self.notify.clone(),
+            )
+            .await
+            .map_err(protocol)?
         };
         self.accept_audited(server, session, cancel, port).await
     }
@@ -366,9 +394,10 @@ impl Bridge {
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolSpec>> {
         self.check_identity(&server)?;
-        let session = Session::connect_notifying(settings, cancel, self.notify.clone())
-            .await
-            .map_err(protocol)?;
+        let session =
+            Session::connect_notifying(settings, cancel, self.notify.clone())
+                .await
+                .map_err(protocol)?;
         self.accept(server, session, cancel).await
     }
 
@@ -420,18 +449,16 @@ impl Bridge {
 
     /// 显式批准当前候选；remote hints永远不能成为自动授权规则。
     pub fn approve(&self, server: &str) -> Result<Vec<ToolSpec>> {
-        let tools = self
-            .tools
-            .as_ref()
-            .ok_or_else(|| Error::InvalidTransition("外置MCP须使用受管异步批准".into()))?;
+        let tools = self.tools.as_ref().ok_or_else(|| {
+            Error::InvalidTransition("外置MCP须使用受管异步批准".into())
+        })?;
         let mut servers = self.servers.borrow_mut();
         let connected = servers
             .get_mut(server)
             .ok_or_else(|| Error::Unknown("MCP服务器".into()))?;
-        let guard = connected
-            .session
-            .try_read()
-            .map_err(|_| Error::InvalidTransition("MCP服务器正在退役".into()))?;
+        let guard = connected.session.try_read().map_err(|_| {
+            Error::InvalidTransition("MCP服务器正在退役".into())
+        })?;
         let session = guard.as_ref().ok_or(Error::Interrupted)?;
         if session.catalog_revision() != connected.revision.get() {
             return Err(Error::InvalidTransition("MCP候选目录已失效".into()));
@@ -466,7 +493,11 @@ impl Bridge {
     }
 
     /// 刷新候选；删除和修改立即撤销旧回执，新增项等待approve。
-    pub async fn refresh(&self, server: &str, cancel: &CancellationToken) -> Result<Vec<ToolSpec>> {
+    pub async fn refresh(
+        &self,
+        server: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
         let slot = self.slot(server)?;
         let guard = slot.read().await;
         let session = guard.as_ref().ok_or(Error::Interrupted)?;
@@ -477,11 +508,12 @@ impl Bridge {
         }
         let (specs, changed) = {
             let mut servers = self.servers.borrow_mut();
-            let connected = servers.get_mut(server).ok_or(Error::Interrupted)?;
+            let connected =
+                servers.get_mut(server).ok_or(Error::Interrupted)?;
             let changed = connected.candidates != candidates;
-            connected
-                .registrations
-                .retain(|remote, _| candidates.get(remote) == connected.candidates.get(remote));
+            connected.registrations.retain(|remote, _| {
+                candidates.get(remote) == connected.candidates.get(remote)
+            });
             let specs = candidates.values().cloned().collect();
             connected.candidates = candidates;
             connected.revision.set(revision);
@@ -515,7 +547,8 @@ impl Bridge {
                 _ = cancel.cancelled() => break,
                 _ = self.notify.notified() => {}
             }
-            let servers: Vec<_> = self.servers.borrow().keys().cloned().collect();
+            let servers: Vec<_> =
+                self.servers.borrow().keys().cloned().collect();
             for server in servers {
                 if cancel.is_cancelled() {
                     return;
@@ -604,16 +637,20 @@ pub(crate) async fn discover(
         let page = session.tool_page(params, cancel).await.map_err(protocol)?;
         for tool in page.tools {
             if tools.len() >= 1024 || tools.contains_key(tool.name.as_ref()) {
-                return Err(Error::Configuration("MCP工具目录重复或超限".into()));
+                return Err(Error::Configuration(
+                    "MCP工具目录重复或超限".into(),
+                ));
             }
             let mut input = Value::Object((*tool.input_schema).clone());
-            if input
-                .get("$schema")
-                .is_some_and(|dialect| dialect != "https://json-schema.org/draft/2020-12/schema")
-            {
-                return Err(Error::Configuration("MCP Schema方言未支持".into()));
+            if input.get("$schema").is_some_and(|dialect| {
+                dialect != "https://json-schema.org/draft/2020-12/schema"
+            }) {
+                return Err(Error::Configuration(
+                    "MCP Schema方言未支持".into(),
+                ));
             }
-            input["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+            input["$schema"] =
+                json!("https://json-schema.org/draft/2020-12/schema");
             magumu_agent::schema::check_schema(&input)?;
             let output = match tool.output_schema {
                 Some(schema) => json!({
@@ -671,7 +708,11 @@ struct RemoteTool {
     audit: Option<crate::audit::Port>,
 }
 impl Tool for RemoteTool {
-    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>> {
         let pending = self.execute_content(context, args);
         Box::pin(async move { pending.await.map(|output| output.value) })
     }
@@ -692,11 +733,11 @@ impl Tool for RemoteTool {
             if session.catalog_revision() != revision.get() {
                 return Err(Error::ToolUnavailable("MCP目录已失效".into()));
             }
-            let arguments = args
-                .as_object()
-                .cloned()
-                .ok_or_else(|| Error::InvalidArguments("MCP参数须为对象".into()))?;
-            let params = CallToolRequestParams::new(remote).with_arguments(arguments);
+            let arguments = args.as_object().cloned().ok_or_else(|| {
+                Error::InvalidArguments("MCP参数须为对象".into())
+            })?;
+            let params =
+                CallToolRequestParams::new(remote).with_arguments(arguments);
             let _audit = match audit {
                 Some(port) => Some(
                     port.correlate(

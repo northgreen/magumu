@@ -50,7 +50,8 @@ fn invoke(
     _: composition_native::sdk::Host,
     method: String,
     mut arguments: Vec<composition_native::Wire>,
-) -> composition_native::sdk::NativeFuture<composition_native::sdk::NativeEffect> {
+) -> composition_native::sdk::NativeFuture<composition_native::sdk::NativeEffect>
+{
     use composition_native::typed::NativeValue;
     Box::pin(async move {
         if arguments.len() != 1 {

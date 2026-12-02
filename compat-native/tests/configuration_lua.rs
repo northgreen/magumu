@@ -4,7 +4,8 @@ use composition_config::Definition;
 use composition_host::{
     Application, PreparedAssembly,
     configuration::{
-        self, CONTROL, ConfigurationBinder, ConfigurationControlClient, export_binder_slot,
+        self, CONTROL, ConfigurationBinder, ConfigurationControlClient,
+        export_binder_slot,
     },
 };
 use serde_json::json;
@@ -38,7 +39,8 @@ async fn exercise() {
     control
         .register(
             schema,
-            composition_compat::Data::from_json(json!({"label":"lua-value"})).unwrap(),
+            composition_compat::Data::from_json(json!({"label":"lua-value"}))
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -76,15 +78,19 @@ async fn exercise() {
     let endpoint = composition_lua::LuaJit
         .load(&app.executor(), &definition)
         .unwrap();
-    let prepared = PreparedAssembly::native(definition, &app.interfaces(), move |owner, _| {
-        let endpoint = endpoint.clone();
-        Box::pin(async move {
-            let value = owner
-                .invoke(endpoint, composition_compat::Value::Null)
-                .await?;
-            Ok(composition_compat::Effect::read(value))
-        })
-    })
+    let prepared = PreparedAssembly::native(
+        definition,
+        &app.interfaces(),
+        move |owner, _| {
+            let endpoint = endpoint.clone();
+            Box::pin(async move {
+                let value = owner
+                    .invoke(endpoint, composition_compat::Value::Null)
+                    .await?;
+                Ok(composition_compat::Effect::read(value))
+            })
+        },
+    )
     .unwrap();
     let installed = app.install_prepared(prepared).await.unwrap();
     installed.retire().await.unwrap();

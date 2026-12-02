@@ -36,7 +36,8 @@ impl Secrets {
             .fold(text.to_owned(), |text, key| text.replace(key, "[REDACTED]"))
     }
 }
-static SECRETS: LazyLock<RwLock<Secrets>> = LazyLock::new(|| RwLock::new(Secrets::default()));
+static SECRETS: LazyLock<RwLock<Secrets>> =
+    LazyLock::new(|| RwLock::new(Secrets::default()));
 pub(super) fn register(value: &str) -> Result<()> {
     SECRETS
         .write()
@@ -56,11 +57,18 @@ struct Sources {
     bytes: usize,
 }
 impl Sources {
-    fn bind(&mut self, key: [u8; 32], bytes: usize, value: Credentials) -> Result<Credentials> {
+    fn bind(
+        &mut self,
+        key: [u8; 32],
+        bytes: usize,
+        value: Credentials,
+    ) -> Result<Credentials> {
         if let Some(known) = self.values.get(&key) {
             return Ok(known.clone());
         }
-        if self.values.len() >= MAX_SOURCES || bytes > MAX_SOURCE_BYTES.saturating_sub(self.bytes) {
+        if self.values.len() >= MAX_SOURCES
+            || bytes > MAX_SOURCE_BYTES.saturating_sub(self.bytes)
+        {
             return Err(failure(CredentialFailure::RegistryFull));
         }
         self.bytes += bytes;
@@ -87,7 +95,11 @@ pub(super) fn shared(
     let mut sources = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
     sources.bind(key, bytes, credentials)
 }
-fn identity(provider: &str, endpoint: &str, credentials: &Credentials) -> ([u8; 32], usize) {
+fn identity(
+    provider: &str,
+    endpoint: &str,
+    credentials: &Credentials,
+) -> ([u8; 32], usize) {
     let mut hash = Sha256::new();
     let mut bytes = 0;
     let mut part = |value: &[u8]| {
@@ -175,17 +187,24 @@ mod tests {
                 Some(CredentialSource::Literal(format!("key-{index}"))),
             )
             .unwrap();
-            let (key, bytes) = identity("provider", "http://local", &credentials);
+            let (key, bytes) =
+                identity("provider", "http://local", &credentials);
             sources.bind(key, bytes, credentials).unwrap();
         }
-        let existing =
-            Credentials::new(None, Some(CredentialSource::Literal("key-0".into()))).unwrap();
+        let existing = Credentials::new(
+            None,
+            Some(CredentialSource::Literal("key-0".into())),
+        )
+        .unwrap();
         let (key, bytes) = identity("provider", "http://local", &existing);
         let before = sources.bytes;
         sources.bind(key, bytes, existing).unwrap();
         assert_eq!(sources.bytes, before);
-        let new =
-            Credentials::new(None, Some(CredentialSource::Literal("new-key".into()))).unwrap();
+        let new = Credentials::new(
+            None,
+            Some(CredentialSource::Literal("new-key".into())),
+        )
+        .unwrap();
         let (key, bytes) = identity("provider", "http://local", &new);
         assert!(matches!(
             sources.bind(key, bytes, new),
@@ -198,8 +217,10 @@ mod tests {
                 argv: vec![format!("program-{index}"), "argument".repeat(4096)],
                 timeout_ms: 1000,
             });
-            let credentials = Credentials::new(None, Some(declaration)).unwrap();
-            let (key, bytes) = identity("provider", "http://local", &credentials);
+            let credentials =
+                Credentials::new(None, Some(declaration)).unwrap();
+            let (key, bytes) =
+                identity("provider", "http://local", &credentials);
             if let Err(error) = bytes_limited.bind(key, bytes, credentials) {
                 assert_eq!(error, failure(CredentialFailure::RegistryFull));
                 assert!(bytes_limited.values.len() < MAX_SOURCES);
@@ -236,13 +257,16 @@ mod tests {
         for index in 0..MAX_SECRETS {
             register(&format!("{prefix}-{index:04}")).unwrap();
         }
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let model = crate::HttpModel::new(&crate::HttpModelSettings {
             name: "full".into(),
             model: "local".into(),
             endpoint: format!("http://{}/test", listener.local_addr().unwrap()),
             api_key_env: None,
-            api_key: Some(CredentialSource::Literal(format!("{prefix}-new-secret"))),
+            api_key: Some(CredentialSource::Literal(format!(
+                "{prefix}-new-secret"
+            ))),
             timeouts: crate::ModelTimeouts {
                 response_headers_ms: Some(100),
                 ..crate::ModelTimeouts::default()
@@ -266,9 +290,12 @@ mod tests {
             .await;
         assert_eq!(result, Err(failure(CredentialFailure::RegistryFull)));
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(20), listener.accept())
-                .await
-                .is_err()
+            tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                listener.accept()
+            )
+            .await
+            .is_err()
         );
         assert_eq!(redact(&format!("{prefix}-0000")), "[REDACTED]");
     }

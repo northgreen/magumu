@@ -24,7 +24,8 @@ impl RoleDeclarations {
         let mut declarations = Vec::with_capacity(roles.len());
         for role in roles {
             let current = complete(role)?;
-            let original = self.resolved.iter().position(|old| old.name == role.name);
+            let original =
+                self.resolved.iter().position(|old| old.name == role.name);
             let declaration = match original {
                 Some(index) if complete(&self.resolved[index])? == current => {
                     self.raw[index].clone()
@@ -51,7 +52,8 @@ impl RoleDeclarations {
     fn resolve_document(document: Value, loaded: &[Role]) -> Result<Self> {
         let raw: Vec<RawRole> = serde_json::from_value(document.clone())
             .map_err(|error| Error::Configuration(error.to_string()))?;
-        let mut roles: Vec<Role> = resolve(&raw)?.into_iter().map(|role| role.role).collect();
+        let mut roles: Vec<Role> =
+            resolve(&raw)?.into_iter().map(|role| role.role).collect();
         for role in &mut roles {
             if let Some(path) = &role.system_prompt_file
                 && let Some(source) = loaded.iter().find(|source| {
@@ -70,8 +72,8 @@ impl RoleDeclarations {
 }
 
 fn complete(role: &Role) -> Result<Value> {
-    let mut value =
-        serde_json::to_value(role).map_err(|error| Error::Configuration(error.to_string()))?;
+    let mut value = serde_json::to_value(role)
+        .map_err(|error| Error::Configuration(error.to_string()))?;
     let object = value.as_object_mut().expect("Role序列化为对象");
     object.retain(|_, value| !value.is_null());
     if object.contains_key("system_prompt_file") {
@@ -87,7 +89,8 @@ impl super::super::declarations::AgentSettings {
     /// 保存自动采用同一规则；执行前调用本方法可立即刷新内存后代。
     pub fn sync_role_declarations(&mut self) -> Result<()> {
         let document = self.role_declarations.document(&self.roles)?;
-        self.role_declarations = RoleDeclarations::resolve_document(document, &self.roles)?;
+        self.role_declarations =
+            RoleDeclarations::resolve_document(document, &self.roles)?;
         self.roles = self.role_declarations.resolved.clone();
         Ok(())
     }
@@ -97,7 +100,9 @@ impl super::super::declarations::AgentSettings {
         let mut document = self.role_declarations.document(&self.roles)?;
         let values = document.as_array_mut().expect("角色声明数组");
         let mut declaration = complete(&role)?;
-        if let Some(value) = values.iter_mut().find(|value| value["name"] == role.name) {
+        if let Some(value) =
+            values.iter_mut().find(|value| value["name"] == role.name)
+        {
             if let Some(parent) = value.get("extends") {
                 declaration["extends"] = parent.clone();
             }
@@ -107,13 +112,18 @@ impl super::super::declarations::AgentSettings {
         }
         let mut loaded = self.roles.clone();
         loaded.insert(0, role);
-        self.role_declarations = RoleDeclarations::resolve_document(document, &loaded)?;
+        self.role_declarations =
+            RoleDeclarations::resolve_document(document, &loaded)?;
         self.roles = self.role_declarations.resolved.clone();
         Ok(())
     }
 
     /// 提示词更新仅覆盖提示词来源，保留工具及权限的继承方式。
-    pub(crate) fn patch_role_prompt(&mut self, name: &str, prompt: String) -> Result<()> {
+    pub(crate) fn patch_role_prompt(
+        &mut self,
+        name: &str,
+        prompt: String,
+    ) -> Result<()> {
         let mut document = self.role_declarations.document(&self.roles)?;
         let value = document
             .as_array_mut()
@@ -124,7 +134,8 @@ impl super::super::declarations::AgentSettings {
         let object = value.as_object_mut().expect("角色声明对象");
         object.remove("system_prompt_file");
         object.insert("system_prompt".into(), prompt.into());
-        self.role_declarations = RoleDeclarations::resolve_document(document, &self.roles)?;
+        self.role_declarations =
+            RoleDeclarations::resolve_document(document, &self.roles)?;
         self.roles = self.role_declarations.resolved.clone();
         Ok(())
     }

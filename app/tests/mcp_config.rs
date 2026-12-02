@@ -5,7 +5,8 @@ use serde_json::json;
 
 #[test]
 fn effective_source_catalog_accepts_declared_stdio_server() {
-    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut document =
+        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     document["roles"] = json!([{"name": "reader", "system_prompt": "fixture",
         "tools": []}]);
     document["mcp"] = json!({"servers": {"local": {"connection": {
@@ -15,7 +16,8 @@ fn effective_source_catalog_accepts_declared_stdio_server() {
     let catalog = magumu::configuration::discovery::catalog(&document).unwrap();
     catalog.compile().unwrap().validate(&document).unwrap();
     magumu_agent::Config::parse(
-        &magumu::configuration::discovery::startup_document(&document).to_string(),
+        &magumu::configuration::discovery::startup_document(&document)
+            .to_string(),
     )
     .unwrap();
 }
@@ -27,7 +29,8 @@ async fn schema_and_reader_agree_on_disabled_strict_server_settings() {
             let app = Application::new();
             app.start().await.unwrap();
             let catalog = Catalog::builtin().unwrap();
-            let definition = catalog.definition("mcp").unwrap().compile().unwrap();
+            let definition =
+                catalog.definition("mcp").unwrap().compile().unwrap();
             let value = json!({"servers": {"sample": {"connection": {
                 "transport": "stdio", "settings": {
                 "command": "must-not-start", "directory": "/tmp",
@@ -35,12 +38,14 @@ async fn schema_and_reader_agree_on_disabled_strict_server_settings() {
                 "environment": {"TOKEN": "MAGUMU_TEST_MISSING_MCP_TOKEN"}
             }}}}});
             definition.validate(&value).unwrap();
-            let mut source = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+            let mut source =
+                serde_json::to_value(magumu_agent::Config::demo()).unwrap();
             source["mcp"] = value.clone();
             let reader = configuration::install(&app, &source).await.unwrap();
             let settings = reader.mcp().await.unwrap();
             assert!(!settings.servers["sample"].enabled);
-            let magumu_mcp::Connection::Stdio(stdio) = &settings.servers["sample"].connection
+            let magumu_mcp::Connection::Stdio(stdio) =
+                &settings.servers["sample"].connection
             else {
                 panic!()
             };
@@ -49,7 +54,8 @@ async fn schema_and_reader_agree_on_disabled_strict_server_settings() {
             invalid["servers"]["sample"]["unknown"] = json!(true);
             assert!(definition.validate(&invalid).is_err());
             let compiled = catalog.compile().unwrap();
-            let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+            let mut document =
+                serde_json::to_value(magumu_agent::Config::demo()).unwrap();
             document["mcp"] = invalid;
             assert!(compiled.validate(&document).is_err());
             app.shutdown().await.unwrap();

@@ -4,7 +4,10 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Ident, Type};
 
-pub(super) fn validate(method: &Method<'_>, signature: &syn::Signature) -> syn::Result<()> {
+pub(super) fn validate(
+    method: &Method<'_>,
+    signature: &syn::Signature,
+) -> syn::Result<()> {
     if method.contextual && !method.neutral {
         return Err(syn::Error::new_spanned(
             signature,
@@ -176,7 +179,11 @@ fn local_export() -> TokenStream {
     }
 }
 
-pub(super) fn client(client: &Ident, ty: &Type, methods: &[TokenStream]) -> TokenStream {
+pub(super) fn client(
+    client: &Ident,
+    ty: &Type,
+    methods: &[TokenStream],
+) -> TokenStream {
     quote! {
         /// 两种部署共享的受检客户端；不重新发现服务或复制业务状态
         #[derive(Clone)]

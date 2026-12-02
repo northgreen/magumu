@@ -43,7 +43,10 @@ fn setup() -> Ui {
     let id = ui
         .desktop
         .windows()
-        .find(|w| ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Conversation)
+        .find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Conversation
+        })
         .unwrap()
         .id;
     ui.focus_window(id).unwrap();
@@ -215,7 +218,10 @@ fn disabled_and_reduced_motion_are_immediate_and_schema_is_strict() {
         serde_json::json!({"scroll":{"duration":20}}),
         serde_json::json!({"scroll":{"reduced_motion":null}}),
     ] {
-        assert!(serde_json::from_value::<magumu_tui::keymap::Config>(value).is_err());
+        assert!(
+            serde_json::from_value::<magumu_tui::keymap::Config>(value)
+                .is_err()
+        );
     }
     let schema = magumu_tui::configuration::keymap_schema();
     assert!(schema.to_string().contains("低运动"));

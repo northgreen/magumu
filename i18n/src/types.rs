@@ -65,7 +65,9 @@ pub struct Message {
 }
 
 /// 一次解析的文字与来源；回退可供检视，不伪装成完整译文。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "ui.locale.formatted", version = 1)]
 pub struct Formatted {
@@ -80,7 +82,9 @@ pub struct Formatted {
 }
 
 /// 资源与格式化错误；只包含身份与约束，不复制用户参数正文。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 #[component_value(name = "ui.locale.error", version = 1)]
 pub enum Error {

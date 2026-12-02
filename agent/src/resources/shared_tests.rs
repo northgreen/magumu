@@ -14,8 +14,10 @@ async fn external_target_is_counted_once_across_workspaces_and_hardlinks() {
                 std::fs::create_dir(path).unwrap();
             }
             std::fs::write(target.join("artifact"), vec![1_u8; 8192]).unwrap();
-            std::fs::hard_link(target.join("artifact"), first.join("alias")).unwrap();
-            std::fs::hard_link(target.join("artifact"), second.join("alias")).unwrap();
+            std::fs::hard_link(target.join("artifact"), first.join("alias"))
+                .unwrap();
+            std::fs::hard_link(target.join("artifact"), second.join("alias"))
+                .unwrap();
             let config = ResourceSettings {
                 shared_roots: vec![target.clone(), target.clone()],
                 filesystem_floor_bytes: NonZeroU64::new(1).unwrap(),
@@ -29,7 +31,8 @@ async fn external_target_is_counted_once_across_workspaces_and_hardlinks() {
                 .await
                 .unwrap();
             let object = scope.require(INTERFACE).await.unwrap();
-            let budget = ResourceBudgetClient::new(object, scope.context()).unwrap();
+            let budget =
+                ResourceBudgetClient::new(object, scope.context()).unwrap();
             let make = |run, path: std::path::PathBuf| Owner {
                 project: "shared".into(),
                 workspace: path.into(),
@@ -40,8 +43,10 @@ async fn external_target_is_counted_once_across_workspaces_and_hardlinks() {
             };
             let one = budget.open(make(1, first)).await.unwrap().unwrap();
             let two = budget.open(make(2, second)).await.unwrap().unwrap();
-            let one = ResourceScopeClient::new(one.object, scope.context()).unwrap();
-            let two = ResourceScopeClient::new(two.object, scope.context()).unwrap();
+            let one =
+                ResourceScopeClient::new(one.object, scope.context()).unwrap();
+            let two =
+                ResourceScopeClient::new(two.object, scope.context()).unwrap();
             one.sample().await.unwrap();
             let status = one.status().await.unwrap().unwrap();
             assert_eq!(status.global_disk.logical_bytes, 8192);

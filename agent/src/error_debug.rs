@@ -96,7 +96,9 @@ impl fmt::Debug for Error {
                 .finish(),
             Self::Knowledge(v) => f.debug_tuple(self.kind()).field(v).finish(),
             Self::Resource(v) => f.debug_tuple(self.kind()).field(v).finish(),
-            Self::PermissionRejected(reason) => f.debug_tuple(self.kind()).field(reason).finish(),
+            Self::PermissionRejected(reason) => {
+                f.debug_tuple(self.kind()).field(reason).finish()
+            }
             Self::Language { backend, message } => f
                 .debug_struct(self.kind())
                 .field("backend", backend)

@@ -72,7 +72,10 @@ async fn explicit_cancel_overrides_pending_pause_and_handoff() {
             };
             let client = start(
                 Config::demo(),
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(model) as Rc<dyn Model>,
+                )]),
                 Tools::default(),
                 Journal::memory(),
                 Snapshot::default(),
@@ -193,7 +196,10 @@ async fn old_tool_snapshot_never_retargets_a_same_named_replacement() {
             config.roles[1].tools.push("test.dynamic".into());
             let client = start(
                 config,
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(model) as Rc<dyn Model>,
+                )]),
                 tools.clone(),
                 Journal::memory(),
                 Snapshot::default(),
@@ -226,7 +232,10 @@ async fn old_tool_snapshot_never_retargets_a_same_named_replacement() {
                 loop {
                     let s = client.snapshot().await.unwrap();
                     if s.turns[&t].execution.state == TaskState::Completed {
-                        assert!(matches!(s.tools[0].error, Some(Error::ToolUnavailable(_))));
+                        assert!(matches!(
+                            s.tools[0].error,
+                            Some(Error::ToolUnavailable(_))
+                        ));
                         assert_ne!(
                             s.runs.values().next().unwrap().requests[0]
                                 .tools
@@ -256,7 +265,8 @@ async fn lagged_event_consumers_can_recover_a_complete_snapshot() {
                 Config::demo(),
                 BTreeMap::from([(
                     "test".into(),
-                    Rc::new(ScriptedModel(RefCell::new(VecDeque::new()))) as Rc<dyn Model>,
+                    Rc::new(ScriptedModel(RefCell::new(VecDeque::new())))
+                        as Rc<dyn Model>,
                 )]),
                 Tools::default(),
                 Journal::memory(),

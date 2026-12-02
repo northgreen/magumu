@@ -22,11 +22,16 @@ pub(super) fn query(namespace: &str, id: &str) -> Message {
 }
 
 pub(super) async fn reader(scope: &Scope) -> LocaleServiceClient {
-    LocaleServiceClient::new(scope.require(INTERFACE).await.unwrap(), scope.context()).unwrap()
+    LocaleServiceClient::new(
+        scope.require(INTERFACE).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
-async fn registered_resources_and_language_changes_follow_separate_capabilities() {
+async fn registered_resources_and_language_changes_follow_separate_capabilities()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_lifecycle())
         .await;
@@ -124,7 +129,10 @@ async fn check_lifecycle() {
     assert_eq!(app.executor().live_endpoints(), 0);
 }
 
-async fn check_failed_registration(client: &LocaleServiceClient, localization: &Localization) {
+async fn check_failed_registration(
+    client: &LocaleServiceClient,
+    localization: &Localization,
+) {
     let before = localization.status().unwrap().revision;
     assert!(matches!(
         client
@@ -202,7 +210,12 @@ fn every_builtin_command_has_a_complete_english_description() {
 fn g4_window_english_palette_search_and_submission_share_target() {
     let mut ui = crate::Ui::new(magumu_agent::Snapshot::default());
     ui.translation.language = Locale::English;
-    crate::actions::execute(&mut ui, "ui.detail.palette", &serde_json::Value::Null).unwrap();
+    crate::actions::execute(
+        &mut ui,
+        "ui.detail.palette",
+        &serde_json::Value::Null,
+    )
+    .unwrap();
     for character in "ui.which_key.toggle".chars() {
         crate::key_action(
             &mut ui,
@@ -219,7 +232,8 @@ fn g4_window_english_palette_search_and_submission_share_target() {
     let projection = crate::render::project_buffer(&ui, buffer);
     assert_eq!(projection.items.len(), 1);
     assert!(projection.items[0].text.contains("ui.which_key.toggle"));
-    crate::key_action(&mut ui, crate::keymap::parse_key("Enter").unwrap()).unwrap();
+    crate::key_action(&mut ui, crate::keymap::parse_key("Enter").unwrap())
+        .unwrap();
     assert!(ui.which_key.enabled_override.is_some());
     assert!(ui.snapshot.runs.is_empty());
 }

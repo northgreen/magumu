@@ -39,32 +39,33 @@ fn diagram_closed_fence_uses_prepared_grid_and_clips_without_wrapping() {
     assert_eq!(grid.lines.len(), 3);
     let narrow = crate::render::blocks::layout_block(grid, 7);
     assert_eq!(narrow.len(), 3, "窄窗口不可重排连线");
-    assert!(
-        narrow
-            .iter()
-            .all(|line| line.spans.iter().map(|s| s.content.width()).sum::<usize>() <= 7)
-    );
+    assert!(narrow.iter().all(|line| {
+        line.spans.iter().map(|s| s.content.width()).sum::<usize>() <= 7
+    }));
     assert_eq!(narrow[1].spans[0].content, "│ Start");
     assert!(
         blocks
             .iter()
             .flat_map(|block| block.lines.iter())
-            .any(|line| line.spans.iter().any(|span| span.content.contains("after")))
+            .any(|line| line
+                .spans
+                .iter()
+                .any(|span| span.content.contains("after")))
     );
 }
 #[test]
-fn diagram_unclosed_or_mismatched_fence_keeps_source_even_for_finished_history() {
+fn diagram_unclosed_or_mismatched_fence_keeps_source_even_for_finished_history()
+{
     for suffix in ["", "~~~\n", "``\n"] {
         let source = format!("```mermaid\nflowchart LR\n A-->B\n{suffix}");
         for live in [false, true] {
             let blocks = render_diagrams(&source, live, Some(fixtures()));
             assert!(blocks.iter().all(|block| !block.clip_grid));
-            assert!(
-                blocks
-                    .iter()
-                    .flat_map(|block| block.lines.iter())
-                    .any(|line| line.spans.iter().any(|span| span.content.contains("A-->B")))
-            );
+            assert!(blocks.iter().flat_map(|block| block.lines.iter()).any(
+                |line| {
+                    line.spans.iter().any(|span| span.content.contains("A-->B"))
+                }
+            ));
         }
     }
 }

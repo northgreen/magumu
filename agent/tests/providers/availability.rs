@@ -11,7 +11,8 @@ fn credential_environment_cases_are_process_isolated() {
         ("blank", Some(" \t\n")),
         ("ready", Some(SENTINEL)),
     ] {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut command =
+            std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "availability::environment_case", "--ignored"])
             .env("MAGUMU_PROVIDER_CASE", mode)
@@ -106,16 +107,19 @@ async fn run_case() {
     };
     let events = generate(models[expected].clone()).await.unwrap();
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, ModelEvent::Text(text) if text == "ok"))
+        events.iter().any(
+            |event| matches!(event, ModelEvent::Text(text) if text == "ok")
+        )
     );
     server.await.unwrap();
     drop(models);
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
 }
-async fn check_configuration_errors(app: &Application, provider: &ProviderConfig) {
+async fn check_configuration_errors(
+    app: &Application,
+    provider: &ProviderConfig,
+) {
     let mut bad = provider.clone();
     bad.adapter = "unknown-adapter".into();
     assert!(matches!(
@@ -135,7 +139,11 @@ async fn check_configuration_errors(app: &Application, provider: &ProviderConfig
         Err(Error::Configuration(_))
     ));
     assert!(matches!(
-        components::providers::install(app, &[provider.clone(), provider.clone()]).await,
+        components::providers::install(
+            app,
+            &[provider.clone(), provider.clone()]
+        )
+        .await,
         Err(Error::Configuration(_))
     ));
     let mut bad = provider.clone();

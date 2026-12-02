@@ -17,7 +17,8 @@ mod fixture;
 fn isolated_steps_keep_host_responsive_and_drain_before_unload() {
     let mut fixture = fixture::Fixture::new();
     assert!(fixture.directory().exists());
-    let (path, _) = fixture.build("isolated", include_str!("fixtures/isolated.rs"));
+    let (path, _) =
+        fixture.build("isolated", include_str!("fixtures/isolated.rs"));
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -45,11 +45,16 @@ impl LaunchSettings {
             ));
         }
         if self.no_log && self.log_directory.is_some() {
-            return Err(Error::Configuration("--no-log 与 --log-dir 互斥".into()));
+            return Err(Error::Configuration(
+                "--no-log 与 --log-dir 互斥".into(),
+            ));
         }
-        tracing_subscriber::filter::LevelFilter::from_str(&self.log_level).map_err(|_| {
-            Error::Configuration("--log-level 必须为 off/error/warn/info/debug/trace".into())
-        })?;
+        tracing_subscriber::filter::LevelFilter::from_str(&self.log_level)
+            .map_err(|_| {
+                Error::Configuration(
+                    "--log-level 必须为 off/error/warn/info/debug/trace".into(),
+                )
+            })?;
         Ok(())
     }
 }

@@ -32,7 +32,8 @@ impl Peer {
         })
         .await
         .unwrap();
-        let base = std::fs::read_to_string(root.path().join("address")).unwrap();
+        let base =
+            std::fs::read_to_string(root.path().join("address")).unwrap();
         Self { root, child, base }
     }
     pub fn settings(&self) -> serde_json::Value {
@@ -44,7 +45,12 @@ impl Peer {
             }}
         })
     }
-    pub async fn exercise(&self, client: &ManagementClient, tools: &Tools, root: &Path) {
+    pub async fn exercise(
+        &self,
+        client: &ManagementClient,
+        tools: &Tools,
+        root: &Path,
+    ) {
         let url = client.login("oauth".into()).await.unwrap().unwrap();
         let browser = reqwest::Client::builder()
             .no_proxy()
@@ -68,7 +74,10 @@ impl Peer {
         .await
         .unwrap();
         tokio::time::sleep(Duration::from_millis(1200)).await;
-        assert_eq!(client.open("oauth".into()).await.unwrap().unwrap().len(), 1);
+        assert_eq!(
+            client.open("oauth".into()).await.unwrap().unwrap().len(),
+            1
+        );
         let specs = client.approve("oauth".into()).await.unwrap().unwrap();
         assert_eq!(specs.len(), 1);
         let context = ToolContext {
@@ -86,10 +95,14 @@ impl Peer {
             .unwrap();
         client.logout("oauth".into()).await.unwrap().unwrap();
         assert!(!tools.available(&specs[0]));
-        let events = std::fs::read_to_string(self.root.path().join("events.jsonl")).unwrap();
+        let events =
+            std::fs::read_to_string(self.root.path().join("events.jsonl"))
+                .unwrap();
         let events = events
             .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             events

@@ -19,7 +19,8 @@ fn definition(name: &str) -> Definition {
     }
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn non_send_factories_inverses_and_cancelled_waiters_stay_on_owner_thread() {
+async fn non_send_factories_inverses_and_cancelled_waiters_stay_on_owner_thread()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let owner = thread::current().id();
@@ -46,7 +47,9 @@ async fn non_send_factories_inverses_and_cancelled_waiters_stay_on_owner_thread(
             // request cannot strand an owner's in-flight counter.
             for _ in 0..16 {
                 let clone = ctx.clone();
-                let waiter = tokio::task::spawn_local(async move { clone.pin_installed().await });
+                let waiter = tokio::task::spawn_local(async move {
+                    clone.pin_installed().await
+                });
                 tokio::task::yield_now().await;
                 waiter.abort();
                 let _ = waiter.await;
@@ -79,8 +82,9 @@ async fn non_send_factories_inverses_and_cancelled_waiters_stay_on_owner_thread(
                     })
                 })
                 .unwrap();
-            let call =
-                tokio::task::spawn_local(async move { ctx.invoke(endpoint, Value::Null).await });
+            let call = tokio::task::spawn_local(async move {
+                ctx.invoke(endpoint, Value::Null).await
+            });
             entered.notified().await;
             assert!(matches!(ex.close().await, Err(Error::ResidualEffects(_))));
             call.abort();
@@ -100,7 +104,8 @@ async fn non_send_factories_inverses_and_cancelled_waiters_stay_on_owner_thread(
 }
 
 #[tokio::test]
-async fn dynamic_interface_identities_do_not_collide_or_leak_names_to_static_memory() {
+async fn dynamic_interface_identities_do_not_collide_or_leak_names_to_static_memory()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let ex = LocalExecutor::new();
@@ -131,7 +136,9 @@ async fn dynamic_interface_identities_do_not_collide_or_leak_names_to_static_mem
                             ctx.provide(
                                 &name,
                                 local.endpoint(|_, arg| {
-                                    Box::pin(async move { Ok(Effect::read(arg)) })
+                                    Box::pin(
+                                        async move { Ok(Effect::read(arg)) },
+                                    )
                                 })?,
                             )
                             .await?;

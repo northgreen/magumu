@@ -112,9 +112,11 @@ async fn inactive_provisions_are_reserved_and_cycles_are_explained() {
         .unwrap();
     let duplicate = rt
         .insert(
-            component("duplicate", ComponentSpec::new().provide(A), |_| async {
-                Ok(())
-            }),
+            component(
+                "duplicate",
+                ComponentSpec::new().provide(A),
+                |_| async { Ok(()) },
+            ),
             View::default(),
         )
         .await;
@@ -189,7 +191,11 @@ async fn parent_retirement_cascades_and_removal_is_children_first() {
                 async move {
                     let child = ctx
                         .spawn(
-                            component("child", ComponentSpec::new(), |_| async { Ok(()) }),
+                            component(
+                                "child",
+                                ComponentSpec::new(),
+                                |_| async { Ok(()) },
+                            ),
                             ctx.view(),
                         )
                         .await?;

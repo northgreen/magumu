@@ -68,21 +68,32 @@ impl PortableAssembly for Authority {
     }
 }
 
-async fn activate(ctx: CallContext, marker: String) -> Result<CallEffect<Value>> {
+async fn activate(
+    ctx: CallContext,
+    marker: String,
+) -> Result<CallEffect<Value>> {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(marker)
-        .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
-    writeln!(file, "initialize")
-        .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+        .map_err(|error| {
+            composition_compat::Error::Script(error.to_string())
+        })?;
+    writeln!(file, "initialize").map_err(|error| {
+        composition_compat::Error::Script(error.to_string())
+    })?;
     let object = ctx.publish(Rc::new(Authority))?;
     Ok(CallEffect::read(Value::List(vec![object.into_value()])))
 }
 
 /// 被直接或嵌套签发的对象接口
 pub struct Leaf;
-#[component_interface(namespace = "revoke", name = "leaf", version = 1, portable)]
+#[component_interface(
+    namespace = "revoke",
+    name = "leaf",
+    version = 1,
+    portable
+)]
 impl Leaf {
     /// 撤权前的实际对象调用
     pub fn ping(&self) -> Result<String> {

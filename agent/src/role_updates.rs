@@ -1,5 +1,7 @@
 //! 角色图以候选方式重算，全部校验通过后在 Actor 内原子发布。
-use crate::{Error, Id, Result, Role, coordinator::Engine, declarations::AgentSettings};
+use crate::{
+    Error, Id, Result, Role, coordinator::Engine, declarations::AgentSettings,
+};
 
 impl Engine {
     /// 保留配置角色顺序，按身份合入当前有效值；新增角色追加。
@@ -24,7 +26,11 @@ impl Engine {
         self.commit_role_settings(candidate)
     }
 
-    pub(crate) fn update_role_prompt(&mut self, name: &str, prompt: String) -> Result<Id> {
+    pub(crate) fn update_role_prompt(
+        &mut self,
+        name: &str,
+        prompt: String,
+    ) -> Result<Id> {
         let mut candidate = self.current_role_settings();
         candidate.patch_role_prompt(name, prompt)?;
         self.commit_role_settings(candidate)

@@ -88,7 +88,10 @@ impl ApprovalPolicy {
             ApprovalScope::Agent(id) => self.agents.get(id),
         }
     }
-    pub(crate) fn settings_mut(&mut self, scope: &ApprovalScope) -> &mut ApprovalSettings {
+    pub(crate) fn settings_mut(
+        &mut self,
+        scope: &ApprovalScope,
+    ) -> &mut ApprovalSettings {
         match scope {
             ApprovalScope::Workspace => &mut self.workspace,
             ApprovalScope::Agent(id) => self.agents.entry(*id).or_default(),
@@ -104,7 +107,8 @@ impl ApprovalPolicy {
     }
     /// 返回工作区与 agent 局部规则总数，不表示规则当前一定匹配
     pub fn rule_count(&self, agent: Id) -> usize {
-        self.workspace.rules.len() + self.agents.get(&agent).map_or(0, |s| s.rules.len())
+        self.workspace.rules.len()
+            + self.agents.get(&agent).map_or(0, |s| s.rules.len())
     }
 }
 pub(crate) fn compile_rule(tool: &str, pattern: &str) -> Result<Regex> {
@@ -129,25 +133,39 @@ pub(crate) fn compile_rule(tool: &str, pattern: &str) -> Result<Regex> {
 #[derive(Default)]
 pub(crate) struct ApprovalMatcher(BTreeMap<Id, Regex>);
 impl ApprovalMatcher {
-    pub fn compile(policy: &ApprovalPolicy, agents: &BTreeMap<Id, Agent>) -> Result<Self> {
+    pub fn compile(
+        policy: &ApprovalPolicy,
+        agents: &BTreeMap<Id, Agent>,
+    ) -> Result<Self> {
         let mut output = Self::default();
-        for settings in std::iter::once(&policy.workspace).chain(policy.agents.values()) {
+        for settings in
+            std::iter::once(&policy.workspace).chain(policy.agents.values())
+        {
             if settings.rules.len() > 128 {
-                return Err(Error::Configuration("每个范围最多128条自动授权规则".into()));
+                return Err(Error::Configuration(
+                    "每个范围最多128条自动授权规则".into(),
+                ));
             }
             for rule in &settings.rules {
                 if rule.id == 0
                     || output
                         .0
-                        .insert(rule.id, compile_rule(&rule.tool, &rule.pattern)?)
+                        .insert(
+                            rule.id,
+                            compile_rule(&rule.tool, &rule.pattern)?,
+                        )
                         .is_some()
                 {
-                    return Err(Error::Configuration("自动授权规则ID重复或无效".into()));
+                    return Err(Error::Configuration(
+                        "自动授权规则ID重复或无效".into(),
+                    ));
                 }
             }
         }
         if policy.agents.keys().any(|id| !agents.contains_key(id)) {
-            return Err(Error::Configuration("授权策略引用不存在的agent".into()));
+            return Err(Error::Configuration(
+                "授权策略引用不存在的agent".into(),
+            ));
         }
         Ok(output)
     }
@@ -159,7 +177,9 @@ impl ApprovalMatcher {
         args: &serde_json::Value,
     ) -> Option<ApprovalSource> {
         if policy.yolo(agent) {
-            let scope = if policy.agents.get(&agent).and_then(|s| s.yolo) == Some(true) {
+            let scope = if policy.agents.get(&agent).and_then(|s| s.yolo)
+                == Some(true)
+            {
                 ApprovalScope::Agent(agent)
             } else {
                 ApprovalScope::Workspace
@@ -167,7 +187,8 @@ impl ApprovalMatcher {
             return Some(ApprovalSource::Yolo { scope });
         }
         // 稳定紧凑JSON保留参数边界，绝不把program/args拼成shell字符串
-        let input = serde_json::to_string(&crate::json_order::sorted(args)).ok()?;
+        let input =
+            serde_json::to_string(&crate::json_order::sorted(args)).ok()?;
         for (scope, settings) in [
             (ApprovalScope::Agent(agent), policy.agents.get(&agent)),
             (ApprovalScope::Workspace, Some(&policy.workspace)),
@@ -175,9 +196,15 @@ impl ApprovalMatcher {
             if let Some(settings) = settings {
                 for rule in &settings.rules {
                     if rule.tool == tool
-                        && self.0.get(&rule.id).is_some_and(|re| re.is_match(&input))
+                        && self
+                            .0
+                            .get(&rule.id)
+                            .is_some_and(|re| re.is_match(&input))
                     {
-                        return Some(ApprovalSource::Rule { scope, id: rule.id });
+                        return Some(ApprovalSource::Rule {
+                            scope,
+                            id: rule.id,
+                        });
                     }
                 }
             }
@@ -202,7 +229,11 @@ impl crate::coordinator::Engine {
         }
         Ok(())
     }
-    pub(crate) fn set_yolo(&mut self, scope: ApprovalScope, enabled: bool) -> Result<Id> {
+    pub(crate) fn set_yolo(
+        &mut self,
+        scope: ApprovalScope,
+        enabled: bool,
+    ) -> Result<Id> {
         self.check_approval_revision()?;
         self.check_approval_scope(&scope)?;
         // 工作区命令明确作用于所有agent；清除既有局部开关，保留各自正则规则
@@ -282,18 +313,18 @@ impl crate::coordinator::Engine {
             .source(&self.snapshot.approval, agent, tool, args)
     }
     pub(crate) fn refresh_approval_policy(&mut self) -> Result<()> {
-        let revision = self
-            .snapshot
-            .approval
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidTransition("权限修订耗尽".into()))?;
+        let revision =
+            self.snapshot.approval.revision.checked_add(1).ok_or_else(
+                || Error::InvalidTransition("权限修订耗尽".into()),
+            )?;
         let permission_matcher = crate::permission::PolicyMatcher::compile(
             &self.snapshot.approval,
             &self.config.permissions,
         )?;
-        let approval_matcher =
-            ApprovalMatcher::compile(&self.snapshot.approval, &self.snapshot.agents)?;
+        let approval_matcher = ApprovalMatcher::compile(
+            &self.snapshot.approval,
+            &self.snapshot.agents,
+        )?;
         self.snapshot.approval.revision = revision;
         self.cancel_btw_on_policy_change();
         self.permission_matcher = permission_matcher;
@@ -306,7 +337,8 @@ impl crate::coordinator::Engine {
             .map(|(id, (spec, call))| (*id, spec.clone(), call.clone()))
             .collect::<Vec<_>>();
         for (id, spec, call) in waiting {
-            if let Err(error) = self.refresh_pending_approval(id, &spec, &call) {
+            if let Err(error) = self.refresh_pending_approval(id, &spec, &call)
+            {
                 // 新策略已发布：参数匹配失败属于本次调用，结束该等待。
                 self.reject_pending_approval(id, error);
             }
@@ -325,7 +357,12 @@ impl crate::coordinator::Engine {
         }
     }
 
-    fn refresh_pending_approval(&mut self, id: Id, spec: &ToolSpec, call: &ToolCall) -> Result<()> {
+    fn refresh_pending_approval(
+        &mut self,
+        id: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<()> {
         let Some(interaction) = self.snapshot.interactions.get(&id) else {
             return Ok(());
         };
@@ -359,7 +396,9 @@ impl crate::coordinator::Engine {
             );
             return Ok(());
         }
-        if let Some(source) = self.automatic_permission_source(run, spec, call)? {
+        if let Some(source) =
+            self.automatic_permission_source(run, spec, call)?
+        {
             self.answer(id, "allow".into())?;
             self.record_auto_grant(run, &call.id, &spec.name, source);
         }
@@ -414,7 +453,9 @@ impl ApprovalSource {
                 format!("字段策略 {rule:?} / {source} / revision {revision}")
             }
             Self::Yolo { scope } => format!("YOLO / {}", scope.label()),
-            Self::Rule { scope, id } => format!("正则规则 #{id} / {}", scope.label()),
+            Self::Rule { scope, id } => {
+                format!("正则规则 #{id} / {}", scope.label())
+            }
         }
     }
 }

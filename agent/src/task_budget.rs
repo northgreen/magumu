@@ -54,7 +54,9 @@ impl TaskBudget {
 }
 
 /// 已落盘的保守费用预留；失败、取消及未知供应商用量保留原预留。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, PortableValue,
+)]
 #[component_value(name = "agent.task_usage", version = 1)]
 pub struct TaskUsage {
     /// 所有已准入的真实生成尝试。
@@ -69,7 +71,15 @@ pub struct TaskUsage {
 
 /// 明确耗尽的任务预算维度。
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.task_budget_dimension", version = 1)]
 pub enum TaskBudgetDimension {
@@ -84,7 +94,15 @@ pub enum TaskBudgetDimension {
 }
 /// 完成工具的拒绝原因；参数无法改变目标身份。
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.task_completion_rejection", version = 1)]
 pub enum TaskCompletionRejection {
@@ -100,7 +118,9 @@ pub enum TaskCompletionRejection {
     MixedBatch,
 }
 /// 已通过检查点确认的任务执行完成事实；人工验收仍独立执行。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
+)]
 #[component_value(name = "agent.task_completion", version = 1)]
 pub struct TaskCompletion {
     /// 实际提交者。
@@ -177,10 +197,14 @@ impl Engine {
             Some(limit) => {
                 let remaining = limit.saturating_sub(usage.output_tokens);
                 if retry && output.is_some_and(|cap| cap as u64 > remaining) {
-                    return Err(Error::TaskBudgetExceeded(TaskBudgetDimension::OutputTokens));
+                    return Err(Error::TaskBudgetExceeded(
+                        TaskBudgetDimension::OutputTokens,
+                    ));
                 }
                 if remaining == 0 {
-                    return Err(Error::TaskBudgetExceeded(TaskBudgetDimension::OutputTokens));
+                    return Err(Error::TaskBudgetExceeded(
+                        TaskBudgetDimension::OutputTokens,
+                    ));
                 }
                 Some(
                     output

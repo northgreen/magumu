@@ -15,7 +15,11 @@ impl Drop for CandidateLease {
 }
 
 impl ControlState {
-    pub(super) async fn replace(&self, expected_revision: u64, candidate: u64) -> Result<u64> {
+    pub(super) async fn replace(
+        &self,
+        expected_revision: u64,
+        candidate: u64,
+    ) -> Result<u64> {
         self.check_revision(expected_revision)?;
         let _operation = self.authority.0.operation.lock().await;
         self.check_revision(expected_revision)?;
@@ -57,11 +61,13 @@ impl ControlState {
         for transition in &transitions {
             assembly = transition.retain_inputs(assembly);
         }
-        let definition = assembly.component(app.executor(), app.interfaces())?;
+        let definition =
+            assembly.component(app.executor(), app.interfaces())?;
         let realm = RealmId::new();
         let mut staging = View::default();
         for (name, _) in &graph.providers {
-            staging = staging.isolate_service(app.interfaces().service_key(name)?, realm);
+            staging = staging
+                .isolate_service(app.interfaces().service_key(name)?, realm);
         }
         staging = staging.stage_publication(
             graph
@@ -79,10 +85,10 @@ impl ControlState {
         let mut batch = Vec::new();
         for (name, expected) in &graph.providers {
             let key = app.interfaces().service_key(name)?;
-            let binding = runtime
-                .provider(key, staging.clone())
-                .await?
-                .ok_or_else(|| Error::InvalidDefinition("候选没有发布声明服务".into()))?;
+            let binding =
+                runtime.provider(key, staging.clone()).await?.ok_or_else(
+                    || Error::InvalidDefinition("候选没有发布声明服务".into()),
+                )?;
             batch.push(DiscoveryChange {
                 key,
                 expected: *expected,
@@ -109,7 +115,9 @@ impl ControlState {
         .await;
         let commit = match commit {
             Ok(commit) => commit,
-            Err(error) => return Err(abort_transitions(&mut transitions, error).await),
+            Err(error) => {
+                return Err(abort_transitions(&mut transitions, error).await);
+            }
         };
         lease.root = None;
         let id = self.authority.next_id()?;
@@ -122,13 +130,16 @@ impl ControlState {
             .values()
             .map(|installed| installed.component)
             .collect::<Vec<_>>();
-        let retired_roots =
-            crate::ownership::covered_roots(&ownership, &previous_roots, &commit.displaced);
+        let retired_roots = crate::ownership::covered_roots(
+            &ownership,
+            &previous_roots,
+            &commit.displaced,
+        );
         {
             let mut state = self.authority.0.state.borrow_mut();
-            state
-                .instances
-                .retain(|_, installed| !retired_roots.contains(&installed.component));
+            state.instances.retain(|_, installed| {
+                !retired_roots.contains(&installed.component)
+            });
             state.instances.insert(
                 id,
                 InstalledComponent::mounted(
@@ -144,8 +155,11 @@ impl ControlState {
             state.candidates.remove(&candidate);
             state.revision += 1;
         }
-        for old in crate::ownership::retirement_roots(&ownership, &retired_roots, &commit.displaced)
-        {
+        for old in crate::ownership::retirement_roots(
+            &ownership,
+            &retired_roots,
+            &commit.displaced,
+        ) {
             runtime.request_dispose(old)?;
         }
         for transition in &mut transitions {

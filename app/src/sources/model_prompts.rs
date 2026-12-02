@@ -42,10 +42,9 @@ impl ModelPrompts {
         config: &ConfigSnapshot,
     ) -> SourceResult<Self> {
         let mut explicit = BTreeMap::new();
-        let source = config
-            .winners
-            .get("/providers")
-            .and_then(|path| config.sources.iter().find(|source| &source.path == path));
+        let source = config.winners.get("/providers").and_then(|path| {
+            config.sources.iter().find(|source| &source.path == path)
+        });
         for provider in &config.config.providers {
             for model in &provider.models {
                 if let Some(file) = &model.prompt_file {
@@ -54,7 +53,8 @@ impl ModelPrompts {
                         .unwrap_or_else(|| project.root.clone());
                     // 启动时就验证显式文件，错误不能拖至首次付费请求。
                     let _ = read_section(file, &root)?;
-                    explicit.insert(provider.model_id(model), (file.clone(), root));
+                    explicit
+                        .insert(provider.model_id(model), (file.clone(), root));
                 }
             }
         }
@@ -66,7 +66,12 @@ impl ModelPrompts {
     }
 
     /// 顺序为显式覆盖→可信项目→全局→内置；选择只使用真实 model ID。
-    pub fn select(&self, workspace: &Path, alias: &str, model: &str) -> SourceResult<Selection> {
+    pub fn select(
+        &self,
+        workspace: &Path,
+        alias: &str,
+        model: &str,
+    ) -> SourceResult<Selection> {
         let mut sources = Vec::new();
         if let Some((path, root)) = self.explicit.get(alias) {
             let (section, source) = read_section(path, root)?;
@@ -78,7 +83,8 @@ impl ModelPrompts {
         }
         let filename = magumu_agent::runtime_prompt::model_filename(model);
         let scope = ProjectScope::discover(workspace, workspace, false)?;
-        let project_path = scope.root.join(".magumu/model-prompts").join(&filename);
+        let project_path =
+            scope.root.join(".magumu/model-prompts").join(&filename);
         let global_path = self.global.join("model-prompts").join(&filename);
         let trusted = self.project.trusted && scope.root == self.project.root;
         let mut selected = None;
@@ -86,7 +92,8 @@ impl ModelPrompts {
             (&project_path, &scope.root, trusted),
             (&global_path, &self.global, true),
         ] {
-            let mut source = candidate(path, if allowed { "missing" } else { "untrusted" });
+            let mut source =
+                candidate(path, if allowed { "missing" } else { "untrusted" });
             if allowed {
                 match read_section(path, root) {
                     Ok((section, loaded)) => {
@@ -103,7 +110,9 @@ impl ModelPrompts {
             }
             sources.push(source);
         }
-        if let Some(section) = magumu_agent::runtime_prompt::model_section(model) {
+        if let Some(section) =
+            magumu_agent::runtime_prompt::model_section(model)
+        {
             let mut source = candidate(Path::new(&section.source), "builtin");
             source.digest = section.digest.clone();
             source.bytes = section.text.len() as u64;
@@ -132,7 +141,10 @@ fn candidate(path: &Path, status: &str) -> InstructionSource {
     }
 }
 
-fn read_section(path: &Path, root: &Path) -> SourceResult<(InstructionSection, InstructionSource)> {
+fn read_section(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(InstructionSection, InstructionSource)> {
     let (text, canonical) = read_text(path, root)?;
     if text.trim().is_empty() {
         return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
@@ -154,7 +166,8 @@ mod publication_tests {
     use super::*;
 
     #[tokio::test]
-    async fn empty_explicit_model_aborts_reload_and_success_freezes_before_next_request() {
+    async fn empty_explicit_model_aborts_reload_and_success_freezes_before_next_request()
+     {
         let root = tempfile::tempdir().unwrap();
         let global = root.path().join("global");
         let workspace = root.path().join("workspace");
@@ -164,31 +177,49 @@ mod publication_tests {
         let source = global.join("AGENTS.md");
         std::fs::write(&file, "initial model").unwrap();
         std::fs::write(&source, "initial source").unwrap();
-        let project = ProjectScope::discover(&workspace, &workspace, true).unwrap();
+        let project =
+            ProjectScope::discover(&workspace, &workspace, true).unwrap();
         let catalog = ModelPrompts {
             global: global.clone(),
             project: project.clone(),
-            explicit: BTreeMap::from([("p/test".into(), (file.clone(), global.clone()))]),
+            explicit: BTreeMap::from([(
+                "p/test".into(),
+                (file.clone(), global.clone()),
+            )]),
         };
-        let store = InstructionStore::open(InstructionLoader { global, project })
-            .unwrap()
-            .with_model_prompts(catalog);
+        let store =
+            InstructionStore::open(InstructionLoader { global, project })
+                .unwrap()
+                .with_model_prompts(catalog);
         let target = ModelTarget {
             alias: "p/test".into(),
             model: "test".into(),
         };
         store
-            .prompt_snapshot_for_async(&workspace, &workspace, None, Some(&target))
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                None,
+                Some(&target),
+            )
             .await
             .unwrap();
         let mut role = magumu_agent::Config::demo().roles[0].clone();
         role.system_prompt = "initial role".into();
         store
-            .reload_with_role_snapshot(Some(BTreeMap::from([(role.name.clone(), role.clone())])))
+            .reload_with_role_snapshot(Some(BTreeMap::from([(
+                role.name.clone(),
+                role.clone(),
+            )])))
             .await
             .unwrap();
         let before = store
-            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), Some(&target))
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                Some(&role.name),
+                Some(&target),
+            )
             .await
             .unwrap();
 
@@ -203,7 +234,12 @@ mod publication_tests {
                 .is_err()
         );
         let after = store
-            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), Some(&target))
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                Some(&role.name),
+                Some(&target),
+            )
             .await
             .unwrap();
         assert!(std::rc::Rc::ptr_eq(
@@ -226,7 +262,12 @@ mod publication_tests {
         std::fs::write(&source, [0xff]).unwrap();
         assert!(store.reload_with_role_snapshot(Some(roles)).await.is_err());
         let final_batch = store
-            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), Some(&target))
+            .prompt_snapshot_for_async(
+                &workspace,
+                &workspace,
+                Some(&role.name),
+                Some(&target),
+            )
             .await
             .unwrap();
         assert!(std::rc::Rc::ptr_eq(&successful, &final_batch.instructions));
@@ -239,7 +280,10 @@ mod publication_tests {
             final_batch.model.unwrap().section.unwrap().text,
             "replacement model"
         );
-        assert_eq!(before.model.unwrap().section.unwrap().text, "initial model");
+        assert_eq!(
+            before.model.unwrap().section.unwrap().text,
+            "initial model"
+        );
         assert!(before.role.unwrap()[0].text.contains("initial role"));
     }
 }

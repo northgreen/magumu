@@ -141,7 +141,9 @@ async fn cleanup_failure_pins_provider_and_preserves_earlier_receipts() {
                     ctx.effect("fails", || async {
                         Ok(Effect::new(
                             (),
-                            Undo::new(|_| async { Err(Error::CleanupFailed("expected".into())) }),
+                            Undo::new(|_| async {
+                                Err(Error::CleanupFailed("expected".into()))
+                            }),
                         ))
                     })
                     .await
@@ -323,8 +325,9 @@ async fn owned_background_task_is_joined_before_retirement_completes() {
                             (),
                             Undo::new(move |_| async move {
                                 stop.notify_one();
-                                task.await
-                                    .map_err(|error| Error::CleanupFailed(error.to_string()))
+                                task.await.map_err(|error| {
+                                    Error::CleanupFailed(error.to_string())
+                                })
                             }),
                         ))
                     })

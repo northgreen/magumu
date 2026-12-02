@@ -12,7 +12,10 @@ pub const METADATA_SHOWN: &str = "prompt-shown";
 pub const DIRECTORY_CHANGED: &str = "prompt-changed";
 
 /// 从现有本地化服务读取无参数显示文案。
-pub async fn label(reader: &LocaleServiceClient, id: &str) -> composition_compat::Result<String> {
+pub async fn label(
+    reader: &LocaleServiceClient,
+    id: &str,
+) -> composition_compat::Result<String> {
     text(reader, id, Arguments::new()).await
 }
 
@@ -25,7 +28,10 @@ pub async fn generation(
     text(
         reader,
         id,
-        Arguments::from([("generation".into(), Argument::Text(generation.to_string()))]),
+        Arguments::from([(
+            "generation".into(),
+            Argument::Text(generation.to_string()),
+        )]),
     )
     .await
 }

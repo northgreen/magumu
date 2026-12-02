@@ -1,9 +1,13 @@
 //! 固定宿主只链接纯协议，晚加载真实 MCP DLL，经原 Tools 执行。
 use composition_compat::{ComponentValue, Data, ExportObject};
 use composition_native::NativeLibrary;
-use magumu_agent::module_capabilities::{attachments, audit, capabilities, tools};
+use magumu_agent::module_capabilities::{
+    attachments, audit, capabilities, tools,
+};
 use magumu_agent::{Application, AttachmentStore, ToolContext, Tools};
-use magumu_mcp_protocol::service::{Inputs, Management, ManagementClient, Request, Response};
+use magumu_mcp_protocol::service::{
+    Inputs, Management, ManagementClient, Request, Response,
+};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 #[path = "external/model.rs"]
@@ -23,17 +27,25 @@ fn late_module_uses_original_tools_and_retires() {
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(async {
             for round in 0..8 {
-                let library = unsafe { NativeLibrary::open_isolated(&path, None).await }.unwrap();
+                let library =
+                    unsafe { NativeLibrary::open_isolated(&path, None).await }
+                        .unwrap();
                 let image = library.image_path().unwrap().to_owned();
                 exercise(&library, round % 2 == 1).await;
                 library.drain().await.unwrap();
                 assert_eq!(library.live_instances(), 0);
                 assert!(library.try_close().is_ok());
-                tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                    while image.exists() {
-                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                    }
-                })
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    async {
+                        while image.exists() {
+                            tokio::time::sleep(
+                                std::time::Duration::from_millis(5),
+                            )
+                            .await;
+                        }
+                    },
+                )
                 .await
                 .unwrap();
                 #[cfg(target_os = "linux")]
@@ -71,17 +83,21 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     })
     .await
     .unwrap();
-    let port = std::fs::read_to_string(http_root.path().join("address")).unwrap();
+    let port =
+        std::fs::read_to_string(http_root.path().join("address")).unwrap();
     let oauth = oauth::Peer::start().await;
     let app = Application::new();
     app.start().await.unwrap();
-    let directory =
-        magumu_agent::capability::Directory::with_external(&model::groups(), &["mcp.model".into()])
-            .unwrap();
+    let directory = magumu_agent::capability::Directory::with_external(
+        &model::groups(),
+        &["mcp.model".into()],
+    )
+    .unwrap();
     magumu_agent::capability::service::install(&app, directory.clone())
         .await
         .unwrap();
-    let registry = Tools::in_application(app.clone()).with_capabilities(directory);
+    let registry =
+        Tools::in_application(app.clone()).with_capabilities(directory);
     tools::install(&app, registry.clone()).await.unwrap();
     let store = AttachmentStore::new(root.path().join("attachments"));
     attachments::install(&app, store.clone()).await.unwrap();
@@ -104,11 +120,16 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         .unwrap();
     let settings = settings::build(root.path(), &port, oauth.settings());
     let inputs = Inputs {
-        settings: Data::from_json(serde_json::to_value(settings).unwrap()).unwrap(),
+        settings: Data::from_json(serde_json::to_value(settings).unwrap())
+            .unwrap(),
         oauth_root: root.path().join("oauth").display().to_string(),
     };
     let prepared = app
-        .prepare_component_module(object, code.context(), inputs.into_value().unwrap())
+        .prepare_component_module(
+            object,
+            code.context(),
+            inputs.into_value().unwrap(),
+        )
         .await
         .unwrap()
         .retain(code);
@@ -118,13 +139,20 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         .scope_root("mcp.requests", vec![name.clone()])
         .await
         .unwrap();
-    let client =
-        ManagementClient::new(scope.require(&name).await.unwrap(), scope.context()).unwrap();
+    let client = ManagementClient::new(
+        scope.require(&name).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let audit = client.clone();
-    let audit_task =
-        tokio::task::spawn_local(async move { audit.request(Request::AuditPump).await });
+    let audit_task = tokio::task::spawn_local(async move {
+        audit.request(Request::AuditPump).await
+    });
     let pump = client.clone();
-    let pump_task = tokio::task::spawn_local(async move { pump.request(Request::Pump).await });
+    let pump_task =
+        tokio::task::spawn_local(
+            async move { pump.request(Request::Pump).await },
+        );
     client.request(Request::Start).await.unwrap().unwrap();
     let specs = client.open("local".into()).await.unwrap().unwrap();
     assert_eq!(specs.len(), 1);
@@ -142,7 +170,9 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     };
     let denied = registry
         .execute_checked(spec, context(), serde_json::json!({}), || {
-            Box::pin(async { Err(magumu_agent::Error::PermissionDenied("字段拒绝".into())) })
+            Box::pin(async {
+                Err(magumu_agent::Error::PermissionDenied("字段拒绝".into()))
+            })
         })
         .await;
     assert!(matches!(
@@ -192,9 +222,12 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     client.open("image".into()).await.unwrap().unwrap();
     let images = client.approve("image".into()).await.unwrap().unwrap();
     let output = registry
-        .execute_content_checked(&images[0], context(), serde_json::json!({}), || {
-            Box::pin(async { Ok(()) })
-        })
+        .execute_content_checked(
+            &images[0],
+            context(),
+            serde_json::json!({}),
+            || Box::pin(async { Ok(()) }),
+        )
         .await
         .unwrap();
     let magumu_agent::ContentBlock::Image { image } = &output.content[0] else {
@@ -240,8 +273,8 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     assert!(!page.records.is_empty());
     assert_eq!(page.gaps, 0);
     assert!(page.records.iter().all(|record| record.outcome.is_some()));
-    assert!(page.records.iter().all(|record|
-        record.outcome != Some(magumu_agent::network_audit::Outcome::Interrupted)));
+    assert!(page.records.iter().all(|record| record.outcome
+        != Some(magumu_agent::network_audit::Outcome::Interrupted)));
     assert!(
         page.records
             .iter()
@@ -249,16 +282,11 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
                 && record.start.correlation.task == Some(22)
                 && record.start.correlation.run == Some(33))
     );
-    assert!(
-        page.records
-            .iter()
-            .any(|record| record.outcome == Some(magumu_agent::network_audit::Outcome::Completed))
-    );
-    for record in page
-        .records
-        .iter()
-        .filter(|record| record.start.purpose == magumu_agent::network_audit::Purpose::Mcp)
-    {
+    assert!(page.records.iter().any(|record| record.outcome
+        == Some(magumu_agent::network_audit::Outcome::Completed)));
+    for record in page.records.iter().filter(|record| {
+        record.start.purpose == magumu_agent::network_audit::Purpose::Mcp
+    }) {
         assert_eq!(record.start.sent_bytes, None);
         assert_eq!(record.progress.sent_bytes, None);
         assert_eq!(record.progress.received_bytes, None);

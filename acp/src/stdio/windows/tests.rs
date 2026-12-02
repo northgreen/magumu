@@ -20,7 +20,10 @@ fn pipe() -> (File, File) {
     let mut write = std::ptr::null_mut();
     // SAFETY: 将新句柄各自交给唯一File。
     unsafe {
-        assert_ne!(CreatePipe(&mut read, &mut write, std::ptr::null(), 4096), 0);
+        assert_ne!(
+            CreatePipe(&mut read, &mut write, std::ptr::null(), 4096),
+            0
+        );
         (File::from_raw_handle(read), File::from_raw_handle(write))
     }
 }

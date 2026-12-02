@@ -1,7 +1,7 @@
 //! 描述缓存只保存类型图；动态身份独立、错误字段地址及能力检查不放宽。
 use composition_compat::{
-    ComponentValue, ContractDescriptor, Error, ExportObject, Result, Shape, Value,
-    component_interface,
+    ComponentValue, ContractDescriptor, Error, ExportObject, Result, Shape,
+    Value, component_interface,
 };
 use std::{
     collections::BTreeMap,
@@ -22,7 +22,11 @@ impl ComponentValue for Counted {
     }
 }
 struct Service;
-#[component_interface(namespace = "test", name = "cached_descriptor", version = 1)]
+#[component_interface(
+    namespace = "test",
+    name = "cached_descriptor",
+    version = 1
+)]
 impl Service {
     pub fn echo(&self, value: Counted) -> Result<Counted> {
         Ok(value)
@@ -85,11 +89,13 @@ fn mutable_contract_cannot_change_a_prepared_descriptor() {
 }
 
 #[test]
-fn restricted_registry_preserves_frozen_graph_and_rejects_invalid_redeclarations() {
+fn restricted_registry_preserves_frozen_graph_and_rejects_invalid_redeclarations()
+ {
     let interfaces = composition_compat::Interfaces::default();
     let original = Service::contract();
     let name = interfaces.declare_contract(original.clone()).unwrap();
-    let restricted = interfaces.restricted(std::slice::from_ref(&name)).unwrap();
+    let restricted =
+        interfaces.restricted(std::slice::from_ref(&name)).unwrap();
 
     // 公开描述是独立可变副本；修改它不能污染已冻结目录。
     let mut changed = restricted.describe(&name).unwrap();

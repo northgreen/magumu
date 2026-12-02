@@ -5,7 +5,17 @@ use composition_compat::ComponentValue;
 use serde::{Deserialize, Serialize};
 
 /// 身份由宿主登记，不从目录或调用者提供的字符串推导授权
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+)]
 #[component_value(name = "knowledge.project", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectIdentity {
@@ -16,7 +26,17 @@ pub struct ProjectIdentity {
 }
 
 /// 原文由外部来源服务持有；序号和文件路径都不是主键
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+)]
 #[component_value(name = "knowledge.source", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRef {
@@ -37,7 +57,9 @@ pub struct SourceRef {
 }
 
 /// 持久事实的用途分类，不参与授予来源权限
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.category", version = 1)]
 pub enum Category {
     /// 项目工作规则
@@ -53,7 +75,9 @@ pub enum Category {
 }
 
 /// 区分持久事实、待办意图与可复用问答
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.kind", version = 1)]
 pub enum EntryKind {
     /// 按用途分类的持久事实
@@ -72,7 +96,9 @@ pub enum EntryKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.state", version = 1)]
 /// 当前发布状态；归档、结束及被合并条目不进入普通检索
 pub enum EntryState {
@@ -91,7 +117,9 @@ pub enum EntryState {
 }
 
 /// 验证证据的状态；Verified 不替代实时来源授权
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.verification", version = 1)]
 pub enum Verification {
     /// 尚未通过维护验证
@@ -109,7 +137,9 @@ pub enum Verification {
 }
 
 /// 带 CAS 修订与来源证据的持久条目
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.entry", version = 2)]
 pub struct Entry {
     /// 知识首次发布的UTC毫秒；旧记录未知，不以重新读取时间回填。
@@ -132,7 +162,9 @@ pub struct Entry {
 }
 
 /// 尚未分配 ID/revision 的写入候选；由 Store 校验后发布
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.draft", version = 1)]
 pub struct Draft {
     /// 候选类型，更新时不能跨类型转换

@@ -75,25 +75,29 @@ impl AttachmentStore {
     /// 创建默认状态存储；不读写磁盘
     pub fn user() -> Result<Self> {
         if cfg!(windows) {
-            let root = std::env::var_os("LOCALAPPDATA")
-                .ok_or_else(|| Error::Configuration("缺少LOCALAPPDATA".into()))?;
+            let root = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+                Error::Configuration("缺少LOCALAPPDATA".into())
+            })?;
             return Ok(Self::new(
                 PathBuf::from(root).join("magumu/state/attachments"),
             ));
         }
         if cfg!(target_os = "macos") {
-            let home =
-                std::env::var_os("HOME").ok_or_else(|| Error::Configuration("缺少HOME".into()))?;
-            return Ok(Self::new(
-                PathBuf::from(home).join("Library/Application Support/magumu/state/attachments"),
-            ));
+            let home = std::env::var_os("HOME")
+                .ok_or_else(|| Error::Configuration("缺少HOME".into()))?;
+            return Ok(Self::new(PathBuf::from(home).join(
+                "Library/Application Support/magumu/state/attachments",
+            )));
         }
         let root = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join(".local/state"))
             })
-            .ok_or_else(|| Error::Configuration("无法确定附件状态目录".into()))?;
+            .ok_or_else(|| {
+                Error::Configuration("无法确定附件状态目录".into())
+            })?;
         Ok(Self::new(root.join("magumu/attachments")))
     }
     /// 按签名和有界解码接收图片；内容寻址使重复粘贴只保留一个文件
@@ -119,11 +123,14 @@ impl AttachmentStore {
         }
         self.check_capacity(bytes.len() as u64)?;
         // 临时文件与最终地址同目录，成功写完才原子发布
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
         let nonce = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let temp = self
-            .root
-            .join(format!(".{}-{}-{nonce}", image.digest, std::process::id()));
+        let temp = self.root.join(format!(
+            ".{}-{}-{nonce}",
+            image.digest,
+            std::process::id()
+        ));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -148,9 +155,12 @@ impl AttachmentStore {
     /// 解析引用并核对摘要及描述；缺失或损坏明确失败，绝不静默丢图
     pub fn read(&self, image: &ImageRef) -> Result<Vec<u8>> {
         let path = self.path(image)?;
-        let meta =
-            std::fs::symlink_metadata(&path).map_err(|_| invalid("附件缺失，无法恢复图片"))?;
-        if !meta.is_file() || meta.len() != image.bytes || meta.len() > MAX_IMAGE_BYTES as u64 {
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|_| invalid("附件缺失，无法恢复图片"))?;
+        if !meta.is_file()
+            || meta.len() != image.bytes
+            || meta.len() > MAX_IMAGE_BYTES as u64
+        {
             return Err(invalid("附件大小或文件类型无效"));
         }
         let bytes = std::fs::read(path)?;
@@ -158,7 +168,9 @@ impl AttachmentStore {
             return Err(invalid("附件摘要不匹配"));
         }
         let (mime, width, height) = inspect(&bytes)?;
-        if (mime, width, height) != (image.mime.clone(), image.width, image.height) {
+        if (mime, width, height)
+            != (image.mime.clone(), image.width, image.height)
+        {
             return Err(invalid("附件描述与图片不匹配"));
         }
         Ok(bytes)
@@ -229,7 +241,9 @@ impl AttachmentStore {
                 continue;
             }
             let meta = std::fs::symlink_metadata(entry.path())?;
-            if meta.is_file() && meta.modified()?.elapsed().is_ok_and(|age| age >= grace) {
+            if meta.is_file()
+                && meta.modified()?.elapsed().is_ok_and(|age| age >= grace)
+            {
                 std::fs::remove_file(entry.path())?;
                 removed += 1;
             }
@@ -245,7 +259,8 @@ fn inspect(bytes: &[u8]) -> Result<(String, u32, u32)> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(invalid("图片超过8MiB"));
     }
-    let format = image::guess_format(bytes).map_err(|_| invalid("图片签名无效"))?;
+    let format =
+        image::guess_format(bytes).map_err(|_| invalid("图片签名无效"))?;
     let mime = match format {
         ImageFormat::Png => "image/png",
         ImageFormat::Jpeg => "image/jpeg",
@@ -262,10 +277,14 @@ fn inspect(bytes: &[u8]) -> Result<(String, u32, u32)> {
         .into_decoder()
         .map_err(|_| invalid("图片解码失败或超限"))?;
     let animated = match format {
-        ImageFormat::Png => image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits)
-            .and_then(|d| d.is_apng()),
+        ImageFormat::Png => image::codecs::png::PngDecoder::with_limits(
+            Cursor::new(bytes),
+            limits,
+        )
+        .and_then(|d| d.is_apng()),
         ImageFormat::WebP => {
-            image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map(|d| d.has_animation())
+            image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
+                .map(|d| d.has_animation())
         }
         _ => Ok(false),
     }
@@ -277,7 +296,8 @@ fn inspect(bytes: &[u8]) -> Result<(String, u32, u32)> {
     if u64::from(width) * u64::from(height) > 16_777_216 {
         return Err(invalid("图片像素面积超过16Mi像素"));
     }
-    image::DynamicImage::from_decoder(decoder).map_err(|_| invalid("图片解码失败或超限"))?;
+    image::DynamicImage::from_decoder(decoder)
+        .map_err(|_| invalid("图片解码失败或超限"))?;
     Ok((mime.into(), width, height))
 }
 /// 提交边缘只核对有界描述；二进制摘要在Adapter读取时再次验证
@@ -299,7 +319,8 @@ pub fn validate_blocks(blocks: &[ContentBlock]) -> Result<()> {
                     || image.height == 0
                     || image.width > 8192
                     || image.height > 8192
-                    || u64::from(image.width) * u64::from(image.height) > 16_777_216
+                    || u64::from(image.width) * u64::from(image.height)
+                        > 16_777_216
                 {
                     return Err(invalid("图片描述超限"));
                 }

@@ -17,7 +17,8 @@ impl Fixture {
     /// 在晚编译前固定当前进程可执行文件的SHA256
     pub fn new() -> Self {
         let host = std::env::current_exe().unwrap();
-        let hash = format!("{:x}", Sha256::digest(std::fs::read(&host).unwrap()));
+        let hash =
+            format!("{:x}", Sha256::digest(std::fs::read(&host).unwrap()));
         println!("FIXED_HOST {} sha256={hash}", host.display());
         Self {
             directory: tempfile::tempdir().unwrap(),
@@ -35,9 +36,18 @@ impl Fixture {
         }
     }
     /// 离线构建独占cdylib，业务模式仅给模块添加共享业务依赖
-    pub fn build(&mut self, label: &str, source: &str, business: bool) -> PathBuf {
-        let suffix = self.directory.path().file_name().unwrap().to_string_lossy();
-        let package = format!("runtime_measure_{}_{label}", suffix.trim_start_matches('.'));
+    pub fn build(
+        &mut self,
+        label: &str,
+        source: &str,
+        business: bool,
+    ) -> PathBuf {
+        let suffix =
+            self.directory.path().file_name().unwrap().to_string_lossy();
+        let package = format!(
+            "runtime_measure_{}_{label}",
+            suffix.trim_start_matches('.')
+        );
         self.packages.push(package.clone());
         let directory = self.directory.path().join(label);
         std::fs::create_dir(&directory).unwrap();
@@ -103,7 +113,8 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         for directory in ["debug", "debug/deps", "debug/.fingerprint"] {
-            let Ok(entries) = std::fs::read_dir(self.target.join(directory)) else {
+            let Ok(entries) = std::fs::read_dir(self.target.join(directory))
+            else {
                 continue;
             };
             for entry in entries.flatten() {
@@ -113,7 +124,9 @@ impl Drop for Fixture {
                     name.strip_prefix("lib")
                         .unwrap_or(&name)
                         .strip_prefix(package)
-                        .is_some_and(|tail| tail.starts_with('.') || tail.starts_with('-'))
+                        .is_some_and(|tail| {
+                            tail.starts_with('.') || tail.starts_with('-')
+                        })
                 });
                 if owned {
                     let path = entry.path();

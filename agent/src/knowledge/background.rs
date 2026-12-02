@@ -1,7 +1,8 @@
 //! 默认关闭的宿主维护生命周期；关闭先撤权、取消并等待模型作用域回收。
 use super::*;
 use magumu_knowledge::{
-    ClosedPrefix, JobKind, MaintenanceAction, MaintenanceRunner, Publication, SystemClock,
+    ClosedPrefix, JobKind, MaintenanceAction, MaintenanceRunner, Publication,
+    SystemClock,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -27,7 +28,9 @@ impl KnowledgeBackground {
         config.validate()?;
         // 等待Coordinator发布所有模型和唯一共享预算，再允许第一项后台请求。
         client.wait_ready().await?;
-        if config.retrieval.embedding.is_some() || config.retrieval.rerank.is_some() {
+        if config.retrieval.embedding.is_some()
+            || config.retrieval.rerank.is_some()
+        {
             let application = client.application();
             if [&config.retrieval.embedding, &config.retrieval.rerank]
                 .into_iter()
@@ -50,10 +53,11 @@ impl KnowledgeBackground {
                     .await
                     .map_err(|e| Error::Protocol(e.to_string()))?;
             }
-            *runtime.semantic.borrow_mut() = Some(super::semantic::SemanticRuntime {
-                application,
-                config: config.retrieval.clone(),
-            });
+            *runtime.semantic.borrow_mut() =
+                Some(super::semantic::SemanticRuntime {
+                    application,
+                    config: config.retrieval.clone(),
+                });
         }
         if let Some(git) = &config.retrieval.git
             && let Err(error) = runtime
@@ -83,7 +87,9 @@ impl KnowledgeBackground {
                         .interfaces()
                         .describe(&crate::components::model::interface(&model))
                         .map_err(|_| {
-                            Error::Configuration("knowledge任务未引用已装配模型".into())
+                            Error::Configuration(
+                                "knowledge任务未引用已装配模型".into(),
+                            )
                         })?;
                 }
             }
@@ -143,7 +149,8 @@ impl KnowledgeBackground {
     pub async fn shutdown(mut self) -> Result<()> {
         self.runtime.maintenance_authority(false);
         self.runner.set_enabled(false);
-        *self.runtime.maintenance_jobs.borrow_mut() = self.runner.job_statuses();
+        *self.runtime.maintenance_jobs.borrow_mut() =
+            self.runner.job_statuses();
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
             task.await
@@ -156,7 +163,8 @@ impl Drop for KnowledgeBackground {
     fn drop(&mut self) {
         self.runtime.maintenance_authority(false);
         self.runner.set_enabled(false);
-        *self.runtime.maintenance_jobs.borrow_mut() = self.runner.job_statuses();
+        *self.runtime.maintenance_jobs.borrow_mut() =
+            self.runner.job_statuses();
         self.cancel.cancel();
     }
 }
@@ -176,8 +184,13 @@ async fn serve(
     }
 }
 
-async fn serve_notes(runtime: &KnowledgeRuntime, runner: &MaintenanceRunner, schedule_ms: u64) {
-    let mut timer = tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
+async fn serve_notes(
+    runtime: &KnowledgeRuntime,
+    runner: &MaintenanceRunner,
+    schedule_ms: u64,
+) {
+    let mut timer =
+        tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
@@ -192,7 +205,8 @@ async fn serve_paid(
     runner: &MaintenanceRunner,
     schedule_ms: u64,
 ) {
-    let mut timer = tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
+    let mut timer =
+        tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
@@ -201,7 +215,11 @@ async fn serve_paid(
     }
 }
 
-fn record_cycle(runtime: &KnowledgeRuntime, runner: &MaintenanceRunner, result: Result<()>) {
+fn record_cycle(
+    runtime: &KnowledgeRuntime,
+    runner: &MaintenanceRunner,
+    result: Result<()>,
+) {
     *runtime.maintenance_jobs.borrow_mut() = runner.job_statuses();
     if let Err(error) = result {
         *runtime.maintenance_error.borrow_mut() = Some(error.clone());
@@ -219,8 +237,12 @@ async fn cycle(
 ) -> Result<()> {
     let mut snapshot = client.durable_snapshot().await?;
     runtime.ingest(&snapshot)?;
-    for publication in runtime.store.publications("maintenance").map_err(bridge)? {
-        if runner.job_enabled(&JobKind::Historian) && publication.lease.job == "historian" {
+    for publication in
+        runtime.store.publications("maintenance").map_err(bridge)?
+    {
+        if runner.job_enabled(&JobKind::Historian)
+            && publication.lease.job == "historian"
+        {
             let _ = deliver(client, publication).await;
         }
     }
@@ -263,7 +285,9 @@ async fn cycle(
                 .map(|entry| runtime.source(&entry.reference))
                 .collect::<Result<_>>()?,
             text: serde_json::to_string(&frozen.messages[..plan.end])?,
-            projection_operations: vec![frozen.recovery.historian_generation.to_string()],
+            projection_operations: vec![
+                frozen.recovery.historian_generation.to_string(),
+            ],
         };
         let result = async {
             let publication = runner
@@ -291,18 +315,25 @@ async fn deliver(client: &Client, publication: Publication) -> Result<()> {
     response.await.map_err(|_| Error::Interrupted)?
 }
 impl crate::coordinator::Engine {
-    pub(crate) fn consume_knowledge(&mut self, publication: Publication) -> Result<()> {
+    pub(crate) fn consume_knowledge(
+        &mut self,
+        publication: Publication,
+    ) -> Result<()> {
         let runtime = self
             .knowledge
             .as_ref()
             .ok_or_else(|| Error::Configuration("未装配知识库".into()))?;
         let receipt = format!(
             "{}:{}:{}",
-            publication.lease.job, publication.lease.holder, publication.lease.generation
+            publication.lease.job,
+            publication.lease.holder,
+            publication.lease.generation
         );
-        let recorded = runtime.store.publications("maintenance").map_err(bridge)?;
+        let recorded =
+            runtime.store.publications("maintenance").map_err(bridge)?;
         if !recorded.iter().any(|record| {
-            record.lease == publication.lease && record.actions == publication.actions
+            record.lease == publication.lease
+                && record.actions == publication.actions
         }) {
             return Err(Error::PermissionDenied("非持久化publication".into()));
         }
@@ -319,7 +350,8 @@ impl crate::coordinator::Engine {
             .session
             .parse()
             .map_err(|_| Error::InvalidArguments("session".into()))?;
-        let session = self.snapshot.sessions.get(&id).ok_or(Error::Cancelled)?;
+        let session =
+            self.snapshot.sessions.get(&id).ok_or(Error::Cancelled)?;
         if session.recovery.knowledge_publications.contains(&receipt) {
             return Ok(());
         }

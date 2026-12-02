@@ -22,7 +22,8 @@ pub async fn check(path: &std::path::Path) {
         .declare_contract(library.contract().clone())
         .unwrap();
     let executor = LocalExecutor::new();
-    let mut loader = Loader::new(executor.clone(), interfaces.guarded(grant).unwrap());
+    let mut loader =
+        Loader::new(executor.clone(), interfaces.guarded(grant).unwrap());
     loader.backend("native-dynamic", library.clone()).unwrap();
     let runtime = Runtime::new_local();
     runtime
@@ -57,8 +58,10 @@ pub async fn check(path: &std::path::Path) {
         panic!("原生root必须为Object");
     };
     object.invoke(&context, "count", vec![]).await.unwrap();
-    let independent_loader = Loader::new(executor.clone(), Interfaces::default());
-    let independent = scenarios::independent_context(&runtime, &independent_loader).await;
+    let independent_loader =
+        Loader::new(executor.clone(), Interfaces::default());
+    let independent =
+        scenarios::independent_context(&runtime, &independent_loader).await;
     live.store(false, Ordering::Release);
     assert!(matches!(
         object.invoke(&independent, "count", vec![]).await,

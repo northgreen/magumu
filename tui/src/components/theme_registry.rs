@@ -26,9 +26,7 @@ impl ThemeDefinitions {
 
 /// 一个可注册的命名主题
 #[derive(
-    Clone,
-    composition_compat::ComponentValue,
-    composition_compat::PortableValue,
+    Clone, composition_compat::ComponentValue, composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.theme.definition", version = 1)]
 pub struct ThemeDefinition {

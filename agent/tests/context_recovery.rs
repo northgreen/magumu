@@ -46,7 +46,8 @@ fn protection(recent_tokens: usize) -> ProjectionProtection {
 
 #[test]
 fn duplicate_content_and_call_ids_expand_exact_owner_and_slot() {
-    let messages = [tool_pair("same"), tool_pair("same"), tool_pair("different")].concat();
+    let messages =
+        [tool_pair("same"), tool_pair("same"), tool_pair("different")].concat();
     let session = session(messages);
     let first = &session.recovery.sources[1].reference;
     let second = &session.recovery.sources[3].reference;
@@ -123,16 +124,24 @@ fn pending_requires_rebuild_permission_durability_and_protection_release() {
             .unwrap(),
         id
     );
-    session
-        .recovery
-        .rebuild(&session.messages, 3, &protection(1), false, "cache_kept");
+    session.recovery.rebuild(
+        &session.messages,
+        3,
+        &protection(1),
+        false,
+        "cache_kept",
+    );
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending
     );
-    session
-        .recovery
-        .rebuild(&session.messages, 0, &protection(1), true, "not_durable");
+    session.recovery.rebuild(
+        &session.messages,
+        0,
+        &protection(1),
+        true,
+        "not_durable",
+    );
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending
@@ -191,23 +200,32 @@ fn pending_requires_rebuild_permission_durability_and_protection_release() {
         restamped > id,
         "restoration must not recycle operation identities"
     );
-    session
-        .recovery
-        .rebuild(&session.messages, 3, &protection(1), true, "restored_hold");
+    session.recovery.rebuild(
+        &session.messages,
+        3,
+        &protection(1),
+        true,
+        "restored_hold",
+    );
     assert!(!session.recovery.hidden(source.message));
 }
 
 #[test]
 fn latest_tool_arc_stays_paired_and_cannot_be_recycled_before_consumption() {
-    let mut session = session([tool_pair("old"), tool_pair(&"LATEST".repeat(500))].concat());
+    let mut session =
+        session([tool_pair("old"), tool_pair(&"LATEST".repeat(500))].concat());
     let source = session.recovery.sources[3].reference.clone();
     session
         .recovery
         .reduce(&session.messages, source, 7)
         .unwrap();
-    session
-        .recovery
-        .rebuild(&session.messages, 4, &protection(1), true, "request");
+    session.recovery.rebuild(
+        &session.messages,
+        4,
+        &protection(1),
+        true,
+        "request",
+    );
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending

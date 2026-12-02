@@ -5,7 +5,8 @@ pub fn library_path() -> std::path::PathBuf {
     if let Some(path) = std::env::var_os("COMPOSITION_TEST_LANGUAGE_LIBRARY") {
         return std::path::PathBuf::from(path);
     }
-    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    static PATH: std::sync::OnceLock<std::path::PathBuf> =
+        std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -33,16 +34,22 @@ pub async fn install(app: &composition_host::Application) {
         composition_compat::language::contract("lua", 2),
         move |owner, executor| {
             let object = object.clone();
-            Box::pin(async move { composition_host::language::discovery(&executor, owner, object) })
+            Box::pin(async move {
+                composition_host::language::discovery(&executor, owner, object)
+            })
         },
     )
     .await
     .unwrap();
 }
-pub async fn root(app: &composition_host::Application) -> composition_compat::Object {
+pub async fn root(
+    app: &composition_host::Application,
+) -> composition_compat::Object {
     app.start().await.unwrap();
-    let library =
-        unsafe { composition_native::NativeLibrary::open_versioned(library_path()) }.unwrap();
+    let library = unsafe {
+        composition_native::NativeLibrary::open_versioned(library_path())
+    }
+    .unwrap();
     let scope = app.scope("test.language-generation", vec![]).await.unwrap();
     let object = library.object(&app.executor(), scope.context()).unwrap();
     composition_host::language::retain(scope, app.executor(), object).unwrap()

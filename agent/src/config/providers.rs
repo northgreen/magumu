@@ -120,8 +120,10 @@ impl<'de> serde::Deserialize<'de> for ProviderConfig {
             return Err(D::Error::custom("请删除Provider字段 adapter_version"));
         }
         let mut document = serde_json::json!({"providers": [value]});
-        crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
-        Self::deserialize(document["providers"][0].take()).map_err(D::Error::custom)
+        crate::model_catalog::resolve_document(&mut document)
+            .map_err(D::Error::custom)?;
+        Self::deserialize(document["providers"][0].take())
+            .map_err(D::Error::custom)
     }
 }
 /// 有界重试策略；发布任何模型事件后不得重放请求
@@ -157,7 +159,9 @@ const MAX_RETRY_DELAY_MS: u64 = 3_600_000;
 const INPUT_MARGIN: usize = 1024;
 const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
 
-fn failover_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+fn failover_schema(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
     let provider = crate::model_catalog::provider_schema(generator);
     let model = crate::model_catalog::reference_schema(generator);
     schemars::json_schema!({
@@ -168,10 +172,14 @@ fn failover_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schem
     })
 }
 
-fn identity_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+fn identity_schema(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
     crate::model_catalog::provider_schema(generator)
 }
-fn credential_environment_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+fn credential_environment_schema(
+    _: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
     schemars::json_schema!({
         "type": ["string", "null"],
         "minLength": 1,
@@ -190,13 +198,16 @@ fn retry_statuses(schema: &mut schemars::Schema) {
 
 /// 只有显式启用发现才允许尚未配置正式模型；Schema 与运行时保持一致。
 fn provider_models_schema(schema: &mut schemars::Schema) {
-    schema.insert("not".into(), serde_json::json!({
-        "required": ["api_key", "api_key_env"],
-        "properties": {
-            "api_key": {"not": {"type": "null"}},
-            "api_key_env": {"not": {"type": "null"}}
-        }
-    }));
+    schema.insert(
+        "not".into(),
+        serde_json::json!({
+            "required": ["api_key", "api_key_env"],
+            "properties": {
+                "api_key": {"not": {"type": "null"}},
+                "api_key_env": {"not": {"type": "null"}}
+            }
+        }),
+    );
     schema.insert(
         "anyOf".into(),
         serde_json::json!([
@@ -250,7 +261,9 @@ impl ModelConfig {
             .as_ref()
             .is_some_and(|path| path.as_os_str().is_empty())
         {
-            return Err(Error::Configuration("prompt_file 须为非空文件路径".into()));
+            return Err(Error::Configuration(
+                "prompt_file 须为非空文件路径".into(),
+            ));
         }
         if !crate::model_catalog::valid_model_name(&self.name) {
             return Err(Error::Configuration("name无效".into()));
@@ -264,7 +277,9 @@ impl ModelConfig {
                 || self.max_output_tokens.is_some_and(|max| limit > max)
         }) || self.output_reserve() == 0
             || self.max_output_tokens.is_some_and(|max| {
-                max == 0 || max > self.context_length || self.output_reserve() > max
+                max == 0
+                    || max > self.context_length
+                    || self.output_reserve() > max
             })
             || self
                 .context_length
@@ -284,14 +299,19 @@ impl ProviderConfig {
     pub fn validate(&self) -> Result<()> {
         self.timeouts.validate()?;
         crate::credentials::validate(
-            self.api_key_env.as_deref(), self.api_key.as_ref(),
+            self.api_key_env.as_deref(),
+            self.api_key.as_ref(),
         )?;
         if let Some(settings) = &self.discovery {
             settings.validate()?;
         }
         if !identity(&self.name)
             || !identity(&self.adapter)
-            || crate::components::adapter::interface(&self.adapter, self.adapter_version).len()
+            || crate::components::adapter::interface(
+                &self.adapter,
+                self.adapter_version,
+            )
+            .len()
                 > 256
             || self.max_concurrent == 0
             || self.max_concurrent > MAX_CONCURRENT
@@ -336,7 +356,9 @@ impl ProviderConfig {
                     "Provider/Model完整身份不能超过256字节".into(),
                 ));
             }
-            if crate::components::model::interface(&self.model_id(model)).len() > 256 {
+            if crate::components::model::interface(&self.model_id(model)).len()
+                > 256
+            {
                 return Err(Error::Configuration(format!(
                     "Provider {} /models/{index}/name: 生成接口超过256字节，请设置更短name别名",
                     self.name,

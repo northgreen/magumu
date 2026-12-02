@@ -3,13 +3,19 @@ use super::{Failure, Purpose};
 use serde_json::Value;
 use std::sync::OnceLock;
 
-pub(super) fn body(value: &Value, secrets: &[String]) -> Result<Value, Failure> {
+pub(super) fn body(
+    value: &Value,
+    secrets: &[String],
+) -> Result<Value, Failure> {
     let mut secrets = secrets.to_vec();
     discover(value, &mut secrets)?;
     let mut nodes = 0;
     redact(value, &secrets, 0, &mut nodes)
 }
-pub(super) fn discover(value: &Value, secrets: &mut Vec<String>) -> Result<(), Failure> {
+pub(super) fn discover(
+    value: &Value,
+    secrets: &mut Vec<String>,
+) -> Result<(), Failure> {
     let mut nodes = 0;
     let mut decoded_bytes = 0;
     discover_at(value, secrets, 0, &mut nodes, &mut decoded_bytes)
@@ -50,7 +56,10 @@ fn discover_at(
     Ok(())
 }
 
-fn remember_secret(value: &Value, secrets: &mut Vec<String>) -> Result<(), Failure> {
+fn remember_secret(
+    value: &Value,
+    secrets: &mut Vec<String>,
+) -> Result<(), Failure> {
     let Some(value) = value.as_str().filter(|text| !text.is_empty()) else {
         return Ok(());
     };
@@ -128,7 +137,9 @@ fn redact(
                 let protected = if sensitive(key) {
                     Value::String("[REDACTED]".into())
                 } else if key == "arguments" && value.is_string() {
-                    let parsed = super::content::parse(value.as_str().unwrap().as_bytes())?;
+                    let parsed = super::content::parse(
+                        value.as_str().unwrap().as_bytes(),
+                    )?;
                     redact(&parsed, secrets, depth + 1, nodes)?
                 } else {
                     redact(value, secrets, depth + 1, nodes)?
@@ -147,7 +158,9 @@ pub(super) fn recognized(purpose: Purpose, value: &Value) -> bool {
     let has = |keys: &[&str]| keys.iter().any(|key| fields.contains_key(*key));
     match purpose {
         Purpose::Chat => has(&["messages", "choices", "usage", "error"]),
-        Purpose::Responses => has(&["input", "output", "response", "type", "error"]),
+        Purpose::Responses => {
+            has(&["input", "output", "response", "type", "error"])
+        }
         Purpose::Discovery => has(&["data", "error"]),
         Purpose::Embedding => has(&["input", "data", "usage", "error"]),
         Purpose::Rerank => has(&["query", "documents", "results", "error"]),
@@ -162,7 +175,9 @@ pub(super) fn recognized(purpose: Purpose, value: &Value) -> bool {
             "token_type",
             "expires_in",
         ]),
-        Purpose::Mcp => fields.get("jsonrpc").and_then(Value::as_str) == Some("2.0"),
+        Purpose::Mcp => {
+            fields.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        }
     }
 }
 fn sensitive(key: &str) -> bool {
@@ -212,13 +227,15 @@ fn text(value: &str, secrets: &[String]) -> String {
     }
     let mut output = crate::credentials::redact(value);
     // 长凭据优先，避免短前缀替换后残留同一凭据的后缀。
-    let mut ordered: Vec<_> = secrets.iter().filter(|v| !v.is_empty()).collect();
+    let mut ordered: Vec<_> =
+        secrets.iter().filter(|v| !v.is_empty()).collect();
     ordered.sort_by_key(|v| std::cmp::Reverse(v.len()));
     for secret in &ordered {
         output = output.replace(secret.as_str(), "[REDACTED]");
     }
     static URL: OnceLock<regex::Regex> = OnceLock::new();
-    let urls = URL.get_or_init(|| regex::Regex::new(r#"https?://[^\s<>\"']+"#).unwrap());
+    let urls = URL
+        .get_or_init(|| regex::Regex::new(r#"https?://[^\s<>\"']+"#).unwrap());
     output = urls
         .replace_all(&output, |capture: &regex::Captures<'_>| {
             clean_url(&capture[0], secrets)

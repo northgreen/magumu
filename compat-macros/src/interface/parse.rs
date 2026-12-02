@@ -12,7 +12,10 @@ pub(super) struct Identity {
     pub portable: bool,
 }
 
-pub(super) fn identity(args: TokenStream, item: &ItemImpl) -> syn::Result<Identity> {
+pub(super) fn identity(
+    args: TokenStream,
+    item: &ItemImpl,
+) -> syn::Result<Identity> {
     let mut namespace = None;
     let mut name = None;
     let mut version = None;
@@ -35,7 +38,9 @@ pub(super) fn identity(args: TokenStream, item: &ItemImpl) -> syn::Result<Identi
         Ok(())
     });
     syn::parse::Parser::parse2(parser, args)?;
-    let error = || syn::Error::new_spanned(&item.self_ty, "需要 namespace、name、version");
+    let error = || {
+        syn::Error::new_spanned(&item.self_ty, "需要 namespace、name、version")
+    };
     let identity = Identity {
         namespace: namespace.ok_or_else(error)?,
         name: name.ok_or_else(error)?,
@@ -82,9 +87,9 @@ pub(super) fn method_label(
         .unwrap_or_else(|| name.to_string());
     if label.is_empty()
         || label.len() > 128
-        || !label
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        || !label.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+        })
     {
         return Err(syn::Error::new_spanned(signature, "wire方法名无效"));
     }

@@ -88,8 +88,12 @@ pub(super) async fn prepare(
                 native_assembly::NativeSource {
                     config: config.clone(),
                     library: match opened {
-                        Some(opened) => opened.into_library(&config, expected_code)?,
-                        None => native_library(&config.path, expected_code).await?,
+                        Some(opened) => {
+                            opened.into_library(&config, expected_code)?
+                        }
+                        None => {
+                            native_library(&config.path, expected_code).await?
+                        }
                     },
                 },
                 definition,
@@ -104,7 +108,10 @@ pub(super) async fn prepare(
                     assembly = migration.retain_inputs(assembly);
                 }
                 prepared.component = assembly
-                    .component(application.executor(), prepared.interfaces.clone())
+                    .component(
+                        application.executor(),
+                        prepared.interfaces.clone(),
+                    )
                     .map_err(bridge)?;
                 prepared.native_graph = Some(assembly);
             }
@@ -183,7 +190,8 @@ pub(super) async fn prepare(
         use composition_compat::portable::factory::ComponentModule;
         if library.contract().interface == ComponentModule::interface_id() {
             return Err(Error::Configuration(
-                "ComponentModule/v1必须使用assembly目标及显式definition/inputs".into(),
+                "ComponentModule/v1必须使用assembly目标及显式definition/inputs"
+                    .into(),
             ));
         }
         if library.contract().interface.key() != name {
@@ -208,7 +216,9 @@ pub(super) async fn prepare(
                 .zip(&config.requires)
             {
                 let descriptor = global.describe(required).map_err(bridge)?;
-                if argument != &composition_compat::Shape::Object(descriptor.interface) {
+                if argument
+                    != &composition_compat::Shape::Object(descriptor.interface)
+                {
                     return Err(Error::Configuration(
                         "原生入口能力参数与requires契约不符".into(),
                     ));
@@ -228,7 +238,9 @@ pub(super) async fn prepare(
         && library.is_none()
     {
         use sha2::{Digest, Sha256};
-        if !format!("{:x}", Sha256::digest(source.as_bytes())).eq_ignore_ascii_case(expected) {
+        if !format!("{:x}", Sha256::digest(source.as_bytes()))
+            .eq_ignore_ascii_case(expected)
+        {
             return Err(Error::Configuration(
                 "实际编译源码与配置声明摘要不一致".into(),
             ));
@@ -270,8 +282,10 @@ pub(super) async fn prepare(
                 composition_compat::language::Prepare {
                     name: definition.name.clone(),
                     source,
-                    options: composition_compat::Data::from_json(config.backend_options.clone())
-                        .map_err(bridge)?,
+                    options: composition_compat::Data::from_json(
+                        config.backend_options.clone(),
+                    )
+                    .map_err(bridge)?,
                     limits,
                 },
             )
@@ -351,7 +365,10 @@ struct ModuleActivation {
 
 impl ModuleActivation {
     /// 在工厂原 caller 下执行、检查并发布对象；不持管理器 RefCell 借用
-    async fn activate(self, context: GuestContext) -> composition_compat::Result<Effect> {
+    async fn activate(
+        self,
+        context: GuestContext,
+    ) -> composition_compat::Result<Effect> {
         let Self {
             host,
             is_backend,
@@ -399,19 +416,27 @@ impl ModuleActivation {
                     composition_host::language::discovery(
                         &executor,
                         context.clone(),
-                        composition_host::language::retain(scope, executor.clone(), object)?,
+                        composition_host::language::retain(
+                            scope,
+                            executor.clone(),
+                            object,
+                        )?,
                     )?
                 } else {
                     object
                 };
                 let descriptor = object.contract();
                 if descriptor.interface.key() != name {
-                    return Err(composition_compat::Error::ContractMismatch(name));
+                    return Err(composition_compat::Error::ContractMismatch(
+                        name,
+                    ));
                 }
                 if let Some(expected) = expected
                     && expected.fingerprint()? != descriptor.fingerprint()?
                 {
-                    return Err(composition_compat::Error::ContractMismatch(name));
+                    return Err(composition_compat::Error::ContractMismatch(
+                        name,
+                    ));
                 }
                 // 先注册完整描述再发布；entry 只在对象已发布后按 requires 顺序调用
                 global.declare_contract(descriptor.clone())?;
@@ -420,7 +445,9 @@ impl ModuleActivation {
                 if let Some(entry) = entry {
                     let mut arguments = vec![];
                     for required in requires {
-                        arguments.push(Wire::Object(context.require_object(&required).await?));
+                        arguments.push(Wire::Object(
+                            context.require_object(&required).await?,
+                        ));
                     }
                     object.invoke(&context, &entry, arguments).await?;
                 }
@@ -448,12 +475,17 @@ async fn native_library(
     expected: Option<&str>,
 ) -> Result<composition_native::NativeLibrary> {
     // SAFETY: 仅接收可信原生组件；摘要核对发生在dlopen及入口调用之前。
-    unsafe { composition_native::NativeLibrary::open_isolated(path, expected).await }
-        .map_err(bridge)
+    unsafe {
+        composition_native::NativeLibrary::open_isolated(path, expected).await
+    }
+    .map_err(bridge)
 }
 
 /// 只读取常规UTF-8文件，额外读取一字节识别超限，不截断源码或清单。
-pub(super) async fn read_text(path: &std::path::Path, limit: u64) -> Result<String> {
+pub(super) async fn read_text(
+    path: &std::path::Path,
+    limit: u64,
+) -> Result<String> {
     use tokio::io::AsyncReadExt;
     if !tokio::fs::metadata(path).await?.is_file() {
         return Err(Error::Configuration("组件/清单必须为常规文件".into()));

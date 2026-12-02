@@ -34,7 +34,9 @@ impl PortableAssembly for Deployment {
             vec![echo],
             move |context, dependencies| {
                 let greeter = greeter.clone();
-                Box::pin(async move { greeter.activate(context, dependencies).await })
+                Box::pin(async move {
+                    greeter.activate(context, dependencies).await
+                })
             },
         )
     }

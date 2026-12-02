@@ -30,7 +30,10 @@ pub struct AuditSession(Rc<State>);
 )]
 impl AuditSession {
     /// 每次请求取得独立持久回执；短命管理请求结束后仍在途。
-    pub async fn begin(&self, start: Start) -> composition_compat::Result<Result<u64, Failure>> {
+    pub async fn begin(
+        &self,
+        start: Start,
+    ) -> composition_compat::Result<Result<u64, Failure>> {
         let _operation = self.0.operation.lock().await;
         self.check()?;
         let scope = self
@@ -99,7 +102,9 @@ impl AuditSession {
             .get(&id)
             .map(|(_, client)| client.clone())
             .ok_or_else(|| {
-                composition_compat::Error::InvalidOperation("审计请求未归本session".into())
+                composition_compat::Error::InvalidOperation(
+                    "审计请求未归本session".into(),
+                )
             })?;
         client.capture(id, direction, bytes).await
     }

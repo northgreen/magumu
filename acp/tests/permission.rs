@@ -35,16 +35,17 @@ async fn scenario(cancel: bool) {
     application.start().await.unwrap();
     let tools = Tools::in_application(application.clone());
     let _registrations = tools.builtins().unwrap();
-    let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-        ModelEvent::Call(magumu_agent::ToolCall {
-            id: "write".into(),
-            name: "fs.patch".into(),
-            arguments: serde_json::json!({
-                "path":"forbidden", "expected":"", "replacement":"bad",
+    let model =
+        Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+            ModelEvent::Call(magumu_agent::ToolCall {
+                id: "write".into(),
+                name: "fs.patch".into(),
+                arguments: serde_json::json!({
+                    "path":"forbidden", "expected":"", "replacement":"bad",
+                }),
             }),
-        }),
-        ModelEvent::Finished,
-    ])])))) as Rc<dyn Model>;
+            ModelEvent::Finished,
+        ])])))) as Rc<dyn Model>;
     let client = start_in_application(
         application.clone(),
         Config::demo(),
@@ -54,11 +55,14 @@ async fn scenario(cancel: bool) {
         Snapshot::default(),
     )
     .unwrap();
-    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    use tokio_util::compat::{
+        TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt,
+    };
     let (agent_pipe, client_pipe) = tokio::io::duplex(65536);
     let agent_transport = tokio::io::split(agent_pipe);
     let (read, write) = tokio::io::split(client_pipe);
-    let client_transport = acp::ByteStreams::new(write.compat_write(), read.compat());
+    let client_transport =
+        acp::ByteStreams::new(write.compat_write(), read.compat());
     let permissions = Arc::new(AtomicUsize::new(0));
     let count = permissions.clone();
     let path = root.path().to_path_buf();
@@ -68,7 +72,9 @@ async fn scenario(cancel: bool) {
             async move |request: RequestPermissionRequest, responder, cx| {
                 count.fetch_add(1, Ordering::SeqCst);
                 if cancel {
-                    cx.send_notification(CancelNotification::new(request.session_id))?;
+                    cx.send_notification(CancelNotification::new(
+                        request.session_id,
+                    ))?;
                     // The provider must wake its permission wait immediately.
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     responder.respond(RequestPermissionResponse::new(
@@ -76,16 +82,20 @@ async fn scenario(cancel: bool) {
                     ))
                 } else {
                     responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("deny")),
+                        RequestPermissionOutcome::Selected(
+                            SelectedPermissionOutcome::new("deny"),
+                        ),
                     ))
                 }
             },
             acp::on_receive_request!(),
         )
         .connect_with(client_transport, async move |cx| {
-            cx.send_request(InitializeRequest::new(acp::schema::ProtocolVersion::V1))
-                .block_task()
-                .await?;
+            cx.send_request(InitializeRequest::new(
+                acp::schema::ProtocolVersion::V1,
+            ))
+            .block_task()
+            .await?;
             let session = cx
                 .send_request(NewSessionRequest::new(path))
                 .block_task()
@@ -94,9 +104,9 @@ async fn scenario(cancel: bool) {
             let response = cx
                 .send_request(PromptRequest::new(
                     session,
-                    vec![acp::v1::schema::ContentBlock::Text(TextContent::new(
-                        "write",
-                    ))],
+                    vec![acp::v1::schema::ContentBlock::Text(
+                        TextContent::new("write"),
+                    )],
                 ))
                 .block_task()
                 .await;
@@ -131,7 +141,8 @@ async fn scenario(cancel: bool) {
         snapshot
             .interactions
             .values()
-            .all(|interaction| interaction.expired || interaction.answer.is_some())
+            .all(|interaction| interaction.expired
+                || interaction.answer.is_some())
     );
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();

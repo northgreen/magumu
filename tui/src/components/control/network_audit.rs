@@ -3,12 +3,16 @@ use super::*;
 use crate::scene::text::Line;
 use magumu_agent::{Result, network_audit::Client};
 
-pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<InputReply> {
+pub(super) async fn execute(
+    control: &Control,
+    request: CommandInput,
+) -> Result<InputReply> {
     let syntax = crate::commands::builtin_syntax("/inspect")
         .ok_or_else(|| Error::Protocol("inspect syntax unavailable".into()))?;
     let parsed = syntax.parse(&request.text).map_err(|_| {
         Error::InvalidArguments(
-            "/inspect network [list AFTER|body ID PART|export ID 绝对路径]".into(),
+            "/inspect network [list AFTER|body ID PART|export ID 绝对路径]"
+                .into(),
         )
     })?;
     let argument = |id: &str| {
@@ -35,7 +39,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
     let lines = if let Some(destination) = argument("destination") {
         let path = std::path::PathBuf::from(destination);
         if !path.is_absolute() {
-            return Err(Error::InvalidArguments("审计导出须指定绝对路径".into()));
+            return Err(Error::InvalidArguments(
+                "审计导出须指定绝对路径".into(),
+            ));
         }
         audit.export(number("request")?, &path).await?;
         vec![Line::from("网络审计脱敏导出完成（新文件0600）")]
@@ -48,7 +54,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
         let mut lines = vec![
             Line::from(format!(
                 "网络审计 请求#{id} attempt={} {:?} {:?}",
-                record.start.correlation.attempt, record.start.purpose, record.outcome
+                record.start.correlation.attempt,
+                record.start.purpose,
+                record.outcome
             )),
             Line::from(format!(
                 "结构投影页={index} next={:?} gap={}",
@@ -61,7 +69,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
                 "方向：{:?} 采集模式：{:?}",
                 part.direction, part.mode
             )));
-            lines.extend(part.json.lines().map(|line| Line::from(line.to_owned())));
+            lines.extend(
+                part.json.lines().map(|line| Line::from(line.to_owned())),
+            );
         } else {
             lines.push(Line::from("没有采集内容；默认只记录元数据"));
         }
@@ -74,7 +84,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
                 "gaps={} evicted={} next={:?}",
                 page.gaps, page.evicted, page.next
             )),
-            Line::from("/inspect network list AFTER；body ID PART；export ID 绝对路径"),
+            Line::from(
+                "/inspect network list AFTER；body ID PART；export ID 绝对路径",
+            ),
             Line::from("第三方组件自发IO未受强制审计；Esc关闭"),
         ];
         for record in page.records {
@@ -114,7 +126,8 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
     };
     let mut ui = control.state.borrow_mut();
     validate_input_target(&ui, &request)?;
-    let current = buffer.and_then(|buffer| ui.desktop.buffer(buffer).map(|b| b.revision));
+    let current =
+        buffer.and_then(|buffer| ui.desktop.buffer(buffer).map(|b| b.revision));
     if current != revision {
         return Err(Error::InvalidTransition("审计检视目标已变化".into()));
     }

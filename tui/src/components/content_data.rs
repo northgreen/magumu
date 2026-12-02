@@ -47,9 +47,9 @@ fn charge(value: &Value, remaining: &mut usize, depth: usize) -> Result<()> {
         return Err(Error::ValueType("content depth <= 64"));
     }
     let mut debit = |bytes| {
-        *remaining = remaining
-            .checked_sub(bytes)
-            .ok_or_else(|| Error::InvalidOperation("读取结果超过8MiB，请分页".into()))?;
+        *remaining = remaining.checked_sub(bytes).ok_or_else(|| {
+            Error::InvalidOperation("读取结果超过8MiB，请分页".into())
+        })?;
         Ok::<_, Error>(())
     };
     debit(16)?;
@@ -67,9 +67,12 @@ fn charge(value: &Value, remaining: &mut usize, depth: usize) -> Result<()> {
                 debit(type_name.len())?;
             }
             for (key, value) in values {
-                *remaining = remaining
-                    .checked_sub(key.len())
-                    .ok_or_else(|| Error::InvalidOperation("读取结果超过8MiB，请分页".into()))?;
+                *remaining =
+                    remaining.checked_sub(key.len()).ok_or_else(|| {
+                        Error::InvalidOperation(
+                            "读取结果超过8MiB，请分页".into(),
+                        )
+                    })?;
                 charge(value, remaining, depth + 1)?;
             }
             Ok(())
@@ -82,7 +85,9 @@ fn charge(value: &Value, remaining: &mut usize, depth: usize) -> Result<()> {
             debit(type_name.len().saturating_add(case.len()))?;
             charge(value, remaining, depth + 1)
         }
-        Value::Object(_) | Value::Handle(_) => Err(Error::ValueType("read-only content data")),
+        Value::Object(_) | Value::Handle(_) => {
+            Err(Error::ValueType("read-only content data"))
+        }
         _ => Ok(()),
     }
 }

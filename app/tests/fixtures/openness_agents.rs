@@ -1,6 +1,8 @@
 //! 真正的Coordinator四agent/四Run：本地Model保持生成，取消一项并正常完成其余三项
 use magumu_agent::*;
-use std::{cell::Cell, collections::BTreeMap, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::Cell, collections::BTreeMap, path::Path, rc::Rc, time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 struct HoldingModel {
@@ -52,7 +54,10 @@ pub struct Agents {
     turns: Vec<Id>,
 }
 impl Agents {
-    pub async fn start(app: &composition_host::Application, workspace: &Path) -> Self {
+    pub async fn start(
+        app: &composition_host::Application,
+        workspace: &Path,
+    ) -> Self {
         let active = Rc::new(Cell::new(0));
         let cancelled = Rc::new(Cell::new(0));
         let release = CancellationToken::new();
@@ -168,6 +173,8 @@ impl Agents {
             3
         );
         assert_eq!(self.active.get(), 0);
-        eprintln!("OPENNESS real_agents=4 runs=4 completed=3 cancelled=1 active_models=0");
+        eprintln!(
+            "OPENNESS real_agents=4 runs=4 completed=3 cancelled=1 active_models=0"
+        );
     }
 }

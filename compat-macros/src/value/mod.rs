@@ -18,9 +18,14 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let type_name = crate::value_identity::type_name(&input)?;
     let fragments = match &input.data {
         Data::Struct(data) => record::generate(&input.ident, &type_name, data),
-        Data::Enum(data) => enumeration::generate(&input.ident, &type_name, data),
+        Data::Enum(data) => {
+            enumeration::generate(&input.ident, &type_name, data)
+        }
         Data::Union(_) => {
-            return Err(syn::Error::new_spanned(&input.ident, "union 不能自动导出"));
+            return Err(syn::Error::new_spanned(
+                &input.ident,
+                "union 不能自动导出",
+            ));
         }
     };
     Ok(implementation(&input, &type_name, fragments))

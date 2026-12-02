@@ -32,7 +32,12 @@ pub fn quote_value(value: &str) -> Result<String, String> {
 }
 impl ParameterContext {
     /// 为一个普通参数生成局部编辑；不支持RawTail或命令词改写
-    pub fn edit(&self, text: &str, value: &str, space: bool) -> Result<TextEdit, String> {
+    pub fn edit(
+        &self,
+        text: &str,
+        value: &str,
+        space: bool,
+    ) -> Result<TextEdit, String> {
         let first = tokenize(text)
             .first()
             .map(|token| token.range.end)

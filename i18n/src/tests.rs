@@ -110,7 +110,11 @@ fn every_message_requires_a_chinese_value_after_overrides() {
         .unwrap();
     assert!(matches!(builder.build(2), Err(Error::MissingBaseline(_))));
     builder
-        .override_resource("sample", Locale::Chinese, "new-id = 新消息\n".into())
+        .override_resource(
+            "sample",
+            Locale::Chinese,
+            "new-id = 新消息\n".into(),
+        )
         .unwrap();
     assert!(builder.build(2).is_ok());
 }
@@ -165,7 +169,11 @@ fn candidate_failures_and_overrides_do_not_mutate_existing_snapshots() {
     );
     let mut candidate = builder;
     candidate
-        .override_resource("sample", Locale::Chinese, "ready = 用户覆盖\n".into())
+        .override_resource(
+            "sample",
+            Locale::Chinese,
+            "ready = 用户覆盖\n".into(),
+        )
         .unwrap();
     let new = candidate.build(2).unwrap();
     assert_eq!(
@@ -205,7 +213,8 @@ fn identities_baseline_nonfinite_arguments_and_budgets_are_checked() {
 fn settings_keep_ui_language_independent_and_reject_unknown_fields() {
     let default: Settings = serde_json::from_str("{}").unwrap();
     assert_eq!(default.language, Locale::Chinese);
-    let english: Settings = serde_json::from_str(r#"{"language":"en-US"}"#).unwrap();
+    let english: Settings =
+        serde_json::from_str(r#"{"language":"en-US"}"#).unwrap();
     assert_eq!(english.language, Locale::English);
     for invalid in [
         r#"{"language":"automatic"}"#,

@@ -9,7 +9,8 @@ use support::*;
 use tokio::sync::Notify;
 
 #[tokio::test]
-async fn invalid_interfaces_and_undeclared_provisions_are_explicit_and_atomic() {
+async fn invalid_interfaces_and_undeclared_provisions_are_explicit_and_atomic()
+{
     let rt = Runtime::new();
     const BYTE: Key<u8> = Key::new("typed");
     const TEXT: Key<String> = Key::new("typed");
@@ -182,16 +183,22 @@ async fn nested_revision_keeps_parent_ownership_and_removes_old_subtree() {
                 async move {
                     let child = ctx
                         .spawn(
-                            component("child", ComponentSpec::new(), |ctx| async move {
-                                ctx.spawn(
-                                    component("grandchild", ComponentSpec::new(), |_| async {
-                                        Ok(())
-                                    }),
-                                    ctx.view(),
-                                )
-                                .await?;
-                                Ok(())
-                            }),
+                            component(
+                                "child",
+                                ComponentSpec::new(),
+                                |ctx| async move {
+                                    ctx.spawn(
+                                        component(
+                                            "grandchild",
+                                            ComponentSpec::new(),
+                                            |_| async { Ok(()) },
+                                        ),
+                                        ctx.view(),
+                                    )
+                                    .await?;
+                                    Ok(())
+                                },
+                            ),
                             ctx.view(),
                         )
                         .await?;

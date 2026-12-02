@@ -35,7 +35,8 @@ fn module() -> Module {
 composition_native::export_module!(module);
 unsafe extern "C" fn copy(user: *mut c_void, bytes: *const u8, length: usize) {
     unsafe {
-        (&mut *user.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(bytes, length));
+        (&mut *user.cast::<Vec<u8>>())
+            .extend_from_slice(std::slice::from_raw_parts(bytes, length));
     }
 }
 #[test]

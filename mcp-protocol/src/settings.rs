@@ -68,7 +68,9 @@ impl Connection {
     pub fn missing_environment(&self) -> Vec<String> {
         let keys: Vec<_> = match self {
             Self::Stdio(settings) => settings.environment.values().collect(),
-            Self::StreamableHttp(settings) => settings.bearer_env.iter().collect(),
+            Self::StreamableHttp(settings) => {
+                settings.bearer_env.iter().collect()
+            }
         };
         keys.into_iter()
             .filter(|key| std::env::var_os(key).is_none())

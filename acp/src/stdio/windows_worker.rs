@@ -67,7 +67,16 @@ impl Worker {
             }
             let process = GetCurrentProcess();
             let mut duplicate = std::ptr::null_mut();
-            if DuplicateHandle(process, original, process, &mut duplicate, 0, 0, 2) == 0 {
+            if DuplicateHandle(
+                process,
+                original,
+                process,
+                &mut duplicate,
+                0,
+                0,
+                2,
+            ) == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             File::from_raw_handle(duplicate)

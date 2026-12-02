@@ -1,7 +1,10 @@
 //! OSC52仅经真实Terminal受管接口输出；服务缺失与IO错误保持领域失败。
 use super::*;
 impl Clipboard {
-    pub(super) async fn write_terminal(&self, text: String) -> Result<(), ClipboardError> {
+    pub(super) async fn write_terminal(
+        &self,
+        text: String,
+    ) -> Result<(), ClipboardError> {
         let interface = crate::components::terminal::INTERFACE;
         let scope = self
             .application
@@ -11,8 +14,11 @@ impl Clipboard {
         let result = async {
             let object = scope.require(interface).await.map_err(failure)?;
             let client =
-                crate::components::terminal::TerminalServiceClient::new(object, scope.context())
-                    .map_err(failure)?;
+                crate::components::terminal::TerminalServiceClient::new(
+                    object,
+                    scope.context(),
+                )
+                .map_err(failure)?;
             client
                 .write_clipboard(text)
                 .await
@@ -44,8 +50,10 @@ pub(crate) async fn toggle(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(interface).await?;
-        let client =
-            crate::components::terminal::TerminalServiceClient::new(object, scope.context())?;
+        let client = crate::components::terminal::TerminalServiceClient::new(
+            object,
+            scope.context(),
+        )?;
         client.toggle_mouse().await
     }
     .await;
@@ -66,7 +74,8 @@ pub(crate) fn sequence(text: &str) -> Result<String, ClipboardError> {
     if text.len() > 65_536 {
         return Err(ClipboardError::TooLarge);
     }
-    let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
     Ok(format!("\x1b]52;c;{encoded}\x07"))
 }
 #[cfg(test)]
@@ -91,6 +100,9 @@ mod tests {
             text.as_bytes()
         );
         assert!(sequence(&"a".repeat(65_536)).is_ok());
-        assert_eq!(sequence(&"a".repeat(65_537)), Err(ClipboardError::TooLarge));
+        assert_eq!(
+            sequence(&"a".repeat(65_537)),
+            Err(ClipboardError::TooLarge)
+        );
     }
 }

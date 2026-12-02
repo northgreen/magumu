@@ -25,7 +25,12 @@ fn two_process_maintenance_and_two_session_search_tail_latency() {
     let mut children: Vec<Child> = (0..2)
         .map(|id| {
             Command::new(&binary)
-                .args(["--exact", "maintenance_child", "--ignored", "--nocapture"])
+                .args([
+                    "--exact",
+                    "maintenance_child",
+                    "--ignored",
+                    "--nocapture",
+                ])
                 .env("KNOWLEDGE_COMPETITION_ROOT", dir.path())
                 .env("KNOWLEDGE_COMPETITION_ID", id.to_string())
                 .spawn()
@@ -33,7 +38,9 @@ fn two_process_maintenance_and_two_session_search_tail_latency() {
         })
         .collect();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !(dir.path().join("ready-0").exists() && dir.path().join("ready-1").exists()) {
+    while !(dir.path().join("ready-0").exists()
+        && dir.path().join("ready-1").exists())
+    {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -101,7 +108,9 @@ fn two_process_maintenance_and_two_session_search_tail_latency() {
 #[test]
 #[ignore = "由父测试传入临时库并实际运行"]
 fn maintenance_child() {
-    let root = std::path::PathBuf::from(std::env::var_os("KNOWLEDGE_COMPETITION_ROOT").unwrap());
+    let root = std::path::PathBuf::from(
+        std::env::var_os("KNOWLEDGE_COMPETITION_ROOT").unwrap(),
+    );
     let id = std::env::var("KNOWLEDGE_COMPETITION_ID").unwrap();
     let (db, _) = store(&root.join("project.sqlite3"));
     std::fs::write(root.join(format!("ready-{id}")), []).unwrap();

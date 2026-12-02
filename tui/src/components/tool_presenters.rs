@@ -9,8 +9,8 @@ mod registration;
 use super::document::Document;
 use super::document::{DocumentExt, NativeBlock};
 use composition_compat::{
-    ComponentValue, Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef,
-    TypedEffect, Value, component_interface,
+    ComponentValue, Contract, ExportObject, GuestContext, InterfaceId, Object,
+    ObjectRef, TypedEffect, Value, component_interface,
 };
 use composition_host::Application;
 use magumu_agent::{Error, Result, ToolExecution};
@@ -21,7 +21,8 @@ use tokio::sync::watch;
 /// 工具展示器目录接口，不授予工具execute能力
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
 pub use magumu_tool_presenter::{
-    Mode, Registration, Request, ToolPresenter, ToolPresenterClient, ToolPresenterInputs,
+    Mode, Registration, Request, ToolPresenter, ToolPresenterClient,
+    ToolPresenterInputs,
 };
 #[cfg(test)]
 mod contract_tests {
@@ -47,7 +48,11 @@ mod contract_tests {
             methods: BTreeMap::from([(
                 "register".into(),
                 Method {
-                    arguments: vec![Shape::String, Shape::Dynamic, Shape::Object(presenter_id)],
+                    arguments: vec![
+                        Shape::String,
+                        Shape::Dynamic,
+                        Shape::Object(presenter_id),
+                    ],
                     output: Shape::Null,
                 },
             )]),
@@ -79,7 +84,9 @@ mod contract_tests {
             name: "fs.read".into(),
             arguments: serde_json::json!({"path":"does-not-exist.rs","start_line":51}),
             state: "Completed".into(),
-            output: Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"})),
+            output: Some(
+                serde_json::json!({"content":"fn main() { let n = 42; }\n"}),
+            ),
             error: None,
             progress: String::new(),
             started_ms: 1,
@@ -126,7 +133,11 @@ impl Directory {
             .revision()
             .wrapping_add(self.official.borrow().revision)
     }
-    fn entry(&self, app: &Application, source: &ToolExecution) -> Option<Entry> {
+    fn entry(
+        &self,
+        app: &Application,
+        source: &ToolExecution,
+    ) -> Option<Entry> {
         if source.tool_session.as_deref() != Some(app.instance_id()) {
             return None;
         }
@@ -192,15 +203,21 @@ async fn catalog(app: &Application) -> Result<Vec<magumu_agent::ToolSpec>> {
     let result = async {
         let object = scope.require(name).await.map_err(bridge)?;
         let client =
-            magumu_agent::components::catalog::CatalogServiceClient::new(object, scope.context())
-                .map_err(bridge)?;
+            magumu_agent::components::catalog::CatalogServiceClient::new(
+                object,
+                scope.context(),
+            )
+            .map_err(bridge)?;
         client.snapshot().await.map_err(bridge)
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|result| cleanup.map(|_| result))
 }
-pub(super) fn changed(state: &Rc<RefCell<crate::Ui>>, changes: &watch::Sender<u64>) {
+pub(super) fn changed(
+    state: &Rc<RefCell<crate::Ui>>,
+    changes: &watch::Sender<u64>,
+) {
     let mut ui = state.borrow_mut();
     ui.tool_views.clear();
     ui.tool_details.clear();
@@ -249,10 +266,16 @@ async fn project(
         execution.approval.is_some().hash(&mut hash);
         execution.output.is_some().hash(&mut hash);
         if let Some(approval) = &execution.approval {
-            super::data_tree::hash_protocol(&approval.clone().into_value()?, &mut hash)?;
+            super::data_tree::hash_protocol(
+                &approval.clone().into_value()?,
+                &mut hash,
+            )?;
         }
         if let Some(error) = &execution.error {
-            super::data_tree::hash_protocol(&error.clone().into_value()?, &mut hash)?;
+            super::data_tree::hash_protocol(
+                &error.clone().into_value()?,
+                &mut hash,
+            )?;
         }
         execution.started_ms.hash(&mut hash);
         execution.finished_ms.hash(&mut hash);
@@ -271,16 +294,22 @@ async fn project(
     .map_err(bridge)?
     .map_err(bridge)?;
     let handler =
-        ToolPresenterClient::new(entry.handler.clone(), scope.context()).map_err(bridge)?;
-    let result = tokio::time::timeout(Duration::from_millis(100), handler.project(input))
-        .await
-        .map_err(|_| bridge("展示器超过100ms预算"));
+        ToolPresenterClient::new(entry.handler.clone(), scope.context())
+            .map_err(bridge)?;
+    let result = tokio::time::timeout(
+        Duration::from_millis(100),
+        handler.project(input),
+    )
+    .await
+    .map_err(|_| bridge("展示器超过100ms预算"));
     // 超时仅停止等待，Scope Drop请求回收；不能在此无限等待一个坏展示器阻塞所有内容
     let result = result.and_then(|result| result.map_err(bridge));
     let result = match result {
-        Ok(document) => tokio::task::spawn_blocking(move || document.tool_blocks())
-            .await
-            .map_err(bridge)?,
+        Ok(document) => {
+            tokio::task::spawn_blocking(move || document.tool_blocks())
+                .await
+                .map_err(bridge)?
+        }
         Err(error) => Err(error),
     };
     drop(scope);

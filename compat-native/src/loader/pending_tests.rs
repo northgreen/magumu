@@ -128,7 +128,9 @@ mod cancellation {
             transport: Transport::Local {
                 code: Rc::new(LocalCode {
                     // 本测试的 ABI 函数属于当前可执行映像。
-                    _library: Arc::new(libloading::os::unix::Library::this().into()),
+                    _library: Arc::new(
+                        libloading::os::unix::Library::this().into(),
+                    ),
                     artifact: None,
                     api: &API,
                 }),
@@ -148,7 +150,8 @@ mod cancellation {
             .block_on(tokio::task::LocalSet::new().run_until(async {
                 let app = Application::new();
                 app.start().await.unwrap();
-                let caller_scope = app.scope_root("pending", vec![]).await.unwrap();
+                let caller_scope =
+                    app.scope_root("pending", vec![]).await.unwrap();
                 let caller = caller_scope.context();
                 let observed = Rc::new(Observed::default());
                 let session = session(observed.clone());
@@ -212,10 +215,13 @@ mod cancellation {
                 .await
                 .unwrap();
                 drop(caller);
-                tokio::time::timeout(Duration::from_secs(2), caller_scope.close())
-                    .await
-                    .unwrap()
-                    .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    caller_scope.close(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 assert_eq!(observed.polls.get(), 9);
                 assert!(observed.resumed.get());
                 assert_eq!(callbacks.get(), 1);

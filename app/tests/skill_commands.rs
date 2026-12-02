@@ -11,7 +11,8 @@ use magumu_tui::{
 use std::{collections::BTreeMap, fs, rc::Rc};
 
 #[tokio::test(flavor = "current_thread")]
-async fn reload_retracts_aliases_and_stale_invocations_without_creating_a_run() {
+async fn reload_retracts_aliases_and_stale_invocations_without_creating_a_run()
+{
     tokio::task::LocalSet::new().run_until(scenario()).await;
 }
 async fn scenario() {

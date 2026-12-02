@@ -51,7 +51,9 @@ impl ProcessRepository {
             }
             self.registry
                 .bind(&workspace, registry::State::Ready(identity))
-                .map_err(|_| Failure::CleanupRequired(workspace.path.clone()))?;
+                .map_err(|_| {
+                    Failure::CleanupRequired(workspace.path.clone())
+                })?;
         } else if result.is_ok() {
             return Err(Failure::CleanupRequired(workspace.path.clone()));
         }
@@ -91,7 +93,10 @@ impl ProcessRepository {
         message: String,
         cancel: CancellationToken,
     ) -> Result<Status> {
-        if message.trim().is_empty() || message.len() > 65536 || message.contains('\0') {
+        if message.trim().is_empty()
+            || message.len() > 65536
+            || message.contains('\0')
+        {
             return Err(Failure::InvalidOutput);
         }
         let _guard = tokio::select! {
@@ -101,7 +106,8 @@ impl ProcessRepository {
         };
         let _file_lock = self.registry.lock()?;
         if self.kind == Kind::Git {
-            run(&self.root, self.kind, ["add", "--all", "--", "."], &cancel).await?;
+            run(&self.root, self.kind, ["add", "--all", "--", "."], &cancel)
+                .await?;
         }
         run(&self.root, self.kind, ["commit", "-m", &message], &cancel).await?;
         self.read_status(&cancel).await
@@ -196,9 +202,7 @@ impl ProcessRepository {
         )
         .await?;
         expected.verify_filesystem(&path)?;
-        tokio::fs::remove_dir_all(&path)
-            .await
-            .map_err(command::io)
+        tokio::fs::remove_dir_all(&path).await.map_err(command::io)
     }
 
     async fn verify_identity(
@@ -222,7 +226,8 @@ fn remove_reserved(
     workspace: &Workspace,
     directory: identity::FileIdentity,
 ) -> Result<()> {
-    let actual = identity::file_identity(path).map_err(|_| Failure::NotManaged)?;
+    let actual =
+        identity::file_identity(path).map_err(|_| Failure::NotManaged)?;
     if actual != directory {
         return Err(Failure::NotManaged);
     }
@@ -303,7 +308,8 @@ fn ensure_no_untracked(root: &Path, tracked: &BTreeSet<PathBuf>) -> Result<()> {
             if count > 100_000 {
                 return Err(Failure::Dirty);
             }
-            let relative = path.strip_prefix(root).map_err(|_| Failure::InvalidPath)?;
+            let relative =
+                path.strip_prefix(root).map_err(|_| Failure::InvalidPath)?;
             let kind = entry.file_type().map_err(command::io)?;
             if kind.is_dir() {
                 if !tracked.iter().any(|file| file.starts_with(relative)) {

@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 向量模型及绑定代次；仅完全相同身份的派生索引可以复用
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.vector_identity", version = 1)]
 pub struct VectorIdentity {
     /// 模型身份，不是访问凭据
@@ -177,7 +179,12 @@ impl KnowledgeStore {
         Ok(entries)
     }
     /// 仅检查派生索引身份；调用者仍必须在读取正文及发布前实时授权。
-    pub fn has_vector(&self, id: u64, revision: u64, identity: &VectorIdentity) -> Result<bool> {
+    pub fn has_vector(
+        &self,
+        id: u64,
+        revision: u64,
+        identity: &VectorIdentity,
+    ) -> Result<bool> {
         Ok(self.db.borrow().query_row(
             "SELECT EXISTS(SELECT 1 FROM vectors WHERE id=?1 AND revision=?2 \
              AND model=?3 AND dims=?4 AND generation=?5)",
@@ -205,7 +212,9 @@ impl KnowledgeStore {
     ) -> Result<()> {
         validate_vector(identity, vector)?;
         let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let entry = self.checked(&tx, principal, id, expected)?;
         if !searchable(&entry.state) {
             return Err(Error::Conflict);
@@ -236,7 +245,10 @@ impl KnowledgeStore {
         embedding: Option<&dyn Embedding>,
         reranker: Option<&dyn Reranker>,
     ) -> Result<Vec<SearchHit>> {
-        if query.limit == 0 || query.limit > 100 || query.offset > 10000 || query.text.len() > 4096
+        if query.limit == 0
+            || query.limit > 100
+            || query.offset > 10000
+            || query.text.len() > 4096
         {
             return Err(Error::Invalid(
                 "搜索limit需1..100，query不超过4096字节".into(),
@@ -265,7 +277,8 @@ impl KnowledgeStore {
                 .then(a.entry.id.cmp(&b.entry.id))
         });
         if let Some(reranker) = reranker {
-            let candidates: Vec<_> = hits.iter().map(|hit| hit.entry.clone()).collect();
+            let candidates: Vec<_> =
+                hits.iter().map(|hit| hit.entry.clone()).collect();
             let order = reranker.rank(&query.text, &candidates)?;
             hits.sort_by_key(|hit| {
                 order
@@ -286,7 +299,10 @@ impl KnowledgeStore {
             .collect())
     }
 
-    pub(crate) fn lexical_scores(&self, query: &SearchQuery) -> Result<BTreeMap<u64, f64>> {
+    pub(crate) fn lexical_scores(
+        &self,
+        query: &SearchQuery,
+    ) -> Result<BTreeMap<u64, f64>> {
         let text = &query.text;
         let db = self.db.borrow();
         let mut scores = BTreeMap::new();
@@ -350,7 +366,9 @@ impl KnowledgeStore {
         let mut matches = Vec::new();
         for row in rows {
             let (id, payload) = row?;
-            if search.visible.contains(&id) || !search.selection.permits(&load(&db, id)?) {
+            if search.visible.contains(&id)
+                || !search.selection.permits(&load(&db, id)?)
+            {
                 continue;
             }
             let vector: Vec<f32> = serde_json::from_str(&payload)?;
@@ -432,7 +450,10 @@ fn lexical_lane(
     Ok(())
 }
 
-pub(crate) fn validate_vector(identity: &VectorIdentity, vector: &[f32]) -> Result<()> {
+pub(crate) fn validate_vector(
+    identity: &VectorIdentity,
+    vector: &[f32],
+) -> Result<()> {
     if identity.model.is_empty()
         || identity.dimensions == 0
         || identity.dimensions > 65_536
@@ -450,6 +471,7 @@ pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f64 {
         .zip(b)
         .map(|(x, y)| f64::from(*x) * f64::from(*y))
         .sum();
-    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    let norm =
+        |v: &[f32]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
     dot / (norm(a) * norm(b))
 }

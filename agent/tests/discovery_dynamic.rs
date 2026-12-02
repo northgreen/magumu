@@ -41,7 +41,9 @@ fn isolated_discovery() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(tokio::task::LocalSet::new().run_until(scenario(Path::new(&path))));
+        .block_on(
+            tokio::task::LocalSet::new().run_until(scenario(Path::new(&path))),
+        );
 }
 async fn scenario(path: &Path) {
     let application = Application::new();
@@ -49,26 +51,34 @@ async fn scenario(path: &Path) {
     components::adapter::install_builtin(&application)
         .await
         .unwrap();
-    let mut provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-        "name":"native", "adapter":"openai-chat-completions",
-        "endpoint":"http://127.0.0.1:1/never",
-        "discovery":{"endpoint":"http://127.0.0.1:1/explicit-models"},
-        "models":[{"name":"active","model":"active",
-            "context_length":8192,"max_output_tokens":128}]
-    }))
-    .unwrap();
-    components::providers::install(&application, std::slice::from_ref(&provider))
-        .await
+    let mut provider: ProviderConfig =
+        serde_json::from_value(serde_json::json!({
+            "name":"native", "adapter":"openai-chat-completions",
+            "endpoint":"http://127.0.0.1:1/never",
+            "discovery":{"endpoint":"http://127.0.0.1:1/explicit-models"},
+            "models":[{"name":"active","model":"active",
+                "context_length":8192,"max_output_tokens":128}]
+        }))
         .unwrap();
+    components::providers::install(
+        &application,
+        std::slice::from_ref(&provider),
+    )
+    .await
+    .unwrap();
     provider.adapter = "late-discovery".into();
-    let missing = discovery::refresh(&application, &provider, CancellationToken::new()).await;
+    let missing =
+        discovery::refresh(&application, &provider, CancellationToken::new())
+            .await;
     assert!(missing.is_err(), "未发布可选发现能力时不能回退到OpenAI协议");
     // 仅加载测试显式编译的可信模块；固定宿主不链接未知实现。
     let library = unsafe { NativeLibrary::open_versioned(path) }.unwrap();
     let contract = library.contract().clone();
     assert_eq!(contract, discovery::protocol::contract(&provider.adapter));
-    let interface = application.interfaces().declare_contract(contract).unwrap();
-    let mut loader = Loader::new(application.executor(), application.interfaces());
+    let interface =
+        application.interfaces().declare_contract(contract).unwrap();
+    let mut loader =
+        Loader::new(application.executor(), application.interfaces());
     loader.backend("native-discovery", library.clone()).unwrap();
     let component = application
         .mount(
@@ -85,9 +95,10 @@ async fn scenario(path: &Path) {
         )
         .await
         .unwrap();
-    let candidates = discovery::refresh(&application, &provider, CancellationToken::new())
-        .await
-        .unwrap();
+    let candidates =
+        discovery::refresh(&application, &provider, CancellationToken::new())
+            .await
+            .unwrap();
     assert_eq!(candidates.models[0].id, "unknown-adapter/candidate");
     application.retire(component).await.unwrap();
     assert!(

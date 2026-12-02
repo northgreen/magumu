@@ -1,21 +1,25 @@
 //! 相同生成客户端、实际展示目录与 Desktop 验收两种部署
 use super::{fixture::Fixture, native};
-use composition_compat::{ComponentValue, Error, ExportObject, ObjectRef, Value};
+use composition_compat::{
+    ComponentValue, Error, ExportObject, ObjectRef, Value,
+};
 use composition_host::{ComponentAssembly, InstalledComponent, Scope};
 use composition_native::NativeLibrary;
 use magumu_syntax_engine::presenter::{
-    ToolPresenter as FullToolPresenter, ToolPresenterInputs as FullToolPresenterInputs,
+    ToolPresenter as FullToolPresenter,
+    ToolPresenterInputs as FullToolPresenterInputs,
 };
 use magumu_tui::components::{
     Document,
     tool_presenters::{
-        self, Mode, Request, ToolPresenter, ToolPresenterClient, ToolPresenterInputs,
-        ToolPresenterRegistryClient,
+        self, Mode, Request, ToolPresenter, ToolPresenterClient,
+        ToolPresenterInputs, ToolPresenterRegistryClient,
     },
 };
 
 #[tokio::test]
-async fn real_presenter_builtin_and_late_ffi_have_equal_documents_and_display() {
+async fn real_presenter_builtin_and_late_ffi_have_equal_documents_and_display()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let host = std::env::current_exe().unwrap();
@@ -24,7 +28,8 @@ async fn real_presenter_builtin_and_late_ffi_have_equal_documents_and_display() 
             let path = native::compile_shared(directory.path()).await;
             assert_eq!(frozen, std::fs::read(&host).unwrap());
             // SAFETY: 只加载本测试从正式薄入口晚编译的本地库
-            let library = unsafe { NativeLibrary::open_versioned(path) }.unwrap();
+            let library =
+                unsafe { NativeLibrary::open_versioned(path) }.unwrap();
             let builtin = exercise(&library, false).await;
             let dynamic = exercise(&library, true).await;
             assert_eq!(builtin, dynamic, "完整 Document 与实际界面应相等");
@@ -33,7 +38,11 @@ async fn real_presenter_builtin_and_late_ffi_have_equal_documents_and_display() 
         })
         .await;
 }
-async fn install(fixture: &Fixture, library: &NativeLibrary, external: bool) -> InstalledComponent {
+async fn install(
+    fixture: &Fixture,
+    library: &NativeLibrary,
+    external: bool,
+) -> InstalledComponent {
     let app = &fixture.app;
     let prepared = if external {
         let library = library.clone();
@@ -96,7 +105,10 @@ fn request(execution: magumu_agent::ToolExecution, mode: Mode) -> Request {
         execution,
     }
 }
-async fn exercise(library: &NativeLibrary, external: bool) -> Vec<serde_json::Value> {
+async fn exercise(
+    library: &NativeLibrary,
+    external: bool,
+) -> Vec<serde_json::Value> {
     let fixture = Fixture::new().await;
     fixture.run_task().await;
     let original = fixture.refresh().await;
@@ -181,7 +193,9 @@ async fn exercise(library: &NativeLibrary, external: bool) -> Vec<serde_json::Va
                 tool: fixture.spec.name.clone(),
                 generation: fixture.spec.generation,
             },
-            Value::Object(scope.require(&fixture.binding_interface()).await.unwrap()),
+            Value::Object(
+                scope.require(&fixture.binding_interface()).await.unwrap(),
+            ),
             ObjectRef::<ToolPresenter>::new(object).unwrap(),
         )
         .await

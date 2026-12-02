@@ -1,6 +1,8 @@
 //! 真实Manager加载JSON完整子图，不能以host协议单测代替生产接线
 use super::*;
-use composition_compat::assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance};
+use composition_compat::assembly::{
+    AssemblyDefinition, AssemblyFactory, AssemblyInstance,
+};
 use composition_compat::{InterfaceId, Method, Shape};
 
 pub(super) fn contract(name: &str) -> Contract {
@@ -21,7 +23,10 @@ pub(super) fn contract(name: &str) -> Contract {
     }
 }
 
-pub(super) fn instance(name: &str, children: Vec<AssemblyInstance>) -> AssemblyInstance {
+pub(super) fn instance(
+    name: &str,
+    children: Vec<AssemblyInstance>,
+) -> AssemblyInstance {
     let contract = contract(name);
     let source = format!(
         r#"return function(ctx, input)
@@ -52,7 +57,8 @@ pub(super) fn instance(name: &str, children: Vec<AssemblyInstance>) -> AssemblyI
 }
 
 #[tokio::test]
-async fn manager_full_assembly_loads_inputs_multiple_exports_and_real_grandchild() {
+async fn manager_full_assembly_loads_inputs_multiple_exports_and_real_grandchild()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_manager_assembly())
         .await;

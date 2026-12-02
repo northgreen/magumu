@@ -9,14 +9,24 @@ pub(crate) const KEYMAP_UNBOUND: &str = "keymap-unbound";
 pub(crate) const KEYMAP_SOURCE: &str = "key-source";
 pub(crate) const KEYMAP_SCOPE: &str = "key-scope";
 pub(crate) const KEYMAP_DETAILS: &str = "keymap-details";
-pub(crate) fn shadowed(view: &crate::localization::View, layer: &str) -> String {
+pub(crate) fn shadowed(
+    view: &crate::localization::View,
+    layer: &str,
+) -> String {
     view.fields("keymap-shadowed", [("layer", layer.into())])
 }
-pub(crate) fn group_count(view: &crate::localization::View, count: usize) -> String {
+pub(crate) fn group_count(
+    view: &crate::localization::View,
+    count: usize,
+) -> String {
     view.fields("which-key-group", [("count", count.to_string())])
 }
 pub(crate) const KEYMAP_UNAVAILABLE: &str = "keymap-unavailable";
-pub(crate) fn keymap_title(view: &crate::localization::View, query: &str, count: usize) -> String {
+pub(crate) fn keymap_title(
+    view: &crate::localization::View,
+    query: &str,
+    count: usize,
+) -> String {
     view.fields(
         "keymap-heading",
         [("query", query.into()), ("count", count.to_string())],

@@ -20,9 +20,12 @@ async fn invalid_managed_images_fail_before_external_process_starts() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for reason in ["缺失", "摘要", "大小"] {
-                tokio::time::timeout(Duration::from_secs(30), scenario(Some(reason)))
-                    .await
-                    .expect("无效图片 Run 应排空宿主与模块");
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    scenario(Some(reason)),
+                )
+                .await
+                .expect("无效图片 Run 应排空宿主与模块");
             }
         })
         .await;
@@ -65,7 +68,10 @@ async fn scenario(invalid: Option<&str>) {
             "image-peer".into(),
             external::ExternalAgent {
                 program: peer,
-                args: vec![root.path().to_str().unwrap().into(), "normal".into()],
+                args: vec![
+                    root.path().to_str().unwrap().into(),
+                    "normal".into(),
+                ],
                 env: BTreeMap::new(),
             },
         )]),
@@ -157,8 +163,10 @@ async fn scenario(invalid: Option<&str>) {
             .values()
             .all(|resource| resource.released)
     );
-    let request: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.path().join("received")).unwrap()).unwrap();
+    let request: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.path().join("received")).unwrap(),
+    )
+    .unwrap();
     let images = request["prompt"]
         .as_array()
         .unwrap()
@@ -168,7 +176,9 @@ async fn scenario(invalid: Option<&str>) {
     assert_eq!(images.len(), 1);
     assert_eq!(images[0]["mimeType"], "image/png");
     // 使用官方 SDK 的内容字段核验二进制，避免只判断 MIME。
-    use agent_client_protocol::v1::schema::{ContentBlock as AcpBlock, PromptRequest};
+    use agent_client_protocol::v1::schema::{
+        ContentBlock as AcpBlock, PromptRequest,
+    };
     let prompt: PromptRequest = serde_json::from_value(request).unwrap();
     let AcpBlock::Image(received) = &prompt.prompt[1] else {
         panic!("图片应紧跟宿主正文");

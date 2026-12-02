@@ -5,7 +5,11 @@ use composition_compat::Error;
 use composition_native::NativeLibrary;
 use std::process::Command;
 
-fn compile_table(directory: &std::path::Path, symbol: &str, version: u32) -> std::path::PathBuf {
+fn compile_table(
+    directory: &std::path::Path,
+    symbol: &str,
+    version: u32,
+) -> std::path::PathBuf {
     let source = directory.join(format!("{symbol}.c"));
     let library = directory.join(format!(
         "{}{}{}",

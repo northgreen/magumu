@@ -9,7 +9,11 @@ use composition_native::{
 use std::{collections::BTreeMap, rc::Rc};
 
 pub(super) struct LanguageBackend;
-#[native_interface(namespace = "composition", name = "backend_6c7561", version = 2)]
+#[native_interface(
+    namespace = "composition",
+    name = "backend_6c7561",
+    version = 2
+)]
 impl LanguageBackend {
     /// 返回稳定 DTO 语言描述，不执行源码或构造业务实例
     pub fn describe(&self) -> NativeResult<language::Description> {
@@ -17,7 +21,11 @@ impl LanguageBackend {
     }
     /// 检查请求、预算和语法后发布独立工厂；工厂保留源码，不保留临时编译 VM
     /// 请求不匹配或编译错误返回文本；顶层求值推迟到 Instantiate
-    pub fn prepare(&self, host: Host, request: language::Prepare) -> NativeResult<Factory> {
+    pub fn prepare(
+        &self,
+        host: Host,
+        request: language::Prepare,
+    ) -> NativeResult<Factory> {
         request.validate().map_err(error)?;
         description().check(&request).map_err(error)?;
         // 只做语法编译，限制编译器内存；绝不求值顶层代码
@@ -29,14 +37,17 @@ impl LanguageBackend {
             .set_name(&request.name)
             .into_function()
             .map_err(error)?;
-        let wire = host.object(language::factory_contract(), move |host, _, mut args| {
-            let request = request.clone();
-            Box::pin(async move {
-                let input = args.pop().ok_or("语言工厂缺少实例化参数")?;
-                let (kernel, inputs) = decode_instance(input)?;
-                super::instantiate(host, kernel, request, inputs).await
-            })
-        })?;
+        let wire = host.object(
+            language::factory_contract(),
+            move |host, _, mut args| {
+                let request = request.clone();
+                Box::pin(async move {
+                    let input = args.pop().ok_or("语言工厂缺少实例化参数")?;
+                    let (kernel, inputs) = decode_instance(input)?;
+                    super::instantiate(host, kernel, request, inputs).await
+                })
+            },
+        )?;
         Ok(Factory(wire))
     }
 }
@@ -80,7 +91,9 @@ fn decode_instance(input: Wire) -> NativeResult<(Capability, Wire)> {
     }
     let inputs = fields.remove("inputs").ok_or("语言实例缺少inputs")?;
     match fields.remove("kernel") {
-        Some(Wire::Host(kernel)) if kernel.contract.is_some() => Ok((kernel, inputs)),
+        Some(Wire::Host(kernel)) if kernel.contract.is_some() => {
+            Ok((kernel, inputs))
+        }
         _ => Err("语言实例缺少宿主Kernel能力".into()),
     }
 }
@@ -108,8 +121,14 @@ mod tests {
         };
         let wire = NativeValue::into_wire(request).unwrap();
         assert!(matches!(wire, Wire::Record { .. }));
-        let request = <language::Prepare as NativeValue>::from_wire(wire).unwrap();
+        let request =
+            <language::Prepare as NativeValue>::from_wire(wire).unwrap();
         description().check(&request).unwrap();
-        assert!(<language::Prepare as NativeValue>::from_wire(Wire::String("{}".into())).is_err());
+        assert!(
+            <language::Prepare as NativeValue>::from_wire(Wire::String(
+                "{}".into()
+            ))
+            .is_err()
+        );
     }
 }

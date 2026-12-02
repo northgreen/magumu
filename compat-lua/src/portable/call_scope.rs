@@ -85,9 +85,10 @@ mod tests {
         let future = scope.scope(9, async { panic!("test scope unwinding") });
         let mut future = std::pin::pin!(future);
         poll_fn(|context| {
-            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _ = future.as_mut().poll(context);
-            }));
+            let panic =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = future.as_mut().poll(context);
+                }));
             assert!(panic.is_err());
             assert_eq!(scope.current(), None);
             Poll::Ready(())

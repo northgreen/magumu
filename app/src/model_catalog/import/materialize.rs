@@ -30,7 +30,10 @@ pub(super) fn entry(row: ImportedRow) -> Result<Entry> {
         },
     })
 }
-fn optional<T: DeserializeOwned>(value: &Value, key: &str) -> Result<Option<T>> {
+fn optional<T: DeserializeOwned>(
+    value: &Value,
+    key: &str,
+) -> Result<Option<T>> {
     value
         .get(key)
         .map(|value| {
@@ -62,7 +65,9 @@ fn price(value: &Value) -> Result<Option<Price>> {
     let amount = |key| -> Result<Option<f64>> {
         cost.get(key)
             .filter(|v| !v.is_null())
-            .map(|value| value.as_f64().ok_or_else(|| invalid("Pi价格须为数字")))
+            .map(|value| {
+                value.as_f64().ok_or_else(|| invalid("Pi价格须为数字"))
+            })
             .transpose()
     };
     Ok(Some(Price {

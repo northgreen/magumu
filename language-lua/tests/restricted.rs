@@ -4,7 +4,8 @@ use composition_host::Application;
 #[path = "../../test-support/language.rs"]
 mod runtime;
 #[tokio::test]
-async fn a_portable_callback_cannot_borrow_the_consumers_private_service_directory() {
+async fn a_portable_callback_cannot_borrow_the_consumers_private_service_directory()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_restricted())
         .await;
@@ -34,7 +35,9 @@ async fn check_restricted() {
                         "private.secret/v1",
                         ex.endpoint(|_, _| {
                             Box::pin(async {
-                                Ok(Effect::read(Value::String("private-data".into())))
+                                Ok(Effect::read(Value::String(
+                                    "private-data".into(),
+                                )))
                             })
                         })?,
                     )
@@ -93,7 +96,10 @@ async fn check_restricted() {
                 name: "authorized-consumer".into(),
                 backend: "native".into(),
                 source: String::new(),
-                inject: vec!["test.language/v1".into(), "private.secret/v1".into()],
+                inject: vec![
+                    "test.language/v1".into(),
+                    "private.secret/v1".into(),
+                ],
                 provide: vec![],
             },
             move |ctx, _| {
@@ -103,7 +109,8 @@ async fn check_restricted() {
                         ctx.call("private.secret/v1", Value::Null).await?,
                         Value::String(value) if value == "private-data"
                     ));
-                    let Value::Handle(callback) = ctx.call("test.language/v1", Value::Null).await?
+                    let Value::Handle(callback) =
+                        ctx.call("test.language/v1", Value::Null).await?
                     else {
                         panic!("callback")
                     };

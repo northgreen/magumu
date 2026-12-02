@@ -37,10 +37,10 @@ impl Engine {
         }
         let session = owner.session;
         let state = self.snapshot.sessions.get_mut(&session).unwrap();
-        let revision = state
-            .context_revision
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidTransition("上下文修订号耗尽".into()))?;
+        let revision =
+            state.context_revision.checked_add(1).ok_or_else(|| {
+                Error::InvalidTransition("上下文修订号耗尽".into())
+            })?;
         if let Some(job) = self.historians.get(&session) {
             job.cancel.cancel();
         }
@@ -53,7 +53,11 @@ impl Engine {
     /// 子任务的工具上限不超过父任务执行者当前解析出的工具集。
     ///
     /// 父任务自身已有上限时继续求交，委派因此只能收窄不能放宽。
-    fn inherited_authority(&self, parent: Id, owner: Id) -> Result<Vec<String>> {
+    fn inherited_authority(
+        &self,
+        parent: Id,
+        owner: Id,
+    ) -> Result<Vec<String>> {
         let agent = self.agent_of(owner)?;
         let role = self.role_of(&agent.role)?;
         let inherited = self.task_of(parent)?.authority.as_ref();
@@ -222,7 +226,9 @@ impl Engine {
             }
             Command::ClearSession { agent } => self.clear_session(agent),
             Command::Interject { agent, text } => self.interject(agent, text),
-            Command::WithdrawInput { agent, id } => self.withdraw_input(agent, id),
+            Command::WithdrawInput { agent, id } => {
+                self.withdraw_input(agent, id)
+            }
             Command::StartBtw { agent, text } => self.start_btw(agent, text),
             Command::UpdateInput {
                 agent,
@@ -230,7 +236,9 @@ impl Engine {
                 text,
                 blocks,
             } => self.update_input(agent, id, text, blocks),
-            Command::StopCurrent { agent, force } => self.stop_current(agent, force),
+            Command::StopCurrent { agent, force } => {
+                self.stop_current(agent, force)
+            }
             Command::ApproveCapability { name, revision } => {
                 let grant = self.capabilities.grant(&name, revision)?;
                 self.capabilities.approve(&name, revision)?;
@@ -256,16 +264,26 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(0)
             }
-            Command::SetThinking { agent, thinking } => self.set_thinking(agent, thinking),
-            Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
-            Command::ReplacePermissions { scope, rules } => self.replace_permissions(scope, rules),
+            Command::SetThinking { agent, thinking } => {
+                self.set_thinking(agent, thinking)
+            }
+            Command::SetYolo { scope, enabled } => {
+                self.set_yolo(scope, enabled)
+            }
+            Command::ReplacePermissions { scope, rules } => {
+                self.replace_permissions(scope, rules)
+            }
             Command::AddApprovalRule {
                 scope,
                 tool,
                 pattern,
             } => self.add_approval_rule(scope, tool, pattern),
-            Command::RemoveApprovalRule { scope, id } => self.remove_approval_rule(scope, Some(id)),
-            Command::ClearApprovalRules { scope } => self.remove_approval_rule(scope, None),
+            Command::RemoveApprovalRule { scope, id } => {
+                self.remove_approval_rule(scope, Some(id))
+            }
+            Command::ClearApprovalRules { scope } => {
+                self.remove_approval_rule(scope, None)
+            }
             Command::RegisterProvider(provider) => {
                 let provider = *provider;
                 provider.validate()?;
@@ -290,18 +308,24 @@ impl Engine {
                         .application()
                         .interfaces()
                         .describe(&crate::components::model::interface(&alias))
-                        .map_err(|_| Error::Configuration("Provider尚未装配".into()))?;
+                        .map_err(|_| {
+                            Error::Configuration("Provider尚未装配".into())
+                        })?;
                 }
                 for model in &provider.models {
                     let alias = provider.model_id(model);
                     self.models.insert(
                         alias.clone(),
-                        crate::components::model::client(self.client.application().clone(), &alias),
+                        crate::components::model::client(
+                            self.client.application().clone(),
+                            &alias,
+                        ),
                     );
                 }
                 self.config.providers.push(provider);
                 // 新目标在显式注册边界冻结模型层，普通请求只读取已发布值。
-                self.model_prompts = crate::runtime_prompt::model_layers(&self.config);
+                self.model_prompts =
+                    crate::runtime_prompt::model_layers(&self.config);
                 self.publish(EventKind::Changed);
                 Ok(0)
             }
@@ -335,7 +359,11 @@ impl Engine {
                     .agents
                     .get(&agent)
                     .and_then(|a| a.current)
-                    .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
+                    .ok_or_else(|| {
+                        Error::InvalidTransition(
+                            "agent has no active run".into(),
+                        )
+                    })?;
                 self.cancel(task, false)?;
                 self.publish(EventKind::Changed);
                 Ok(task)
@@ -373,7 +401,9 @@ impl Engine {
                     session,
                     Session {
                         recovery: RecoveryState {
-                            project: ProjectIdentity::session_workspace(&workspace),
+                            project: ProjectIdentity::session_workspace(
+                                &workspace,
+                            ),
                             ..Default::default()
                         },
                         id: session,
@@ -409,13 +439,17 @@ impl Engine {
                 workspace,
             } => {
                 if backend.is_empty() || backend.len() > 128 {
-                    return Err(Error::Configuration("外部执行提供者键无效".into()));
+                    return Err(Error::Configuration(
+                        "外部执行提供者键无效".into(),
+                    ));
                 }
                 self.client
                     .application()
                     .interfaces()
                     .describe(crate::components::execution::INTERFACE)
-                    .map_err(|_| Error::Configuration("外部执行组件尚未装配".into()))?;
+                    .map_err(|_| {
+                        Error::Configuration("外部执行组件尚未装配".into())
+                    })?;
                 let id = self.command(Command::CreateAgent {
                     name,
                     role,
@@ -472,7 +506,9 @@ impl Engine {
                 let task_state = &self.check_revision(task, revision)?.state;
                 if !matches!(
                     task_state,
-                    TaskState::Unassigned | TaskState::Blocked | TaskState::Paused
+                    TaskState::Unassigned
+                        | TaskState::Blocked
+                        | TaskState::Paused
                 ) {
                     return Err(Error::InvalidTransition(
                         "task is already owned; use handoff".into(),
@@ -485,17 +521,27 @@ impl Engine {
             }
             Command::Pause { task, revision } => {
                 let t = self.check_revision(task, revision)?;
-                if matches!(t.state, TaskState::Running | TaskState::AwaitingInput) {
+                if matches!(
+                    t.state,
+                    TaskState::Running | TaskState::AwaitingInput
+                ) {
                     let run = *t.attempts.last().unwrap();
                     if let Some(control) = self.controls.get_mut(&run) {
                         control.pause = true;
                         control.cancel.cancel();
                     }
-                    self.snapshot.tasks.get_mut(&task).unwrap().state = TaskState::Pausing;
-                } else if matches!(t.state, TaskState::Queued | TaskState::Blocked) {
-                    self.snapshot.tasks.get_mut(&task).unwrap().state = TaskState::Paused;
+                    self.snapshot.tasks.get_mut(&task).unwrap().state =
+                        TaskState::Pausing;
+                } else if matches!(
+                    t.state,
+                    TaskState::Queued | TaskState::Blocked
+                ) {
+                    self.snapshot.tasks.get_mut(&task).unwrap().state =
+                        TaskState::Paused;
                 } else {
-                    return Err(Error::InvalidTransition("cannot pause".into()));
+                    return Err(Error::InvalidTransition(
+                        "cannot pause".into(),
+                    ));
                 }
                 self.snapshot.tasks.get_mut(&task).unwrap().revision += 1;
                 self.publish(EventKind::Changed);
@@ -504,11 +550,13 @@ impl Engine {
             Command::Resume { task, revision } => {
                 let t = self.check_revision(task, revision)?;
                 if t.state != TaskState::Paused {
-                    return Err(Error::InvalidTransition("task not paused".into()));
+                    return Err(Error::InvalidTransition(
+                        "task not paused".into(),
+                    ));
                 }
-                let agent = t
-                    .assigned
-                    .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+                let agent = t.assigned.ok_or_else(|| {
+                    Error::InvalidTransition("unassigned".into())
+                })?;
                 self.check_agent(agent, task)?;
                 self.assign(task, agent);
                 self.publish(EventKind::Changed);
@@ -543,10 +591,15 @@ impl Engine {
                     .copied()
                     .filter(|r| self.controls.contains_key(r))
                 {
-                    let control = self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
+                    let control =
+                        self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
                     control.handoff = Some(agent);
                     control.cancel.cancel();
-                    let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
+                    let t = self
+                        .snapshot
+                        .tasks
+                        .get_mut(&task)
+                        .ok_or(Error::Cancelled)?;
                     t.state = TaskState::Cancelling;
                     t.revision += 1;
                 } else {
@@ -556,10 +609,18 @@ impl Engine {
                 Ok(task)
             }
             Command::Accept { task, revision } => {
-                if self.check_revision(task, revision)?.state != TaskState::AwaitingReview {
-                    return Err(Error::InvalidTransition("task not awaiting review".into()));
+                if self.check_revision(task, revision)?.state
+                    != TaskState::AwaitingReview
+                {
+                    return Err(Error::InvalidTransition(
+                        "task not awaiting review".into(),
+                    ));
                 }
-                let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
+                let t = self
+                    .snapshot
+                    .tasks
+                    .get_mut(&task)
+                    .ok_or(Error::Cancelled)?;
                 t.state = TaskState::Completed;
                 t.revision += 1;
                 self.publish(EventKind::Changed);
@@ -573,13 +634,17 @@ impl Engine {
                 let t = self.check_revision(task, revision)?;
                 if !matches!(
                     t.state,
-                    TaskState::AwaitingReview | TaskState::Failed | TaskState::Interrupted
+                    TaskState::AwaitingReview
+                        | TaskState::Failed
+                        | TaskState::Interrupted
                 ) {
-                    return Err(Error::InvalidTransition("cannot rework".into()));
+                    return Err(Error::InvalidTransition(
+                        "cannot rework".into(),
+                    ));
                 }
-                let agent = t
-                    .assigned
-                    .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+                let agent = t.assigned.ok_or_else(|| {
+                    Error::InvalidTransition("unassigned".into())
+                })?;
                 self.check_agent(agent, task)?;
                 self.snapshot
                     .tasks
@@ -617,7 +682,9 @@ impl Engine {
                         .iter()
                         .any(|m| m.id == id && m.from == to && m.to == from)
                 }) {
-                    return Err(Error::InvalidArguments("invalid reply association".into()));
+                    return Err(Error::InvalidArguments(
+                        "invalid reply association".into(),
+                    ));
                 }
                 let id = self.id();
                 self.snapshot.mail.push(Mail {
@@ -663,18 +730,19 @@ impl Engine {
                 expected,
                 prompt,
             } => {
-                let current = self
-                    .snapshot
-                    .roles
-                    .get(&role)
-                    .ok_or_else(|| Error::Unknown(format!("role:{role}")))?;
+                let current =
+                    self.snapshot.roles.get(&role).ok_or_else(|| {
+                        Error::Unknown(format!("role:{role}"))
+                    })?;
                 if expected.name != role || current != &expected {
                     return Err(Error::InvalidTransition(
                         "角色提示词修订冲突，原值保留".into(),
                     ));
                 }
                 if prompt.len() > 2 * 1024 * 1024 {
-                    return Err(Error::InvalidArguments("角色提示词超过2MiB".into()));
+                    return Err(Error::InvalidArguments(
+                        "角色提示词超过2MiB".into(),
+                    ));
                 }
                 self.update_role_prompt(&role, prompt)
             }
@@ -705,7 +773,9 @@ impl Engine {
                     .get_mut(&agent)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
                 if a.current.is_some() {
-                    return Err(Error::InvalidTransition("切换模型须等待当前Run结束".into()));
+                    return Err(Error::InvalidTransition(
+                        "切换模型须等待当前Run结束".into(),
+                    ));
                 }
                 if a.model != choice.resolved {
                     a.model = choice.resolved.clone();
@@ -728,15 +798,17 @@ impl Engine {
                 }
                 let session = a.session;
                 if self.historians.contains_key(&session) {
-                    return Err(Error::InvalidTransition("Historian already running".into()));
+                    return Err(Error::InvalidTransition(
+                        "Historian already running".into(),
+                    ));
                 }
                 let mut source = self.session_of(session)?.clone();
-                synchronize(&mut source).map_err(|error| Error::Protocol(format!("{error:?}")))?;
-                let models = self
-                    .config
-                    .historian
-                    .candidates(&a.model)
-                    .map_err(|error| Error::Configuration(error.to_string()))?;
+                synchronize(&mut source)
+                    .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+                let models =
+                    self.config.historian.candidates(&a.model).map_err(
+                        |error| Error::Configuration(error.to_string()),
+                    )?;
                 let thinking = self.config.historian.thinking.clone();
                 let works = models
                     .into_iter()
@@ -750,8 +822,12 @@ impl Engine {
                 let tx = self.client.tx.clone();
                 let application = self.client.application();
                 let cancel = application.cancellation().child_token();
-                let budget = output_limit.unwrap_or(builder.output_reserve).min(4096);
-                let plan = HistorianPlan::closed(source.clone(), vec![budget, (budget / 2).max(1)]);
+                let budget =
+                    output_limit.unwrap_or(builder.output_reserve).min(4096);
+                let plan = HistorianPlan::closed(
+                    source.clone(),
+                    vec![budget, (budget / 2).max(1)],
+                );
                 if plan.end == 0 {
                     return Ok(agent);
                 }
@@ -771,12 +847,16 @@ impl Engine {
                     )
                     .await;
                     let _ = tx
-                        .send(Input::Worker(crate::runner::WorkerEvent::Compartments {
-                            generation: source.recovery.historian_generation,
-                            session,
-                            revision: source.context_revision,
-                            result,
-                        }))
+                        .send(Input::Worker(
+                            crate::runner::WorkerEvent::Compartments {
+                                generation: source
+                                    .recovery
+                                    .historian_generation,
+                                session,
+                                revision: source.context_revision,
+                                result,
+                            },
+                        ))
                         .await;
                 });
                 Ok(agent)
@@ -813,27 +893,35 @@ impl Engine {
             return Err(Error::InvalidArguments("answer allow or deny".into()));
         }
         let typed = match &i.kind {
-            InteractionKind::Approval { .. } => crate::components::policy::Answer::Approval {
-                allowed: answer == "allow",
-            },
-            InteractionKind::Question { .. } => crate::components::policy::Answer::User {
-                text: answer.clone(),
-            },
+            InteractionKind::Approval { .. } => {
+                crate::components::policy::Answer::Approval {
+                    allowed: answer == "allow",
+                }
+            }
+            InteractionKind::Question { .. } => {
+                crate::components::policy::Answer::User {
+                    text: answer.clone(),
+                }
+            }
         };
-        let sender = self
-            .answers
-            .remove(&id)
-            .ok_or_else(|| Error::InvalidTransition("interaction no longer waiting".into()))?;
+        let sender = self.answers.remove(&id).ok_or_else(|| {
+            Error::InvalidTransition("interaction no longer waiting".into())
+        })?;
         if sender.is_closed() {
-            return Err(Error::InvalidTransition("interaction cancelled".into()));
+            return Err(Error::InvalidTransition(
+                "interaction cancelled".into(),
+            ));
         }
-        if answer == "deny" && matches!(i.kind, InteractionKind::Approval { .. }) {
+        if answer == "deny"
+            && matches!(i.kind, InteractionKind::Approval { .. })
+        {
             let error = crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::Human,
                 self.snapshot.approval.revision,
             );
             let run = i.run;
-            if let Some((spec, call)) = self.waiting_approvals.get(&id).cloned() {
+            if let Some((spec, call)) = self.waiting_approvals.get(&id).cloned()
+            {
                 self.audit_permission_failure(run, &spec, &call, &error);
             }
             self.confirm(sender, Err(error));

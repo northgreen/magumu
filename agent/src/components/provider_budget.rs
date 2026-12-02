@@ -1,6 +1,8 @@
 //! 生产Provider跨能力配额；聊天、embedding、rerank共用同一信号量。
 use crate::*;
-use composition_compat::{GuestContext, ObjectRef, TypedEffect, component_interface};
+use composition_compat::{
+    GuestContext, ObjectRef, TypedEffect, component_interface,
+};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 use tokio::sync::Semaphore;
 
@@ -11,10 +13,18 @@ pub struct ProviderBudget {
     #[input]
     pub slots: RefCell<BTreeMap<String, Arc<Semaphore>>>,
 }
-#[component_interface(namespace = "agent", name = "provider_budget", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "provider_budget",
+    version = 1
+)]
 impl ProviderBudget {
     /// 首次为 name 建立 limit 槽，重复注册保留原槽；非法范围为 InvalidOperation
-    pub fn register(&self, name: String, limit: u32) -> composition_compat::Result<()> {
+    pub fn register(
+        &self,
+        name: String,
+        limit: u32,
+    ) -> composition_compat::Result<()> {
         if name.is_empty() || limit == 0 || limit > 1024 {
             return Err(composition_compat::Error::InvalidOperation(
                 "Provider配额无效".into(),
@@ -41,7 +51,8 @@ impl ProviderBudget {
                 "Provider配额不存在".into(),
             ))));
         };
-        let observer = super::model::ModelObserverClient::new(observer.object, context)?;
+        let observer =
+            super::model::ModelObserverClient::new(observer.object, context)?;
         let permit = tokio::select! {
             biased;
             _ = observer.cancelled() => return Ok(TypedEffect::read(Err(Error::Cancelled))),

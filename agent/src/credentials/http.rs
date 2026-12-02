@@ -7,8 +7,9 @@ pub(crate) fn authorize(
     key: Option<&str>,
 ) -> Result<reqwest::RequestBuilder> {
     let Some(key) = key else { return Ok(request) };
-    let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
-        .map_err(|_| failure(CredentialFailure::InvalidValue))?;
+    let mut header =
+        reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+            .map_err(|_| failure(CredentialFailure::InvalidValue))?;
     header.set_sensitive(true);
     Ok(request.header(reqwest::header::AUTHORIZATION, header))
 }

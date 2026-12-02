@@ -92,7 +92,11 @@ pub struct Register(pub &'static str);
 impl Operation<Registry> for Register {
     type Output = ();
     type Metadata = ();
-    fn execute(self, registry: &Registry, _: ()) -> BoxFuture<'_, Result<Effect<()>>> {
+    fn execute(
+        self,
+        registry: &Registry,
+        _: (),
+    ) -> BoxFuture<'_, Result<Effect<()>>> {
         let registry = registry.clone();
         Box::pin(async move {
             assert!(registry.alive.load(Ordering::SeqCst));
@@ -117,7 +121,11 @@ pub struct Count;
 impl Operation<Registry> for Count {
     type Output = usize;
     type Metadata = ();
-    fn execute(self, registry: &Registry, _: ()) -> BoxFuture<'_, Result<Effect<usize>>> {
+    fn execute(
+        self,
+        registry: &Registry,
+        _: (),
+    ) -> BoxFuture<'_, Result<Effect<usize>>> {
         Box::pin(async move {
             assert!(registry.alive.load(Ordering::SeqCst));
             Ok(Effect::read(registry.entries.lock().unwrap().len()))

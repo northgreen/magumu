@@ -9,7 +9,8 @@ use std::{future::Future, pin::Pin};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// One-shot inverse. Normal disposal always awaits it; no async work in Drop.
-type Inverse = Box<dyn FnOnce(Context) -> BoxFuture<'static, Result<()>> + Send>;
+type Inverse =
+    Box<dyn FnOnce(Context) -> BoxFuture<'static, Result<()>> + Send>;
 /// 一次性逆操作；空回执不占清理队列，非空回执由运行时显式等待完成
 pub struct Undo(Option<Inverse>);
 impl Undo {

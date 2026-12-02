@@ -3,7 +3,9 @@ use agent_client_protocol::{Error, Result};
 use composition_compat::portable::CallContext;
 use magumu_agent::{
     Command, Id, ImageRef, Snapshot,
-    module_capabilities::{attachments::AttachmentsClient, coordinator::CoordinatorSessionClient},
+    module_capabilities::{
+        attachments::AttachmentsClient, coordinator::CoordinatorSessionClient,
+    },
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -33,20 +35,25 @@ impl Bridge {
                 let _turn = lane.lock().await;
                 match action {
                     Action::Cancel(id, reply) => {
-                        let _ = reply.send(flatten(session.cancel_current(id).await));
+                        let _ = reply
+                            .send(flatten(session.cancel_current(id).await));
                     }
                     Action::Command(command, reply) => {
-                        let _ = reply.send(flatten(session.command(*command).await));
+                        let _ = reply
+                            .send(flatten(session.command(*command).await));
                     }
                     Action::Snapshot(reply) => {
-                        let _ = reply.send(flatten(session.snapshot(None).await));
+                        let _ =
+                            reply.send(flatten(session.snapshot(None).await));
                     }
                     Action::Durable(reply) => {
                         let _ = reply.send(flatten(session.durable().await));
                     }
                     Action::Image(bytes, reply) => {
                         let _ = reply.send(flatten(
-                            attachments.import(bytes, "ACP用户图片".into()).await,
+                            attachments
+                                .import(bytes, "ACP用户图片".into())
+                                .await,
                         ));
                     }
                 }
@@ -67,7 +74,10 @@ impl Bridge {
             .map_err(closed)?;
         rx.await.map_err(closed)?
     }
-    pub(crate) async fn snapshot(&self, after: Option<u64>) -> Result<Snapshot> {
+    pub(crate) async fn snapshot(
+        &self,
+        after: Option<u64>,
+    ) -> Result<Snapshot> {
         loop {
             let (tx, rx) = oneshot::channel();
             self.tx.send(Action::Snapshot(tx)).await.map_err(closed)?;
@@ -92,7 +102,9 @@ impl Bridge {
         rx.await.map_err(closed)?
     }
 }
-fn flatten<T>(result: composition_compat::Result<magumu_agent::Result<T>>) -> Result<T> {
+fn flatten<T>(
+    result: composition_compat::Result<magumu_agent::Result<T>>,
+) -> Result<T> {
     result.map_err(closed)?.map_err(business)
 }
 pub(crate) fn business(error: magumu_agent::Error) -> Error {

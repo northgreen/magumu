@@ -28,14 +28,17 @@ fn theme(cyclic: bool) -> magumu_tui::scene::highlight::Theme {
 }
 #[tokio::test]
 async fn replacing_theme_data_changes_style_without_reexecuting_content_and_bad_sources_are_cached()
-{
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -69,7 +72,9 @@ async fn replacing_theme_data_changes_style_without_reexecuting_content_and_bad_
                             theme_provider::contract(),
                             move |_, _, _| {
                                 called.set(called.get() + 1);
-                                Box::pin(async { Ok(Effect::read(theme(false).into_value()?)) })
+                                Box::pin(async {
+                                    Ok(Effect::read(theme(false).into_value()?))
+                                })
                             },
                         )
                     })
@@ -113,7 +118,9 @@ async fn replacing_theme_data_changes_style_without_reexecuting_content_and_bad_
                             theme_provider::contract(),
                             move |_, _, _| {
                                 calls.set(calls.get() + 1);
-                                Box::pin(async { Ok(Effect::read(theme(true).into_value()?)) })
+                                Box::pin(async {
+                                    Ok(Effect::read(theme(true).into_value()?))
+                                })
                             },
                         )
                     })

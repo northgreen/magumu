@@ -5,24 +5,32 @@ use composition_host::Application;
 #[path = "../../test-support/language.rs"]
 mod runtime;
 #[tokio::test]
-async fn failed_language_inverse_keeps_faulted_resources_instead_of_reporting_safe_unload() {
+async fn failed_language_inverse_keeps_faulted_resources_instead_of_reporting_safe_unload()
+ {
     tokio::task::LocalSet::new().run_until(check_faults()).await;
 }
 async fn check_faults() {
     let app = Application::new();
     app.start().await.unwrap();
-    let code =
-        unsafe { composition_native::NativeLibrary::open_versioned(runtime::library_path()) }
-            .unwrap();
+    let code = unsafe {
+        composition_native::NativeLibrary::open_versioned(
+            runtime::library_path(),
+        )
+    }
+    .unwrap();
     let scope = app
         .scope_root("faulted.language-generation", vec![])
         .await
         .unwrap();
     let object = code.object(&app.executor(), scope.context()).unwrap();
-    let object = composition_host::language::retain(scope, app.executor(), object).unwrap();
+    let object =
+        composition_host::language::retain(scope, app.executor(), object)
+            .unwrap();
     app.provide(language::contract("lua", 2), move |owner, ex| {
         let object = object.clone();
-        Box::pin(async move { composition_host::language::discovery(&ex, owner, object) })
+        Box::pin(async move {
+            composition_host::language::discovery(&ex, owner, object)
+        })
     })
     .await
     .unwrap();

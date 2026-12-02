@@ -40,13 +40,15 @@ impl From<Shape> for ShapeData {
             Shape::Float { bits } => Self::Float { bits },
             Shape::List(value) => Self::List(Box::new((*value).into())),
             Shape::Map(value) => Self::Map(Box::new((*value).into())),
-            Shape::Tuple(values) => Self::Tuple(values.into_iter().map(Into::into).collect()),
-            Shape::Record(values) => {
-                Self::Record(values.into_iter().map(|(k, v)| (k, v.into())).collect())
+            Shape::Tuple(values) => {
+                Self::Tuple(values.into_iter().map(Into::into).collect())
             }
-            Shape::Variant(values) => {
-                Self::Variant(values.into_iter().map(|(k, v)| (k, v.into())).collect())
-            }
+            Shape::Record(values) => Self::Record(
+                values.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            ),
+            Shape::Variant(values) => Self::Variant(
+                values.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            ),
             Shape::Ref(value) => Self::Ref(value),
             Shape::Object(value) => Self::Object(InterfaceData {
                 namespace: value.namespace,
@@ -65,17 +67,21 @@ impl From<ShapeData> for Shape {
             ShapeData::String => Self::String,
             ShapeData::Bytes => Self::Bytes,
             ShapeData::Callable => Self::Callable,
-            ShapeData::Integer { signed, bits } => Self::Integer { signed, bits },
+            ShapeData::Integer { signed, bits } => {
+                Self::Integer { signed, bits }
+            }
             ShapeData::Float { bits } => Self::Float { bits },
             ShapeData::List(value) => Self::List(Box::new((*value).into())),
             ShapeData::Map(value) => Self::Map(Box::new((*value).into())),
-            ShapeData::Tuple(values) => Self::Tuple(values.into_iter().map(Into::into).collect()),
-            ShapeData::Record(values) => {
-                Self::Record(values.into_iter().map(|(k, v)| (k, v.into())).collect())
+            ShapeData::Tuple(values) => {
+                Self::Tuple(values.into_iter().map(Into::into).collect())
             }
-            ShapeData::Variant(values) => {
-                Self::Variant(values.into_iter().map(|(k, v)| (k, v.into())).collect())
-            }
+            ShapeData::Record(values) => Self::Record(
+                values.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            ),
+            ShapeData::Variant(values) => Self::Variant(
+                values.into_iter().map(|(k, v)| (k, v.into())).collect(),
+            ),
             ShapeData::Ref(value) => Self::Ref(value),
             ShapeData::Object(value) => Self::Object(InterfaceId {
                 namespace: value.namespace,

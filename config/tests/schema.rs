@@ -148,7 +148,8 @@ fn local_references_keep_description_and_example_constraints() {
     );
 }
 #[test]
-fn invalid_schema_missing_docs_remote_refs_and_bad_examples_fail_registration() {
+fn invalid_schema_missing_docs_remote_refs_and_bad_examples_fail_registration()
+{
     for (schema, expected) in [
         (
             json!({"description":"root", "type":"object", "properties":{"x":{"type":"string"}}}),
@@ -199,7 +200,9 @@ fn validation_errors_do_not_contain_the_rejected_secret_value() {
         .validate(&json!({"api_key":"SUPER_SECRET_ACTUAL_VALUE"}))
         .unwrap_err();
     assert_eq!(error.pointer, "/api_key");
-    assert!(!format!("{error:?} {error}").contains("SUPER_SECRET_ACTUAL_VALUE"));
+    assert!(
+        !format!("{error:?} {error}").contains("SUPER_SECRET_ACTUAL_VALUE")
+    );
 }
 #[test]
 fn documentation_changes_the_export_fingerprint_without_changing_validation() {

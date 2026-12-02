@@ -1,7 +1,7 @@
 //! 验证相邻窗口的真实单元格边界；宽字必须整字折到下一屏幕行。
 use magumu_tui::scene::{
-    Batch, Content, Edit, Geometry, Node, Overflow, Run, Tree, highlight::Theme, layout::Engine,
-    paint,
+    Batch, Content, Edit, Geometry, Node, Overflow, Run, Tree,
+    highlight::Theme, layout::Engine, paint,
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,7 +69,8 @@ fn adjacent_windows_and_terminal_last_column_keep_whole_graphemes() {
                 let layout = Engine::default()
                     .layout(&tree, area, &BTreeMap::new())
                     .unwrap();
-                paint::paint(&tree, &layout, &theme, frame.buffer_mut()).unwrap();
+                paint::paint(&tree, &layout, &theme, frame.buffer_mut())
+                    .unwrap();
             }
             for y in 0..4 {
                 frame.buffer_mut()[(2, y)].set_symbol("│");

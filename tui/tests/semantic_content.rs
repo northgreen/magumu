@@ -58,7 +58,8 @@ fn cell<'a>(cells: &'a Buffer, label: &str) -> &'a ratatui::buffer::Cell {
     panic!("未显示内置内容：{label}\n{visible}")
 }
 #[tokio::test]
-async fn theme_recolors_real_conversation_code_cards_and_tools_without_reprojection_or_layout() {
+async fn theme_recolors_real_conversation_code_cards_and_tools_without_reprojection_or_layout()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 }
 
@@ -67,7 +68,9 @@ async fn scenario() {
     let dir = tempfile::tempdir().unwrap();
     let tools = Tools::in_application(app.clone());
     let _registrations = tools
-        .builtins_with_attachments(AttachmentStore::new(dir.path().join("attachments")))
+        .builtins_with_attachments(AttachmentStore::new(
+            dir.path().join("attachments"),
+        ))
         .unwrap();
     let read_spec = tools
         .snapshot()
@@ -92,9 +95,11 @@ async fn scenario() {
         })
         .await
         .unwrap();
-    app.install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
-        .await
-        .unwrap();
+    app.install::<magumu_syntax_engine::Syntax>(
+        magumu_syntax_engine::SyntaxInputs {},
+    )
+    .await
+    .unwrap();
     app.install::<magumu_syntax_engine::presenter::ToolPresenter>(
         magumu_syntax_engine::presenter::ToolPresenterInputs {},
     )
@@ -105,10 +110,10 @@ async fn scenario() {
         .unwrap();
     let mut state = client.snapshot().await.unwrap();
     assert!(
-        state
-            .catalog
-            .iter()
-            .any(|spec| { spec.name == read_spec.name && spec.generation == read_spec.generation }),
+        state.catalog.iter().any(|spec| {
+            spec.name == read_spec.name
+                && spec.generation == read_spec.generation
+        }),
         "真实Snapshot必须携带fs.read当前代次目录：{:?}",
         state.catalog
     );
@@ -274,7 +279,9 @@ async fn scenario() {
 
 /// 实际调用正式展示器，预备实例私有语法缓存并检查组件返回的语义组。
 async fn prepare_presenter(app: &Application, execution: ToolExecution) {
-    use magumu_tui::components::tool_presenters::{Mode, Request, ToolPresenterClient};
+    use magumu_tui::components::tool_presenters::{
+        Mode, Request, ToolPresenterClient,
+    };
     let name = "ui.tool_presenter/v2";
     let scope = app
         .scope_root("semantic.presenter.prepare", vec![name.into()])

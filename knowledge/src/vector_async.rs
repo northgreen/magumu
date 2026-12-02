@@ -19,7 +19,10 @@ impl KnowledgeStore {
         vector: Vec<f32>,
         cancel: CancellationToken,
     ) -> Result<Vec<SearchHit>> {
-        if query.limit == 0 || query.limit > 100 || query.offset > 10000 || query.text.len() > 4096
+        if query.limit == 0
+            || query.limit > 100
+            || query.offset > 10000
+            || query.text.len() > 4096
         {
             return Err(Error::Invalid("搜索limit/query边界".into()));
         }
@@ -39,14 +42,17 @@ impl KnowledgeStore {
             page.retain(|(id, revision, _)| {
                 !query.visible.contains(id)
                     && self.get(principal, *id).is_ok_and(|entry| {
-                        entry.revision == *revision && query.selection.permits(&entry)
+                        entry.revision == *revision
+                            && query.selection.permits(&entry)
                     })
             });
             let identity = identity.clone();
             let vector = vector.clone();
             // 页只持有编码副本；计算线程不取得 Rc/连接或授权能力。
             // 取消可丢弃等待，线程上的有界纯计算不再具备发布权限。
-            let scoring = tokio::task::spawn_blocking(move || score_page(page, identity, vector));
+            let scoring = tokio::task::spawn_blocking(move || {
+                score_page(page, identity, vector)
+            });
             let scored = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -90,7 +96,11 @@ impl KnowledgeStore {
             .take(query.limit as usize)
             .collect())
     }
-    fn vector_page(&self, identity: &VectorIdentity, after: u64) -> Result<Vec<VectorRow>> {
+    fn vector_page(
+        &self,
+        identity: &VectorIdentity,
+        after: u64,
+    ) -> Result<Vec<VectorRow>> {
         let db = self.db.borrow();
         let mut statement = db.prepare(
             "SELECT v.id,v.revision,v.embedding FROM vectors v \

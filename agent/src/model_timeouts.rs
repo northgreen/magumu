@@ -3,7 +3,9 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 /// 分阶段毫秒时限，None 显式禁用该项；没有请求总超时。
 /// 平台 Instant 的可表示上限由 ModelTimeouts::validate 在运行时核对
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelTimeouts {
     /// 建立连接，默认 30 秒
@@ -74,11 +76,12 @@ pub(crate) async fn wait<T>(
     future: impl std::future::Future<Output = T>,
 ) -> Result<T> {
     match limit {
-        Some(timeout_ms) => {
-            tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), future)
-                .await
-                .map_err(|_| Error::ModelTimeout { phase, timeout_ms })
-        }
+        Some(timeout_ms) => tokio::time::timeout(
+            std::time::Duration::from_millis(timeout_ms),
+            future,
+        )
+        .await
+        .map_err(|_| Error::ModelTimeout { phase, timeout_ms }),
         None => Ok(future.await),
     }
 }

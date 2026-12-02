@@ -22,7 +22,8 @@ impl Counter {
             + if style.groups.is_empty() {
                 0
             } else {
-                ",\"groups\":[]".len() + array(&style.groups, |group| text(group))
+                ",\"groups\":[]".len()
+                    + array(&style.groups, |group| text(group))
             }
     }
     fn line(&mut self, line: &Line<'_>) -> usize {
@@ -34,7 +35,9 @@ impl Counter {
         };
         r#"{"spans":[],"style":,"alignment":}"#.len()
             + array(&line.spans, |span| {
-                r#"{"text":,"style":}"#.len() + text(&span.content) + self.style(&span.style)
+                r#"{"text":,"style":}"#.len()
+                    + text(&span.content)
+                    + self.style(&span.style)
             })
             + self.style(&line.style)
             + alignment
@@ -43,7 +46,9 @@ impl Counter {
         if let Some(table) = &block.table {
             return r#"{"kind":"table","headings":[],"rows":[]}"#.len()
                 + array(&table.headings, |line| self.line(line))
-                + array(&table.rows, |row| 2 + array(row, |line| self.line(line)));
+                + array(&table.rows, |row| {
+                    2 + array(row, |line| self.line(line))
+                });
         }
         let lines = array(&block.lines, |line| self.line(line));
         match &block.card {
@@ -56,19 +61,24 @@ impl Counter {
                     + if block.children.is_empty() {
                         0
                     } else {
-                        ",\"blocks\":[]".len() + array(&block.children, |child| self.block(child))
+                        ",\"blocks\":[]".len()
+                            + array(&block.children, |child| self.block(child))
                     }
             }
         }
     }
 }
-pub(super) fn projection_size(projection: &crate::render::content::Projection) -> usize {
+pub(super) fn projection_size(
+    projection: &crate::render::content::Projection,
+) -> usize {
     let mut counter = Counter;
     r#"{"blocks":[],"lines":[],"items":[],"pages":[]}"#.len()
         + array(&projection.blocks, |block| counter.block(block))
         + array(&projection.lines, |line| counter.line(line))
         + array(&projection.items, |item| {
-            r#"{"text":,"style":}"#.len() + text(&item.text) + counter.style(&item.style)
+            r#"{"text":,"style":}"#.len()
+                + text(&item.text)
+                + counter.style(&item.style)
         })
         + array(&projection.pages, |page| {
             2 + array(page, |line| counter.line(line))
@@ -95,7 +105,10 @@ pub(super) fn line_size_cancelled(
         + alignment
         + line.spans.len().saturating_sub(1);
     for span in &line.spans {
-        cost += r#"{"text":,"style":}"#.len() + Counter.style(&span.style) + 2 + span.content.len();
+        cost += r#"{"text":,"style":}"#.len()
+            + Counter.style(&span.style)
+            + 2
+            + span.content.len();
         for chunk in span.content.as_bytes().chunks(16_384) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -124,13 +137,16 @@ pub(super) fn document_size(document: &Document) -> usize {
             + if style.groups.is_empty() {
                 0
             } else {
-                ",\"groups\":[]".len() + array(&style.groups, |value| text(value))
+                ",\"groups\":[]".len()
+                    + array(&style.groups, |value| text(value))
             }
     }
     fn line(line: &DocumentLine) -> usize {
         r#"{"spans":[],"style":,"alignment":}"#.len()
             + array(&line.spans, |span| {
-                r#"{"text":,"style":}"#.len() + text(&span.text) + style(&span.style)
+                r#"{"text":,"style":}"#.len()
+                    + text(&span.text)
+                    + style(&span.style)
             })
             + style(&line.style)
             + line.alignment.as_ref().map_or(4, |value| text(value))
@@ -167,7 +183,9 @@ pub(super) fn document_size(document: &Document) -> usize {
         + array(&document.blocks, block)
         + array(&document.lines, line)
         + array(&document.items, |item| {
-            r#"{"text":,"style":}"#.len() + text(&item.text) + style(&item.style)
+            r#"{"text":,"style":}"#.len()
+                + text(&item.text)
+                + style(&item.style)
         })
         + array(&document.pages, |page| 2 + array(page, line))
 }

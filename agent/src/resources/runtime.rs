@@ -6,13 +6,21 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-pub(crate) async fn install(application: &Application, mut config: ResourceSettings) -> Result<()> {
+pub(crate) async fn install(
+    application: &Application,
+    mut config: ResourceSettings,
+) -> Result<()> {
     config.validate()?;
     let roots = config.shared_roots.clone();
-    config.shared_roots = tokio::task::spawn_blocking(move || sensor::canonical_roots(&roots))
-        .await
-        .map_err(|_| Error::Interrupted)?
-        .map_err(|_| Error::Configuration("resources.shared_roots含不可访问目录".into()))?;
+    config.shared_roots =
+        tokio::task::spawn_blocking(move || sensor::canonical_roots(&roots))
+            .await
+            .map_err(|_| Error::Interrupted)?
+            .map_err(|_| {
+                Error::Configuration(
+                    "resources.shared_roots含不可访问目录".into(),
+                )
+            })?;
     if application.interfaces().describe(INTERFACE).is_ok() {
         return Ok(());
     }
@@ -36,16 +44,22 @@ pub(super) async fn bound(
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let client = ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
+    let client =
+        ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
     let bound = client.bind(run).await.map_err(bridge)?.map_err(failure)?;
-    let client = ResourceScopeClient::new(bound.object, scope.context()).map_err(bridge)?;
+    let client = ResourceScopeClient::new(bound.object, scope.context())
+        .map_err(bridge)?;
     Ok((scope, client))
 }
 pub(super) fn failure(error: ResourceError) -> Error {
     Error::Resource(error)
 }
 /// 内置进程工具登记真实spawn回执；独立Tools测试未装配资源能力时跳过。
-pub(crate) async fn child(application: &Application, run: crate::Id, pid: u32) -> Result<()> {
+pub(crate) async fn child(
+    application: &Application,
+    run: crate::Id,
+    pid: u32,
+) -> Result<()> {
     if application.interfaces().describe(INTERFACE).is_err() {
         return Ok(());
     }
@@ -54,7 +68,8 @@ pub(crate) async fn child(application: &Application, run: crate::Id, pid: u32) -
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let client = ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
+    let client =
+        ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
     let result = client.child(run, pid).await.map_err(bridge);
     let closed = scope.close().await.map_err(bridge);
     result.and(closed)
@@ -67,7 +82,8 @@ pub(crate) async fn run(worker: &Worker) -> Result<()> {
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let admin = ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
+    let admin =
+        ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
     let owner = Owner {
         project: worker.resource_project.clone(),
         workspace: worker.agent.workspace.clone().into(),
@@ -77,7 +93,8 @@ pub(crate) async fn run(worker: &Worker) -> Result<()> {
         lease: worker.resource_lease,
     };
     let bound = admin.open(owner).await.map_err(bridge)?.map_err(failure)?;
-    let client = ResourceScopeClient::new(bound.object, scope.context()).map_err(bridge)?;
+    let client = ResourceScopeClient::new(bound.object, scope.context())
+        .map_err(bridge)?;
     checkpoint(
         &worker.client,
         client.status().await.map_err(bridge)?.map_err(failure)?,
@@ -108,7 +125,10 @@ pub(crate) async fn run(worker: &Worker) -> Result<()> {
     result.and(released.map(|_| ())).and(closed)
 }
 /// 请求和扩容确认等待既有Journal检查点，模型仅在持久确认后取得成功结果。
-pub(super) async fn checkpoint(client: &crate::Client, status: Status) -> Result<()> {
+pub(super) async fn checkpoint(
+    client: &crate::Client,
+    status: Status,
+) -> Result<()> {
     let (reply, done) = tokio::sync::oneshot::channel();
     client
         .tx
@@ -124,8 +144,11 @@ pub(super) async fn checkpoint(client: &crate::Client, status: Status) -> Result
 }
 /// 模型请求构造前取一次告警数据，保留原 system 前缀及在途 HTTP。
 pub(crate) async fn boundary(worker: &Worker) -> Result<()> {
-    let (scope, client) = bound(&worker.client.application(), worker.run).await?;
-    if let Some((revision, active)) = client.poll_alert().await.map_err(bridge)? {
+    let (scope, client) =
+        bound(&worker.client.application(), worker.run).await?;
+    if let Some((revision, active)) =
+        client.poll_alert().await.map_err(bridge)?
+    {
         worker
             .send(WorkerEvent::ResourceNotice {
                 run: worker.run,

@@ -57,7 +57,9 @@ impl UserDirectories {
         let (config, state, cache) = match platform {
             Platform::Unix => (
                 xdg(&env, "XDG_CONFIG_HOME", || Ok(home()?.join(".config")))?,
-                xdg(&env, "XDG_STATE_HOME", || Ok(home()?.join(".local/state")))?,
+                xdg(&env, "XDG_STATE_HOME", || {
+                    Ok(home()?.join(".local/state"))
+                })?,
                 xdg(&env, "XDG_CACHE_HOME", || Ok(home()?.join(".cache")))?,
             ),
             Platform::MacOs => {
@@ -99,9 +101,14 @@ impl UserDirectories {
         (previous != self.state && previous.is_dir()).then(|| previous.into())
     }
 }
-fn absolute(env: &impl Fn(&str) -> Option<OsString>, key: &str) -> SourceResult<PathBuf> {
+fn absolute(
+    env: &impl Fn(&str) -> Option<OsString>,
+    key: &str,
+) -> SourceResult<PathBuf> {
     let path = env(key).map(PathBuf::from).filter(|p| p.is_absolute());
-    path.ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, Path::new(key)))
+    path.ok_or_else(|| {
+        SourceError::new(SourceErrorKind::InvalidScope, Path::new(key))
+    })
 }
 fn xdg(
     env: &impl Fn(&str) -> Option<OsString>,
@@ -171,7 +178,8 @@ mod windows {
             while *output.add(len) != 0 {
                 len += 1;
             }
-            let path = OsString::from_wide(std::slice::from_raw_parts(output, len));
+            let path =
+                OsString::from_wide(std::slice::from_raw_parts(output, len));
             CoTaskMemFree(output.cast());
             Some(path)
         }

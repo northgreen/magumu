@@ -5,10 +5,12 @@
 //! 已接受的退役必须排空清理，撤权不撤销其资源回收责任。
 //! authority状态经显式export/import和quiesce/drain协议转交；
 //! 发现原子切换不能代替业务状态迁移，也不能重激活旧工厂模拟回滚
-use crate::{Application, InstalledComponent, portable_assembly::PreparedGraph};
+use crate::{
+    Application, InstalledComponent, portable_assembly::PreparedGraph,
+};
 use composition_compat::{
-    ComponentValue, Error, ExportObject, GuestContext, ObjectRef, Result, Value,
-    assembly::AssemblyDefinition, component_interface,
+    ComponentValue, Error, ExportObject, GuestContext, ObjectRef, Result,
+    Value, assembly::AssemblyDefinition, component_interface,
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 mod difference;
@@ -105,24 +107,33 @@ pub type GraphReply<T> = std::result::Result<T, GraphFailure>;
 impl From<Error> for GraphFailure {
     fn from(error: Error) -> Self {
         match error {
-            Error::Committed { instance, detail } => Self::Committed { instance, detail },
+            Error::Committed { instance, detail } => {
+                Self::Committed { instance, detail }
+            }
             Error::CapabilityRevoked => Self::Revoked,
             Error::RevisionConflict { expected, actual } => {
                 Self::RevisionConflict { expected, actual }
             }
-            Error::Core(composition_core::Error::RevisionConflict { expected, actual }) => {
-                Self::RevisionConflict { expected, actual }
+            Error::Core(composition_core::Error::RevisionConflict {
+                expected,
+                actual,
+            }) => Self::RevisionConflict { expected, actual },
+            Error::InvalidOperation(message) => {
+                Self::InvalidOperation { message }
             }
-            Error::InvalidOperation(message) => Self::InvalidOperation { message },
-            Error::Core(composition_core::Error::ProviderConflict(interface)) => {
-                Self::ProviderConflict {
-                    service_label: interface.into(),
+            Error::Core(composition_core::Error::ProviderConflict(
+                interface,
+            )) => Self::ProviderConflict {
+                service_label: interface.into(),
+            },
+            Error::Core(composition_core::Error::Faulted(snapshot)) => {
+                Self::Faulted {
+                    detail: format!("{snapshot:?}"),
                 }
             }
-            Error::Core(composition_core::Error::Faulted(snapshot)) => Self::Faulted {
-                detail: format!("{snapshot:?}"),
-            },
-            Error::Core(composition_core::Error::CleanupFailed(detail)) => Self::Faulted { detail },
+            Error::Core(composition_core::Error::CleanupFailed(detail)) => {
+                Self::Faulted { detail }
+            }
             other => Self::Assembly {
                 message: other.to_string(),
             },
@@ -172,7 +183,10 @@ impl GraphAuthority {
     }
 
     /// 无名称黑名单：所委托能力可定义所有产品接口，core类型/生命周期检查仍有效
-    pub fn approve_graph_control(&self, owner: GuestContext) -> Result<GraphGrant> {
+    pub fn approve_graph_control(
+        &self,
+        owner: GuestContext,
+    ) -> Result<GraphGrant> {
         self.issue(owner, None)
     }
 
@@ -189,7 +203,11 @@ impl GraphAuthority {
         Ok(())
     }
 
-    fn issue(&self, owner: GuestContext, parent: Option<u64>) -> Result<GraphGrant> {
+    fn issue(
+        &self,
+        owner: GuestContext,
+        parent: Option<u64>,
+    ) -> Result<GraphGrant> {
         if !owner.belongs_to(&self.0.application.runtime()) {
             return Err(Error::InvalidDefinition(
                 "图授权owner属于其他Runtime".into(),
@@ -209,9 +227,9 @@ impl GraphAuthority {
             composition_compat::CapabilityGrant::default()
         };
         let directory = if let Some(parent) = parent {
-            owner
-                .interfaces()
-                .inherit_grants(&self.0.state.borrow().grants[&parent].directory)?
+            owner.interfaces().inherit_grants(
+                &self.0.state.borrow().grants[&parent].directory,
+            )?
         } else {
             owner.interfaces()
         };
@@ -308,7 +326,11 @@ impl ControlState {
     }
 
     /// 这里存的是未实例化声明；prepare以实际inputs核对输入Schema和整棵子图
-    pub fn define(&self, expected_revision: u64, definition: AssemblyDefinition) -> Result<u64> {
+    pub fn define(
+        &self,
+        expected_revision: u64,
+        definition: AssemblyDefinition,
+    ) -> Result<u64> {
         self.check_revision(expected_revision)?;
         definition.request().validate()?;
         let mut state = self.authority.0.state.borrow_mut();
@@ -369,7 +391,10 @@ impl ControlState {
         Ok(id)
     }
 
-    pub async fn difference(&self, candidate: u64) -> Result<CandidateDifference> {
+    pub async fn difference(
+        &self,
+        candidate: u64,
+    ) -> Result<CandidateDifference> {
         self.authorize()?;
         let candidate_graph = self
             .authority
@@ -381,7 +406,8 @@ impl ControlState {
             .cloned()
             .ok_or_else(|| Error::InvalidOperation("未知装配候选".into()))?;
         self.check_revision(candidate_graph.revision)?;
-        let (provides, requires) = definition_names(candidate_graph.graph.definition());
+        let (provides, requires) =
+            definition_names(candidate_graph.graph.definition());
         let mut existing_providers = Vec::new();
         for name in &provides {
             match self.authority.0.application.provider(name).await {
@@ -404,12 +430,10 @@ impl ControlState {
     /// 放弃未挂载候选释放编译工厂租约，不执行实例初始化或撤销外部业务写入
     pub fn discard(&self, candidate: u64) -> Result<bool> {
         self.authorize()?;
-        let _operation = self
-            .authority
-            .0
-            .operation
-            .try_lock()
-            .map_err(|_| Error::InvalidOperation("图操作进行中，不能丢弃候选".into()))?;
+        let _operation =
+            self.authority.0.operation.try_lock().map_err(|_| {
+                Error::InvalidOperation("图操作进行中，不能丢弃候选".into())
+            })?;
         Ok(self
             .authority
             .0
@@ -421,7 +445,11 @@ impl ControlState {
     }
 
     /// mount是新增实例，不是替换事务；提供者冲突保留旧实例，不重新激活旧工厂
-    pub async fn mount(&self, expected_revision: u64, candidate: u64) -> Result<u64> {
+    pub async fn mount(
+        &self,
+        expected_revision: u64,
+        candidate: u64,
+    ) -> Result<u64> {
         self.check_revision(expected_revision)?;
         let _operation = self.authority.0.operation.lock().await;
         self.check_revision(expected_revision)?;
@@ -454,7 +482,11 @@ impl ControlState {
         Ok(id)
     }
 
-    pub async fn retire(&self, expected_revision: u64, instance: u64) -> Result<u64> {
+    pub async fn retire(
+        &self,
+        expected_revision: u64,
+        instance: u64,
+    ) -> Result<u64> {
         self.check_revision(expected_revision)?;
         let _operation = self.authority.0.operation.lock().await;
         self.check_revision(expected_revision)?;

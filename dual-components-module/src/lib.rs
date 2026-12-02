@@ -2,7 +2,9 @@
 #![deny(missing_docs)]
 
 fn module() -> composition_native::sdk::Module {
-    composition_native::sdk::Module::from_component::<composition_dual_components::Deployment>()
+    composition_native::sdk::Module::from_component::<
+        composition_dual_components::Deployment,
+    >()
 }
 
 composition_native::export_module!(module);

@@ -37,7 +37,12 @@ pub struct Error {
     pub constraint: String,
 }
 impl Error {
-    pub(crate) fn at(kind: ErrorKind, id: &str, pointer: &str, constraint: &str) -> Self {
+    pub(crate) fn at(
+        kind: ErrorKind,
+        id: &str,
+        pointer: &str,
+        constraint: &str,
+    ) -> Self {
         Self {
             kind,
             definition: id.into(),

@@ -2,7 +2,8 @@
 use super::tests::{generate, key, server, source, source_at};
 use super::*;
 use crate::{
-    Application, HttpModel, HttpModelSettings, components, discovery, knowledge::semantic,
+    Application, HttpModel, HttpModelSettings, components, discovery,
+    knowledge::semantic,
 };
 use composition_compat::ExportObject;
 use serde_json::json;
@@ -18,25 +19,28 @@ async fn credentials_real_process_restart_reacquires_once() {
     let (endpoint, server) = server(value.clone(), false, 4).await;
     let mut pids = Vec::new();
     for expected in ["x", "xx"] {
-        let child = tokio::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "credentials::followup_tests::credentials_restart_helper",
-                "--ignored",
-            ])
-            .env("MAGUMU_CREDENTIAL_RESTART_ROOT", root.path())
-            .env("MAGUMU_CREDENTIAL_RESTART_ENDPOINT", &endpoint)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        pids.push(child.id().unwrap());
-        let output =
-            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output())
-                .await
-                .unwrap()
+        let child =
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "credentials::followup_tests::credentials_restart_helper",
+                    "--ignored",
+                ])
+                .env("MAGUMU_CREDENTIAL_RESTART_ROOT", root.path())
+                .env("MAGUMU_CREDENTIAL_RESTART_ENDPOINT", &endpoint)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
                 .unwrap();
+        pids.push(child.id().unwrap());
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            child.wait_with_output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         let text = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -55,9 +59,11 @@ async fn credentials_real_process_restart_reacquires_once() {
 #[tokio::test]
 #[ignore = "由父用例在独立进程调用"]
 async fn credentials_restart_helper() {
-    let root =
-        std::path::PathBuf::from(std::env::var_os("MAGUMU_CREDENTIAL_RESTART_ROOT").unwrap());
-    let value = format!("credential-{}", root.file_name().unwrap().to_string_lossy());
+    let root = std::path::PathBuf::from(
+        std::env::var_os("MAGUMU_CREDENTIAL_RESTART_ROOT").unwrap(),
+    );
+    let value =
+        format!("credential-{}", root.file_name().unwrap().to_string_lossy());
     let settings = HttpModelSettings {
         name: "restart".into(),
         model: "local".into(),
@@ -77,7 +83,9 @@ async fn receive(socket: &mut TcpStream) -> String {
         let size = socket.read(&mut chunk).await.unwrap();
         assert!(size > 0);
         bytes.extend_from_slice(&chunk[..size]);
-        if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+        if let Some(end) =
+            bytes.windows(4).position(|window| window == b"\r\n\r\n")
+        {
             let header = String::from_utf8_lossy(&bytes[..end]);
             let size = header
                 .lines()
@@ -126,14 +134,17 @@ fn provider(
     }))
     .unwrap()
 }
-async fn application(provider: &crate::ProviderConfig) -> (Application, crate::Models) {
+async fn application(
+    provider: &crate::ProviderConfig,
+) -> (Application, crate::Models) {
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
     components::model_budget::install(&app, 4).await.unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(provider))
+            .await
+            .unwrap();
     (app, models)
 }
 #[tokio::test]

@@ -39,7 +39,10 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
                 })
                 .unwrap();
             if bytes.len() >= end + 4 + length {
-                return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+                return serde_json::from_slice(
+                    &bytes[end + 4..end + 4 + length],
+                )
+                .unwrap();
             }
         }
     }
@@ -68,9 +71,10 @@ fn optional_limits_have_independent_budget_and_strict_validation() {
             );
         }
     }
-    let absent: ModelConfig =
-        serde_json::from_value(json!({"name":"test","model":"remote","context_length":32768}))
-            .unwrap();
+    let absent: ModelConfig = serde_json::from_value(
+        json!({"name":"test","model":"remote","context_length":32768}),
+    )
+    .unwrap();
     assert!(absent.validate().is_ok());
     assert_eq!(absent.output_limit, None);
     assert_eq!(absent.output_reserve(), 4096);
@@ -81,7 +85,8 @@ fn optional_limits_have_independent_budget_and_strict_validation() {
     assert!(model.validate().is_err());
 }
 #[tokio::test]
-async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_completion() {
+async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_completion()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -97,7 +102,9 @@ async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let body = request(&mut socket).await;
                 if expected.is_null() {
-                    assert!(!body.as_object().unwrap().contains_key("max_tokens"));
+                    assert!(
+                        !body.as_object().unwrap().contains_key("max_tokens")
+                    );
                 } else {
                     assert_eq!(body["max_tokens"], expected);
                 }
@@ -117,9 +124,12 @@ async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
             let definition = provider(format!("http://{address}"), limit);
-            let models = components::providers::install(&app, std::slice::from_ref(&definition))
-                .await
-                .unwrap();
+            let models = components::providers::install(
+                &app,
+                std::slice::from_ref(&definition),
+            )
+            .await
+            .unwrap();
             let mut config = Config::demo();
             config.providers = vec![definition];
             let client = start_in_application(

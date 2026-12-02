@@ -59,7 +59,9 @@ impl Watch {
     fn capture(path: &Path, identity_only_directory: bool) -> Result<Self> {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::Absent),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::Absent);
+            }
             Err(error) => return Err(error.into()),
         };
         if identity_only_directory && metadata.is_dir() {
@@ -101,10 +103,16 @@ impl Review {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             let review = self.clone();
             let project = project.clone();
-            match tokio::task::spawn_blocking(move || review.verify(&project)).await {
+            match tokio::task::spawn_blocking(move || review.verify(&project))
+                .await
+            {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => return error,
-                Err(error) => return Error::Protocol(format!("项目信任复核任务失败：{error}")),
+                Err(error) => {
+                    return Error::Protocol(format!(
+                        "项目信任复核任务失败：{error}"
+                    ));
+                }
             }
         }
     }
@@ -133,12 +141,14 @@ impl Review {
         let epoch = read_epoch(&path)?;
         let record_identity = record_identity(&path)?;
         let previous = match read_limited(&path, 1024 * 1024) {
-            Ok(bytes) => Some(serde_json::from_slice::<Baseline>(&bytes).map_err(|e| {
-                Error::Configuration(format!(
-                    "信任记录损坏 {}：{e}；移除此记录后可重新审查",
-                    path.display()
-                ))
-            })?),
+            Ok(bytes) => Some(
+                serde_json::from_slice::<Baseline>(&bytes).map_err(|e| {
+                    Error::Configuration(format!(
+                        "信任记录损坏 {}：{e}；移除此记录后可重新审查",
+                        path.display()
+                    ))
+                })?,
+            ),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
@@ -151,8 +161,11 @@ impl Review {
             changes.push("项目目录身份已替换：重新审查所有来源".into());
         }
         for (path, digest) in &baseline.sources {
-            if previous.as_ref().and_then(|old| old.sources.get(path)) != Some(digest) {
-                changes.push(format!("新增或变化：{} [{digest}]", path.display()));
+            if previous.as_ref().and_then(|old| old.sources.get(path))
+                != Some(digest)
+            {
+                changes
+                    .push(format!("新增或变化：{} [{digest}]", path.display()));
             }
         }
         if let Some(old) = &previous {
@@ -176,7 +189,9 @@ impl Review {
 
     /// 装配前后复核，防止审查窗口内替换来源。
     pub fn verify(&self, project: &ProjectScope) -> Result<()> {
-        if project.root != self.baseline.root || project.workspace != self.baseline.workspace {
+        if project.root != self.baseline.root
+            || project.workspace != self.baseline.workspace
+        {
             return Err(Error::Configuration("信任租约作用域已变化".into()));
         }
         if self.persistent {
@@ -209,7 +224,8 @@ impl Review {
         }
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         temporary.write_all(
-            &serde_json::to_vec(&self.baseline).map_err(|e| Error::Configuration(e.to_string()))?,
+            &serde_json::to_vec(&self.baseline)
+                .map_err(|e| Error::Configuration(e.to_string()))?,
         )?;
         temporary.as_file().sync_all()?;
         temporary
@@ -252,7 +268,9 @@ impl Review {
 fn read_epoch(path: &Path) -> Result<Vec<u8>> {
     match read_limited(&path.with_extension("epoch"), 4096) {
         Ok(bytes) => Ok(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Vec::new())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -279,15 +297,22 @@ fn read_limited(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, Watch>)> {
+fn capture(
+    project: &ProjectScope,
+) -> Result<(Baseline, BTreeMap<PathBuf, Watch>)> {
     let mut scan = Scan::default();
     scan.collect(&project.root.join(".magumu"), &project.root, 0)?;
     for name in ["config.jsonc", "config.json"] {
         let path = project.root.join(".magumu").join(name);
         if path.is_file() {
             let text = scan.text(&path)?;
-            if let Ok(document) = composition_config::ParsedDocument::parse(&text) {
-                scan.references(document.value(), path.parent().expect("config parent"))?;
+            if let Ok(document) =
+                composition_config::ParsedDocument::parse(&text)
+            {
+                scan.references(
+                    document.value(),
+                    path.parent().expect("config parent"),
+                )?;
             }
         }
     }
@@ -395,7 +420,9 @@ impl Scan {
             digest.update(&buffer[..count]);
         }
         if metadata_stamp(path)? != before {
-            return Err(Error::Configuration("审查期间来源变化，请重试".into()));
+            return Err(Error::Configuration(
+                "审查期间来源变化，请重试".into(),
+            ));
         }
         Ok(format!("{:x}", digest.finalize()))
     }
@@ -413,10 +440,16 @@ impl Scan {
         if bytes.len() as u64 > length {
             return Err(budget_error());
         }
-        String::from_utf8(bytes).map_err(|error| Error::Configuration(error.to_string()))
+        String::from_utf8(bytes)
+            .map_err(|error| Error::Configuration(error.to_string()))
     }
 
-    fn collect(&mut self, path: &Path, root: &Path, depth: usize) -> Result<()> {
+    fn collect(
+        &mut self,
+        path: &Path,
+        root: &Path,
+        depth: usize,
+    ) -> Result<()> {
         if depth > 24 {
             return Err(budget_error());
         }
@@ -438,10 +471,14 @@ impl Scan {
             }
         } else if metadata.is_file() {
             let digest = self.hash(path, super::FILE_LIMIT as u64)?;
-            self.sources
-                .insert(path.strip_prefix(root).unwrap_or(path).to_owned(), digest);
+            self.sources.insert(
+                path.strip_prefix(root).unwrap_or(path).to_owned(),
+                digest,
+            );
         } else {
-            return Err(Error::Configuration("审查来源须为普通文件或目录".into()));
+            return Err(Error::Configuration(
+                "审查来源须为普通文件或目录".into(),
+            ));
         }
         Ok(())
     }
@@ -450,7 +487,9 @@ impl Scan {
 fn metadata_stamp(path: &Path) -> Result<String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok("missing".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok("missing".into());
+        }
         Err(error) => return Err(error.into()),
     };
     #[cfg(unix)]
@@ -499,7 +538,11 @@ fn hex(bytes: &[u8]) -> String {
 
 impl Scan {
     /// 只解释配置协议中的固定字段；开放的 options/settings 保持纯数据。
-    fn references(&mut self, value: &serde_json::Value, base: &Path) -> Result<()> {
+    fn references(
+        &mut self,
+        value: &serde_json::Value,
+        base: &Path,
+    ) -> Result<()> {
         for (pointer, field, manifest) in [
             ("/components", "path", true),
             ("/roles", "system_prompt_file", false),
@@ -527,7 +570,9 @@ impl Scan {
                 .into_iter()
                 .flatten()
             {
-                if let Some(name) = model.get("prompt_file").and_then(|v| v.as_str()) {
+                if let Some(name) =
+                    model.get("prompt_file").and_then(|v| v.as_str())
+                {
                     self.reference_file(&base.join(name), false)?;
                 }
             }
@@ -567,8 +612,13 @@ impl Scan {
             let document = composition_config::ParsedDocument::parse(&text)
                 .map_err(|e| Error::Configuration(e.to_string()))?;
             // ComponentConfig 外部清单的唯一代码入口为根 path。
-            if let Some(code) = document.value().get("path").and_then(|v| v.as_str()) {
-                self.reference_file(&path.parent().expect("manifest parent").join(code), false)?;
+            if let Some(code) =
+                document.value().get("path").and_then(|v| v.as_str())
+            {
+                self.reference_file(
+                    &path.parent().expect("manifest parent").join(code),
+                    false,
+                )?;
             }
         }
         Ok(())
@@ -585,7 +635,8 @@ mod budget_tests {
     use super::*;
 
     #[test]
-    fn ordinary_workspace_writes_preserve_trust_but_configuration_addition_revokes() {
+    fn ordinary_workspace_writes_preserve_trust_but_configuration_addition_revokes()
+     {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("project");
         let workspace = root.join("worktree");
@@ -593,8 +644,10 @@ mod budget_tests {
         for name in [".git", ".jj"] {
             fs::create_dir(root.join(name)).unwrap();
         }
-        let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        let project =
+            ProjectScope::discover(&workspace, &workspace, false).unwrap();
+        let review =
+            Review::inspect(&project, &temporary.path().join("state")).unwrap();
         fs::write(root.join("new.rs"), "fn main() {}\n").unwrap();
         fs::write(workspace.join("journal.jsonl"), "{}\n").unwrap();
         fs::create_dir(workspace.join("state")).unwrap();
@@ -615,8 +668,11 @@ mod budget_tests {
             fs::create_dir_all(&workspace).unwrap();
             fs::create_dir(root.join(".git")).unwrap();
             fs::create_dir(root.join(".jj")).unwrap();
-            let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
-            let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+            let project =
+                ProjectScope::discover(&workspace, &workspace, false).unwrap();
+            let review =
+                Review::inspect(&project, &temporary.path().join("state"))
+                    .unwrap();
             let target = if name == "project" {
                 root.clone()
             } else {
@@ -635,7 +691,8 @@ mod budget_tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join(".git"), "gitdir: ../first\n").unwrap();
         let project = ProjectScope::discover(&root, &root, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        let review =
+            Review::inspect(&project, &temporary.path().join("state")).unwrap();
         fs::write(root.join(".git"), "gitdir: ../other\n").unwrap();
         assert!(review.verify(&project).is_err());
     }
@@ -655,9 +712,11 @@ mod budget_tests {
         let root = temporary.path().join("project");
         fs::create_dir_all(root.join(".magumu")).unwrap();
         let source = root.join("AGENTS.md");
-        fs::write(&source, temporary.path().as_os_str().as_encoded_bytes()).unwrap();
+        fs::write(&source, temporary.path().as_os_str().as_encoded_bytes())
+            .unwrap();
         let project = ProjectScope::discover(&root, &root, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        let review =
+            Review::inspect(&project, &temporary.path().join("state")).unwrap();
         let reads = HASH_READS.with(|count| count.get());
         assert!(reads > 0);
         review.verify(&project).unwrap();

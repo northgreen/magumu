@@ -1,12 +1,15 @@
 //! 同源Rust装配与完整模块工厂的宿主适配，始终使用Application原目录和core树
 use crate::{Application, ComponentAssembly, PreparedAssembly};
 use composition_compat::{
-    Effect, Error, GuestContext, LocalExecutor, LocalFuture, Object, Result, Value,
+    Effect, Error, GuestContext, LocalExecutor, LocalFuture, Object, Result,
+    Value,
     assembly::AssemblyDefinition,
     portable::{
         CallContext, ServiceObject,
         assembly::{PortableAssembly, PreparedComponent},
-        factory::{ComponentFactoryClient, ComponentModuleClient, factory_client},
+        factory::{
+            ComponentFactoryClient, ComponentModuleClient, factory_client,
+        },
     },
 };
 
@@ -25,12 +28,14 @@ fn prepare_local(prepared: PreparedComponent) -> Result<PreparedAssembly> {
         .collect::<Result<Vec<_>>>()?;
     let contracts = prepared.definition().provides.clone();
     let dependencies = prepared.definition().requires.clone();
-    Ok(
-        PreparedAssembly::effects(contracts, dependencies, move |owner, executor| {
+    Ok(PreparedAssembly::effects(
+        contracts,
+        dependencies,
+        move |owner, executor| {
             Box::pin(activate_local(prepared.clone(), owner, executor))
-        })?
-        .with_children(children),
-    )
+        },
+    )?
+    .with_children(children))
 }
 
 /// 按声明解析依赖，激活回执仍记入真实业务owner。
@@ -39,8 +44,10 @@ async fn activate_local(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> Result<Effect> {
-    let dependencies = resolve_dependencies(&owner, prepared.definition()).await?;
-    let context = CallContext::local(owner.clone(), owner.clone(), executor.clone());
+    let dependencies =
+        resolve_dependencies(&owner, prepared.definition()).await?;
+    let context =
+        CallContext::local(owner.clone(), owner.clone(), executor.clone());
     let effect = prepared.activate(context, dependencies).await?;
     Ok(effect.into_local(owner.core_owner(), executor))
 }
@@ -84,7 +91,9 @@ impl Application {
         expected: Option<&AssemblyDefinition>,
     ) -> Result<PreparedAssembly> {
         if !caller.belongs_to(&self.runtime()) {
-            return Err(Error::InvalidDefinition("工厂调用者属于其他Runtime".into()));
+            return Err(Error::InvalidDefinition(
+                "工厂调用者属于其他Runtime".into(),
+            ));
         }
         let module = ComponentModuleClient::new(object, caller.clone())?;
         let schema = module.describe().await?;
@@ -108,29 +117,35 @@ fn prepare_remote(
     Box::pin(async move {
         let children = factory.children().await?;
         if children.len() != definition.children.len() {
-            return Err(Error::InvalidDefinition("子工厂与完整声明不一致".into()));
+            return Err(Error::InvalidDefinition(
+                "子工厂与完整声明不一致".into(),
+            ));
         }
         let mut prepared_children = Vec::new();
-        for (child, expected) in children.into_iter().zip(&definition.children) {
+        for (child, expected) in children.into_iter().zip(&definition.children)
+        {
             let client = factory_client(child.object, caller.clone().into())?;
             let actual = client.describe().await?;
             actual.validate(&expected.inputs)?;
             check_child(&actual, &expected.definition)?;
-            prepared_children.push(prepare_remote(client, caller.clone(), actual).await?);
+            prepared_children
+                .push(prepare_remote(client, caller.clone(), actual).await?);
         }
         let provides = definition.provides.clone();
         let requires = definition.requires.clone();
-        Ok(
-            PreparedAssembly::effects(provides, requires, move |owner, executor| {
+        Ok(PreparedAssembly::effects(
+            provides,
+            requires,
+            move |owner, executor| {
                 Box::pin(activate_remote(
                     factory.clone(),
                     definition.clone(),
                     owner,
                     executor,
                 ))
-            })?
-            .with_children(prepared_children),
-        )
+            },
+        )?
+        .with_children(prepared_children))
     })
 }
 
@@ -147,10 +162,14 @@ async fn activate_remote(
         .map(ServiceObject::into_value)
         .collect();
     let output = factory.in_context(owner.clone()).activate(args).await?;
-    let output = composition_compat::language::bind_value(&executor, owner, output)?;
+    let output =
+        composition_compat::language::bind_value(&executor, owner, output)?;
     Ok(Effect::read(output))
 }
-fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Result<()> {
+fn check_child(
+    actual: &AssemblyDefinition,
+    expected: &AssemblyDefinition,
+) -> Result<()> {
     let actual_factory = serde_json::to_value(&actual.factory)
         .map_err(|error| Error::InvalidDefinition(error.to_string()))?;
     let expected_factory = serde_json::to_value(&expected.factory)
@@ -177,7 +196,9 @@ fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Re
     // 校验完整冻结后缀，不能让每个子工厂重置16层/256节点预算
     for (actual, expected) in actual.children.iter().zip(&expected.children) {
         if !same_data(&actual.inputs, &expected.inputs) {
-            return Err(Error::InvalidDefinition("子工厂输入与清单不匹配".into()));
+            return Err(Error::InvalidDefinition(
+                "子工厂输入与清单不匹配".into(),
+            ));
         }
         check_child(&actual.definition, &expected.definition)?;
     }
@@ -297,8 +318,10 @@ mod tests {
 
     #[test]
     fn nominal_input_comparison_preserves_records_and_variant_identity() {
-        let fields =
-            std::collections::BTreeMap::from([("value".into(), Value::String("input".into()))]);
+        let fields = std::collections::BTreeMap::from([(
+            "value".into(),
+            Value::String("input".into()),
+        )]);
         let record = Value::Record {
             type_name: "inputs".into(),
             fields: fields.into(),

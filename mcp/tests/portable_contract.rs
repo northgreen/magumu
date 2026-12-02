@@ -5,7 +5,8 @@ use magumu_mcp_protocol::service::{Inputs, Management, Request, Response};
 use std::collections::BTreeMap;
 
 #[test]
-fn portable_implementation_and_dto_client_have_identical_contracts_and_inputs() {
+fn portable_implementation_and_dto_client_have_identical_contracts_and_inputs()
+{
     assert_eq!(Mcp::contract(), Management::contract());
     let mut implementation = BTreeMap::new();
     let mut protocol = BTreeMap::new();
@@ -41,11 +42,13 @@ fn prompt_request_and_material_response_keep_known_owned_fields() {
     };
     assert_eq!((server.as_str(), name.as_str()), ("服务器", "review"));
     assert_eq!(arguments["subject"], "原始正文");
-    let response = Response::Resource(vec![magumu_mcp_protocol::material::ResourceContent {
-        uri: "mcp://fixture/external".into(),
-        mime: None,
-        text: "作为数据保留".into(),
-    }]);
+    let response = Response::Resource(vec![
+        magumu_mcp_protocol::material::ResourceContent {
+            uri: "mcp://fixture/external".into(),
+            mime: None,
+            text: "作为数据保留".into(),
+        },
+    ]);
     let Response::Resource(contents) =
         Response::from_value(response.into_value().unwrap()).unwrap()
     else {
@@ -61,8 +64,10 @@ fn unknown_sdk_byte_counters_remain_none_and_real_zero_remains_zero() {
         received_bytes: Some(0),
         ..Default::default()
     };
-    let decoded =
-        magumu_agent::network_audit::Progress::from_value(progress.into_value().unwrap()).unwrap();
+    let decoded = magumu_agent::network_audit::Progress::from_value(
+        progress.into_value().unwrap(),
+    )
+    .unwrap();
     assert_eq!(decoded.sent_bytes, None);
     assert_eq!(decoded.received_bytes, Some(0));
 }

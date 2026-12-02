@@ -5,7 +5,8 @@ use std::{fs, path::Path};
 fn fixture(root: &Path) -> Entry {
     let source = root.join("next-agents");
     fs::create_dir(&source).unwrap();
-    let mut config = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut config =
+        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     config["version"] = 2.into();
     fs::write(source.join("config.json"), config.to_string()).unwrap();
     fs::write(source.join("empty.lock"), b"").unwrap();
@@ -44,8 +45,10 @@ fn preview_is_read_only_and_apply_preserves_original_history_and_backup() {
         original,
         fs::read(receipt.backup.join("original/config.json")).unwrap()
     );
-    let migrated: serde_json::Value =
-        serde_json::from_slice(&fs::read(entry.destination.join("config.json")).unwrap()).unwrap();
+    let migrated: serde_json::Value = serde_json::from_slice(
+        &fs::read(entry.destination.join("config.json")).unwrap(),
+    )
+    .unwrap();
     assert!(migrated.get("version").is_none());
     assert!(receipt.backup.join("manifest.json").is_file());
     assert!(apply(&entry).is_err());
@@ -81,7 +84,8 @@ fn held_journal_lock_and_invalid_config_publish_nothing() {
 fn sqlite_wal_snapshot_is_valid_and_active_writer_is_rejected() {
     let temporary = tempfile::tempdir().unwrap();
     let entry = fixture(temporary.path());
-    let database = rusqlite::Connection::open(entry.source.join("facts.sqlite3")).unwrap();
+    let database =
+        rusqlite::Connection::open(entry.source.join("facts.sqlite3")).unwrap();
     database
         .execute_batch(concat!(
             "PRAGMA journal_mode=WAL;",
@@ -94,7 +98,9 @@ fn sqlite_wal_snapshot_is_valid_and_active_writer_is_rejected() {
     assert!(!entry.destination.exists());
     database.execute_batch("ROLLBACK").unwrap();
     let receipt = apply(&entry).unwrap();
-    let migrated = rusqlite::Connection::open(receipt.destination.join("facts.sqlite3")).unwrap();
+    let migrated =
+        rusqlite::Connection::open(receipt.destination.join("facts.sqlite3"))
+            .unwrap();
     let text: String = migrated
         .query_row("SELECT value FROM facts", [], |r| r.get(0))
         .unwrap();

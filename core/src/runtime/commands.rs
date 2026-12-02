@@ -58,7 +58,12 @@ impl Driver {
                 let result = self
                     .state
                     .check(who, cleanup)
-                    .and_then(|_| self.state.fibers.get(&id).ok_or(Error::UnknownFiber(id)))
+                    .and_then(|_| {
+                        self.state
+                            .fibers
+                            .get(&id)
+                            .ok_or(Error::UnknownFiber(id))
+                    })
                     .and_then(|f| {
                         if f.parent == Some(who.fiber) {
                             Ok(())
@@ -80,11 +85,11 @@ impl Driver {
                 }
                 let mut pending = vec![id];
                 while let Some(id) = pending.pop() {
-                    pending.extend(
-                        self.state.fibers.iter().filter_map(|(child, fiber)| {
+                    pending.extend(self.state.fibers.iter().filter_map(
+                        |(child, fiber)| {
                             (fiber.parent == Some(id)).then_some(*child)
-                        }),
-                    );
+                        },
+                    ));
                     if let Some(fiber) = self.state.fibers.get_mut(&id) {
                         fiber.retired = true;
                         fiber.discard_when_inactive = true;
@@ -93,19 +98,21 @@ impl Driver {
             }
             Command::Provider(key, view, reply) => {
                 let slot = Slot(key, view.realm(key));
-                let provider = self.state.reservations.get(&slot).and_then(|id| {
-                    self.state
-                        .fibers
-                        .get(id)
-                        .filter(|fiber| {
-                            !fiber.retired
-                                && fiber.state == FiberState::Active
-                                && fiber
-                                    .bindings
-                                    .contains_key(&Slot(key, fiber.view.realm(key)))
-                        })
-                        .map(|fiber| fiber.identity(*id))
-                });
+                let provider =
+                    self.state.reservations.get(&slot).and_then(|id| {
+                        self.state
+                            .fibers
+                            .get(id)
+                            .filter(|fiber| {
+                                !fiber.retired
+                                    && fiber.state == FiberState::Active
+                                    && fiber.bindings.contains_key(&Slot(
+                                        key,
+                                        fiber.view.realm(key),
+                                    ))
+                            })
+                            .map(|fiber| fiber.identity(*id))
+                    });
                 let _ = reply.send(Ok(provider));
             }
             Command::Remove(id, reply) => {
@@ -132,8 +139,10 @@ impl Driver {
                     self.state.check(who, false)
                 } else {
                     self.state.fiber(who).and_then(|f| {
-                        if matches!(f.state, FiberState::Loading | FiberState::Active)
-                            || (f.state == FiberState::Unloading && !f.busy)
+                        if matches!(
+                            f.state,
+                            FiberState::Loading | FiberState::Active
+                        ) || (f.state == FiberState::Unloading && !f.busy)
                         {
                             Ok(())
                         } else {
@@ -170,7 +179,8 @@ impl Driver {
                 let _ = reply.send(result);
             }
             Command::Withdraw(who, key, reply) => {
-                let result = self.state.fiber(who).map(|f| Slot(key, f.view.realm(key)));
+                let result =
+                    self.state.fiber(who).map(|f| Slot(key, f.view.realm(key)));
                 let result = result.map(|slot| {
                     self.state
                         .fibers
@@ -190,11 +200,14 @@ impl Driver {
                 reply,
             } => {
                 let resolved = self.state.check(who, cleanup).and_then(|()| {
-                    key.map(|k| self.state.lookup(who, k))
-                        .unwrap_or_else(|| Ok((std::sync::Arc::new(()) as Value, None)))
+                    key.map(|k| self.state.lookup(who, k)).unwrap_or_else(
+                        || Ok((std::sync::Arc::new(()) as Value, None)),
+                    )
                 });
                 match resolved {
-                    Ok((value, policy)) => self.invoke(who, label, value, policy, invoke, reply),
+                    Ok((value, policy)) => {
+                        self.invoke(who, label, value, policy, invoke, reply)
+                    }
                     Err(error) => {
                         let _ = reply.send(Err(error));
                     }
@@ -225,7 +238,8 @@ impl Driver {
             self.state.check(who, false)?;
             // 将继承能力落实为子节点显式依赖，使子清理独立钉住原提供者，
             // 不能仅靠父节点的依赖边推断子资源已经排空
-            let inherited = self.state.fiber(who)?.component.spec.inject.clone();
+            let inherited =
+                self.state.fiber(who)?.component.spec.inject.clone();
             for (key, metadata) in inherited {
                 if !component.spec.provide.contains(&key) {
                     component.spec.inject.entry(key).or_insert(metadata);
@@ -260,11 +274,16 @@ impl Driver {
                     }
                 }),
             );
-            self.state.fibers.get_mut(&id).unwrap().parent_receipt = Some(self.next_effect);
+            self.state.fibers.get_mut(&id).unwrap().parent_receipt =
+                Some(self.next_effect);
         }
         Ok(id)
     }
-    fn validate_interfaces(&self, component: &Component, view: &View) -> Result<()> {
+    fn validate_interfaces(
+        &self,
+        component: &Component,
+        view: &View,
+    ) -> Result<()> {
         let mut known = self
             .state
             .fibers
@@ -326,7 +345,9 @@ impl Driver {
             .state
             .fibers
             .iter()
-            .filter_map(|(id, fiber)| fiber.discard_when_inactive.then_some(*id))
+            .filter_map(|(id, fiber)| {
+                fiber.discard_when_inactive.then_some(*id)
+            })
             .collect::<Vec<_>>();
         let mut changed = false;
         for id in ids {
@@ -336,7 +357,12 @@ impl Driver {
         }
         changed
     }
-    fn provide(&mut self, who: BindingId, key: crate::key::ErasedKey, value: Value) -> Result<()> {
+    fn provide(
+        &mut self,
+        who: BindingId,
+        key: crate::key::ErasedKey,
+        value: Value,
+    ) -> Result<()> {
         self.state.check(who, false)?;
         let f = self.state.fiber(who)?;
         if !f.component.spec.provide.contains(&key) {
@@ -392,9 +418,9 @@ impl Driver {
             .spawn(async move { invoke(value, policy).await });
         let events = self.events.clone();
         self.runtime.spawn(async move {
-            let result = task
-                .await
-                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let result = task.await.unwrap_or_else(|error| {
+                Err(Error::TaskPanicked(error.to_string()))
+            });
             let _ = events.send(Event::Call(who, label, result, reply));
         });
     }

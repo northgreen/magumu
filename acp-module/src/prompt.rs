@@ -27,7 +27,9 @@ pub(crate) async fn prompt(
                 if reference.mime != image.mime_type {
                     return Err(Error::invalid_params());
                 }
-                blocks.push(magumu_agent::ContentBlock::Image { image: reference });
+                blocks.push(magumu_agent::ContentBlock::Image {
+                    image: reference,
+                });
             }
             _ => return Err(Error::invalid_params()),
         }
@@ -72,7 +74,9 @@ pub(crate) async fn prompt(
             }
         }
     }
-    if let Some(session) = state.sessions.lock().await.get_mut(&request.session_id) {
+    if let Some(session) =
+        state.sessions.lock().await.get_mut(&request.session_id)
+    {
         session.busy = false;
     }
     result
@@ -101,15 +105,27 @@ async fn execute(
         let snapshot = state.bridge.snapshot(after).await?;
         after = Some(snapshot.sequence);
         projection.update(session, task, &snapshot, &peer)?;
-        for interaction in snapshot.interactions.values().filter(|interaction| {
-            interaction.task == task && !interaction.expired && interaction.answer.is_none()
-        }) {
+        for interaction in
+            snapshot.interactions.values().filter(|interaction| {
+                interaction.task == task
+                    && !interaction.expired
+                    && interaction.answer.is_none()
+            })
+        {
             if !projection.answered.insert(interaction.id) {
                 continue;
             }
             let answer = match &interaction.kind {
                 InteractionKind::Approval { tool, arguments } => {
-                    permission(session, interaction.id, tool, arguments, &peer, &cancel).await?
+                    permission(
+                        session,
+                        interaction.id,
+                        tool,
+                        arguments,
+                        &peer,
+                        &cancel,
+                    )
+                    .await?
                 }
                 // Arbitrary user questions have no stable ACP v1 equivalent.
                 InteractionKind::Question { .. } => {
@@ -127,7 +143,8 @@ async fn execute(
                     .await?;
             }
         }
-        let execution = snapshot.execution(task).ok_or_else(Error::internal_error)?;
+        let execution =
+            snapshot.execution(task).ok_or_else(Error::internal_error)?;
         if matches!(
             execution.state,
             TaskState::AwaitingReview
@@ -141,7 +158,9 @@ async fn execute(
                 TaskState::AwaitingReview | TaskState::Completed => {
                     Ok(PromptResponse::new(StopReason::EndTurn))
                 }
-                TaskState::Cancelled => Ok(PromptResponse::new(StopReason::Cancelled)),
+                TaskState::Cancelled => {
+                    Ok(PromptResponse::new(StopReason::Cancelled))
+                }
                 _ => Err(Error::internal_error().data("Run failed")),
             };
         }
@@ -181,9 +200,9 @@ impl Projection {
             notify(
                 peer,
                 session,
-                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                    TextContent::new(text),
-                ))),
+                SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    ContentBlock::Text(TextContent::new(text)),
+                )),
             )?;
         }
         for tool in snapshot.tools.iter().filter(|tool| tool.run == run.id) {
@@ -221,7 +240,11 @@ impl Projection {
     }
 }
 
-fn notify(peer: &Peer, session: &SessionId, update: SessionUpdate) -> Result<()> {
+fn notify(
+    peer: &Peer,
+    session: &SessionId,
+    update: SessionUpdate,
+) -> Result<()> {
     peer.send_notification(SessionNotification::new(session.clone(), update))
 }
 
@@ -240,8 +263,16 @@ async fn permission(
         session.clone(),
         ToolCallUpdate::new(format!("approval-{id}"), fields),
         vec![
-            PermissionOption::new("allow", "允许本次", PermissionOptionKind::AllowOnce),
-            PermissionOption::new("deny", "拒绝", PermissionOptionKind::RejectOnce),
+            PermissionOption::new(
+                "allow",
+                "允许本次",
+                PermissionOptionKind::AllowOnce,
+            ),
+            PermissionOption::new(
+                "deny",
+                "拒绝",
+                PermissionOptionKind::RejectOnce,
+            ),
         ],
     );
     let response = tokio::select! {

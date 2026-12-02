@@ -1,6 +1,7 @@
 //! 纯拥有型配置；测试宿主只描述传输，实际 IO 由晚加载模块创建。
 use magumu_mcp_protocol::{
-    Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings,
+    Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
+    StdioSettings,
 };
 use std::path::Path;
 

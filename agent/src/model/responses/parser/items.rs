@@ -11,11 +11,14 @@ impl Parser {
         let item = &event["item"];
         required(item, "id")?;
         self.account(serde_json::to_vec(item)?.len())?;
-        if self.done.contains(&index) || (!done && self.items.contains_key(&index)) {
+        if self.done.contains(&index)
+            || (!done && self.items.contains_key(&index))
+        {
             return Err(Error::Protocol("Responses输出项重复".into()));
         }
         if let Some(previous) = self.items.get(&index)
-            && (previous["id"] != item["id"] || previous["type"] != item["type"])
+            && (previous["id"] != item["id"]
+                || previous["type"] != item["type"])
         {
             return Err(Error::Protocol("Responses输出项身份发生改变".into()));
         }
@@ -29,9 +32,9 @@ impl Parser {
         let index = index(event, "output_index")?;
         let id = required(event, "item_id")?;
         let key = if done { "arguments" } else { "delta" };
-        let text = event[key]
-            .as_str()
-            .ok_or_else(|| Error::Protocol("Responses参数必须为字符串".into()))?;
+        let text = event[key].as_str().ok_or_else(|| {
+            Error::Protocol("Responses参数必须为字符串".into())
+        })?;
         self.account(text.len())?;
         let state = self.arguments.entry(index).or_insert_with(|| Arguments {
             id: id.into(),
@@ -45,7 +48,9 @@ impl Parser {
         }
         if done {
             if !text.starts_with(&state.text) {
-                return Err(Error::Protocol("Responses参数done与增量冲突".into()));
+                return Err(Error::Protocol(
+                    "Responses参数done与增量冲突".into(),
+                ));
             }
             state.text = text.into();
         } else {
@@ -59,10 +64,16 @@ impl Parser {
             let canonical = output
                 .get(*index as usize)
                 .and_then(|item| item["content"].get(*part as usize))
-                .and_then(|part| part["text"].as_str().or_else(|| part["refusal"].as_str()))
-                .ok_or_else(|| Error::Protocol("Responses终态遗漏正文".into()))?;
+                .and_then(|part| {
+                    part["text"].as_str().or_else(|| part["refusal"].as_str())
+                })
+                .ok_or_else(|| {
+                    Error::Protocol("Responses终态遗漏正文".into())
+                })?;
             if !canonical.starts_with(streamed) {
-                return Err(Error::Protocol("Responses终态正文与增量冲突".into()));
+                return Err(Error::Protocol(
+                    "Responses终态正文与增量冲突".into(),
+                ));
             }
         }
         Ok(())
@@ -77,27 +88,32 @@ impl Parser {
     pub(super) fn validate_items(&self, output: &[Value]) -> Result<()> {
         self.validate_text(output)?;
         for (index, item) in &self.items {
-            let final_item = output
-                .get(*index as usize)
-                .ok_or_else(|| Error::Protocol("Responses终态遗漏输出项".into()))?;
+            let final_item = output.get(*index as usize).ok_or_else(|| {
+                Error::Protocol("Responses终态遗漏输出项".into())
+            })?;
             if item["id"] != final_item["id"]
                 || item["type"] != final_item["type"]
-                || (self.done.contains(index) && !completed_item_matches(item, final_item))
+                || (self.done.contains(index)
+                    && !completed_item_matches(item, final_item))
             {
-                return Err(Error::Protocol("Responses终态与输出项冲突".into()));
+                return Err(Error::Protocol(
+                    "Responses终态与输出项冲突".into(),
+                ));
             }
         }
         for (index, args) in &self.arguments {
-            let item = output
-                .get(*index as usize)
-                .ok_or_else(|| Error::Protocol("Responses终态遗漏函数参数".into()))?;
+            let item = output.get(*index as usize).ok_or_else(|| {
+                Error::Protocol("Responses终态遗漏函数参数".into())
+            })?;
             let text = required(item, "arguments")?;
             if item["type"] != "function_call"
                 || item["id"] != args.id
                 || !text.starts_with(&args.text)
                 || (args.done && text != args.text)
             {
-                return Err(Error::Protocol("Responses终态与函数参数冲突".into()));
+                return Err(Error::Protocol(
+                    "Responses终态与函数参数冲突".into(),
+                ));
             }
         }
         Ok(())
@@ -118,14 +134,15 @@ fn completed_item_matches(before: &Value, after: &Value) -> bool {
     {
         return false;
     }
-    let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
+    let (Some(before), Some(after)) = (before.as_object(), after.as_object())
+    else {
         return false;
     };
     let fields = |object: &serde_json::Map<String, Value>| {
         object.len() - usize::from(object.contains_key("encrypted_content"))
     };
     fields(before) == fields(after)
-        && before
-            .iter()
-            .all(|(key, value)| key == "encrypted_content" || after.get(key) == Some(value))
+        && before.iter().all(|(key, value)| {
+            key == "encrypted_content" || after.get(key) == Some(value)
+        })
 }

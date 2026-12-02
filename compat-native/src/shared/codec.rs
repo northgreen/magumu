@@ -152,7 +152,9 @@ impl Encoding {
                 }
             }
             Value::Object(_) | Value::Handle(_) => {
-                return Err(Error::ValueType("module-owned transport capability"));
+                return Err(Error::ValueType(
+                    "module-owned transport capability",
+                ));
             }
             value => crate::portable::encode(value)?,
         })

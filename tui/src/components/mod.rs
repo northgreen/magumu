@@ -18,7 +18,8 @@ mod stream_events;
 pub(crate) use stream_events::buffer as buffer_stream_event;
 mod ui_draft;
 pub use document::{
-    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
+    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan,
+    DocumentStyle,
 };
 pub mod appearance;
 mod authority;
@@ -39,22 +40,31 @@ pub(crate) use registrations::{OwnedRegistration, Registrations};
 mod scene_actions;
 pub mod surface;
 mod terminal;
-pub mod theme_registry;
 pub mod theme_provider;
+pub mod theme_registry;
 pub mod tool_presenters;
 pub(crate) mod vcs_status;
 mod window;
 mod workspace;
 pub use bridge::AgentBridge;
 // 对外只重导出公开能力及生成客户端，不公开Desktop受限控制面和内部Authority
-pub use buffer::{BufferService as BufferInterface, BufferServiceClient as BufferClient};
-pub use desktop::{CacheUsage, DesktopSession, InputAction, InputReply, desktop_contract};
-pub use desktop_service::{DesktopApi as DesktopInterface, DesktopApiClient as DesktopClient};
+pub use buffer::{
+    BufferService as BufferInterface, BufferServiceClient as BufferClient,
+};
+pub use desktop::{
+    CacheUsage, DesktopSession, InputAction, InputReply, desktop_contract,
+};
+pub use desktop_service::{
+    DesktopApi as DesktopInterface, DesktopApiClient as DesktopClient,
+};
 pub use desktop_service::{ImageImport, ImageImportClient};
 pub use snapshot::{
-    BufferSnapshot, DesktopSnapshot, DocumentLayoutSnapshot, TabSnapshot, WindowSnapshot,
+    BufferSnapshot, DesktopSnapshot, DocumentLayoutSnapshot, TabSnapshot,
+    WindowSnapshot,
 };
 pub use surface::{Surface as SurfaceInterface, SurfaceClient};
 pub use terminal::TerminalClient;
 pub use window::Split as WindowSplit;
-pub use window::{WindowService as WindowInterface, WindowServiceClient as WindowClient};
+pub use window::{
+    WindowService as WindowInterface, WindowServiceClient as WindowClient,
+};

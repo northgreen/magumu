@@ -228,7 +228,9 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
 
 #[test]
 fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
-    let content = serde_json::json!({"result":{"content":"长工具原文\n".repeat(4000)}}).to_string();
+    let content =
+        serde_json::json!({"result":{"content":"长工具原文\n".repeat(4000)}})
+            .to_string();
     let session = Session {
         recovery: RecoveryState::default(),
         id: 1,
@@ -276,7 +278,8 @@ fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
     assert!(count <= builder.budget().unwrap());
     assert_eq!(session.messages[2].content, content);
     let tool = messages.iter().find(|m| m.role == "tool").unwrap();
-    let preview: serde_json::Value = serde_json::from_str(&tool.content).unwrap();
+    let preview: serde_json::Value =
+        serde_json::from_str(&tool.content).unwrap();
     assert_eq!(preview["source_message"], 2);
     assert_eq!(preview["truncated"], true);
     assert!(
@@ -304,10 +307,13 @@ async fn chinese_summary_uses_host_owned_source_provenance() {
             context_tokens: 0,
             context_revision: 0,
         };
-        let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-            ModelEvent::Text("目标：检查文件；已完成：读取；待办：验证。".into()),
-            ModelEvent::Finished,
-        ])]))));
+        let model =
+            Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+                ModelEvent::Text(
+                    "目标：检查文件；已完成：读取；待办：验证。".into(),
+                ),
+                ModelEvent::Finished,
+            ])]))));
         let summary = ContextBuilder {
             limit: 10000,
             output_reserve: 2000,
@@ -329,7 +335,8 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::task::spawn_local(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -394,7 +401,8 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::task::spawn_local(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -443,7 +451,8 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
     }
 }
 #[tokio::test]
-async fn compression_preserves_original_user_constraints_and_complete_tool_pairs() {
+async fn compression_preserves_original_user_constraints_and_complete_tool_pairs()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -476,7 +485,9 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
                 call_id: Some("c".into()),
             },
         ];
-        messages.extend((0..5).map(|i| Message::text("assistant", format!("recent {i}"))));
+        messages.extend(
+            (0..5).map(|i| Message::text("assistant", format!("recent {i}"))),
+        );
         let mut session = Session {
             recovery: RecoveryState::default(),
             id: 1,
@@ -486,17 +497,18 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
             context_revision: 1,
         };
         let before = session.messages.len();
-        let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-            ModelEvent::Text(
-                concat!(
-                    "Goals: inspect. Constraints: source message 0. ",
-                    "Decisions: none. Completed: read only, message 2. ",
-                    "Pending: verification. Paths: core/a.rs E123"
-                )
-                .into(),
-            ),
-            ModelEvent::Finished,
-        ])]))));
+        let model =
+            Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+                ModelEvent::Text(
+                    concat!(
+                        "Goals: inspect. Constraints: source message 0. ",
+                        "Decisions: none. Completed: read only, message 2. ",
+                        "Pending: verification. Paths: core/a.rs E123"
+                    )
+                    .into(),
+                ),
+                ModelEvent::Finished,
+            ])]))));
         let builder = ContextBuilder {
             limit: 12000,
             output_reserve: 2000,
@@ -532,7 +544,13 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
             margin: 10,
         };
         assert!(matches!(
-            tiny.build(&session, &"system".repeat(100), "", &[], model.as_ref()),
+            tiny.build(
+                &session,
+                &"system".repeat(100),
+                "",
+                &[],
+                model.as_ref()
+            ),
             Err(Error::ContextBudgetExceeded)
         ));
     }

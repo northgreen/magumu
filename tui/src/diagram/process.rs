@@ -49,7 +49,10 @@ impl Worker {
             Failure::Backend
         })?;
         let mut worker = Self(child, None);
-        worker.1 = Some(platform::Isolation::attach(&worker.0).map_err(|_| Failure::Backend)?);
+        worker.1 = Some(
+            platform::Isolation::attach(&worker.0)
+                .map_err(|_| Failure::Backend)?,
+        );
         Ok(worker)
     }
     fn terminate(&mut self) {
@@ -71,11 +74,15 @@ fn worker_path() -> Result<std::path::PathBuf, Failure> {
     let executable = std::env::current_exe().map_err(|_| Failure::Backend)?;
     installed_worker_path(&executable)
 }
-fn explicit_worker_path(path: std::ffi::OsString) -> Result<std::path::PathBuf, Failure> {
+fn explicit_worker_path(
+    path: std::ffi::OsString,
+) -> Result<std::path::PathBuf, Failure> {
     let path = std::path::PathBuf::from(path);
     path.is_absolute().then_some(path).ok_or(Failure::Backend)
 }
-fn installed_worker_path(executable: &std::path::Path) -> Result<std::path::PathBuf, Failure> {
+fn installed_worker_path(
+    executable: &std::path::Path,
+) -> Result<std::path::PathBuf, Failure> {
     let mut directory = executable.parent().ok_or(Failure::Backend)?;
     if directory
         .file_name()

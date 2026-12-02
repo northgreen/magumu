@@ -106,7 +106,8 @@ async fn completed(client: &Client, turn: Id) -> Snapshot {
 }
 
 #[tokio::test]
-async fn idle_inspection_and_draft_do_not_change_state_journal_or_execute_anything() {
+async fn idle_inspection_and_draft_do_not_change_state_journal_or_execute_anything()
+ {
     tokio::task::LocalSet::new()
         .run_until(idle_scenario())
         .await;
@@ -214,10 +215,9 @@ async fn idle_scenario() {
             ["preview.read"]
         );
         assert_eq!(
-            request
-                .messages
-                .iter()
-                .any(|message| message.content.contains("INSPECTION_DRAFT_SENTINEL")),
+            request.messages.iter().any(|message| message
+                .content
+                .contains("INSPECTION_DRAFT_SENTINEL")),
             draft.is_some()
         );
     }
@@ -249,7 +249,11 @@ async fn idle_scenario() {
     assert_eq!(executed.get(), 0);
     assert_eq!(after.sequence, before.sequence);
     assert_eq!(after.next_id, before.next_id);
-    assert!(after.tasks.is_empty() && after.runs.is_empty() && after.tools.is_empty());
+    assert!(
+        after.tasks.is_empty()
+            && after.runs.is_empty()
+            && after.tools.is_empty()
+    );
     assert_eq!(
         serde_json::to_value(&after.sessions).unwrap(),
         serde_json::to_value(&before.sessions).unwrap()
@@ -356,7 +360,9 @@ async fn reclamation_scenario() {
             .unwrap()
             .messages
             .iter()
-            .any(|message| message.content.contains("ORIGINAL_PRIVATE_SENTINEL"))
+            .any(|message| message
+                .content
+                .contains("ORIGINAL_PRIVATE_SENTINEL"))
     );
     let after = client.snapshot().await.unwrap();
     assert_eq!(calls.get(), baseline_calls);
@@ -373,7 +379,8 @@ async fn reclamation_scenario() {
 }
 
 #[tokio::test]
-async fn active_inspection_uses_actual_run_without_starting_another_generation() {
+async fn active_inspection_uses_actual_run_without_starting_another_generation()
+{
     tokio::task::LocalSet::new()
         .run_until(active_scenario())
         .await;

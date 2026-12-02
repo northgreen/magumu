@@ -8,11 +8,16 @@ pub fn official() -> Result<magumu_acp::ModuleLocation> {
     from_installation(&installation)
 }
 /// 显式可信发布代次的纯定位入口，供隔离发布验收复用。
-pub fn from_installation(installation: &Installation) -> Result<magumu_acp::ModuleLocation> {
+pub fn from_installation(
+    installation: &Installation,
+) -> Result<magumu_acp::ModuleLocation> {
     let artifact = installation
         .module("magumu_acp_module")
         .map_err(configuration)?;
-    magumu_acp::ModuleLocation::new(artifact.path().to_owned(), artifact.sha256().to_owned())
+    magumu_acp::ModuleLocation::new(
+        artifact.path().to_owned(),
+        artifact.sha256().to_owned(),
+    )
 }
 fn configuration(error: crate::distribution::Error) -> Error {
     Error::Configuration(error.to_string())

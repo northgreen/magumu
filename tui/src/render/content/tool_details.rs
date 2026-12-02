@@ -1,7 +1,11 @@
 //! 详情绑定固定(run,call)且校验agent，不随新调用或焦点变化静默重定向
 use super::*;
 use crate::components::document::{NativeBlock, ToolRef};
-pub(super) fn build(ui: &Ui, agent: Option<Id>, reference: Option<&ToolRef>) -> Projection {
+pub(super) fn build(
+    ui: &Ui,
+    agent: Option<Id>,
+    reference: Option<&ToolRef>,
+) -> Projection {
     let source = reference.and_then(|reference| {
         ui.snapshot.tools.iter().find(|source| {
             Some(source.agent) == agent
@@ -10,7 +14,9 @@ pub(super) fn build(ui: &Ui, agent: Option<Id>, reference: Option<&ToolRef>) -> 
         })
     });
     let Some(source) = source else {
-        return Projection::text("没有匹配的工具记录；在对话中点击工具卡片后按F5".into());
+        return Projection::text(
+            "没有匹配的工具记录；在对话中点击工具卡片后按F5".into(),
+        );
     };
     let mut blocks = vec![NativeBlock {
         lines: vec![Line::styled(

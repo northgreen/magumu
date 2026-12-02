@@ -15,14 +15,16 @@ mod output;
 mod stdio;
 
 pub use magumu_mcp_protocol::{
-    Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings,
+    Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
+    StdioSettings,
 };
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, RoleClient,
     model::{
-        CallToolRequestParams, CallToolResult, GetPromptRequestParams, GetPromptResult,
-        ListPromptsResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-        ProtocolVersion, ReadResourceRequestParams, ReadResourceResult,
+        CallToolRequestParams, CallToolResult, GetPromptRequestParams,
+        GetPromptResult, ListPromptsResult, ListResourcesResult,
+        ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+        ReadResourceRequestParams, ReadResourceResult,
     },
     service::RunningService,
 };
@@ -77,12 +79,15 @@ struct Handler {
     notify: Arc<Notify>,
 }
 impl ClientHandler for Handler {
-    async fn on_tool_list_changed(&self, _: rmcp::service::NotificationContext<RoleClient>) {
-        let _ = self
-            .changes
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |revision| {
-                revision.checked_add(1)
-            });
+    async fn on_tool_list_changed(
+        &self,
+        _: rmcp::service::NotificationContext<RoleClient>,
+    ) {
+        let _ = self.changes.fetch_update(
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+            |revision| revision.checked_add(1),
+        );
         self.notify.notify_one();
     }
 }
@@ -117,7 +122,8 @@ impl Session {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let transport = stdio::Stdio::spawn(command).map_err(|_| Error::Spawn)?;
+        let transport =
+            stdio::Stdio::spawn(command).map_err(|_| Error::Spawn)?;
         let mode = match settings.lifecycle {
             Lifecycle::Initialize => ClientLifecycleMode::Initialize,
             Lifecycle::Discover => ClientLifecycleMode::Discover {
@@ -150,7 +156,10 @@ impl Session {
 
     /// 查询一页工具定义，不把服务器instructions写入系统提示词。
     /// 取消会通过SDK发送notifications/cancelled。
-    pub async fn tools(&self, cancel: &CancellationToken) -> Result<ListToolsResult, Error> {
+    pub async fn tools(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
         request(self.service.list_tools(None), cancel).await
     }
 
@@ -236,8 +245,8 @@ fn command(settings: &StdioSettings) -> Result<tokio::process::Command, Error> {
         if !environment_name(target) || !environment_name(source) {
             return Err(Error::InvalidSettings);
         }
-        let value =
-            std::env::var_os(source).ok_or_else(|| Error::MissingEnvironment(source.clone()))?;
+        let value = std::env::var_os(source)
+            .ok_or_else(|| Error::MissingEnvironment(source.clone()))?;
         command.env(target, value);
     }
     Ok(command)
@@ -246,7 +255,9 @@ fn command(settings: &StdioSettings) -> Result<tokio::process::Command, Error> {
 fn environment_name(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().enumerate().all(|(index, byte)| {
-            byte == b'_' || byte.is_ascii_alphabetic() || index > 0 && byte.is_ascii_digit()
+            byte == b'_'
+                || byte.is_ascii_alphabetic()
+                || index > 0 && byte.is_ascii_digit()
         })
 }
 

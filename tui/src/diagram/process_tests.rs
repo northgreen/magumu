@@ -68,7 +68,8 @@ fn diagram_parent_timeout_and_cancel_reap_real_child() {
         drop(worker);
         assert!(start.elapsed() < Duration::from_secs(1));
         // SAFETY:空status表示忽略退出码，仅检查本测试创建的子进程已被wait回收
-        let remaining = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        let remaining =
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
         assert_eq!(remaining, -1, "子进程必须已回收");
     }
 }

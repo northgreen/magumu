@@ -77,7 +77,9 @@ async fn read_commits(
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| Error::Knowledge(knowledge::Error::Unsupported("Git不可用".into())))?;
+        .map_err(|_| {
+            Error::Knowledge(knowledge::Error::Unsupported("Git不可用".into()))
+        })?;
     let mut stdout = child.stdout.take().ok_or(Error::Interrupted)?;
     let work = async {
         let mut bytes = Vec::new();
@@ -106,13 +108,15 @@ async fn read_commits(
     }
 }
 fn parse_commits(bytes: &[u8], limit: u32) -> Result<Vec<GitCommit>> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| Error::Protocol("git_commit非UTF-8".into()))?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Protocol("git_commit非UTF-8".into()))?;
     let fields: Vec<_> = text.split('\0').collect();
     let mut commits = BTreeMap::new();
     for fields in fields.chunks_exact(3) {
         let oid = fields[0].trim();
-        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !matches!(oid.len(), 40 | 64)
+            || !oid.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Err(Error::Protocol("git_commit OID无效".into()));
         }
         let timestamp = fields[1]

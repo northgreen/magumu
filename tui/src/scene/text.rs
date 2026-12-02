@@ -38,7 +38,9 @@ impl Style {
         }
         for group in other.groups.iter() {
             let groups = Arc::make_mut(&mut self.groups);
-            if let Some(index) = groups.iter().position(|existing| existing == group) {
+            if let Some(index) =
+                groups.iter().position(|existing| existing == group)
+            {
                 groups.remove(index);
             }
             groups.push(group.clone());
@@ -151,7 +153,10 @@ impl<'a> Line<'a> {
         self.spans.iter().map(|span| span.content.width()).sum()
     }
     /// 仅供边框等终端装饰及旧输入适配；正文几何不依赖此转换
-    pub fn resolve(&self, theme: &ResolvedTheme) -> ratatui::text::Line<'static> {
+    pub fn resolve(
+        &self,
+        theme: &ResolvedTheme,
+    ) -> ratatui::text::Line<'static> {
         let spans = self
             .spans
             .iter()
@@ -162,7 +167,8 @@ impl<'a> Line<'a> {
                 )
             })
             .collect::<Vec<_>>();
-        let mut line = ratatui::text::Line::from(spans).style(self.style.resolve(theme));
+        let mut line =
+            ratatui::text::Line::from(spans).style(self.style.resolve(theme));
         line.alignment = self.alignment;
         line
     }

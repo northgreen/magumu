@@ -11,7 +11,9 @@ mod tests;
 
 pub(crate) use service::install;
 pub use service::{CONTROL, INTERFACE, Registration, Resource, Status};
-pub use service::{LocaleControl, LocaleControlClient, LocaleService, LocaleServiceClient};
+pub use service::{
+    LocaleControl, LocaleControlClient, LocaleService, LocaleServiceClient,
+};
 pub use state::Localization;
 
 /// 同一快照上的只读译文查询，不读取资源文件或等待组件。
@@ -23,12 +25,18 @@ pub struct View {
 
 impl View {
     /// 将拥有型显示参数交给消息目录；业务标识和原始正文只作为参数。
-    pub fn fields<const N: usize>(&self, id: &str, fields: [(&str, String); N]) -> String {
+    pub fn fields<const N: usize>(
+        &self,
+        id: &str,
+        fields: [(&str, String); N],
+    ) -> String {
         self.text(
             id,
             fields
                 .into_iter()
-                .map(|(name, value)| (name.into(), magumu_i18n::Argument::Text(value)))
+                .map(|(name, value)| {
+                    (name.into(), magumu_i18n::Argument::Text(value))
+                })
                 .collect(),
         )
     }

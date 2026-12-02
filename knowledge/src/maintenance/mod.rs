@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 pub use worker::*;
 
 /// 维护工作类别；免费条件检查与付费任务使用不同调度通道
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.job_kind", version = 1)]
 pub enum JobKind {
     /// 复核事实的证据与适用性
@@ -48,7 +50,9 @@ impl JobKind {
 }
 
 /// 跨进程执行回执；数据库中的当前 holder/generation/expires 才是权威
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.lease", version = 1)]
 pub struct JobLease {
     /// 工作键，与 JobKind 对应
@@ -62,7 +66,9 @@ pub struct JobLease {
 }
 
 /// Historian只接收闭合且持久化的不可变前缀；上下文协调器提供并复核这些锚点
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.closed_prefix", version = 1)]
 pub struct ClosedPrefix {
     /// 原文会话身份
@@ -77,7 +83,9 @@ pub struct ClosedPrefix {
     pub projection_operations: Vec<String>,
 }
 /// 一层摘要候选，不能自行替换原文或推进投影账本
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.compartment", version = 1)]
 pub struct Compartment {
     /// 1..=4 且同批不重复
@@ -88,7 +96,9 @@ pub struct Compartment {
     pub sources: Vec<SourceRef>,
 }
 /// 待事务发布的维护动作；类型必须与运行的 JobKind 匹配
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.maintenance_action", version = 1)]
 pub enum MaintenanceAction {
     /// 记录当前修订条件的下次检查时刻，不修改条目修订
@@ -144,7 +154,9 @@ pub enum MaintenanceAction {
         compartments: Vec<Compartment>,
     },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.usage", version = 1)]
 /// 模型返回的实际使用量；不用于退还已经预留的额度
 pub struct Usage {

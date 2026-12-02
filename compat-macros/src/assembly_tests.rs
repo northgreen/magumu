@@ -70,7 +70,9 @@ fn inputs_preserve_domain_docs_without_helper_attributes() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Struct(item) if item.ident == "ServiceInputs" => Some(item),
+            syn::Item::Struct(item) if item.ident == "ServiceInputs" => {
+                Some(item)
+            }
             _ => None,
         })
         .unwrap();

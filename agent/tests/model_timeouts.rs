@@ -12,7 +12,8 @@ async fn read_request(socket: &mut TcpStream) {
         let n = socket.read(&mut chunk).await.unwrap();
         assert!(n > 0);
         bytes.extend_from_slice(&chunk[..n]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        {
             let headers = String::from_utf8_lossy(&bytes[..end]);
             let length = headers
                 .lines()
@@ -28,10 +29,17 @@ async fn read_request(socket: &mut TcpStream) {
         }
     }
 }
-fn model(address: std::net::SocketAddr, timeouts: ModelTimeouts, tls: bool) -> HttpModel {
+fn model(
+    address: std::net::SocketAddr,
+    timeouts: ModelTimeouts,
+    tls: bool,
+) -> HttpModel {
     HttpModel::new(&HttpModelSettings {
         name: "local".into(),
-        endpoint: format!("{}://{address}/test", if tls { "https" } else { "http" }),
+        endpoint: format!(
+            "{}://{address}/test",
+            if tls { "https" } else { "http" }
+        ),
         model: "test".into(),
         api_key_env: None,
         api_key: None,
@@ -58,11 +66,13 @@ async fn generate(model: &HttpModel, cancel: CancellationToken) -> Result<()> {
 }
 const HEADERS: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
-const FRAME: &[u8] = b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n";
+const FRAME: &[u8] =
+    b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n";
 const DONE: &[u8] =
     b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 #[tokio::test]
-async fn active_stream_resets_idle_deadline_and_has_no_request_total_deadline() {
+async fn active_stream_resets_idle_deadline_and_has_no_request_total_deadline()
+{
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -175,7 +185,8 @@ async fn tls_connect_timeout_is_independent_from_stream_read_timeout() {
     let _ = server.await;
 }
 #[tokio::test]
-async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cancel() {
+async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cancel()
+ {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -234,13 +245,12 @@ async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cance
 }
 #[test]
 fn strict_timeout_config_preserves_omitted_defaults_and_explicit_null() {
-    let base =
-        serde_json::json!({"name":"local","endpoint":"http://127.0.0.1/test","model":"test"});
-    let omitted: HttpModelSettings = serde_json::from_value(base.clone()).unwrap();
+    let base = serde_json::json!({"name":"local","endpoint":"http://127.0.0.1/test","model":"test"});
+    let omitted: HttpModelSettings =
+        serde_json::from_value(base.clone()).unwrap();
     assert_eq!(omitted.timeouts, ModelTimeouts::default());
     let mut config = base.clone();
-    config["timeouts"] =
-        serde_json::json!({"connect_ms":null,"response_headers_ms":null,"read_idle_ms":null});
+    config["timeouts"] = serde_json::json!({"connect_ms":null,"response_headers_ms":null,"read_idle_ms":null});
     let parsed: HttpModelSettings = serde_json::from_value(config).unwrap();
     assert_eq!(
         parsed.timeouts,

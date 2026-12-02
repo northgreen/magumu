@@ -80,11 +80,9 @@ impl Engine {
             .ok_or_else(|| Error::Unknown("agent".into()))?;
         if owner.current.is_some()
             || !owner.queue.is_empty()
-            || self
-                .snapshot
-                .runs
-                .values()
-                .any(|run| run.agent == agent && self.controls.contains_key(&run.id))
+            || self.snapshot.runs.values().any(|run| {
+                run.agent == agent && self.controls.contains_key(&run.id)
+            })
         {
             return Err(Error::InvalidTransition(
                 "请等待活动 Run 排空后再清理会话".into(),
@@ -100,7 +98,8 @@ impl Engine {
             job.cancel.cancel();
         }
         let session = self.id();
-        for run in self.snapshot.runs.values().filter(|run| run.agent == agent) {
+        for run in self.snapshot.runs.values().filter(|run| run.agent == agent)
+        {
             self.snapshot.run_sessions.entry(run.id).or_insert(old);
         }
         self.snapshot.sessions.insert(
@@ -148,8 +147,12 @@ impl Engine {
         text: String,
         blocks: Vec<ContentBlock>,
     ) -> Result<Id> {
-        if (text.trim().is_empty() && blocks.is_empty()) || text.len() > 2_097_152 {
-            return Err(Error::InvalidArguments("插话需要 1..2MiB 用户正文".into()));
+        if (text.trim().is_empty() && blocks.is_empty())
+            || text.len() > 2_097_152
+        {
+            return Err(Error::InvalidArguments(
+                "插话需要 1..2MiB 用户正文".into(),
+            ));
         }
         crate::attachments::validate_blocks(&blocks)?;
         let owner = self
@@ -161,11 +164,15 @@ impl Engine {
             .snapshot
             .interjections
             .iter()
-            .filter(|item| item.agent == agent && !item.delivered && !item.withdrawn)
+            .filter(|item| {
+                item.agent == agent && !item.delivered && !item.withdrawn
+            })
             .count()
             >= 128
         {
-            return Err(Error::InvalidTransition("待发插话已达 128 条上限".into()));
+            return Err(Error::InvalidTransition(
+                "待发插话已达 128 条上限".into(),
+            ));
         }
         let session = owner.session;
         let run = owner
@@ -188,13 +195,19 @@ impl Engine {
         Ok(id)
     }
 
-    pub(crate) fn stop_current(&mut self, agent: Id, force: bool) -> Result<Id> {
+    pub(crate) fn stop_current(
+        &mut self,
+        agent: Id,
+        force: bool,
+    ) -> Result<Id> {
         let task = self
             .snapshot
             .agents
             .get(&agent)
             .and_then(|a| a.current)
-            .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
+            .ok_or_else(|| {
+                Error::InvalidTransition("agent has no active run".into())
+            })?;
         if self
             .snapshot
             .tasks
@@ -243,7 +256,9 @@ impl Engine {
             .flat_map(|m| &m.calls);
         let tools = calls.into_iter().any(|call| {
             !messages.iter().any(|m| {
-                m.run == Some(run) && m.role == "tool" && m.call_id.as_deref() == Some(&call.id)
+                m.run == Some(run)
+                    && m.role == "tool"
+                    && m.call_id.as_deref() == Some(&call.id)
             })
         });
         if force || !tools {
@@ -254,7 +269,9 @@ impl Engine {
             .interactions
             .values()
             .filter(|interaction| {
-                interaction.run == run && interaction.answer.is_none() && !interaction.expired
+                interaction.run == run
+                    && interaction.answer.is_none()
+                    && !interaction.expired
             })
             .map(|interaction| interaction.id)
             .collect::<Vec<_>>();
@@ -269,7 +286,10 @@ impl Engine {
             .snapshot
             .subagents
             .values()
-            .filter(|domain| domain.parent_run == run && self.controls.contains_key(&domain.run))
+            .filter(|domain| {
+                domain.parent_run == run
+                    && self.controls.contains_key(&domain.run)
+            })
             .map(|domain| domain.run)
             .collect::<Vec<_>>();
         for child in children {
@@ -287,7 +307,10 @@ impl Engine {
         let session = self.snapshot.subject(execution.agent).unwrap().session;
         let state = self.snapshot.sessions.get_mut(&session).unwrap();
         for item in &mut self.snapshot.interjections {
-            if item.run != Some(run) || item.session != session || item.delivered || item.withdrawn
+            if item.run != Some(run)
+                || item.session != session
+                || item.delivered
+                || item.withdrawn
             {
                 continue;
             }

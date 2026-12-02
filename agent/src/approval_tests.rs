@@ -2,7 +2,8 @@
 use crate::approval::*;
 use crate::*;
 #[test]
-fn regex_uses_json_boundaries_and_exact_tool_and_explicit_agent_off_overrides_workspace_yolo() {
+fn regex_uses_json_boundaries_and_exact_tool_and_explicit_agent_off_overrides_workspace_yolo()
+ {
     let pattern = r#"^\{"args":\["--version"\],"program":"cargo"\}$"#;
     let mut policy = ApprovalPolicy::default();
     policy.workspace.rules.push(ApprovalRule {
@@ -10,7 +11,8 @@ fn regex_uses_json_boundaries_and_exact_tool_and_explicit_agent_off_overrides_wo
         tool: "process.exec".into(),
         pattern: pattern.into(),
     });
-    let matcher = ApprovalMatcher::compile(&policy, &Default::default()).unwrap();
+    let matcher =
+        ApprovalMatcher::compile(&policy, &Default::default()).unwrap();
     assert!(
         matcher
             .source(
@@ -61,7 +63,8 @@ fn regex_uses_json_boundaries_and_exact_tool_and_explicit_agent_off_overrides_wo
     );
 }
 #[test]
-fn older_snapshots_default_to_manual_and_invalid_or_oversize_rules_fail_closed() {
+fn older_snapshots_default_to_manual_and_invalid_or_oversize_rules_fail_closed()
+{
     let snapshot: Snapshot = serde_json::from_value(
         serde_json::to_value(Snapshot::default())
             .unwrap()

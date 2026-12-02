@@ -104,7 +104,8 @@ pub fn scan(roots: &[PathBuf], config: &ResourceSettings) -> DiskObservation {
             continue;
         };
         if meta.is_file() && (!cfg!(unix) || files.insert(identity(&meta))) {
-            output.logical_bytes = output.logical_bytes.saturating_add(meta.len());
+            output.logical_bytes =
+                output.logical_bytes.saturating_add(meta.len());
             output.allocated_bytes = output
                 .allocated_bytes
                 .zip(allocated(&meta))
@@ -115,9 +116,14 @@ pub fn scan(roots: &[PathBuf], config: &ResourceSettings) -> DiskObservation {
     }
     output
 }
-fn exhausted(out: &DiskObservation, start: Instant, cfg: &ResourceSettings) -> bool {
+fn exhausted(
+    out: &DiskObservation,
+    start: Instant,
+    cfg: &ResourceSettings,
+) -> bool {
     out.entries >= cfg.scan_max_entries.get()
-        || start.elapsed().as_millis() >= u128::from(cfg.scan_max_duration_ms.get())
+        || start.elapsed().as_millis()
+            >= u128::from(cfg.scan_max_duration_ms.get())
 }
 fn read_directory(
     path: PathBuf,
@@ -131,7 +137,9 @@ fn read_directory(
         return;
     };
     for entry in directory {
-        if exhausted(out, start, cfg) || stack.len() as u64 >= cfg.scan_max_entries.get() {
+        if exhausted(out, start, cfg)
+            || stack.len() as u64 >= cfg.scan_max_entries.get()
+        {
             out.partial = true;
             return;
         }
@@ -181,7 +189,9 @@ pub(super) fn filesystem_available(roots: &[PathBuf]) -> Vec<Option<u64>> {
         .chain(std::iter::once(std::env::temp_dir()))
     {
         match std::fs::metadata(&path) {
-            Ok(meta) if devices.insert(identity(&meta).0) => result.push(available(&path)),
+            Ok(meta) if devices.insert(identity(&meta).0) => {
+                result.push(available(&path))
+            }
             Err(_) => result.push(None),
             _ => {}
         }
@@ -195,7 +205,9 @@ pub fn process() -> ProcessObservation {
         let status = std::fs::read_to_string("/proc/self/status").ok();
         let rss = status
             .as_deref()
-            .and_then(|s| s.lines().find_map(|line| line.strip_prefix("VmRSS:")))
+            .and_then(|s| {
+                s.lines().find_map(|line| line.strip_prefix("VmRSS:"))
+            })
             .and_then(|s| s.split_whitespace().next())
             .and_then(|s| s.parse::<u64>().ok())
             .and_then(|n| n.checked_mul(1024));
@@ -204,17 +216,16 @@ pub fn process() -> ProcessObservation {
             .flatten()
             .and_then(|n| u64::try_from(n).ok());
         let stat = std::fs::read_to_string("/proc/self/stat").ok();
-        let cpu = stat
-            .as_deref()
-            .and_then(|s| s.rsplit_once(')'))
-            .and_then(|(_, fields)| {
+        let cpu = stat.as_deref().and_then(|s| s.rsplit_once(')')).and_then(
+            |(_, fields)| {
                 let values: Vec<_> = fields.split_whitespace().collect();
                 let user = values.get(11)?.parse::<u64>().ok()?;
                 let system = values.get(12)?.parse::<u64>().ok()?;
                 user.checked_add(system)?
                     .checked_mul(1000)?
                     .checked_div(ticks?)
-            });
+            },
+        );
         ProcessObservation {
             host_rss_bytes: rss,
             host_cpu_ms: cpu,

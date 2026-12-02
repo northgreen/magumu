@@ -9,16 +9,20 @@ async fn provider_registration_accepts_its_already_published_directory_entry() {
             components::adapter::install_builtin(&application)
                 .await
                 .unwrap();
-            let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-            "name": "late",
-            "adapter": "openai-chat-completions",
-                "endpoint": "http://127.0.0.1:9/unused",
-                "models": [{"model": "remote", "context_length": 32768}]
-            }))
-            .unwrap();
-            components::providers::install(&application, std::slice::from_ref(&provider))
-                .await
+            let provider: ProviderConfig =
+                serde_json::from_value(serde_json::json!({
+                "name": "late",
+                "adapter": "openai-chat-completions",
+                    "endpoint": "http://127.0.0.1:9/unused",
+                    "models": [{"model": "remote", "context_length": 32768}]
+                }))
                 .unwrap();
+            components::providers::install(
+                &application,
+                std::slice::from_ref(&provider),
+            )
+            .await
+            .unwrap();
             // Actor可先收到目录快照，再收到Provider管理命令。
             client.snapshot().await.unwrap();
             client
@@ -40,7 +44,9 @@ async fn provider_registration_accepts_its_already_published_directory_entry() {
         })
         .await;
 }
-async fn engine(default: Option<&str>) -> (Application, Client, tempfile::TempDir) {
+async fn engine(
+    default: Option<&str>,
+) -> (Application, Client, tempfile::TempDir) {
     let application = Application::new();
     application.start().await.unwrap();
     for alias in ["zeta/org/first", "alpha/second"] {
@@ -87,7 +93,8 @@ async fn add(client: &Client, model: &str, path: &std::path::Path) -> Id {
 async fn runtime_default_only_affects_future_choices_and_missing_switches() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (application, client, directory) = engine(Some("alpha/second")).await;
+            let (application, client, directory) =
+                engine(Some("alpha/second")).await;
             let first = add(&client, "", directory.path()).await;
             assert_eq!(
                 client.snapshot().await.unwrap().agents[&first].model,
@@ -122,7 +129,8 @@ async fn runtime_default_only_affects_future_choices_and_missing_switches() {
 async fn declaration_order_and_unloaded_default_resolve_through_core() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (application, client, directory) = engine(Some("missing/default")).await;
+            let (application, client, directory) =
+                engine(Some("missing/default")).await;
             let first = add(&client, "missing/model", directory.path()).await;
             assert_eq!(
                 client.snapshot().await.unwrap().agents[&first].model,

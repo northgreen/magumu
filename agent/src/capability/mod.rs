@@ -40,7 +40,8 @@ pub enum Member {
 
 /// serde 的相邻标记没有 Rust 字段，说明仍取自同一变体文档。
 fn member_schema(schema: &mut schemars::Schema) {
-    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut())
+    else {
         return;
     };
     for branch in branches {
@@ -201,7 +202,10 @@ impl Directory {
     }
     /// 显式声明等待启动发现的外部组，尚未发布时选择为空；拼错的其他名字仍拒绝。
     /// 声明只预留身份，无法批准随后发现的任何工具。
-    pub fn with_external(definitions: &[Definition], external: &[String]) -> Result<Self> {
+    pub fn with_external(
+        definitions: &[Definition],
+        external: &[String],
+    ) -> Result<Self> {
         let directory = Self::default();
         for name in external {
             let definition = Definition {
@@ -214,7 +218,9 @@ impl Directory {
                 || name.starts_with("user.")
                 || directory.0.borrow().entries.contains_key(name)
             {
-                return Err(Error::Configuration("非法或重复外部能力声明".into()));
+                return Err(Error::Configuration(
+                    "非法或重复外部能力声明".into(),
+                ));
             }
             directory.0.borrow_mut().entries.insert(
                 name.clone(),
@@ -359,7 +365,9 @@ impl Directory {
             let undiscovered = state
                 .entries
                 .get(&grant.definition.name)
-                .is_none_or(|entry| entry.instance == 0 && entry.owner.is_none() && !entry.live);
+                .is_none_or(|entry| {
+                    entry.instance == 0 && entry.owner.is_none() && !entry.live
+                });
             if undiscovered {
                 state
                     .restored

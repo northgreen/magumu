@@ -193,7 +193,8 @@ impl Journal {
         drop(file);
         self.file.take();
         std::fs::rename(&temporary, path)?;
-        self.file = Some(OpenOptions::new().read(true).append(true).open(path)?);
+        self.file =
+            Some(OpenOptions::new().read(true).append(true).open(path)?);
         Ok(())
     }
     /// 返回文件来源；内存 Journal 为 None，不向模型授予该路径访问能力
@@ -235,7 +236,8 @@ mod tests {
         }
     }
     #[test]
-    fn long_escaped_snapshot_batches_writes_and_preserves_the_complete_record() {
+    fn long_escaped_snapshot_batches_writes_and_preserves_the_complete_record()
+    {
         // 准备：真实长代码正文含换行、引号和非ASCII字符。
         let content = "let value = \"中文历史\";\n".repeat(48_800);
         let mut snapshot = Snapshot::default();
@@ -248,7 +250,8 @@ mod tests {
         // 断言：小转义片段不得逐一触发底层写入，JSONL原文与换行完整。
         assert!(writer.writes <= writer.bytes.len() / 4096 + 1);
         assert_eq!(writer.bytes.last(), Some(&b'\n'));
-        let recovered: Snapshot = serde_json::from_slice(&writer.bytes).unwrap();
+        let recovered: Snapshot =
+            serde_json::from_slice(&writer.bytes).unwrap();
         assert_eq!(recovered.notices, snapshot.notices);
     }
     #[test]
@@ -263,7 +266,8 @@ mod tests {
         ));
     }
     #[test]
-    fn checkpoint_retains_original_business_history_and_recovery_pauses_queues() {
+    fn checkpoint_retains_original_business_history_and_recovery_pauses_queues()
+    {
         recover_task_budget(false);
     }
 
@@ -281,7 +285,10 @@ mod tests {
             crate::Session {
                 recovery: crate::RecoveryState::default(),
                 id: 1,
-                messages: vec![crate::Message::text("user", "never lose this constraint")],
+                messages: vec![crate::Message::text(
+                    "user",
+                    "never lose this constraint",
+                )],
                 summaries: vec![],
                 context_tokens: 0,
                 context_revision: 0,

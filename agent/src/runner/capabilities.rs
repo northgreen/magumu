@@ -57,7 +57,16 @@ impl Engine {
         catalog.extend(super::policy::special_specs());
         let entries = names
             .iter()
-            .map(|name| self.explain_tool(run, agent, task, &catalog, name, args.get("arguments")))
+            .map(|name| {
+                self.explain_tool(
+                    run,
+                    agent,
+                    task,
+                    &catalog,
+                    name,
+                    args.get("arguments"),
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Authorization::Special(json!({
             "agent": agent.id, "role": agent.role, "task": task.id, "run": run,
@@ -90,22 +99,28 @@ impl Engine {
             return Ok(json!({"tool": name, "status": "task_ceiling"}));
         }
         let Some(arguments) = arguments else {
-            return Ok(json!({"tool": name, "status": "argument_policy_pending",
-                "generation": spec.generation}));
+            return Ok(
+                json!({"tool": name, "status": "argument_policy_pending",
+                "generation": spec.generation}),
+            );
         };
         crate::schema::validate(&spec.input, arguments)?;
-        let decision = self.explain_field_policy(agent.id, task.id, run, spec, arguments)?;
-        let confirmation = matches!(spec.permission, Permission::Execute | Permission::Manage)
-            || (spec.permission == Permission::Write && role.confirm_write);
+        let decision =
+            self.explain_field_policy(agent.id, task.id, run, spec, arguments)?;
+        let confirmation =
+            matches!(spec.permission, Permission::Execute | Permission::Manage)
+                || (spec.permission == Permission::Write && role.confirm_write);
         let policy = match &decision {
             Some(crate::permission::Decision::Deny(denied)) => json!({
                 "source": denied.source.label(), "rule": denied.rule,
                 "revision": denied.revision,
             }),
-            Some(crate::permission::Decision::Allow { source, rule }) => json!({
-                "source": source, "rule": rule,
-                "revision": self.snapshot.approval.revision,
-            }),
+            Some(crate::permission::Decision::Allow { source, rule }) => {
+                json!({
+                    "source": source, "rule": rule,
+                    "revision": self.snapshot.approval.revision,
+                })
+            }
             _ => json!({"revision": self.snapshot.approval.revision}),
         };
         let status = match decision {

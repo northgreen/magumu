@@ -26,7 +26,10 @@ impl Allocation {
             memory_bytes: None,
         }
     }
-    pub(super) fn validate(&self, config: &ResourceSettings) -> Result<(), ResourceError> {
+    pub(super) fn validate(
+        &self,
+        config: &ResourceSettings,
+    ) -> Result<(), ResourceError> {
         for (value, maximum) in [
             (self.cpu_seconds, config.task_cpu_seconds.get()),
             (self.cpu_cores, config.task_cpu_cores.get()),

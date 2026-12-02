@@ -39,7 +39,8 @@ fn independent_tokio_module_io_and_eight_physical_unloads() {
 
 async fn exercise(path: &Path) {
     // SAFETY: fixture 刚刚编译的可信库；模块 Tokio 静态链接在独立映像。
-    let library = unsafe { NativeLibrary::open_isolated(path, None).await }.unwrap();
+    let library =
+        unsafe { NativeLibrary::open_isolated(path, None).await }.unwrap();
     let image = library.image_path().unwrap().to_owned();
     let app = Application::new();
     app.start().await.unwrap();
@@ -134,7 +135,8 @@ async fn exercise(path: &Path) {
         }
     })
     .unwrap();
-    let guarded = caller.with_interfaces(app.interfaces().guarded(grant).unwrap());
+    let guarded =
+        caller.with_interfaces(app.interfaces().guarded(grant).unwrap());
     let cancelled = tokio::time::timeout(
         Duration::from_millis(2),
         object.invoke(&guarded, "process", vec![]),

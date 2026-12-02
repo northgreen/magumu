@@ -24,12 +24,18 @@ impl Engine {
                     .subagents
                     .values()
                     .find(|domain| domain.task == execution)
-                    .and_then(|domain| self.snapshot.runs.get(&domain.parent_run))
+                    .and_then(|domain| {
+                        self.snapshot.runs.get(&domain.parent_run)
+                    })
                     .map(|run| run.task)
             })
     }
 
-    fn permission_domains(&self, agent: Id, task: Id) -> Result<Vec<Domain<'_>>> {
+    fn permission_domains(
+        &self,
+        agent: Id,
+        task: Id,
+    ) -> Result<Vec<Domain<'_>>> {
         let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
         let mut domains = vec![Domain {
             agent,
@@ -42,7 +48,8 @@ impl Engine {
             let task = self.snapshot.execution(id).ok_or(Error::Cancelled)?;
             let parent = self.permission_parent(id);
             for (run, role) in &task.handoff_ceilings {
-                let owner = self.snapshot.runs.get(run).ok_or(Error::Cancelled)?.agent;
+                let owner =
+                    self.snapshot.runs.get(run).ok_or(Error::Cancelled)?.agent;
                 domains.push(Domain {
                     agent: owner,
                     role,
@@ -50,7 +57,8 @@ impl Engine {
                     context: Some((task.id, Some(*run))),
                 });
                 if owner != agent {
-                    let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
+                    let subject =
+                        self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
                     domains.push(Domain {
                         agent: owner,
                         role: self.role_of(&subject.role)?,
@@ -88,7 +96,8 @@ impl Engine {
                 });
             }
             if let Some(owner) = task.assigned.filter(|id| *id != agent) {
-                let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
+                let subject =
+                    self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
                 let role = self.role_of(&subject.role)?;
                 domains.push(Domain {
                     agent: owner,
@@ -100,9 +109,12 @@ impl Engine {
                             .iter()
                             .rev()
                             .find(|run| {
-                                self.snapshot.runs.get(*run).is_some_and(|run| {
-                                    run.agent == owner && run.lease == task.lease
-                                })
+                                self.snapshot.runs.get(*run).is_some_and(
+                                    |run| {
+                                        run.agent == owner
+                                            && run.lease == task.lease
+                                    },
+                                )
                             })
                             .copied(),
                     )),
@@ -170,12 +182,15 @@ impl Engine {
             source: "default".into(),
             rule: None,
         };
-        for (_, decision) in self.domain_decisions(identity, spec, input, root)? {
+        for (_, decision) in
+            self.domain_decisions(identity, spec, input, root)?
+        {
             match decision {
                 Decision::Deny(_) => return Ok(decision),
                 Decision::Ask => result = Decision::Ask,
                 Decision::Allow { ref source, .. }
-                    if source != "default" && !matches!(result, Decision::Ask) =>
+                    if source != "default"
+                        && !matches!(result, Decision::Ask) =>
                 {
                     result = decision;
                 }

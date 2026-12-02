@@ -1,6 +1,7 @@
 //! 装配声明与激活解析共用固定绑定；真实core验证替换、父作用域和初始化失败回收
 use composition_compat::{
-    Dependency, ExportObject, GuestContext, InterfaceId, Result, component_interface,
+    Dependency, ExportObject, GuestContext, InterfaceId, Result,
+    component_interface,
 };
 use composition_host::{Application, Component, ComponentAssembly};
 use std::{cell::Cell, rc::Rc};
@@ -25,7 +26,11 @@ struct Consumer {
 }
 #[component_interface(namespace = "assembly", name = "consumer", version = 1)]
 impl Consumer {
-    pub async fn echo(&self, caller: GuestContext, text: String) -> Result<String> {
+    pub async fn echo(
+        &self,
+        caller: GuestContext,
+        text: String,
+    ) -> Result<String> {
         self.echo
             .in_context(caller)
             .echo(format!("{text}{}", self.suffix))
@@ -33,7 +38,8 @@ impl Consumer {
     }
 }
 #[tokio::test]
-async fn dependency_is_declared_once_and_reactivation_rebinds_without_running_methods() {
+async fn dependency_is_declared_once_and_reactivation_rebinds_without_running_methods()
+ {
     tokio::task::LocalSet::new()
         .run_until(verify_reactivation())
         .await;
@@ -47,7 +53,8 @@ async fn verify_reactivation() {
         })
         .await
         .unwrap();
-    let prepared = Consumer::prepare(ConsumerInputs { suffix: "!".into() }).unwrap();
+    let prepared =
+        Consumer::prepare(ConsumerInputs { suffix: "!".into() }).unwrap();
     assert_eq!(prepared.dependencies().len(), 1);
     assert_eq!(
         prepared.dependencies()[0].interface.key(),
@@ -114,7 +121,11 @@ struct Selected {
 }
 #[component_interface(namespace = "assembly", name = "selected", version = 1)]
 impl Selected {
-    pub async fn echo(&self, caller: GuestContext, text: String) -> Result<String> {
+    pub async fn echo(
+        &self,
+        caller: GuestContext,
+        text: String,
+    ) -> Result<String> {
         let _ = &self.selection;
         self.echo.in_context(caller).echo(text).await
     }
@@ -152,7 +163,10 @@ async fn dynamic_dependency_identity_is_evaluated_only_when_preparing() {
             .unwrap();
             app.runtime().settle().await.unwrap();
             let caller = app
-                .scope_root("selected-caller", vec![Selected::interface_id().key()])
+                .scope_root(
+                    "selected-caller",
+                    vec![Selected::interface_id().key()],
+                )
                 .await
                 .unwrap();
             let object = caller
@@ -164,7 +178,11 @@ async fn dynamic_dependency_identity_is_evaluated_only_when_preparing() {
                 client.echo("hello".into()).await.unwrap(),
                 "replacement:hello"
             );
-            assert_eq!(evaluations.get(), 1, "重激活不能重新计算配置中的依赖身份");
+            assert_eq!(
+                evaluations.get(),
+                1,
+                "重激活不能重新计算配置中的依赖身份"
+            );
             caller.close().await.unwrap();
             parent.close().await.unwrap();
             app.shutdown().await.unwrap();
@@ -236,7 +254,8 @@ fn conflicting_dependencies_and_duplicate_exports_are_rejected_before_mount() {
     let dependency = Dependency::<EchoClient>::new().unwrap();
     let good = dependency.contract().clone();
     let mut bad = good.clone();
-    bad.methods.get_mut("echo").unwrap().output = composition_compat::Shape::Bool;
+    bad.methods.get_mut("echo").unwrap().output =
+        composition_compat::Shape::Bool;
     let result = composition_host::PreparedAssembly::new(
         vec![Consumer::contract()],
         vec![good.clone(), bad],
@@ -246,10 +265,11 @@ fn conflicting_dependencies_and_duplicate_exports_are_rejected_before_mount() {
         result,
         Err(composition_compat::Error::ContractMismatch(_))
     ));
-    let result =
-        composition_host::PreparedAssembly::new(vec![good.clone(), good], vec![], |_, _| {
-            Box::pin(async { Ok(vec![]) })
-        });
+    let result = composition_host::PreparedAssembly::new(
+        vec![good.clone(), good],
+        vec![],
+        |_, _| Box::pin(async { Ok(vec![]) }),
+    );
     assert!(result.is_err());
 }
 
@@ -276,7 +296,8 @@ impl TwoReferences {
 async fn repeated_fields_share_a_dependency_slot_but_both_resolve() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let prepared = TwoReferences::prepare(TwoReferencesInputs {}).unwrap();
+            let prepared =
+                TwoReferences::prepare(TwoReferencesInputs {}).unwrap();
             assert_eq!(prepared.dependencies().len(), 1);
             let app = Application::new();
             app.start().await.unwrap();
@@ -289,7 +310,10 @@ async fn repeated_fields_share_a_dependency_slot_but_both_resolve() {
                 .await
                 .unwrap();
             let scope = app
-                .scope_root("two-refs", vec![TwoReferences::interface_id().key()])
+                .scope_root(
+                    "two-refs",
+                    vec![TwoReferences::interface_id().key()],
+                )
                 .await
                 .unwrap();
             let client = TwoReferencesClient::new(
@@ -308,7 +332,8 @@ async fn repeated_fields_share_a_dependency_slot_but_both_resolve() {
         .await;
 }
 #[tokio::test]
-async fn missing_dependency_returns_an_error_and_reclaims_the_unstarted_component() {
+async fn missing_dependency_returns_an_error_and_reclaims_the_unstarted_component()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();

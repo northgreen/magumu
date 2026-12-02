@@ -64,7 +64,8 @@ fn replacement_links_are_rejected_and_temp_data_is_removed() {
     assert!(!directory.exists());
 }
 #[test]
-fn draft_cas_preserves_new_revision_and_accepts_empty_without_switching_focus() {
+fn draft_cas_preserves_new_revision_and_accepts_empty_without_switching_focus()
+{
     let mut ui = crate::Ui::new(magumu_agent::Snapshot::default());
     ui.editor_settings.argv = vec!["unused".into()];
     ui.focus_editor().unwrap();
@@ -110,7 +111,8 @@ fn configuration_is_direct_argv_and_rejects_nul() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires a controlling PTY; run through pty_editor_conflict.py"]
-async fn managed_editor_conflict_restores_terminal_and_preserves_concurrent_draft() {
+async fn managed_editor_conflict_restores_terminal_and_preserves_concurrent_draft()
+ {
     tokio::task::LocalSet::new().run_until(async {
         use crate::components::{DesktopSession, InputAction, TerminalClient};
         use magumu_agent::{Application, Config, DemoModel, Journal, Model, Snapshot, Tools};

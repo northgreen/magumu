@@ -27,7 +27,8 @@ fn trust_child_process() {
     let mut store = TrustStore::open(root.join("trust.json")).unwrap();
     if action == "race" {
         std::fs::write(root.join(format!("ready-{name}")), "ready").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !root.join("go").exists() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -43,7 +44,8 @@ fn trust_child_process() {
 }
 
 #[test]
-fn persisted_grant_observes_another_process_revocation_without_reload_or_resurrection() {
+fn persisted_grant_observes_another_process_revocation_without_reload_or_resurrection()
+ {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let subject = root.join("one.json");
@@ -87,7 +89,8 @@ fn concurrent_process_approvals_merge_without_resurrecting_revoked_subject() {
     stale.approve(&root.join("old.json"), "old".into()).unwrap();
     let mut first = child(root, "race", "one");
     let mut second = child(root, "race", "two");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !root.join("ready-one").exists() || !root.join("ready-two").exists() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(5));

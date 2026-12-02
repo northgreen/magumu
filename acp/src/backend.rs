@@ -1,5 +1,7 @@
 //! 只为真实外部 Run 装配动态协议与受管进程，没有 Model 适配。
-use composition_compat::{ExportObject, GuestContext, ObjectRef, portable::ServiceRef};
+use composition_compat::{
+    ExportObject, GuestContext, ObjectRef, portable::ServiceRef,
+};
 use magumu_acp_protocol::ByteTransport;
 use magumu_agent::{
     Application, Error, LocalFuture, Result,
@@ -22,10 +24,12 @@ impl execution::AgentProvider for Backend {
         let app = self.application.clone();
         let module = self.module.clone();
         Box::pin(async move {
-            let module =
-                module.ok_or_else(|| Error::Configuration("ACP官方模块尚未由宿主登记".into()))?;
+            let module = module.ok_or_else(|| {
+                Error::Configuration("ACP官方模块尚未由宿主登记".into())
+            })?;
             let loaded = crate::loader::Loaded::open(&app, &module).await?;
-            let result = execute(&app, &config, &loaded, context, input, observer).await;
+            let result =
+                execute(&app, &config, &loaded, context, input, observer).await;
             result.and(loaded.close().await)
         })
     }
@@ -39,10 +43,12 @@ async fn execute(
     observer: ObjectRef<Observer>,
 ) -> Result<()> {
     let images = read_images(app, &context, &input.blocks).await?;
-    let endpoint = crate::endpoint::Endpoint::spawn(app, config, &input).await?;
+    let endpoint =
+        crate::endpoint::Endpoint::spawn(app, config, &input).await?;
     let result = async {
         let transport = loaded.transport(endpoint.clone())?;
-        let observer = ServiceRef::new(observer.object.into()).map_err(foreign)?;
+        let observer =
+            ServiceRef::new(observer.object.into()).map_err(foreign)?;
         let scope = app
             .scope_in(&context, "acp-execution", vec![])
             .await
@@ -68,7 +74,9 @@ async fn read_images(
     context: &GuestContext,
     blocks: &[magumu_agent::ContentBlock],
 ) -> Result<Vec<composition_compat::Bytes>> {
-    use magumu_agent::module_capabilities::attachments::{Attachments, AttachmentsClient};
+    use magumu_agent::module_capabilities::attachments::{
+        Attachments, AttachmentsClient,
+    };
     let name = Attachments::contract().interface.key();
     let scope = app
         .scope_in(context, "acp-image-read", vec![name.clone()])
@@ -83,7 +91,8 @@ async fn read_images(
         let mut images = Vec::new();
         for block in blocks {
             if let magumu_agent::ContentBlock::Image { image } = block {
-                images.push(client.read(image.clone()).await.map_err(foreign)??);
+                images
+                    .push(client.read(image.clone()).await.map_err(foreign)??);
             }
         }
         Ok(images)
@@ -113,7 +122,8 @@ async fn install_selected(
     module: Option<crate::ModuleLocation>,
 ) -> Result<()> {
     // MCP 与 ACP 共享宿主附件域，已有 owner 保留其配置与生命周期。
-    let attachments = magumu_agent::module_capabilities::attachments::Attachments::contract();
+    let attachments =
+        magumu_agent::module_capabilities::attachments::Attachments::contract();
     let name = app
         .interfaces()
         .declare_contract(attachments)

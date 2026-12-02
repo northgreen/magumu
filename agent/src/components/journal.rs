@@ -46,7 +46,10 @@ struct JournalService {
 }
 #[component_interface(namespace = "agent", name = "journal", version = 2)]
 impl JournalService {
-    pub async fn append(&self, snapshot: Snapshot) -> composition_compat::Result<Result<()>> {
+    pub async fn append(
+        &self,
+        snapshot: Snapshot,
+    ) -> composition_compat::Result<Result<()>> {
         let journal = self.journal.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut storage = journal
@@ -81,10 +84,14 @@ fn export_storage(
         storage_contract().interface,
     )?])
 }
-pub(crate) async fn install(application: &Application, journal: Journal) -> Result<JournalClient> {
+pub(crate) async fn install(
+    application: &Application,
+    journal: Journal,
+) -> Result<JournalClient> {
     let previous = application.interfaces().describe(INTERFACE).ok();
     if let Some(previous) = &previous
-        && previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)?
+        && previous.fingerprint().map_err(bridge)?
+            != contract().fingerprint().map_err(bridge)?
     {
         return Err(Error::Configuration("Journal契约不匹配".into()));
     }
@@ -108,26 +115,36 @@ pub(crate) async fn install(application: &Application, journal: Journal) -> Resu
         })
         .export(&application.executor(), owner.clone())
         .map_err(bridge)?;
-        let authority = composition_host::authority::Authority::new(vec![source], move |_| {
-            let journal = journal.clone();
-            Box::pin(async move {
-                // drain已等完append；这里只读取元数据，不在本地执行文件IO
-                let sequence = journal
-                    .lock()
-                    .map_err(|_| {
-                        composition_compat::Error::InvalidOperation("Journal写入锁损坏".into())
-                    })?
-                    .sequence;
-                JournalState {
-                    version: "journal-v2026".into(),
-                    sequence,
-                }
-                .into_value()
-            })
-        })
+        let authority = composition_host::authority::Authority::new(
+            vec![source],
+            move |_| {
+                let journal = journal.clone();
+                Box::pin(async move {
+                    // drain已等完append；这里只读取元数据，不在本地执行文件IO
+                    let sequence = journal
+                        .lock()
+                        .map_err(|_| {
+                            composition_compat::Error::InvalidOperation(
+                                "Journal写入锁损坏".into(),
+                            )
+                        })?
+                        .sequence;
+                    JournalState {
+                        version: "journal-v2026".into(),
+                        sequence,
+                    }
+                    .into_value()
+                })
+            },
+        )
         .map_err(bridge)?;
         authority
-            .install_facade(application, &owner, "journal", vec![STORAGE.into()])
+            .install_facade(
+                application,
+                &owner,
+                "journal",
+                vec![STORAGE.into()],
+            )
             .await
             .map_err(bridge)?;
     }
@@ -139,7 +156,8 @@ pub(crate) async fn install(application: &Application, journal: Journal) -> Resu
 #[derive(Clone)]
 pub(crate) struct JournalClient {
     application: Application,
-    context: tokio::sync::watch::Sender<Option<composition_compat::GuestContext>>,
+    context:
+        tokio::sync::watch::Sender<Option<composition_compat::GuestContext>>,
 }
 impl JournalClient {
     pub fn bind(&self, context: composition_compat::GuestContext) {
@@ -165,7 +183,9 @@ impl JournalClient {
         };
         let prepared = match prepared {
             Some(Ok(prepared)) if !cancellation.is_cancelled() => prepared,
-            Some(Err(error)) if !cancellation.is_cancelled() => return Err(error),
+            Some(Err(error)) if !cancellation.is_cancelled() => {
+                return Err(error);
+            }
             other => {
                 if let Some(Ok((_, _, scope))) = other {
                     scope.close().await.map_err(bridge)?;
@@ -174,7 +194,8 @@ impl JournalClient {
             }
         };
         let (object, lease, scope) = prepared;
-        let client = JournalServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = JournalServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         // 从这里起append已提交给core；即使根取消也必须排空原调用，禁止重放。
         let result = client.append(snapshot.clone()).await.map_err(bridge);
         let cleanup = scope.close().await.map_err(bridge);
@@ -187,7 +208,8 @@ impl JournalClient {
         while !self.is_cleanup() {
             changes.changed().await.map_err(|_| Error::Interrupted)?;
         }
-        let context = self.context.borrow().clone().ok_or(Error::Interrupted)?;
+        let context =
+            self.context.borrow().clone().ok_or(Error::Interrupted)?;
         // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限。
         append_in(&context, STORAGE, snapshot).await
     }
@@ -200,12 +222,18 @@ impl JournalClient {
     )> {
         // 发现Scope只用于取得本次策略及代码租约，不让cutover使写入caller失效。
         // 已选择的策略可以排空；不能重放可能已经产生副作用的append。
-        let binding = self.application.provider(INTERFACE).await.map_err(bridge)?;
+        let binding =
+            self.application.provider(INTERFACE).await.map_err(bridge)?;
         let selected = select_policy(&self.application).await;
         let (object, lease) = match selected {
             Err(_)
                 if !self.application.cancellation().is_cancelled()
-                    && self.application.provider(INTERFACE).await.map_err(bridge)? != binding =>
+                    && self
+                        .application
+                        .provider(INTERFACE)
+                        .await
+                        .map_err(bridge)?
+                        != binding =>
             {
                 // 只在发现确实换代时重取一次能力；此时从未调用append。
                 select_policy(&self.application).await.map_err(bridge)?
@@ -222,7 +250,10 @@ impl JournalClient {
 }
 async fn select_policy(
     application: &Application,
-) -> composition_compat::Result<(composition_compat::Object, composition_core::CallLease)> {
+) -> composition_compat::Result<(
+    composition_compat::Object,
+    composition_core::CallLease,
+)> {
     let discovery = application
         .scope("journal.checkpoint", vec![INTERFACE.into()])
         .await?;
@@ -237,14 +268,20 @@ async fn select_policy(
     cleanup?;
     Ok(selected)
 }
-async fn append_in(context: &GuestContext, interface: &str, snapshot: &Snapshot) -> Result<()> {
+async fn append_in(
+    context: &GuestContext,
+    interface: &str,
+    snapshot: &Snapshot,
+) -> Result<()> {
     let object = context.require_object(interface).await.map_err(bridge)?;
     let identity = if interface == STORAGE {
         storage_identity()
     } else {
         contract().interface
     };
-    let client = JournalServiceClient::new_at(object, context.clone(), identity).map_err(bridge)?;
+    let client =
+        JournalServiceClient::new_at(object, context.clone(), identity)
+            .map_err(bridge)?;
     client.append(snapshot.clone()).await.map_err(bridge)?
 }
 
@@ -254,7 +291,8 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[tokio::test]
-    async fn cancellation_after_dispatch_preserves_closed_and_business_errors_without_replay() {
+    async fn cancellation_after_dispatch_preserves_closed_and_business_errors_without_replay()
+     {
         tokio::task::LocalSet::new()
             .run_until(async {
                 for closed in [true, false] {
@@ -333,7 +371,8 @@ mod tests {
             .await;
     }
     #[tokio::test]
-    async fn cancellation_between_discovery_polls_hands_off_the_unsubmitted_write() {
+    async fn cancellation_between_discovery_polls_hands_off_the_unsubmitted_write()
+     {
         tokio::task::LocalSet::new()
             .run_until(async {
                 // 准备：稳定storage依赖和清理回执，与Coordinator的关闭约束相同。

@@ -40,7 +40,11 @@ pub trait Tool {
     /// 在 context 能力范围内执行 args，取消须合作式回收实际工作
     ///
     /// 失败应具备原子性；写入可能已发生时返回 PartialEffects，不能自动重试
-    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>>;
+    fn execute(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>>;
     /// 类型化多模态结果；旧文字工具无需重写，不将图片伪装为文本
     fn execute_content(
         &self,
@@ -104,12 +108,19 @@ impl Drop for Registration {
 impl Tools {
     /// 复用 Coordinator 启动前装配的目录权威；须传入 install 的同一句柄。
     /// 扩展登记只产生候选，可信宿主批准和角色更新仍独立进行。
-    pub fn with_capabilities(mut self, directory: crate::capability::Directory) -> Self {
+    pub fn with_capabilities(
+        mut self,
+        directory: crate::capability::Directory,
+    ) -> Self {
         self.capabilities = Some(directory);
         self
     }
     /// 已加载的语言无关工具服务复用同一校验、授权和生命周期链
-    pub fn register_service(&self, spec: ToolSpec, interface: &str) -> Result<Registration> {
+    pub fn register_service(
+        &self,
+        spec: ToolSpec,
+        interface: &str,
+    ) -> Result<Registration> {
         let application = self.host();
         let descriptor = application
             .interfaces()
@@ -146,7 +157,9 @@ impl Tools {
             .as_ref()
             .is_some_and(|host| !host.same_instance(&application))
         {
-            return Err(Error::Configuration("工具目录已绑定其他应用宿主".into()));
+            return Err(Error::Configuration(
+                "工具目录已绑定其他应用宿主".into(),
+            ));
         }
         *current = Some(application);
         Ok(())
@@ -176,7 +189,10 @@ impl Tools {
         }
         Ok(())
     }
-    async fn ensure(&self, spec: &ToolSpec) -> Result<crate::components::tool::BoundTool> {
+    async fn ensure(
+        &self,
+        spec: &ToolSpec,
+    ) -> Result<crate::components::tool::BoundTool> {
         if !self.registry.borrow().entries.contains_key(&spec.name) {
             let application = self.host();
             let available = crate::components::catalog::snapshot(&application)
@@ -188,7 +204,9 @@ impl Tools {
             }
             return Ok(crate::components::tool::BoundTool {
                 application,
-                interface: crate::components::tool::contract(spec).interface.key(),
+                interface: crate::components::tool::contract(spec)
+                    .interface
+                    .key(),
                 serial: !spec.parallel,
             });
         }
@@ -216,8 +234,12 @@ impl Tools {
                 .get(&spec.name)
                 .and_then(|entry| entry.implementation.clone())
                 .ok_or_else(|| Error::ToolUnavailable(spec.name.clone()))?;
-            let service =
-                crate::components::tool::install(&application, spec, implementation).await?;
+            let service = crate::components::tool::install(
+                &application,
+                spec,
+                implementation,
+            )
+            .await?;
             if !self.available(spec) {
                 service
                     .retire()
@@ -252,7 +274,8 @@ impl Tools {
         if registry.entries.contains_key(&spec.name) {
             return Err(Error::Configuration("duplicate tool".into()));
         }
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         spec.generation = NEXT
             .fetch_update(
                 std::sync::atomic::Ordering::Relaxed,
@@ -300,7 +323,11 @@ impl Tools {
             .is_some_and(|application| {
                 application
                     .interfaces()
-                    .describe(&crate::components::tool::contract(spec).interface.key())
+                    .describe(
+                        &crate::components::tool::contract(spec)
+                            .interface
+                            .key(),
+                    )
                     .is_ok()
             })
     }
@@ -355,14 +382,19 @@ impl Tools {
         let service = self.ensure(spec).await?;
         let registry = self.clone();
         let current = spec.clone();
-        let output = crate::components::tool::execute(&service, context, args, move || {
-            Box::pin(async move {
-                if !registry.available(&current) {
-                    return Err(Error::ToolUnavailable(current.name));
-                }
-                check().await
-            })
-        })
+        let output = crate::components::tool::execute(
+            &service,
+            context,
+            args,
+            move || {
+                Box::pin(async move {
+                    if !registry.available(&current) {
+                        return Err(Error::ToolUnavailable(current.name));
+                    }
+                    check().await
+                })
+            },
+        )
         .await?;
         crate::schema::validate(&spec.output, &output.value)
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
@@ -443,9 +475,16 @@ impl Tools {
                     permission,
                     parallel: true,
                 },
-                Builtin(name, store.clone(), self.application.clone(), Rc::default()),
+                Builtin(
+                    name,
+                    store.clone(),
+                    self.application.clone(),
+                    Rc::default(),
+                ),
             )?;
-            if let Some(entry) = self.registry.borrow_mut().entries.get_mut(name) {
+            if let Some(entry) =
+                self.registry.borrow_mut().entries.get_mut(name)
+            {
                 entry.verified_read = entry.spec.permission == Permission::Read;
             }
             registrations.push(registration);
@@ -455,16 +494,20 @@ impl Tools {
 
     /// 核验当前注册代次来自宿主内置读取实现，扩展同名声明无此标记。
     pub(crate) fn verified_read(&self, spec: &ToolSpec) -> bool {
-        self.registry.borrow().entries.get(&spec.name).is_some_and(|entry| {
-            entry.verified_read && entry.spec == *spec
-        })
+        self.registry
+            .borrow()
+            .entries
+            .get(&spec.name)
+            .is_some_and(|entry| entry.verified_read && entry.spec == *spec)
     }
 }
 pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
     if let Some(rules) = &spec.default_policy {
         crate::permission::CompiledRules::compile(rules)?;
         if rules.iter().any(|rule| rule.tool != spec.name) {
-            return Err(Error::Configuration("工具默认策略须匹配自身工具名".into()));
+            return Err(Error::Configuration(
+                "工具默认策略须匹配自身工具名".into(),
+            ));
         }
     }
     if spec.name.starts_with("agent.")
@@ -473,10 +516,16 @@ pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
         || spec.name == "history.read"
         || matches!(
             spec.name.as_str(),
-            "ctx_reduce" | "ctx_expand" | "ctx_search" | "ctx_memory" | "ctx_note"
+            "ctx_reduce"
+                | "ctx_expand"
+                | "ctx_search"
+                | "ctx_memory"
+                | "ctx_note"
         )
     {
-        return Err(Error::Configuration("reserved host tool namespace".into()));
+        return Err(Error::Configuration(
+            "reserved host tool namespace".into(),
+        ));
     }
     crate::schema::check_schema(&spec.input)?;
     crate::schema::check_schema(&spec.output)?;
@@ -496,7 +545,11 @@ struct ServiceTool {
     interface: String,
 }
 impl Tool for ServiceTool {
-    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>> {
         let execution = self.execute_content(context, args);
         Box::pin(async move { execution.await.map(|output| output.value) })
     }
@@ -511,8 +564,10 @@ impl Tool for ServiceTool {
             serial: false,
         };
         Box::pin(async move {
-            crate::components::tool::execute(&bound, context, args, || Box::pin(async { Ok(()) }))
-                .await
+            crate::components::tool::execute(&bound, context, args, || {
+                Box::pin(async { Ok(()) })
+            })
+            .await
         })
     }
 }

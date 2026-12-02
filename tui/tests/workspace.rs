@@ -1,5 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
+use magumu_agent::{
+    Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot,
+};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend};
@@ -47,7 +49,8 @@ fn conversation(ui: &Ui) -> WindowId {
         .windows()
         .find(|w| {
             ui.desktop.active_member(w.id).is_some()
-                && ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Conversation
+                && ui.desktop.buffer(w.buffer).unwrap().content.kind
+                    == BufferKind::Conversation
         })
         .unwrap()
         .id
@@ -149,7 +152,10 @@ fn candidate_overlay_is_anchored_and_mouse_acceptance_never_submits() {
     let candidate = ui
         .desktop
         .windows()
-        .find(|w| ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Candidates)
+        .find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Candidates
+        })
         .unwrap()
         .id;
     let rect = ui

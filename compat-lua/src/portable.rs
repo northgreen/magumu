@@ -38,9 +38,9 @@ async fn instantiate(
     inputs: Wire,
 ) -> Result<NativeEffect, String> {
     let lua = Lua::new();
-    let imports = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::from([
-        kernel.id,
-    ])));
+    let imports = std::rc::Rc::new(std::cell::RefCell::new(
+        std::collections::BTreeSet::from([kernel.id]),
+    ));
     let bridge = Bridge {
         host,
         kernel,
@@ -121,13 +121,19 @@ fn activation_result(
     finish(lua, bridge, output, None)
 }
 /// 下一阶段只返回端点，交由内核调度，不能在当前激活内部循环执行
-fn continuation(lua: &Lua, bridge: &Bridge, next: Option<Function>) -> Result<Wire, String> {
+fn continuation(
+    lua: &Lua,
+    bridge: &Bridge,
+    next: Option<Function>,
+) -> Result<Wire, String> {
     match next {
-        Some(next) => values::callback(lua, bridge, next).map(|next| Wire::Variant {
-            type_name: "composition.activation".into(),
-            case: "continue".into(),
-            value: Box::new(next),
-        }),
+        Some(next) => {
+            values::callback(lua, bridge, next).map(|next| Wire::Variant {
+                type_name: "composition.activation".into(),
+                case: "continue".into(),
+                value: Box::new(next),
+            })
+        }
         None => Ok(Wire::Null),
     }
 }
@@ -142,8 +148,8 @@ fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
     }
     if limits.restricted_globals {
         for name in [
-            "io", "os", "package", "require", "debug", "jit", "ffi", "dofile", "loadfile",
-            "getfenv", "setfenv",
+            "io", "os", "package", "require", "debug", "jit", "ffi", "dofile",
+            "loadfile", "getfenv", "setfenv",
         ] {
             lua.globals().set(name, mlua::Value::Nil).map_err(error)?;
         }
@@ -154,9 +160,9 @@ fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
             .map_err(error)?;
     }
     let instructions = limits.instructions;
-    let deadline = limits
-        .wall_time_ms
-        .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
+    let deadline = limits.wall_time_ms.map(|ms| {
+        std::time::Instant::now() + std::time::Duration::from_millis(ms)
+    });
     let count = std::cell::Cell::new(0u64);
     lua.set_global_hook(
         // 使用全局 hook 让 mlua 创建的 async 协程也受同一 VM 预算约束
@@ -164,7 +170,9 @@ fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
         move |_, _| {
             count.set(count.get().saturating_add(1000));
             if instructions.is_some_and(|limit| count.get() > limit)
-                || deadline.is_some_and(|deadline| std::time::Instant::now() > deadline)
+                || deadline.is_some_and(|deadline| {
+                    std::time::Instant::now() > deadline
+                })
             {
                 return Err(mlua::Error::RuntimeError(
                     "Lua execution budget exceeded".into(),

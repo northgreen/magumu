@@ -1,5 +1,6 @@
 use composition_compat::{
-    ComponentValue, Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire,
+    ComponentValue, Contract, Effect, InterfaceId, Method, Object, Shape,
+    Value as Wire,
 };
 use magumu_agent::*;
 use serde_json::json;
@@ -22,7 +23,10 @@ async fn wait(client: &Client, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
     .await
     .unwrap()
 }
-async fn hold_workspace(app: &Application, root: std::path::PathBuf) -> composition_host::Scope {
+async fn hold_workspace(
+    app: &Application,
+    root: std::path::PathBuf,
+) -> composition_host::Scope {
     // 通过真正的工作区服务持锁；取消观察结束不自动释放锁回执。
     let scope = app
         .scope(
@@ -83,7 +87,8 @@ async fn hold_workspace(app: &Application, root: std::path::PathBuf) -> composit
     scope
 }
 #[tokio::test]
-async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_file_write() {
+async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_file_write()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in [

@@ -53,24 +53,29 @@ async fn scenario() {
             stream.write_all(reply.as_bytes()).await.unwrap();
         }
     });
-    let mut provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-        "name":"api", "adapter":"openai-chat-completions",
-        "endpoint":"http://127.0.0.1:1/no-generation",
-        "discovery":{"endpoint":format!("http://{address}/explicit-list")},
-        "models":[]
-    }))
-    .unwrap();
+    let mut provider: ProviderConfig =
+        serde_json::from_value(serde_json::json!({
+            "name":"api", "adapter":"openai-chat-completions",
+            "endpoint":"http://127.0.0.1:1/no-generation",
+            "discovery":{"endpoint":format!("http://{address}/explicit-list")},
+            "models":[]
+        }))
+        .unwrap();
     let application = Application::new();
     application.start().await.unwrap();
     components::adapter::install_builtin(&application)
         .await
         .unwrap();
-    components::providers::install(&application, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
-    let chat = discovery::refresh(&application, &provider, CancellationToken::new())
-        .await
-        .unwrap();
+    components::providers::install(
+        &application,
+        std::slice::from_ref(&provider),
+    )
+    .await
+    .unwrap();
+    let chat =
+        discovery::refresh(&application, &provider, CancellationToken::new())
+            .await
+            .unwrap();
     provider.adapter = RESPONSES.into();
     assert!(
         discovery::refresh(&application, &provider, CancellationToken::new())
@@ -84,9 +89,10 @@ async fn scenario() {
         })
         .await
         .unwrap();
-    let responses = discovery::refresh(&application, &provider, CancellationToken::new())
-        .await
-        .unwrap();
+    let responses =
+        discovery::refresh(&application, &provider, CancellationToken::new())
+            .await
+            .unwrap();
     assert_eq!(chat.models, responses.models);
     server.await.unwrap();
     application.shutdown().await.unwrap();

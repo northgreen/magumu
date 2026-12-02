@@ -30,7 +30,9 @@ impl ModelReplay {
             .iter()
             .filter_map(|item| item["content"].as_array())
             .flatten()
-            .filter_map(|part| part["text"].as_str().or_else(|| part["refusal"].as_str()))
+            .filter_map(|part| {
+                part["text"].as_str().or_else(|| part["refusal"].as_str())
+            })
             .collect::<String>();
         if original == text || original.is_empty() {
             return self.items.clone();
@@ -47,9 +49,9 @@ impl ModelReplay {
                 }
                 replaced = true;
                 let mut item = item.clone();
-                let refusal = item["content"]
-                    .as_array()
-                    .is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"));
+                let refusal = item["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| part["type"] == "refusal")
+                });
                 item["content"] = if refusal {
                     serde_json::json!([{"type": "refusal", "refusal": text}])
                 } else {
@@ -81,7 +83,12 @@ impl ModelReplay {
     }
 }
 /// 内容无关的连接域；地址和凭据均不写入续写信封
-pub(crate) fn replay_domain(adapter: &str, provider: &str, endpoint: &str, model: &str) -> String {
+pub(crate) fn replay_domain(
+    adapter: &str,
+    provider: &str,
+    endpoint: &str,
+    model: &str,
+) -> String {
     let mut hash = Sha256::new();
     for part in [adapter, provider, endpoint, model] {
         hash.update((part.len() as u64).to_be_bytes());

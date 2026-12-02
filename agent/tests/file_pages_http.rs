@@ -24,7 +24,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -56,9 +57,12 @@ fn tool_result(payload: &Value, id: &str) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["type"] == "function_call_output" && item["call_id"] == id)
+        .find(|item| {
+            item["type"] == "function_call_output" && item["call_id"] == id
+        })
         .unwrap()["output"];
-    let envelope: Value = serde_json::from_str(output.as_str().unwrap()).unwrap();
+    let envelope: Value =
+        serde_json::from_str(output.as_str().unwrap()).unwrap();
     assert_eq!(envelope["ok"], true, "工具必须真实执行成功：{envelope}");
     envelope["result"].clone()
 }
@@ -124,36 +128,55 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let original = format!("首行\r\n{}\r\n尾部", "  中🙂e\u{301}".repeat(30));
+            let original =
+                format!("首行\r\n{}\r\n尾部", "  中🙂e\u{301}".repeat(30));
             std::fs::write(root.path().join("file"), &original).unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
-            let server = tokio::task::spawn_local(server(listener, original.clone()));
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!(
+                "http://{}/v1/responses",
+                listener.local_addr().unwrap()
+            );
+            let server =
+                tokio::task::spawn_local(server(listener, original.clone()));
             let app = Application::new();
             app.start().await.unwrap();
             let store = AttachmentStore::new(root.path().join("attachments"));
-            components::adapter::install_builtin_with_attachments(&app, store.clone())
-                .await
-                .unwrap();
+            components::adapter::install_builtin_with_attachments(
+                &app,
+                store.clone(),
+            )
+            .await
+            .unwrap();
             let provider: ProviderConfig = serde_json::from_value(json!({
             "name":"local", "adapter":"openai-responses", "endpoint":endpoint,
             "models":[{"name":"pages", "model":"pages", "context_length":128000,
                 "max_output_tokens":1024}]}))
             .unwrap();
-            let models = components::providers::install(&app, std::slice::from_ref(&provider))
-                .await
-                .unwrap();
+            let models = components::providers::install(
+                &app,
+                std::slice::from_ref(&provider),
+            )
+            .await
+            .unwrap();
             let mut config = Config::demo();
             config.providers = vec![provider];
             config.roles[0].confirm_write = false;
             config.roles[0].tools = vec!["fs.read".into(), "fs.patch".into()];
             let tools = Tools::in_application(app.clone());
-            let _registrations = tools.builtins_with_attachments(store).unwrap();
+            let _registrations =
+                tools.builtins_with_attachments(store).unwrap();
             let journal_path = root.path().join("history.jsonl");
             let (journal, snapshot) = Journal::open(&journal_path).unwrap();
-            let client =
-                start_in_application(app.clone(), config, models, tools, journal, snapshot)
-                    .unwrap();
+            let client = start_in_application(
+                app.clone(),
+                config,
+                models,
+                tools,
+                journal,
+                snapshot,
+            )
+            .unwrap();
             let agent = client
                 .command(Command::CreateAgent {
                     name: "分页模型".into(),
@@ -171,20 +194,21 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
                 })
                 .await
                 .unwrap();
-            let snapshot = tokio::time::timeout(Duration::from_secs(20), async {
-                loop {
-                    let snapshot = client.snapshot().await.unwrap();
-                    if matches!(
-                        snapshot.turns[&turn].execution.state,
-                        TaskState::Completed | TaskState::Failed
-                    ) {
-                        break snapshot;
+            let snapshot =
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if matches!(
+                            snapshot.turns[&turn].execution.state,
+                            TaskState::Completed | TaskState::Failed
+                        ) {
+                            break snapshot;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
                     }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .unwrap();
+                })
+                .await
+                .unwrap();
             assert_eq!(
                 snapshot.turns[&turn].execution.state,
                 TaskState::Completed,
@@ -197,7 +221,8 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
                 std::fs::read_to_string(root.path().join("file")).unwrap(),
                 "精确续写完成\r\n"
             );
-            let session = snapshot.sessions[&snapshot.agents[&agent].session].clone();
+            let session =
+                snapshot.sessions[&snapshot.agents[&agent].session].clone();
             let mut pending = std::collections::BTreeSet::new();
             for message in &session.messages {
                 for call in &message.calls {
@@ -213,7 +238,10 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
             drop(client);
             drop(app);
             let (_journal, restored) = Journal::open(&journal_path).unwrap();
-            assert_eq!(restored.sessions[&session.id].messages, session.messages);
+            assert_eq!(
+                restored.sessions[&session.id].messages,
+                session.messages
+            );
         })
         .await;
 }

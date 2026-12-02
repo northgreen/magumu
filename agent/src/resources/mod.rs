@@ -30,7 +30,8 @@ pub use config::ResourceSettings;
 pub use ledger::{Owner, ResourceError, Status};
 pub(crate) use runtime::{boundary, child, install, run};
 pub use service::{
-    ResourceBudget, ResourceBudgetClient, ResourceBudgetInputs, ResourceScope, ResourceScopeClient,
+    ResourceBudget, ResourceBudgetClient, ResourceBudgetInputs, ResourceScope,
+    ResourceScopeClient,
 };
 pub use tools::register;
 

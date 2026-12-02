@@ -22,7 +22,8 @@ pub(crate) use cache::select_syntax;
 pub(crate) use cache::{release_owner, usage};
 /// 每个Desktop独立缓存身份，隔离相同BindingId来自不同Runtime的renderer结果
 pub(crate) fn new_owner() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 pub(crate) fn invalidate_diagrams() {
@@ -49,7 +50,11 @@ struct Formatter {
     table: Option<TableBuilder>,
     live: bool,
     code_closed: bool,
-    diagrams: Option<std::sync::Arc<std::collections::BTreeMap<String, crate::diagram::Reply>>>,
+    diagrams: Option<
+        std::sync::Arc<
+            std::collections::BTreeMap<String, crate::diagram::Reply>,
+        >,
+    >,
 }
 #[derive(Default)]
 struct TableBuilder {
@@ -72,7 +77,11 @@ fn render_mode(source: &str, live: bool) -> Vec<NativeBlock> {
 fn render_diagrams(
     source: &str,
     live: bool,
-    diagrams: Option<std::sync::Arc<std::collections::BTreeMap<String, crate::diagram::Reply>>>,
+    diagrams: Option<
+        std::sync::Arc<
+            std::collections::BTreeMap<String, crate::diagram::Reply>,
+        >,
+    >,
 ) -> Vec<NativeBlock> {
     crate::scene::statistics::markdown();
     let mut formatter = Formatter {
@@ -80,8 +89,9 @@ fn render_diagrams(
         raw: std::sync::Arc::from(source),
         ..Default::default()
     };
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         formatter.event_range = range.clone();
         if matches!(&event, Event::Start(Tag::CodeBlock(_))) {
@@ -186,7 +196,8 @@ impl Formatter {
                 let (language, source) = self.code.take().unwrap();
                 if language.eq_ignore_ascii_case("mermaid") {
                     self.flush_block();
-                    let prepared = self.diagrams.as_ref().and_then(|map| map.get(&source));
+                    let prepared =
+                        self.diagrams.as_ref().and_then(|map| map.get(&source));
                     self.blocks.extend(crate::diagram::markdown_reply(
                         &source,
                         self.code_closed,
@@ -224,7 +235,9 @@ impl Formatter {
         match event {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
-            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => self.push(&text),
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                self.push(&text)
+            }
             Event::Code(text) => {
                 self.touch_source();
                 self.spans.push(Span::styled(
@@ -236,11 +249,15 @@ impl Formatter {
             Event::SoftBreak | Event::HardBreak => self.flush(),
             Event::Rule => {
                 self.gap();
-                self.lines
-                    .push(Line::styled("────────────────", Style::group("ui.muted")));
+                self.lines.push(Line::styled(
+                    "────────────────",
+                    Style::group("ui.muted"),
+                ));
                 self.gap();
             }
-            Event::TaskListMarker(done) => self.push(if done { "[✓] " } else { "[ ] " }),
+            Event::TaskListMarker(done) => {
+                self.push(if done { "[✓] " } else { "[ ] " })
+            }
             Event::FootnoteReference(label) => self.push(&format!("[{label}]")),
             _ => {}
         }
@@ -369,21 +386,23 @@ impl Formatter {
             }
             TagEnd::TableCell => {
                 let style = self.style();
-                let raw_source =
-                    self.line_range
-                        .take()
-                        .map(|range| crate::scene::text::RawSource {
-                            text: self.raw.clone(),
-                            range,
-                        });
+                let raw_source = self.line_range.take().map(|range| {
+                    crate::scene::text::RawSource {
+                        text: self.raw.clone(),
+                        range,
+                    }
+                });
                 if let Some(table) = &mut self.table {
-                    let alignment = match table.alignments.get(table.cells.len()) {
-                        Some(pulldown_cmark::Alignment::Center) => {
-                            ratatui::layout::Alignment::Center
-                        }
-                        Some(pulldown_cmark::Alignment::Right) => ratatui::layout::Alignment::Right,
-                        _ => ratatui::layout::Alignment::Left,
-                    };
+                    let alignment =
+                        match table.alignments.get(table.cells.len()) {
+                            Some(pulldown_cmark::Alignment::Center) => {
+                                ratatui::layout::Alignment::Center
+                            }
+                            Some(pulldown_cmark::Alignment::Right) => {
+                                ratatui::layout::Alignment::Right
+                            }
+                            _ => ratatui::layout::Alignment::Left,
+                        };
                     let mut cell = Line::from(std::mem::take(&mut self.spans))
                         .style(style)
                         .alignment(alignment);

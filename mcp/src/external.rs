@@ -61,12 +61,21 @@ async fn initialize(
         .in_context(context.clone())
         .open()
         .await?;
-    let audit_session = instance.audit.in_context(context.clone()).open().await?;
-    let host = crate::remote::Host::new(context, tools, candidates, instance.attachments.clone());
+    let audit_session =
+        instance.audit.in_context(context.clone()).open().await?;
+    let host = crate::remote::Host::new(
+        context,
+        tools,
+        candidates,
+        instance.attachments.clone(),
+    );
     let bridge = Rc::new(crate::bridge::Bridge::remote(host));
     bridge.set_oauth_root(instance.oauth_root.clone().into());
-    let settings = serde_json::from_value(instance.settings.clone().into_json()?)
-        .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    let settings =
+        serde_json::from_value(instance.settings.clone().into_json()?)
+            .map_err(|error| {
+                composition_compat::Error::Script(error.to_string())
+            })?;
     let (sender, receiver) = mpsc::channel(32);
     let state = Rc::new(State {
         bridge,
@@ -88,7 +97,9 @@ async fn initialize(
                 state.bridge.remote.as_ref().unwrap().bind(context);
                 let result = state.bridge.close_all().await;
                 state.audit_cancel.cancel();
-                result.map_err(|error| composition_compat::Error::Script(error.to_string()))
+                result.map_err(|error| {
+                    composition_compat::Error::Script(error.to_string())
+                })
             })
         })),
     })
@@ -110,12 +121,16 @@ impl Mcp {
         match request {
             Request::AuditPump => {
                 if state.audit_ready.replace(true) {
-                    return Ok(Err(Error::InvalidTransition("MCP审计pump已启动".into())));
+                    return Ok(Err(Error::InvalidTransition(
+                        "MCP审计pump已启动".into(),
+                    )));
                 }
-                let (port, worker) = crate::audit::Port::install_remote(AuditSessionClient::new(
-                    state.audit_session.object.clone(),
-                    context,
-                )?);
+                let (port, worker) = crate::audit::Port::install_remote(
+                    AuditSessionClient::new(
+                        state.audit_session.object.clone(),
+                        context,
+                    )?,
+                );
                 state.bridge.remote_audit(port);
                 state.ready.notify_waiters();
                 state.audit_cancel.cancelled().await;
@@ -145,11 +160,10 @@ impl Mcp {
     }
 }
 async fn pump(state: Rc<State>, context: CallContext) -> Result<Response> {
-    let mut receiver = state
-        .receiver
-        .borrow_mut()
-        .take()
-        .ok_or_else(|| Error::InvalidTransition("MCP管理pump已启动".into()))?;
+    let mut receiver =
+        state.receiver.borrow_mut().take().ok_or_else(|| {
+            Error::InvalidTransition("MCP管理pump已启动".into())
+        })?;
     state.bridge.remote.as_ref().unwrap().bind(context);
     while !state.audit_ready.get() {
         tokio::select! {
@@ -215,8 +229,12 @@ async fn dispatch(state: &State, request: Request) -> Result<Response> {
         Request::Open(name) => {
             let settings = server(state, &name)?;
             let specs = if settings.oauth.is_some() {
-                let crate::Connection::StreamableHttp(http) = settings.connection else {
-                    return Err(Error::Configuration("OAuth仅适用于HTTP服务器".into()));
+                let crate::Connection::StreamableHttp(http) =
+                    settings.connection
+                else {
+                    return Err(Error::Configuration(
+                        "OAuth仅适用于HTTP服务器".into(),
+                    ));
                 };
                 bridge.prepare_authorized(name, &http, cancel).await?
             } else {
@@ -231,15 +249,23 @@ async fn dispatch(state: &State, request: Request) -> Result<Response> {
             .approve(&name, bridge)
             .await
             .map(Response::Tools),
-        Request::Group(name) => bridge.publish_group(&name).await.map(Response::Revision),
-        Request::Refresh(name) => bridge.refresh(&name, cancel).await.map(Response::Tools),
-        Request::Close(name) => bridge.close(&name).await.map(|()| Response::Done),
+        Request::Group(name) => {
+            bridge.publish_group(&name).await.map(Response::Revision)
+        }
+        Request::Refresh(name) => {
+            bridge.refresh(&name, cancel).await.map(Response::Tools)
+        }
+        Request::Close(name) => {
+            bridge.close(&name).await.map(|()| Response::Done)
+        }
         Request::Login(name) => {
             let settings = server(state, &name)?;
             let (crate::Connection::StreamableHttp(http), Some(oauth)) =
                 (settings.connection, settings.oauth)
             else {
-                return Err(Error::Configuration("服务器须显式配置HTTP及OAuth".into()));
+                return Err(Error::Configuration(
+                    "服务器须显式配置HTTP及OAuth".into(),
+                ));
             };
             bridge
                 .login(name, &http, &oauth, cancel)
@@ -250,7 +276,9 @@ async fn dispatch(state: &State, request: Request) -> Result<Response> {
             .authorize(&name, cancel)
             .await
             .map(|()| Response::Done),
-        Request::Logout(name) => bridge.logout(&name).await.map(|()| Response::Done),
+        Request::Logout(name) => {
+            bridge.logout(&name).await.map(|()| Response::Done)
+        }
         Request::Load(name, input) => {
             if state.settings.borrow().servers.contains_key(&name) {
                 return Err(Error::Configuration("MCP服务器声明已存在".into()));
@@ -262,7 +290,9 @@ async fn dispatch(state: &State, request: Request) -> Result<Response> {
             state.settings.borrow_mut().servers.insert(name, settings);
             Ok(Response::Tools(specs))
         }
-        Request::Declaration(name) => Ok(Response::Declaration(server(state, &name)?.try_into()?)),
+        Request::Declaration(name) => {
+            Ok(Response::Declaration(server(state, &name)?.try_into()?))
+        }
         Request::Resources(name, cursor) => bridge
             .resources(&name, cursor, cancel)
             .await

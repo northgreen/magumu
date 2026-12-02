@@ -5,7 +5,11 @@ use syn::{DataStruct, Ident};
 
 use super::{ValueFragments, fields::FieldSet};
 
-pub(super) fn generate(name: &Ident, type_name: &TokenStream, data: &DataStruct) -> ValueFragments {
+pub(super) fn generate(
+    name: &Ident,
+    type_name: &TokenStream,
+    data: &DataStruct,
+) -> ValueFragments {
     let fields = FieldSet::new(&data.fields);
     ValueFragments {
         shape: fields.shape(),
@@ -32,7 +36,11 @@ fn encode(type_name: &TokenStream, fields: &FieldSet<'_>) -> TokenStream {
     }
 }
 
-fn decode(name: &Ident, type_name: &TokenStream, fields: &FieldSet<'_>) -> TokenStream {
+fn decode(
+    name: &Ident,
+    type_name: &TokenStream,
+    fields: &FieldSet<'_>,
+) -> TokenStream {
     let len = fields.keys.len();
     let decode_fields = fields.decode();
     let construct = fields.construct(quote!(Self));

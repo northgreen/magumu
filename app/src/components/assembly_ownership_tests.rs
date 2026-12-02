@@ -29,19 +29,25 @@ async fn check_replacement() {
         .provide(events_contract(), move |owner, executor| {
             let (active, completed) = (active.clone(), completed.clone());
             Box::pin(async move {
-                Object::export(&executor, owner, events_contract(), move |_, method, _| {
-                    let (active, completed) = (active.clone(), completed.clone());
-                    Box::pin(async move {
-                        if method == "release" {
-                            tokio::task::yield_now().await;
-                            active.set(active.get() - 1);
-                            completed.set(completed.get() + 1);
-                        } else {
-                            active.set(active.get() + 1);
-                        }
-                        Ok(Effect::read(Wire::String("accepted".into())))
-                    })
-                })
+                Object::export(
+                    &executor,
+                    owner,
+                    events_contract(),
+                    move |_, method, _| {
+                        let (active, completed) =
+                            (active.clone(), completed.clone());
+                        Box::pin(async move {
+                            if method == "release" {
+                                tokio::task::yield_now().await;
+                                active.set(active.get() - 1);
+                                completed.set(completed.get() + 1);
+                            } else {
+                                active.set(active.get() + 1);
+                            }
+                            Ok(Effect::read(Wire::String("accepted".into())))
+                        })
+                    },
+                )
             })
         })
         .await

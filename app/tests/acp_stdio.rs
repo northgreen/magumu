@@ -25,7 +25,8 @@ async fn scenario() {
     image::DynamicImage::new_rgba8(1, 1)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(png.into_inner());
     let server_image = encoded.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -38,7 +39,9 @@ async fn scenario() {
                 let count = stream.read(&mut buffer).await.unwrap();
                 assert!(count > 0);
                 request.extend_from_slice(&buffer[..count]);
-                if let Some(end) = request.windows(4).position(|v| v == b"\r\n\r\n") {
+                if let Some(end) =
+                    request.windows(4).position(|v| v == b"\r\n\r\n")
+                {
                     let header = String::from_utf8_lossy(&request[..end]);
                     let size: usize = header
                         .lines()
@@ -49,7 +52,8 @@ async fn scenario() {
                         })
                         .unwrap();
                     if request.len() >= end + 4 + size {
-                        let body = std::str::from_utf8(&request[end + 4..]).unwrap();
+                        let body =
+                            std::str::from_utf8(&request[end + 4..]).unwrap();
                         assert!(body.contains(&server_image));
                         assert!(body.contains("image_url"));
                         break;
@@ -142,12 +146,14 @@ async fn scenario() {
                 let deny = request
                     .options
                     .into_iter()
-                    .find(|option| option.kind == PermissionOptionKind::RejectOnce)
+                    .find(|option| {
+                        option.kind == PermissionOptionKind::RejectOnce
+                    })
                     .unwrap();
                 reply.respond(RequestPermissionResponse::new(
-                    RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                        deny.option_id,
-                    )),
+                    RequestPermissionOutcome::Selected(
+                        SelectedPermissionOutcome::new(deny.option_id),
+                    ),
                 ))
             },
             acp::on_receive_request!(),
@@ -155,9 +161,11 @@ async fn scenario() {
         .connect_with(
             acp::ByteStreams::new(input.compat_write(), output.compat()),
             async move |cx| {
-                cx.send_request(InitializeRequest::new(acp::schema::ProtocolVersion::V1))
-                    .block_task()
-                    .await?;
+                cx.send_request(InitializeRequest::new(
+                    acp::schema::ProtocolVersion::V1,
+                ))
+                .block_task()
+                .await?;
                 let session = cx
                     .send_request(NewSessionRequest::new(path))
                     .block_task()
@@ -167,8 +175,13 @@ async fn scenario() {
                     .send_request(PromptRequest::new(
                         session,
                         vec![
-                            ContentBlock::Text(TextContent::new("拒绝写入后回答")),
-                            ContentBlock::Image(ImageContent::new(encoded, "image/png")),
+                            ContentBlock::Text(TextContent::new(
+                                "拒绝写入后回答",
+                            )),
+                            ContentBlock::Image(ImageContent::new(
+                                encoded,
+                                "image/png",
+                            )),
                         ],
                     ))
                     .block_task()

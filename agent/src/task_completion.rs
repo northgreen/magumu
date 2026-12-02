@@ -25,7 +25,11 @@ pub(crate) fn spec() -> ToolSpec {
 }
 impl Engine {
     /// 显式任务必须在付费生成前具备真实工具完成通道。
-    pub(crate) fn task_model_ready(&self, agent: Id, model: Option<&str>) -> Result<()> {
+    pub(crate) fn task_model_ready(
+        &self,
+        agent: Id,
+        model: Option<&str>,
+    ) -> Result<()> {
         let owner = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
         let model = model.unwrap_or(&owner.model);
         let unsupported = owner.backend.is_some()
@@ -33,9 +37,12 @@ impl Engine {
                 .config
                 .providers
                 .iter()
-                .flat_map(|provider| provider.models.iter().map(move |item| (provider, item)))
+                .flat_map(|provider| {
+                    provider.models.iter().map(move |item| (provider, item))
+                })
                 .any(|(provider, item)| {
-                    provider.model_id(item) == model && item.tools == Some(false)
+                    provider.model_id(item) == model
+                        && item.tools == Some(false)
                 })
             || self
                 .snapshot
@@ -63,7 +70,9 @@ impl Engine {
             .tasks
             .get(&task)
             .ok_or_else(|| reject(Reason::Stale))?;
-        if task.lease != execution.lease || task.assigned != Some(execution.agent) {
+        if task.lease != execution.lease
+            || task.assigned != Some(execution.agent)
+        {
             return Err(reject(Reason::Stale));
         }
         if task.completion.is_some() {
@@ -75,7 +84,10 @@ impl Engine {
             .ok_or_else(|| reject(Reason::Stale))?;
         if control.cancel.is_cancelled()
             || control.stop.is_cancelled()
-            || matches!(task.state, TaskState::Cancelling | TaskState::Cancelled)
+            || matches!(
+                task.state,
+                TaskState::Cancelling | TaskState::Cancelled
+            )
         {
             return Err(reject(Reason::Cancelled));
         }
@@ -103,7 +115,10 @@ impl Engine {
     ) -> Result<TaskCompletion> {
         self.check_task_completion(run)?;
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        if execution.agent != agent || execution.task != task || execution.lease != lease {
+        if execution.agent != agent
+            || execution.task != task
+            || execution.lease != lease
+        {
             return Err(Error::TaskCompletionRejected(
                 TaskCompletionRejection::Stale,
             ));

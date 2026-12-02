@@ -85,11 +85,17 @@ pub struct KnowledgeService {
 #[component_interface(namespace = "agent", name = "knowledge", version = 1)]
 impl KnowledgeService {
     /// 执行事实命令；内层保留 Invalid/Conflict/Denied/DeletedSource 等错误
-    pub fn ctx_memory(&self, command: MemoryCommand) -> composition_compat::Result<Result<Entry>> {
+    pub fn ctx_memory(
+        &self,
+        command: MemoryCommand,
+    ) -> composition_compat::Result<Result<Entry>> {
         Ok(self.memory(command))
     }
     /// 执行意图命令；写入返回单条列表，读取按可见性及 state 筛选
-    pub fn ctx_note(&self, command: NoteCommand) -> composition_compat::Result<Result<Vec<Entry>>> {
+    pub fn ctx_note(
+        &self,
+        command: NoteCommand,
+    ) -> composition_compat::Result<Result<Vec<Entry>>> {
         Ok(self.note(command))
     }
     /// 在绑定主体下融合查询；外部重排后再次核对版本和权限
@@ -123,8 +129,12 @@ impl KnowledgeService {
             }
             MemoryCommand::Archive { id, revision } => {
                 require_memory(&self.store.get(&self.principal, id)?.kind)?;
-                self.store
-                    .transition(&self.principal, id, revision, EntryState::Archived)
+                self.store.transition(
+                    &self.principal,
+                    id,
+                    revision,
+                    EntryState::Archived,
+                )
             }
             MemoryCommand::Merge { originals, draft } => {
                 self.store.merge(&self.principal, originals, draft)
@@ -152,16 +162,24 @@ impl KnowledgeService {
             }
             NoteCommand::Dismiss { id, revision } => {
                 require_note(&self.store.get(&self.principal, id)?.kind)?;
-                self.store
-                    .transition(&self.principal, id, revision, EntryState::Dismissed)?
+                self.store.transition(
+                    &self.principal,
+                    id,
+                    revision,
+                    EntryState::Dismissed,
+                )?
             }
             NoteCommand::Read { state } => {
                 return Ok(self
                     .store
                     .list(&self.principal)?
                     .into_iter()
-                    .filter(|entry| matches!(entry.kind, EntryKind::Note { .. }))
-                    .filter(|entry| state.as_ref().is_none_or(|value| *value == entry.state))
+                    .filter(|entry| {
+                        matches!(entry.kind, EntryKind::Note { .. })
+                    })
+                    .filter(|entry| {
+                        state.as_ref().is_none_or(|value| *value == entry.state)
+                    })
                     .collect());
             }
         };

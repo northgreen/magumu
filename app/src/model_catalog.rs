@@ -14,7 +14,9 @@ use std::{
 pub(super) fn read_json(path: &Path) -> Result<serde_json::Value> {
     read_json_with_digest(path).map(|(value, _)| value)
 }
-pub(super) fn read_json_with_digest(path: &Path) -> Result<(serde_json::Value, String)> {
+pub(super) fn read_json_with_digest(
+    path: &Path,
+) -> Result<(serde_json::Value, String)> {
     let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
         return Err(Error::Configuration("Pi 输入须为常规 JSON 文件".into()));
@@ -30,16 +32,19 @@ pub(super) fn read_json_with_digest(path: &Path) -> Result<(serde_json::Value, S
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
-        return Err(Error::Configuration("Pi 输入须为有界常规 JSON 文件".into()));
+        return Err(Error::Configuration(
+            "Pi 输入须为有界常规 JSON 文件".into(),
+        ));
     }
     let mut bytes = Vec::new();
     file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > 16 * 1024 * 1024 {
         return Err(Error::Configuration("Pi 输入超过16MiB".into()));
     }
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| Error::Configuration("Pi 输入须为UTF-8".into()))?;
-    let value = magumu_agent::Config::parse_document(&jsonc::strip_comments(text)?)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| Error::Configuration("Pi 输入须为UTF-8".into()))?;
+    let value =
+        magumu_agent::Config::parse_document(&jsonc::strip_comments(text)?)?;
     use sha2::{Digest, Sha256};
     Ok((value, format!("{:x}", Sha256::digest(&bytes))))
 }
@@ -72,7 +77,8 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--source" if source.is_none() => {
-                source = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
+                source =
+                    Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
             }
             "--out" if out.is_none() => {
                 out = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
@@ -98,9 +104,10 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
                 .iter()
                 .filter(|entry| {
                     previous.as_ref().is_none_or(|old| {
-                        !old.entries
-                            .iter()
-                            .any(|e| e.provider == entry.provider && e.model == entry.model)
+                        !old.entries.iter().any(|e| {
+                            e.provider == entry.provider
+                                && e.model == entry.model
+                        })
                     })
                 })
                 .count();
@@ -111,7 +118,9 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
                 .filter(|entry| {
                     previous.as_ref().is_some_and(|old| {
                         old.entries.iter().any(|e| {
-                            e.provider == entry.provider && e.model == entry.model && e != *entry
+                            e.provider == entry.provider
+                                && e.model == entry.model
+                                && e != *entry
                         })
                     })
                 })
@@ -122,7 +131,10 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
                 report.catalog.entries.len()
             );
             for source in report.sources {
-                println!("来源：{}", source.display().to_string().escape_debug());
+                println!(
+                    "来源：{}",
+                    source.display().to_string().escape_debug()
+                );
             }
             for diagnostic in report.diagnostics {
                 println!("提示：{diagnostic}");
@@ -130,18 +142,25 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             Ok(())
         }
         "list" | "show" if out.is_none() => {
-            let catalog = ModelCatalog::load(source.as_deref().ok_or_else(usage)?)?;
+            let catalog =
+                ModelCatalog::load(source.as_deref().ok_or_else(usage)?)?;
             if action == "show" {
                 let reference = reference.ok_or_else(usage)?;
-                let (provider, model) = magumu_agent::model_catalog::split_reference(&reference)?;
+                let (provider, model) =
+                    magumu_agent::model_catalog::split_reference(&reference)?;
                 let entry = catalog
                     .entries
                     .iter()
-                    .find(|entry| entry.provider == provider && entry.model == model)
+                    .find(|entry| {
+                        entry.provider == provider && entry.model == model
+                    })
                     .ok_or_else(|| Error::Unknown(reference.clone()))?;
                 println!("{}", serde_json::to_string_pretty(entry)?);
             } else {
-                println!("修订：{}；导入器：{}", catalog.revision, catalog.importer);
+                println!(
+                    "修订：{}；导入器：{}",
+                    catalog.revision, catalog.importer
+                );
                 for entry in catalog.entries {
                     println!(
                         "{}/{} · {}",

@@ -19,7 +19,10 @@ pub(super) fn horizontal_entry(
 }
 
 /// 合成子图节点与普通节点共用边界查询，不泄露原始成员的内部坐标。
-fn rectangle(id: &str, layout: &FlowchartLayoutResult) -> Option<(usize, usize, usize, usize)> {
+fn rectangle(
+    id: &str,
+    layout: &FlowchartLayoutResult,
+) -> Option<(usize, usize, usize, usize)> {
     layout
         .nodes
         .iter()

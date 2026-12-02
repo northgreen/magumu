@@ -9,13 +9,17 @@ async fn role_prompt_compare_and_swap_keeps_permissions_and_accepts_empty() {
             let client = start_in_application(
                 app.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
                 Snapshot::default(),
             )
             .unwrap();
-            let original = client.snapshot().await.unwrap().roles["reviewer"].clone();
+            let original =
+                client.snapshot().await.unwrap().roles["reviewer"].clone();
             client
                 .command(Command::UpdateRolePrompt {
                     role: original.name.clone(),
@@ -24,7 +28,8 @@ async fn role_prompt_compare_and_swap_keeps_permissions_and_accepts_empty() {
                 })
                 .await
                 .unwrap();
-            let updated = client.snapshot().await.unwrap().roles["reviewer"].clone();
+            let updated =
+                client.snapshot().await.unwrap().roles["reviewer"].clone();
             assert_eq!(updated.system_prompt, "新的明确规则");
             assert_eq!(updated.tools, original.tools);
             assert_eq!(updated.write, original.write);
@@ -48,7 +53,8 @@ async fn role_prompt_compare_and_swap_keeps_permissions_and_accepts_empty() {
                 .await
                 .unwrap();
             assert_eq!(
-                client.snapshot().await.unwrap().roles["reviewer"].system_prompt,
+                client.snapshot().await.unwrap().roles["reviewer"]
+                    .system_prompt,
                 ""
             );
             client.shutdown().await.unwrap();

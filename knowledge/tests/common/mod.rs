@@ -34,7 +34,8 @@ pub fn memory(text: &str) -> Draft {
 }
 pub fn store(path: &std::path::Path) -> (KnowledgeStore, Rc<Authority>) {
     let authority = Rc::new(Authority(Cell::new(true)));
-    let store = KnowledgeStore::open(path, project(), authority.clone()).unwrap();
+    let store =
+        KnowledgeStore::open(path, project(), authority.clone()).unwrap();
     (store, authority)
 }
 pub fn query(text: &str) -> SearchQuery {

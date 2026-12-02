@@ -153,7 +153,10 @@ pub enum Condition {
 #[component_value(name = "agent.permission_rule", version = 1)]
 pub struct Rule {
     /// 范围内唯一标识，最多128字节ASCII字母、数字、点、下划线或横线。
-    #[schemars(length(min = 1, max = 128), regex(pattern = r"^[a-zA-Z0-9._-]+$"))]
+    #[schemars(
+        length(min = 1, max = 128),
+        regex(pattern = r"^[a-zA-Z0-9._-]+$")
+    )]
     pub id: String,
     /// 精确工具名。
     #[schemars(length(min = 1, max = 128))]
@@ -165,7 +168,16 @@ pub struct Rule {
     pub condition: Option<Condition>,
 }
 /// 权限失败分类，展示和审计无需解析错误正文。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
 #[component_value(name = "agent.permission_denial_kind", version = 1)]
 pub enum DenialKind {
     /// 角色、委派或任务能力上限。
@@ -180,7 +192,16 @@ pub enum DenialKind {
     Generation,
 }
 /// 拒绝来源只允许已定义作用域，避免任意文本混入审计。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
 #[serde(rename_all = "snake_case")]
 #[component_value(name = "agent.permission_denial_source", version = 2)]
 pub enum DenialSource {
@@ -235,7 +256,16 @@ impl From<&str> for DenialSource {
     }
 }
 /// 脱敏拒绝详情；绝不保存参数值、命令文本或密钥。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
 #[component_value(name = "agent.permission_denied", version = 1)]
 pub struct PermissionDenied {
     /// 固定分类。
@@ -265,7 +295,12 @@ impl PermissionDenied {
 }
 /// 每次权限检查的脱敏记录，包括默认允许和特殊管理工具。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.permission_audit", version = 1)]
 pub struct Audit {
@@ -291,14 +326,17 @@ pub struct Audit {
 
 /// 判别和载荷字段沿用所属变体文档，Schema无手写第二份模型。
 fn describe_variants(schema: &mut schemars::Schema) {
-    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut())
+    else {
         return;
     };
     for branch in branches {
         let Some(description) = branch.get("description").cloned() else {
             continue;
         };
-        if let Some(properties) = branch.get_mut("properties").and_then(|v| v.as_object_mut()) {
+        if let Some(properties) =
+            branch.get_mut("properties").and_then(|v| v.as_object_mut())
+        {
             for property in properties.values_mut() {
                 if let Some(property) = property.as_object_mut() {
                     property

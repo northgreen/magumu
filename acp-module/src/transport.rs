@@ -40,10 +40,12 @@ impl<R> LimitedRead<R> {
             }
             if *byte == b'\n' {
                 if self.strict {
-                    serde_json::from_slice::<agent_client_protocol::RawJsonRpcMessage>(
-                        &self.pending,
-                    )
-                    .map_err(|_| invalid("ACP stdout is not a JSON-RPC frame"))?;
+                    serde_json::from_slice::<
+                        agent_client_protocol::RawJsonRpcMessage,
+                    >(&self.pending)
+                    .map_err(|_| {
+                        invalid("ACP stdout is not a JSON-RPC frame")
+                    })?;
                 }
                 self.ready.append(&mut self.pending);
             }
@@ -63,7 +65,9 @@ impl<R: AsyncRead + Unpin> AsyncRead for LimitedRead<R> {
         loop {
             if self.offset < self.ready.len() {
                 let count = buffer.len().min(self.ready.len() - self.offset);
-                buffer[..count].copy_from_slice(&self.ready[self.offset..self.offset + count]);
+                buffer[..count].copy_from_slice(
+                    &self.ready[self.offset..self.offset + count],
+                );
                 self.offset += count;
                 return Poll::Ready(Ok(count));
             }

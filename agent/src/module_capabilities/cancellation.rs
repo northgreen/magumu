@@ -53,8 +53,9 @@ pub(crate) fn subscribe(
         Box::new(move |_| {
             Box::pin(async move {
                 cleanup.cancel();
-                task.await
-                    .map_err(|error| composition_compat::Error::Script(error.to_string()))?
+                task.await.map_err(|error| {
+                    composition_compat::Error::Script(error.to_string())
+                })?
             })
         }),
     )

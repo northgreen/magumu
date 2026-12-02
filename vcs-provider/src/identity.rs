@@ -71,8 +71,10 @@ impl Identity {
     /// JJ forget 后名字已消失，删除目录前仍重新核对文件系统实例。
     pub(super) fn verify_filesystem(&self, path: &Path) -> Result<()> {
         let admin = native_path(&self.admin)?;
-        if file_identity(path).map_err(|_| Failure::NotManaged)? != self.directory
-            || file_identity(&admin).map_err(|_| Failure::NotManaged)? != self.admin_directory
+        if file_identity(path).map_err(|_| Failure::NotManaged)?
+            != self.directory
+            || file_identity(&admin).map_err(|_| Failure::NotManaged)?
+                != self.admin_directory
         {
             return Err(Failure::NotManaged);
         }
@@ -81,11 +83,15 @@ impl Identity {
 }
 
 impl ProcessRepository {
-    pub(super) async fn capture_identity(&self, workspace: &Workspace) -> Result<Identity> {
+    pub(super) async fn capture_identity(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<Identity> {
         let path = native_path(&workspace.path)?;
         if path.canonicalize().map_err(command::io)? != path
             || path == self.root
-            || repository_store(&path, self.kind).await? != self.registry.store()
+            || repository_store(&path, self.kind).await?
+                != self.registry.store()
         {
             return Err(Failure::NotManaged);
         }
@@ -104,7 +110,11 @@ impl ProcessRepository {
         })
     }
 
-    async fn verify_jj_destination(&self, workspace: &Workspace, path: &Path) -> Result<()> {
+    async fn verify_jj_destination(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+    ) -> Result<()> {
         let cancel = CancellationToken::new();
         let output = run(
             &self.root,

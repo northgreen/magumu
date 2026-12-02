@@ -18,8 +18,8 @@ mod shared_calls;
 mod worker;
 use codec::{decode, encode};
 use composition_compat::{
-    Backend, Contract, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Object,
-    Result, Value,
+    Backend, Contract, Definition, Effect, Endpoint, Error, GuestContext,
+    LocalExecutor, Object, Result, Value,
 };
 use libloading::Library;
 use std::{
@@ -162,8 +162,8 @@ impl Session {
         let Transport::Local { code, state } = &self.transport else {
             return Err(Error::NativeProtocol("隔离实例需要异步step".into()));
         };
-        let input =
-            crate::codec::encode(request).map_err(|e| Error::NativeProtocol(e.to_string()))?;
+        let input = crate::codec::encode(request)
+            .map_err(|e| Error::NativeProtocol(e.to_string()))?;
         let mut output = FrameOutput::default();
         // SAFETY: 同线程同步 step，无跨 await 的实例借用；输入及输出收集器
         // 均在调用返回前有效，动态库由当前 Session 保留
@@ -182,7 +182,8 @@ impl Session {
         if output.invalid || !output.written {
             return Err(Error::NativeProtocol("无效或重复的writer输出".into()));
         }
-        crate::codec::decode(&output.bytes).map_err(|e| Error::NativeProtocol(e.to_string()))
+        crate::codec::decode(&output.bytes)
+            .map_err(|e| Error::NativeProtocol(e.to_string()))
     }
     async fn request(self: &Rc<Self>, request: &Request) -> Result<Response> {
         let result = match &self.transport {
@@ -213,7 +214,9 @@ impl Session {
         owner: composition_core::ActivationOwner,
     ) -> Result<Effect> {
         let id = match request {
-            Request::Start { request, .. } | Request::Undo { request, .. } => request,
+            Request::Start { request, .. } | Request::Undo { request, .. } => {
+                request
+            }
             _ => return Err(Error::Script("无效启动请求".into())),
         };
         let mut response = self.request(&request).await?;
@@ -225,7 +228,8 @@ impl Session {
             match response {
                 Response::Pending {} => {
                     tokio::time::sleep(delay).await;
-                    response = self.request(&Request::Poll { request: id }).await?;
+                    response =
+                        self.request(&Request::Poll { request: id }).await?;
                 }
                 Response::HostCall {
                     target,
@@ -234,7 +238,9 @@ impl Session {
                 } => {
                     if target == 0 && method == "$invoke_shared" {
                         let result = self
-                            .invoke_guest(&context, arguments, &scope, &executor, &owner)
+                            .invoke_guest(
+                                &context, arguments, &scope, &executor, &owner,
+                            )
                             .await;
                         response = self
                             .request(&Request::Resume {
@@ -247,7 +253,10 @@ impl Session {
                     if target == 0 && method == "$sleep" {
                         let result = match arguments.as_slice() {
                             [Wire::Unsigned(ms)] if *ms <= 86_400_000 => {
-                                tokio::time::sleep(std::time::Duration::from_millis(*ms)).await;
+                                tokio::time::sleep(
+                                    std::time::Duration::from_millis(*ms),
+                                )
+                                .await;
                                 Ok(Wire::Null)
                             }
                             _ => Err("sleep需要不超过24小时的毫秒数".into()),
@@ -261,7 +270,8 @@ impl Session {
                         continue;
                     }
                     if method == "$release" {
-                        let removed = { scope.borrow_mut().handles.remove(&target) };
+                        let removed =
+                            { scope.borrow_mut().handles.remove(&target) };
                         drop(removed);
                         response = self
                             .request(&Request::Resume {
@@ -272,26 +282,41 @@ impl Session {
                         continue;
                     }
                     // 克隆能力后立即结束表借用；回调可能重入同一实例/目录
-                    let capability = scope.borrow().handles.get(&target).cloned();
+                    let capability =
+                        scope.borrow().handles.get(&target).cloned();
                     let result = match capability {
                         Some(value) => {
                             async {
                                 let args = arguments
                                     .into_iter()
-                                    .map(|v| decode(v, &self, &scope, &executor, &owner))
+                                    .map(|v| {
+                                        decode(
+                                            v, &self, &scope, &executor, &owner,
+                                        )
+                                    })
                                     .collect::<Result<Vec<_>>>()?;
                                 match value {
                                     Value::Object(object) => {
-                                        object.invoke(&context, &method, args).await
-                                    }
-                                    Value::Handle(endpoint)
-                                        if method == "$call" && args.len() == 1 =>
-                                    {
-                                        context
-                                            .invoke(endpoint, args.into_iter().next().unwrap())
+                                        object
+                                            .invoke(&context, &method, args)
                                             .await
                                     }
-                                    _ => Err(Error::ValueType("callable host capability")),
+                                    Value::Handle(endpoint)
+                                        if method == "$call"
+                                            && args.len() == 1 =>
+                                    {
+                                        context
+                                            .invoke(
+                                                endpoint,
+                                                args.into_iter()
+                                                    .next()
+                                                    .unwrap(),
+                                            )
+                                            .await
+                                    }
+                                    _ => Err(Error::ValueType(
+                                        "callable host capability",
+                                    )),
                                 }
                             }
                             .await
@@ -300,8 +325,10 @@ impl Session {
                     };
                     let result = match result {
                         Ok(value) => {
-                            self.encode_delegated(value, &context, &scope, &executor)
-                                .await
+                            self.encode_delegated(
+                                value, &context, &scope, &executor,
+                            )
+                            .await
                         }
                         Err(error) => Err(error),
                     }
@@ -316,9 +343,10 @@ impl Session {
                 Response::Complete { result, receipt } => {
                     // 解码失败也不能丢回执；先保留失败结果，再构造同 Session
                     // 上的一次性 undo，让内核登记清理后才向调用者暴露错误
-                    let value = result
-                        .map_err(crate::shared::error::decode)
-                        .and_then(|v| decode(v, &self, &scope, &executor, &owner));
+                    let value =
+                        result.map_err(crate::shared::error::decode).and_then(
+                            |v| decode(v, &self, &scope, &executor, &owner),
+                        );
                     let undo = receipt.map(|receipt| {
                         let session = self.clone();
                         Box::new(move |context| {
@@ -341,30 +369,36 @@ impl Session {
                                 match result {
                                     Ok(effect) => {
                                         if effect.undo.is_some() {
-                                            *session.fault.borrow_mut() = Some(session.clone());
+                                            *session.fault.borrow_mut() =
+                                                Some(session.clone());
                                             return Err(Error::Script(
                                                 "逆操作不能再次产生回执".into(),
                                             ));
                                         }
                                         if effect.value.is_err() {
-                                            *session.fault.borrow_mut() = Some(session.clone());
+                                            *session.fault.borrow_mut() =
+                                                Some(session.clone());
                                         }
                                         effect.value.map(|_| ())
                                     }
                                     Err(error) => {
-                                        *session.fault.borrow_mut() = Some(session.clone());
+                                        *session.fault.borrow_mut() =
+                                            Some(session.clone());
                                         Err(error)
                                     }
                                 }
                             })
                                 as composition_compat::LocalFuture<Result<()>>
-                        }) as composition_compat::LocalUndo
+                        })
+                            as composition_compat::LocalUndo
                     });
                     return Ok(Effect { value, undo });
                 }
                 _ => {
                     *self.fault.borrow_mut() = Some(self.clone());
-                    return Err(Error::Script("不符合调用状态的原生响应".into()));
+                    return Err(Error::Script(
+                        "不符合调用状态的原生响应".into(),
+                    ));
                 }
             }
         }
@@ -387,18 +421,25 @@ struct FrameOutput {
 /// # Safety
 /// user 必须指向当前 step 的独占 FrameOutput。非空 bytes 必须指向回调期间
 /// 可读的 length 字节；可信模块不得保存 user 或并发调用 writer
-unsafe extern "C" fn copy_output(user: *mut c_void, bytes: *const u8, length: usize) {
+unsafe extern "C" fn copy_output(
+    user: *mut c_void,
+    bytes: *const u8,
+    length: usize,
+) {
     // SAFETY: Session::step 传入栈上唯一收集器，模块遵守同步 writer 合同
     let output = unsafe { &mut *user.cast::<FrameOutput>() };
-    if output.written || length > crate::codec::MAX_FRAME_BYTES || bytes.is_null() {
+    if output.written
+        || length > crate::codec::MAX_FRAME_BYTES
+        || bytes.is_null()
+    {
         output.invalid = true;
         return;
     }
     output.written = true;
     // SAFETY: 上面排除了空指针和超限，可信模块保证剩余指针范围可读
-    output
-        .bytes
-        .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
+    output.bytes.extend_from_slice(unsafe {
+        std::slice::from_raw_parts(bytes, length)
+    });
 }
 impl NativeLibrary {
     /// 创建仅观察的弱句柄，避免管理清单延长已退役代码的生命期。
@@ -425,8 +466,11 @@ impl NativeLibrary {
     ) -> Result<Self> {
         // SAFETY: 信任由调用者负责；线程从创建起独占所有模块状态。
         let (client, contract) = unsafe {
-            worker::Client::open(path.as_ref().to_owned(), expected_sha256.map(str::to_owned))
-                .await?
+            worker::Client::open(
+                path.as_ref().to_owned(),
+                expected_sha256.map(str::to_owned),
+            )
+            .await?
         };
         Ok(Self {
             code: Code::Isolated(client),
@@ -486,18 +530,25 @@ impl NativeLibrary {
     pub unsafe fn open(path: impl AsRef<Path>) -> Result<Self> {
         // SAFETY: 调用者承诺该动态库及其加载/卸载钩子可信
         let library = Arc::new(
-            unsafe { Library::new(path.as_ref()) }.map_err(|e| Error::Script(e.to_string()))?,
+            unsafe { Library::new(path.as_ref()) }
+                .map_err(|e| Error::Script(e.to_string()))?,
         );
         worker::retain_library(&library);
         // SAFETY: 可信模块导出的符号类型与 ABI Entry 一致
-        let entry = match unsafe { library.get::<Entry>(b"composition_module_v2\0") } {
+        let entry = match unsafe {
+            library.get::<Entry>(b"composition_module_v2\0")
+        } {
             Ok(entry) => entry,
             Err(error) => {
                 // SAFETY: 只探测旧符号存在性，不读取或调用旧函数表
-                if unsafe { library.get::<Entry>(b"composition_module_v1\0") }.is_ok() {
+                if unsafe { library.get::<Entry>(b"composition_module_v1\0") }
+                    .is_ok()
+                {
                     return Err(Error::UnsupportedAbi(1));
                 }
-                return Err(Error::NativeProtocol(format!("缺少ABI v2入口: {error}")));
+                return Err(Error::NativeProtocol(format!(
+                    "缺少ABI v2入口: {error}"
+                )));
             }
         };
         // SAFETY: 库句柄仍存活，入口签名由可信模块保证
@@ -516,7 +567,9 @@ impl NativeLibrary {
             artifact: None,
         });
         let probe = Session::new(code.clone())?;
-        let Response::Description { contract } = probe.step(&Request::Describe {})? else {
+        let Response::Description { contract } =
+            probe.step(&Request::Describe {})?
+        else {
             return Err(Error::InvalidContract("原生模块没有描述".into()));
         };
         contract.validate()?;
@@ -552,13 +605,18 @@ impl NativeLibrary {
             return Err(Error::NativeProtocol("模块代码摘要格式无效".into()));
         }
         // SAFETY: 摘要核对不替代调用者对原生代码的信任。
-        unsafe { Self::open_versioned_inner(path.as_ref(), Some(expected_sha256)) }
+        unsafe {
+            Self::open_versioned_inner(path.as_ref(), Some(expected_sha256))
+        }
     }
-    unsafe fn open_versioned_inner(path: &Path, expected: Option<&str>) -> Result<Self> {
+    unsafe fn open_versioned_inner(
+        path: &Path,
+        expected: Option<&str>,
+    ) -> Result<Self> {
         use std::io::Read;
         let started = std::time::Instant::now();
-        let initial =
-            std::fs::metadata(path).map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let initial = std::fs::metadata(path)
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
         if !initial.is_file() || initial.len() > 64 * 1024 * 1024 {
             return Err(Error::NativeProtocol(
                 "模块须为不超过64MiB的常规文件".into(),
@@ -592,8 +650,11 @@ impl NativeLibrary {
             .suffix(&suffix)
             .tempfile()
             .map_err(|error| Error::NativeProtocol(error.to_string()))?;
-        let copied = std::io::copy(&mut (&mut source).take(64 * 1024 * 1024 + 1), &mut image)
-            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let copied = std::io::copy(
+            &mut (&mut source).take(64 * 1024 * 1024 + 1),
+            &mut image,
+        )
+        .map_err(|error| Error::NativeProtocol(error.to_string()))?;
         let after = source
             .metadata()
             .map_err(|error| Error::NativeProtocol(error.to_string()))?;
@@ -601,7 +662,9 @@ impl NativeLibrary {
             || after.len() != metadata.len()
             || after.modified().ok() != metadata.modified().ok()
         {
-            return Err(Error::NativeProtocol("复制期间模块文件发生变化".into()));
+            return Err(Error::NativeProtocol(
+                "复制期间模块文件发生变化".into(),
+            ));
         }
         let image = image.into_temp_path();
         tracing::debug!(
@@ -618,15 +681,17 @@ impl NativeLibrary {
             let mut digest = Sha256::new();
             let mut buffer = [0u8; 65536];
             loop {
-                let count = frozen
-                    .read(&mut buffer)
-                    .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+                let count = frozen.read(&mut buffer).map_err(|error| {
+                    Error::NativeProtocol(error.to_string())
+                })?;
                 if count == 0 {
                     break;
                 }
                 digest.update(&buffer[..count]);
             }
-            if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(expected) {
+            if !format!("{:x}", digest.finalize())
+                .eq_ignore_ascii_case(expected)
+            {
                 return Err(Error::NativeProtocol(
                     "模块冻结映像与配置声明摘要不一致".into(),
                 ));
@@ -690,9 +755,15 @@ impl NativeLibrary {
     ///
     /// 实例创建或对象导出失败返回错误；派生能力与逆操作会继续保活 Session。
     /// 这里只创建对象，不向 owner 的目录发布接口
-    pub fn object(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Object> {
+    pub fn object(
+        &self,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+    ) -> Result<Object> {
         let Code::Local(code) = &self.code else {
-            return Err(Error::NativeProtocol("隔离模块需要object_async".into()));
+            return Err(Error::NativeProtocol(
+                "隔离模块需要object_async".into(),
+            ));
         };
         let session = Session::new(code.clone())?;
         self.sessions
@@ -709,7 +780,11 @@ impl NativeLibrary {
     }
 }
 impl Backend for NativeLibrary {
-    fn load(&self, executor: &LocalExecutor, _: &Definition) -> Result<Endpoint> {
+    fn load(
+        &self,
+        executor: &LocalExecutor,
+        _: &Definition,
+    ) -> Result<Endpoint> {
         let library = self.clone();
         let executor = executor.clone();
         executor.clone().endpoint(move |ctx, _| {
@@ -743,14 +818,20 @@ fn guest_callback(
         ))
     })
 }
-fn guest_lease(session: &Rc<Session>, target: u64, fingerprint: String) -> Result<Rc<GuestLease>> {
+fn guest_lease(
+    session: &Rc<Session>,
+    target: u64,
+    fingerprint: String,
+) -> Result<Rc<GuestLease>> {
     if session
         .descriptors
         .borrow()
         .get(&target)
         .is_some_and(|value| value != &fingerprint)
     {
-        return Err(Error::ContractMismatch("原生对象身份的描述发生变化".into()));
+        return Err(Error::ContractMismatch(
+            "原生对象身份的描述发生变化".into(),
+        ));
     }
     session.descriptors.borrow_mut().insert(target, fingerprint);
     let existing = session

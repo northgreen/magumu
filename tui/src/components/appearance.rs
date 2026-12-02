@@ -1,7 +1,8 @@
 //! 高亮声明属于内容组件；样式赋值属于独立主题控制能力。二者不共享写入接口
 use crate::scene::highlight::{Declaration, ResolvedTheme, Theme};
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, Result, TypedEffect, component_interface,
+    Contract, Error, ExportObject, GuestContext, Result, TypedEffect,
+    component_interface,
 };
 use composition_core::BindingId;
 use composition_host::Application;
@@ -60,7 +61,8 @@ mod contract_tests {
                 ("snapshot", vec![], Shape::String),
             ],
         );
-        let mut theme = contract("theme", vec![("snapshot", vec![], Shape::String)]);
+        let mut theme =
+            contract("theme", vec![("snapshot", vec![], Shape::String)]);
         let mut colors = contract(
             "theme_control",
             vec![(
@@ -86,8 +88,10 @@ mod contract_tests {
             vec![Vec::<Declaration>::shape(&mut declarations.types)];
         declarations.methods.get_mut("snapshot").unwrap().output =
             HighlightsSnapshot::shape(&mut declarations.types);
-        theme.methods.get_mut("snapshot").unwrap().output = ThemeSnapshot::shape(&mut theme.types);
-        colors.methods.get_mut("replace").unwrap().arguments[1] = Theme::shape(&mut colors.types);
+        theme.methods.get_mut("snapshot").unwrap().output =
+            ThemeSnapshot::shape(&mut theme.types);
+        colors.methods.get_mut("replace").unwrap().arguments[1] =
+            Theme::shape(&mut colors.types);
         assert_eq!(
             highlights_contract().fingerprint().unwrap(),
             declarations.fingerprint().unwrap()
@@ -192,7 +196,9 @@ impl Appearance {
             .declarations
             .iter()
             .filter(|((identity, _), _)| *identity == owner)
-            .flat_map(|(_, groups)| groups.iter().map(|group| group.name.clone()))
+            .flat_map(|(_, groups)| {
+                groups.iter().map(|group| group.name.clone())
+            })
             .collect()
     }
     /// 共享最后有效编译主题，不请求provider或推进内容版本
@@ -203,7 +209,11 @@ impl Appearance {
         self.changes
             .send_modify(|version| *version = version.wrapping_add(1));
     }
-    fn declare(&self, owner: BindingId, groups: Vec<Declaration>) -> Result<TypedEffect<()>> {
+    fn declare(
+        &self,
+        owner: BindingId,
+        groups: Vec<Declaration>,
+    ) -> Result<TypedEffect<()>> {
         if groups
             .iter()
             .map(|group| group.name.len() + group.purpose.len())
@@ -224,7 +234,10 @@ impl Appearance {
         }
         let key = {
             let mut state = self.state.borrow_mut();
-            if state.declarations.values().map(Vec::len).sum::<usize>() + groups.len() > 4096 {
+            if state.declarations.values().map(Vec::len).sum::<usize>()
+                + groups.len()
+                > 4096
+            {
                 return Err(foreign("高亮组声明总数超过4096"));
             }
             state.next = state.next.checked_add(1).ok_or(Error::Closed)?;
@@ -266,7 +279,13 @@ impl Appearance {
     ) -> Result<(Theme, Arc<ResolvedTheme>)> {
         base.palette.extend(settings.overrides.palette.clone());
         base.groups.extend(settings.overrides.groups.clone());
-        Self::compile_theme(expected, base, settings.color_mode, self.terminal.clone()).await
+        Self::compile_theme(
+            expected,
+            base,
+            settings.color_mode,
+            self.terminal.clone(),
+        )
+        .await
     }
     async fn compile_theme(
         expected: u64,
@@ -329,7 +348,9 @@ fn contract(
         types: BTreeMap::new(),
         methods: methods
             .into_iter()
-            .map(|(name, arguments, output)| (name.into(), Method { arguments, output }))
+            .map(|(name, arguments, output)| {
+                (name.into(), Method { arguments, output })
+            })
             .collect(),
     }
 }

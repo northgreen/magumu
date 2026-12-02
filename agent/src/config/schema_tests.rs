@@ -219,7 +219,8 @@ fn open_backend_and_tagged_assembly_keep_original_encoding() {
     assert_eq!(envelope["$composition_input"]["value"]["kind"], "Null");
     assert_accepts(&schema, &encoded);
 
-    let factory = &mut value["components"][0]["target"]["definition"]["factory"];
+    let factory =
+        &mut value["components"][0]["target"]["definition"]["factory"];
     factory["backend_options"] = json!([]);
     assert!(schema.validate(&value).is_err());
     assert!(Config::parse(&value.to_string()).is_err());

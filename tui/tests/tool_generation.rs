@@ -47,7 +47,10 @@ async fn execute(client: &Client, agent: Id, expected: usize) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            assert_ne!(snapshot.turns[&turn].execution.state, TaskState::Failed);
+            assert_ne!(
+                snapshot.turns[&turn].execution.state,
+                TaskState::Failed
+            );
             if snapshot.tools.len() == expected
                 && snapshot.agents[&agent].current.is_none()
                 && snapshot.turns[&turn].execution.state == TaskState::Completed
@@ -62,9 +65,10 @@ async fn execute(client: &Client, agent: Id, expected: usize) {
 }
 async fn refresh(desktop: &DesktopSession, client: &Client) -> String {
     // 强制经过持久化形态往返，不依赖任何进程内对象/注册句柄恢复旧代次
-    let recovered: Snapshot =
-        serde_json::from_slice(&serde_json::to_vec(&client.snapshot().await.unwrap()).unwrap())
-            .unwrap();
+    let recovered: Snapshot = serde_json::from_slice(
+        &serde_json::to_vec(&client.snapshot().await.unwrap()).unwrap(),
+    )
+    .unwrap();
     desktop
         .dispatch(InputAction::Snapshot(Box::new(recovered)))
         .await
@@ -87,7 +91,8 @@ async fn refresh(desktop: &DesktopSession, client: &Client) -> String {
         .join("\n")
 }
 #[tokio::test]
-async fn new_generation_presenter_never_receives_old_results_even_after_snapshot_restore() {
+async fn new_generation_presenter_never_receives_old_results_even_after_snapshot_restore()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();

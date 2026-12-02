@@ -6,7 +6,8 @@ mod contract_tests {
     use super::*;
     use composition_compat::{Method, Shape};
     #[test]
-    fn generated_readonly_binding_keeps_runtime_identity_and_previous_contract() {
+    fn generated_readonly_binding_keeps_runtime_identity_and_previous_contract()
+    {
         let spec = ToolSpec {
             default_policy: None,
             name: "fs.read".into(),
@@ -33,7 +34,8 @@ mod contract_tests {
             )]),
         };
         previous.interface.major = 2;
-        previous.methods.get_mut("describe").unwrap().output = ToolSpec::shape(&mut previous.types);
+        previous.methods.get_mut("describe").unwrap().output =
+            ToolSpec::shape(&mut previous.types);
         assert_eq!(
             contract(&spec).fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -44,7 +46,11 @@ mod contract_tests {
 pub struct ReadOnlyToolBinding {
     description: ToolSpec,
 }
-#[component_interface(namespace = "ui", name = "tool_binding_template", version = 2)]
+#[component_interface(
+    namespace = "ui",
+    name = "tool_binding_template",
+    version = 2
+)]
 impl ReadOnlyToolBinding {
     /// 克隆原工具描述，不执行工具、不重新发现同名提供者
     pub fn describe(&self) -> composition_compat::Result<ToolSpec> {
@@ -63,7 +69,10 @@ pub fn contract(spec: &ToolSpec) -> Contract {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    ReadOnlyToolBinding::contract_at(id(&format!("tool_binding_{encoded}_{}", spec.generation)))
+    ReadOnlyToolBinding::contract_at(id(&format!(
+        "tool_binding_{encoded}_{}",
+        spec.generation
+    )))
 }
 pub(super) async fn ensure(
     app: &Application,

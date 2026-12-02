@@ -18,14 +18,21 @@ fn run(config: &Path, cache: &Path, action: &str) -> Output {
         .output()
         .unwrap()
 }
-fn reply(listener: TcpListener, status: u16, body: String) -> std::thread::JoinHandle<()> {
+fn reply(
+    listener: TcpListener,
+    status: u16,
+    body: String,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(5);
         let mut stream = loop {
             match listener.accept() {
                 Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock =>
+                {
                     assert!(std::time::Instant::now() < deadline, "CLI未连接");
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
@@ -42,8 +49,12 @@ fn reply(listener: TcpListener, status: u16, body: String) -> std::thread::JoinH
             request.push(byte[0]);
         }
         let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
-        assert!(request.starts_with("get /explicit-list?private_url_sentinel "));
-        assert!(request.contains("authorization: bearer private_test_token\r\n"));
+        assert!(
+            request.starts_with("get /explicit-list?private_url_sentinel ")
+        );
+        assert!(
+            request.contains("authorization: bearer private_test_token\r\n")
+        );
         stream.write_all(format!(
             "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len(),

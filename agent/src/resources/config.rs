@@ -91,7 +91,8 @@ impl Default for ResourceSettings {
 impl ResourceSettings {
     /// 配置期核对交叉字段与扫描开销界限。
     pub fn validate(&self) -> crate::Result<()> {
-        if self.shared_roots.len() > 16 || self.shared_roots.iter().any(|path| !path.is_absolute())
+        if self.shared_roots.len() > 16
+            || self.shared_roots.iter().any(|path| !path.is_absolute())
         {
             return Err(crate::Error::Configuration(
                 "resources.shared_roots须为至多十六项绝对路径".into(),

@@ -23,9 +23,9 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() <= 256
         && name.split('.').all(|part| {
             !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'@'))
+                && part.bytes().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'@')
+                })
         })
 }
 pub mod statistics;

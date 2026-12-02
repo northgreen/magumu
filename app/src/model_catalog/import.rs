@@ -72,14 +72,24 @@ pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
         return Err(Error::Configuration("Pi 来源没有可导入的聊天模型".into()));
     }
     Ok(ImportReport {
-        catalog: ModelCatalog::new(entries, format!("pi/{}/importer-1", discovery.version))?,
+        catalog: ModelCatalog::new(
+            entries,
+            format!("pi/{}/importer-1", discovery.version),
+        )?,
         sources: importer.sources,
         diagnostics: importer.diagnostics.into_iter().collect(),
     })
 }
 impl Importer {
-    fn put(&mut self, provider: &str, value: &Value, source: &Path, overlay: bool) -> Result<()> {
-        let object = value.as_object().ok_or_else(|| invalid("模型须为对象"))?;
+    fn put(
+        &mut self,
+        provider: &str,
+        value: &Value,
+        source: &Path,
+        overlay: bool,
+    ) -> Result<()> {
+        let object =
+            value.as_object().ok_or_else(|| invalid("模型须为对象"))?;
         if value
             .get("provider")
             .is_some_and(|original| original.as_str() != Some(provider))
@@ -105,7 +115,9 @@ impl Importer {
         if !magumu_agent::model_catalog::valid_provider_id(provider) {
             return Err(invalid("Pi供应商身份无效"));
         }
-        magumu_agent::model_catalog::split_reference(&format!("{provider}/{id}"))?;
+        magumu_agent::model_catalog::split_reference(&format!(
+            "{provider}/{id}"
+        ))?;
         let mut clean = serde_json::Map::new();
         if value
             .get("cost")
@@ -192,7 +204,8 @@ impl Importer {
                 return Err(invalid("Pi 纯数据摘要失配"));
             }
             self.sources.push(file.clone());
-            let groups = value.as_object().ok_or_else(|| invalid("目录须为对象"))?;
+            let groups =
+                value.as_object().ok_or_else(|| invalid("目录须为对象"))?;
             let provider = name.trim_end_matches(".json");
             for models in groups.values() {
                 for model in models
@@ -206,7 +219,12 @@ impl Importer {
         }
         Ok(())
     }
-    fn flat(&mut self, value: &Value, provider: Option<&str>, path: &Path) -> Result<()> {
+    fn flat(
+        &mut self,
+        value: &Value,
+        provider: Option<&str>,
+        path: &Path,
+    ) -> Result<()> {
         let entries: Vec<&Value> = if let Some(array) = value.as_array() {
             array.iter().collect()
         } else if let Some(models) = value.get("models") {
@@ -232,12 +250,17 @@ impl Importer {
         let value = read_json(path)?;
         let generated = generated
             .map(|stamp| {
-                time::OffsetDateTime::parse(stamp, &time::format_description::well_known::Rfc3339)
-                    .map(|time| time.unix_timestamp_nanos() / 1_000_000)
-                    .map_err(|_| invalid("Pi generatedAt无效"))
+                time::OffsetDateTime::parse(
+                    stamp,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .map(|time| time.unix_timestamp_nanos() / 1_000_000)
+                .map_err(|_| invalid("Pi generatedAt无效"))
             })
             .transpose()?;
-        for (provider, cache) in value.as_object().ok_or_else(|| invalid("Pi缓存须为对象"))? {
+        for (provider, cache) in
+            value.as_object().ok_or_else(|| invalid("Pi缓存须为对象"))?
+        {
             let models = cache["models"]
                 .as_array()
                 .ok_or_else(|| invalid("Pi缓存models须为数组"))?;
@@ -296,7 +319,10 @@ impl Importer {
                     .as_object()
                     .ok_or_else(|| invalid("modelOverrides须为对象"))?
                 {
-                    if !self.positions.contains_key(&(provider.clone(), id.clone())) {
+                    if !self
+                        .positions
+                        .contains_key(&(provider.clone(), id.clone()))
+                    {
                         self.diagnostics.insert(format!(
                             "覆盖目标缺失 {}/{}",
                             label(provider),
@@ -327,9 +353,14 @@ impl Importer {
     }
 }
 fn merge(prior: &mut Value, overlay: Value) {
-    if let (Some(prior), Value::Object(overlay)) = (prior.as_object_mut(), overlay) {
+    if let (Some(prior), Value::Object(overlay)) =
+        (prior.as_object_mut(), overlay)
+    {
         for (key, value) in overlay {
-            if key == "cost" && prior.get(&key).is_some_and(Value::is_object) && value.is_object() {
+            if key == "cost"
+                && prior.get(&key).is_some_and(Value::is_object)
+                && value.is_object()
+            {
                 merge(prior.get_mut(&key).unwrap(), value);
             } else {
                 prior.insert(key, value);

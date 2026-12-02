@@ -113,7 +113,10 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
                 .push("user.isolated".into());
             let client = start(
                 config,
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(model) as Rc<dyn Model>,
+                )]),
                 tools,
                 Journal::memory(),
                 Snapshot::default(),
@@ -152,7 +155,9 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
                         condition: Some(Condition::All(vec![Field {
                             path: vec!["arguments".into(), "flag".into()],
                             normalize_path: false,
-                            test: FieldTest::Eq(Scalar::String("blocked".into())),
+                            test: FieldTest::Eq(Scalar::String(
+                                "blocked".into(),
+                            )),
                         }])),
                     }],
                 })
@@ -174,10 +179,10 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
                 let mut events = client.subscribe();
                 loop {
                     let snapshot = client.snapshot().await.unwrap();
-                    if tasks
-                        .iter()
-                        .all(|task| snapshot.turns[task].execution.state == TaskState::Completed)
-                    {
+                    if tasks.iter().all(|task| {
+                        snapshot.turns[task].execution.state
+                            == TaskState::Completed
+                    }) {
                         break snapshot;
                     }
                     events.recv().await.unwrap();
@@ -190,10 +195,14 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
             assert_eq!(state.turns.len(), 2);
             assert_eq!(*effects.borrow(), vec![agents[1]]);
             assert!(state.approval.audit.iter().any(|audit| {
-                audit.agent == agents[0] && audit.source == "agent" && audit.decision == "deny"
+                audit.agent == agents[0]
+                    && audit.source == "agent"
+                    && audit.decision == "deny"
             }));
             assert!(state.approval.audit.iter().any(|audit| {
-                audit.agent == agents[1] && audit.source == "yolo" && audit.decision == "allow"
+                audit.agent == agents[1]
+                    && audit.source == "yolo"
+                    && audit.decision == "allow"
             }));
             assert!(state.interactions.is_empty());
             client.shutdown().await.unwrap();

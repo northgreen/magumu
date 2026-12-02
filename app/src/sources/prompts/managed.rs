@@ -34,10 +34,12 @@ impl Catalog {
         let generation = previous
             .checked_add(1)
             .ok_or_else(|| invalid(&self.global))?;
-        let snapshot = self.discover_managed(generation, trusted, reader).await?;
+        let snapshot =
+            self.discover_managed(generation, trusted, reader).await?;
         let global = self.discover_managed(generation, false, reader).await?;
         let mut current = self.current.borrow_mut();
-        if current.snapshot.generation != previous || current.trusted != trusted {
+        if current.snapshot.generation != previous || current.trusted != trusted
+        {
             return Err(SourceError::new(
                 SourceErrorKind::ChangedDuringRead,
                 &self.global,
@@ -64,36 +66,53 @@ impl Catalog {
             if root.symlink_metadata().is_ok() {
                 super::super::files::trusted_path(&root, &anchor)?;
             }
-            let paths = super::super::skills::document::discover_documents_with(
-                &root,
-                &mut budget,
-                true,
-                &reader.extensions(),
-            )?;
+            let paths =
+                super::super::skills::document::discover_documents_with(
+                    &root,
+                    &mut budget,
+                    true,
+                    &reader.extensions(),
+                )?;
             for path in paths {
-                let (metadata, canonical) = if super::super::formats::supported(&path) {
-                    let (header, canonical) =
-                        super::super::skills::document::frontmatter(&path, &root)?;
-                    (parse(&header, &canonical)?.0, canonical)
-                } else {
-                    let (header, canonical) = super::super::files::read_prefix(&path, &root)?;
-                    let output = reader.read(&canonical, header, Kind::Preset, true).await?;
-                    (
-                        from_reader(output.metadata.ok_or_else(|| invalid(&path))?, &canonical)?,
-                        canonical,
-                    )
-                };
+                let (metadata, canonical) =
+                    if super::super::formats::supported(&path) {
+                        let (header, canonical) =
+                            super::super::skills::document::frontmatter(
+                                &path, &root,
+                            )?;
+                        (parse(&header, &canonical)?.0, canonical)
+                    } else {
+                        let (header, canonical) =
+                            super::super::files::read_prefix(&path, &root)?;
+                        let output = reader
+                            .read(&canonical, header, Kind::Preset, true)
+                            .await?;
+                        (
+                            from_reader(
+                                output
+                                    .metadata
+                                    .ok_or_else(|| invalid(&path))?,
+                                &canonical,
+                            )?,
+                            canonical,
+                        )
+                    };
                 if !seen.insert(canonical) {
                     continue;
                 }
-                if let Some(winner) = prompts.iter().find(|p| p.name == metadata.name) {
+                if let Some(winner) =
+                    prompts.iter().find(|p| p.name == metadata.name)
+                {
                     conflicts.push(format!(
                         "{}: {} <- {}",
                         metadata.name, winner.location, metadata.location
                     ));
                 } else {
                     if prompts.len() >= 256 {
-                        return Err(SourceError::new(SourceErrorKind::TooLarge, &root));
+                        return Err(SourceError::new(
+                            SourceErrorKind::TooLarge,
+                            &root,
+                        ));
                     }
                     prompts.push(metadata);
                 }
@@ -124,11 +143,10 @@ impl Catalog {
                 Path::new(name),
             )));
         }
-        let metadata = visible
-            .prompts
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| magumu_agent::Error::Unknown(format!("prompt:{name}")))?;
+        let metadata =
+            visible.prompts.iter().find(|p| p.name == name).ok_or_else(
+                || magumu_agent::Error::Unknown(format!("prompt:{name}")),
+            )?;
         let path = Path::new(&metadata.location);
         if super::super::formats::supported(path) {
             return self.expand_for(workspace, name, generation, args);
@@ -139,10 +157,13 @@ impl Catalog {
             .filter_map(|(root, _)| root.canonicalize().ok())
             .find(|root| path.starts_with(root))
             .ok_or_else(|| {
-                source_error(SourceError::new(SourceErrorKind::OutsideTrustedRoot, path))
+                source_error(SourceError::new(
+                    SourceErrorKind::OutsideTrustedRoot,
+                    path,
+                ))
             })?;
-        let (text, canonical) =
-            super::super::files::read_text(path, &root).map_err(source_error)?;
+        let (text, canonical) = super::super::files::read_text(path, &root)
+            .map_err(source_error)?;
         let output = reader
             .read(path, text, Kind::Preset, false)
             .await
@@ -161,7 +182,10 @@ impl Catalog {
         expand_arguments(metadata, &output.body, args)
     }
 }
-fn from_reader(metadata: magumu_document_reader::Metadata, path: &Path) -> SourceResult<Metadata> {
+fn from_reader(
+    metadata: magumu_document_reader::Metadata,
+    path: &Path,
+) -> SourceResult<Metadata> {
     if metadata.path.as_ref().is_some_and(|p| Path::new(p) != path) {
         return Err(invalid(path));
     }

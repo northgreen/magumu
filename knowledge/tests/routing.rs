@@ -37,8 +37,16 @@ fn empty_fallback_overrides_dreamer_and_invalid_chains_are_rejected() {
         models.verify.fallback = Some(fallback);
         assert!(models.route(&JobKind::Verify).candidates("").is_err());
     }
-    assert!(serde_json::from_str::<TaskModel>("{\"model\":\"p/a\",\"unexpected\":true}",).is_err());
-    assert!(serde_json::from_str::<TaskModel>("{\"thinking\":\"extreme\"}",).is_err());
+    assert!(
+        serde_json::from_str::<TaskModel>(
+            "{\"model\":\"p/a\",\"unexpected\":true}",
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<TaskModel>("{\"thinking\":\"extreme\"}",)
+            .is_err()
+    );
 }
 
 struct RevokeOnFailure {

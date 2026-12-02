@@ -3,7 +3,8 @@ use composition_config::{Definition, ErrorKind};
 use serde_json::{Value, json};
 
 #[test]
-fn contains_fields_and_property_name_references_are_not_outside_the_document_gate() {
+fn contains_fields_and_property_name_references_are_not_outside_the_document_gate()
+ {
     let missing = json!({
         "description":"列表", "type":"array", "contains":{
             "type":"object", "properties":{"value":{"type":"string"}}
@@ -28,7 +29,8 @@ fn contains_fields_and_property_name_references_are_not_outside_the_document_gat
 }
 
 #[test]
-fn property_name_predicates_need_no_duplicate_description_but_defaults_are_checked() {
+fn property_name_predicates_need_no_duplicate_description_but_defaults_are_checked()
+ {
     let mut schema = json!({
         "description":"键是小写字母的映射。", "type":"object",
         "propertyNames":{"type":"string", "pattern":"^[a-z]+$"}
@@ -257,11 +259,12 @@ fn predicate_and_repeated_constraints_still_check_examples_and_resources() {
             schema[keyword] = json!({"properties": {
                 "n": {"type": "integer", "minimum": 1}
             }});
-            schema[keyword]["properties"]["n"][annotation] = if annotation == "default" {
-                json!(0)
-            } else {
-                json!([0])
-            };
+            schema[keyword]["properties"]["n"][annotation] =
+                if annotation == "default" {
+                    json!(0)
+                } else {
+                    json!([0])
+                };
             assert_eq!(compile(schema), Err(ErrorKind::InvalidExample));
         }
         for constraint in [

@@ -92,7 +92,11 @@ impl std::fmt::Display for SourceError {
         }
         match self.kind {
             SourceErrorKind::RemovedConfigVersion => {
-                return write!(f, "请删除配置根字段 version: {}", self.path.display());
+                return write!(
+                    f,
+                    "请删除配置根字段 version: {}",
+                    self.path.display()
+                );
             }
             SourceErrorKind::RemovedAdapterVersion => {
                 return write!(
@@ -122,7 +126,10 @@ fn io_error(path: &Path, error: std::io::Error) -> SourceError {
 }
 /// `root` 是宿主已批准的边界。符号链接只能留在该边界内。
 /// 此合作式边界不声称抵御恶意进程同时改写目录的 TOCTOU 攻击。
-pub(super) fn read_text(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+pub(super) fn read_text(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(String, PathBuf)> {
     let (text, canonical) = read_raw_text(path, root)?;
     Ok((
         text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned(),
@@ -138,12 +145,16 @@ pub(crate) fn read_explicit_configuration(path: &Path) -> SourceResult<String> {
     read_raw_text(path, root).map(|(text, _)| text)
 }
 /// 受信配置来源读取，保留原始文本坐标。
-pub(super) fn read_raw_text(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+pub(super) fn read_raw_text(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(String, PathBuf)> {
     let canonical = trusted_path(path, root)?;
     let bytes = read_bounded(&canonical)?;
     let text = String::from_utf8(bytes).map_err(|error| {
         let offset = error.utf8_error().valid_up_to();
-        let prefix = std::str::from_utf8(&error.as_bytes()[..offset]).expect("valid prefix");
+        let prefix = std::str::from_utf8(&error.as_bytes()[..offset])
+            .expect("valid prefix");
         SourceError::document(
             SourceErrorKind::InvalidEncoding,
             path,
@@ -175,11 +186,17 @@ pub(super) fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
         return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path));
     }
     if !canonical.starts_with(root) {
-        return Err(SourceError::new(SourceErrorKind::OutsideTrustedRoot, path));
+        return Err(SourceError::new(
+            SourceErrorKind::OutsideTrustedRoot,
+            path,
+        ));
     }
     Ok(canonical)
 }
-fn check_metadata(path: &Path, metadata: &std::fs::Metadata) -> SourceResult<()> {
+fn check_metadata(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+) -> SourceResult<()> {
     if !metadata.is_file() {
         return Err(SourceError::new(SourceErrorKind::NotRegularFile, path));
     }
@@ -210,16 +227,22 @@ fn read_bounded(path: &Path) -> SourceResult<Vec<u8>> {
         return Err(SourceError::new(SourceErrorKind::TooLarge, path));
     }
     let after = file.metadata().map_err(|e| io_error(path, e))?;
-    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+    if before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
         return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, path));
     }
     Ok(bytes)
 }
 
 /// 外置Reader只取得16KiB授权前缀，后续正文留到显式使用。
-pub(super) fn read_prefix(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+pub(super) fn read_prefix(
+    path: &Path,
+    root: &Path,
+) -> SourceResult<(String, PathBuf)> {
     let canonical = trusted_path(path, root)?;
-    let before = std::fs::metadata(&canonical).map_err(|e| io_error(path, e))?;
+    let before =
+        std::fs::metadata(&canonical).map_err(|e| io_error(path, e))?;
     check_metadata(path, &before)?;
     let mut options = File::options();
     options.read(true);
@@ -237,18 +260,28 @@ pub(super) fn read_prefix(path: &Path, root: &Path) -> SourceResult<(String, Pat
         .read_to_end(&mut bytes)
         .map_err(|e| io_error(path, e))?;
     let after = file.metadata().map_err(|e| io_error(path, e))?;
-    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+    if before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
         return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, path));
     }
     let end = match std::str::from_utf8(&bytes) {
         Ok(_) => bytes.len(),
-        Err(error) if error.error_len().is_none() && bytes.len() == 16 * 1024 => {
+        Err(error)
+            if error.error_len().is_none() && bytes.len() == 16 * 1024 =>
+        {
             error.valid_up_to()
         }
-        Err(_) => return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path)),
+        Err(_) => {
+            return Err(SourceError::new(
+                SourceErrorKind::InvalidEncoding,
+                path,
+            ));
+        }
     };
-    let text = std::str::from_utf8(&bytes[..end])
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidEncoding, path))?;
+    let text = std::str::from_utf8(&bytes[..end]).map_err(|_| {
+        SourceError::new(SourceErrorKind::InvalidEncoding, path)
+    })?;
     Ok((
         text.strip_prefix('\u{feff}').unwrap_or(text).into(),
         canonical,

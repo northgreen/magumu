@@ -85,14 +85,17 @@ impl Client {
         let worker_live = live.clone();
         std::thread::Builder::new()
             .name("composition-unload".into())
-            .spawn(move || supervise(path, expected, receiver, ready, worker_live))
+            .spawn(move || {
+                supervise(path, expected, receiver, ready, worker_live)
+            })
             .map_err(|error| Error::Script(error.to_string()))?;
         let (bytes, image) = opened
             .await
             .map_err(|_| disconnected())?
             .map_err(crate::shared::error::decode)?;
-        let Response::Description { contract } = crate::codec::decode(&bytes)
-            .map_err(|error| Error::NativeProtocol(error.to_string()))?
+        let Response::Description { contract } =
+            crate::codec::decode(&bytes)
+                .map_err(|error| Error::NativeProtocol(error.to_string()))?
         else {
             return Err(Error::NativeProtocol("隔离模块缺少契约".into()));
         };
@@ -119,11 +122,9 @@ impl Client {
             .send(Command::Create { reply })
             .map_err(|_| disconnected())?;
         let bytes = receive(response).await?;
-        let instance = u64::from_le_bytes(
-            bytes
-                .try_into()
-                .map_err(|_| Error::NativeProtocol("隔离实例身份长度错误".into()))?,
-        );
+        let instance = u64::from_le_bytes(bytes.try_into().map_err(|_| {
+            Error::NativeProtocol("隔离实例身份长度错误".into())
+        })?);
         Ok(RemoteSession {
             client: self.clone(),
             instance,
@@ -157,7 +158,8 @@ impl RemoteSession {
             })
             .map_err(|_| disconnected())?;
         let bytes = receive(response).await?;
-        crate::codec::decode(&bytes).map_err(|error| Error::NativeProtocol(error.to_string()))
+        crate::codec::decode(&bytes)
+            .map_err(|error| Error::NativeProtocol(error.to_string()))
     }
     pub(super) fn release(&self, request: Request) -> Result<()> {
         let bytes = crate::codec::encode(&request)
@@ -190,7 +192,8 @@ fn disconnected() -> Error {
     Error::NativeProtocol("模块执行线程已关闭".into())
 }
 
-type OpenReply = oneshot::Sender<std::result::Result<(Vec<u8>, PathBuf), String>>;
+type OpenReply =
+    oneshot::Sender<std::result::Result<(Vec<u8>, PathBuf), String>>;
 fn supervise(
     path: PathBuf,
     expected: Option<String>,
@@ -225,14 +228,15 @@ fn run(
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            let _ = ready.send(Err(crate::shared::error::encode(Error::Script(
-                error.to_string(),
-            ))));
+            let _ = ready.send(Err(crate::shared::error::encode(
+                Error::Script(error.to_string()),
+            )));
             return;
         }
     };
     runtime.block_on(
-        tokio::task::LocalSet::new().run_until(serve(path, expected, receiver, ready, live)),
+        tokio::task::LocalSet::new()
+            .run_until(serve(path, expected, receiver, ready, live)),
     );
 }
 async fn serve(
@@ -245,7 +249,9 @@ async fn serve(
     // SAFETY: 外层入口已要求可信模块；所有库/VM对象都在当前线程创建及销毁。
     let loaded = unsafe {
         match expected {
-            Some(expected) => NativeLibrary::open_versioned_checked(path, &expected),
+            Some(expected) => {
+                NativeLibrary::open_versioned_checked(path, &expected)
+            }
             None => NativeLibrary::open_versioned(path),
         }
     };
@@ -260,8 +266,9 @@ async fn serve(
         contract: library.contract().clone(),
     })
     .map_err(|error| error.to_string());
-    let opened =
-        description.map(|bytes| (bytes, library.image_path().expect("版本化映像").to_owned()));
+    let opened = description.map(|bytes| {
+        (bytes, library.image_path().expect("版本化映像").to_owned())
+    });
     if ready.send(opened).is_err() {
         return;
     }
@@ -312,7 +319,10 @@ impl Worker {
         };
         match Session::new(code.clone()) {
             Ok(session) => {
-                self.next = self.next.checked_add(1).expect("native instance exhausted");
+                self.next = self
+                    .next
+                    .checked_add(1)
+                    .expect("native instance exhausted");
                 self.live.fetch_add(1, Ordering::Release);
                 self.sessions.insert(self.next, session.clone());
                 if reply.send(Ok(self.next.to_le_bytes().to_vec())).is_err() {
@@ -327,7 +337,8 @@ impl Worker {
     fn step(&self, instance: u64, bytes: Vec<u8>, reply: Option<Reply>) {
         let Some(session) = self.sessions.get(&instance) else {
             if let Some(reply) = reply {
-                let _ = reply.send(Err(crate::shared::error::encode(Error::Closed)));
+                let _ = reply
+                    .send(Err(crate::shared::error::encode(Error::Closed)));
             }
             return;
         };

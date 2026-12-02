@@ -1,7 +1,8 @@
 //! 实际挂载 Lua 展示、主题和工具接口，检查契约、替换及关闭回收
 use super::*;
 #[tokio::test]
-async fn portable_scene_and_independent_theme_examples_use_the_same_surface_contract() {
+async fn portable_scene_and_independent_theme_examples_use_the_same_surface_contract()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -60,7 +61,8 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
         .await
 }
 #[tokio::test]
-async fn portable_tool_presenter_publishes_its_structured_reflection_contract() {
+async fn portable_tool_presenter_publishes_its_structured_reflection_contract()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -102,7 +104,10 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
                 .iter()
                 .find(|spec| spec.name == "fs.read")
                 .unwrap();
-            let binding = magumu_tui::components::tool_presenters::bindings::interface(published);
+            let binding =
+                magumu_tui::components::tool_presenters::bindings::interface(
+                    published,
+                );
             let desktop = magumu_tui::components::DesktopSession::mount(
                 &client,
                 magumu_tui::Bindings::default(),
@@ -115,20 +120,23 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
             let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("components");
             // generation是进程级唯一身份，并行测试不能假设第一次注册总为1。
             let old_binding = "ui.tool_binding_66732e72656164_1/v2";
-            let source = std::fs::read_to_string(base.join("tool-presenter.lua"))
-                .unwrap()
-                .replace(old_binding, &binding)
-                .replace(
-                    "generation = ctx:integer('1', false)",
-                    &format!(
-                        "generation = ctx:integer('{}', false)",
-                        published.generation,
-                    ),
-                );
-            std::fs::write(directory.path().join("tool-presenter.lua"), source).unwrap();
-            let manifest = std::fs::read_to_string(base.join("tool-presenter.json"))
-                .unwrap()
-                .replace(old_binding, &binding);
+            let source =
+                std::fs::read_to_string(base.join("tool-presenter.lua"))
+                    .unwrap()
+                    .replace(old_binding, &binding)
+                    .replace(
+                        "generation = ctx:integer('1', false)",
+                        &format!(
+                            "generation = ctx:integer('{}', false)",
+                            published.generation,
+                        ),
+                    );
+            std::fs::write(directory.path().join("tool-presenter.lua"), source)
+                .unwrap();
+            let manifest =
+                std::fs::read_to_string(base.join("tool-presenter.json"))
+                    .unwrap()
+                    .replace(old_binding, &binding);
             let presenter = directory.path().join("tool-presenter.json");
             std::fs::write(&presenter, manifest).unwrap();
             manager.load_file(&presenter).await.unwrap();
@@ -146,7 +154,8 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
         .await;
 }
 #[tokio::test]
-async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_first_execution() {
+async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_first_execution()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -193,22 +202,31 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
                 .catalog
                 .iter()
                 .find(|spec| spec.name == "late.tool")
-                .expect("a successful load must publish the actual catalog entry");
+                .expect(
+                    "a successful load must publish the actual catalog entry",
+                );
             let desktop = magumu_tui::components::DesktopSession::mount(
                 &client,
                 magumu_tui::Bindings::default(),
             )
             .await
             .unwrap();
-            let name = magumu_tui::components::tool_presenters::bindings::interface(published);
+            let name =
+                magumu_tui::components::tool_presenters::bindings::interface(
+                    published,
+                );
             let scope = application
                 .scope_root("tool-binding-test", vec![name.clone()])
                 .await
                 .unwrap();
             let binding = scope.require(&name).await.unwrap();
-            let description = scope.call(&binding, "describe", vec![]).await.unwrap();
+            let description =
+                scope.call(&binding, "describe", vec![]).await.unwrap();
             let described =
-                <ToolSpec as composition_compat::ComponentValue>::from_value(description).unwrap();
+                <ToolSpec as composition_compat::ComponentValue>::from_value(
+                    description,
+                )
+                .unwrap();
             assert_eq!(described.generation, published.generation);
             assert!(client.snapshot().await.unwrap().tools.is_empty());
 
@@ -236,7 +254,8 @@ async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
             std::fs::write(&runtime, config.to_string()).unwrap();
 
             manager.load_file(&runtime).await.unwrap();
-            let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("components/model.json");
+            let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("components/model.json");
             let result = manager.load_file(&manifest).await;
             assert!(
                 result.is_ok(),
@@ -251,7 +270,8 @@ async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
                 .unwrap();
             let object = scope.require("app.components/v3").await.unwrap();
             let inventory_client =
-                service::ManagerServiceClient::new(object, scope.context()).unwrap();
+                service::ManagerServiceClient::new(object, scope.context())
+                    .unwrap();
             let before = inventory_client.list().await.unwrap().unwrap();
             let runtime = before
                 .modules
@@ -264,7 +284,9 @@ async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
 
             manager.unload("runtime").await.unwrap();
             let after = inventory_client.list().await.unwrap().unwrap();
-            assert!(!after.modules.iter().any(|module| module.name == "runtime"));
+            assert!(
+                !after.modules.iter().any(|module| module.name == "runtime")
+            );
             let retained = after
                 .retained_code
                 .iter()
@@ -302,7 +324,8 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
     (application, client, manager)
 }
 #[tokio::test]
-async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_command() {
+async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_command()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;

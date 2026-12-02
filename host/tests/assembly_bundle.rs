@@ -1,6 +1,7 @@
 //! 多接口装配不复制状态或core组件身份，跨Runtime父作用域在工厂运行前拒绝
 use composition_compat::{
-    Contract, ExportObject, GuestContext, LocalExecutor, Object, Result, component_interface,
+    Contract, ExportObject, GuestContext, LocalExecutor, Object, Result,
+    component_interface,
 };
 use composition_host::{Application, Component};
 use std::{cell::Cell, rc::Rc};
@@ -57,7 +58,8 @@ async fn multiple_interfaces_share_one_component_and_one_state() {
                 .unwrap();
             assert_eq!(installed.interfaces.len(), 2);
             let read = app.provider("bundle.read/v1").await.unwrap().unwrap();
-            let write = app.provider("bundle.control/v1").await.unwrap().unwrap();
+            let write =
+                app.provider("bundle.control/v1").await.unwrap().unwrap();
             assert_eq!(read, write);
             assert_eq!(read.fiber, installed.component);
             let scope = app
@@ -130,7 +132,8 @@ async fn export_incomplete_bundle(
     Ok(vec![reader.export(&executor, owner)?])
 }
 #[tokio::test]
-async fn incomplete_async_exports_are_rejected_and_the_failed_component_is_reclaimed() {
+async fn incomplete_async_exports_are_rejected_and_the_failed_component_is_reclaimed()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();

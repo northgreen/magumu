@@ -14,7 +14,8 @@ pub(crate) async fn copy(
     let (window, expected, text) = {
         let ui = state.borrow();
         let window = ui.desktop.focused().ok_or_else(missing)?;
-        let selection = ui.desktop.window(window).unwrap().output_selection.clone();
+        let selection =
+            ui.desktop.window(window).unwrap().output_selection.clone();
         let text = if source {
             source_text(&ui, window)?
         } else {
@@ -28,7 +29,8 @@ pub(crate) async fn copy(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ClipboardClient::new(object, scope.context()).map_err(bridge)?;
+        let client =
+            ClipboardClient::new(object, scope.context()).map_err(bridge)?;
         if state
             .borrow()
             .desktop

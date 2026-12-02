@@ -16,6 +16,10 @@ pub(super) fn code(source: &str, _: &str) -> Vec<Line<'static>> {
 pub(super) fn stream(source: &str, name: &str) -> Vec<Line<'static>> {
     code(source, name)
 }
-pub(crate) fn code_with(_: &RefCell<Engine>, source: &str, name: &str) -> Vec<Line<'static>> {
+pub(crate) fn code_with(
+    _: &RefCell<Engine>,
+    source: &str,
+    name: &str,
+) -> Vec<Line<'static>> {
     code(source, name)
 }

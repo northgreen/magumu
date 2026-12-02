@@ -21,14 +21,18 @@ fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
             let count = socket.read(&mut block).unwrap();
             assert!(count > 0);
             request.extend_from_slice(&block[..count]);
-            if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+            if let Some(end) =
+                request.windows(4).position(|bytes| bytes == b"\r\n\r\n")
+            {
                 let header = String::from_utf8_lossy(&request[..end]);
                 let length = header
                     .lines()
                     .find_map(|line| {
                         line.to_ascii_lowercase()
                             .strip_prefix("content-length:")
-                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .and_then(|value| {
+                                value.trim().parse::<usize>().ok()
+                            })
                     })
                     .unwrap_or(0);
                 if request.len() >= end + 4 + length {
@@ -149,11 +153,8 @@ fn truncated_http_body_records_safe_source_chain_progress_and_run_identity() {
         "{failure}"
     );
     let spans = failure["spans"].as_array().unwrap();
-    assert!(
-        spans
-            .iter()
-            .any(|span| span["name"] == "model_request" && span["request_id"].is_number())
-    );
+    assert!(spans.iter().any(|span| span["name"] == "model_request"
+        && span["request_id"].is_number()));
     assert!(
         spans
             .iter()
@@ -177,19 +178,17 @@ fn clean_http_eof_without_done_is_distinct_from_a_transport_error() {
             .iter()
             .any(|event| event["fields"]["event"] == "model_transport_error")
     );
-    assert!(events.iter().any(
-        |event| event["fields"]["event"] == "model_stream_protocol_error"
-            && event["fields"]["phase"] == "eof"
-            && event["fields"]["error_kind"] == "missing_done"
-    ));
+    assert!(events.iter().any(|event| event["fields"]["event"]
+        == "model_stream_protocol_error"
+        && event["fields"]["phase"] == "eof"
+        && event["fields"]["error_kind"] == "missing_done"));
 }
 #[test]
 fn invalid_sse_payload_logs_only_the_parser_stage() {
     let events = run("data: PRIVATE_BODY_SENTINEL\n\n", 0);
-    assert!(events.iter().any(
-        |event| event["fields"]["event"] == "model_stream_protocol_error"
-            && event["fields"]["phase"] == "frame_payload"
-    ));
+    assert!(events.iter().any(|event| event["fields"]["event"]
+        == "model_stream_protocol_error"
+        && event["fields"]["phase"] == "frame_payload"));
 }
 #[test]
 fn complete_sse_stream_records_verified_completion_not_just_http_success() {
@@ -211,6 +210,7 @@ fn complete_sse_stream_records_verified_completion_not_just_http_success() {
     assert!(
         !events
             .iter()
-            .any(|event| event["fields"]["event"] == "model_stream_protocol_error")
+            .any(|event| event["fields"]["event"]
+                == "model_stream_protocol_error")
     );
 }

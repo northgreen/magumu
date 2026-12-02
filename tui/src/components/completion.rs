@@ -1,7 +1,8 @@
 //! 候选策略通过core计算，Desktop保存窗口局部选择；候选始终只补全、不执行
 use crate::{BufferKind, SlashCommand, Ui, commands::CandidateProjection};
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, Value as Wire, component_interface,
+    Contract, Effect, ExportObject, GuestContext, Value as Wire,
+    component_interface,
 };
 use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
@@ -32,7 +33,8 @@ mod tests {
         use composition_compat::ComponentValue;
         previous.interface.major = 3;
         let mut types = BTreeMap::new();
-        previous.methods.get_mut("filter").unwrap().arguments = vec![Request::shape(&mut types)];
+        previous.methods.get_mut("filter").unwrap().arguments =
+            vec![Request::shape(&mut types)];
         previous.methods.get_mut("filter").unwrap().output =
             Result::<Vec<Choice>>::shape(&mut types);
         previous.types = types;
@@ -63,7 +65,9 @@ async fn initialize_completion(
         Box::pin(async move {
             Ok(Effect::new(
                 Wire::Null,
-                Box::new(move |context| Box::pin(mark_completion_offline(desktop, context))),
+                Box::new(move |context| {
+                    Box::pin(mark_completion_offline(desktop, context))
+                }),
             ))
         })
     })?;
@@ -78,7 +82,10 @@ async fn mark_completion_offline(
 }
 #[component_interface(namespace = "ui", name = "completion", version = 3)]
 impl CompletionPolicy {
-    pub fn filter(&self, request: Request) -> composition_compat::Result<Result<Vec<Choice>>> {
+    pub fn filter(
+        &self,
+        request: Request,
+    ) -> composition_compat::Result<Result<Vec<Choice>>> {
         let choices = if request.cursor == request.text.len()
             && request.text.starts_with('/')
             && !request.text.chars().any(char::is_whitespace)
@@ -87,8 +94,10 @@ impl CompletionPolicy {
                 .commands
                 .into_iter()
                 .filter_map(|command| {
-                    let (rank, _) =
-                        crate::commands::matcher::matches(&request.text, &command.name)?;
+                    let (rank, _) = crate::commands::matcher::matches(
+                        &request.text,
+                        &command.name,
+                    )?;
                     Some((rank, command))
                 })
                 .collect::<Vec<_>>();
@@ -106,7 +115,12 @@ impl CompletionPolicy {
         Ok(Ok(choices))
     }
 }
-#[derive(Clone, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
 #[component_value(name = "ui.completion.request", version = 3)]
 #[serde(deny_unknown_fields)]
 /// 固定文本、字节光标和同一目录快照的候选请求
@@ -132,7 +146,10 @@ pub struct Choice {
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("候选组件：{error}"))
 }
-pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+) -> Result<()> {
     application
         .install_in::<CompletionPolicy>(root, CompletionPolicyInputs {})
         .await
@@ -228,8 +245,13 @@ pub(super) async fn refresh(
         let command = request
             .commands
             .iter()
-            .find(|command| command.name == choice.name && command.generation == choice.generation)
-            .ok_or_else(|| Error::InvalidOutput("候选引用未知或过期命令".into()))?;
+            .find(|command| {
+                command.name == choice.name
+                    && command.generation == choice.generation
+            })
+            .ok_or_else(|| {
+                Error::InvalidOutput("候选引用未知或过期命令".into())
+            })?;
         commands.push(command.clone());
     }
     let mut state = state.borrow_mut();
@@ -297,8 +319,10 @@ async fn project(
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = CompletionPolicyClient::new(object, scope.context()).map_err(bridge)?;
-        let choices = client.filter(request.clone()).await.map_err(bridge)??;
+        let client = CompletionPolicyClient::new(object, scope.context())
+            .map_err(bridge)?;
+        let choices =
+            client.filter(request.clone()).await.map_err(bridge)??;
         Ok((choices, owner))
     }
     .await;

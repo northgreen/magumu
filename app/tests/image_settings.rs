@@ -49,5 +49,8 @@ fn image_configuration_schema_and_runtime_agree() {
         .unwrap()
         .validate(&root)
         .unwrap();
-    magumu_agent::Config::parse(&discovery::startup_document(&root).to_string()).unwrap();
+    magumu_agent::Config::parse(
+        &discovery::startup_document(&root).to_string(),
+    )
+    .unwrap();
 }

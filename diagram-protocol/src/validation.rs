@@ -80,7 +80,8 @@ pub fn validate_grid(request: &Request, text: String) -> Reply {
     let columns = rows.iter().map(|row| row.width()).max().unwrap_or(0);
     if rows.len() > request.options.max_rows as usize
         || columns > request.options.max_columns as usize
-        || rows.len().saturating_mul(columns) > request.options.max_cells as usize
+        || rows.len().saturating_mul(columns)
+            > request.options.max_cells as usize
         || text.chars().any(|c| c.is_control() && c != '\n')
     {
         return Reply::failed(

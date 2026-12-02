@@ -18,7 +18,8 @@ impl Model for BarrierModel {
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>> {
         let first = self.first.replace(false);
-        let (entered, release, write) = (self.entered.clone(), self.release.clone(), self.write);
+        let (entered, release, write) =
+            (self.entered.clone(), self.release.clone(), self.write);
         Box::pin(async move {
             if first {
                 entered.notify_one();
@@ -62,7 +63,10 @@ fn barrier(write: bool) -> (Rc<dyn Model>, Rc<Notify>, Rc<Notify>) {
         release,
     )
 }
-async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn wait(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
@@ -233,19 +237,20 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
             let root = tempfile::tempdir().unwrap();
             std::fs::write(root.path().join("file"), "before").unwrap();
             let (child, entered, release) = barrier(true);
-            let parent: Rc<dyn Model> = Rc::new(ScriptedModel(std::cell::RefCell::new(
-                std::collections::VecDeque::from([Ok(vec![
-                    ModelEvent::Call(ToolCall {
-                        id: "spawn".into(),
-                        name: "subagent".into(),
-                        arguments: serde_json::json!({
-                            "role": "child", "model": "child",
-                            "tools": ["fs.patch"], "prompt": "write file",
+            let parent: Rc<dyn Model> =
+                Rc::new(ScriptedModel(std::cell::RefCell::new(
+                    std::collections::VecDeque::from([Ok(vec![
+                        ModelEvent::Call(ToolCall {
+                            id: "spawn".into(),
+                            name: "subagent".into(),
+                            arguments: serde_json::json!({
+                                "role": "child", "model": "child",
+                                "tools": ["fs.patch"], "prompt": "write file",
+                            }),
                         }),
-                    }),
-                    ModelEvent::Finished,
-                ])]),
-            )));
+                        ModelEvent::Finished,
+                    ])]),
+                )));
             let mut config = Config::demo();
             let mut child_role = config.roles[0].clone();
             child_role.name = "child".into();
@@ -255,7 +260,10 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
             let _registrations = tools.builtins().unwrap();
             let client = start(
                 config,
-                BTreeMap::from([("parent".into(), parent), ("child".into(), child)]),
+                BTreeMap::from([
+                    ("parent".into(), parent),
+                    ("child".into(), child),
+                ]),
                 tools,
                 Journal::memory(),
                 Snapshot::default(),
@@ -287,7 +295,9 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
                     snapshot
                         .turns
                         .iter()
-                        .map(|(id, turn)| { (id, &turn.execution.state, &turn.execution.error) })
+                        .map(|(id, turn)| {
+                            (id, &turn.execution.state, &turn.execution.error)
+                        })
                         .collect::<Vec<_>>(),
                     snapshot
                         .runs
@@ -301,11 +311,14 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
                         .collect::<Vec<_>>(),
                 );
             }
-            let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+            let mut role =
+                client.snapshot().await.unwrap().roles["implementer"].clone();
             role.write = false;
             client.command(Command::UpdateRole(role)).await.unwrap();
             release.notify_one();
-            let snapshot = wait(&client, |s| s.turns[&turn].execution.state.terminal()).await;
+            let snapshot =
+                wait(&client, |s| s.turns[&turn].execution.state.terminal())
+                    .await;
             assert_eq!(
                 std::fs::read_to_string(root.path().join("file")).unwrap(),
                 "before"
@@ -314,10 +327,12 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
                 tool.name == "fs.patch"
                     && matches!(
                         &tool.error,
-                        Some(Error::PermissionRejected(permission::PermissionDenied {
-                            kind: permission::DenialKind::HardBoundary,
-                            ..
-                        }))
+                        Some(Error::PermissionRejected(
+                            permission::PermissionDenied {
+                                kind: permission::DenialKind::HardBoundary,
+                                ..
+                            }
+                        ))
                     )
             }));
             assert!(snapshot.tasks.is_empty());

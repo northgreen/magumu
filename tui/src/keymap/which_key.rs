@@ -43,7 +43,8 @@ impl WhichKeySettings {
             || !(5..=80).contains(&self.height)
         {
             return Err(magumu_agent::Error::Configuration(
-                "which_key: delay_ms须为0–60000，width为16–240，height为5–80".into(),
+                "which_key: delay_ms须为0–60000，width为16–240，height为5–80"
+                    .into(),
             ));
         }
         Ok(())

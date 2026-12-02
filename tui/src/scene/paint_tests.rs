@@ -9,7 +9,8 @@ fn clipped_cached_frame_keeps_neighbor_cells_and_whole_graphemes() {
     source[(2, 0)].set_symbol("界");
     source[(4, 0)].set_symbol("中");
     source[(6, 0)].set_symbol("Z");
-    let mut target = Buffer::filled(Rect::new(0, 0, 8, 1), ratatui::buffer::Cell::new("│"));
+    let mut target =
+        Buffer::filled(Rect::new(0, 0, 8, 1), ratatui::buffer::Cell::new("│"));
     copy_cells(&source, &mut target, Rect::new(3, 0, 2, 1));
     assert_eq!(target[(2, 0)].symbol(), "│");
     assert_eq!(target[(3, 0)].symbol(), " ");

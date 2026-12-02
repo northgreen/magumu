@@ -25,11 +25,15 @@ pub(super) fn strip_comments(text: &str) -> Result<String> {
             b'/' if !quoted && bytes.get(index + 1) == Some(&b'*') => {
                 let start = index;
                 index += 2;
-                while index + 1 < bytes.len() && &bytes[index..index + 2] != b"*/" {
+                while index + 1 < bytes.len()
+                    && &bytes[index..index + 2] != b"*/"
+                {
                     index += 1;
                 }
                 if index + 1 >= bytes.len() {
-                    return Err(Error::Configuration("Pi JSON注释未闭合".into()));
+                    return Err(Error::Configuration(
+                        "Pi JSON注释未闭合".into(),
+                    ));
                 }
                 index += 2;
                 for byte in &mut bytes[start..index] {
@@ -43,5 +47,6 @@ pub(super) fn strip_comments(text: &str) -> Result<String> {
         }
         index += 1;
     }
-    String::from_utf8(bytes).map_err(|_| Error::Configuration("Pi JSON不是UTF-8".into()))
+    String::from_utf8(bytes)
+        .map_err(|_| Error::Configuration("Pi JSON不是UTF-8".into()))
 }

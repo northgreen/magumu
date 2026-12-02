@@ -42,7 +42,12 @@ impl Ui {
             self.scroll_animated(id, None, delta);
         }
     }
-    pub(crate) fn scroll_animated(&mut self, id: WindowId, point: Option<(u16, u16)>, delta: i32) {
+    pub(crate) fn scroll_animated(
+        &mut self,
+        id: WindowId,
+        point: Option<(u16, u16)>,
+        delta: i32,
+    ) {
         let settings = self.keymaps.config.scroll.unwrap_or_default();
         if !settings.enabled || settings.reduced_motion {
             self.finish_scroll(id);
@@ -77,7 +82,8 @@ impl Ui {
         let target = moving.motion.target;
         // follow表示用户的尾部意图；Prepare在运动期间只更新目标。
         if target != current {
-            self.desktop.viewport_mut(id).unwrap().follow = conversation && target == limit;
+            self.desktop.viewport_mut(id).unwrap().follow =
+                conversation && target == limit;
         }
         if !moving.motion.active() {
             self.scroll_motions.remove(&(id, buffer, None));
@@ -90,13 +96,17 @@ impl Ui {
             let Some(window) = self.desktop.window(key.0) else {
                 continue;
             };
-            if window.buffer != key.1 || window.viewport.selection != moving.page {
+            if window.buffer != key.1
+                || window.viewport.selection != moving.page
+            {
                 continue;
             }
             let Some(content) = self.desktop.buffer(key.1) else {
                 continue;
             };
-            if content.content.provider != moving.owner || content.content.offline {
+            if content.content.provider != moving.owner
+                || content.content.offline
+            {
                 continue;
             }
             if key.2.is_some() {
@@ -134,10 +144,9 @@ impl Ui {
                 continue;
             }
             if window.viewport.selection != moving.page
-                || self
-                    .desktop
-                    .buffer(key.1)
-                    .is_none_or(|b| b.content.provider != moving.owner || b.content.offline)
+                || self.desktop.buffer(key.1).is_none_or(|b| {
+                    b.content.provider != moving.owner || b.content.offline
+                })
             {
                 continue;
             }

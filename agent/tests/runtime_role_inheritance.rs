@@ -125,7 +125,9 @@ impl Model for PausedModel {
         let release = self.release.clone();
         Box::pin(async move {
             if first {
-                assert!(request.tools.iter().any(|tool| tool.name == "test.effect"));
+                assert!(
+                    request.tools.iter().any(|tool| tool.name == "test.effect")
+                );
                 entered.notify_one();
                 tokio::select! {
                     _ = release.notified() => {},
@@ -155,7 +157,11 @@ impl Model for PausedModel {
 
 struct Effect(Rc<Cell<usize>>);
 impl Tool for Effect {
-    fn execute(&self, context: ToolContext, _: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        _: Value,
+    ) -> LocalFuture<Result<Value>> {
         self.0.set(self.0.get() + 1);
         Box::pin(async move {
             std::fs::write(context.workspace.join("effect"), "called")?;
@@ -232,7 +238,10 @@ async fn authorization_scenario(seed: &str, mode: u8) {
             tool.name == "test.effect"
                 && matches!(
                     &tool.error,
-                    Some(Error::PermissionDenied(_) | Error::PermissionRejected(_))
+                    Some(
+                        Error::PermissionDenied(_)
+                            | Error::PermissionRejected(_)
+                    )
                 )
         }),
         "必须记录真实调用的显式授权拒绝：{:?}",

@@ -126,7 +126,9 @@ fn migrate_config(directory: &Path) -> Result<()> {
         .as_object_mut()
         .ok_or_else(|| invalid("配置须为对象"))?;
     root.remove("version");
-    if let Some(providers) = root.get_mut("providers").and_then(|v| v.as_array_mut()) {
+    if let Some(providers) =
+        root.get_mut("providers").and_then(|v| v.as_array_mut())
+    {
         for provider in providers {
             if let Some(provider) = provider.as_object_mut() {
                 provider.remove("adapter_version");
@@ -175,14 +177,17 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
                 mode_seen = true;
             }
             "--project" if project.is_none() => {
-                project = Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
+                project =
+                    Some(PathBuf::from(arguments.next().ok_or_else(usage)?));
             }
             _ => return Err(usage()),
         }
     }
     let directories = super::UserDirectories::discover()?;
     let mut entries = Vec::new();
-    for destination in [&directories.config, &directories.state, &directories.cache] {
+    for destination in
+        [&directories.config, &directories.state, &directories.cache]
+    {
         let source = legacy_path(destination);
         if source.is_dir() {
             entries.push(Entry {
@@ -201,8 +206,10 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     // macOS/Windows 的 state 位于 config 根内部，仅由父目录事务复制一次。
     let all = entries.clone();
     entries.retain(|entry| {
-        !all.iter()
-            .any(|parent| parent.source != entry.source && entry.source.starts_with(&parent.source))
+        !all.iter().any(|parent| {
+            parent.source != entry.source
+                && entry.source.starts_with(&parent.source)
+        })
     });
     for entry in entries {
         let count = preview(&entry)?;
@@ -214,7 +221,10 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
         );
         if execute {
             let receipt = apply(&entry)?;
-            println!("已验证并发布；原件保留；备份 {}", receipt.backup.display());
+            println!(
+                "已验证并发布；原件保留；备份 {}",
+                receipt.backup.display()
+            );
         }
     }
     Ok(())
@@ -222,9 +232,9 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
 
 fn legacy_path(path: &Path) -> PathBuf {
     let components = path.components().collect::<Vec<_>>();
-    let product = components
-        .iter()
-        .rposition(|part| matches!(part.as_os_str().to_str(), Some("magumu" | ".magumu")));
+    let product = components.iter().rposition(|part| {
+        matches!(part.as_os_str().to_str(), Some("magumu" | ".magumu"))
+    });
     components
         .into_iter()
         .enumerate()

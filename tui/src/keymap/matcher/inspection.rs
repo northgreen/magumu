@@ -55,7 +55,11 @@ impl InputState {
 }
 
 impl Keymaps {
-    pub(super) fn layers(&self, state: &InputState, ctx: &Context) -> Vec<String> {
+    pub(super) fn layers(
+        &self,
+        state: &InputState,
+        ctx: &Context,
+    ) -> Vec<String> {
         let mut layers = vec![];
         if let Some(hydra) = &state.hydra {
             layers.push(format!("hydra:{hydra}"));
@@ -64,7 +68,9 @@ impl Keymaps {
             self.inherited(transient, &mut layers);
         }
         layers.push(format!("buffer:{}", ctx.key));
-        if let Some(rule) = self.config.buffers.iter().find(|r| r.buffer == ctx.key) {
+        if let Some(rule) =
+            self.config.buffers.iter().find(|r| r.buffer == ctx.key)
+        {
             for mode in &rule.minor_modes {
                 self.inherited(mode, &mut layers);
             }
@@ -87,10 +93,9 @@ impl Keymaps {
         let Some(ctx) = &state.context else {
             return vec![];
         };
-        let layer = state
-            .layer
-            .clone()
-            .or_else(|| state.hydra.as_ref().map(|name| format!("hydra:{name}")));
+        let layer = state.layer.clone().or_else(|| {
+            state.hydra.as_ref().map(|name| format!("hydra:{name}"))
+        });
         let Some(node) = layer
             .as_deref()
             .and_then(|l| self.node(l))
@@ -104,7 +109,11 @@ impl Keymaps {
                 let available = enabled_count(node, ctx, unavailable);
                 (available > 0).then(|| Continuation {
                     key: key.clone(),
-                    label: node.binding.as_ref().map(binding_label).unwrap_or_default(),
+                    label: node
+                        .binding
+                        .as_ref()
+                        .map(binding_label)
+                        .unwrap_or_default(),
                     available,
                     group: node.binding.is_none(),
                 })
@@ -124,9 +133,9 @@ impl Keymaps {
 
     /// Hint delay is finite; drawing the hint needs no continuing timer.
     pub fn hint_due(&self, state: &InputState, delay_ms: u64) -> bool {
-        state
-            .hint_started()
-            .is_some_and(|start| start.elapsed() >= Duration::from_millis(delay_ms))
+        state.hint_started().is_some_and(|start| {
+            start.elapsed() >= Duration::from_millis(delay_ms)
+        })
     }
 
     /// Full compiled directory with active/shadowed status and stable anchors.
@@ -139,7 +148,12 @@ impl Keymaps {
             ("hydra", &self.hydras),
         ] {
             for (name, node) in nodes {
-                self.collect_entries(&format!("{prefix}:{name}"), node, state, &mut rows);
+                self.collect_entries(
+                    &format!("{prefix}:{name}"),
+                    node,
+                    state,
+                    &mut rows,
+                );
             }
         }
         let overridden = self
@@ -147,14 +161,17 @@ impl Keymaps {
             .iter()
             .enumerate()
             .filter_map(|(index, (layer, binding))| {
-                let winner = rows
-                    .iter()
-                    .find(|row| &row.layer == layer && row.binding.keys == binding.keys)?;
+                let winner = rows.iter().find(|row| {
+                    &row.layer == layer && row.binding.keys == binding.keys
+                })?;
                 if winner.binding.origin == binding.origin {
                     return None;
                 }
                 Some(BindingEntry {
-                    identity: format!("{}\0overridden:{index}", winner.identity),
+                    identity: format!(
+                        "{}\0overridden:{index}",
+                        winner.identity
+                    ),
                     layer: layer.clone(),
                     binding: binding.clone(),
                     status: BindingStatus::Shadowed(format!(
@@ -176,8 +193,9 @@ impl Keymaps {
     pub(crate) fn record_sources(&mut self, configs: &[super::Config]) {
         self.sources.clear();
         for config in configs {
-            self.sources
-                .extend(config.global.iter().cloned().map(|b| ("global".into(), b)));
+            self.sources.extend(
+                config.global.iter().cloned().map(|b| ("global".into(), b)),
+            );
             for (name, mode) in &config.modes {
                 self.sources.extend(
                     mode.bindings
@@ -227,7 +245,12 @@ impl Keymaps {
         }
     }
 
-    fn binding_status(&self, layer: &str, binding: &Binding, state: &InputState) -> BindingStatus {
+    fn binding_status(
+        &self,
+        layer: &str,
+        binding: &Binding,
+        state: &InputState,
+    ) -> BindingStatus {
         if binding.unbind {
             return BindingStatus::Unbound;
         }
@@ -287,7 +310,9 @@ fn enabled_count(
         !b.unbind
             && b.when.matches(ctx)
             && match b.target() {
-                Ok(super::super::Target::Action(action, _)) => !unavailable.contains_key(&action),
+                Ok(super::super::Target::Action(action, _)) => {
+                    !unavailable.contains_key(&action)
+                }
                 _ => true,
             }
     })) + node
@@ -307,5 +332,7 @@ pub fn binding_label(binding: &Binding) -> String {
         .clone()
         .or_else(|| binding.hydra.as_ref().map(|h| format!("Hydra: {h}")))
         .or_else(|| binding.mode.as_ref().map(|m| format!("Mode: {m}")))
-        .unwrap_or_else(|| if binding.unbind { "unbind" } else { "consume" }.into())
+        .unwrap_or_else(|| {
+            if binding.unbind { "unbind" } else { "consume" }.into()
+        })
 }

@@ -34,7 +34,11 @@ struct State {
 }
 impl Endpoint {
     /// 注入可信宿主已拥有的管道；用于 stdio 与回环验收。
-    pub fn streams(app: &magumu_agent::Application, reader: Reader, writer: Writer) -> Rc<Self> {
+    pub fn streams(
+        app: &magumu_agent::Application,
+        reader: Reader,
+        writer: Writer,
+    ) -> Rc<Self> {
         Rc::new(Self(Rc::new(State {
             io: tokio::sync::Mutex::new(Io { reader, writer }),
             child: tokio::sync::Mutex::new(None),
@@ -71,14 +75,18 @@ impl Endpoint {
         command
             .args(&config.args)
             .env_clear()
-            .current_dir(std::path::PathBuf::try_from(input.workspace.clone()).map_err(foreign)?)
+            .current_dir(
+                std::path::PathBuf::try_from(input.workspace.clone())
+                    .map_err(foreign)?,
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         for (target, source) in &config.env {
-            let value = std::env::var_os(source)
-                .ok_or_else(|| Error::Configuration("外部Agent显式环境引用缺失".into()))?;
+            let value = std::env::var_os(source).ok_or_else(|| {
+                Error::Configuration("外部Agent显式环境引用缺失".into())
+            })?;
             command.env(target, value);
         }
         #[cfg(unix)]
@@ -87,14 +95,17 @@ impl Endpoint {
         let pid = process
             .id()
             .ok_or_else(|| Error::Protocol("子进程无PID".into()))?;
-        let lease = match magumu_agent::resources::external_child(app, input.run, pid).await {
-            Ok(lease) => lease,
-            Err(error) => {
-                let _ = process.start_kill();
-                process.wait().await?;
-                return Err(error);
-            }
-        };
+        let lease =
+            match magumu_agent::resources::external_child(app, input.run, pid)
+                .await
+            {
+                Ok(lease) => lease,
+                Err(error) => {
+                    let _ = process.start_kill();
+                    process.wait().await?;
+                    return Err(error);
+                }
+            };
         let reader = Box::pin(
             process
                 .stdout

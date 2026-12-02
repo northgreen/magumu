@@ -5,7 +5,8 @@
 use super::desktop::{InputAction, InputReply};
 use crate::{Ui, View};
 use composition_compat::{
-    Contract, ExportObject, GuestContext, LocalExecutor, Object, component_interface,
+    Contract, ExportObject, GuestContext, LocalExecutor, Object,
+    component_interface,
 };
 use magumu_agent::{Application, Error};
 use std::{cell::RefCell, rc::Rc};
@@ -178,10 +179,15 @@ impl Control {
         self.state.borrow_mut().commands_dirty = true;
         Ok(())
     }
-    pub fn snapshot(&self) -> composition_compat::Result<super::DesktopSnapshot> {
+    pub fn snapshot(
+        &self,
+    ) -> composition_compat::Result<super::DesktopSnapshot> {
         Ok(super::snapshot::capture(&self.state.borrow()))
     }
-    pub fn completion_offline(&self, caller: GuestContext) -> composition_compat::Result<()> {
+    pub fn completion_offline(
+        &self,
+        caller: GuestContext,
+    ) -> composition_compat::Result<()> {
         let mut state = self.state.borrow_mut();
         if state.completion_owner == Some(caller.identity()) {
             state.completion_owner = None;
@@ -200,7 +206,9 @@ impl Control {
         let commands = state
             .commands
             .iter()
-            .filter(|command| command.name != name || command.generation != generation)
+            .filter(|command| {
+                command.name != name || command.generation != generation
+            })
             .cloned()
             .collect();
         state.set_commands(commands);
@@ -233,7 +241,9 @@ impl Control {
         &self,
         request: CommandInput,
     ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
-        if let Err(error) = validate_input_target(&self.state.borrow(), &request) {
+        if let Err(error) =
+            validate_input_target(&self.state.borrow(), &request)
+        {
             return Ok(Err(error));
         }
         if request.text.split_whitespace().next() == Some("/inspect") {
@@ -256,7 +266,9 @@ impl Control {
         input: InputAction,
     ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
         // 滚轮不改草稿、命令或正文，避开目录查询及完整内容准备通知。
-        match crate::embedded_terminal::dispatch(&self.state, input.clone()).await {
+        match crate::embedded_terminal::dispatch(&self.state, input.clone())
+            .await
+        {
             Ok(true) => {
                 super::desktop::touch(&self.changes);
                 return Ok(Ok(reply(&self.state.borrow(), None)));
@@ -303,7 +315,8 @@ impl Control {
             super::desktop::touch(&self.changes);
             return Ok(response);
         }
-        let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
+        let notify =
+            !matches!(input, InputAction::Prepare { .. } | InputAction::State);
         super::argument_completion::schedule(
             &self.application,
             &self.root,
@@ -313,11 +326,17 @@ impl Control {
         self.refresh_commands().await?;
         if matches!(
             input,
-            InputAction::Key(_) | InputAction::Prepare { .. } | InputAction::Mouse(_)
+            InputAction::Key(_)
+                | InputAction::Prepare { .. }
+                | InputAction::Mouse(_)
         ) {
-            super::completion::refresh(&self.application, &self.root, &self.state)
-                .await
-                .map_err(foreign)?;
+            super::completion::refresh(
+                &self.application,
+                &self.root,
+                &self.state,
+            )
+            .await
+            .map_err(foreign)?;
         }
         let failure_action = match &input {
             InputAction::Invoke { action, .. } => Some(action.clone()),
@@ -325,7 +344,8 @@ impl Control {
             InputAction::Mouse(_) => Some("mouse".into()),
             _ => None,
         };
-        let notification_revision = self.state.borrow().failure_notification_revision();
+        let notification_revision =
+            self.state.borrow().failure_notification_revision();
         let output = match input {
             InputAction::Invoke { action, args } => {
                 super::action_dispatch::invoke(
@@ -349,7 +369,9 @@ impl Control {
             .map(|_| reply(&self.state.borrow(), None)),
             InputAction::Key(key) => self.key(key).await,
             InputAction::Mouse(event) => mouse(self, event),
-            input => super::desktop::dispatch(&mut self.state.borrow_mut(), input),
+            input => {
+                super::desktop::dispatch(&mut self.state.borrow_mut(), input)
+            }
         };
         if notify {
             if let (Some(action), Err(error)) = (failure_action, &output) {
@@ -360,7 +382,9 @@ impl Control {
             }
             super::desktop::touch(&self.changes);
         }
-        if let Err(error) = crate::embedded_terminal::reconcile_closed(&self.state).await {
+        if let Err(error) =
+            crate::embedded_terminal::reconcile_closed(&self.state).await
+        {
             return Ok(Err(error));
         }
         Ok(output)
@@ -378,7 +402,8 @@ impl Control {
             .await?
             .is_some()
         {
-            super::command_registry::snapshot(&self.application, &self.root).await
+            super::command_registry::snapshot(&self.application, &self.root)
+                .await
         } else {
             Err(Error::Unknown("命令目录离线".into()))
         };
@@ -395,7 +420,10 @@ impl Control {
     }
 }
 impl Control {
-    async fn key(&self, key: crossterm::event::KeyEvent) -> magumu_agent::Result<InputReply> {
+    async fn key(
+        &self,
+        key: crossterm::event::KeyEvent,
+    ) -> magumu_agent::Result<InputReply> {
         let plan = crate::keys::resolve(&mut self.state.borrow_mut(), key);
         let Some((action, args)) = plan else {
             return Ok(reply(&self.state.borrow(), None));
@@ -426,7 +454,8 @@ impl Control {
                     drop(tasks);
                     drop(ui);
                     let mut ui = self.state.borrow_mut();
-                    ui.message = "已取消动作等待；已开始的操作按调用租约收尾".into();
+                    ui.message =
+                        "已取消动作等待；已开始的操作按调用租约收尾".into();
                     return Ok(reply(&ui, None));
                 }
             }
@@ -450,7 +479,11 @@ impl Control {
             .await;
         }
         if action == "edit.submit" {
-            let outcome = crate::actions::execute(&mut self.state.borrow_mut(), &action, &args)?;
+            let outcome = crate::actions::execute(
+                &mut self.state.borrow_mut(),
+                &action,
+                &args,
+            )?;
             return match outcome {
                 crate::actions::Outcome::Submit(text) => {
                     if let Some(name) = text
@@ -467,12 +500,19 @@ impl Control {
                             serde_json::json!({"text":text}),
                         )
                     } else {
-                        execute_text(&self.application, &self.root, &self.state, text).await
+                        execute_text(
+                            &self.application,
+                            &self.root,
+                            &self.state,
+                            text,
+                        )
+                        .await
                     }
                 }
-                crate::actions::Outcome::Done(command) => {
-                    Ok(reply(&self.state.borrow(), command.map(|command| *command)))
-                }
+                crate::actions::Outcome::Done(command) => Ok(reply(
+                    &self.state.borrow(),
+                    command.map(|command| *command),
+                )),
                 _ => Err(Error::InvalidTransition("无效提交动作".into())),
             };
         }
@@ -487,11 +527,9 @@ impl Control {
             );
         }
         if matches!(action.as_str(), "candidate.accept" | "candidate.submit")
-            && self
-                .state
-                .borrow()
-                .pane_ref()
-                .is_some_and(|pane| pane.completion.requires_validation(&pane.editor))
+            && self.state.borrow().pane_ref().is_some_and(|pane| {
+                pane.completion.requires_validation(&pane.editor)
+            })
         {
             return super::action_dispatch::schedule(
                 &self.application,
@@ -519,8 +557,14 @@ impl Control {
                 args,
             );
         }
-        super::action_dispatch::invoke(&self.application, &self.root, &self.state, &action, args)
-            .await
+        super::action_dispatch::invoke(
+            &self.application,
+            &self.root,
+            &self.state,
+            &action,
+            args,
+        )
+        .await
     }
     pub fn export(
         self,
@@ -544,12 +588,18 @@ fn mouse(
         return Ok(reply(&control.state.borrow(), None));
     }
     let click = if event.kind == MouseEventKind::Down(MouseButton::Left) {
-        super::scene_actions::hit(&control.state.borrow(), event.column, event.row)
+        super::scene_actions::hit(
+            &control.state.borrow(),
+            event.column,
+            event.row,
+        )
     } else {
         None
     };
-    let response =
-        super::desktop::dispatch(&mut control.state.borrow_mut(), InputAction::Mouse(event))?;
+    let response = super::desktop::dispatch(
+        &mut control.state.borrow_mut(),
+        InputAction::Mouse(event),
+    )?;
     if let Some(click) = click {
         if !click.target.valid(&control.state.borrow()) {
             return Err(magumu_agent::Error::InvalidTransition(
@@ -604,7 +654,9 @@ pub(super) async fn execute_command(
         return Ok(reply(&state, command));
     }
     let request = capture_command(&state.borrow(), text)?;
-    let output = super::command_registry::execute(application, root, request.clone()).await?;
+    let output =
+        super::command_registry::execute(application, root, request.clone())
+            .await?;
     match output {
         super::command_registry::Execution::UserText(text) => {
             let mut state = state.borrow_mut();
@@ -661,7 +713,9 @@ fn capture_command(
         .commands
         .iter()
         .find(|spec| spec.name == name)
-        .ok_or_else(|| Error::InvalidArguments(format!("命令不存在或已卸载：{name}")))?;
+        .ok_or_else(|| {
+            Error::InvalidArguments(format!("命令不存在或已卸载：{name}"))
+        })?;
     let window = state.desktop.focused();
     Ok(super::command_registry::Invocation {
         text,
@@ -679,7 +733,8 @@ fn validate_command_target(
     request: &super::command_registry::Invocation,
 ) -> magumu_agent::Result<()> {
     let window = state.desktop.focused();
-    let buffer = window.and_then(|id| state.desktop.window(id).map(|view| view.buffer.0));
+    let buffer = window
+        .and_then(|id| state.desktop.window(id).map(|view| view.buffer.0));
     let name = request.text.split_whitespace().next().unwrap_or("");
     let same_command = state
         .commands
@@ -696,7 +751,10 @@ fn validate_command_target(
     }
     Ok(())
 }
-fn validate_input_target(state: &Ui, request: &CommandInput) -> magumu_agent::Result<()> {
+fn validate_input_target(
+    state: &Ui,
+    request: &CommandInput,
+) -> magumu_agent::Result<()> {
     if state.desktop.focused().map(|id| id.0) != request.window
         || state
             .desktop
@@ -712,7 +770,10 @@ fn validate_input_target(state: &Ui, request: &CommandInput) -> magumu_agent::Re
     }
     Ok(())
 }
-pub(super) fn reply(state: &Ui, command: Option<magumu_agent::Command>) -> InputReply {
+pub(super) fn reply(
+    state: &Ui,
+    command: Option<magumu_agent::Command>,
+) -> InputReply {
     let auto_assign = if state.auto_assign
         && matches!(
             command,

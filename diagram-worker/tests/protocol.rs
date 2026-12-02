@@ -17,7 +17,8 @@ fn worker(input: &[u8]) -> std::process::Output {
 
 #[test]
 fn cargo_worker_renders_cjk_over_versioned_protocol() {
-    let output = worker("NEXT-DIAGRAM/1\nmindmap\n root((中文))\n  branch".as_bytes());
+    let output =
+        worker("NEXT-DIAGRAM/1\nmindmap\n root((中文))\n  branch".as_bytes());
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.starts_with("NEXT-DIAGRAM/1\nOK\n"), "{text}");
@@ -39,7 +40,8 @@ fn cargo_worker_rejects_wrong_protocol_and_invalid_utf8() {
 
 #[test]
 fn cargo_worker_reports_syntax_failure_without_partial_grid() {
-    let output = worker(b"NEXT-DIAGRAM/1\nflowchart TD\n A-->B\n THIS IS INVALID !!!");
+    let output =
+        worker(b"NEXT-DIAGRAM/1\nflowchart TD\n A-->B\n THIS IS INVALID !!!");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"NEXT-DIAGRAM/1\nERR syntax\n");
 }

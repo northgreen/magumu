@@ -9,7 +9,9 @@ mod support;
 
 use composition_compat::{ExportObject, ObjectRef, component_interface};
 use fixture::Fixture;
-use magumu_tui::components::tool_presenters::{self, ToolPresenterRegistryClient};
+use magumu_tui::components::tool_presenters::{
+    self, ToolPresenterRegistryClient,
+};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 #[tokio::test]
@@ -107,7 +109,8 @@ async fn verify_slow_presenter() {
     .export(&fixture.app.executor(), scope.context())
     .unwrap();
     let registry = scope.require(tool_presenters::INTERFACE).await.unwrap();
-    let registry = ToolPresenterRegistryClient::new(registry, scope.context()).unwrap();
+    let registry =
+        ToolPresenterRegistryClient::new(registry, scope.context()).unwrap();
     let tool = scope.require(&fixture.binding_interface()).await.unwrap();
     registry
         .register(
@@ -149,7 +152,9 @@ async fn verify_native_replacement() {
     let directory = tempfile::tempdir().unwrap();
 
     for version in ["NATIVE_READABLE_V1", "NATIVE_READABLE_V2"] {
-        let path = native::compile_presenter(directory.path(), &fixture.spec, version).await;
+        let path =
+            native::compile_presenter(directory.path(), &fixture.spec, version)
+                .await;
         assert_eq!(
             original_binary,
             std::fs::read(&binary).unwrap(),
@@ -162,7 +167,9 @@ async fn verify_native_replacement() {
 async fn verify_native_version(fixture: &Fixture, path: &Path, version: &str) {
     // SAFETY: path位于本测试独占的TempDir，产物由本仓库ABI夹具刚编译生成；
     // 库句柄/对象持有代码租约，下方先关闭实例并释放对象后才尝试卸载。
-    let library = unsafe { composition_native::NativeLibrary::open_versioned(path) }.unwrap();
+    let library =
+        unsafe { composition_native::NativeLibrary::open_versioned(path) }
+            .unwrap();
     let scope = fixture.presenter_scope("late.native-presenter").await;
     let object = library
         .object(&fixture.app.executor(), scope.context())
@@ -185,7 +192,8 @@ async fn assert_native_output(fixture: &Fixture, version: &str) {
     fixture.open_details().await;
     let detail = fixture.refresh().await;
     assert!(
-        detail.contains(&format!("{version} DETAIL")) && detail.contains("RAW_ONLY"),
+        detail.contains(&format!("{version} DETAIL"))
+            && detail.contains("RAW_ONLY"),
         "{detail}"
     );
     fixture.close_details().await;

@@ -17,7 +17,8 @@ async fn default_and_null_limits_use_model_cap_in_actual_requests() {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
-        for explicit in [None, Some(serde_json::Value::Null), Some(json!(1024))] {
+        for explicit in [None, Some(serde_json::Value::Null), Some(json!(1024))]
+        {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let expected = if explicit.as_ref().is_some_and(|v| v.is_number()) {
@@ -33,18 +34,25 @@ async fn default_and_null_limits_use_model_cap_in_actual_requests() {
                     let n = socket.read(&mut block).await.unwrap();
                     assert!(n > 0);
                     bytes.extend_from_slice(&block[..n]);
-                    if let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") {
+                    if let Some(end) =
+                        bytes.windows(4).position(|b| b == b"\r\n\r\n")
+                    {
                         let len = String::from_utf8_lossy(&bytes[..end])
                             .lines()
                             .find_map(|l| {
                                 l.to_lowercase()
                                     .strip_prefix("content-length:")
-                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                                    .and_then(|v| {
+                                        v.trim().parse::<usize>().ok()
+                                    })
                             })
                             .unwrap();
                         if bytes.len() >= end + 4 + len {
                             let body: serde_json::Value =
-                                serde_json::from_slice(&bytes[end + 4..end + 4 + len]).unwrap();
+                                serde_json::from_slice(
+                                    &bytes[end + 4..end + 4 + len],
+                                )
+                                .unwrap();
                             assert_eq!(body["max_tokens"], expected);
                             break;
                         }
@@ -125,7 +133,8 @@ async fn default_and_null_limits_use_model_cap_in_actual_requests() {
 }
 
 #[tokio::test]
-async fn component_end_metadata_is_saved_in_history_and_request_without_finished_marker() {
+async fn component_end_metadata_is_saved_in_history_and_request_without_finished_marker()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -141,16 +150,20 @@ async fn component_end_metadata_is_saved_in_history_and_request_without_finished
                 reason: reason.clone(),
                 raw_reason: Some("provider_specific_reason".into()),
             };
-            let script = ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-                ModelEvent::Text("preserved reply".into()),
-                ModelEvent::End(finish.clone()),
-            ])])));
+            let script =
+                ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+                    ModelEvent::Text("preserved reply".into()),
+                    ModelEvent::End(finish.clone()),
+                ])])));
             let dir = tempfile::tempdir().unwrap();
             let journal = dir.path().join("journal.jsonl");
             let (file, snapshot) = Journal::open(&journal).unwrap();
             let client = start(
                 Config::demo(),
-                BTreeMap::from([("test".into(), Rc::new(script) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(script) as Rc<dyn Model>,
+                )]),
                 Tools::default(),
                 file,
                 snapshot,
@@ -189,7 +202,10 @@ async fn component_end_metadata_is_saved_in_history_and_request_without_finished
             let run = state.runs.values().next().unwrap();
             assert!(state.tasks.is_empty());
             assert_eq!(run.subject, ExecutionSubject::ConversationTurn(task));
-            assert_eq!(run.requests.last().unwrap().finish, Some(finish.clone()));
+            assert_eq!(
+                run.requests.last().unwrap().finish,
+                Some(finish.clone())
+            );
             let session = &state.sessions[&state.agents[&agent].session];
             let message = session.messages.last().unwrap();
             assert_eq!(message.content, "preserved reply");
@@ -197,7 +213,8 @@ async fn component_end_metadata_is_saved_in_history_and_request_without_finished
             assert_eq!(
                 run.state,
                 match reason {
-                    StopReason::Stop | StopReason::ToolUse => RunState::Completed,
+                    StopReason::Stop | StopReason::ToolUse =>
+                        RunState::Completed,
                     StopReason::Aborted => RunState::Cancelled,
                     _ => RunState::Failed,
                 }
@@ -217,13 +234,14 @@ async fn incomplete_end_only_component_cannot_commit_summary() {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
-        let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-            ModelEvent::Text("incomplete summary".into()),
-            ModelEvent::End(ModelFinish {
-                reason: StopReason::Length,
-                raw_reason: Some("length".into()),
-            }),
-        ])]))));
+        let model =
+            Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+                ModelEvent::Text("incomplete summary".into()),
+                ModelEvent::End(ModelFinish {
+                    reason: StopReason::Length,
+                    raw_reason: Some("length".into()),
+                }),
+            ])]))));
         let session = Session {
             recovery: RecoveryState::default(),
             id: 1,

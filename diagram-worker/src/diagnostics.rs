@@ -26,11 +26,13 @@ impl Subscriber for WarningProbe {
 pub(super) fn render(source: &str) -> Result<String, super::Failure> {
     let warned = Arc::new(AtomicBool::new(false));
     figurehead::plugins::flowchart::clear_warnings();
-    let result = tracing::subscriber::with_default(WarningProbe(warned.clone()), || {
-        super::flowchart::render(source).unwrap_or_else(|| {
-            figurehead::render(source).map_err(|_| super::Failure::InvalidSource)
-        })
-    });
+    let result =
+        tracing::subscriber::with_default(WarningProbe(warned.clone()), || {
+            super::flowchart::render(source).unwrap_or_else(|| {
+                figurehead::render(source)
+                    .map_err(|_| super::Failure::InvalidSource)
+            })
+        });
     let skipped = !figurehead::plugins::flowchart::take_warnings().is_empty();
     if skipped || warned.load(Ordering::Acquire) {
         return Err(super::Failure::InvalidSource);

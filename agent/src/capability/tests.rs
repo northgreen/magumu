@@ -107,8 +107,10 @@ fn unknown_cycle_depth_conflict_and_reserved_namespace_fail() {
 fn external_identity_is_explicit_and_never_grants_members() {
     let role = role(&["mcp.server"], &["fs.read"]);
     assert!(validate_config(&[], &[], std::slice::from_ref(&role)).is_err());
-    validate_config(&[], &["mcp.server".into()], std::slice::from_ref(&role)).unwrap();
-    let directory = Directory::with_external(&[], &["mcp.server".into()]).unwrap();
+    validate_config(&[], &["mcp.server".into()], std::slice::from_ref(&role))
+        .unwrap();
+    let directory =
+        Directory::with_external(&[], &["mcp.server".into()]).unwrap();
     assert_eq!(directory.resolve(&role).unwrap().names(), ["fs.read"]);
 }
 #[test]

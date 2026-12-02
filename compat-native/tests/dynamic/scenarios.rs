@@ -8,13 +8,17 @@ pub async fn binary_and_capabilities(ctx: &GuestContext, object: &Object) {
         Value::Unsigned(u64::MAX),
         Value::Bytes(vec![0, 128, 255]),
     ]);
-    let Value::List(binary) = object.invoke(ctx, "binary", vec![input]).await.unwrap() else {
+    let Value::List(binary) =
+        object.invoke(ctx, "binary", vec![input]).await.unwrap()
+    else {
         panic!("binary list required")
     };
     assert!(matches!(binary[0], Value::Integer(i64::MIN)));
     assert!(matches!(binary[1], Value::Integer(i64::MAX)));
     assert!(matches!(binary[2], Value::Unsigned(u64::MAX)));
-    assert!(matches!(&binary[3], Value::Bytes(bytes) if bytes == &[0, 128, 255]));
+    assert!(
+        matches!(&binary[3], Value::Bytes(bytes) if bytes == &[0, 128, 255])
+    );
     assert!(matches!(
         object.invoke(ctx, "forged_host", vec![]).await,
         Err(Error::Closed)
@@ -92,7 +96,11 @@ async fn inspect_count(
     Ok(Effect::read(Value::Null))
 }
 
-pub async fn assert_count_zero(runtime: &Runtime, loader: &Loader, name: String) {
+pub async fn assert_count_zero(
+    runtime: &Runtime,
+    loader: &Loader,
+    name: String,
+) {
     let inspect = Rc::new(RefCell::new(None));
     let slot = inspect.clone();
     let service = name.clone();
@@ -114,7 +122,10 @@ async fn save_context(
     Ok(Effect::read(Value::Null))
 }
 
-pub async fn independent_context(runtime: &Runtime, loader: &Loader) -> GuestContext {
+pub async fn independent_context(
+    runtime: &Runtime,
+    loader: &Loader,
+) -> GuestContext {
     let saved = Rc::new(RefCell::new(None));
     let slot = saved.clone();
     let component = loader
@@ -154,7 +165,13 @@ pub async fn failed_cleanup_keeps_code(path: &std::path::Path) {
     let component = loader
         .native(
             definition("faulty-cleanup", vec![], vec![]),
-            move |ctx, _| Box::pin(cause_cleanup_failure(ctx, module.clone(), local.clone())),
+            move |ctx, _| {
+                Box::pin(cause_cleanup_failure(
+                    ctx,
+                    module.clone(),
+                    local.clone(),
+                ))
+            },
         )
         .unwrap();
     runtime.insert(component, View::default()).await.unwrap();

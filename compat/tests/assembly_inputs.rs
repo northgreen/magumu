@@ -1,7 +1,7 @@
 //! 配置纯值编码的往返、歧义、能力与预算边界回归（2026）
 use composition_compat::{
-    ComponentValue, Contract, Effect, Interfaces, Loader, LocalExecutor, Object, Shape, Value,
-    assembly::input_json,
+    ComponentValue, Contract, Effect, Interfaces, Loader, LocalExecutor,
+    Object, Shape, Value, assembly::input_json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -112,7 +112,9 @@ fn ordinary_json_is_data_and_reserved_key_is_unambiguous() {
         panic!("Map")
     };
     assert!(matches!(fields["n"], Value::Unsigned(7)));
-    let value = Value::Map([("$composition_input".into(), Value::String("literal".into()))].into());
+    let value = Value::Map(
+        [("$composition_input".into(), Value::String("literal".into()))].into(),
+    );
     let Value::Map(fields) = round_trip(value) else {
         panic!("Map")
     };
@@ -253,10 +255,11 @@ fn restored_inputs_still_obey_nominal_fields_and_numeric_schema() {
             Err(composition_compat::Error::InvalidValue { .. })
         ));
     }
-    contract.methods.get_mut("inputs").unwrap().arguments = vec![Shape::Integer {
-        signed: true,
-        bits: 8,
-    }];
+    contract.methods.get_mut("inputs").unwrap().arguments =
+        vec![Shape::Integer {
+            signed: true,
+            bits: 8,
+        }];
     let restored = round_trip(Value::Integer(128));
     assert!(matches!(
         contract.check_arguments("inputs", &[restored]),
@@ -343,7 +346,9 @@ async fn real_handle_object_and_transport_cannot_be_serialized() {
             runtime.settle().await.unwrap();
             let context = saved.borrow().clone().unwrap();
             let endpoint = executor
-                .endpoint(|_, _| Box::pin(async { Ok(Effect::read(Value::Null)) }))
+                .endpoint(|_, _| {
+                    Box::pin(async { Ok(Effect::read(Value::Null)) })
+                })
                 .unwrap();
             let object = Object::export(
                 &executor,
@@ -367,7 +372,9 @@ async fn real_handle_object_and_transport_cannot_be_serialized() {
             )
             .unwrap();
             let transport =
-                composition_compat::portable::TransportCapability::new(1, 1, false, None);
+                composition_compat::portable::TransportCapability::new(
+                    1, 1, false, None,
+                );
             for value in [
                 Value::Handle(endpoint),
                 Value::Object(object),

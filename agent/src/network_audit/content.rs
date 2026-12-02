@@ -4,7 +4,9 @@ use super::*;
 use serde_json::Value;
 
 /// 内容采集显式配置；默认关闭，body须显式选择且限定用途。
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptureSettings {
     /// structure仅字段形状；body保留脱敏后的普通正文及完整工具参数。
@@ -60,11 +62,9 @@ impl CaptureSettings {
             || !(1..=67108864).contains(&self.max_total_bytes)
             || self.purposes.len() > 7
             || (self.enabled && self.purposes.is_empty())
-            || self
-                .purposes
-                .iter()
-                .enumerate()
-                .any(|(index, purpose)| self.purposes[..index].contains(purpose))
+            || self.purposes.iter().enumerate().any(|(index, purpose)| {
+                self.purposes[..index].contains(purpose)
+            })
         {
             return Err(Error::Configuration(
                 "network audit capture scope/limit".into(),
@@ -92,7 +92,11 @@ pub enum Direction {
 }
 /// 一个已脱敏JSON片段；具体正文语义由mode声明。
 #[derive(
-    Clone, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
 )]
 #[component_value(name = "network.audit_body_part", version = 1)]
 pub struct BodyPart {
@@ -125,7 +129,8 @@ pub(super) fn project(bytes: &[u8]) -> std::result::Result<String, Failure> {
     let value = parse(bytes)?;
     let mut nodes = 0;
     let protected = redact(&value, 0, &mut nodes)?;
-    let output = serde_json::to_string(&protected).map_err(|_| Failure::InvalidMetadata)?;
+    let output = serde_json::to_string(&protected)
+        .map_err(|_| Failure::InvalidMetadata)?;
     if output.len() > 16384 {
         return Err(Failure::Capacity);
     }
@@ -144,13 +149,18 @@ pub(super) fn project_body(
         return Err(Failure::InvalidMetadata);
     }
     let protected = super::redaction::body(&value, secrets)?;
-    let output = serde_json::to_string(&protected).map_err(|_| Failure::InvalidMetadata)?;
+    let output = serde_json::to_string(&protected)
+        .map_err(|_| Failure::InvalidMetadata)?;
     if output.len() > 65536 {
         return Err(Failure::Capacity);
     }
     Ok(output)
 }
-fn redact(value: &Value, depth: u32, nodes: &mut u32) -> std::result::Result<Value, Failure> {
+fn redact(
+    value: &Value,
+    depth: u32,
+    nodes: &mut u32,
+) -> std::result::Result<Value, Failure> {
     *nodes += 1;
     if depth > 32 || *nodes > 4096 {
         return Err(Failure::Capacity);
@@ -184,7 +194,8 @@ fn redact(value: &Value, depth: u32, nodes: &mut u32) -> std::result::Result<Val
     })
 }
 pub(super) fn parse(bytes: &[u8]) -> std::result::Result<Value, Failure> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Failure::InvalidMetadata)?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| Failure::InvalidMetadata)?;
     crate::Config::parse_document(text).map_err(|_| Failure::InvalidMetadata)
 }
 fn sensitive(key: &str) -> bool {

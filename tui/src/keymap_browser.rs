@@ -21,11 +21,14 @@ impl Ui {
             context: self.input_state.clone(),
             ..Default::default()
         };
-        self.help_lines(250, &self.translation.label(messages::KEYMAP_TITLE), vec![])?;
-        let window = self
-            .desktop
-            .focused()
-            .ok_or_else(|| Error::InvalidTransition("Keymap window missing".into()))?;
+        self.help_lines(
+            250,
+            &self.translation.label(messages::KEYMAP_TITLE),
+            vec![],
+        )?;
+        let window = self.desktop.focused().ok_or_else(|| {
+            Error::InvalidTransition("Keymap window missing".into())
+        })?;
         let buffer = self.desktop.window(window).unwrap().buffer;
         self.desktop
             .update_buffer(buffer, |content| {
@@ -59,10 +62,10 @@ impl Ui {
         }
         match action {
             "keymap.insert" => {
-                let text = args
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| Error::InvalidArguments("keymap.insert.text".into()))?;
+                let text =
+                    args.get("text").and_then(|v| v.as_str()).ok_or_else(
+                        || Error::InvalidArguments("keymap.insert.text".into()),
+                    )?;
                 self.keymap_browser.query.push_str(text);
                 self.keymap_browser.detail = false;
             }
@@ -79,7 +82,11 @@ impl Ui {
                 self.close_focused()?;
                 return Ok(());
             }
-            _ => return Err(Error::InvalidArguments("Unknown Keymap action".into())),
+            _ => {
+                return Err(Error::InvalidArguments(
+                    "Unknown Keymap action".into(),
+                ));
+            }
         }
         self.refresh_keymap_browser();
         Ok(())
@@ -128,13 +135,19 @@ impl Ui {
             .and_then(|a| rows.iter().position(|row| &row.identity == a))
             .unwrap_or(selected.min(rows.len().saturating_sub(1)));
         if let Some(buffer) = self.desktop.buffer_mut(buffer) {
-            buffer.title =
-                messages::keymap_title(&self.translation, &self.keymap_browser.query, rows.len());
+            buffer.title = messages::keymap_title(
+                &self.translation,
+                &self.keymap_browser.query,
+                rows.len(),
+            );
         }
         let mut lines = vec![
             Line::from(vec![
                 Span::styled(
-                    format!("{}: ", self.translation.label(messages::KEYMAP_SEARCH)),
+                    format!(
+                        "{}: ",
+                        self.translation.label(messages::KEYMAP_SEARCH)
+                    ),
                     Style::group("ui.accent"),
                 ),
                 Span::raw(self.keymap_browser.query.clone()),
@@ -149,13 +162,15 @@ impl Ui {
         } else {
             rows.iter()
                 .map(|row| {
-                    ContentItem::new(row_text(&self.translation, row)).style(Style::group(
-                        if matches!(row.status, BindingStatus::Active) {
-                            "ui.accent"
-                        } else {
-                            "ui.muted"
-                        },
-                    ))
+                    ContentItem::new(row_text(&self.translation, row)).style(
+                        Style::group(
+                            if matches!(row.status, BindingStatus::Active) {
+                                "ui.accent"
+                            } else {
+                                "ui.muted"
+                            },
+                        ),
+                    )
                 })
                 .collect::<Vec<_>>()
         };
@@ -218,7 +233,10 @@ fn label(view: &crate::localization::View, row: &BindingEntry) -> String {
         format!("{} · {target}", row.binding.hint)
     }
 }
-fn detail(view: &crate::localization::View, row: &BindingEntry) -> Vec<Line<'static>> {
+fn detail(
+    view: &crate::localization::View,
+    row: &BindingEntry,
+) -> Vec<Line<'static>> {
     let mut lines = row_text(view, row)
         .lines()
         .map(|s| Line::from(s.to_owned()))

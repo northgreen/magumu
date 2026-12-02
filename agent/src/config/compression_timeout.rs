@@ -48,11 +48,13 @@ where
                 return Ok(ms);
             }
             // JSON Schema按数值判断整数，兼容30000.0及3e4这样的整数表示。
-            let value = number
-                .as_f64()
-                .ok_or_else(|| D::Error::custom("compression_timeout_ms须为整数毫秒"))?;
+            let value = number.as_f64().ok_or_else(|| {
+                D::Error::custom("compression_timeout_ms须为整数毫秒")
+            })?;
             if value < 0.0 || value.fract() != 0.0 {
-                return Err(D::Error::custom("compression_timeout_ms须为整数毫秒"));
+                return Err(D::Error::custom(
+                    "compression_timeout_ms须为整数毫秒",
+                ));
             }
             u64::try_from(value as u128).map_err(D::Error::custom)
         })

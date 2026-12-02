@@ -1,12 +1,14 @@
 //! 相同ConfigRef字段通过本地与真实ABI的明确依赖能力槽装配。
 use composition_compat::{
-    ComponentValue, ExportObject, InterfaceId, portable::factory::ComponentModule,
+    ComponentValue, ExportObject, InterfaceId,
+    portable::factory::ComponentModule,
 };
 use composition_config::Definition;
 use composition_host::{
     Application, ComponentAssembly,
     configuration::{
-        self, CONTROL, ConfigurationBinder, ConfigurationControlClient, export_binder_slot,
+        self, CONTROL, ConfigurationBinder, ConfigurationControlClient,
+        export_binder_slot,
     },
 };
 use composition_native::NativeLibrary;
@@ -29,12 +31,17 @@ fn configuration_fields_run_builtin_and_late_compiled_native() {
     );
     let source = format!(
         "{}\n{}",
-        include_str!("../../config/tests/fixtures/configured.rs").replace("//!", "//"),
+        include_str!("../../config/tests/fixtures/configured.rs")
+            .replace("//!", "//"),
         "fn module() -> composition_native::sdk::Module {\n\
          composition_native::sdk::Module::from_component::<Configured>()\n\
          }\ncomposition_native::export_module!(module);",
     );
-    let (path, _) = fixture.build_with_dependencies("configuration", &source, &dependencies);
+    let (path, _) = fixture.build_with_dependencies(
+        "configuration",
+        &source,
+        &dependencies,
+    );
     let library = unsafe { NativeLibrary::open_versioned(path) }.unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -75,7 +82,10 @@ async fn exercise(library: &NativeLibrary, external: bool) {
         control
             .register(
                 Definition::typed::<Settings>(name).unwrap(),
-                composition_compat::Data::from_json(serde_json::json!({"label":label})).unwrap(),
+                composition_compat::Data::from_json(
+                    serde_json::json!({"label":label}),
+                )
+                .unwrap(),
             )
             .await
             .unwrap()

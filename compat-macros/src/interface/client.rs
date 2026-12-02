@@ -5,7 +5,10 @@ use syn::{Ident, Type};
 
 use super::method::Method;
 
-pub(super) fn method(method: &Method<'_>, docs: &[&syn::Attribute]) -> TokenStream {
+pub(super) fn method(
+    method: &Method<'_>,
+    docs: &[&syn::Attribute],
+) -> TokenStream {
     let Method {
         name,
         label,
@@ -33,7 +36,11 @@ pub(super) fn method(method: &Method<'_>, docs: &[&syn::Attribute]) -> TokenStre
     }
 }
 
-pub(super) fn declaration(client: &Ident, ty: &Type, methods: &[TokenStream]) -> TokenStream {
+pub(super) fn declaration(
+    client: &Ident,
+    ty: &Type,
+    methods: &[TokenStream],
+) -> TokenStream {
     let constructors = constructors(ty);
     let binding = binding(client, ty);
     quote! {

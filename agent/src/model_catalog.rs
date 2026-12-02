@@ -3,10 +3,13 @@ mod identity;
 pub(crate) mod resolution;
 use crate::{Error, Result};
 pub use identity::{
-    name_schema, optional_reference_schema, provider_schema, reference_schema, remote_schema,
-    split_reference, valid_model_name, valid_provider_id, valid_remote_id,
+    name_schema, optional_reference_schema, provider_schema, reference_schema,
+    remote_schema, split_reference, valid_model_name, valid_provider_id,
+    valid_remote_id,
 };
-pub use resolution::{FieldOverride, RawModelDeclaration, ResolvedMetadata, resolve_document};
+pub use resolution::{
+    FieldOverride, RawModelDeclaration, ResolvedMetadata, resolve_document,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,7 +18,9 @@ use std::{
 };
 
 /// 可空能力；未知保持 null，价格为 USD/百万 token。
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
     /// 总上下文容量；未知时不能激活模型。
@@ -115,7 +120,9 @@ impl ModelCatalog {
         let file = options.open(path)?;
         let before = file.metadata()?;
         if !before.is_file() || before.len() > 16 * 1024 * 1024 {
-            return Err(Error::Configuration("模型目录须为有界常规文件".into()));
+            return Err(Error::Configuration(
+                "模型目录须为有界常规文件".into(),
+            ));
         }
         use std::io::Read;
         let mut bytes = Vec::new();
@@ -124,13 +131,18 @@ impl ModelCatalog {
             return Err(Error::Configuration("模型目录超过16MiB".into()));
         }
         let after = file.metadata()?;
-        if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        if before.len() != after.len()
+            || before.modified().ok() != after.modified().ok()
+        {
             return Err(Error::Configuration("模型目录在读取期间改变".into()));
         }
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Error::Configuration("目录须为UTF-8".into()))?;
-        let catalog: Self = serde_json::from_value(crate::Config::parse_document(text)?)
-            .map_err(|_| Error::Configuration("模型目录结构或字段类型无效".into()))?;
+        let catalog: Self =
+            serde_json::from_value(crate::Config::parse_document(text)?)
+                .map_err(|_| {
+                    Error::Configuration("模型目录结构或字段类型无效".into())
+                })?;
         catalog.validate()?;
         Ok(catalog)
     }

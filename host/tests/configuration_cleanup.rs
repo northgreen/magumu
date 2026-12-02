@@ -17,7 +17,8 @@ async fn real_cleanup_can_read_the_consumers_frozen_configuration() {
 }
 
 #[tokio::test]
-async fn application_shutdown_keeps_frozen_configuration_available_to_cleanup() {
+async fn application_shutdown_keeps_frozen_configuration_available_to_cleanup()
+{
     exercise(true).await;
 }
 

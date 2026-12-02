@@ -40,7 +40,10 @@ fn setup() -> (Ui, Terminal<TestBackend>) {
     prepare(&mut ui, Rect::new(0, 0, 120, 35));
     (ui, Terminal::new(TestBackend::new(120, 35)).unwrap())
 }
-fn picture(terminal: &mut Terminal<TestBackend>, ui: &Ui) -> ratatui::buffer::Buffer {
+fn picture(
+    terminal: &mut Terminal<TestBackend>,
+    ui: &Ui,
+) -> ratatui::buffer::Buffer {
     terminal.draw(|frame| render(frame, ui)).unwrap();
     terminal.backend().buffer().clone()
 }
@@ -68,7 +71,8 @@ fn focused_keyboard_and_mouse_scrolling_clamp_to_same_bounds() {
         .desktop
         .windows()
         .find(|window| {
-            ui.desktop.buffer(window.buffer).unwrap().content.kind == BufferKind::Conversation
+            ui.desktop.buffer(window.buffer).unwrap().content.kind
+                == BufferKind::Conversation
         })
         .unwrap()
         .id;

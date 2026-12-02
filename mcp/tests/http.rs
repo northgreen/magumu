@@ -21,7 +21,10 @@ impl Fixture {
         let expected = std::env::var(environment).unwrap();
         let child = tokio::process::Command::new("python3")
             .arg("-B")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/http_server.py"))
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/http_server.py"),
+            )
             .arg(root.path())
             .arg(expected)
             .stdout(Stdio::null())
@@ -30,7 +33,8 @@ impl Fixture {
             .spawn()
             .unwrap();
         wait(root.path().join("address")).await;
-        let port = std::fs::read_to_string(root.path().join("address")).unwrap();
+        let port =
+            std::fs::read_to_string(root.path().join("address")).unwrap();
         let settings = HttpSettings {
             endpoint: format!("http://127.0.0.1:{port}/mcp"),
             allow_private: true,
@@ -88,10 +92,8 @@ async fn roundtrip(lifecycle: Lifecycle, initialized: bool) {
         .unwrap();
     if initialized {
         assert_eq!(tools["session"], "fixture-session-2026");
-        assert!(
-            records.iter().any(|record| record["method"] == "DELETE"
-                && record["session"] == "fixture-session-2026")
-        );
+        assert!(records.iter().any(|record| record["method"] == "DELETE"
+            && record["session"] == "fixture-session-2026"));
     } else {
         assert!(
             records
@@ -167,15 +169,18 @@ async fn cancelling_http_tool_notifies_peer_without_replay() {
 #[tokio::test]
 async fn credentials_and_endpoint_policy_fail_before_http() {
     let mut fixture = Fixture::start(Lifecycle::Initialize).await;
-    fixture.settings.bearer_env = Some("MAGUMU_MCP_MISSING_HTTP_BEARER_20261129".into());
+    fixture.settings.bearer_env =
+        Some("MAGUMU_MCP_MISSING_HTTP_BEARER_20261129".into());
     assert!(matches!(
-        Session::connect_http(&fixture.settings, &CancellationToken::new()).await,
+        Session::connect_http(&fixture.settings, &CancellationToken::new())
+            .await,
         Err(Error::MissingEnvironment(_))
     ));
     fixture.settings.bearer_env = None;
     fixture.settings.allow_private = false;
     assert!(matches!(
-        Session::connect_http(&fixture.settings, &CancellationToken::new()).await,
+        Session::connect_http(&fixture.settings, &CancellationToken::new())
+            .await,
         Err(Error::InvalidSettings)
     ));
     assert!(fixture.records().is_empty());
@@ -205,7 +210,8 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
             .await
             .unwrap();
             let (port, worker) = magumu_mcp::audit::Port::install(app.clone());
-            let inner = magumu_mcp::http::client(&fixture.settings).await.unwrap();
+            let inner =
+                magumu_mcp::http::client(&fixture.settings).await.unwrap();
             let session = Session::connect_http_with_client(
                 &fixture.settings,
                 magumu_mcp::audit_client::Audited { inner, port },
@@ -235,8 +241,8 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
                     .iter()
                     .all(|record| record.finished_ms.is_some())
             );
-            assert!(audit.records.iter().all(|record|
-            record.start.purpose == magumu_agent::network_audit::Purpose::Mcp));
+            assert!(audit.records.iter().all(|record| record.start.purpose
+                == magumu_agent::network_audit::Purpose::Mcp));
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
             fixture.stop().await;

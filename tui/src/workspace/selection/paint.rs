@@ -1,7 +1,11 @@
 //! 选区覆盖层只读取可见scene源字素，不遍历整份历史。
 use super::*;
 
-pub(crate) fn paint(ui: &Ui, window: WindowId, cells: &mut ratatui::buffer::Buffer) {
+pub(crate) fn paint(
+    ui: &Ui,
+    window: WindowId,
+    cells: &mut ratatui::buffer::Buffer,
+) {
     if !valid(ui, window) {
         return;
     }
@@ -31,7 +35,8 @@ pub(crate) fn paint(ui: &Ui, window: WindowId, cells: &mut ratatui::buffer::Buff
                 if !selected {
                     continue;
                 }
-                let x = i32::from(area.x) + i32::from(column) - i32::from(view.viewport.horizontal);
+                let x = i32::from(area.x) + i32::from(column)
+                    - i32::from(view.viewport.horizontal);
                 for dx in 0..width {
                     let x = x + i32::from(dx);
                     if x >= i32::from(clip.x) && x < i32::from(clip.right()) {

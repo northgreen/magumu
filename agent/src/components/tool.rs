@@ -4,7 +4,8 @@
 //! 原生任务取消必须等待合作式收尾；已经完成的文件或进程副作用不会自动回滚
 use crate::*;
 use composition_compat::{
-    Contract, ExportObject, GuestContext, InterfaceId, ObjectRef, component_interface,
+    Contract, ExportObject, GuestContext, InterfaceId, ObjectRef,
+    component_interface,
 };
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::mpsc;
@@ -20,7 +21,9 @@ pub(crate) struct BoundTool {
     pub serial: bool,
 }
 /// 授权后跨组件传递的一次调用，不由参数 JSON 反推运行身份
-#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.tool_invocation", version = 2)]
 pub struct Invocation {
     /// 真实执行主体，普通会话不是业务 Task。
@@ -51,7 +54,10 @@ pub fn contract(spec: &ToolSpec) -> Contract {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    ToolService::contract_at(identity(&format!("tool_{encoded}_{}", spec.generation)))
+    ToolService::contract_at(identity(&format!(
+        "tool_{encoded}_{}",
+        spec.generation
+    )))
 }
 /// 返回进度、取消和一次性实时授权观察者契约
 pub fn observer_contract() -> Contract {
@@ -68,8 +74,15 @@ impl ToolService {
         input: Invocation,
         observer: ObjectRef<ToolObserver>,
     ) -> composition_compat::Result<Result<ToolOutput>> {
-        let observer = ToolObserverClient::new(observer.object, context.clone())?;
-        Ok(execute_native(self.implementation.clone(), context, observer, input).await)
+        let observer =
+            ToolObserverClient::new(observer.object, context.clone())?;
+        Ok(execute_native(
+            self.implementation.clone(),
+            context,
+            observer,
+            input,
+        )
+        .await)
     }
 }
 type AuthorizationCheck = Box<dyn FnOnce() -> LocalFuture<Result<()>>>;
@@ -99,7 +112,10 @@ impl ToolObserver {
         Ok(result)
     }
     /// 经有界通道发送 text，不直接写 stdout；撤销发送权后返回 Closed
-    pub async fn progress(&self, text: String) -> composition_compat::Result<()> {
+    pub async fn progress(
+        &self,
+        text: String,
+    ) -> composition_compat::Result<()> {
         let sender = self
             .progress
             .borrow()
@@ -178,10 +194,11 @@ async fn execute_native(
 ) -> Result<ToolOutput> {
     let answer = observer.authorize().await.map_err(bridge)?;
     answer?;
-    let workspace = input
-        .workspace
-        .try_into()
-        .map_err(|error: composition_compat::Error| Error::InvalidArguments(error.to_string()))?;
+    let workspace = input.workspace.try_into().map_err(
+        |error: composition_compat::Error| {
+            Error::InvalidArguments(error.to_string())
+        },
+    )?;
     let arguments = crate::protocol::json(input.arguments)
         .map_err(|error| Error::InvalidArguments(error.to_string()))?;
     let (tx, mut progress) = mpsc::channel(16);
@@ -241,8 +258,9 @@ async fn finish_native_tool(
     while let Ok(text) = progress.try_recv() {
         send_progress(observer, text).await?;
     }
-    result
-        .map_err(|error| Error::PartialEffects(format!("工具可能已产生副作用后panic：{error}")))?
+    result.map_err(|error| {
+        Error::PartialEffects(format!("工具可能已产生副作用后panic：{error}"))
+    })?
 }
 
 async fn cancel_native_tool(
@@ -256,7 +274,10 @@ async fn cancel_native_tool(
     let _ = task.await;
 }
 
-async fn send_progress(observer: &ToolObserverClient, text: String) -> Result<()> {
+async fn send_progress(
+    observer: &ToolObserverClient,
+    text: String,
+) -> Result<()> {
     observer.progress(text).await.map_err(bridge)?;
     Ok(())
 }
@@ -298,8 +319,12 @@ where
             scope.context(),
             &context.cancel,
         )?;
-        if let Err(error) =
-            super::workspace::acquire(&scope.context(), context.workspace.clone(), control).await
+        if let Err(error) = super::workspace::acquire(
+            &scope.context(),
+            context.workspace.clone(),
+            control,
+        )
+        .await
         {
             guard.0.cancel();
             scope.close().await.map_err(bridge)?;
@@ -315,7 +340,8 @@ where
         cancel: cancel.clone(),
         progress: progress.clone(),
     };
-    let authorization = RefCell::new(Some(Box::new(authorize) as AuthorizationCheck));
+    let authorization =
+        RefCell::new(Some(Box::new(authorize) as AuthorizationCheck));
     let observer = Rc::new(ToolObserver {
         cancel,
         progress,
@@ -342,7 +368,8 @@ where
                 .unwrap(),
         );
         let client =
-            ToolServiceClient::new_at(object, scope.context(), expected).map_err(bridge)?;
+            ToolServiceClient::new_at(object, scope.context(), expected)
+                .map_err(bridge)?;
         client
             .execute(input, ObjectRef::new(observer).map_err(bridge)?)
             .await

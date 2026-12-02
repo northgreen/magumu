@@ -26,7 +26,8 @@ async fn git(root: &Path, args: &[&str]) {
     );
 }
 #[tokio::test]
-async fn real_git_archive_is_shared_deduplicated_authorized_and_never_resurrected() {
+async fn real_git_archive_is_shared_deduplicated_authorized_and_never_resurrected()
+ {
     tokio::task::LocalSet::new().run_until(check_git()).await;
 }
 async fn check_git() {

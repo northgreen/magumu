@@ -45,13 +45,14 @@ impl Store {
         };
         // 已有档案立即恢复；从未发生请求的宿主不创建目录或持有文件锁。
         // 其他元数据错误仍交给load报告，避免把权限错误当成“尚无档案”。
-        let existing = store
-            .root
-            .as_ref()
-            .is_some_and(|root| match fs::symlink_metadata(root) {
-                Ok(_) => true,
-                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
-            });
+        let existing =
+            store
+                .root
+                .as_ref()
+                .is_some_and(|root| match fs::symlink_metadata(root) {
+                    Ok(_) => true,
+                    Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+                });
         if existing && store.load().is_err() {
             store.unavailable = true;
             store.gaps += 1;
@@ -78,7 +79,8 @@ impl Store {
             if path.extension().is_none_or(|value| value != "json") {
                 continue;
             }
-            let metadata = fs::symlink_metadata(&path).map_err(|_| Failure::Storage)?;
+            let metadata =
+                fs::symlink_metadata(&path).map_err(|_| Failure::Storage)?;
             if !metadata.file_type().is_file() || metadata.len() > 4096 {
                 return Err(Failure::Storage);
             }
@@ -132,7 +134,12 @@ impl Store {
         self.records.insert(id, record);
         Ok(id)
     }
-    pub fn finish(&mut self, id: u64, outcome: Outcome, progress: Progress) -> Result<(), Failure> {
+    pub fn finish(
+        &mut self,
+        id: u64,
+        outcome: Outcome,
+        progress: Progress,
+    ) -> Result<(), Failure> {
         let record = self.records.get_mut(&id).ok_or(Failure::Stale)?;
         if record.finished_ms.is_some() {
             return Ok(());
@@ -164,7 +171,10 @@ impl Store {
         self.prune(false)?;
         let records: Vec<_> = self
             .records
-            .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+            .range((
+                std::ops::Bound::Excluded(after),
+                std::ops::Bound::Unbounded,
+            ))
             .take(limit as usize)
             .map(|(_, record)| record.clone())
             .collect();
@@ -212,16 +222,18 @@ impl Store {
             .records
             .values()
             .filter(|record| {
-                record
-                    .finished_ms
-                    .is_some_and(|time| now.saturating_sub(time) > self.settings.retention_ms)
+                record.finished_ms.is_some_and(|time| {
+                    now.saturating_sub(time) > self.settings.retention_ms
+                })
             })
             .map(|record| record.id)
             .collect();
         for id in expired {
             self.remove(id)?;
         }
-        while admission && self.records.len() >= self.settings.max_records as usize {
+        while admission
+            && self.records.len() >= self.settings.max_records as usize
+        {
             let Some(id) = self
                 .records
                 .values()
@@ -236,7 +248,8 @@ impl Store {
     }
     fn remove(&mut self, id: u64) -> Result<(), Failure> {
         if let Some(root) = &self.root {
-            fs::remove_file(root.join(format!("{id}.json"))).map_err(|_| Failure::Storage)?;
+            fs::remove_file(root.join(format!("{id}.json")))
+                .map_err(|_| Failure::Storage)?;
             let body = root.join("bodies").join(id.to_string());
             if body.exists() {
                 fs::remove_dir_all(body).map_err(|_| Failure::Storage)?;
@@ -255,7 +268,8 @@ impl Store {
                 .write(true)
                 .open("/dev/full")
                 .map_err(|_| Failure::Storage)?;
-            let bytes = serde_json::to_vec(record).map_err(|_| Failure::Storage)?;
+            let bytes =
+                serde_json::to_vec(record).map_err(|_| Failure::Storage)?;
             return flush_record(&mut file, &bytes);
         }
         let Some(root) = &self.root else {

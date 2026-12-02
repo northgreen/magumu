@@ -11,8 +11,8 @@ mod flowchart;
 mod flowchart_layout;
 pub use backend::render_in_worker;
 pub use magumu_diagram_protocol::{
-    BACKEND, Failure, MAX_SOURCE, Options, PROTOCOL, Reply, Request, Row, platform, validate,
-    validate_grid,
+    BACKEND, Failure, MAX_SOURCE, Options, PROTOCOL, Reply, Request, Row,
+    platform, validate, validate_grid,
 };
 use std::io::{Read, Write};
 
@@ -32,7 +32,10 @@ pub fn worker_main() -> std::io::Result<()> {
     let source = source
         .strip_prefix(PROTOCOL)
         .ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "图表worker协议版本不匹配")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "图表worker协议版本不匹配",
+            )
         })?
         .to_owned();
     let request = Request {

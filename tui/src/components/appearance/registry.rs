@@ -42,9 +42,9 @@ impl Appearance {
             }
             state.next = state.next.checked_add(1).ok_or(Error::Closed)?;
             let token = state.next;
-            state.registered.insert(
-                name.clone(), RegisteredTheme { token, definition },
-            );
+            state
+                .registered
+                .insert(name.clone(), RegisteredTheme { token, definition });
             token
         };
         self.notify();
@@ -80,8 +80,8 @@ impl Appearance {
             };
             let base = super::super::theme_provider::builtin_theme("frappe")
                 .map_err(foreign)?;
-            let (theme, resolved) = self
-                .compile_candidate(expected, base, &settings).await?;
+            let (theme, resolved) =
+                self.compile_candidate(expected, base, &settings).await?;
             let mut state = self.state.borrow_mut();
             if state.registered.get(name).map(|entry| entry.token)
                 != Some(token)

@@ -14,7 +14,8 @@ fn build_module() -> PathBuf {
     let profile = executable.parent().unwrap().parent().unwrap();
     let target = profile.parent().unwrap();
     assert!(target.join("debug").is_dir());
-    std::fs::copy(workspace.join("Cargo.lock"), temp.path().join("Cargo.lock")).unwrap();
+    std::fs::copy(workspace.join("Cargo.lock"), temp.path().join("Cargo.lock"))
+        .unwrap();
     std::fs::write(
         temp.path().join("Cargo.toml"),
         format!(
@@ -53,7 +54,8 @@ fn build_module() -> PathBuf {
 }
 
 #[tokio::test]
-async fn same_process_provider_runs_through_real_c_abi_with_repository_objects() {
+async fn same_process_provider_runs_through_real_c_abi_with_repository_objects()
+{
     let module = build_module();
     tokio::task::LocalSet::new()
         .run_until(tokio::time::timeout(

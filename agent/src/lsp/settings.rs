@@ -40,7 +40,9 @@ impl Settings {
         let mut names = std::collections::BTreeSet::new();
         let mut domains = std::collections::BTreeSet::new();
         if self.servers.len() > 32 {
-            return Err(crate::Error::Configuration("LSP server limit: 32".into()));
+            return Err(crate::Error::Configuration(
+                "LSP server limit: 32".into(),
+            ));
         }
         for server in &self.servers {
             if server.name.trim().is_empty()

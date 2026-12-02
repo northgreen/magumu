@@ -51,10 +51,11 @@ fn load_distribution(root: &Path, provider: ProviderConfig) -> Config {
         project_trusted: false,
     })
     .unwrap();
-    let definition = magumu::configuration::discovery::catalog(&loaded.document)
-        .unwrap()
-        .compile()
-        .unwrap();
+    let definition =
+        magumu::configuration::discovery::catalog(&loaded.document)
+            .unwrap()
+            .compile()
+            .unwrap();
     definition.validate(&loaded.document).unwrap();
     assert!(
         loaded

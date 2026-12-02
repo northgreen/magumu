@@ -1,10 +1,12 @@
 //! 真实 PTY 验证完整装配首屏、初始化取消、错误回收及旧入口顺序。
 use magumu_agent::{
-    Application, Command, Config, DemoModel, Error, Journal, Model, Snapshot, Tools,
-    start_in_application,
+    Application, Command, Config, DemoModel, Error, Journal, Model, Snapshot,
+    Tools, start_in_application,
 };
 use magumu_tui::{Bindings, components::DesktopSession};
-use std::{cell::Cell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::Cell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration,
+};
 
 /// 每个场景拥有独立终端和 Application，父测试只负责实际 PTY 驱动。
 #[test]
@@ -79,11 +81,13 @@ async fn setup(
 }
 
 async fn scenario(case: String) {
-    let directory = PathBuf::from(std::env::var_os("MAGUMU_STARTUP_ROOT").unwrap());
+    let directory =
+        PathBuf::from(std::env::var_os("MAGUMU_STARTUP_ROOT").unwrap());
     let application = Application::new();
     application.start().await.unwrap();
     let executor = application.executor();
-    let models = BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+    let models =
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
     let client = start_in_application(
         application.clone(),
         Config::demo(),
@@ -111,7 +115,11 @@ async fn scenario(case: String) {
         let completed = completed.clone();
         move |ui| setup(ui, directory, case, dropped, completed)
     };
-    let run = magumu_tui::run_with_setup(client.clone(), Bindings::default(), callback);
+    let run = magumu_tui::run_with_setup(
+        client.clone(),
+        Bindings::default(),
+        callback,
+    );
     let result = if case == "cancel" {
         tokio::select! {
             result = run => result,

@@ -54,7 +54,12 @@ async fn await_candidate<T>(
     }
     match late {
         Ok(value) => Ok(value),
-        Err(error) if !matches!(error, Error::Cancelled) && !retry_task_model(&error) => Err(error),
+        Err(error)
+            if !matches!(error, Error::Cancelled)
+                && !retry_task_model(&error) =>
+        {
+            Err(error)
+        }
         Err(_) => {
             let timeout = timeout.expect("only a finite deadline can expire");
             tracing::warn!(
@@ -71,9 +76,12 @@ async fn await_candidate<T>(
 }
 impl Worker {
     fn audit(&self, session: &Session) -> crate::network_audit::Correlation {
-        let mut source = crate::network_audit::Correlation::project(&session.recovery.project.id);
+        let mut source = crate::network_audit::Correlation::project(
+            &session.recovery.project.id,
+        );
         source.agent = Some(self.agent.id);
-        source.task = matches!(self.subject, ExecutionSubject::Task(_)).then_some(self.task);
+        source.task = matches!(self.subject, ExecutionSubject::Task(_))
+            .then_some(self.task);
         source.subject = Some(self.subject);
         source.run = Some(self.run);
         source.session = Some(session.id);
@@ -111,13 +119,17 @@ impl Worker {
         model: Option<&str>,
         thinking: Option<Option<magumu_knowledge::Thinking>>,
     ) -> Result<Prepared> {
-        crate::capability::service::snapshot(&self.client.application()).await?;
+        crate::capability::service::snapshot(&self.client.application())
+            .await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
             model: model.map(str::to_owned),
             thinking,
-            catalog: crate::components::catalog::snapshot(&self.client.application()).await?,
+            catalog: crate::components::catalog::snapshot(
+                &self.client.application(),
+            )
+            .await?,
             reply: tx,
         })
         .await?;
@@ -132,39 +144,58 @@ impl Worker {
             tools: prepared.request.tools.clone(),
             model: prepared.model_name.clone(),
         };
-        let projected =
-            match crate::components::context::project(&self.client.application(), input).await {
-                Ok(value) => value,
-                Err(Error::ContextBudgetExceeded) => crate::components::context::Projected {
+        let projected = match crate::components::context::project(
+            &self.client.application(),
+            input,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(Error::ContextBudgetExceeded) => {
+                crate::components::context::Projected {
                     materialization: None,
-                    messages: vec![Message::text("system", prepared.system.assemble())],
+                    messages: vec![Message::text(
+                        "system",
+                        prepared.system.assemble(),
+                    )],
                     tokens: prepared.builder.limit,
                     instructions: None,
-                },
-                Err(error) => return Err(error),
-            };
+                }
+            }
+            Err(error) => return Err(error),
+        };
         let messages = projected.messages;
         let tokens = projected.tokens;
         let materialized = projected.materialization.is_some();
-        let compression_opportunity = projected
-            .materialization
-            .as_ref()
-            .is_none_or(|view| view.reason != crate::MaterializationReason::PrefixReplay);
+        let compression_opportunity =
+            projected.materialization.as_ref().is_none_or(|view| {
+                view.reason != crate::MaterializationReason::PrefixReplay
+            });
         prepared.instructions = projected.instructions;
-        crate::capability::service::snapshot(&self.client.application()).await?;
+        crate::capability::service::snapshot(&self.client.application())
+            .await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::ContextBuilt {
-            catalog: crate::components::catalog::snapshot(&self.client.application()).await?,
+            catalog: crate::components::catalog::snapshot(
+                &self.client.application(),
+            )
+            .await?,
             tools: prepared.request.tools.clone(),
             selection: prepared.selection.clone(),
-            materialization_epoch: prepared.session.recovery.materialization_epoch,
+            materialization_epoch: prepared
+                .session
+                .recovery
+                .materialization_epoch,
             run: self.run,
             revision: prepared.session.context_revision,
             binding_revision: prepared.binding_revision,
             policy_revision: prepared.policy_revision,
             prompt: messages[0].content.clone(),
             tokens,
-            knowledge_visible: crate::knowledge::visible_entries(&messages, &prepared.session),
+            knowledge_visible: crate::knowledge::visible_entries(
+                &messages,
+                &prepared.session,
+            ),
             materialization: projected.materialization.map(Box::new),
             reply: tx,
         })
@@ -195,7 +226,8 @@ impl Worker {
             },
         ));
         prepared.over_budget = tokens > prepared.builder.budget()?;
-        prepared.compress = compression_opportunity && tokens > prepared.builder.budget()? * 4 / 5;
+        prepared.compress = compression_opportunity
+            && tokens > prepared.builder.budget()? * 4 / 5;
         Ok(prepared)
     }
     pub async fn execute(self) {
@@ -223,7 +255,9 @@ impl Worker {
                 Box::pin(async move {
                     let result = match worker {
                         Some(worker) => crate::resources::run(&worker).await,
-                        None => Err(Error::Protocol("Run执行入口已消费，不能重放".into())),
+                        None => Err(Error::Protocol(
+                            "Run执行入口已消费，不能重放".into(),
+                        )),
                     };
                     Ok(composition_compat::Effect::read(
                         composition_compat::ComponentValue::into_value(result)?,
@@ -237,8 +271,10 @@ impl Worker {
                 .invoke(endpoint, composition_compat::Value::Null)
                 .await
                 .map_err(|error| Error::Protocol(error.to_string()))?;
-            <Result<()> as composition_compat::ComponentValue>::from_value(output)
-                .map_err(|error| Error::Protocol(error.to_string()))?
+            <Result<()> as composition_compat::ComponentValue>::from_value(
+                output,
+            )
+            .map_err(|error| Error::Protocol(error.to_string()))?
         }
         .await;
         let cleanup = scope
@@ -275,7 +311,11 @@ impl Worker {
                 model: model.clone(),
             };
             match self
-                .compress_candidate(input, cancel.clone(), prepared.compression_timeout)
+                .compress_candidate(
+                    input,
+                    cancel.clone(),
+                    prepared.compression_timeout,
+                )
                 .await
             {
                 Ok(value) => return Ok(value),
@@ -413,10 +453,13 @@ impl Worker {
                 return Err(Error::Cancelled);
             }
             let prepared = self.request(self.prepare().await?).await?;
-            let (prepared, (text, calls, finish, replay)) = self.generate_routed(prepared).await?;
+            let (prepared, (text, calls, finish, replay)) =
+                self.generate_routed(prepared).await?;
             let request = prepared.request;
             if calls.iter().any(|call| !seen_calls.insert(call.id.clone())) {
-                return Err(Error::Protocol("tool call ID reused within a run".into()));
+                return Err(Error::Protocol(
+                    "tool call ID reused within a run".into(),
+                ));
             }
             self.send(WorkerEvent::Messages {
                 run: self.run,
@@ -472,7 +515,10 @@ impl Worker {
         receiver.await.map_err(|_| Error::Interrupted)?
     }
     /// 转移只包住一次模型请求；工具循环位于此边界之外，历史工具永远不重跑。
-    async fn generate_routed(&self, mut prepared: Prepared) -> Result<(Prepared, Generation)> {
+    async fn generate_routed(
+        &self,
+        mut prepared: Prepared,
+    ) -> Result<(Prepared, Generation)> {
         let thinking = prepared.request.thinking.clone();
         let mut pending = std::collections::VecDeque::new();
         let mut visited = std::collections::BTreeSet::new();
@@ -482,7 +528,8 @@ impl Worker {
             crate::resources::boundary(self).await?;
             visited.insert(prepared.model_name.clone());
             self.record_request(&prepared, parent).await?;
-            let result = self.generate(&prepared, prepared.request.clone()).await;
+            let result =
+                self.generate(&prepared, prepared.request.clone()).await;
             let error = match result {
                 Ok(generation) => return Ok((prepared, generation)),
                 Err(error) => error,
@@ -507,7 +554,8 @@ impl Worker {
             };
             parent = Some(prepared.request_index);
             transfers += 1;
-            prepared = self.prepare_frozen_model(&target, thinking.clone()).await?;
+            prepared =
+                self.prepare_frozen_model(&target, thinking.clone()).await?;
             prepared.request.thinking = thinking.clone();
             if prepared.over_budget {
                 return Err(Error::ContextBudgetExceeded);
@@ -544,7 +592,8 @@ impl Worker {
                 system_prompt: prepared.request.messages[0].content.clone(),
                 tools: prepared.request.tools.clone().into(),
                 context_revision: prepared.session.context_revision,
-                runtime_context: crate::runtime_context_message(&prepared.live).content,
+                runtime_context: crate::runtime_context_message(&prepared.live)
+                    .content,
             }),
         })
         .await
@@ -558,24 +607,30 @@ impl Worker {
         let mut request = request;
         request.audit = Some(self.audit(&prepared.session));
         let (tx, mut rx) = mpsc::channel(32);
-        let model =
-            crate::components::model::client(self.client.application(), &prepared.model_name);
+        let model = crate::components::model::client(
+            self.client.application(),
+            &prepared.model_name,
+        );
         let generation = tokio::task::spawn_local(
             model
                 .generate(request, tx, self.cancel.clone())
                 .in_current_span(),
         );
-        let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
+        let (mut text, mut calls, mut finished) =
+            (String::new(), Vec::new(), false);
         let mut ending = None;
         let mut replay = None;
-        let mut batch = crate::components::model::batching::TextBatch::default();
+        let mut batch =
+            crate::components::model::batching::TextBatch::default();
         while let Some(event) = batch.recv(&mut rx).await {
             match event {
                 ModelEvent::Replay(state) => {
                     state.validate(&state.domain)?;
                     if replay.replace(state).is_some() {
                         generation.abort();
-                        return Err(Error::Protocol("duplicate model replay".into()));
+                        return Err(Error::Protocol(
+                            "duplicate model replay".into(),
+                        ));
                     }
                 }
                 ModelEvent::Text(delta) => {
@@ -596,7 +651,9 @@ impl Worker {
                     calls.push(call);
                     if calls.len() > 64 {
                         generation.abort();
-                        return Err(Error::Protocol("too many tool calls".into()));
+                        return Err(Error::Protocol(
+                            "too many tool calls".into(),
+                        ));
                     }
                 }
                 ModelEvent::Finished => finished = true,
@@ -606,7 +663,9 @@ impl Worker {
                         .map(|reason| reason.chars().take(128).collect());
                     if ending.is_some() {
                         generation.abort();
-                        return Err(Error::Protocol("duplicate model end metadata".into()));
+                        return Err(Error::Protocol(
+                            "duplicate model end metadata".into(),
+                        ));
                     }
                     ending = Some(finish);
                     finished = true;
@@ -651,7 +710,9 @@ impl Worker {
                     .iter()
                     .any(|call| call.id.is_empty() || !unique.insert(&call.id))
                 {
-                    return Err(Error::Protocol("empty or duplicate tool call IDs".into()));
+                    return Err(Error::Protocol(
+                        "empty or duplicate tool call IDs".into(),
+                    ));
                 }
                 if text.trim().is_empty() && calls.is_empty() {
                     return Err(Error::Protocol(
@@ -673,7 +734,9 @@ impl Worker {
         if let Err(error) = &result {
             match error {
                 Error::Cancelled => finish.reason = StopReason::Aborted,
-                _ if finish.error().is_none() => finish.reason = StopReason::Error,
+                _ if finish.error().is_none() => {
+                    finish.reason = StopReason::Error
+                }
                 _ => {}
             }
         }
@@ -697,7 +760,11 @@ impl Worker {
         }
         Ok((text, calls, finish, replay))
     }
-    async fn record_result(&self, call: ToolCall, result: Result<crate::ToolOutput>) -> Result<()> {
+    async fn record_result(
+        &self,
+        call: ToolCall,
+        result: Result<crate::ToolOutput>,
+    ) -> Result<()> {
         let blocks = result
             .as_ref()
             .map(|output| output.content.clone())
@@ -746,9 +813,20 @@ impl Worker {
         call: ToolCall,
         approved: bool,
     ) -> Result<Authorization> {
-        crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
+        crate::components::policy::authorize(
+            &self.client,
+            self.run,
+            spec,
+            call,
+            approved,
+        )
+        .await
     }
-    async fn prepare_tool(&self, snapshot: &[ToolSpec], call: &ToolCall) -> Result<PreparedTool> {
+    async fn prepare_tool(
+        &self,
+        snapshot: &[ToolSpec],
+        call: &ToolCall,
+    ) -> Result<PreparedTool> {
         if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -763,7 +841,10 @@ impl Worker {
             })?
             .clone();
         crate::schema::validate(&spec.input, &call.arguments)?;
-        let decision = match self.authorize(spec.clone(), call.clone(), false).await? {
+        let decision = match self
+            .authorize(spec.clone(), call.clone(), false)
+            .await?
+        {
             Authorization::Wait(reply) => {
                 let answer = reply.wait(&self.cancel).await?;
                 require_approval(answer)?;
@@ -794,13 +875,15 @@ impl Worker {
         let spec = match prepared {
             PreparedTool::Execute(spec) => spec,
             PreparedTool::Deferred(Authorization::Pending(reply)) => {
-                return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
+                return prepared_output(reply.wait(&self.cancel).await?)
+                    .map(Into::into);
             }
             PreparedTool::Deferred(Authorization::Special(output)) => {
                 return Ok(output.into());
             }
             PreparedTool::Deferred(Authorization::Question(reply)) => {
-                return question_output(reply.wait(&self.cancel).await?).map(Into::into);
+                return question_output(reply.wait(&self.cancel).await?)
+                    .map(Into::into);
             }
             PreparedTool::Deferred(_) => {
                 return Err(Error::Protocol("工具准备留下未决授权".into()));
@@ -823,14 +906,18 @@ impl Worker {
                 summary.into(),
             )
             .await?;
-            return Ok(serde_json::json!({"task": self.task, "run": receipt.run,
+            return Ok(
+                serde_json::json!({"task": self.task, "run": receipt.run,
                 "lease": receipt.lease, "state": "CompletionRecorded",
                 "review": "完成事实已确认，执行排空后开放人工验收"})
-            .into());
+                .into(),
+            );
         }
-        let resource_permit = crate::resources::admission::prepare(self, &spec, &call).await?;
+        let resource_permit =
+            crate::resources::admission::prepare(self, &spec, &call).await?;
         let (tx, mut rx) = mpsc::channel(16);
-        let (client, run, call_id) = (self.client.clone(), self.run, call.id.clone());
+        let (client, run, call_id) =
+            (self.client.clone(), self.run, call.id.clone());
         let progress = tokio::task::spawn_local(async move {
             while let Some(text) = rx.recv().await {
                 let _ = client
@@ -874,7 +961,9 @@ impl Worker {
                                 if matches!(
                                     check_spec.permission,
                                     Permission::Write | Permission::Execute
-                                ) && !check_spec.name.starts_with("resource.")
+                                ) && !check_spec
+                                    .name
+                                    .starts_with("resource.")
                                 {
                                     crate::resources::admission::check(
                                         &client.application(),
@@ -903,7 +992,9 @@ fn prepared_output(answer: crate::components::policy::Answer) -> Result<Value> {
         crate::components::policy::Answer::Subagent { run, result, error } => {
             Ok(json!({"run": run, "result": result, "error": error}))
         }
-        crate::components::policy::Answer::Knowledge { page } => Ok(serde_json::to_value(page)?),
+        crate::components::policy::Answer::Knowledge { page } => {
+            Ok(serde_json::to_value(page)?)
+        }
         crate::components::policy::Answer::PreparedLua => Ok(json!({
             "registered": true,
             "visible_from": "next model request if allowed by role"
@@ -913,16 +1004,21 @@ fn prepared_output(answer: crate::components::policy::Answer) -> Result<Value> {
 }
 fn question_output(answer: crate::components::policy::Answer) -> Result<Value> {
     match answer {
-        crate::components::policy::Answer::User { text } => Ok(json!({"answer": text})),
+        crate::components::policy::Answer::User { text } => {
+            Ok(json!({"answer": text}))
+        }
         _ => Err(Error::Protocol("expected user answer".into())),
     }
 }
 fn require_approval(answer: crate::components::policy::Answer) -> Result<()> {
     match answer {
         crate::components::policy::Answer::Approval { allowed: true } => Ok(()),
-        crate::components::policy::Answer::Approval { allowed: false } => Err(
-            crate::permission::PermissionDenied::error(crate::permission::DenialKind::Human, 0),
-        ),
+        crate::components::policy::Answer::Approval { allowed: false } => {
+            Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::Human,
+                0,
+            ))
+        }
         _ => Err(Error::Protocol("expected approval answer".into())),
     }
 }
@@ -949,7 +1045,10 @@ mod answer_tests {
                 prepared_output(answer.clone()),
                 Err(Error::Protocol(_))
             ));
-            assert!(matches!(require_approval(answer), Err(Error::Protocol(_))));
+            assert!(matches!(
+                require_approval(answer),
+                Err(Error::Protocol(_))
+            ));
         }
         assert!(require_approval(Answer::Approval { allowed: true }).is_ok());
         assert!(matches!(
@@ -990,7 +1089,13 @@ mod compression_timeout_tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             Err::<(), _>(Error::Protocol("drained protocol failure".into()))
         };
-        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        let result = await_candidate(
+            work,
+            &parent,
+            &child,
+            Some(Duration::from_millis(7)),
+        )
+        .await;
         assert!(matches!(result, Err(Error::Protocol(text))
             if text == "drained protocol failure"));
         assert!(started.elapsed() >= Duration::from_millis(2007));
@@ -1005,9 +1110,14 @@ mod compression_timeout_tests {
             child.cancelled().await;
             Err::<(), _>(Error::Cancelled)
         };
-        let error = await_candidate(work, &parent, &child, Some(Duration::from_millis(10)))
-            .await
-            .unwrap_err();
+        let error = await_candidate(
+            work,
+            &parent,
+            &child,
+            Some(Duration::from_millis(10)),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(error, Error::Model(_)));
         assert!(retry_task_model(&error));
     }
@@ -1054,7 +1164,13 @@ mod compression_timeout_tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             Ok(42)
         };
-        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        let result = await_candidate(
+            work,
+            &parent,
+            &child,
+            Some(Duration::from_millis(7)),
+        )
+        .await;
         assert_eq!(result.unwrap(), 42);
         assert!(started.elapsed() >= Duration::from_millis(2007));
         assert!(!parent.is_cancelled());
@@ -1069,7 +1185,13 @@ mod compression_timeout_tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             Err::<(), _>(Error::PartialEffects("drained".into()))
         };
-        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        let result = await_candidate(
+            work,
+            &parent,
+            &child,
+            Some(Duration::from_millis(7)),
+        )
+        .await;
         assert!(matches!(result, Err(Error::PartialEffects(text))
             if text == "drained"));
     }
@@ -1090,7 +1212,8 @@ mod compression_timeout_tests {
             drained.set(true);
             Ok(())
         };
-        let (result, ()) = tokio::join!(await_candidate(work, &parent, &child, None), trigger);
+        let (result, ()) =
+            tokio::join!(await_candidate(work, &parent, &child, None), trigger);
         assert!(matches!(result, Err(Error::Cancelled)));
         assert!(drained.get());
         assert!(started.elapsed() >= Duration::from_secs(33));

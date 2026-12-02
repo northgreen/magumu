@@ -2,7 +2,11 @@
 use crate::*;
 
 impl crate::coordinator::Engine {
-    pub(super) fn remote_report(&mut self, run: Id, report: crate::components::execution::Report) {
+    pub(super) fn remote_report(
+        &mut self,
+        run: Id,
+        report: crate::components::execution::Report,
+    ) {
         let Some(execution) = self.snapshot.runs.get(&run) else {
             return;
         };

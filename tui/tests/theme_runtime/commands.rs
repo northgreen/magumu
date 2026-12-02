@@ -32,8 +32,11 @@ async fn check_commands() {
         .scope_root("theme.host", vec![MANAGEMENT.into()])
         .await
         .unwrap();
-    let manager =
-        ThemeManagerClient::new(host.require(MANAGEMENT).await.unwrap(), host.context()).unwrap();
+    let manager = ThemeManagerClient::new(
+        host.require(MANAGEMENT).await.unwrap(),
+        host.context(),
+    )
+    .unwrap();
     let snapshot = manager.snapshot().await.unwrap();
     assert_eq!(snapshot.settings.theme, "latte");
     assert!(manager.list().await.unwrap().contains(&"mocha".into()));
@@ -53,7 +56,9 @@ async fn check_commands() {
             .select(snapshot.revision, "absent".into())
             .await
             .unwrap(),
-        Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
+        Err(
+            magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. }
+        )
     ));
     let mut bad = snapshot.settings.clone();
     bad.overrides.groups.insert(
@@ -64,7 +69,9 @@ async fn check_commands() {
     );
     assert!(matches!(
         manager.configure(snapshot.revision, bad).await.unwrap(),
-        Err(magumu_tui::components::appearance::ThemeFailure::InvalidTheme { .. })
+        Err(
+            magumu_tui::components::appearance::ThemeFailure::InvalidTheme { .. }
+        )
     ));
     submit(&fixture, "/theme snapshot").await;
     wait_message(&fixture, "主题 latte · revision").await;
@@ -83,7 +90,9 @@ async fn registered_theme_is_selected_and_revoked_with_its_owner() {
 }
 
 async fn check_registered_theme() {
-    use magumu_tui::components::theme_registry::{REGISTRY, ThemeRegistryClient};
+    use magumu_tui::components::theme_registry::{
+        REGISTRY, ThemeRegistryClient,
+    };
 
     let fixture = Fixture::mount().await;
     let host = fixture
@@ -91,15 +100,21 @@ async fn check_registered_theme() {
         .scope_root("theme.host", vec![MANAGEMENT.into()])
         .await
         .unwrap();
-    let manager =
-        ThemeManagerClient::new(host.require(MANAGEMENT).await.unwrap(), host.context()).unwrap();
+    let manager = ThemeManagerClient::new(
+        host.require(MANAGEMENT).await.unwrap(),
+        host.context(),
+    )
+    .unwrap();
     let owner = fixture
         .app
         .scope_root("theme.registration", vec![REGISTRY.into()])
         .await
         .unwrap();
-    let registry =
-        ThemeRegistryClient::new(owner.require(REGISTRY).await.unwrap(), owner.context()).unwrap();
+    let registry = ThemeRegistryClient::new(
+        owner.require(REGISTRY).await.unwrap(),
+        owner.context(),
+    )
+    .unwrap();
     let identity = tempfile::tempdir().unwrap();
     let name = format!(
         "registered-{}",
@@ -116,12 +131,17 @@ async fn check_registered_theme() {
         .await
         .unwrap();
     assert!(
-        registry.register(name.clone(), definition.clone()).await.is_err()
+        registry
+            .register(name.clone(), definition.clone())
+            .await
+            .is_err()
     );
     for reserved in ["frappe", "provider", "", "invalid/name"] {
         assert!(
-            registry.register(reserved.into(), definition.clone())
-                .await.is_err()
+            registry
+                .register(reserved.into(), definition.clone())
+                .await
+                .is_err()
         );
     }
     let mut invalid = definition.clone();
@@ -132,7 +152,10 @@ async fn check_registered_theme() {
         },
     );
     assert!(
-        registry.register(format!("{name}-bad"), invalid).await.is_err()
+        registry
+            .register(format!("{name}-bad"), invalid)
+            .await
+            .is_err()
     );
     assert_eq!(manager.snapshot().await.unwrap().revision, before.revision);
     assert!(manager.list().await.unwrap().contains(&name));
@@ -147,10 +170,16 @@ async fn check_registered_theme() {
     assert_eq!(selected.settings.theme, name);
     assert_eq!(selected.theme, definition);
     let mut settings = selected.settings.clone();
-    settings.overrides.palette.insert("blue".into(), "#123456".into());
+    settings
+        .overrides
+        .palette
+        .insert("blue".into(), "#123456".into());
     settings.color_mode = magumu_tui::scene::highlight::ColorMode::Mono;
-    manager.configure(selected.revision, settings.clone())
-        .await.unwrap().unwrap();
+    manager
+        .configure(selected.revision, settings.clone())
+        .await
+        .unwrap()
+        .unwrap();
 
     owner.close().await.unwrap();
     assert!(!manager.list().await.unwrap().contains(&name));
@@ -162,7 +191,9 @@ async fn check_registered_theme() {
     assert!(registry.register(name.clone(), definition).await.is_err());
     assert!(matches!(
         manager.select(retired.revision, name).await.unwrap(),
-        Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
+        Err(
+            magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. }
+        )
     ));
     host.close().await.unwrap();
     fixture.close().await;
@@ -176,15 +207,22 @@ async fn official_module_registers_and_retires_all_owned_themes() {
             use magumu_theme_module::{OfficialThemes, OfficialThemesInputs};
             let app = composition_host::Application::new();
             app.start().await.unwrap();
-            let owner = app.scope_root("official.theme.test", vec![]).await.unwrap();
+            let owner =
+                app.scope_root("official.theme.test", vec![]).await.unwrap();
             let (changes, _) = tokio::sync::watch::channel(0);
-            let appearance =
-                magumu_tui::components::appearance::install(&app, &owner.context(), changes)
-                    .await
-                    .unwrap();
+            let appearance = magumu_tui::components::appearance::install(
+                &app,
+                &owner.context(),
+                changes,
+            )
+            .await
+            .unwrap();
             assert_eq!(appearance.list(), vec!["frappe"]);
             let module = app
-                .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
+                .install_in::<OfficialThemes>(
+                    &owner.context(),
+                    OfficialThemesInputs {},
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -205,7 +243,10 @@ async fn official_module_registers_and_retires_all_owned_themes() {
             assert_eq!(appearance.list(), vec!["frappe"]);
             assert_eq!(appearance.snapshot().settings.theme, "frappe");
             let module = app
-                .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
+                .install_in::<OfficialThemes>(
+                    &owner.context(),
+                    OfficialThemesInputs {},
+                )
                 .await
                 .unwrap();
             assert_eq!(appearance.list().len(), 5);
@@ -219,10 +260,13 @@ async fn official_module_registers_and_retires_all_owned_themes() {
 
 #[test]
 fn official_module_declares_the_host_registry() {
-    use composition_compat::{ExportObject, portable::assembly::PortableAssembly};
+    use composition_compat::{
+        ExportObject, portable::assembly::PortableAssembly,
+    };
     use magumu_theme_module::{OfficialThemes, OfficialThemesInputs};
     use magumu_tui::components::theme_registry::{INPUTS, ThemeRegistry};
-    let prepared = OfficialThemes::prepare_portable(OfficialThemesInputs {}).unwrap();
+    let prepared =
+        OfficialThemes::prepare_portable(OfficialThemesInputs {}).unwrap();
     let definition = prepared.definition();
     assert_eq!(definition.requires.len(), 1);
     assert_eq!(

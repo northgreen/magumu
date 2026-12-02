@@ -1,10 +1,13 @@
-use composition_compat::{Contract, Definition, InterfaceId, Method, Shape, Value, language};
+use composition_compat::{
+    Contract, Definition, InterfaceId, Method, Shape, Value, language,
+};
 use composition_core::View;
 use composition_host::Application;
 #[path = "../../test-support/language.rs"]
 mod runtime;
 #[tokio::test]
-async fn surviving_language_runtime_cannot_make_a_retired_business_object_callable() {
+async fn surviving_language_runtime_cannot_make_a_retired_business_object_callable()
+ {
     tokio::task::LocalSet::new().run_until(check_stale()).await;
 }
 async fn check_stale() {

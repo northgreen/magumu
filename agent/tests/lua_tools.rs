@@ -11,8 +11,9 @@ fn thread_cpu() -> std::time::Duration {
         tv_nsec: 0,
     };
     // SAFETY: value指向本线程有效且独占的timespec，内核仅写入该结构。
-    let status =
-        unsafe { nix::libc::clock_gettime(nix::libc::CLOCK_THREAD_CPUTIME_ID, &mut value) };
+    let status = unsafe {
+        nix::libc::clock_gettime(nix::libc::CLOCK_THREAD_CPUTIME_ID, &mut value)
+    };
     assert_eq!(status, 0);
     std::time::Duration::new(
         value.tv_sec.try_into().unwrap(),
@@ -195,7 +196,8 @@ async fn lua_tools_register_at_runtime_and_call_resources_are_reclaimed() {
         .await;
 }
 #[tokio::test]
-async fn lua_infinite_loop_is_interrupted_without_blocking_the_runtime_forever() {
+async fn lua_infinite_loop_is_interrupted_without_blocking_the_runtime_forever()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -228,7 +230,9 @@ async fn lua_infinite_loop_is_interrupted_without_blocking_the_runtime_forever()
                     json!({"name":"Rust"}),
                 )
                 .await;
-            assert!(result.unwrap_err().to_string().contains("budget exceeded"));
+            assert!(
+                result.unwrap_err().to_string().contains("budget exceeded")
+            );
             assert!(started.elapsed() < std::time::Duration::from_secs(3));
             host.close().await.unwrap();
             app.shutdown().await.unwrap();

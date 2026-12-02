@@ -33,7 +33,8 @@ fn same_declarations_register_execute_and_revoke_builtin_and_module() {
         tokio={{version=\"1\",features=[\"rt\",\"time\"]}}\n",
         root.join("agent"),
     );
-    let (path, _) = fixture.build_with_dependencies("capabilities", &source, &dependencies);
+    let (path, _) =
+        fixture.build_with_dependencies("capabilities", &source, &dependencies);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -44,7 +45,9 @@ fn same_declarations_register_execute_and_revoke_builtin_and_module() {
             exercise(None, false, false).await;
             for round in 0..8 {
                 // SAFETY: 固定宿主后独立编译的可信真实动态库。
-                let library = unsafe { NativeLibrary::open_isolated(&path, None).await }.unwrap();
+                let library =
+                    unsafe { NativeLibrary::open_isolated(&path, None).await }
+                        .unwrap();
                 let image = library.image_path().unwrap().to_owned();
                 exercise(Some(&library), round % 2 == 0, round % 4 < 2).await;
                 library.drain().await.unwrap();
@@ -67,7 +70,11 @@ fn same_declarations_register_execute_and_revoke_builtin_and_module() {
         }));
 }
 
-async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persistent: bool) {
+async fn exercise(
+    library: Option<&NativeLibrary>,
+    explicit_revoke: bool,
+    persistent: bool,
+) {
     let directory = tempfile::tempdir().unwrap();
     let app = Application::new();
     app.start().await.unwrap();
@@ -75,7 +82,8 @@ async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persis
     service::install(&app, directory_state.clone())
         .await
         .unwrap();
-    let registry = Tools::in_application(app.clone()).with_capabilities(directory_state);
+    let registry =
+        Tools::in_application(app.clone()).with_capabilities(directory_state);
     let store = AttachmentStore::new(directory.path().join("attachments"));
     network_audit::install(&app, network_audit::Settings::default(), None)
         .await
@@ -93,7 +101,9 @@ async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persis
         module_service = Some(
             app.provide(library.contract().clone(), move |owner, executor| {
                 let native = native.clone();
-                Box::pin(async move { native.object_async(&executor, owner).await })
+                Box::pin(
+                    async move { native.object_async(&executor, owner).await },
+                )
             })
             .await
             .unwrap(),
@@ -129,8 +139,11 @@ async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persis
         .scope_root("consumer", vec![name.clone()])
         .await
         .unwrap();
-    let client =
-        probe::ProbeClient::new(scope.require(&name).await.unwrap(), scope.context()).unwrap();
+    let client = probe::ProbeClient::new(
+        scope.require(&name).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let mut png = Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(1, 1)
         .write_to(&mut png, image::ImageFormat::Png)

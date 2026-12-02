@@ -57,7 +57,10 @@ impl<B: Backend> Backend for QuietBackend<B> {
         self.cursor = Some(cursor);
         Ok(cursor)
     }
-    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Self::Error> {
+    fn set_cursor_position<P: Into<Position>>(
+        &mut self,
+        position: P,
+    ) -> Result<(), Self::Error> {
         let position = position.into();
         if self.cursor != Some(position) {
             self.inner.set_cursor_position(position)?;
@@ -73,7 +76,10 @@ impl<B: Backend> Backend for QuietBackend<B> {
         self.cursor = None;
         self.inner.clear()
     }
-    fn clear_region(&mut self, clear_type: ClearType) -> Result<(), Self::Error> {
+    fn clear_region(
+        &mut self,
+        clear_type: ClearType,
+    ) -> Result<(), Self::Error> {
         self.cursor = None;
         self.inner.clear_region(clear_type)
     }
@@ -114,7 +120,8 @@ mod tests {
     #[test]
     fn empty_diff_and_unchanged_cursor_emit_zero_bytes() {
         let output = Output::default();
-        let mut backend = QuietBackend::new(CrosstermBackend::new(output.clone()));
+        let mut backend =
+            QuietBackend::new(CrosstermBackend::new(output.clone()));
         backend.hide_cursor().unwrap();
         let before = output.len();
         for _ in 0..5 {

@@ -5,8 +5,10 @@ use tokio::io::AsyncWriteExt;
 impl Client {
     /// OAuth/SDK可在收到凭据后登记，后续正文立即使用同一内存表脱敏。
     pub async fn register_secret(&self, secret: String) -> Result<()> {
-        self.inspect(move |client| async move { client.register_secret(secret).await })
-            .await
+        self.inspect(move |client| async move {
+            client.register_secret(secret).await
+        })
+        .await
     }
     /// 读取指定元数据记录，过期记录显式失败。
     pub async fn record(&self, id: u64) -> Result<Record> {
@@ -18,9 +20,16 @@ impl Client {
         self.inspect(move |client| async move { client.body(id, index).await })
             .await
     }
-    async fn inspect<T, F>(&self, operation: impl FnOnce(NetworkAuditClient) -> F) -> Result<T>
+    async fn inspect<T, F>(
+        &self,
+        operation: impl FnOnce(NetworkAuditClient) -> F,
+    ) -> Result<T>
     where
-        F: Future<Output = composition_compat::Result<std::result::Result<T, Failure>>>,
+        F: Future<
+            Output = composition_compat::Result<
+                std::result::Result<T, Failure>,
+            >,
+        >,
     {
         let scope = self
             .application
@@ -29,7 +38,8 @@ impl Client {
             .map_err(bridge)?;
         let result = async {
             let object = scope.require(INTERFACE).await.map_err(bridge)?;
-            let client = NetworkAuditClient::new(object, scope.context()).map_err(bridge)?;
+            let client = NetworkAuditClient::new(object, scope.context())
+                .map_err(bridge)?;
             operation(client)
                 .await
                 .map_err(bridge)?
@@ -47,17 +57,16 @@ impl Client {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
-        let mut file = options
-            .open(destination)
-            .await
-            .map_err(|_| Error::Io("audit export destination unavailable".into()))?;
+        let mut file = options.open(destination).await.map_err(|_| {
+            Error::Io("audit export destination unavailable".into())
+        })?;
         let result = async {
             write_line(&mut file, &record).await?;
             for index in 0..record.body_parts {
                 let page = self.body(id, index).await?;
-                let part = page
-                    .part
-                    .ok_or_else(|| Error::Io("audit export source changed".into()))?;
+                let part = page.part.ok_or_else(|| {
+                    Error::Io("audit export source changed".into())
+                })?;
                 write_line(&mut file, &part).await?;
             }
             file.sync_all().await.map_err(|_| export_error())
@@ -73,7 +82,10 @@ impl Client {
 fn export_error() -> Error {
     Error::Io("audit export write failed".into())
 }
-async fn write_line(file: &mut tokio::fs::File, value: &impl serde::Serialize) -> Result<()> {
+async fn write_line(
+    file: &mut tokio::fs::File,
+    value: &impl serde::Serialize,
+) -> Result<()> {
     let mut bytes = serde_json::to_vec(value).map_err(|_| export_error())?;
     bytes.push(b'\n');
     file.write_all(&bytes).await.map_err(|_| export_error())

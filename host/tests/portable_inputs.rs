@@ -11,7 +11,12 @@ struct Input {
     #[input]
     value: Value,
 }
-#[component_interface(namespace = "inputs", name = "check", version = 1, portable)]
+#[component_interface(
+    namespace = "inputs",
+    name = "check",
+    version = 1,
+    portable
+)]
 impl Input {
     pub fn ready(&self) -> Result<bool> {
         Ok(matches!(self.value, Value::Null))
@@ -24,19 +29,28 @@ async fn preparation_rejects_capability_inputs_and_mismatched_grants() {
             let app = Application::new();
             app.start().await.unwrap();
             let scope = app.scope_root("input-test", Vec::new()).await.unwrap();
-            let context = CallContext::local(scope.context(), scope.context(), app.executor());
+            let context = CallContext::local(
+                scope.context(),
+                scope.context(),
+                app.executor(),
+            );
             let callback = Callback::publish(&context, |_, value| {
-                Box::pin(async move { Ok(composition_compat::portable::CallEffect::read(value)) })
+                Box::pin(async move {
+                    Ok(composition_compat::portable::CallEffect::read(value))
+                })
             })
             .unwrap();
             let input = InputInputs {
-                value: composition_compat::ComponentValue::into_value(callback).unwrap(),
+                value: composition_compat::ComponentValue::into_value(callback)
+                    .unwrap(),
             };
             assert!(matches!(
                 Input::prepare_portable(input),
                 Err(Error::InvalidDefinition(_))
             ));
-            let prepared = Input::prepare_portable(InputInputs { value: Value::Null }).unwrap();
+            let prepared =
+                Input::prepare_portable(InputInputs { value: Value::Null })
+                    .unwrap();
             let object = context
                 .publish(std::rc::Rc::new(Input { value: Value::Null }))
                 .unwrap();

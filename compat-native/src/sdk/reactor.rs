@@ -59,7 +59,8 @@ impl IoModule {
             return -1;
         }
         // SAFETY: ABI 调用者保证本次调用期间输入连续可读。
-        let bytes = unsafe { std::slice::from_raw_parts(input, length) }.to_vec();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(input, length) }.to_vec();
         let (reply, response) = mpsc::sync_channel(1);
         let Some(sender) = &self.sender else {
             return -4;
@@ -109,12 +110,14 @@ fn run(
             return;
         }
         while let Some(command) = receiver.recv().await {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let request = crate::codec::decode(&command.bytes).map_err(|_| -2)?;
-                let response = module.step(request);
-                module.encode_response(&response).map_err(|_| -3)
-            }))
-            .unwrap_or(Err(-4));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let request =
+                        crate::codec::decode(&command.bytes).map_err(|_| -2)?;
+                    let response = module.step(request);
+                    module.encode_response(&response).map_err(|_| -3)
+                }))
+                .unwrap_or(Err(-4));
             let _ = command.reply.send(result);
             // 持续入队也给 spawn_local 和 reactor 留下调度机会。
             tokio::task::yield_now().await;
@@ -151,22 +154,32 @@ macro_rules! export_async_module {
             ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
                 // SAFETY: create 生成的实例由宿主串行访问。
                 unsafe {
-                    (&*state.cast::<$crate::sdk::IoModule>()).step(input, length, writer, user)
+                    (&*state.cast::<$crate::sdk::IoModule>())
+                        .step(input, length, writer, user)
                 }
             }))
             .unwrap_or(-4)
         }
-        unsafe extern "C" fn composition_destroy(state: *mut ::std::ffi::c_void) {
-            let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
-                if !state.is_null() {
-                    // SAFETY: 原始 Box 仅归还一次；Drop 等待模块线程 TLS。
-                    unsafe { drop(Box::from_raw(state.cast::<$crate::sdk::IoModule>())) };
-                }
-            }));
+        unsafe extern "C" fn composition_destroy(
+            state: *mut ::std::ffi::c_void,
+        ) {
+            let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(
+                || {
+                    if !state.is_null() {
+                        // SAFETY: 原始 Box 仅归还一次；Drop 等待模块线程 TLS。
+                        unsafe {
+                            drop(Box::from_raw(
+                                state.cast::<$crate::sdk::IoModule>(),
+                            ))
+                        };
+                    }
+                },
+            ));
         }
         #[unsafe(no_mangle)]
         /// 返回库生命周期内地址稳定的 ABI v2 函数表。
-        pub extern "C" fn composition_module_v2() -> *const $crate::abi::NativeApi {
+        pub extern "C" fn composition_module_v2()
+        -> *const $crate::abi::NativeApi {
             static API: $crate::abi::NativeApi = $crate::abi::NativeApi {
                 version: $crate::abi::ABI_VERSION,
                 create: composition_create,

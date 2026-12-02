@@ -106,19 +106,26 @@ impl CatalogBuilder {
         })
     }
 
-    fn validate_baselines(&self, bundles: &BTreeMap<Key, Bundle>) -> Result<(), Error> {
+    fn validate_baselines(
+        &self,
+        bundles: &BTreeMap<Key, Bundle>,
+    ) -> Result<(), Error> {
         for ((namespace, _), layers) in &self.layers {
             let baseline = bundles
                 .get(&(namespace.clone(), Locale::Chinese.as_str().into()))
                 .ok_or_else(|| Error::MissingBaseline(namespace.clone()))?;
             // 按最终覆盖后的value检查；属性和术语不能充当可显示的中文基线。
-            for entry in layers.iter().flat_map(|layer| layer.resource.entries()) {
+            for entry in
+                layers.iter().flat_map(|layer| layer.resource.entries())
+            {
                 let fluent_syntax::ast::Entry::Message(message) = entry else {
                     continue;
                 };
                 let id = message.id.name;
                 if baseline.get_message(id).and_then(|m| m.value()).is_none() {
-                    return Err(Error::MissingBaseline(format!("{namespace}/{id}")));
+                    return Err(Error::MissingBaseline(format!(
+                        "{namespace}/{id}"
+                    )));
                 }
             }
         }
@@ -140,7 +147,11 @@ impl Catalog {
     }
 
     /// 按消息身份解析参数；缺译回退中文，缺参和未知ID明确报错。
-    pub fn format(&self, locale: Locale, message: &Message) -> Result<Formatted, Error> {
+    pub fn format(
+        &self,
+        locale: Locale,
+        message: &Message,
+    ) -> Result<Formatted, Error> {
         namespace_identity(&message.namespace)?;
         identity(&message.id)?;
         let (bundle, language) = self.select(locale, message)?;
@@ -167,7 +178,11 @@ impl Catalog {
         })
     }
 
-    fn select(&self, locale: Locale, message: &Message) -> Result<(&Bundle, Locale), Error> {
+    fn select(
+        &self,
+        locale: Locale,
+        message: &Message,
+    ) -> Result<(&Bundle, Locale), Error> {
         for language in [locale, Locale::Chinese] {
             let key = (message.namespace.clone(), language.as_str().into());
             if let Some(bundle) = self.bundles.get(&key)

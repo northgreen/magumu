@@ -19,7 +19,9 @@ impl Clock for SystemClock {
     }
 }
 /// 持久化配置严格拒绝未知字段；token与微货币额度为不同字段
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_config", version = 3)]
 pub struct MaintenanceConfig {
@@ -77,7 +79,10 @@ impl Default for MaintenanceConfig {
 impl MaintenanceConfig {
     /// 免费条件检查不要求装配付费模型。
     pub fn needs_model(&self) -> bool {
-        self.jobs.verify || self.jobs.deduplicate || self.jobs.extract_primer || self.jobs.historian
+        self.jobs.verify
+            || self.jobs.deduplicate
+            || self.jobs.extract_primer
+            || self.jobs.historian
     }
     /// 解析严格 JSON 并校验时间、额度和模型约束
     ///
@@ -111,7 +116,9 @@ pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
     {
         return Err(Error::Invalid("维护时间窗、模型或token限额无效".into()));
     }
-    if config.window_money_micros.is_some() && config.price_per_million_micros.is_none() {
+    if config.window_money_micros.is_some()
+        && config.price_per_million_micros.is_none()
+    {
         return Err(Error::UnknownPrice);
     }
     for route in [
@@ -137,7 +144,9 @@ pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
 }
 
 /// 总开关仍默认关闭；启用后可单独停用每项工作，未知字段和非bool拒绝。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_jobs", version = 1)]
 pub struct MaintenanceJobs {

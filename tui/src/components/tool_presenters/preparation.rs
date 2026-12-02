@@ -29,13 +29,15 @@ pub(in crate::components) async fn prepare(
     let pending = requests(state, app);
     for (source, mode) in pending {
         if started.elapsed() > Duration::from_millis(150) {
-            changes.send_modify(|revision| *revision = revision.wrapping_add(1));
+            changes
+                .send_modify(|revision| *revision = revision.wrapping_add(1));
             break;
         }
         let entry = directory.entry(app, &source);
         let owner = entry.as_ref().map(|entry| entry.owner.identity());
         let (blocks, error) = match &entry {
-            Some(entry) => match project(app, root, entry, &source, mode).await {
+            Some(entry) => match project(app, root, entry, &source, mode).await
+            {
                 Ok(blocks) => (Some(blocks), None),
                 Err(error) => (None, Some(error.to_string())),
             },
@@ -43,7 +45,8 @@ pub(in crate::components) async fn prepare(
         };
         let input = source.clone();
         let (blocks, raw) = tokio::task::spawn_blocking(move || {
-            let blocks = blocks.unwrap_or_else(|| ToolPresenter::blocks(&input, mode));
+            let blocks =
+                blocks.unwrap_or_else(|| ToolPresenter::blocks(&input, mode));
             let raw = if mode == Mode::Detail {
                 serde_json::to_string_pretty(&input).map(|raw| {
                     raw.lines()
@@ -101,7 +104,10 @@ pub(in crate::components) async fn prepare(
     }
     Ok(())
 }
-fn requests(state: &Rc<RefCell<crate::Ui>>, app: &Application) -> Vec<(ToolExecution, Mode)> {
+fn requests(
+    state: &Rc<RefCell<crate::Ui>>,
+    app: &Application,
+) -> Vec<(ToolExecution, Mode)> {
     let ui = state.borrow();
     let mut agents = std::collections::BTreeSet::new();
     let mut details = std::collections::BTreeSet::new();
@@ -142,7 +148,8 @@ fn requests(state: &Rc<RefCell<crate::Ui>>, app: &Application) -> Vec<(ToolExecu
             let wanted = if mode == Mode::Detail {
                 details.contains(&reference)
             } else {
-                agents.contains(&source.agent) && !ui.tool_cards.borrow().contains_key(&reference)
+                agents.contains(&source.agent)
+                    && !ui.tool_cards.borrow().contains_key(&reference)
             };
             let cache = if mode == Mode::Detail {
                 &ui.tool_details
@@ -150,9 +157,9 @@ fn requests(state: &Rc<RefCell<crate::Ui>>, app: &Application) -> Vec<(ToolExecu
                 &ui.tool_views
             };
             if wanted
-                && !cache
-                    .get(&key)
-                    .is_some_and(|view| view.owner == owner && view.source == *source)
+                && !cache.get(&key).is_some_and(|view| {
+                    view.owner == owner && view.source == *source
+                })
             {
                 pending.push((source.clone(), mode));
             }

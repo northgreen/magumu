@@ -1,5 +1,7 @@
 //! 宿主不链接Lua，运行后才构建语言模块；编译工厂与发现入口生命周期分离
-use composition_compat::{Definition, Effect, Interfaces, Loader, Value, language};
+use composition_compat::{
+    Definition, Effect, Interfaces, Loader, Value, language,
+};
 use composition_core::View;
 use composition_host::{Application, Service};
 use composition_native::NativeLibrary;
@@ -9,16 +11,21 @@ mod backend_runtime;
 async fn backend(app: &Application, library: &NativeLibrary) -> Service {
     let scope = app.scope("test.language-generation", vec![]).await.unwrap();
     let object = library.object(&app.executor(), scope.context()).unwrap();
-    let object = composition_host::language::retain(scope, app.executor(), object).unwrap();
+    let object =
+        composition_host::language::retain(scope, app.executor(), object)
+            .unwrap();
     app.provide(language::contract("lua", 2), move |owner, executor| {
         let object = object.clone();
-        Box::pin(async move { composition_host::language::discovery(&executor, owner, object) })
+        Box::pin(async move {
+            composition_host::language::discovery(&executor, owner, object)
+        })
     })
     .await
     .unwrap()
 }
 fn library() -> NativeLibrary {
-    unsafe { NativeLibrary::open_versioned(backend_runtime::library_path()) }.unwrap()
+    unsafe { NativeLibrary::open_versioned(backend_runtime::library_path()) }
+        .unwrap()
 }
 fn request(source: &str) -> language::Prepare {
     language::Prepare {
@@ -31,7 +38,11 @@ fn request(source: &str) -> language::Prepare {
         },
     }
 }
-async fn call(app: &Application, interfaces: &Interfaces, input: &str) -> String {
+async fn call(
+    app: &Application,
+    interfaces: &Interfaces,
+    input: &str,
+) -> String {
     let loader = Loader::new(app.executor(), interfaces.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
     let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
@@ -48,7 +59,9 @@ async fn call(app: &Application, interfaces: &Interfaces, input: &str) -> String
             move |ctx, _| {
                 let (tx, input) = (tx.clone(), input.clone());
                 Box::pin(async move {
-                    let output = ctx.call("test.language/v1", Value::String(input)).await?;
+                    let output = ctx
+                        .call("test.language/v1", Value::String(input))
+                        .await?;
                     if let Some(tx) = tx.borrow_mut().take() {
                         let _ = tx.send(output);
                     }
@@ -65,7 +78,8 @@ async fn call(app: &Application, interfaces: &Interfaces, input: &str) -> String
     value
 }
 #[tokio::test]
-async fn fixed_non_lua_host_loads_runtime_and_old_factories_survive_discovery_replacement() {
+async fn fixed_non_lua_host_loads_runtime_and_old_factories_survive_discovery_replacement()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_runtime())
         .await;
@@ -92,10 +106,11 @@ async fn check_runtime() {
         "语法错误在prepare阶段拒绝"
     );
     let mut unsupported = request("return function()end");
-    unsupported.options = composition_compat::Data::Map(std::collections::BTreeMap::from([(
-        "unknown".into(),
-        composition_compat::Data::Bool(true),
-    )]));
+    unsupported.options =
+        composition_compat::Data::Map(std::collections::BTreeMap::from([(
+            "unknown".into(),
+            composition_compat::Data::Bool(true),
+        )]));
     assert!(
         app.prepare_language("lua", 2, unsupported).await.is_err(),
         "未知语言选项拒绝"

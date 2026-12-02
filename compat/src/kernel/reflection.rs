@@ -76,7 +76,9 @@ impl ComponentValue for Shape {
             Self::Dynamic => ShapeDto::Dynamic,
             Self::Null => ShapeDto::Null,
             Self::Bool => ShapeDto::Bool,
-            Self::Integer { signed, bits } => ShapeDto::Integer { signed, bits },
+            Self::Integer { signed, bits } => {
+                ShapeDto::Integer { signed, bits }
+            }
             Self::Float { bits } => ShapeDto::Float { bits },
             Self::String => ShapeDto::String,
             Self::Bytes => ShapeDto::Bytes,
@@ -97,7 +99,9 @@ impl ComponentValue for Shape {
             ShapeDto::Dynamic => Self::Dynamic,
             ShapeDto::Null => Self::Null,
             ShapeDto::Bool => Self::Bool,
-            ShapeDto::Integer { signed, bits } => Self::Integer { signed, bits },
+            ShapeDto::Integer { signed, bits } => {
+                Self::Integer { signed, bits }
+            }
             ShapeDto::Float { bits } => Self::Float { bits },
             ShapeDto::String => Self::String,
             ShapeDto::Bytes => Self::Bytes,
@@ -158,12 +162,18 @@ fn normalize<T: ComponentValue>(value: Value) -> Result<Value> {
     Ok(nominalize(value, &output, &descriptor.types))
 }
 
-fn nominalize(value: Value, shape: &Shape, types: &BTreeMap<String, Shape>) -> Value {
+fn nominalize(
+    value: Value,
+    shape: &Shape,
+    types: &BTreeMap<String, Shape>,
+) -> Value {
     match (value, shape) {
         (Value::Map(fields), Shape::Ref(name))
             if matches!(types.get(name), Some(Shape::Record(_))) =>
         {
-            let Value::Map(fields) = nominalize(Value::Map(fields), &types[name], types) else {
+            let Value::Map(fields) =
+                nominalize(Value::Map(fields), &types[name], types)
+            else {
                 unreachable!()
             };
             Value::Record {
@@ -172,7 +182,9 @@ fn nominalize(value: Value, shape: &Shape, types: &BTreeMap<String, Shape>) -> V
             }
         }
         (Value::Record { type_name, fields }, Shape::Ref(name)) => {
-            let Value::Map(fields) = nominalize(Value::Map(fields), &types[name], types) else {
+            let Value::Map(fields) =
+                nominalize(Value::Map(fields), &types[name], types)
+            else {
                 unreachable!()
             };
             Value::Record { type_name, fields }

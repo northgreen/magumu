@@ -1,5 +1,7 @@
 //! 运行时清单与Rust派生装配复用PreparedAssembly；未知契约由受管工厂发布
-use composition_compat::{Definition, Effect, ExportObject, Result, Value, component_interface};
+use composition_compat::{
+    Definition, Effect, ExportObject, Result, Value, component_interface,
+};
 use composition_host::{Application, PreparedAssembly};
 use std::rc::Rc;
 struct LateService;
@@ -10,7 +12,8 @@ impl LateService {
     }
 }
 #[tokio::test]
-async fn native_preparation_preserves_unknown_contract_discovery_and_scope_ownership() {
+async fn native_preparation_preserves_unknown_contract_discovery_and_scope_ownership()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -18,7 +21,10 @@ async fn native_preparation_preserves_unknown_contract_discovery_and_scope_owner
             let interfaces = app.interfaces();
             let name = LateService::interface_id().key();
             interfaces.declare(&name).unwrap();
-            assert!(interfaces.describe(&name).is_err(), "契约在激活前确实未知");
+            assert!(
+                interfaces.describe(&name).is_err(),
+                "契约在激活前确实未知"
+            );
             let local = app.executor();
             let descriptor = LateService::contract();
             let global = interfaces.clone();
@@ -29,18 +35,24 @@ async fn native_preparation_preserves_unknown_contract_discovery_and_scope_owner
                 inject: vec![],
                 provide: vec![name.clone()],
             };
-            let prepared = PreparedAssembly::native(definition, &interfaces, move |owner, _| {
-                let (executor, global, descriptor) =
-                    (local.clone(), global.clone(), descriptor.clone());
-                Box::pin(async move {
-                    global.declare_contract(descriptor)?;
-                    let object = Rc::new(LateService).export(&executor, owner.clone())?;
-                    owner.provide_object(&executor, object).await?;
-                    Ok(Effect::read(Value::Null))
-                })
-            })
+            let prepared = PreparedAssembly::native(
+                definition,
+                &interfaces,
+                move |owner, _| {
+                    let (executor, global, descriptor) =
+                        (local.clone(), global.clone(), descriptor.clone());
+                    Box::pin(async move {
+                        global.declare_contract(descriptor)?;
+                        let object = Rc::new(LateService)
+                            .export(&executor, owner.clone())?;
+                        owner.provide_object(&executor, object).await?;
+                        Ok(Effect::read(Value::Null))
+                    })
+                },
+            )
             .unwrap();
-            let parent = app.scope_root("manifest-owner", vec![]).await.unwrap();
+            let parent =
+                app.scope_root("manifest-owner", vec![]).await.unwrap();
             let installed = app
                 .install_prepared_in(&parent.context(), prepared)
                 .await
@@ -50,9 +62,11 @@ async fn native_preparation_preserves_unknown_contract_discovery_and_scope_owner
                 .scope_root("late-caller", vec![name.clone()])
                 .await
                 .unwrap();
-            let client =
-                LateServiceClient::new(caller.require(&name).await.unwrap(), caller.context())
-                    .unwrap();
+            let client = LateServiceClient::new(
+                caller.require(&name).await.unwrap(),
+                caller.context(),
+            )
+            .unwrap();
             assert_eq!(client.ping().await.unwrap(), "late service");
             caller.close().await.unwrap();
             parent.close().await.unwrap();

@@ -6,7 +6,9 @@ use crate::{Id, Role};
 use serde::{Deserialize, Deserializer, de};
 use std::{collections::BTreeMap, fmt};
 
-pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<BTreeMap<Id, Role>, D::Error>
+pub(super) fn deserialize<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<Id, Role>, D::Error>
 where
     D: Deserializer<'de>,
 {

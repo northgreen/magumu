@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
+pub(crate) fn fixture(
+    root: &std::path::Path,
+) -> (Engine, ToolSpec, Vec<Registration>) {
     let config = Config::demo();
     let tools = Tools::default();
     let registrations = tools.builtins().unwrap();
@@ -108,19 +110,26 @@ pub(crate) fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registra
         .unwrap();
     let engine = Engine {
         model_prompts: crate::runtime_prompt::model_layers(&config.agent),
-        runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(std::time::UNIX_EPOCH),
+        runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(
+            std::time::UNIX_EPOCH,
+        ),
         role_prompts: snapshot
             .roles
             .iter()
-            .map(|(name, role)| (name.clone(), PromptInstructions::for_role(role)))
+            .map(|(name, role)| {
+                (name.clone(), PromptInstructions::for_role(role))
+            })
             .collect(),
         child_answers: BTreeMap::new(),
         capabilities: crate::capability::Directory::new(&[]).unwrap(),
         _resource_registrations: vec![],
         knowledge: None,
         historians: BTreeMap::new(),
-        permission_matcher: PolicyMatcher::compile(&snapshot.approval, &config.permissions)
-            .unwrap(),
+        permission_matcher: PolicyMatcher::compile(
+            &snapshot.approval,
+            &config.permissions,
+        )
+        .unwrap(),
         approval_matcher: crate::approval::ApprovalMatcher::compile(
             &snapshot.approval,
             &snapshot.agents,
@@ -175,7 +184,8 @@ async fn clear_rejects_late_old_run_facts_without_touching_either_session() {
             let (mut engine, _, _registrations) = fixture(root.path());
             engine.controls.clear();
             engine.snapshot.agents.get_mut(&1).unwrap().current = None;
-            engine.snapshot.runs.get_mut(&3).unwrap().state = RunState::Completed;
+            engine.snapshot.runs.get_mut(&3).unwrap().state =
+                RunState::Completed;
             engine.snapshot.sessions.insert(
                 4,
                 Session {
@@ -197,7 +207,10 @@ async fn clear_rejects_late_old_run_facts_without_touching_either_session() {
                 },
                 WorkerEvent::Messages {
                     run: 3,
-                    messages: vec![Message::text("assistant", "LATE_OLD_MESSAGE")],
+                    messages: vec![Message::text(
+                        "assistant",
+                        "LATE_OLD_MESSAGE",
+                    )],
                 },
                 WorkerEvent::Phase {
                     run: 3,
@@ -251,7 +264,10 @@ fn rule(effect: Effect, condition: Option<Condition>) -> Rule {
         condition,
     }
 }
-fn run_effect_if_allowed(result: &Result<Authorization>, root: &std::path::Path) {
+fn run_effect_if_allowed(
+    result: &Result<Authorization>,
+    root: &std::path::Path,
+) {
     if matches!(result, Ok(Authorization::Allowed)) {
         std::fs::write(root.join("proof"), "effect").unwrap();
     }
@@ -281,7 +297,8 @@ fn regex_budget_boundary_is_an_error_for_allow_and_deny_groups() {
             .unwrap();
             let boundary = format!("blocked{}", "x".repeat(8192 - 7));
             let input = json!({"arguments":{"replacement":boundary}});
-            let matched = compiled.matches("fs.patch", &input, root).unwrap().unwrap();
+            let matched =
+                compiled.matches("fs.patch", &input, root).unwrap().unwrap();
             assert_eq!(matched.denied, effect == Effect::ConditionalDeny);
             for prefix in ["blocked", "safe"] {
                 let input = json!({
@@ -309,7 +326,10 @@ async fn regex_budget_rejects_admission_even_with_yolo() {
                     vec![rule(
                         Effect::ConditionalDeny,
                         Some(Condition::All(vec![Field {
-                            path: vec!["arguments".into(), "replacement".into()],
+                            path: vec![
+                                "arguments".into(),
+                                "replacement".into(),
+                            ],
                             normalize_path: false,
                             test: FieldTest::Regex("^blocked".into()),
                         }])),

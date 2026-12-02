@@ -144,8 +144,9 @@ impl Session {
             last,
             registered: Cell::new(false),
         });
-        let endpoint =
-            executor.endpoint(move |_, _| Box::pin(delegated_input_effect(inputs.clone())))?;
+        let endpoint = executor.endpoint(move |_, _| {
+            Box::pin(delegated_input_effect(inputs.clone()))
+        })?;
         caller.invoke(endpoint, Value::Null).await.map(|_| ())
     }
 
@@ -177,7 +178,9 @@ impl Session {
     ) -> std::result::Result<Wire, String> {
         let result = async {
             let mut arguments = arguments.into_iter();
-            let Some(capability @ (Wire::Guest(_) | Wire::Host(_))) = arguments.next() else {
+            let Some(capability @ (Wire::Guest(_) | Wire::Host(_))) =
+                arguments.next()
+            else {
                 return Err(Error::ValueType("guest capability"));
             };
             let Some(Wire::String(method)) = arguments.next() else {
@@ -195,8 +198,12 @@ impl Session {
                 .map(|v| decode(v, self, scope, executor, owner))
                 .collect::<Result<Vec<_>>>()?;
             match capability {
-                Value::Object(object) => object.invoke(caller, &method, args).await,
-                Value::Handle(endpoint) if method == "$call" && args.len() == 1 => {
+                Value::Object(object) => {
+                    object.invoke(caller, &method, args).await
+                }
+                Value::Handle(endpoint)
+                    if method == "$call" && args.len() == 1 =>
+                {
                     caller
                         .invoke(endpoint, args.into_iter().next().unwrap())
                         .await
@@ -206,7 +213,9 @@ impl Session {
         }
         .await;
         match result {
-            Ok(value) => self.encode_delegated(value, caller, scope, executor).await,
+            Ok(value) => {
+                self.encode_delegated(value, caller, scope, executor).await
+            }
             Err(error) => Err(error),
         }
         .map_err(crate::shared::error::encode)

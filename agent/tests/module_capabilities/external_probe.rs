@@ -13,7 +13,12 @@ use std::{collections::BTreeMap, rc::Rc};
 #[derive(Component)]
 #[component(portable, input_name = "test.external_probe.inputs")]
 pub struct ExternalProbe {}
-#[component_interface(namespace = "test", name = "external_probe", version = 1, portable)]
+#[component_interface(
+    namespace = "test",
+    name = "external_probe",
+    version = 1,
+    portable
+)]
 impl ExternalProbe {
     /// 返回模块本地真实提供者，供原执行目录显式装配。
     pub fn provider(
@@ -28,7 +33,8 @@ impl ExternalProbe {
                         stop.send_replace(true);
                     })))
                     .map_err(foreign)?;
-                let observer = ObserverClient::new(observer.object, context).map_err(foreign)?;
+                let observer = ObserverClient::new(observer.object, context)
+                    .map_err(foreign)?;
                 observer
                     .subscribe_cancel(ServiceRef::new(signal).map_err(foreign)?)
                     .await

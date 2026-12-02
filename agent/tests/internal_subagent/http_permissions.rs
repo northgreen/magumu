@@ -24,7 +24,8 @@ async fn request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -185,11 +186,17 @@ async fn scenario(mode: &str) {
     let file = root.path().join("file");
     std::fs::write(&file, "before").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let endpoint =
+        format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let ready = Rc::new(tokio::sync::Notify::new());
     let release = Rc::new(tokio::sync::Notify::new());
     let nested = mode == "nested";
-    let server = tokio::task::spawn_local(serve(listener, nested, ready.clone(), release.clone()));
+    let server = tokio::task::spawn_local(serve(
+        listener,
+        nested,
+        ready.clone(),
+        release.clone(),
+    ));
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin_with_attachments(
@@ -210,9 +217,10 @@ async fn scenario(mode: &str) {
         }))),
     }))
     .unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let mut config = Config::demo();
     config.providers = vec![provider];
     if mode == "live-role" {
@@ -225,7 +233,8 @@ async fn scenario(mode: &str) {
         role.permissions = vec![parent_rule(true)];
     }
     if matches!(mode, "role-deny" | "role-condition" | "ceiling-rule") {
-        config.roles[0].permissions = vec![parent_rule(mode == "role-condition")];
+        config.roles[0].permissions =
+            vec![parent_rule(mode == "role-condition")];
     }
     config.roles.push(role);
     let tools = Tools::in_application(app.clone());
@@ -323,7 +332,8 @@ async fn scenario(mode: &str) {
     }
     ready.notified().await;
     if matches!(mode, "ceiling-rule" | "live-role-deny") {
-        let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+        let mut role =
+            client.snapshot().await.unwrap().roles["implementer"].clone();
         role.permissions = if mode == "ceiling-rule" {
             vec![]
         } else {
@@ -332,7 +342,8 @@ async fn scenario(mode: &str) {
         client.command(Command::UpdateRole(role)).await.unwrap();
     }
     if matches!(mode, "ceiling" | "live-role") {
-        let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+        let mut role =
+            client.snapshot().await.unwrap().roles["implementer"].clone();
         role.confirm_write = mode == "live-role";
         client.command(Command::UpdateRole(role)).await.unwrap();
     }
@@ -351,12 +362,16 @@ async fn scenario(mode: &str) {
                 rules: vec![parent_rule(false)],
             },
             "lock-role" => {
-                let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+                let mut role =
+                    client.snapshot().await.unwrap().roles["implementer"]
+                        .clone();
                 role.write = false;
                 Command::UpdateRole(role)
             }
             "lock-role-rule" => {
-                let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+                let mut role =
+                    client.snapshot().await.unwrap().roles["implementer"]
+                        .clone();
                 role.permissions = vec![parent_rule(true)];
                 Command::UpdateRole(role)
             }
@@ -370,7 +385,12 @@ async fn scenario(mode: &str) {
     }
     let asks = matches!(
         mode,
-        "ask" | "nested" | "ceiling" | "live-role" | "parent-off" | "waiting-role-deny"
+        "ask"
+            | "nested"
+            | "ceiling"
+            | "live-role"
+            | "parent-off"
+            | "waiting-role-deny"
     );
     if asks {
         let state = super::permissions::wait_for(&client, |s| {
@@ -409,7 +429,10 @@ async fn scenario(mode: &str) {
             answer(&client, pending.id).await;
         }
     }
-    let state = super::permissions::wait_for(&client, |s| s.agents[&agent].current.is_none()).await;
+    let state = super::permissions::wait_for(&client, |s| {
+        s.agents[&agent].current.is_none()
+    })
+    .await;
     assert_eq!(
         state.turns[&task].execution.state,
         TaskState::Completed,
@@ -455,7 +478,8 @@ async fn scenario(mode: &str) {
         .iter()
         .find(|v| v["type"] == "function_call_output")
         .unwrap();
-    let result: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+    let result: Value =
+        serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
     assert_eq!(result["ok"], !denied, "{mode}: {result}");
     if denied {
         let kind = match mode {
@@ -478,7 +502,9 @@ async fn scenario(mode: &str) {
 async fn ancestor_revocation_after_workspace_lock_wait_over_real_http() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for mode in ["lock-yolo", "lock-deny", "lock-role", "lock-role-rule"] {
+            for mode in
+                ["lock-yolo", "lock-deny", "lock-role", "lock-role-rule"]
+            {
                 scenario(mode).await;
             }
         })
@@ -486,8 +512,13 @@ async fn ancestor_revocation_after_workspace_lock_wait_over_real_http() {
 }
 
 /// 用真实 workspace 组件持有锁回执，直到测试显式关闭 Scope。
-async fn hold_workspace(app: &Application, root: std::path::PathBuf) -> composition_host::Scope {
-    use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+async fn hold_workspace(
+    app: &Application,
+    root: std::path::PathBuf,
+) -> composition_host::Scope {
+    use composition_compat::{
+        Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire,
+    };
     let scope = app
         .scope(
             "test.ancestor-lock",

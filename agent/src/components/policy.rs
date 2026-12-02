@@ -5,8 +5,8 @@ use crate::{
     runner::{Authorization, WorkerEvent},
 };
 use composition_compat::{
-    Contract, Data, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef,
-    component_interface,
+    Contract, Data, ExportObject, GuestContext, LocalExecutor, Object,
+    ObjectRef, component_interface,
 };
 use std::rc::Rc;
 use tokio::sync::{Mutex, oneshot};
@@ -76,7 +76,11 @@ struct PolicyService {
 pub struct PermissionControl {
     client: Client,
 }
-#[component_interface(namespace = "agent", name = "permission_control", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "permission_control",
+    version = 1
+)]
 impl PermissionControl {
     /// 将可信用户文本解析为所属命令；UI仍沿原宿主提交队列执行。
     pub fn prepare(
@@ -84,12 +88,14 @@ impl PermissionControl {
         text: String,
         agent: Option<Id>,
     ) -> composition_compat::Result<Result<Option<Command>>> {
-        Ok(crate::permission::commands::prepare(&text, agent).map(|(_, command)| command))
+        Ok(crate::permission::commands::prepare(&text, agent)
+            .map(|(_, command)| command))
     }
     /// 权限所有者发布命令及其唯一参数语法。
     pub fn commands(
         &self,
-    ) -> composition_compat::Result<Vec<crate::permission::commands::Descriptor>> {
+    ) -> composition_compat::Result<Vec<crate::permission::commands::Descriptor>>
+    {
         Ok(crate::permission::commands::descriptors())
     }
     /// 提交可信用户文本，变更在Journal检查点成功后返回。
@@ -98,7 +104,10 @@ impl PermissionControl {
         text: String,
         agent: Option<Id>,
     ) -> composition_compat::Result<Result<String>> {
-        Ok(crate::permission::commands::execute(&self.client, &text, agent).await)
+        Ok(
+            crate::permission::commands::execute(&self.client, &text, agent)
+                .await,
+        )
     }
 }
 #[component_interface(namespace = "agent", name = "policy", version = 3)]
@@ -133,7 +142,13 @@ impl PolicyService {
         context: GuestContext,
         input: Request,
     ) -> composition_compat::Result<Result<AuthorizationReply>> {
-        request_authorization(self.client.clone(), self.executor.clone(), context, input).await
+        request_authorization(
+            self.client.clone(),
+            self.executor.clone(),
+            context,
+            input,
+        )
+        .await
     }
 }
 /// 归属于请求 Scope 的单次回答能力，不缓存旧授权结论
@@ -150,7 +165,10 @@ impl AnswerService {
         context: GuestContext,
         control: ObjectRef<super::control::CancellationService>,
     ) -> composition_compat::Result<Result<Answer>> {
-        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let control = super::control::CancellationServiceClient::new(
+            control.object,
+            context,
+        )?;
         wait_for_answer(self.state.clone(), control).await
     }
 }
@@ -231,7 +249,10 @@ pub enum Answer {
         page: crate::knowledge::SearchPage,
     },
 }
-pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
+pub(crate) async fn install(
+    application: &Application,
+    client: Client,
+) -> Result<()> {
     application
         .install::<PolicyAssembly>(PolicyAssemblyInputs {
             client: client.clone(),
@@ -340,7 +361,10 @@ async fn request_authorization(
     let decision = answer.await.map_err(foreign)?;
     export_decision(&executor, context, decision)
 }
-async fn current_tool(client: &Client, spec: &ToolSpec) -> composition_compat::Result<bool> {
+async fn current_tool(
+    client: &Client,
+    spec: &ToolSpec,
+) -> composition_compat::Result<bool> {
     if spec.generation == 0 {
         return Ok(true);
     }
@@ -420,10 +444,14 @@ impl PendingAnswer {
         let application = self.scope.context();
         let executor = self.object.clone();
         let host = self.scope.application();
-        let (control, guard) =
-            super::control::export(&host.executor(), application.clone(), cancel)?;
+        let (control, guard) = super::control::export(
+            &host.executor(),
+            application.clone(),
+            cancel,
+        )?;
         let result = async {
-            let client = AnswerServiceClient::new(executor, application).map_err(bridge)?;
+            let client = AnswerServiceClient::new(executor, application)
+                .map_err(bridge)?;
             let control = ObjectRef::new(control).map_err(bridge)?;
             client.wait(control).await.map_err(bridge)?
         }
@@ -453,7 +481,8 @@ pub(crate) async fn authorize(
             call,
             approved,
         };
-        let client = PolicyServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = PolicyServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.authorize(request).await.map_err(bridge)
     }
     .await;
@@ -465,18 +494,24 @@ pub(crate) async fn authorize(
         }
     };
     match output {
-        AuthorizationReply::Pending { answer } => Ok(Decision::Pending(PendingAnswer {
-            scope,
-            object: answer.object,
-        })),
-        AuthorizationReply::Wait { answer } => Ok(Decision::Wait(PendingAnswer {
-            scope,
-            object: answer.object,
-        })),
-        AuthorizationReply::Question { answer } => Ok(Decision::Question(PendingAnswer {
-            scope,
-            object: answer.object,
-        })),
+        AuthorizationReply::Pending { answer } => {
+            Ok(Decision::Pending(PendingAnswer {
+                scope,
+                object: answer.object,
+            }))
+        }
+        AuthorizationReply::Wait { answer } => {
+            Ok(Decision::Wait(PendingAnswer {
+                scope,
+                object: answer.object,
+            }))
+        }
+        AuthorizationReply::Question { answer } => {
+            Ok(Decision::Question(PendingAnswer {
+                scope,
+                object: answer.object,
+            }))
+        }
         AuthorizationReply::Allowed => {
             scope.close().await.map_err(bridge)?;
             Ok(Decision::Allowed)
@@ -503,7 +538,8 @@ pub(crate) async fn resource_confirmation(
         .await
         .map_err(bridge)?;
     let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let policy = PolicyServiceClient::new(object, scope.context()).map_err(bridge)?;
+    let policy =
+        PolicyServiceClient::new(object, scope.context()).map_err(bridge)?;
     let result = policy
         .resource_confirmation(
             Request {

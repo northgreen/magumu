@@ -28,7 +28,12 @@ impl Provider {
         Self { handler }
     }
 }
-#[component_interface(namespace = "agent", name = "module_execution", version = 1, portable)]
+#[component_interface(
+    namespace = "agent",
+    name = "module_execution",
+    version = 1,
+    portable
+)]
 impl Provider {
     /// 执行真实 Run，返回前必须回收协议连接、进程和权限回调。
     pub async fn execute(
@@ -50,15 +55,19 @@ impl execution::AgentProvider for HostProvider {
     ) -> LocalFuture<Result<()>> {
         let provider = self.0.clone();
         Box::pin(async move {
-            let client = ProviderClient::new(provider.object, context).map_err(foreign)?;
-            let observer = ServiceRef::new(observer.object.into()).map_err(foreign)?;
+            let client = ProviderClient::new(provider.object, context)
+                .map_err(foreign)?;
+            let observer =
+                ServiceRef::new(observer.object.into()).map_err(foreign)?;
             client.execute(input, observer).await.map_err(foreign)?
         })
     }
 }
 
 /// 将显式授予的可移植对象放入现有 Execution 目录，不增加组合根。
-pub fn host_provider(provider: ServiceRef<Provider>) -> Rc<dyn execution::AgentProvider> {
+pub fn host_provider(
+    provider: ServiceRef<Provider>,
+) -> Rc<dyn execution::AgentProvider> {
     Rc::new(HostProvider(provider))
 }
 fn foreign(error: composition_compat::Error) -> crate::Error {

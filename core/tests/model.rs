@@ -32,7 +32,10 @@ fn node(index: usize, mask: u8, live: Arc<Vec<AtomicUsize>>) -> Component {
                 Ok(Effect::new(
                     (),
                     Undo::new(move |_| async move {
-                        assert_eq!(live[index].fetch_sub(1, Ordering::SeqCst), 1);
+                        assert_eq!(
+                            live[index].fetch_sub(1, Ordering::SeqCst),
+                            1
+                        );
                         Ok(())
                     }),
                 ))
@@ -46,7 +49,8 @@ fn node(index: usize, mask: u8, live: Arc<Vec<AtomicUsize>>) -> Component {
 fn expected(masks: &[u8], retired: &[bool]) -> Vec<bool> {
     let mut active = vec![false; masks.len()];
     for i in 0..masks.len() {
-        active[i] = !retired[i] && (0..i).all(|j| masks[i] & (1 << j) == 0 || active[j]);
+        active[i] = !retired[i]
+            && (0..i).all(|j| masks[i] & (1 << j) == 0 || active[j]);
     }
     active
 }
@@ -59,7 +63,8 @@ async fn schedule(
 ) -> Vec<(FiberState, usize)> {
     let rt = Runtime::new();
     let n = masks.len();
-    let live = Arc::new((0..n).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>());
+    let live =
+        Arc::new((0..n).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>());
     let mut order = (0..n).collect::<Vec<_>>();
     order.sort_by_key(|i| ranks[*i]);
     let mut ids = vec![None; n];
@@ -103,10 +108,16 @@ async fn schedule(
             let s = settled(&rt).await;
             let active = expected(masks, &retired);
             for j in 0..n {
-                assert_eq!(live[j].load(Ordering::SeqCst), usize::from(active[j]));
+                assert_eq!(
+                    live[j].load(Ordering::SeqCst),
+                    usize::from(active[j])
+                );
                 let f = s.get(ids[j].unwrap()).unwrap();
                 for (_, binding) in &f.committed {
-                    assert_eq!(s.get(binding.fiber).unwrap().state, FiberState::Active);
+                    assert_eq!(
+                        s.get(binding.fiber).unwrap().state,
+                        FiberState::Active
+                    );
                 }
             }
         }

@@ -2,9 +2,11 @@ use super::*;
 use composition_config::Definition;
 
 fn explicit() -> PromptCacheConfig {
-    PromptCacheConfig::from_options(&json!({"prompt_cache":{"retention":"short","responses":{
-        "mode":"explicit", "ttl":"12h", "policy":"stable_prefix"
-    }}}))
+    PromptCacheConfig::from_options(
+        &json!({"prompt_cache":{"retention":"short","responses":{
+            "mode":"explicit", "ttl":"12h", "policy":"stable_prefix"
+        }}}),
+    )
     .unwrap()
 }
 
@@ -193,8 +195,12 @@ fn responses_cache_adapter_validation_runs_before_open() {
                 }}}
             }))
             .unwrap();
-        let schema_result = Definition::new("adapter.options", descriptor.options.clone())
-            .unwrap().compile().unwrap().validate(&provider.options);
+        let schema_result =
+            Definition::new("adapter.options", descriptor.options.clone())
+                .unwrap()
+                .compile()
+                .unwrap()
+                .validate(&provider.options);
         assert_eq!(schema_result.is_ok(), api == adapter::RESPONSES);
         if api == adapter::RESPONSES {
             adapter::validate(&descriptor, &provider).unwrap();

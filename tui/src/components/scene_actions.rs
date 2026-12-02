@@ -10,7 +10,10 @@ use composition_core::BindingId;
 use magumu_agent::{Error, Result};
 use std::{collections::BTreeMap, sync::Arc};
 pub(super) type Actions = BTreeMap<String, (Descriptor, u64)>;
-pub(super) fn snapshot(directory: &Directory, owner: BindingId) -> Arc<Actions> {
+pub(super) fn snapshot(
+    directory: &Directory,
+    owner: BindingId,
+) -> Arc<Actions> {
     Arc::new(
         directory
             .entries
@@ -29,9 +32,9 @@ pub(super) fn snapshot(directory: &Directory, owner: BindingId) -> Arc<Actions> 
 /// 参数转换和Schema检查在Surface的计算池任务中执行，不占收键线程
 pub(super) fn validate(tree: &Tree, actions: &Actions) -> Result<()> {
     for action in tree.nodes().filter_map(|node| node.click.as_ref()) {
-        let (descriptor, _) = actions
-            .get(&action.id)
-            .ok_or_else(|| Error::PermissionDenied("节点未获授此动作".into()))?;
+        let (descriptor, _) = actions.get(&action.id).ok_or_else(|| {
+            Error::PermissionDenied("节点未获授此动作".into())
+        })?;
         if descriptor.version != action.version {
             return Err(Error::InvalidArguments("节点动作版本不匹配".into()));
         }
@@ -45,7 +48,12 @@ pub(super) fn validate(tree: &Tree, actions: &Actions) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn unchanged(ui: &Ui, tree: &Tree, owner: BindingId, actions: &Actions) -> bool {
+pub(super) fn unchanged(
+    ui: &Ui,
+    tree: &Tree,
+    owner: BindingId,
+    actions: &Actions,
+) -> bool {
     let entries = ui.action_directory.entries.owned_entries(owner);
     tree.nodes()
         .filter_map(|node| node.click.as_ref())
@@ -125,7 +133,9 @@ pub(super) fn hit(ui: &Ui, x: u16, y: u16) -> Option<Click> {
         if let Some(action) = &value.click {
             let entries = ui.action_directory.entries.borrow();
             let entry = entries.get(&action.id)?;
-            if entry.owner.identity() != scene.owner || entry.descriptor.version != action.version {
+            if entry.owner.identity() != scene.owner
+                || entry.descriptor.version != action.version
+            {
                 return None;
             }
             return Some(Click {

@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// token末尾的引号状态
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub enum Quote {
     /// 未处于引号内
     #[default]
@@ -40,7 +42,9 @@ pub fn tokenize(text: &str) -> Vec<Token> {
             match (quote, character) {
                 (Quote::None, '\'') => quote = Quote::Single,
                 (Quote::None, '"') => quote = Quote::Double,
-                (Quote::Single, '\'') | (Quote::Double, '"') => quote = Quote::None,
+                (Quote::Single, '\'') | (Quote::Double, '"') => {
+                    quote = Quote::None
+                }
                 (Quote::Double, '\\') => {
                     if let Some(&(_, next @ ('"' | '\\'))) = chars.peek() {
                         let (index, _) = chars.next().unwrap();
@@ -52,7 +56,9 @@ pub fn tokenize(text: &str) -> Vec<Token> {
                 }
                 _ => value.push(character),
             }
-            if quote == Quote::None && chars.peek().is_some_and(|(_, c)| c.is_whitespace()) {
+            if quote == Quote::None
+                && chars.peek().is_some_and(|(_, c)| c.is_whitespace())
+            {
                 break;
             }
             current = chars.next();

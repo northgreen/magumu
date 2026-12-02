@@ -57,12 +57,13 @@ fn metadata_inherits_without_changing_connection_or_remote_identity() {
     assert_eq!(metadata.metadata.reasoning, Some(true));
     assert_eq!(metadata.metadata.tools, None);
     assert_eq!(metadata.sources["context_length"], "fixture");
-    let reader: magumu_agent::declarations::AgentSettings = serde_json::from_value({
-        let mut value = document(&path);
-        value.as_object_mut().unwrap().remove("version");
-        value
-    })
-    .unwrap();
+    let reader: magumu_agent::declarations::AgentSettings =
+        serde_json::from_value({
+            let mut value = document(&path);
+            value.as_object_mut().unwrap().remove("version");
+            value
+        })
+        .unwrap();
     assert_eq!(reader.providers[0].models[0].context_length, 32768);
 }
 #[test]
@@ -98,7 +99,8 @@ fn errors_keep_precise_paths_and_same_provider_effective_names_are_unique() {
         assert!(error.contains(field), "{error}");
     }
     let mut value = document(&path);
-    value["providers"][0]["models"][0]["metadata_from"] = json!("origin/missing");
+    value["providers"][0]["models"][0]["metadata_from"] =
+        json!("origin/missing");
     assert!(
         Config::parse(&value.to_string())
             .unwrap_err()
@@ -145,9 +147,13 @@ fn identity_and_selector_keep_slashes_and_declaration_order() {
     assert_eq!(selected.resolved, "alpha/org/two");
     assert_eq!(selected.reason, "default");
     assert_eq!(
-        magumu_agent::model_selection::select(None, Some("missing/default"), &available)
-            .unwrap()
-            .resolved,
+        magumu_agent::model_selection::select(
+            None,
+            Some("missing/default"),
+            &available
+        )
+        .unwrap()
+        .resolved,
         "zeta/one"
     );
     assert_eq!(

@@ -73,7 +73,10 @@ fn reviewer_example_preserves_read_only_knowledge_access() {
         assert!(!reader.manage);
         for tool in ["ctx_memory", "ctx_note", "ctx_search", "ctx_expand"] {
             assert!(reader.tools.iter().any(|name| name == tool));
-            assert_eq!(reader.tools.iter().filter(|name| *name == tool).count(), 1);
+            assert_eq!(
+                reader.tools.iter().filter(|name| *name == tool).count(),
+                1
+            );
         }
     }
 }
@@ -137,7 +140,8 @@ fn theme_assignments_replace_atomically_across_trusted_layers() {
         json!({"kind":"link","group":"ui.text"})
     );
     assert!(
-        loaded.winners["/theme/overrides/groups/diagram.text"].ends_with(".magumu/config.json")
+        loaded.winners["/theme/overrides/groups/diagram.text"]
+            .ends_with(".magumu/config.json")
     );
     assert!(
         !loaded
@@ -148,7 +152,8 @@ fn theme_assignments_replace_atomically_across_trusted_layers() {
 }
 
 #[test]
-fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants() {
+fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants()
+ {
     let temp = tempfile::tempdir().unwrap();
     let selection = selection(temp.path());
     let global = selection.directories.config.join("config.json");
@@ -197,7 +202,8 @@ fn explicit_cli_then_environment_each_select_one_file() {
         "not json",
     );
     write(&selection.project.join(".magumu/config.json"), "not json");
-    let mut config = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut config =
+        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     config["max_steps"] = json!(13);
     let explicit = temp.path().join("explicit/config.json");
     write(&explicit, &config.to_string());
@@ -269,8 +275,16 @@ fn strict_layers_reject_null_unknown_duplicate_and_bad_version() {
         load_config(&selection).unwrap_err().kind,
         SourceErrorKind::InvalidJson
     );
-    assert!(magumu_agent::Config::parse_document(r#"{"options":{"token":1,"token":2}}"#).is_err());
-    assert!(magumu_agent::Config::parse_document(r#"{"a":[{"k":1,"k":2}]}"#).is_err());
+    assert!(
+        magumu_agent::Config::parse_document(
+            r#"{"options":{"token":1,"token":2}}"#
+        )
+        .is_err()
+    );
+    assert!(
+        magumu_agent::Config::parse_document(r#"{"a":[{"k":1,"k":2}]}"#)
+            .is_err()
+    );
 }
 #[test]
 fn relative_prompt_uses_winning_file_and_symlink_cannot_escape() {

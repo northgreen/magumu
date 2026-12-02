@@ -11,13 +11,22 @@ struct Files {
     clean: bool,
 }
 impl Tool for Files {
-    fn execute(&self, ctx: ToolContext, _: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        ctx: ToolContext,
+        _: Value,
+    ) -> LocalFuture<Result<Value>> {
         let clean = self.clean;
         Box::pin(async move {
             if clean {
-                tokio::fs::remove_file(ctx.workspace.join("resource-payload")).await?;
+                tokio::fs::remove_file(ctx.workspace.join("resource-payload"))
+                    .await?;
             } else {
-                tokio::fs::write(ctx.workspace.join("resource-payload"), vec![0_u8; 16384]).await?;
+                tokio::fs::write(
+                    ctx.workspace.join("resource-payload"),
+                    vec![0_u8; 16384],
+                )
+                .await?;
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
             Ok(json!({"complete": true}))
@@ -44,7 +53,8 @@ async fn request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -213,9 +223,9 @@ async fn scenario() {
         .iter()
         .filter(|m| {
             m["role"] == "user"
-                && m["content"]
-                    .as_str()
-                    .is_some_and(|s| s.contains("资源观测数据") && s.contains("达到资源"))
+                && m["content"].as_str().is_some_and(|s| {
+                    s.contains("资源观测数据") && s.contains("达到资源")
+                })
         })
         .count();
     assert_eq!(alert, 1);

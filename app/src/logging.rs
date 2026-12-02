@@ -61,7 +61,9 @@ impl Logging {
                 logging: self.clone(),
             })
             .await
-            .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))?;
+            .map_err(|error| {
+                magumu_agent::Error::Protocol(error.to_string())
+            })?;
         Ok(())
     }
     /// 只读取诊断计数，不访问业务历史、密钥表或日志正文
@@ -78,7 +80,9 @@ impl Logging {
     /// Configuration，文件初始化错误直接返回；队列饱和只累计丢弃数
     pub fn init(directory: Option<PathBuf>, level: &str) -> Result<Self> {
         let level = LevelFilter::from_str(level).map_err(|_| {
-            Error::Configuration("--log-level 必须为 off/error/warn/info/debug/trace".into())
+            Error::Configuration(
+                "--log-level 必须为 off/error/warn/info/debug/trace".into(),
+            )
         })?;
         let Some(directory) = directory else {
             return Ok(Self {
@@ -92,10 +96,11 @@ impl Logging {
         let writer = RollingWriter::new(&directory, 5 * 1024 * 1024, 3)?;
         let write_errors = writer.write_errors.clone();
         let secrets = writer.secrets.clone();
-        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
-            .buffered_lines_limit(1024)
-            .lossy(true)
-            .finish(writer);
+        let (writer, guard) =
+            tracing_appender::non_blocking::NonBlockingBuilder::default()
+                .buffered_lines_limit(1024)
+                .lossy(true)
+                .finish(writer);
         let dropped = writer.error_counter();
         // 仅启用本项目目标，debug/trace 也不打开 HTTP 依赖的请求正文日志
         let targets = Targets::new()
@@ -113,7 +118,9 @@ impl Logging {
                     .with_writer(writer),
             )
             .try_init()
-            .map_err(|e| Error::Configuration(format!("无法初始化诊断日志：{e}")))?;
+            .map_err(|e| {
+                Error::Configuration(format!("无法初始化诊断日志：{e}"))
+            })?;
         Ok(Self {
             directory: Some(directory),
             guard: Some(guard),
@@ -130,11 +137,16 @@ impl Logging {
             .unwrap_or(0)
     }
     /// 返回共享的运行期脱敏表。
-    pub fn secret_registry(&self) -> magumu_agent::network_audit::SecretRegistry {
+    pub fn secret_registry(
+        &self,
+    ) -> magumu_agent::network_audit::SecretRegistry {
         self.secrets.clone()
     }
     /// 将配置直接值登记到最终写入器；动态来源在真实发送时登记。
-    pub fn protect_model_credentials(&self, config: &magumu_agent::Config) -> Result<()> {
+    pub fn protect_model_credentials(
+        &self,
+        config: &magumu_agent::Config,
+    ) -> Result<()> {
         for model in &config.providers {
             magumu_agent::credentials::protect_source(model.api_key.as_ref())?;
         }
@@ -142,7 +154,9 @@ impl Logging {
     }
     /// 返回动态 provider-load 使用的登记回调，必须在装配 Provider 前调用
     /// 只登记直接值；外部命令和环境来源保持惰性。
-    pub fn credential_protector(&self) -> crate::components::CredentialProtector {
+    pub fn credential_protector(
+        &self,
+    ) -> crate::components::CredentialProtector {
         std::rc::Rc::new(move |provider| {
             magumu_agent::credentials::protect_source(provider.api_key.as_ref())
         })
@@ -179,7 +193,11 @@ struct RollingWriter {
     secrets: Arc<RwLock<Vec<String>>>,
 }
 impl RollingWriter {
-    fn new(directory: &Path, max_bytes: u64, backups: usize) -> io::Result<Self> {
+    fn new(
+        directory: &Path,
+        max_bytes: u64,
+        backups: usize,
+    ) -> io::Result<Self> {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -216,7 +234,8 @@ impl RollingWriter {
             serde_json::from_slice(line).map_err(io::Error::other)?;
         value["pid"] = serde_json::json!(std::process::id());
         redact(&mut value, &secrets);
-        let mut protected = serde_json::to_vec(&value).map_err(io::Error::other)?;
+        let mut protected =
+            serde_json::to_vec(&value).map_err(io::Error::other)?;
         protected.push(b'\n');
         if protected.len() > 65536 {
             return Err(io::Error::new(
@@ -316,7 +335,8 @@ impl Write for RollingWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let result = (|| {
             self.pending.extend_from_slice(bytes);
-            while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+            while let Some(end) = self.pending.iter().position(|b| *b == b'\n')
+            {
                 let line = self.pending.drain(..=end).collect::<Vec<_>>();
                 if line.len() > 65536 {
                     return Err(io::Error::new(
@@ -349,7 +369,8 @@ impl Write for RollingWriter {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn generated_diagnostics_preserves_manual_contract_and_status_payload() {
+    async fn generated_diagnostics_preserves_manual_contract_and_status_payload()
+     {
         use composition_compat::ComponentValue;
         use std::rc::Rc;
         assert_eq!(Diagnostics::contract().interface.major, 2);
@@ -364,11 +385,15 @@ mod tests {
                 let logging = Rc::new(Logging::init(None, "off").unwrap());
                 logging.install(&application).await.unwrap();
                 let scope = application
-                    .scope("diagnostics.test", vec!["app.diagnostics/v2".into()])
+                    .scope(
+                        "diagnostics.test",
+                        vec!["app.diagnostics/v2".into()],
+                    )
                     .await
                     .unwrap();
                 let object = scope.require("app.diagnostics/v2").await.unwrap();
-                let client = DiagnosticsClient::new(object, scope.context()).unwrap();
+                let client =
+                    DiagnosticsClient::new(object, scope.context()).unwrap();
                 let payload = client.status().await.unwrap();
                 assert_eq!(
                     payload,
@@ -432,7 +457,9 @@ mod tests {
             second.write_all(b"{\"writer\":2}\n").unwrap();
         }
         for index in 0..3 {
-            for line in std::fs::read_to_string(first.path(index)).unwrap().lines() {
+            for line in
+                std::fs::read_to_string(first.path(index)).unwrap().lines()
+            {
                 serde_json::from_str::<serde_json::Value>(line).unwrap();
             }
         }
@@ -482,7 +509,9 @@ mod tests {
         let stored = std::fs::read_to_string(writer.path(0)).unwrap();
         let values = stored
             .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
             .collect::<Vec<_>>();
         assert_eq!(values.len(), 2);
         assert_eq!(values[0]["valid"], 1);

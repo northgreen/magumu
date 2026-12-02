@@ -559,7 +559,8 @@ impl Tool for HoldWrite {
     }
 }
 #[tokio::test]
-async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiters() {
+async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiters()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -666,13 +667,12 @@ async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiter
             assert_eq!(maximum.get(), 1);
             assert_eq!(active.get(), 0);
             assert_eq!(calls.get(), 1);
-            assert!(
-                state
-                    .subagents
-                    .values()
-                    .all(|domain| domain.drained && state.resources[&domain.run].released)
+            assert!(state.subagents.values().all(|domain| domain.drained
+                && state.resources[&domain.run].released));
+            assert_eq!(
+                state.turns[&task].execution.state,
+                TaskState::Cancelled
             );
-            assert_eq!(state.turns[&task].execution.state, TaskState::Cancelled);
             assert!(state.tasks.is_empty());
             let app = client.application();
             client.shutdown().await.unwrap();

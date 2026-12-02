@@ -32,7 +32,11 @@ impl MaintenanceModel for ScriptModel {
             assert!(request.tool_allowlist.is_empty());
             assert_eq!(request.model, "script-only");
             Ok(JobReply {
-                actions: self.replies.borrow_mut().pop_front().unwrap_or_default(),
+                actions: self
+                    .replies
+                    .borrow_mut()
+                    .pop_front()
+                    .unwrap_or_default(),
                 usage: Usage {
                     input_tokens: 12,
                     output_tokens: 3,
@@ -51,7 +55,9 @@ impl ConditionChecker for ExternalChecker {
         Box::pin(async move {
             assert_eq!(condition.checker, "release");
             Ok(ConditionObservation {
-                evidence: Some("local fixture release manifest verified".into()),
+                evidence: Some(
+                    "local fixture release manifest verified".into(),
+                ),
                 next_check_ms: 200,
             })
         })
@@ -111,7 +117,8 @@ async fn disabled_means_zero_requests_and_unknown_money_price_is_refused() {
 }
 
 #[tokio::test]
-async fn script_model_verifies_deduplicates_extracts_primer_and_surfaces_note() {
+async fn script_model_verifies_deduplicates_extracts_primer_and_surfaces_note()
+{
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = store(&dir.path().join("db"));
     let a = store.write("reader", memory("SQLite事务存储")).unwrap();
@@ -122,7 +129,9 @@ async fn script_model_verifies_deduplicates_extracts_primer_and_surfaces_note() 
             Draft {
                 kind: EntryKind::Note {
                     session: None,
-                    condition: Some(r#"{"checker":"release","arguments":{}}"#.into()),
+                    condition: Some(
+                        r#"{"checker":"release","arguments":{}}"#.into(),
+                    ),
                 },
                 content: "检查发布".into(),
                 sources: vec![source()],
@@ -283,7 +292,8 @@ async fn disabling_cancels_actual_inflight_future_and_releases_lease() {
 }
 
 #[tokio::test]
-async fn historian_publication_preserves_source_anchors_and_projection_operations() {
+async fn historian_publication_preserves_source_anchors_and_projection_operations()
+ {
     let dir = tempfile::tempdir().unwrap();
     let (store, authority) = store(&dir.path().join("db"));
     let prefix = ClosedPrefix {

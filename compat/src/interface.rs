@@ -2,9 +2,12 @@
 //!
 //! 原生绑定复用原Key身份，不创建平行提供者；restricted保留类型描述发现，
 //! 只复制被授予的服务解析能力。知道一个契约不等于拥有调用该服务的权限
-use crate::{Effect, Endpoint, Error, LocalExecutor, Result, Value, core_error};
+use crate::{
+    Effect, Endpoint, Error, LocalExecutor, Result, Value, core_error,
+};
 use composition_core::{
-    Activation, BoxFuture, Component, ComponentSpec, Context, Key, Operation, Step,
+    Activation, BoxFuture, Component, ComponentSpec, Context, Key, Operation,
+    Step,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,12 +32,22 @@ struct InterfaceRegistry {
     native: BTreeMap<String, NativeInterface>,
 }
 type PolicyAdapter = Arc<
-    dyn Fn(&composition_core::View, Value, bool) -> Result<composition_core::View> + Send + Sync,
+    dyn Fn(
+            &composition_core::View,
+            Value,
+            bool,
+        ) -> Result<composition_core::View>
+        + Send
+        + Sync,
 >;
 #[derive(Clone)]
 struct NativeInterface {
     key: composition_core::ServiceKey,
-    resolve: Arc<dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>> + Send + Sync>,
+    resolve: Arc<
+        dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>>
+            + Send
+            + Sync,
+    >,
 }
 impl Interfaces {
     /// 枚举描述不授予调用权限，真实服务由调用作用域解析
@@ -110,7 +123,11 @@ impl Interfaces {
         Ok(directory)
     }
     /// 独立于服务发现的宿主显式能力，普通目录默认没有graph等管理对象
-    pub fn grant_capability(&self, name: String, object: crate::Object) -> Result<()> {
+    pub fn grant_capability(
+        &self,
+        name: String,
+        object: crate::Object,
+    ) -> Result<()> {
         self.check_grants()?;
         self.0
             .write()
@@ -133,10 +150,14 @@ impl Interfaces {
         Ok(self.guard_object(object))
     }
     pub(crate) fn guard_object(&self, object: crate::Object) -> crate::Object {
-        object.with_grants(self.0.read().expect("interface lock").grants.clone())
+        object
+            .with_grants(self.0.read().expect("interface lock").grants.clone())
     }
     /// 诊断反向映射保留运行时名称，不把动态名称泄漏到静态内存
-    pub fn name_for(&self, key: composition_core::ServiceKey) -> Option<String> {
+    pub fn name_for(
+        &self,
+        key: composition_core::ServiceKey,
+    ) -> Option<String> {
         let registry = self.0.read().expect("interface lock");
         registry
             .keys
@@ -152,14 +173,23 @@ impl Interfaces {
             })
     }
     /// 将获准解析的名称映射到原服务槽；仅知道描述不能取得该键
-    pub fn service_key(&self, name: &str) -> Result<composition_core::ServiceKey> {
-        if let Some(native) = self.0.read().expect("interface lock").native.get(name) {
+    pub fn service_key(
+        &self,
+        name: &str,
+    ) -> Result<composition_core::ServiceKey> {
+        if let Some(native) =
+            self.0.read().expect("interface lock").native.get(name)
+        {
             return Ok(native.key);
         }
         Ok(self.key(name)?.service())
     }
     /// 自动导出已有 `Key<S>`，不注册第二个提供者，原生操作和动态调用共享实例
-    pub fn bind_native<S>(&self, key: Key<S>, dispatcher: crate::LocalDispatcher) -> Result<String>
+    pub fn bind_native<S>(
+        &self,
+        key: Key<S>,
+        dispatcher: crate::LocalDispatcher,
+    ) -> Result<String>
     where
         S: crate::ExportObject + Send + Sync,
     {
@@ -193,7 +223,8 @@ impl Interfaces {
                 },
             )]),
         };
-        let metadata_contract = crate::ContractDescriptor::new(metadata_contract)?;
+        let metadata_contract =
+            crate::ContractDescriptor::new(metadata_contract)?;
         let resolve = Arc::new(
             move |ctx: GuestContext| -> crate::LocalFuture<Result<crate::Object>> {
                 let dispatcher = dispatcher.clone();
@@ -201,7 +232,9 @@ impl Interfaces {
             },
         );
         let mut registry = self.0.write().expect("interface lock");
-        if registry.keys.contains_key(&name) || registry.native.contains_key(&name) {
+        if registry.keys.contains_key(&name)
+            || registry.native.contains_key(&name)
+        {
             return Err(Error::Duplicate(name));
         }
         registry.contracts.insert(name.clone(), descriptor);
@@ -211,7 +244,10 @@ impl Interfaces {
         registry.policies.insert(
             name.clone(),
             Arc::new(move |view, value, update| {
-                metadata_contract.check_arguments("metadata", std::slice::from_ref(&value))?;
+                metadata_contract.check_arguments(
+                    "metadata",
+                    std::slice::from_ref(&value),
+                )?;
                 if update {
                     view.update_service(key.service(), M::from_value(value)?)?;
                     return Ok(view.clone());
@@ -254,7 +290,10 @@ impl Interfaces {
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
     /// 同名契约必须完全一致；脚本和原生组件共享同一个内核服务槽
-    pub fn declare_contract(&self, contract: crate::Contract) -> Result<String> {
+    pub fn declare_contract(
+        &self,
+        contract: crate::Contract,
+    ) -> Result<String> {
         let name = contract.interface.key();
         let descriptor = crate::ContractDescriptor::new(contract)?;
         let mut registry = self.0.write().expect("interface lock");
@@ -353,7 +392,9 @@ where
     S: crate::ExportObject + Send + Sync,
     M: crate::ComponentValue + composition_core::Metadata,
 {
-    if caller.core.service_owner(key.service()).await?.identity() != expected_owner {
+    if caller.core.service_owner(key.service()).await?.identity()
+        != expected_owner
+    {
         return Err(Error::Core(composition_core::Error::StaleActivation));
     }
     let scope = caller.clone();
@@ -366,8 +407,13 @@ where
                         Box::pin(async move {
                             let mut scope = scope;
                             scope.metadata = Some(metadata.into_value()?);
-                            crate::ExportObject::dispatch(service.as_ref(), scope, method, args)
-                                .await
+                            crate::ExportObject::dispatch(
+                                service.as_ref(),
+                                scope,
+                                method,
+                                args,
+                            )
+                            .await
                         })
                     })
                     .await
@@ -401,7 +447,8 @@ impl Definition {
             ));
         }
         let mut spec = ComponentSpec::new();
-        for (names, provision) in [(&self.inject, false), (&self.provide, true)] {
+        for (names, provision) in [(&self.inject, false), (&self.provide, true)]
+        {
             let mut seen = BTreeSet::new();
             for name in names {
                 if !seen.insert(name) {
@@ -421,7 +468,11 @@ impl Definition {
 /// 本地后端加载工厂端点；实例化返回的逆操作负责语言资源清理
 pub trait Backend {
     /// 准备定义而不激活实例；解析、编译或资源准备失败返回对应错误
-    fn load(&self, executor: &LocalExecutor, definition: &Definition) -> Result<Endpoint>;
+    fn load(
+        &self,
+        executor: &LocalExecutor,
+        definition: &Definition,
+    ) -> Result<Endpoint>;
 }
 
 /// 保留core调用者身份的语言无关门面；目录约束解析，回执仍归真实调用者
@@ -494,7 +545,10 @@ impl GuestContext {
         self.core.owner()
     }
     /// 提交直属子实例退役；由core校验父代次和归属，不等待排空
-    pub async fn retire_child(&self, child: composition_core::FiberId) -> Result<()> {
+    pub async fn retire_child(
+        &self,
+        child: composition_core::FiberId,
+    ) -> Result<()> {
         self.core.retire_child(child).await.map_err(Error::from)
     }
     /// 克隆当前解析目录，保留原槽身份和实时撤销链
@@ -529,7 +583,12 @@ impl GuestContext {
         interface: &str,
         realm: composition_core::RealmId,
     ) -> Result<composition_core::View> {
-        Ok(view.isolate_service(self.interfaces.service_key(interface)?, realm))
+        Ok(
+            view.isolate_service(
+                self.interfaces.service_key(interface)?,
+                realm,
+            ),
+        )
     }
     /// 由可信适配器组合core身份与目录，不重新签发代次
     pub fn new(core: Context, interfaces: Interfaces) -> Self {
@@ -574,7 +633,11 @@ impl GuestContext {
             .map_err(Error::from)?
     }
     /// 填充本代次已声明的端点服务；core在激活完成后统一发布
-    pub async fn provide(&self, interface: &str, endpoint: Endpoint) -> Result<()> {
+    pub async fn provide(
+        &self,
+        interface: &str,
+        endpoint: Endpoint,
+    ) -> Result<()> {
         self.core
             .provide(self.interfaces.key(interface)?, Service(endpoint))
             .await
@@ -607,7 +670,10 @@ impl GuestContext {
     /// 实时复核撤权并解析已声明依赖，返回附带原授权链的真实Object
     ///
     /// 动态对象核对完整指纹；原生对象复用原槽和owner，均不暴露裸实现
-    pub async fn require_object(&self, interface: &str) -> Result<crate::Object> {
+    pub async fn require_object(
+        &self,
+        interface: &str,
+    ) -> Result<crate::Object> {
         self.interfaces.check_grants()?;
         let native = self
             .interfaces
@@ -623,7 +689,8 @@ impl GuestContext {
                 .map(|object| self.interfaces.guard_object(object));
         }
         let contract = self.interfaces.descriptor(interface)?;
-        let Value::Object(object) = self.call(interface, Value::Null).await? else {
+        let Value::Object(object) = self.call(interface, Value::Null).await?
+        else {
             return Err(Error::ValueType("object service"));
         };
         if contract.fingerprint() != object.fingerprint() {
@@ -634,7 +701,11 @@ impl GuestContext {
     /// 在本调用者记账范围内调用回调，先复核目录与端点原授权
     ///
     /// 接受后由core持有future，取消观察不会丢失回执；撤权保留明确错误类型
-    pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
+    pub async fn invoke(
+        &self,
+        endpoint: Endpoint,
+        value: Value,
+    ) -> Result<Value> {
         if !self.is_cleanup() {
             self.interfaces.check_grants()?;
             // 回调转交给其他主体后，仍须检查端点原授权，不能只查caller目录
@@ -644,8 +715,10 @@ impl GuestContext {
         let span = tracing::Span::current();
         self.core
             .effect("compat endpoint", move || {
-                async move { endpoint.call(context, value).await.map_err(core_error) }
-                    .instrument(span)
+                async move {
+                    endpoint.call(context, value).await.map_err(core_error)
+                }
+                .instrument(span)
             })
             .await
             .map_err(Error::from)?
@@ -662,7 +735,10 @@ impl Operation<Service> for Invoke {
         self,
         service: &Service,
         _: (),
-    ) -> BoxFuture<'_, composition_core::Result<composition_core::Effect<Result<Value>>>> {
+    ) -> BoxFuture<
+        '_,
+        composition_core::Result<composition_core::Effect<Result<Value>>>,
+    > {
         let endpoint = service.0.clone();
         Box::pin(async move {
             endpoint
@@ -681,7 +757,11 @@ pub struct Loader {
 }
 impl Loader {
     /// 用已有工厂端点构造定义，校验依赖声明但不立即激活
-    pub fn from_factory(&self, definition: Definition, endpoint: Endpoint) -> Result<Component> {
+    pub fn from_factory(
+        &self,
+        definition: Definition,
+        endpoint: Endpoint,
+    ) -> Result<Component> {
         let spec = definition.spec(&self.interfaces)?;
         Ok(self.component(&definition.name, spec, endpoint))
     }
@@ -698,7 +778,11 @@ impl Loader {
         }
     }
     /// 登记本地后端；同名返回Duplicate，不覆盖原后端
-    pub fn backend(&mut self, name: &str, backend: impl Backend + 'static) -> Result<()> {
+    pub fn backend(
+        &mut self,
+        name: &str,
+        backend: impl Backend + 'static,
+    ) -> Result<()> {
         if self.backends.contains_key(name) {
             return Err(Error::Duplicate(name.into()));
         }
@@ -716,14 +800,28 @@ impl Loader {
         Ok(self.component(&definition.name, spec, endpoint))
     }
     /// 用本地Rust工厂创建相同协议的定义；副作用必须通过Effect交还core
-    pub fn native<F>(&self, definition: Definition, factory: F) -> Result<Component>
+    pub fn native<F>(
+        &self,
+        definition: Definition,
+        factory: F,
+    ) -> Result<Component>
     where
-        F: Fn(GuestContext, Value) -> crate::LocalFuture<Result<Effect>> + 'static,
+        F: Fn(GuestContext, Value) -> crate::LocalFuture<Result<Effect>>
+            + 'static,
     {
         let spec = definition.spec(&self.interfaces)?;
-        Ok(self.component(&definition.name, spec, self.executor.endpoint(factory)?))
+        Ok(self.component(
+            &definition.name,
+            spec,
+            self.executor.endpoint(factory)?,
+        ))
     }
-    fn component(&self, name: &str, spec: ComponentSpec, factory: Endpoint) -> Component {
+    fn component(
+        &self,
+        name: &str,
+        spec: ComponentSpec,
+        factory: Endpoint,
+    ) -> Component {
         let interfaces = self.interfaces.clone();
         Component::new(name, spec, move || ForeignActivation {
             factory: factory.clone(),
@@ -738,7 +836,10 @@ struct ForeignActivation {
     interfaces: Interfaces,
 }
 impl Activation for ForeignActivation {
-    fn next(&mut self, context: Context) -> BoxFuture<'_, composition_core::Result<Step>> {
+    fn next(
+        &mut self,
+        context: Context,
+    ) -> BoxFuture<'_, composition_core::Result<Step>> {
         let endpoint = self
             .continuation
             .take()

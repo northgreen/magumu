@@ -125,8 +125,14 @@ mod tests {
                     })
                 });
                 task.cancel();
-                assert_eq!(task.result().await.unwrap().string().unwrap(), "cancelled");
-                assert_eq!(task.result().await.unwrap().string().unwrap(), "cancelled");
+                assert_eq!(
+                    task.result().await.unwrap().string().unwrap(),
+                    "cancelled"
+                );
+                assert_eq!(
+                    task.result().await.unwrap().string().unwrap(),
+                    "cancelled"
+                );
                 let (tx, stream) = StreamHandle::bounded(1).unwrap();
                 tx.send(Ok(Value::Null)).await.unwrap();
                 assert!(
@@ -137,10 +143,16 @@ mod tests {
                     .await
                     .is_err()
                 );
-                assert!(matches!(stream.next().await.unwrap(), Some(Value::Null)));
+                assert!(matches!(
+                    stream.next().await.unwrap(),
+                    Some(Value::Null)
+                ));
                 stream.close();
                 assert!(stream.next().await.unwrap().is_none());
-                assert!(matches!(tx.send(Ok(Value::Null)).await, Err(Error::Closed)));
+                assert!(matches!(
+                    tx.send(Ok(Value::Null)).await,
+                    Err(Error::Closed)
+                ));
             })
             .await;
     }

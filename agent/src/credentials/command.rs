@@ -102,6 +102,7 @@ async fn collect(child: &mut tokio::process::Child) -> Result<String> {
     if !status.success() {
         return Err(failure(CredentialFailure::Exit));
     }
-    let value = String::from_utf8(output).map_err(|_| failure(CredentialFailure::InvalidValue))?;
+    let value = String::from_utf8(output)
+        .map_err(|_| failure(CredentialFailure::InvalidValue))?;
     Ok(value.trim_end_matches(['\r', '\n']).to_owned())
 }

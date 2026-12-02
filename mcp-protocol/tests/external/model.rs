@@ -23,7 +23,8 @@ async fn request(socket: &mut TcpStream) -> Value {
         assert_ne!(count, 0);
         bytes.extend_from_slice(&chunk[..count]);
         assert!(bytes.len() < 1024 * 1024);
-        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        else {
             continue;
         };
         let headers = std::str::from_utf8(&bytes[..end]).unwrap();
@@ -36,7 +37,8 @@ async fn request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -162,9 +164,10 @@ pub async fn exercise_with_setup<F, Fut>(
         }]
     }))
     .unwrap();
-    let models = components::providers::install(app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let mut config = Config::demo();
     config.providers = vec![provider];
     config.capabilities = groups();
@@ -277,7 +280,8 @@ pub async fn exercise_with_setup<F, Fut>(
                 .await
                 .unwrap()
                 .iter()
-                .any(|entry| entry.definition.name == "mcp.model" && !entry.approved)
+                .any(|entry| entry.definition.name == "mcp.model"
+                    && !entry.approved)
         );
     }
     server.await.unwrap();

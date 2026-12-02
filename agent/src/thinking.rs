@@ -79,7 +79,11 @@ impl crate::coordinator::Engine {
         Ok(agent.unwrap_or(0))
     }
 
-    pub(crate) fn validate_thinking(&self, model: &str, thinking: &Thinking) -> Result<()> {
+    pub(crate) fn validate_thinking(
+        &self,
+        model: &str,
+        thinking: &Thinking,
+    ) -> Result<()> {
         let config = self
             .config
             .providers

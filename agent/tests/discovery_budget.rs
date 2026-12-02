@@ -29,7 +29,9 @@ async fn scenario() {
             assert!(request.starts_with(b"GET /models "));
             if index == 0 {
                 stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{",
+                    )
                     .await
                     .unwrap();
                 let mut byte = [0];
@@ -61,9 +63,10 @@ async fn scenario() {
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
     components::model_budget::install(&app, 4).await.unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let active = CancellationToken::new();
     let first = tokio::task::spawn_local({
         let app = app.clone();
@@ -114,10 +117,11 @@ async fn scenario() {
             .unwrap(),
         Err(Error::Cancelled)
     ));
-    let generation_result = tokio::time::timeout(Duration::from_secs(2), generation)
-        .await
-        .unwrap()
-        .unwrap();
+    let generation_result =
+        tokio::time::timeout(Duration::from_secs(2), generation)
+            .await
+            .unwrap()
+            .unwrap();
     assert!(
         matches!(generation_result, Err(Error::Cancelled)),
         "{generation_result:?}"

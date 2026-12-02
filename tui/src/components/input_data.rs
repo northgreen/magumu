@@ -37,7 +37,9 @@ impl ComponentValue for InputAction {
             Self::Mouse(mouse) => Action::Mouse(Mouse::checked(mouse)?),
             Self::Snapshot(snapshot) => Action::Snapshot(snapshot),
             Self::TextDeltas(events) => Action::TextDeltas(events),
-            Self::Prepare { width, height } => Action::Prepare { width, height },
+            Self::Prepare { width, height } => {
+                Action::Prepare { width, height }
+            }
             Self::Notice(text) => Action::Notice(text),
             Self::State => Action::State,
         };
@@ -55,7 +57,9 @@ impl ComponentValue for InputAction {
             Action::Mouse(mouse) => Self::Mouse(mouse.into()),
             Action::Snapshot(snapshot) => Self::Snapshot(snapshot),
             Action::TextDeltas(events) => Self::TextDeltas(events),
-            Action::Prepare { width, height } => Self::Prepare { width, height },
+            Action::Prepare { width, height } => {
+                Self::Prepare { width, height }
+            }
             Action::Notice(text) => Self::Notice(text),
             Action::State => Self::State,
         })

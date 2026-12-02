@@ -101,7 +101,9 @@ fn remove_omitted_defaults(schema: &mut schemars::Schema) {
     }
 }
 
-fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+fn present<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -167,7 +169,9 @@ pub fn resolve(raw: &[RawRole]) -> Result<Vec<ResolvedRole>> {
     }
     let mut declarations = BTreeMap::new();
     for role in raw {
-        if role.name == ROOT_ROLE || declarations.insert(role.name.clone(), role).is_some() {
+        if role.name == ROOT_ROLE
+            || declarations.insert(role.name.clone(), role).is_some()
+        {
             return Err(Error::Configuration("重复或保留的角色身份".into()));
         }
     }
@@ -241,7 +245,8 @@ fn merge<T: Clone>(
         if !seen.insert(key) {
             return Err(Error::Configuration(format!("重复角色声明：{key}")));
         }
-        if let Some(index) = target.iter().position(|old| identity(old) == key) {
+        if let Some(index) = target.iter().position(|old| identity(old) == key)
+        {
             target[index] = item.clone();
         } else {
             target.push(item.clone());
@@ -285,7 +290,9 @@ fn apply(role: &mut Role, raw: &RawRole) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn resolve_document(document: &mut serde_json::Value) -> Result<RoleDeclarations> {
+pub(super) fn resolve_document(
+    document: &mut serde_json::Value,
+) -> Result<RoleDeclarations> {
     let Some(roles) = document.get_mut("roles") else {
         return Ok(RoleDeclarations::default());
     };
@@ -293,18 +300,19 @@ pub(super) fn resolve_document(document: &mut serde_json::Value) -> Result<RoleD
         .as_array()
         .ok_or_else(|| Error::Configuration("roles须为数组".into()))?;
     for value in values {
-        if value
-            .as_object()
-            .is_some_and(|object| object.values().any(serde_json::Value::is_null))
-        {
+        if value.as_object().is_some_and(|object| {
+            object.values().any(serde_json::Value::is_null)
+        }) {
             return Err(Error::Configuration("角色字段禁止null".into()));
         }
     }
     let raw: Vec<RawRole> = serde_json::from_value(roles.clone())
         .map_err(|error| Error::Configuration(error.to_string()))?;
-    let effective: Vec<Role> = resolve(&raw)?.into_iter().map(|r| r.role).collect();
-    let declarations = RoleDeclarations::capture(values.clone(), effective.clone());
-    *roles =
-        serde_json::to_value(effective).map_err(|error| Error::Configuration(error.to_string()))?;
+    let effective: Vec<Role> =
+        resolve(&raw)?.into_iter().map(|r| r.role).collect();
+    let declarations =
+        RoleDeclarations::capture(values.clone(), effective.clone());
+    *roles = serde_json::to_value(effective)
+        .map_err(|error| Error::Configuration(error.to_string()))?;
     Ok(declarations)
 }

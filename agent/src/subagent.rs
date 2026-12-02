@@ -102,10 +102,9 @@ impl Snapshot {
                 && !self.agents.contains_key(&domain.agent.id)
                 && identities.insert(domain.agent.id)
                 && self.sessions.contains_key(&domain.agent.session)
-                && self
-                    .runs
-                    .get(id)
-                    .is_some_and(|run| run.task == domain.task && run.agent == domain.agent.id)
+                && self.runs.get(id).is_some_and(|run| {
+                    run.task == domain.task && run.agent == domain.agent.id
+                })
                 && self
                     .internal_executions
                     .get(&domain.task)
@@ -123,13 +122,17 @@ impl Snapshot {
             let mut depth = 0;
             while let Some(ancestor) = self.subagents.get(&current) {
                 if !seen.insert(current) {
-                    return Err(Error::Configuration("内部子域父链存在环".into()));
+                    return Err(Error::Configuration(
+                        "内部子域父链存在环".into(),
+                    ));
                 }
                 depth += 1;
                 current = ancestor.parent_run;
             }
             if depth != domain.depth {
-                return Err(Error::Configuration("内部子域恢复深度无效".into()));
+                return Err(Error::Configuration(
+                    "内部子域恢复深度无效".into(),
+                ));
             }
         }
         Ok(())
@@ -169,7 +172,11 @@ impl Engine {
             .map(|(_, answer)| answer)
     }
 
-    fn prepare_subagent(&self, parent_run: Id, call: &ToolCall) -> Result<Candidate> {
+    fn prepare_subagent(
+        &self,
+        parent_run: Id,
+        call: &ToolCall,
+    ) -> Result<Candidate> {
         let parent = self
             .snapshot
             .runs
@@ -182,7 +189,9 @@ impl Engine {
             .ok_or(Error::Cancelled)?
             .clone();
         if self.snapshot.supervisors.contains(&parent.agent) {
-            return Err(Error::PermissionDenied("主管身份禁止内部 subagent".into()));
+            return Err(Error::PermissionDenied(
+                "主管身份禁止内部 subagent".into(),
+            ));
         }
         let depth = self
             .snapshot
@@ -239,9 +248,12 @@ impl Engine {
             })
             .count();
         if model_runs >= self.config.max_per_model {
-            return Err(Error::InvalidTransition("子任务达到单模型任务上限".into()));
+            return Err(Error::InvalidTransition(
+                "子任务达到单模型任务上限".into(),
+            ));
         }
-        let tools: Vec<String> = serde_json::from_value(call.arguments["tools"].clone())?;
+        let tools: Vec<String> =
+            serde_json::from_value(call.arguments["tools"].clone())?;
         if tools.iter().any(|name| {
             matches!(
                 name.as_str(),
@@ -267,16 +279,22 @@ impl Engine {
                 value
                     .as_u64()
                     .and_then(|n| usize::try_from(n).ok())
-                    .filter(|n| *n > 0 && ceiling.is_none_or(|limit| *n <= limit))
+                    .filter(|n| {
+                        *n > 0 && ceiling.is_none_or(|limit| *n <= limit)
+                    })
                     .ok_or_else(|| {
-                        Error::InvalidArguments("子任务 max_steps 须为正整数且沿父级收紧".into())
+                        Error::InvalidArguments(
+                            "子任务 max_steps 须为正整数且沿父级收紧".into(),
+                        )
                     })?,
             ),
         };
         let prompt = call.arguments["prompt"]
             .as_str()
             .filter(|text| !text.trim().is_empty() && text.len() <= 2_097_152)
-            .ok_or_else(|| Error::InvalidArguments("子任务需要 1..2MiB 正文".into()))?
+            .ok_or_else(|| {
+                Error::InvalidArguments("子任务需要 1..2MiB 正文".into())
+            })?
             .to_owned();
         Ok(Candidate {
             read_only: false,
@@ -364,7 +382,10 @@ impl Engine {
         self.snapshot.sessions.insert(session, snapshot_session);
         let child = Agent {
             id: agent,
-            name: format!("{}:{run}", if read_only { "btw" } else { "subagent" }),
+            name: format!(
+                "{}:{run}",
+                if read_only { "btw" } else { "subagent" }
+            ),
             role: role.name.clone(),
             model,
             workspace: owner.workspace.clone(),
@@ -473,7 +494,9 @@ impl Engine {
                     .send(crate::coordinator::Input::Worker(
                         crate::runner::WorkerEvent::Done {
                             run,
-                            result: Err(Error::Protocol("内部 Worker 异常退出".into())),
+                            result: Err(Error::Protocol(
+                                "内部 Worker 异常退出".into(),
+                            )),
                         },
                     ))
                     .await;
@@ -484,13 +507,17 @@ impl Engine {
     }
 
     /// 可信用户入口：异步只读旁路，沿现有子域准入及父取消链启动。
-    pub(crate) fn start_btw(&mut self, agent: Id, prompt: String) -> Result<Id> {
+    pub(crate) fn start_btw(
+        &mut self,
+        agent: Id,
+        prompt: String,
+    ) -> Result<Id> {
         if !self.config.btw.enabled {
             return Err(Error::ToolUnavailable("btw".into()));
         }
-        let parent = self
-            .active_input_run(agent)
-            .ok_or_else(|| Error::InvalidTransition("btw 需要活动主 Run".into()))?;
+        let parent = self.active_input_run(agent).ok_or_else(|| {
+            Error::InvalidTransition("btw 需要活动主 Run".into())
+        })?;
         let session = self.agent_of(agent)?.session;
         let state = self
             .snapshot
@@ -500,7 +527,9 @@ impl Engine {
         state
             .recovery
             .synchronize(session, &state.messages)
-            .map_err(|error| Error::Protocol(format!("btw snapshot: {error:?}")))?;
+            .map_err(|error| {
+                Error::Protocol(format!("btw snapshot: {error:?}"))
+            })?;
         let owner = self.agent_of(agent)?;
         let tools = self
             .run_of(parent)?

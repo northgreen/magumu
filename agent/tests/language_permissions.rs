@@ -11,7 +11,8 @@ use std::{
 mod runtime;
 
 #[tokio::test]
-async fn revocation_during_language_preparation_is_immediate_and_prevents_tool_registration() {
+async fn revocation_during_language_preparation_is_immediate_and_prevents_tool_registration()
+ {
     tokio::task::LocalSet::new()
         .run_until(preparation_revocation())
         .await;
@@ -24,20 +25,24 @@ async fn preparation_revocation() {
     let release = Rc::new(tokio::sync::Notify::new());
     let (start, finish) = (started.clone(), release.clone());
     app.provide(language::contract("lua", 2), move |owner, executor| {
-        let (root, start, finish) = (root.clone(), start.clone(), finish.clone());
+        let (root, start, finish) =
+            (root.clone(), start.clone(), finish.clone());
         Box::pin(async move {
             Object::export(
                 &executor,
                 owner,
                 language::contract("lua", 2),
                 move |ctx, method, args| {
-                    let (root, start, finish) = (root.clone(), start.clone(), finish.clone());
+                    let (root, start, finish) =
+                        (root.clone(), start.clone(), finish.clone());
                     Box::pin(async move {
                         if method == "prepare" {
                             start.notify_one();
                             finish.notified().await;
                         }
-                        Ok(Effect::read(root.invoke(&ctx, &method, args).await?))
+                        Ok(Effect::read(
+                            root.invoke(&ctx, &method, args).await?,
+                        ))
                     })
                 },
             )
@@ -46,7 +51,8 @@ async fn preparation_revocation() {
     .await
     .unwrap();
     let definition: LuaToolDefinition =
-        serde_json::from_str(include_str!("../../app/tools/greet.json")).unwrap();
+        serde_json::from_str(include_str!("../../app/tools/greet.json"))
+            .unwrap();
     let model = ScriptedModel(RefCell::new(VecDeque::from([
         Ok(vec![
             ModelEvent::Call(ToolCall {
@@ -133,14 +139,21 @@ async fn preparation_revocation() {
         loop {
             let snapshot = client.snapshot().await.unwrap();
             if snapshot.turns[&turn].execution.state == TaskState::Completed {
-                assert!(!snapshot.catalog.iter().any(|tool| tool.name == "lua.greet"));
+                assert!(
+                    !snapshot
+                        .catalog
+                        .iter()
+                        .any(|tool| tool.name == "lua.greet")
+                );
                 assert!(snapshot.lua_tools.is_empty());
                 assert!(snapshot.tools.iter().any(|tool| matches!(
                     &tool.error,
-                    Some(Error::PermissionRejected(permission::PermissionDenied {
-                        kind: permission::DenialKind::Stale,
-                        ..
-                    }))
+                    Some(Error::PermissionRejected(
+                        permission::PermissionDenied {
+                            kind: permission::DenialKind::Stale,
+                            ..
+                        }
+                    ))
                 )));
                 break;
             }

@@ -1,8 +1,8 @@
 //! 权限命令所有者：声明、解析和执行共用同一语法；TUI只注册适配器。
 use super::Rule;
 use crate::command_syntax::{
-    ArgumentKind as K, ArgumentSpec as A, CommandSyntax as S, Entity as E, OptionPlacement,
-    OptionSpec, ParsedCommand, Route,
+    ArgumentKind as K, ArgumentSpec as A, CommandSyntax as S, Entity as E,
+    OptionPlacement, OptionSpec, ParsedCommand, Route,
 };
 use crate::{ApprovalScope, Client, Command, Error, Id, Result};
 
@@ -65,7 +65,10 @@ pub fn descriptors() -> Vec<Descriptor> {
                     raw("REGEX"),
                 ],
                 vec![literal("list").optional()],
-                vec![literal("remove"), arg("规则ID", K::Entity(E::ApprovalRule))],
+                vec![
+                    literal("remove"),
+                    arg("规则ID", K::Entity(E::ApprovalRule)),
+                ],
                 vec![literal("clear")],
             ],
             OptionPlacement::Prefix,
@@ -106,14 +109,18 @@ fn value<'a>(parsed: &'a ParsedCommand, id: &str) -> Option<&'a str> {
         .find(|arg| arg.id == id)
         .map(|arg| arg.value.as_str())
 }
-fn selected_scope(parsed: &ParsedCommand, selected: Option<Id>) -> Result<ApprovalScope> {
+fn selected_scope(
+    parsed: &ParsedCommand,
+    selected: Option<Id>,
+) -> Result<ApprovalScope> {
     if value(parsed, "--workspace").is_some() {
         return Ok(ApprovalScope::Workspace);
     }
     let id = value(parsed, "agentID")
         .map(|id| {
-            id.parse::<Id>()
-                .map_err(|_| Error::InvalidArguments("--agent需要数字ID".into()))
+            id.parse::<Id>().map_err(|_| {
+                Error::InvalidArguments("--agent需要数字ID".into())
+            })
         })
         .transpose()?
         .or(selected)
@@ -121,7 +128,11 @@ fn selected_scope(parsed: &ParsedCommand, selected: Option<Id>) -> Result<Approv
     Ok(ApprovalScope::Agent(id))
 }
 /// 仅供可信用户控制服务调用；模型工具目录中没有本入口。
-pub async fn execute(client: &Client, text: &str, agent: Option<Id>) -> Result<String> {
+pub async fn execute(
+    client: &Client,
+    text: &str,
+    agent: Option<Id>,
+) -> Result<String> {
     let name = text.split_whitespace().next().unwrap_or("");
     let descriptor = descriptors()
         .into_iter()
@@ -206,7 +217,10 @@ pub async fn execute(client: &Client, text: &str, agent: Option<Id>) -> Result<S
     ))
 }
 /// 原生UI可用同一解析器生成可信命令；查询由UI显示现有快照。
-pub fn prepare(text: &str, agent: Option<Id>) -> Result<(ApprovalScope, Option<Command>)> {
+pub fn prepare(
+    text: &str,
+    agent: Option<Id>,
+) -> Result<(ApprovalScope, Option<Command>)> {
     let name = text.split_whitespace().next().unwrap_or("");
     let descriptor = descriptors()
         .into_iter()
@@ -219,7 +233,11 @@ pub fn prepare(text: &str, agent: Option<Id>) -> Result<(ApprovalScope, Option<C
     let scope = selected_scope(&parsed, agent)?;
     Ok((scope.clone(), mutation(name, &parsed, scope)?))
 }
-fn mutation(name: &str, parsed: &ParsedCommand, scope: ApprovalScope) -> Result<Option<Command>> {
+fn mutation(
+    name: &str,
+    parsed: &ParsedCommand,
+    scope: ApprovalScope,
+) -> Result<Option<Command>> {
     let command = if name == "/yolo" {
         match value(parsed, "状态").unwrap_or("status") {
             "on" | "off" => Some(Command::SetYolo {
@@ -236,10 +254,10 @@ fn mutation(name: &str, parsed: &ParsedCommand, scope: ApprovalScope) -> Result<
                 pattern: value(parsed, "REGEX").unwrap().into(),
             })
         } else if value(parsed, "remove").is_some() {
-            let id = value(parsed, "规则ID")
-                .unwrap()
-                .parse()
-                .map_err(|_| Error::InvalidArguments("规则ID须为数字".into()))?;
+            let id =
+                value(parsed, "规则ID").unwrap().parse().map_err(|_| {
+                    Error::InvalidArguments("规则ID须为数字".into())
+                })?;
             Some(Command::RemoveApprovalRule { scope, id })
         } else if value(parsed, "clear").is_some() {
             Some(Command::ClearApprovalRules { scope })
@@ -247,7 +265,8 @@ fn mutation(name: &str, parsed: &ParsedCommand, scope: ApprovalScope) -> Result<
             None
         }
     } else if value(parsed, "set").is_some() {
-        let rules: Vec<Rule> = serde_json::from_str(value(parsed, "JSON规则").unwrap())?;
+        let rules: Vec<Rule> =
+            serde_json::from_str(value(parsed, "JSON规则").unwrap())?;
         Some(Command::ReplacePermissions { scope, rules })
     } else if value(parsed, "clear").is_some() {
         Some(Command::ReplacePermissions {

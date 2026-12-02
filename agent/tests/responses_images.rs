@@ -30,7 +30,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -135,12 +136,14 @@ async fn server(listener: tokio::net::TcpListener, bytes: Vec<u8>) {
     assert!(
         input
             .iter()
-            .any(|i| i["type"] == "function_call_output" && i["call_id"] == "list")
+            .any(|i| i["type"] == "function_call_output"
+                && i["call_id"] == "list")
     );
     respond(&mut socket, completed(vec![message("图片续写完成")])).await;
 }
 #[tokio::test]
-async fn actual_agent_roundtrip_and_journal_restore_preserve_images_and_reasoning() {
+async fn actual_agent_roundtrip_and_journal_restore_preserve_images_and_reasoning()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 }
 async fn scenario() {
@@ -167,7 +170,8 @@ pub(crate) async fn scenario_with_config(
     let store = AttachmentStore::new(directory.path().join("attachments"));
     let image = store.import(&bytes, "clipboard".into()).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+    let endpoint =
+        format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let server = tokio::task::spawn_local(server(listener, bytes.clone()));
     let app = Application::new();
     app.start().await.unwrap();
@@ -182,16 +186,25 @@ pub(crate) async fn scenario_with_config(
             "parameters": {"reasoning": {"effort": "low"}}}]
     }))
     .unwrap();
-    let models = components::providers::install(&app, std::slice::from_ref(&provider))
-        .await
-        .unwrap();
+    let models =
+        components::providers::install(&app, std::slice::from_ref(&provider))
+            .await
+            .unwrap();
     let tools = Tools::in_application(app.clone());
-    let _registrations = tools.builtins_with_attachments(store.clone()).unwrap();
+    let _registrations =
+        tools.builtins_with_attachments(store.clone()).unwrap();
     let config = load(directory.path(), provider);
     let history = directory.path().join("history.jsonl");
     let (journal, snapshot) = Journal::open(&history).unwrap();
-    let client =
-        start_in_application(app.clone(), config, models, tools, journal, snapshot).unwrap();
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        tools,
+        journal,
+        snapshot,
+    )
+    .unwrap();
     let agent = client
         .command(Command::CreateAgent {
             name: "视觉验收".into(),

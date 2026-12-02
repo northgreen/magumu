@@ -267,7 +267,9 @@ impl Binding {
             || self.hint.len() > 256
             || crate::components::data_tree::size(&self.args) > 65_536
         {
-            return Err(Error::Configuration("绑定键名/提示/参数超过限制".into()));
+            return Err(Error::Configuration(
+                "绑定键名/提示/参数超过限制".into(),
+            ));
         }
         if self.version == 0
             || self
@@ -275,7 +277,9 @@ impl Binding {
                 .as_ref()
                 .is_some_and(|action| action.contains('@'))
         {
-            return Err(Error::Configuration("动作版本须大于0，身份不能含@".into()));
+            return Err(Error::Configuration(
+                "动作版本须大于0，身份不能含@".into(),
+            ));
         }
         if self.keys.is_empty() || self.keys.len() > 8 {
             return Err(Error::Configuration("序列长度须为1–8".into()));
@@ -316,7 +320,9 @@ impl Config {
             for binding in list {
                 binding.normalize()?;
                 if !seen.insert(binding.keys.clone()) {
-                    return Err(Error::Configuration("同一来源重复键序列".into()));
+                    return Err(Error::Configuration(
+                        "同一来源重复键序列".into(),
+                    ));
                 }
             }
         }
@@ -350,7 +356,9 @@ impl Config {
                 .is_some_and(|action| matches!(action, "ui.quit" | "ui.cancel"))
                 && binding.when != When::default()
         }) {
-            return Err(Error::Configuration("安全入口不能附加上下文条件".into()));
+            return Err(Error::Configuration(
+                "安全入口不能附加上下文条件".into(),
+            ));
         }
         if super::sizing::config(self) > 2_097_152 {
             return Err(Error::Configuration("Keymap定义超过2MiB".into()));
@@ -361,7 +369,9 @@ impl Config {
             || self.buffers.len() > 512
             || self.global.len() > 512
         {
-            return Err(Error::Configuration("Keymap规模或前缀超时超限".into()));
+            return Err(Error::Configuration(
+                "Keymap规模或前缀超时超限".into(),
+            ));
         }
         let mut seen_buffers = BTreeSet::new();
         for buffer in &self.buffers {
@@ -390,20 +400,25 @@ impl Config {
             lists.push(&mut buffer.bindings);
         }
         for hydra in self.hydras.values_mut() {
-            if !matches!(hydra.scope.as_str(), "buffer_view" | "tab" | "desktop")
-                || !matches!(
-                    hydra.unknown.as_str(),
-                    "exit_consume" | "exit_and_reprocess"
-                )
-                || hydra.timeout_ms == Some(0)
+            if !matches!(
+                hydra.scope.as_str(),
+                "buffer_view" | "tab" | "desktop"
+            ) || !matches!(
+                hydra.unknown.as_str(),
+                "exit_consume" | "exit_and_reprocess"
+            ) || hydra.timeout_ms == Some(0)
             {
-                return Err(Error::Configuration("无效Hydra作用域/退出策略/超时".into()));
+                return Err(Error::Configuration(
+                    "无效Hydra作用域/退出策略/超时".into(),
+                ));
             }
             lists.push(&mut hydra.heads);
         }
         for list in lists {
             if list.len() > 512 {
-                return Err(Error::Configuration("单个Keymap最多512条绑定".into()));
+                return Err(Error::Configuration(
+                    "单个Keymap最多512条绑定".into(),
+                ));
             }
             let mut keys = BTreeSet::new();
             for binding in list {
@@ -436,10 +451,14 @@ impl Config {
             }
             match binding.target()? {
                 Target::Hydra(name) if !self.hydras.contains_key(&name) => {
-                    return Err(Error::Configuration(format!("未知Hydra：{name}")));
+                    return Err(Error::Configuration(format!(
+                        "未知Hydra：{name}"
+                    )));
                 }
                 Target::Mode(name) if !self.modes.contains_key(&name) => {
-                    return Err(Error::Configuration(format!("未知Mode：{name}")));
+                    return Err(Error::Configuration(format!(
+                        "未知Mode：{name}"
+                    )));
                 }
                 _ => {}
             }
@@ -450,12 +469,19 @@ impl Config {
                 .as_ref()
                 .is_some_and(|mode| !self.modes.contains_key(mode))
             {
-                return Err(Error::Configuration("Buffer默认Mode不存在".into()));
+                return Err(Error::Configuration(
+                    "Buffer默认Mode不存在".into(),
+                ));
             }
         }
         Ok(())
     }
-    fn visit(&self, name: &str, path: &mut BTreeSet<String>, depth: usize) -> Result<()> {
+    fn visit(
+        &self,
+        name: &str,
+        path: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<()> {
         if depth > 32 || !path.insert(name.into()) {
             return Err(Error::Configuration("Mode继承循环或过深".into()));
         }

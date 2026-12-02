@@ -2,11 +2,14 @@
 use super::edge;
 use composition_compat::ExportObject;
 use magumu_agent::{Application, Result};
-use magumu_mcp_protocol::service::{Management, ManagementClient, Request, Response};
+use magumu_mcp_protocol::service::{
+    Management, ManagementClient, Request, Response,
+};
 #[cfg(test)]
 #[path = "lifetime_tests.rs"]
 mod tests;
-type Task = tokio::task::JoinHandle<composition_compat::Result<Result<Response>>>;
+type Task =
+    tokio::task::JoinHandle<composition_compat::Result<Result<Response>>>;
 struct Pumps {
     scope: composition_host::Scope,
     client: ManagementClient,
@@ -19,9 +22,11 @@ impl Pumps {
             .scope_root("official.mcp.pumps", vec![name.clone()])
             .await
             .map_err(edge)?;
-        let client =
-            ManagementClient::new(scope.require(&name).await.map_err(edge)?, scope.context())
-                .map_err(edge)?;
+        let client = ManagementClient::new(
+            scope.require(&name).await.map_err(edge)?,
+            scope.context(),
+        )
+        .map_err(edge)?;
         let mut tasks = Vec::new();
         for request in [Request::AuditPump, Request::Pump] {
             let client = client.clone();
@@ -46,7 +51,9 @@ impl Pumps {
         for task in self.tasks {
             let result = task
                 .await
-                .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))
+                .map_err(|error| {
+                    magumu_agent::Error::Protocol(error.to_string())
+                })
                 .and_then(|result| result.map_err(edge))
                 .and_then(|result| result);
             if let Err(error) = result {

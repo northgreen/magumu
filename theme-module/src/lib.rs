@@ -58,7 +58,10 @@ fn definitions() -> composition_compat::Result<Vec<ThemeDefinition>> {
             let theme = theme(name).map_err(|error| {
                 composition_compat::Error::Script(error.to_string())
             })?;
-            Ok(ThemeDefinition { name: name.into(), theme })
+            Ok(ThemeDefinition {
+                name: name.into(),
+                theme,
+            })
         })
         .collect()
 }

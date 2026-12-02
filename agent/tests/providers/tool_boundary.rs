@@ -54,7 +54,8 @@ async fn retrying_the_followup_http_never_reexecutes_the_tool_or_run() {
 }
 
 #[tokio::test]
-async fn timeout_failover_preserves_tool_results_without_reexecuting_side_effects() {
+async fn timeout_failover_preserves_tool_results_without_reexecuting_side_effects()
+ {
     tokio::task::LocalSet::new().run_until(scenario(true)).await;
 }
 
@@ -128,7 +129,11 @@ async fn scenario(failover: bool) {
                         .unwrap()
                         .contains("[模型专属规则：gpt-4.1]")
                 );
-                let runtime = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                let runtime = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()["content"]
                     .as_str()
                     .unwrap();
                 assert!(runtime.contains("claude-sonnet-4-5"));

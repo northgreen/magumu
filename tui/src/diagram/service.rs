@@ -1,6 +1,8 @@
 //! 独立core所有者；生成协议和装配代码复用现有宏
 use super::*;
-use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, Result, component_interface,
+};
 use composition_host::Application;
 use std::sync::Mutex;
 
@@ -54,10 +56,13 @@ impl DiagramRenderer {
             let _permit = permit;
             backend::render_cancel(&work, &cancel)
         });
-        let timeout = std::time::Duration::from_millis(request.options.timeout_ms.into());
+        let timeout =
+            std::time::Duration::from_millis(request.options.timeout_ms.into());
         let reply = match tokio::time::timeout(timeout, task).await {
             Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => Reply::failed(&request, Failure::Backend, "图表任务失败"),
+            Ok(Err(_)) => {
+                Reply::failed(&request, Failure::Backend, "图表任务失败")
+            }
             Err(_) => Reply::failed(&request, Failure::Timeout, "图表准备超时"),
         };
         self.remember(&request, &reply);
@@ -71,7 +76,9 @@ impl DiagramRenderer {
             .lock()
             .expect("diagram cache")
             .iter()
-            .find(|(source, options, _)| source == &request.source && options == &request.options)
+            .find(|(source, options, _)| {
+                source == &request.source && options == &request.options
+            })
             .map(|(_, _, reply)| {
                 let mut reply = reply.clone();
                 reply.generation = request.generation;
@@ -89,7 +96,9 @@ impl DiagramRenderer {
             reply.clone(),
         ));
         // 按UTF-8展开字节和条目双限额；后端身份由此组件代次绑定
-        while cache.len() > 16 || cache.iter().map(entry_bytes).sum::<usize>() > 1_048_576 {
+        while cache.len() > 16
+            || cache.iter().map(entry_bytes).sum::<usize>() > 1_048_576
+        {
             cache.remove(0);
         }
     }
@@ -132,7 +141,10 @@ pub fn contract() -> Contract {
     DiagramRenderer::contract()
 }
 /// 宿主可按此契约装入外部renderer；不授予主题控制或文件/网络权限
-pub async fn install(application: &Application, parent: &GuestContext) -> Result<()> {
+pub async fn install(
+    application: &Application,
+    parent: &GuestContext,
+) -> Result<()> {
     application
         .install_in::<DiagramRenderer>(
             parent,

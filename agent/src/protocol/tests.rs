@@ -203,9 +203,11 @@ fn unix_os_string_preserves_all_bytes_and_rejects_foreign_payloads() {
         vec![0xc0, 0x80, 0xed, 0xa0, 0x80, 0xff],
     ];
     for bytes in cases {
-        let original = PathBuf::from(std::ffi::OsString::from_vec(bytes.clone()));
+        let original =
+            PathBuf::from(std::ffi::OsString::from_vec(bytes.clone()));
         let wire = PathValue::from(original).into_value().unwrap();
-        let restored = PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
+        let restored =
+            PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
         assert_eq!(restored.into_os_string().into_vec(), bytes);
     }
     for units in [
@@ -230,7 +232,8 @@ fn windows_os_string_roundtrip_preserves_utf16_properties() {
     fn roundtrip(units: Vec<u16>) {
         let path = PathBuf::from(std::ffi::OsString::from_wide(&units));
         let wire = PathValue::from(path).into_value().unwrap();
-        let restored = PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
+        let restored =
+            PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
         assert_eq!(
             restored.as_os_str().encode_wide().collect::<Vec<_>>(),
             units

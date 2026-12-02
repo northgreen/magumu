@@ -31,7 +31,9 @@ impl BlockLayout {
         Some(ReadingAnchor {
             index,
             block: self.blocks.get(index)?.clone(),
-            offset: line.saturating_sub(index.checked_sub(1).map_or(0, |index| self.ends[index])),
+            offset: line.saturating_sub(
+                index.checked_sub(1).map_or(0, |index| self.ends[index]),
+            ),
         })
     }
     pub fn resolve(&self, anchor: &ReadingAnchor) -> usize {
@@ -42,10 +44,9 @@ impl BlockLayout {
         let index = if self.blocks.get(anchor.index).is_some_and(same) {
             anchor.index
         } else {
-            self.blocks
-                .iter()
-                .position(same)
-                .unwrap_or(anchor.index.min(self.blocks.len().saturating_sub(1)))
+            self.blocks.iter().position(same).unwrap_or(
+                anchor.index.min(self.blocks.len().saturating_sub(1)),
+            )
         };
         let start = index.checked_sub(1).map_or(0, |index| self.ends[index]);
         start
@@ -60,7 +61,10 @@ impl BlockLayout {
     pub fn current(&self, revision: u64) -> bool {
         self.revision == Some(revision)
     }
-    pub fn tool_at_line(&self, line: usize) -> Option<crate::components::document::ToolRef> {
+    pub fn tool_at_line(
+        &self,
+        line: usize,
+    ) -> Option<crate::components::document::ToolRef> {
         self.blocks
             .get(self.ends.partition_point(|end| *end <= line))?
             .tool
@@ -117,7 +121,10 @@ impl BlockLayout {
     }
 }
 /// 几何计数与测试共用正式源映射布局，避免两套排版高度产生偏移。
-pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
+pub(super) fn layout_block(
+    block: &NativeBlock,
+    width: u16,
+) -> Vec<Line<'static>> {
     selection::layout(block, width, &mut vec![])
 }
 

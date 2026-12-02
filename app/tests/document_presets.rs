@@ -1,6 +1,8 @@
 //! 用户预设沿统一Reader保留正文与参数约束；模型专用模板保持独立。
 use composition_host::Application;
-use magumu::sources::{ProjectScope, SourceErrorKind, prompts::Catalog, reader::Reader};
+use magumu::sources::{
+    ProjectScope, SourceErrorKind, prompts::Catalog, reader::Reader,
+};
 use magumu_document_formats::{Formats, FormatsInputs};
 use std::fs;
 

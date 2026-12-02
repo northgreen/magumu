@@ -34,13 +34,18 @@ async fn read(socket: &mut tokio::net::TcpStream) -> (String, Value) {
                     .into();
                 return (
                     path,
-                    serde_json::from_slice(&bytes[end + 4..end + 4 + size]).unwrap(),
+                    serde_json::from_slice(&bytes[end + 4..end + 4 + size])
+                        .unwrap(),
                 );
             }
         }
     }
 }
-async fn reply(socket: &mut tokio::net::TcpStream, content_type: &str, body: String) {
+async fn reply(
+    socket: &mut tokio::net::TcpStream,
+    content_type: &str,
+    body: String,
+) {
     let header = format!(
         concat!(
             "HTTP/1.1 200 OK\r\nContent-Type: {}\r\n",
@@ -116,8 +121,8 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
                 .unwrap();
             assert!(output.starts_with("[source session="));
             let output = output.split_once('\n').unwrap().1;
-            let result: Value =
-                serde_json::from_str(output).unwrap_or_else(|error| panic!("{error}: {output}"));
+            let result: Value = serde_json::from_str(output)
+                .unwrap_or_else(|error| panic!("{error}: {output}"));
             assert_eq!(
                 result["result"]["entries"][0]["content"],
                 "Alpha retained system fact"
@@ -150,7 +155,10 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
                 reply(&mut socket, "application/json", body.to_string()).await;
             }
             "/rerank" => {
-                assert_eq!(request["documents"][0], "Alpha retained system fact");
+                assert_eq!(
+                    request["documents"][0],
+                    "Alpha retained system fact"
+                );
                 let body = json!({
                     "results": [{"index": 0}],
                     "usage": {"total_tokens": 5},
@@ -226,11 +234,13 @@ fn configuration(base: &str) -> Config {
 async fn until_complete(client: &Client, turn: Id) -> u32 {
     let mut responses = 0;
     loop {
-        let snapshot =
-            tokio::time::timeout(std::time::Duration::from_millis(100), client.snapshot())
-                .await
-                .expect("在途语义HTTP不能阻塞Actor")
-                .unwrap();
+        let snapshot = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            client.snapshot(),
+        )
+        .await
+        .expect("在途语义HTTP不能阻塞Actor")
+        .unwrap();
         responses += 1;
         if snapshot.turns[&turn].execution.state == TaskState::Completed {
             return responses;
@@ -318,10 +328,8 @@ async fn check_application() {
     let queued_session = &queued.sessions[&queued.agents[&agent].session];
     assert!(!queued_session.recovery.hidden(3));
     assert!(
-        queued
-            .runs
-            .values()
-            .any(|run| run.text == format!("{}REDUCTION_QUEUED", "padding ".repeat(700)))
+        queued.runs.values().any(|run| run.text
+            == format!("{}REDUCTION_QUEUED", "padding ".repeat(700)))
     );
     let raw_digest = digest(&queued_session.messages);
     let before_flush = seen.get();

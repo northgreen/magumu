@@ -27,7 +27,9 @@ impl QuotaProbe {
             components::model::contract("shared"),
             move |context, method, args| {
                 let probe = probe.clone();
-                Box::pin(async move { probe.invoke(context, method, args).await })
+                Box::pin(
+                    async move { probe.invoke(context, method, args).await },
+                )
             },
         )
     }
@@ -94,14 +96,19 @@ async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
                     components::model::contract("shared"),
                     move |owner, executor| {
                         let implementation = implementation.clone();
-                        Box::pin(async move { implementation.export(owner, &executor) })
+                        Box::pin(async move {
+                            implementation.export(owner, &executor)
+                        })
                     },
                 )
                 .await
                 .unwrap();
             let mut config = Config::demo();
             config.max_per_model = 1;
-            let models = BTreeMap::from([("shared".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+            let models = BTreeMap::from([(
+                "shared".into(),
+                Rc::new(DemoModel) as Rc<dyn Model>,
+            )]);
             let client = start_in_application(
                 application.clone(),
                 config,
@@ -114,13 +121,19 @@ async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
             client.snapshot().await.unwrap();
 
             // 第一个请求占满配额，其余两个客户端只能等待宿主队列
-            let first = components::model::client(application.clone(), "shared");
-            let second = components::model::client(application.clone(), "shared");
-            let third = components::model::client(application.clone(), "shared");
+            let first =
+                components::model::client(application.clone(), "shared");
+            let second =
+                components::model::client(application.clone(), "shared");
+            let third =
+                components::model::client(application.clone(), "shared");
             let task = generate(first, CancellationToken::new());
-            tokio::time::timeout(Duration::from_secs(2), probe.signal.notified())
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                probe.signal.notified(),
+            )
+            .await
+            .unwrap();
             let waiting = generate(second, CancellationToken::new());
             let token = CancellationToken::new();
             let cancelled = generate(third, token.clone());
@@ -144,10 +157,11 @@ async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
             assert!(!waiting.is_finished());
 
             token.cancel();
-            let result = tokio::time::timeout(Duration::from_secs(2), cancelled)
-                .await
-                .unwrap()
-                .unwrap();
+            let result =
+                tokio::time::timeout(Duration::from_secs(2), cancelled)
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert_eq!(result, Err(Error::Cancelled));
             assert_eq!(probe.active.get(), 1);
 

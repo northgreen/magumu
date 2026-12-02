@@ -42,7 +42,8 @@ async fn press(desktop: &DesktopSession, keys: &[&str]) {
     }
 }
 #[tokio::test]
-async fn semantic_insert_rebases_shared_view_cursors_once_and_browse_mode_rejects_paste() {
+async fn semantic_insert_rebases_shared_view_cursors_once_and_browse_mode_rejects_paste()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -65,8 +66,10 @@ async fn semantic_insert_rebases_shared_view_cursors_once_and_browse_mode_reject
             3
         );
         assert!(snapshot.buffers.iter().any(|buffer| buffer.text == "xabcd"));
-        let config =
-            serde_json::from_str(r#"{"global":[{"keys":["F2"],"mode":"browse"}]}"#).unwrap();
+        let config = serde_json::from_str(
+            r#"{"global":[{"keys":["F2"],"mode":"browse"}]}"#,
+        )
+        .unwrap();
         desktop
             .dispatch(InputAction::ConfigureKeymap(config))
             .await
@@ -134,7 +137,8 @@ async fn completed(desktop: &DesktopSession) {
     .unwrap();
 }
 #[tokio::test]
-async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_revoke_on_unload() {
+async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_revoke_on_unload()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -226,7 +230,8 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 .unwrap()
                 .buffers
                 .iter()
-                .any(|buffer| buffer.offline && buffer.text == "LOCAL_ACTION_EXECUTED")
+                .any(|buffer| buffer.offline
+                    && buffer.text == "LOCAL_ACTION_EXECUTED")
         );
         desktop.close().await.unwrap();
         app.shutdown().await.unwrap();
@@ -234,7 +239,8 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
     }
 }
 #[tokio::test]
-async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_bindings() {
+async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_bindings()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -279,9 +285,10 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
                 .iter()
                 .any(|buffer| buffer.text == "a")
         );
-        let invalid =
-            serde_json::from_str(r#"{"global":[{"keys":["F2"],"action":"missing.action"}]}"#)
-                .unwrap();
+        let invalid = serde_json::from_str(
+            r#"{"global":[{"keys":["F2"],"action":"missing.action"}]}"#,
+        )
+        .unwrap();
         assert!(
             desktop
                 .dispatch(InputAction::ConfigureKeymap(invalid))

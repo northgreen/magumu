@@ -19,7 +19,16 @@ fn source() -> impl Strategy<Value = SourceRef> {
         text(),
     )
         .prop_map(
-            |(repository, scope, session, message, part, call, revision, digest)| SourceRef {
+            |(
+                repository,
+                scope,
+                session,
+                message,
+                part,
+                call,
+                revision,
+                digest,
+            )| SourceRef {
                 project: ProjectIdentity { repository, scope },
                 session,
                 message,

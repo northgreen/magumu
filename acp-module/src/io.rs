@@ -14,7 +14,8 @@ pub(crate) async fn pump(
     lane: Lane,
     stop: CancellationToken,
 ) -> magumu_agent::Result<()> {
-    let transport = TransportClient::new(transport.object, context).map_err(foreign)?;
+    let transport =
+        TransportClient::new(transport.object, context).map_err(foreign)?;
     let mut outgoing = vec![0; 65536];
     loop {
         let count = tokio::select! {

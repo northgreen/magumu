@@ -11,7 +11,11 @@ pub struct MaintenanceControl {
     #[input]
     pub runner: Rc<MaintenanceRunner>,
 }
-#[component_interface(namespace = "agent", name = "knowledge_jobs", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "knowledge_jobs",
+    version = 1
+)]
 impl MaintenanceControl {
     /// 读取运行时总开关，不发起维护工作
     pub fn enabled(&self) -> composition_compat::Result<bool> {

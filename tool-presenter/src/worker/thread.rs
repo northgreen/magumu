@@ -5,14 +5,21 @@ pub(super) struct Thread(libc::pthread_t);
 
 #[cfg(unix)]
 impl Thread {
-    pub(super) fn spawn(compute: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
+    pub(super) fn spawn(
+        compute: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<Self> {
         // 双层 Box 为 C 入口提供薄指针；成功后仅入口拥有闭包，失败时回收。
         let task: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(compute));
         let raw = Box::into_raw(task);
         let mut thread = std::mem::MaybeUninit::uninit();
         // SAFETY: 默认属性创建 joinable 线程，raw 在入口或失败分支唯一回收。
         let error = unsafe {
-            libc::pthread_create(thread.as_mut_ptr(), std::ptr::null(), entry, raw.cast())
+            libc::pthread_create(
+                thread.as_mut_ptr(),
+                std::ptr::null(),
+                entry,
+                raw.cast(),
+            )
         };
         if error != 0 {
             // SAFETY: pthread_create 失败，入口未接管 raw。
@@ -47,7 +54,9 @@ pub(super) struct Thread(std::thread::JoinHandle<()>);
 
 #[cfg(not(unix))]
 impl Thread {
-    pub(super) fn spawn(compute: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
+    pub(super) fn spawn(
+        compute: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<Self> {
         std::thread::Builder::new()
             .name("tool-presentation".into())
             .spawn(compute)

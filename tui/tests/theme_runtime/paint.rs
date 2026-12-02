@@ -13,7 +13,8 @@ use ratatui::style::Color;
 use std::time::Duration;
 
 #[tokio::test]
-async fn builtin_selection_and_overrides_repaint_cells_without_any_content_work() {
+async fn builtin_selection_and_overrides_repaint_cells_without_any_content_work()
+ {
     let _serial = super::fixture::SERIAL.lock().await;
     tokio::task::LocalSet::new()
         .run_until(check_paint_only())
@@ -56,7 +57,11 @@ async fn wait_for_vcs(fixture: &Fixture) {
     .await
     .expect("主题计数基线前，VCS 首次采样须完成并显示终态");
 }
-async fn compare_flavors(fixture: &Fixture, appearance: &Appearance, baseline: &DesktopSnapshot) {
+async fn compare_flavors(
+    fixture: &Fixture,
+    appearance: &Appearance,
+    baseline: &DesktopSnapshot,
+) {
     for name in ["latte", "frappe", "macchiato", "mocha", "legacy"] {
         let before = statistics::snapshot();
         appearance
@@ -106,7 +111,11 @@ fn assert_retained(baseline: &DesktopSnapshot, current: &DesktopSnapshot) {
         assert_eq!(new.document, window.document);
     }
 }
-async fn compare_modes(fixture: &Fixture, appearance: &Appearance, mut settings: ThemeSettings) {
+async fn compare_modes(
+    fixture: &Fixture,
+    appearance: &Appearance,
+    mut settings: ThemeSettings,
+) {
     settings
         .overrides
         .palette

@@ -7,7 +7,11 @@ struct State {
     runs: u64,
 }
 
-fn service(executor: &LocalExecutor, owner: GuestContext, name: &str) -> Object {
+fn service(
+    executor: &LocalExecutor,
+    owner: GuestContext,
+    name: &str,
+) -> Object {
     let contract = Contract {
         interface: composition_compat::InterfaceId {
             namespace: "authority_test".into(),
@@ -69,8 +73,9 @@ async fn check_boundaries() {
     )
     .unwrap();
     let mut tampered = original.clone();
-    tampered.continuity =
-        Value::Object(other.control(&executor, foreign.context(), "test").unwrap());
+    tampered.continuity = Value::Object(
+        other.control(&executor, foreign.context(), "test").unwrap(),
+    );
     assert!(matches!(
         transfer.validate_state(tampered.clone()),
         Err(Error::ContractMismatch(_))
@@ -81,7 +86,8 @@ async fn check_boundaries() {
     ));
 
     let mut tampered = original.clone();
-    tampered.continuity = Value::Object(service(&executor, stable.context(), "wrong_contract"));
+    tampered.continuity =
+        Value::Object(service(&executor, stable.context(), "wrong_contract"));
     assert!(matches!(
         transfer.validate_state(tampered),
         Err(Error::ContractMismatch(_))

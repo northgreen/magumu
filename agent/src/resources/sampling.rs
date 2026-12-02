@@ -67,7 +67,9 @@ pub(super) async fn sample(
         (samples, global, processes)
     })
     .await
-    .map_err(|_| composition_compat::Error::InvalidOperation("资源采样任务失败".into()))?;
+    .map_err(|_| {
+        composition_compat::Error::InvalidOperation("资源采样任务失败".into())
+    })?;
     let mut ledger = state.borrow_mut();
     for (root, cursor, disk) in samples {
         publish(ledger.samples.entry(root).or_default(), cursor, disk);
@@ -80,25 +82,32 @@ pub(super) async fn sample(
             let mut process = process;
             process.completed_child_cpu_ms = claim.completed_cpu_ms;
             process.child_cpu_complete = claim.cpu_complete;
-            process.child_tree_cpu_ms = match (process.child_tree_cpu_ms, claim.completed_cpu_ms) {
-                (Some(live), Some(done)) => Some(live.saturating_add(done)),
-                (live, done) => live.or(done),
-            };
+            process.child_tree_cpu_ms =
+                match (process.child_tree_cpu_ms, claim.completed_cpu_ms) {
+                    (Some(live), Some(done)) => Some(live.saturating_add(done)),
+                    (live, done) => live.or(done),
+                };
             claim.process = process;
         }
     }
     Ok(())
 }
 fn due(sample: &RootSample, interval: u64) -> bool {
-    sample.updated_at_ms == 0 || super::now_ms().saturating_sub(sample.updated_at_ms) >= interval
+    sample.updated_at_ms == 0
+        || super::now_ms().saturating_sub(sample.updated_at_ms) >= interval
 }
-fn publish(sample: &mut RootSample, cursor: Option<scan::Cursor>, disk: sensor::DiskObservation) {
+fn publish(
+    sample: &mut RootSample,
+    cursor: Option<scan::Cursor>,
+    disk: sensor::DiskObservation,
+) {
     sample.updated_at_ms = disk.sampled_at_ms;
     sample.cursor = cursor;
     // 完整结果仍是总量权威，分批刷新期间只更新容量事实及不完整标志。
     if disk.partial && sample.baseline.is_some() {
         sample.disk.partial = true;
-        sample.disk.filesystem_available_bytes = disk.filesystem_available_bytes;
+        sample.disk.filesystem_available_bytes =
+            disk.filesystem_available_bytes;
         return;
     }
     if sample.baseline.is_none() && !disk.partial {

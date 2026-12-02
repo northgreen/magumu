@@ -70,7 +70,11 @@ async fn cached_positions_still_require_request_authorization() {
         .run_until(async {
             let harness = Harness::new();
             let content = format!("{}\n", harness.root.path().display());
-            std::fs::write(harness.root.path().join("text"), content.repeat(2000)).unwrap();
+            std::fs::write(
+                harness.root.path().join("text"),
+                content.repeat(2000),
+            )
+            .unwrap();
             harness.read(json!({"path":"text","start_line":1500})).await;
             let spec = harness
                 .tools
@@ -100,7 +104,9 @@ async fn cached_positions_still_require_request_authorization() {
                             Box::pin(async move {
                                 count.set(count.get() + 1);
                                 if denied {
-                                    return Err(Error::PermissionDenied("撤权".into()));
+                                    return Err(Error::PermissionDenied(
+                                        "撤权".into(),
+                                    ));
                                 }
                                 Ok(())
                             })

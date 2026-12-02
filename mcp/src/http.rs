@@ -4,7 +4,8 @@ use rmcp::{
     ClientLifecycleMode, ClientServiceExt,
     model::ProtocolVersion,
     transport::streamable_http_client::{
-        StreamableHttpClient, StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+        StreamableHttpClient, StreamableHttpClientTransport,
+        StreamableHttpClientTransportConfig,
     },
 };
 use std::{
@@ -17,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 /// 解析端点，不接受能携带隐式凭据或跨协议解释的URL字段。
 pub fn endpoint(settings: &HttpSettings) -> Result<reqwest013::Url, Error> {
-    let url = reqwest013::Url::parse(&settings.endpoint).map_err(|_| Error::InvalidSettings)?;
+    let url = reqwest013::Url::parse(&settings.endpoint)
+        .map_err(|_| Error::InvalidSettings)?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -54,14 +56,17 @@ fn public(ip: IpAddr) -> bool {
                 return public_v4(ip);
             }
             let segments = ip.segments();
-            segments[0] & 0xe000 == 0x2000 && !(segments[0] == 0x2001 && segments[1] == 0xdb8)
+            segments[0] & 0xe000 == 0x2000
+                && !(segments[0] == 0x2001 && segments[1] == 0xdb8)
         }
     }
 }
 
 /// 构建官方SDK可用的reqwest0.13客户端；审计包装须复用此地址策略。
 /// DNS只解析一次并固定到连接池，重定向由SDK按同源规则检查。
-pub async fn client(settings: &HttpSettings) -> Result<reqwest013::Client, Error> {
+pub async fn client(
+    settings: &HttpSettings,
+) -> Result<reqwest013::Client, Error> {
     let url = endpoint(settings)?;
     let host = url.host_str().ok_or(Error::InvalidSettings)?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
@@ -74,9 +79,12 @@ pub async fn client(settings: &HttpSettings) -> Result<reqwest013::Client, Error
         || addresses.len() > 64
         || addresses.iter().any(|address| {
             let ip = address.ip();
-            (!settings.allow_private && !public(ip)) || ip.is_unspecified() || ip.is_multicast()
+            (!settings.allow_private && !public(ip))
+                || ip.is_unspecified()
+                || ip.is_multicast()
         })
-        || (url.scheme() == "http" && addresses.iter().any(|address| !address.ip().is_loopback()))
+        || (url.scheme() == "http"
+            && addresses.iter().any(|address| !address.ip().is_loopback()))
     {
         return Err(Error::InvalidSettings);
     }
@@ -96,8 +104,11 @@ fn token(settings: &HttpSettings) -> Result<Option<String>, Error> {
     if !crate::environment_name(name) {
         return Err(Error::InvalidSettings);
     }
-    let value = std::env::var(name).map_err(|_| Error::MissingEnvironment(name.clone()))?;
-    if value.trim().is_empty() || value.bytes().any(|byte| byte.is_ascii_control()) {
+    let value = std::env::var(name)
+        .map_err(|_| Error::MissingEnvironment(name.clone()))?;
+    if value.trim().is_empty()
+        || value.bytes().any(|byte| byte.is_ascii_control())
+    {
         return Err(Error::InvalidSettings);
     }
     Ok(Some(value))
@@ -109,7 +120,8 @@ impl Session {
         settings: &HttpSettings,
         cancel: &CancellationToken,
     ) -> Result<Self, Error> {
-        Self::connect_http_notifying(settings, cancel, Arc::new(Notify::new())).await
+        Self::connect_http_notifying(settings, cancel, Arc::new(Notify::new()))
+            .await
     }
     pub(crate) async fn connect_http_notifying(
         settings: &HttpSettings,
@@ -134,12 +146,15 @@ impl Session {
         notify: Arc<Notify>,
     ) -> Result<Self, Error> {
         let url = endpoint(settings)?;
-        let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str().to_owned())
-            .reinit_on_expired_session(false)
-            .max_concurrent_requests(4)
-            .max_error_response_size(0);
+        let mut config = StreamableHttpClientTransportConfig::with_uri(
+            url.as_str().to_owned(),
+        )
+        .reinit_on_expired_session(false)
+        .max_concurrent_requests(4)
+        .max_error_response_size(0);
         config.auth_header = token(settings)?;
-        let transport = StreamableHttpClientTransport::with_client(client, config);
+        let transport =
+            StreamableHttpClientTransport::with_client(client, config);
         let changes = Arc::new(AtomicU64::new(0));
         let handler = Handler {
             changes: changes.clone(),

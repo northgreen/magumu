@@ -1,6 +1,8 @@
 //! 仅可信用户命令可读取或保存服务器声明；原始JSON止于此边缘。
 use magumu_agent::{Error, Result};
-use magumu_mcp_protocol::{Connection, ServerSettings, declaration::Declaration};
+use magumu_mcp_protocol::{
+    Connection, ServerSettings, declaration::Declaration,
+};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -30,7 +32,8 @@ fn read(path: &Path) -> Result<Declaration> {
         .and_then(|definition| definition.compile())
         .and_then(|definition| definition.validate(&value))
         .map_err(|_| invalid())?;
-    let mut settings: ServerSettings = serde_json::from_value(value).map_err(|_| invalid())?;
+    let mut settings: ServerSettings =
+        serde_json::from_value(value).map_err(|_| invalid())?;
     let base = path.parent().ok_or_else(invalid)?;
     if let Connection::Stdio(stdio) = &mut settings.connection {
         stdio.directory = absolute(base, &stdio.directory)?;

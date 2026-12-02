@@ -23,7 +23,8 @@ pub(crate) fn expand(
         Ok(())
     });
     syn::parse::Parser::parse2(parser, args)?;
-    let missing = || syn::Error::new_spanned(&item.self_ty, "需要namespace/name/version");
+    let missing =
+        || syn::Error::new_spanned(&item.self_ty, "需要namespace/name/version");
     let namespace = namespace.ok_or_else(missing)?;
     let name = name.ok_or_else(missing)?;
     let version = version.ok_or_else(missing)?;
@@ -169,7 +170,9 @@ fn first_type(ty: &Type) -> syn::Result<&Type> {
     let Type::Path(path) = ty else {
         return Err(syn::Error::new_spanned(ty, "需要Result类型"));
     };
-    let PathArguments::AngleBracketed(args) = &path.path.segments.last().unwrap().arguments else {
+    let PathArguments::AngleBracketed(args) =
+        &path.path.segments.last().unwrap().arguments
+    else {
         return Err(syn::Error::new_spanned(ty, "缺少结果类型"));
     };
     let Some(GenericArgument::Type(inner)) = args.args.first() else {

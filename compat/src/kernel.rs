@@ -26,7 +26,9 @@ fn contract(name: &str, methods: Vec<(&str, Vec<Shape>, Shape)>) -> Contract {
         types,
         methods: methods
             .into_iter()
-            .map(|(n, arguments, output)| (n.into(), Method { arguments, output }))
+            .map(|(n, arguments, output)| {
+                (n.into(), Method { arguments, output })
+            })
             .collect(),
     }
 }
@@ -122,7 +124,11 @@ impl Kernel {
                 let args_bound = args
                     .into_iter()
                     .map(|value| {
-                        crate::language::bind_value(&kernel.executor, binding.clone(), value)
+                        crate::language::bind_value(
+                            &kernel.executor,
+                            binding.clone(),
+                            value,
+                        )
                     })
                     .collect::<Result<Vec<_>>>();
                 let binding = binding.clone();
@@ -145,7 +151,9 @@ impl Kernel {
         let mut args = args_bound?;
         let result = match method.as_str() {
             "epoch" => Ok(Effect::read(Value::Unsigned(ctx.identity().epoch))),
-            "identity" => Ok(Effect::read(Value::String(format!("{:?}", ctx.identity())))),
+            "identity" => {
+                Ok(Effect::read(Value::String(format!("{:?}", ctx.identity()))))
+            }
             "view" => Ok(Effect::read(Value::Object(
                 kernel.view(ctx.clone(), ctx.view())?,
             ))),
@@ -232,7 +240,9 @@ impl Kernel {
                     unreachable!()
                 };
                 if capacity > 65_536 {
-                    return Err(Error::InvalidDefinition("流容量不得超过65536".into()));
+                    return Err(Error::InvalidDefinition(
+                        "流容量不得超过65536".into(),
+                    ));
                 }
                 let (tx, stream) = StreamHandle::bounded(
                     capacity
@@ -252,9 +262,9 @@ impl Kernel {
             }
             _ => Err(Error::UnknownMethod(method)),
         }?;
-        let value = result
-            .value
-            .and_then(|value| crate::language::bind_value(&kernel.executor, binding, value));
+        let value = result.value.and_then(|value| {
+            crate::language::bind_value(&kernel.executor, binding, value)
+        });
         Ok(Effect {
             value,
             undo: result.undo,
@@ -389,18 +399,20 @@ impl Kernel {
                             sender.send(Ok(args.remove(0))).await?;
                             Ok(Effect::read(Value::Null))
                         }
-                        "next" => Ok(Effect::read(match stream.next().await? {
-                            Some(value) => Value::Variant {
-                                type_name: "StreamItem".into(),
-                                case: "item".into(),
-                                value: Box::new(value),
-                            },
-                            None => Value::Variant {
-                                type_name: "StreamItem".into(),
-                                case: "end".into(),
-                                value: Box::new(Value::Null),
-                            },
-                        })),
+                        "next" => {
+                            Ok(Effect::read(match stream.next().await? {
+                                Some(value) => Value::Variant {
+                                    type_name: "StreamItem".into(),
+                                    case: "item".into(),
+                                    value: Box::new(value),
+                                },
+                                None => Value::Variant {
+                                    type_name: "StreamItem".into(),
+                                    case: "end".into(),
+                                    value: Box::new(Value::Null),
+                                },
+                            }))
+                        }
                         "close" => {
                             stream.close();
                             Ok(Effect::read(Value::Null))

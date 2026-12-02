@@ -5,7 +5,8 @@ use composition_host::Application;
 use magumu_knowledge::*;
 
 #[tokio::test]
-async fn generated_component_tools_use_structured_protocol_and_core_lifecycle() {
+async fn generated_component_tools_use_structured_protocol_and_core_lifecycle()
+{
     tokio::task::LocalSet::new()
         .run_until(component_roundtrip())
         .await;
@@ -29,9 +30,11 @@ async fn component_roundtrip() {
         .scope_root("knowledge-reader", vec![interface.clone()])
         .await
         .unwrap();
-    let client =
-        KnowledgeServiceClient::new(scope.require(&interface).await.unwrap(), scope.context())
-            .unwrap();
+    let client = KnowledgeServiceClient::new(
+        scope.require(&interface).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
     let command = MemoryCommand::Write(memory("SQLite真实结构化往返"));
     let wire = command.clone().into_value().unwrap();
     assert!(!matches!(wire, composition_compat::Value::String(_)));

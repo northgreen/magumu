@@ -78,7 +78,9 @@ impl DelayedClipboard {
     pub async fn write_text(
         &self,
         _text: String,
-    ) -> composition_compat::Result<Result<(), crate::components::clipboard::ClipboardError>> {
+    ) -> composition_compat::Result<
+        Result<(), crate::components::clipboard::ClipboardError>,
+    > {
         Ok(if self.failed {
             Err(crate::components::clipboard::ClipboardError::BackendFailed(
                 "test".into(),
@@ -89,11 +91,14 @@ impl DelayedClipboard {
     }
     pub async fn read_text(
         &self,
-    ) -> composition_compat::Result<Result<String, crate::components::clipboard::ClipboardError>>
-    {
+    ) -> composition_compat::Result<
+        Result<String, crate::components::clipboard::ClipboardError>,
+    > {
         if self.failed {
             return Ok(Err(
-                crate::components::clipboard::ClipboardError::BackendFailed("test".into()),
+                crate::components::clipboard::ClipboardError::BackendFailed(
+                    "test".into(),
+                ),
             ));
         }
         self.started.notify_one();

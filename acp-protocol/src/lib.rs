@@ -11,7 +11,9 @@ use magumu_agent::{
 use std::rc::Rc;
 
 /// 有界字节交换的返回值；空 bytes 与 eof 分开表达。
-#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.acp_bytes", version = 1)]
 pub struct Packet {
     /// 本次接收的拥有型字节，最多 64KiB。
@@ -28,7 +30,12 @@ pub trait ByteTransport {
     /// 排空并回收所拥有资源，允许重复调用。
     fn close(&self) -> LocalFuture<Result<()>>;
 }
-#[component_interface(namespace = "agent", name = "acp_transport", version = 1, portable)]
+#[component_interface(
+    namespace = "agent",
+    name = "acp_transport",
+    version = 1,
+    portable
+)]
 impl Transport {
     /// 输入与输出均为拥有型字节，绝无宿主裸句柄。
     pub async fn exchange(

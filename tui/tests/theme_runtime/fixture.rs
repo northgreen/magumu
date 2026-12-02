@@ -17,7 +17,10 @@ pub struct Fixture {
 impl Fixture {
     pub async fn mount() -> Self {
         let app = Application::new();
-        let models = BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+        let models = BTreeMap::from([(
+            "demo".into(),
+            Rc::new(DemoModel) as Rc<dyn Model>,
+        )]);
         let client = start_in_application(
             app.clone(),
             Config::demo(),
@@ -62,10 +65,12 @@ impl Fixture {
             .unwrap();
         let mut snapshot = self.client.snapshot().await.unwrap();
         let session = snapshot.agents[&id].session;
-        snapshot.sessions.get_mut(&session).unwrap().messages = vec![Message::text(
-            "assistant",
-            "# THEME_HEADING\n\n```rust\nfn main() { let value = 42; }\n```\n",
-        )];
+        snapshot.sessions.get_mut(&session).unwrap().messages = vec![
+            Message::text(
+                "assistant",
+                "# THEME_HEADING\n\n```rust\nfn main() { let value = 42; }\n```\n",
+            ),
+        ];
         self.desktop
             .dispatch(InputAction::Snapshot(Box::new(snapshot)))
             .await

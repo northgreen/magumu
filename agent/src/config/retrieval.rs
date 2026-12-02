@@ -200,14 +200,20 @@ impl RetrievalConfig {
             }
         }
         for model in [&self.embedding, &self.rerank].into_iter().flatten() {
-            let endpoint = reqwest::Url::parse(&model.endpoint)
-                .map_err(|_| Error::Configuration("retrieval.endpoint无效".into()))?;
+            let endpoint =
+                reqwest::Url::parse(&model.endpoint).map_err(|_| {
+                    Error::Configuration("retrieval.endpoint无效".into())
+                })?;
             let provider = providers
                 .iter()
                 .find(|provider| provider.name == model.provider)
-                .ok_or_else(|| Error::Configuration("retrieval.provider不存在".into()))?;
+                .ok_or_else(|| {
+                    Error::Configuration("retrieval.provider不存在".into())
+                })?;
             let origin = reqwest::Url::parse(&provider.endpoint)
-                .map_err(|_| Error::Configuration("Provider.endpoint无效".into()))?
+                .map_err(|_| {
+                    Error::Configuration("Provider.endpoint无效".into())
+                })?
                 .origin();
             if endpoint.origin() != origin
                 || !endpoint.username().is_empty()
@@ -221,7 +227,9 @@ impl RetrievalConfig {
             if model.interface == "knowledge.semantic/v1"
                 && !matches!(endpoint.scheme(), "http" | "https")
             {
-                return Err(Error::Configuration("内置语义Provider只接受HTTP(S)".into()));
+                return Err(Error::Configuration(
+                    "内置语义Provider只接受HTTP(S)".into(),
+                ));
             }
             if !providers
                 .iter()

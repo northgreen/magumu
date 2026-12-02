@@ -3,7 +3,8 @@
 //! owner约束代码代次，调用context决定资源记账身份，两者不能互相替代。
 //! 克隆Object不会把实现迁往新提供者，也不会授予创建者的服务目录权限
 use crate::{
-    Contract, Effect, Endpoint, Error, GuestContext, LocalExecutor, LocalFuture, Result, Value,
+    Contract, Effect, Endpoint, Error, GuestContext, LocalExecutor,
+    LocalFuture, Result, Value,
 };
 use std::sync::Arc;
 
@@ -44,7 +45,10 @@ impl Object {
     pub fn shares_origin(&self, other: &Self) -> bool {
         self.inner.origin.same_owner(&other.inner.origin)
     }
-    pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
+    pub(crate) fn with_grants(
+        mut self,
+        grants: Vec<crate::CapabilityGrant>,
+    ) -> Self {
         Arc::make_mut(&mut self.inner).grants.extend(grants);
         self
     }
@@ -62,7 +66,8 @@ impl Object {
         runtime: &composition_core::Runtime,
         owner: composition_core::BindingId,
     ) -> bool {
-        self.inner.origin.belongs_to(runtime) && self.inner.origin.identity() == owner
+        self.inner.origin.belongs_to(runtime)
+            && self.inner.origin.identity() == owner
     }
     pub(crate) fn inherit_origin(mut self, source: &Self) -> Self {
         Arc::make_mut(&mut self.inner).origin = source.inner.origin.clone();
@@ -70,7 +75,11 @@ impl Object {
     }
     /// 增加外层owner和保活资源，只能转发原对象，不能替换实现或伪造origin。
     /// 返回的嵌套能力同样保活；普通数据不经过重新编码。
-    pub fn forward(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Self> {
+    pub fn forward(
+        &self,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+    ) -> Result<Self> {
         self.forward_guarded(executor, owner, (), false)
     }
     /// 原工厂及其派生能力持有同一保活资源，入口代理本身不延长业务owner。
@@ -143,7 +152,8 @@ impl Object {
         handler: F,
     ) -> Result<Self>
     where
-        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>>
+            + 'static,
     {
         Self::export_owner(executor, owner.core.owner(), contract, handler)
             .map(|object| owner.interfaces().guard_object(object))
@@ -156,7 +166,8 @@ impl Object {
         handler: F,
     ) -> Result<Self>
     where
-        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>>
+            + 'static,
     {
         Self::export_descriptor(
             executor,
@@ -173,7 +184,8 @@ impl Object {
         handler: F,
     ) -> Result<Self>
     where
-        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>>
+            + 'static,
     {
         let object_owner = owner.clone();
         let dispatch_descriptor = descriptor.clone();
@@ -182,7 +194,9 @@ impl Object {
             let owner = owner.clone();
             let descriptor = dispatch_descriptor.clone();
             let handler = handler.clone();
-            Box::pin(dispatch_object(context, owner, descriptor, handler, value))
+            Box::pin(dispatch_object(
+                context, owner, descriptor, handler, value,
+            ))
         })?;
         Ok(Self {
             inner: Arc::new(ObjectInner {
@@ -229,10 +243,13 @@ async fn dispatch_object<F>(
     value: Value,
 ) -> Result<Effect>
 where
-    F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+    F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>>
+        + 'static,
 {
     // 自身清理由内核监管；再次钉住busy的自身会被当成新调用拒绝。
-    let _lease = if context.core.is_cleanup() && context.identity() == owner.identity() {
+    let _lease = if context.core.is_cleanup()
+        && context.identity() == owner.identity()
+    {
         None
     } else {
         Some(owner.pin().await?)
@@ -270,7 +287,9 @@ fn retain_value<T: Clone + 'static>(
     value: Value,
 ) -> Result<Value> {
     Ok(match value {
-        Value::Object(object) => Value::Object(object.retain(executor, owner, keepalive)?),
+        Value::Object(object) => {
+            Value::Object(object.retain(executor, owner, keepalive)?)
+        }
         Value::Handle(endpoint) => {
             let local = executor.clone();
             Value::Handle(executor.endpoint(move |caller, input| {
@@ -281,12 +300,13 @@ fn retain_value<T: Clone + 'static>(
                     endpoint.clone(),
                 );
                 Box::pin(async move {
-                    let _lease =
-                        if caller.core.is_cleanup() && caller.identity() == owner.identity() {
-                            None
-                        } else {
-                            Some(owner.pin_installed().await?)
-                        };
+                    let _lease = if caller.core.is_cleanup()
+                        && caller.identity() == owner.identity()
+                    {
+                        None
+                    } else {
+                        Some(owner.pin_installed().await?)
+                    };
                     let value = caller.invoke(endpoint, input).await?;
                     Ok(Effect::read(retain_value(
                         &executor, owner, keepalive, value,
@@ -297,7 +317,9 @@ fn retain_value<T: Clone + 'static>(
         Value::List(values) => Value::List(
             values
                 .into_iter()
-                .map(|v| retain_value(executor, owner.clone(), keepalive.clone(), v))
+                .map(|v| {
+                    retain_value(executor, owner.clone(), keepalive.clone(), v)
+                })
                 .collect::<Result<_>>()?,
         ),
         Value::Map(values) => Value::Map(
@@ -306,7 +328,12 @@ fn retain_value<T: Clone + 'static>(
                 .map(|(k, v)| {
                     Ok((
                         k,
-                        retain_value(executor, owner.clone(), keepalive.clone(), v)?,
+                        retain_value(
+                            executor,
+                            owner.clone(),
+                            keepalive.clone(),
+                            v,
+                        )?,
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -318,7 +345,12 @@ fn retain_value<T: Clone + 'static>(
                 .map(|(k, v)| {
                     Ok((
                         k,
-                        retain_value(executor, owner.clone(), keepalive.clone(), v)?,
+                        retain_value(
+                            executor,
+                            owner.clone(),
+                            keepalive.clone(),
+                            v,
+                        )?,
                     ))
                 })
                 .collect::<Result<_>>()?,

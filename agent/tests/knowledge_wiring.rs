@@ -44,7 +44,8 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Value {
         let count = socket.read(&mut part).await.unwrap();
         assert!(count > 0);
         bytes.extend_from_slice(&part[..count]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        {
             let header = String::from_utf8_lossy(&bytes[..end]);
             let length: usize = header
                 .lines()
@@ -65,7 +66,11 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Value {
     }
     serde_json::from_slice(&bytes[end..end + length]).unwrap()
 }
-async fn respond(socket: &mut tokio::net::TcpStream, delta: Value, tools: bool) {
+async fn respond(
+    socket: &mut tokio::net::TcpStream,
+    delta: Value,
+    tools: bool,
+) {
     let frame = json!({"choices":[{"delta":delta,
         "finish_reason":if tools { "tool_calls" } else { "stop" }}],
         "usage":{"prompt_tokens":90,"completion_tokens":10}});
@@ -83,7 +88,9 @@ fn tool(name: &str, args: Value) -> Value {
     json!({"tool_calls":[{"index":0,"id":format!("{name}-{id}"),"type":"function",
         "function":{"name":name,"arguments":args.to_string()}}]})
 }
-async fn endpoint(replies: Vec<(Value, bool)>) -> (String, Requests, tokio::task::JoinHandle<()>) {
+async fn endpoint(
+    replies: Vec<(Value, bool)>,
+) -> (String, Requests, tokio::task::JoinHandle<()>) {
     endpoint_with_hook(replies, |_| {}).await
 }
 /// 在模型消费请求后、发出下一调用前执行外部变更，检验冻结视图的版本边界。
@@ -340,7 +347,8 @@ async fn consecutive_production_searches_exclude_frozen_visible_entry_ids() {
 }
 
 #[tokio::test]
-async fn production_get_freezes_ids_until_revision_change_and_projection_reclamation() {
+async fn production_get_freezes_ids_until_revision_change_and_projection_reclamation()
+ {
     production_visibility(true).await;
 }
 
@@ -630,7 +638,8 @@ async fn knowledge_after_idle(
 }
 
 #[tokio::test]
-async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgetting() {
+async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgetting()
+ {
     async fn scenario() {
         // 准备：真实文件Journal与独立SQLite；来源号故意与ordinal不同。
         let root = tempfile::tempdir().unwrap();
@@ -677,20 +686,20 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         ])
         .await;
         let (journal, _) = Journal::open(&journal_path).unwrap();
-        let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
+        let client =
+            boot(config(), &url, knowledge.clone(), journal, snapshot).await;
         let task = send_turn(&client).await;
         let snapshot = complete(&client, task).await;
         assert_eq!(snapshot.tools.len(), 2);
         for tool in &snapshot.tools {
             assert!(tool.error.is_none(), "{:?}", tool.error);
         }
-        assert!(
-            snapshot.sessions[&2]
-                .recovery
-                .operations
-                .iter()
-                .any(|operation| matches!(operation.status, ProjectionStatus::Applied { .. }))
-        );
+        assert!(snapshot.sessions[&2].recovery.operations.iter().any(
+            |operation| matches!(
+                operation.status,
+                ProjectionStatus::Applied { .. }
+            )
+        ));
         server.await.unwrap();
         client.shutdown().await.unwrap();
         client.application().shutdown().await.unwrap();
@@ -771,13 +780,17 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         .await;
         // 默认reviewer白名单可读取知识，写入仍由实时action权限拒绝。
         let readonly = config();
-        let client = boot(readonly, &url, knowledge.clone(), journal, recovered).await;
+        let client =
+            boot(readonly, &url, knowledge.clone(), journal, recovered).await;
         let task = send_turn(&client).await;
         let snapshot = complete(&client, task).await;
         let results = snapshot
             .tools
             .iter()
-            .filter(|tool| Some(&tool.run) == snapshot.execution(task).unwrap().attempts.last())
+            .filter(|tool| {
+                Some(&tool.run)
+                    == snapshot.execution(task).unwrap().attempts.last()
+            })
             .filter_map(|tool| tool.output.as_ref())
             .collect::<Vec<_>>();
         assert!(
@@ -812,27 +825,27 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
             results[5]["text"],
             original.content.chars().take(5).collect::<String>()
         );
-        assert!(
-            snapshot
-                .tools
-                .iter()
-                .any(|tool| { tool.arguments["message_limit"] == 2 && tool.error.is_none() })
-        );
+        assert!(snapshot.tools.iter().any(|tool| {
+            tool.arguments["message_limit"] == 2 && tool.error.is_none()
+        }));
         assert!(snapshot.tools.iter().any(|tool| {
             tool.arguments["content"] == "UNAUTHORIZED"
                 && matches!(
                     &tool.error,
-                    Some(Error::PermissionRejected(permission::PermissionDenied {
-                        kind: permission::DenialKind::HardBoundary,
-                        ..
-                    }))
+                    Some(Error::PermissionRejected(
+                        permission::PermissionDenied {
+                            kind: permission::DenialKind::HardBoundary,
+                            ..
+                        }
+                    ))
                 )
         }));
         assert!(snapshot.tools.iter().any(|tool| {
             tool.arguments["principal"] == "maintenance"
                 && matches!(tool.error, Some(Error::InvalidArguments(_)))
         }));
-        let peer_principal = format!("{}:1:{task}", ProjectIdentity::workspace(&peer).id);
+        let peer_principal =
+            format!("{}:1:{task}", ProjectIdentity::workspace(&peer).id);
         assert_eq!(
             knowledge
                 .store
@@ -840,7 +853,8 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
                 .unwrap_err(),
             magumu_knowledge::Error::Denied
         );
-        let principal = format!("{}:1:{task}", ProjectIdentity::workspace(root.path()).id);
+        let principal =
+            format!("{}:1:{task}", ProjectIdentity::workspace(root.path()).id);
         let facts_principal = format!("{principal}:facts");
         assert_eq!(
             knowledge.store.get(&facts_principal, 1).unwrap().content,
@@ -891,7 +905,8 @@ async fn disabled_background_has_zero_http_and_strict_config_is_checked() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!(
                 "http://{}/v1/chat/completions",
                 listener.local_addr().unwrap()
@@ -914,9 +929,12 @@ async fn disabled_background_has_zero_http_and_strict_config_is_checked() {
             .await
             .unwrap();
             assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
-                    .await
-                    .is_err()
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    listener.accept()
+                )
+                .await
+                .is_err()
             );
             background.shutdown().await.unwrap();
             client.shutdown().await.unwrap();

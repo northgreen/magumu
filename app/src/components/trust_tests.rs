@@ -1,10 +1,13 @@
 //! profile批准、持久化与撤销必须作用于已经运行的Lua和已转交graph对象
 use super::*;
-use composition_compat::{CapabilityGrant, Contract, InterfaceId, Method, Shape};
+use composition_compat::{
+    CapabilityGrant, Contract, InterfaceId, Method, Shape,
+};
 use composition_host::graph::GraphControlClient;
 
 #[tokio::test]
-async fn explicit_full_product_profile_persists_and_revokes_live_subject_and_graph_delegate() {
+async fn explicit_full_product_profile_persists_and_revokes_live_subject_and_graph_delegate()
+ {
     tokio::task::LocalSet::new().run_until(check_trust()).await;
 }
 
@@ -115,7 +118,8 @@ async fn check_trust() {
     let graph = GraphControlClient::new(graph_object, scope.context()).unwrap();
     graph.inspect().await.unwrap().unwrap();
     let child = graph.grant().await.unwrap().unwrap();
-    let delegated = GraphControlClient::new(child.control.object, scope.context()).unwrap();
+    let delegated =
+        GraphControlClient::new(child.control.object, scope.context()).unwrap();
     assert!(delegated.inspect().await.unwrap().is_ok());
     let product_object = manager
         .records
@@ -126,13 +130,18 @@ async fn check_trust() {
         .interfaces
         .capability("product")
         .unwrap();
-    let product =
-        composition_host::product::ProductControlClient::new(product_object, scope.context())
-            .unwrap();
+    let product = composition_host::product::ProductControlClient::new(
+        product_object,
+        scope.context(),
+    )
+    .unwrap();
     assert!(product.services().await.unwrap().iter().any(|entry| {
-        entry.contract.interface.key() == "app.late_authority/v1" && entry.provider.is_some()
+        entry.contract.interface.key() == "app.late_authority/v1"
+            && entry.provider.is_some()
     }));
-    let Wire::Object(opened) = product.open("app.late_authority/v1".into()).await.unwrap() else {
+    let Wire::Object(opened) =
+        product.open("app.late_authority/v1".into()).await.unwrap()
+    else {
         panic!("product.open必须返回实际服务对象");
     };
     assert!(matches!(

@@ -2,7 +2,15 @@
 use super::*;
 
 /// 一项任务的模型及有限回退链；缺省模型由可信宿主传入。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 #[component_value(name = "knowledge.task_model", version = 1)]
 pub struct TaskModel {
@@ -75,7 +83,15 @@ impl TaskModel {
 }
 
 /// Dreamer为后台维护的默认路由，各项覆盖独立；免费checker没有模型路由。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 #[component_value(name = "knowledge.task_models", version = 1)]
 pub struct TaskModels {

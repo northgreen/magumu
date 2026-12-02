@@ -62,7 +62,9 @@ impl Notifications {
             .filter(move |entry| entry.visible_until > now)
     }
     fn push_phase(&mut self, target: Target, label: String, phase: Phase) {
-        if let Some(index) = self.entries.iter().position(|e| e.target == target) {
+        if let Some(index) =
+            self.entries.iter().position(|e| e.target == target)
+        {
             if self.entries[index].phase == phase {
                 self.entries[index].label = label;
                 return;
@@ -83,21 +85,20 @@ impl Notifications {
         });
     }
     pub(crate) fn snapshot(&mut self, old: &Snapshot, new: &Snapshot) {
-        let expired = self
-            .entries
-            .iter()
-            .filter_map(|entry| match entry.target {
-                Target::Request(id)
-                    if new
-                        .interactions
-                        .get(&id)
-                        .is_none_or(|i| i.expired || i.answer.is_some()) =>
-                {
-                    Some(entry.target)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let expired =
+            self.entries
+                .iter()
+                .filter_map(|entry| match entry.target {
+                    Target::Request(id)
+                        if new.interactions.get(&id).is_none_or(|i| {
+                            i.expired || i.answer.is_some()
+                        }) =>
+                    {
+                        Some(entry.target)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
         for target in expired {
             self.platform.close(target);
         }
@@ -198,7 +199,8 @@ impl Ui {
     }
     pub(crate) fn poll_notifications(&mut self) -> bool {
         let status = self.desktop_notification_status();
-        let mut changed = self.notifications.last_status.as_ref() != Some(&status);
+        let mut changed =
+            self.notifications.last_status.as_ref() != Some(&status);
         self.notifications.last_status = Some(status);
         let visible = self.notifications.visible().count();
         changed |= self.notifications.last_visible != visible;
@@ -211,7 +213,10 @@ impl Ui {
         }
         changed
     }
-    fn open_notification(&mut self, target: Target) -> magumu_agent::Result<()> {
+    fn open_notification(
+        &mut self,
+        target: Target,
+    ) -> magumu_agent::Result<()> {
         match target {
             Target::Message(agent, _) | Target::Mail(agent, _) => {
                 let index = self
@@ -223,7 +228,9 @@ impl Ui {
                 self.select_view(View::Agents)?;
                 let current = self
                     .focused_agent()
-                    .and_then(|id| self.snapshot.agents.keys().position(|key| *key == id))
+                    .and_then(|id| {
+                        self.snapshot.agents.keys().position(|key| *key == id)
+                    })
                     .unwrap_or(self.selected_agent);
                 self.navigate_agent(index as isize - current as isize);
             }
@@ -234,7 +241,9 @@ impl Ui {
                     .values()
                     .filter(|i| !i.expired && i.answer.is_none())
                     .position(|i| i.id == id)
-                    .ok_or_else(|| Error::Unknown(format!("请求 #{id} 已结束")))?;
+                    .ok_or_else(|| {
+                        Error::Unknown(format!("请求 #{id} 已结束"))
+                    })?;
                 self.select_view(View::Inbox)?;
                 self.selected_interaction = index;
                 if let Some(window) = self.desktop.focused()
@@ -254,9 +263,15 @@ impl Ui {
             self.desktop_notification_status(),
             DesktopStatus::Unavailable(_)
         ));
-        let height =
-            ((self.notifications.visible().count().min(3) + extra) as u16).min(area.height);
-        ratatui::layout::Rect::new(area.right().saturating_sub(width), area.y, width, height)
+        let height = ((self.notifications.visible().count().min(3) + extra)
+            as u16)
+            .min(area.height);
+        ratatui::layout::Rect::new(
+            area.right().saturating_sub(width),
+            area.y,
+            width,
+            height,
+        )
     }
     pub(crate) fn notification_click(&mut self, x: u16, y: u16) -> bool {
         let rect = self.notification_rect();
@@ -287,12 +302,17 @@ impl Ui {
             .take(3)
             .map(|e| ratatui::text::Line::raw(format!(" ● {}", e.label)))
             .collect::<Vec<_>>();
-        if let DesktopStatus::Unavailable(_) = self.desktop_notification_status() {
+        if let DesktopStatus::Unavailable(_) =
+            self.desktop_notification_status()
+        {
             text.push(ratatui::text::Line::raw(
                 " ● 桌面通知服务不可用；TUI 提醒继续",
             ));
         }
         frame.render_widget(Clear, area);
-        frame.render_widget(Paragraph::new(text).style(theme.style("ui.accent")), area);
+        frame.render_widget(
+            Paragraph::new(text).style(theme.style("ui.accent")),
+            area,
+        );
     }
 }

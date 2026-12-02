@@ -10,7 +10,8 @@ impl InstructionLoader {
         frozen: Option<&InstructionSnapshot>,
         reader: &Reader,
     ) -> SourceResult<InstructionSnapshot> {
-        let mut snapshot = self.load_formats(generation, frozen, &reader.extensions())?;
+        let mut snapshot =
+            self.load_formats(generation, frozen, &reader.extensions())?;
         for section in &snapshot.sections {
             let path = Path::new(&section.source.path);
             if !super::super::formats::supported(path) {
@@ -20,7 +21,8 @@ impl InstructionLoader {
             }
         }
         // 原始source.digest保持字节摘要，集合指纹另外绑定Reader版本。
-        let identity = format!("{}\0{}", snapshot.digest, reader.implementation());
+        let identity =
+            format!("{}\0{}", snapshot.digest, reader.implementation());
         snapshot.digest = digest(identity.as_bytes());
         Ok(snapshot)
     }
@@ -57,7 +59,8 @@ impl InstructionStore {
             return self.snapshot_for(workspace, active);
         };
         let mut project = ProjectScope::discover(workspace, active, false)?;
-        project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
+        project.trusted = self.loader.project.trusted
+            && project.root == self.loader.project.root;
         let (generation, primary) = {
             let current = self.current.borrow();
             if project.workspace == self.loader.project.workspace
@@ -72,7 +75,10 @@ impl InstructionStore {
                 return Ok(found.snapshot.clone());
             }
             if current.scoped.len() >= 128 {
-                return Err(SourceError::new(SourceErrorKind::TooLarge, active));
+                return Err(SourceError::new(
+                    SourceErrorKind::TooLarge,
+                    active,
+                ));
             }
             (current.primary.generation, current.primary.clone())
         };
@@ -87,7 +93,10 @@ impl InstructionStore {
         );
         let mut current = self.current.borrow_mut();
         if current.primary.generation != generation {
-            return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, active));
+            return Err(SourceError::new(
+                SourceErrorKind::ChangedDuringRead,
+                active,
+            ));
         }
         if let Some(found) = current.scoped.iter().find(|scope| {
             scope.loader.project.workspace == loader.project.workspace
@@ -126,17 +135,21 @@ impl InstructionStore {
                 current.models.targets(),
             )
         };
-        let generation = previous
-            .checked_add(1)
-            .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, &self.loader.global))?;
-        let next = Rc::new(self.loader.load_managed(generation, None, reader).await?);
+        let generation = previous.checked_add(1).ok_or_else(|| {
+            SourceError::new(SourceErrorKind::InvalidScope, &self.loader.global)
+        })?;
+        let next =
+            Rc::new(self.loader.load_managed(generation, None, reader).await?);
         let mut scoped = vec![];
         for loader in loaders {
-            let snapshot = Rc::new(loader.load_managed(generation, Some(&next), reader).await?);
+            let snapshot = Rc::new(
+                loader.load_managed(generation, Some(&next), reader).await?,
+            );
             scoped.push(ScopedSnapshot { loader, snapshot });
         }
         let target_count = targets.len();
-        let models = ModelPublication::load(self.model_prompts.as_ref(), targets)?;
+        let models =
+            ModelPublication::load(self.model_prompts.as_ref(), targets)?;
         let mut current = self.current.borrow_mut();
         if current.primary.generation != previous
             || current.scoped.len() != scoped.len()
@@ -167,7 +180,10 @@ impl InstructionStore {
         let instructions = self.snapshot_for_async(workspace, active).await?;
         let mut published = self.current.borrow_mut();
         if instructions.generation != published.primary.generation {
-            return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, active));
+            return Err(SourceError::new(
+                SourceErrorKind::ChangedDuringRead,
+                active,
+            ));
         }
         let role = role.and_then(|name| published.roles.get(name)).cloned();
         let model = match (self.model_prompts.as_ref(), target) {

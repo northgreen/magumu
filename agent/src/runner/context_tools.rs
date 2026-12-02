@@ -37,7 +37,9 @@ impl Engine {
             ));
         }
         if name != "ctx_reduce" && args.get("drop").is_some() {
-            return Err(Error::InvalidArguments("drop仅供ctx_reduce使用".into()));
+            return Err(Error::InvalidArguments(
+                "drop仅供ctx_reduce使用".into(),
+            ));
         }
         let selection = Selection::parse(session, &args)?;
         // 全范围先授权和检查墓碑；字符页未覆盖的后续来源也不能绕过。
@@ -56,7 +58,9 @@ impl Engine {
                     .source_deleted(&reference)
                     .map_err(Error::Knowledge)?
                 {
-                    return Err(Error::Knowledge(magumu_knowledge::Error::DeletedSource));
+                    return Err(Error::Knowledge(
+                        magumu_knowledge::Error::DeletedSource,
+                    ));
                 }
             }
         }
@@ -69,7 +73,11 @@ impl Engine {
                 .into_iter()
                 .map(|source| {
                     recovery
-                        .reduce(&session.messages, source, session.context_revision)
+                        .reduce(
+                            &session.messages,
+                            source,
+                            session.context_revision,
+                        )
                         .map_err(recovery_error)
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -125,7 +133,9 @@ impl Engine {
             offset + limit + 1,
             |ordinal, message| {
                 range.contains(message.recorded_at_ms)
-                    && self.context_source_allowed(agent, task, session.id, ordinal)
+                    && self.context_source_allowed(
+                        agent, task, session.id, ordinal,
+                    )
             },
         );
         let more = hits.len() > offset + limit;
@@ -139,7 +149,8 @@ impl Engine {
             output["next_offset"] = json!(more.then_some(offset + limit));
         }
         if range != crate::context_query::DateRange::default() {
-            output["date_basis"] = json!("UTC宿主接受时间；旧历史未知时间不匹配");
+            output["date_basis"] =
+                json!("UTC宿主接受时间；旧历史未知时间不匹配");
         }
         Ok(Authorization::Special(output))
     }

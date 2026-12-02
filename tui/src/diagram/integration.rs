@@ -10,11 +10,17 @@ pub(crate) async fn prepare_markdown(
     source_detail: bool,
     preparation: super::Preparation,
 ) -> magumu_agent::Result<markdown::Prepared> {
-    let (syntax_identity, syntax) = markdown::prepare_syntax(application, parent, &sources).await?;
+    let (syntax_identity, syntax) =
+        markdown::prepare_syntax(application, parent, &sources).await?;
     let (sources, needs_renderer) = markdown::needs_renderer(sources).await?;
     if !needs_renderer {
         markdown::select_syntax(&syntax_identity);
-        return markdown::prepare_with_syntax(sources, Some(preparation), syntax).await;
+        return markdown::prepare_with_syntax(
+            sources,
+            Some(preparation),
+            syntax,
+        )
+        .await;
     }
     let provider = application
         .provider(super::INTERFACE)
@@ -40,7 +46,8 @@ pub(crate) async fn prepare_markdown(
         .map_err(error)?;
     let result = async {
         let object = scope.require(super::INTERFACE).await.map_err(error)?;
-        let client = super::DiagramRendererClient::new(object, scope.context()).map_err(error)?;
+        let client = super::DiagramRendererClient::new(object, scope.context())
+            .map_err(error)?;
         let options = super::Options {
             source_detail,
             ..Default::default()

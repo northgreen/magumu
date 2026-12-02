@@ -13,7 +13,8 @@ fn request_targets_are_positive_atomic_and_cannot_expand_configured_limits() {
         concurrency: Some(2),
         memory_bytes: Some(2 << 30),
     };
-    let status = request::apply(&mut state, 3, allocation.clone(), false).unwrap();
+    let status =
+        request::apply(&mut state, 3, allocation.clone(), false).unwrap();
     assert_eq!(status.cpu_seconds, 30);
     assert_eq!(status.cpu_cores, 1);
     assert_eq!(status.concurrency, 2);
@@ -35,7 +36,8 @@ fn request_targets_are_positive_atomic_and_cannot_expand_configured_limits() {
 fn cursor_finishes_a_tree_larger_than_one_batch() {
     let temp = tempfile::tempdir().unwrap();
     for index in 0..30 {
-        std::fs::write(temp.path().join(index.to_string()), b"payload").unwrap();
+        std::fs::write(temp.path().join(index.to_string()), b"payload")
+            .unwrap();
     }
     let config = ResourceSettings {
         scan_max_entries: NonZeroU64::new(4).unwrap(),
@@ -134,11 +136,13 @@ fn unknown_is_preserved_and_release_retains_physical_responsibility() {
 }
 #[test]
 fn resource_schema_examples_and_default_match_strict_runtime() {
-    let definition = composition_config::Definition::typed::<ResourceSettings>("resources")
-        .unwrap()
-        .compile()
-        .unwrap();
-    let config: ResourceSettings = definition.decode(serde_json::json!({})).unwrap();
+    let definition =
+        composition_config::Definition::typed::<ResourceSettings>("resources")
+            .unwrap()
+            .compile()
+            .unwrap();
+    let config: ResourceSettings =
+        definition.decode(serde_json::json!({})).unwrap();
     assert_eq!(config.filesystem_floor_bytes.get(), 10 << 30);
     for field in ["task_disk_bytes", "task_cpu_seconds", "host_memory_bytes"] {
         for value in [
@@ -163,9 +167,10 @@ async fn actual_child_rss_and_cpu_are_distinct_from_host() {
         .spawn()
         .unwrap();
     let root = process::root(child.id().unwrap()).unwrap();
-    let observation = tokio::task::spawn_blocking(move || process::sample(&[root]))
-        .await
-        .unwrap();
+    let observation =
+        tokio::task::spawn_blocking(move || process::sample(&[root]))
+            .await
+            .unwrap();
     assert!(observation.host_rss_bytes.unwrap() > 0);
     assert!(observation.child_tree_rss_bytes.unwrap() > 0);
     assert!(observation.child_tree_cpu_ms.is_some());

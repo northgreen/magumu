@@ -2,7 +2,8 @@
 //! 每次工具调用独立受限状态，服务作用域负责清理，不累计到 agent 退出
 use crate::*;
 use composition_compat::{
-    ComponentValue, Data, Definition, Interfaces, Loader, LocalExecutor, Value as Foreign,
+    ComponentValue, Data, Definition, Interfaces, Loader, LocalExecutor,
+    Value as Foreign,
 };
 use composition_core::{Runtime, View};
 use serde_json::Value;
@@ -43,7 +44,8 @@ impl LuaTools {
         spec: ToolSpec,
         source: String,
     ) -> Result<Registration> {
-        let compiled = Self::prepare(&self.application, &spec.name, source).await?;
+        let compiled =
+            Self::prepare(&self.application, &spec.name, source).await?;
         self.register_prepared(tools, spec, compiled)
     }
     pub(crate) async fn prepare(
@@ -176,7 +178,11 @@ struct LuaTool {
     compiled: composition_host::language::Compiled,
 }
 impl Tool for LuaTool {
-    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+    fn execute(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<Value>> {
         let application = self.application.clone();
         let parent = crate::components::tool::current_scope();
         let (runtime, executor, compiled) = (
@@ -207,18 +213,24 @@ impl Tool for LuaTool {
                         backend: "native".into(),
                         source: String::new(),
                         inject: vec![],
-                        provide: vec!["tool.input/v2".into(), "tool.output/v2".into()],
+                        provide: vec![
+                            "tool.input/v2".into(),
+                            "tool.output/v2".into(),
+                        ],
                     },
                     move |ctx, _| {
-                        let (arg, slot, local) = (arg.clone(), slot.clone(), local2.clone());
+                        let (arg, slot, local) =
+                            (arg.clone(), slot.clone(), local2.clone());
                         Box::pin(async move {
                             ctx.provide(
                                 "tool.input/v2",
                                 local.endpoint(move |_, _| {
                                     let arg = arg.clone();
-                                    Box::pin(
-                                        async move { Ok(composition_compat::Effect::read(arg)) },
-                                    )
+                                    Box::pin(async move {
+                                        Ok(composition_compat::Effect::read(
+                                            arg,
+                                        ))
+                                    })
                                 })?,
                             )
                             .await?;
@@ -228,7 +240,9 @@ impl Tool for LuaTool {
                                     let slot = slot.clone();
                                     Box::pin(async move {
                                         *slot.borrow_mut() = Some(value);
-                                        Ok(composition_compat::Effect::read(Foreign::Null))
+                                        Ok(composition_compat::Effect::read(
+                                            Foreign::Null,
+                                        ))
                                     })
                                 })?,
                             )
@@ -255,7 +269,10 @@ impl Tool for LuaTool {
                         name: "lua-tool-call".into(),
                         backend: "lua".into(),
                         source: String::new(),
-                        inject: vec!["tool.input/v2".into(), "tool.output/v2".into()],
+                        inject: vec![
+                            "tool.input/v2".into(),
+                            "tool.output/v2".into(),
+                        ],
                         provide: vec![],
                     },
                     interfaces,
@@ -272,33 +289,37 @@ impl Tool for LuaTool {
                     .map_err(|error| Error::Protocol(error.to_string()))?,
             };
             let mut lifecycle = runtime.subscribe_lifecycle();
-            let activation = tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
-                    let snapshot = runtime
-                        .status()
-                        .await
-                        .map_err(|error| Error::Protocol(error.to_string()))?;
-                    if snapshot.get(id).is_some_and(|status| {
-                        matches!(
-                            status.state,
-                            composition_core::FiberState::Active
-                                | composition_core::FiberState::Failed
-                                | composition_core::FiberState::Faulted
-                        )
-                    }) {
-                        break Ok::<_, Error>(snapshot);
+            let activation =
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        let snapshot =
+                            runtime.status().await.map_err(|error| {
+                                Error::Protocol(error.to_string())
+                            })?;
+                        if snapshot.get(id).is_some_and(|status| {
+                            matches!(
+                                status.state,
+                                composition_core::FiberState::Active
+                                    | composition_core::FiberState::Failed
+                                    | composition_core::FiberState::Faulted
+                            )
+                        }) {
+                            break Ok::<_, Error>(snapshot);
+                        }
+                        lifecycle.changed().await.map_err(|_| {
+                            Error::Protocol(
+                                composition_core::Error::RuntimeClosed
+                                    .to_string(),
+                            )
+                        })?;
                     }
-                    lifecycle.changed().await.map_err(|_| {
-                        Error::Protocol(composition_core::Error::RuntimeClosed.to_string())
-                    })?;
-                }
-            })
-            .await
-            .map_err(|_| Error::Language {
-                backend: "luajit".into(),
-                message: "工具组件未在3秒内完成激活".into(),
-            })
-            .and_then(|result| result);
+                })
+                .await
+                .map_err(|_| Error::Language {
+                    backend: "luajit".into(),
+                    message: "工具组件未在3秒内完成激活".into(),
+                })
+                .and_then(|result| result);
             // 激活观察超时仍拥有已接受的VM执行；先撤销并排空真实调用，
             // 再交还错误，避免上层关闭时遗留C调用和代码租约。
             if activation.is_err() {
@@ -318,17 +339,19 @@ impl Tool for LuaTool {
                     message: error.to_string(),
                 });
             }
-            let value = output
-                .borrow_mut()
-                .take()
-                .ok_or_else(|| Error::InvalidOutput("Lua returned no output".into()))?;
+            let value = output.borrow_mut().take().ok_or_else(|| {
+                Error::InvalidOutput("Lua returned no output".into())
+            })?;
             from_foreign(value)
         })
     }
 }
 
 /// 排空已接受的执行，无硬抢占；生命周期通知避免等待同步C时占满宿主核。
-async fn drain_call(runtime: &Runtime, id: composition_core::FiberId) -> Result<()> {
+async fn drain_call(
+    runtime: &Runtime,
+    id: composition_core::FiberId,
+) -> Result<()> {
     let mut changes = runtime.subscribe_lifecycle();
     runtime
         .retire(id)
@@ -352,20 +375,22 @@ async fn drain_call(runtime: &Runtime, id: composition_core::FiberId) -> Result<
         if status.retired
             && matches!(
                 status.state,
-                composition_core::FiberState::Inactive | composition_core::FiberState::Failed
+                composition_core::FiberState::Inactive
+                    | composition_core::FiberState::Failed
             )
             && status.pending_effects == 0
         {
             match runtime.remove_tree(id).await {
-                Ok(()) | Err(composition_core::Error::UnknownFiber(_)) => return Ok(()),
+                Ok(()) | Err(composition_core::Error::UnknownFiber(_)) => {
+                    return Ok(());
+                }
                 Err(composition_core::Error::NotRemovable(_)) => {}
                 Err(error) => return Err(foreign_error(error.into())),
             }
         }
-        changes
-            .changed()
-            .await
-            .map_err(|_| foreign_error(composition_core::Error::RuntimeClosed.into()))?;
+        changes.changed().await.map_err(|_| {
+            foreign_error(composition_core::Error::RuntimeClosed.into())
+        })?;
     }
 }
 fn foreign_error(error: composition_compat::Error) -> Error {

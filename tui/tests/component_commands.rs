@@ -8,7 +8,8 @@ use magumu_tui::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test]
-async fn lua_argument_provider_can_only_supply_values_for_its_live_registration() {
+async fn lua_argument_provider_can_only_supply_values_for_its_live_registration()
+ {
     tokio::task::LocalSet::new()
         .run_until(argument_scenario())
         .await;
@@ -16,7 +17,8 @@ async fn lua_argument_provider_can_only_supply_values_for_its_live_registration(
 async fn argument_scenario() {
     use magumu_tui::components::command_registry as registry;
     let (application, client, desktop, _root) = setup().await;
-    let mut loader = Loader::new(application.executor(), application.interfaces());
+    let mut loader =
+        Loader::new(application.executor(), application.interfaces());
     loader.backend("lua", composition_lua::LuaJit).unwrap();
     let source = r#"return function(ctx)
         local p=protocol(ctx)
@@ -157,18 +159,19 @@ async fn wait_command(
     desktop: &DesktopSession,
     text: &str,
 ) -> magumu_tui::components::DesktopSnapshot {
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            let snapshot = desktop.inspect().await.unwrap();
-            if snapshot.buffers.iter().any(|buffer| buffer.text == text)
-                && snapshot.message.contains("forged")
-            {
-                return snapshot;
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let snapshot = desktop.inspect().await.unwrap();
+                if snapshot.buffers.iter().any(|buffer| buffer.text == text)
+                    && snapshot.message.contains("forged")
+                {
+                    return snapshot;
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
+        })
+        .await;
     match result {
         Ok(snapshot) => snapshot,
         Err(error) => panic!(
@@ -211,7 +214,8 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
 
     async fn scenario() {
         let (application, client, desktop, _root) = setup().await;
-        let mut loader = Loader::new(application.executor(), application.interfaces());
+        let mut loader =
+            Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
@@ -246,7 +250,10 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
                         name: "lua-commands".into(),
                         backend: "lua".into(),
                         source: support::lua(source),
-                        inject: vec!["ui.desktop/v3".into(), "ui.commands/v3".into()],
+                        inject: vec![
+                            "ui.desktop/v3".into(),
+                            "ui.commands/v3".into(),
+                        ],
                         provide: vec![],
                     })
                     .unwrap(),
@@ -270,7 +277,8 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
             completed
                 .commands
                 .iter()
-                .any(|command| command.name == "/probe" && command.generation > 0)
+                .any(|command| command.name == "/probe"
+                    && command.generation > 0)
         );
         assert!(
             completed
@@ -347,7 +355,8 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
     }
 }
 #[tokio::test]
-async fn lua_editor_replacement_is_used_by_normal_keyboard_route_and_preserves_history() {
+async fn lua_editor_replacement_is_used_by_normal_keyboard_route_and_preserves_history()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -362,7 +371,8 @@ async fn lua_editor_replacement_is_used_by_normal_keyboard_route_and_preserves_h
             .unwrap()
             .unwrap();
         application.retire(old.fiber).await.unwrap();
-        let mut loader = Loader::new(application.executor(), application.interfaces());
+        let mut loader =
+            Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
     local p=protocol(ctx)

@@ -1,6 +1,8 @@
 //! 仅在上游路由穿过节点时，在有界显示网格中寻找最短正交绕行
 use figurehead::core::Database;
-use figurehead::plugins::flowchart::{FlowchartDatabase, FlowchartLayoutResult};
+use figurehead::plugins::flowchart::{
+    FlowchartDatabase, FlowchartLayoutResult,
+};
 use std::collections::VecDeque;
 type Point = (usize, usize);
 
@@ -18,11 +20,15 @@ pub(super) fn route(
     let end = (
         endpoint
             .0
-            .checked_add_signed((before.0 as isize - endpoint.0 as isize).signum())
+            .checked_add_signed(
+                (before.0 as isize - endpoint.0 as isize).signum(),
+            )
             .ok_or(())?,
         endpoint
             .1
-            .checked_add_signed((before.1 as isize - endpoint.1 as isize).signum())
+            .checked_add_signed(
+                (before.1 as isize - endpoint.1 as isize).signum(),
+            )
             .ok_or(())?,
     );
     let w = layout.width;

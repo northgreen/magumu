@@ -37,8 +37,11 @@ pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         Encoding::Windows { units } => PathValue::Windows { units },
     };
     // 外平台、NUL、相对路径都不能成为本机清理授权。
-    let native = std::path::PathBuf::try_from(path.clone()).map_err(serde::de::Error::custom)?;
-    if !native.is_absolute() || native.as_os_str().as_encoded_bytes().contains(&0) {
+    let native = std::path::PathBuf::try_from(path.clone())
+        .map_err(serde::de::Error::custom)?;
+    if !native.is_absolute()
+        || native.as_os_str().as_encoded_bytes().contains(&0)
+    {
         return Err(serde::de::Error::custom("invalid absolute native path"));
     }
     Ok(path)

@@ -41,7 +41,8 @@ pub(super) async fn prepare(sources: Vec<String>) -> magumu_agent::Result<()> {
             let preview = format(&source);
             let mut entries = cache().lock().expect("tool preview cache");
             while entries.len() >= 256
-                || entries.iter().map(|(raw, _)| raw.len()).sum::<usize>() + source.len()
+                || entries.iter().map(|(raw, _)| raw.len()).sum::<usize>()
+                    + source.len()
                     > 8_388_608
             {
                 if entries.pop_front().is_none() {
@@ -52,7 +53,9 @@ pub(super) async fn prepare(sources: Vec<String>) -> magumu_agent::Result<()> {
         }
     })
     .await
-    .map_err(|error| magumu_agent::Error::Protocol(format!("工具摘要计算任务失败：{error}")))
+    .map_err(|error| {
+        magumu_agent::Error::Protocol(format!("工具摘要计算任务失败：{error}"))
+    })
 }
 fn format(source: &str) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(source).ok();
@@ -69,10 +72,13 @@ fn format(source: &str) -> String {
                 result["stderr"].as_str().unwrap_or("")
             );
         }
-        if let Some(text) = result.get("content").and_then(|value| value.as_str()) {
+        if let Some(text) =
+            result.get("content").and_then(|value| value.as_str())
+        {
             return text.to_owned();
         }
-        serde_json::to_string_pretty(result).unwrap_or_else(|_| source.to_owned())
+        serde_json::to_string_pretty(result)
+            .unwrap_or_else(|_| source.to_owned())
     });
     fold(readable.as_deref().unwrap_or(source))
 }

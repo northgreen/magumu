@@ -1,7 +1,8 @@
 //! 只读检视的异步命令路径；等待期间不持有Desktop借用，返回后复核原目标。
 use super::*;
 use magumu_agent::{
-    ContextInspectionRequest, Result, components::inspection::InspectionServiceClient,
+    ContextInspectionRequest, Result,
+    components::inspection::InspectionServiceClient,
 };
 mod format;
 
@@ -10,7 +11,9 @@ struct Options {
     draft: Option<String>,
 }
 fn usage() -> Error {
-    Error::InvalidArguments("/inspect context [--page 正整数] [-- 临时正文]".into())
+    Error::InvalidArguments(
+        "/inspect context [--page 正整数] [-- 临时正文]".into(),
+    )
 }
 fn parse(text: &str) -> Result<Options> {
     let separator = text
@@ -50,13 +53,15 @@ fn parse(text: &str) -> Result<Options> {
     Ok(Options { page, draft })
 }
 
-pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<InputReply> {
+pub(super) async fn execute(
+    control: &Control,
+    request: CommandInput,
+) -> Result<InputReply> {
     let options = parse(&request.text)?;
-    let buffer = crate::framework::BufferId(
-        request
-            .buffer
-            .ok_or_else(|| Error::InvalidTransition("没有检视目标窗口".into()))?,
-    );
+    let buffer =
+        crate::framework::BufferId(request.buffer.ok_or_else(|| {
+            Error::InvalidTransition("没有检视目标窗口".into())
+        })?);
     let agent = request
         .agent
         .ok_or_else(|| Error::Unknown("agent".into()))?;
@@ -118,7 +123,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
         .desktop
         .buffer(buffer)
         .ok_or_else(|| Error::Unknown("Buffer".into()))?;
-    if current.revision != revision || ui.agent().is_none_or(|agent| agent.model != model) {
+    if current.revision != revision
+        || ui.agent().is_none_or(|agent| agent.model != model)
+    {
         return Err(Error::InvalidTransition(
             "检视目标或输入已变化，预览未覆盖当前窗口".into(),
         ));
@@ -137,7 +144,8 @@ mod tests {
         let plain = parse("/inspect context").unwrap();
         assert_eq!(plain.page, 1);
         assert!(plain.draft.is_none());
-        let options = parse("/inspect context --page 2 --   code\n  next").unwrap();
+        let options =
+            parse("/inspect context --page 2 --   code\n  next").unwrap();
         assert_eq!(options.page, 2);
         assert_eq!(options.draft.as_deref(), Some("  code\n  next"));
         for text in [

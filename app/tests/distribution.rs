@@ -89,12 +89,14 @@ fn selected_artifact_is_bound_to_real_host_directory() {
 fn missing_manifest_and_missing_artifact_have_distinct_errors() {
     let fixture = Fixture::new();
     let installation = fixture.discover().unwrap();
-    std::fs::remove_file(fixture.root.path().join("modules/official.so")).unwrap();
+    std::fs::remove_file(fixture.root.path().join("modules/official.so"))
+        .unwrap();
     assert!(matches!(
         installation.module("official"),
         Err(Error::ArtifactMissing(_)),
     ));
-    std::fs::remove_file(fixture.root.path().join("release-manifest.json")).unwrap();
+    std::fs::remove_file(fixture.root.path().join("release-manifest.json"))
+        .unwrap();
     assert!(matches!(fixture.discover(), Err(Error::NotInstalled(_))));
 }
 
@@ -132,7 +134,8 @@ fn duplicate_file_keys_are_rejected_at_json_boundary() {
         "{{\"format\":1,\"files\":{{\"modules/official.so\":{entry},\
          \"modules/official.so\":{entry}}},\"modules\":[]}}",
     );
-    std::fs::write(fixture.root.path().join("release-manifest.json"), document).unwrap();
+    std::fs::write(fixture.root.path().join("release-manifest.json"), document)
+        .unwrap();
     assert!(matches!(fixture.discover(), Err(Error::InvalidManifest(_))));
 }
 
@@ -143,7 +146,8 @@ fn directory_and_artifact_symlinks_are_rejected() {
     let fixture = Fixture::new();
     let installation = fixture.discover().unwrap();
     let artifact = fixture.root.path().join("modules/official.so");
-    std::fs::rename(&artifact, fixture.root.path().join("replacement.so")).unwrap();
+    std::fs::rename(&artifact, fixture.root.path().join("replacement.so"))
+        .unwrap();
     symlink("../replacement.so", &artifact).unwrap();
     assert!(matches!(
         installation.module("official"),
@@ -204,7 +208,9 @@ async fn real_installed_module_uses_existing_stable_abi() {
     let Some(release) = std::env::var_os("MAGUMU_TEST_RELEASE") else {
         return;
     };
-    let installation = Installation::from_executable(Path::new(&release).join("magumu")).unwrap();
+    let installation =
+        Installation::from_executable(Path::new(&release).join("magumu"))
+            .unwrap();
     let module = installation.module("composition_language_lua").unwrap();
     // SAFETY: 该变量只由隔离发布验收指定，内容为本工作区实际构建的官方库。
     let library = unsafe { module.open().await }.unwrap();

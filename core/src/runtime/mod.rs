@@ -100,7 +100,10 @@ impl Runtime {
         driver::Driver::start(runtime.clone(), rx);
         runtime
     }
-    pub(crate) fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<F::Output>
+    pub(crate) fn spawn<F>(
+        &self,
+        future: F,
+    ) -> tokio::task::JoinHandle<F::Output>
     where
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
@@ -124,7 +127,11 @@ impl Runtime {
     /// 注册顶层定义并预留输出槽，返回身份而不等待激活
     ///
     /// 冲突返回ProviderConflict；接受后取消观察不撤销注册
-    pub async fn insert(&self, component: Component, view: View) -> Result<FiberId> {
+    pub async fn insert(
+        &self,
+        component: Component,
+        view: View,
+    ) -> Result<FiberId> {
         self.request(|reply| Command::Insert {
             component,
             parent: None,
@@ -153,7 +160,12 @@ impl Runtime {
     /// 退役并排空旧树后插入新定义，分配新身份，不迁移业务状态
     ///
     /// 旧树清理或移除失败时返回错误，不运行新工厂
-    pub async fn revise(&self, id: FiberId, component: Component, view: View) -> Result<FiberId> {
+    pub async fn revise(
+        &self,
+        id: FiberId,
+        component: Component,
+        view: View,
+    ) -> Result<FiberId> {
         let before = self.status().await?;
         let old = before.get(id).ok_or(Error::UnknownFiber(id))?;
         let parent = old.parent.map(|id| {
@@ -181,7 +193,8 @@ impl Runtime {
     /// 按子节点优先移除已排空树；不是原子操作，途中失败保留剩余节点
     pub async fn remove_tree(&self, id: FiberId) -> Result<()> {
         fn visit(id: FiberId, snapshot: &Snapshot, out: &mut Vec<FiberId>) {
-            for child in snapshot.fibers.iter().filter(|f| f.parent == Some(id)) {
+            for child in snapshot.fibers.iter().filter(|f| f.parent == Some(id))
+            {
                 visit(child.id, snapshot, out);
             }
             out.push(id);

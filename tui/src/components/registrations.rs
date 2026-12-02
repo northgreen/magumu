@@ -47,7 +47,8 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
         for key in ready {
-            let (_, entry) = self.pending.borrow_mut().remove(&key).expect("待发布注册");
+            let (_, entry) =
+                self.pending.borrow_mut().remove(&key).expect("待发布注册");
             self.entries.borrow_mut().insert(key, entry);
             self.revision.set(self.revision.get().wrapping_add(1));
         }

@@ -1,5 +1,7 @@
 //! 真正经过命令目录与受限Control的检视，不用历史请求冒充下一次上下文。
-use composition_compat::{ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface,
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_agent::*;
 use magumu_tui::{
@@ -15,9 +17,16 @@ struct DelayedTokens {
     release: Rc<Notify>,
     generated: Rc<Cell<usize>>,
 }
-#[component_interface(namespace = "test", name = "inspection_model", version = 2)]
+#[component_interface(
+    namespace = "test",
+    name = "inspection_model",
+    version = 2
+)]
 impl DelayedTokens {
-    pub async fn tokens(&self, _input: TokenInput) -> composition_compat::Result<u64> {
+    pub async fn tokens(
+        &self,
+        _input: TokenInput,
+    ) -> composition_compat::Result<u64> {
         if self.first.replace(false) {
             self.entered.notify_one();
             self.release.notified().await;
@@ -63,7 +72,9 @@ impl Fixture {
         app.provide(contract, move |owner, executor| {
             let service = service.clone();
             let identity = identity.clone();
-            Box::pin(async move { service.export_owned(&executor, owner.core_owner(), identity) })
+            Box::pin(async move {
+                service.export_owned(&executor, owner.core_owner(), identity)
+            })
         })
         .await
         .unwrap();
@@ -72,7 +83,10 @@ impl Fixture {
         let client = start_in_application(
             app.clone(),
             config,
-            BTreeMap::from([("test".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            BTreeMap::from([(
+                "test".into(),
+                Rc::new(DemoModel) as Rc<dyn Model>,
+            )]),
             Tools::in_application(app.clone()),
             Journal::memory(),
             Snapshot::default(),
@@ -116,7 +130,8 @@ impl Fixture {
             loop {
                 let state = self.desktop.inspect().await.unwrap();
                 if let Some(buffer) = state.buffers.iter().find(|buffer| {
-                    buffer.title == "INSPECT CONTEXT" && buffer.text.contains(marker)
+                    buffer.title == "INSPECT CONTEXT"
+                        && buffer.text.contains(marker)
                 }) {
                     return buffer.text.clone();
                 }
@@ -222,14 +237,16 @@ async fn late_scenario() {
 }
 
 #[tokio::test]
-async fn changed_role_during_projection_is_refrozen_before_showing_the_preview() {
+async fn changed_role_during_projection_is_refrozen_before_showing_the_preview()
+{
     tokio::task::LocalSet::new()
         .run_until(role_change_scenario())
         .await;
 }
 async fn role_change_scenario() {
     let fixture = Fixture::new(true).await;
-    let mut role = fixture.client.snapshot().await.unwrap().roles["reviewer"].clone();
+    let mut role =
+        fixture.client.snapshot().await.unwrap().roles["reviewer"].clone();
     let previous = role.system_prompt.clone();
     fixture.submit("/inspect context".into()).await;
     tokio::time::timeout(Duration::from_secs(3), fixture.entered.notified())

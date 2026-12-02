@@ -54,8 +54,12 @@ impl Value {
             return self;
         }
         match self {
-            Self::Object(object) => Self::Object(object.with_grants(grants.to_vec())),
-            Self::Handle(endpoint) => Self::Handle(endpoint.with_grants(grants.to_vec())),
+            Self::Object(object) => {
+                Self::Object(object.with_grants(grants.to_vec()))
+            }
+            Self::Handle(endpoint) => {
+                Self::Handle(endpoint.with_grants(grants.to_vec()))
+            }
             Self::List(values) => Self::List(
                 values
                     .into_iter()

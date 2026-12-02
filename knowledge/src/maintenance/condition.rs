@@ -4,7 +4,9 @@ use composition_compat::{GuestContext, ObjectRef, component_interface};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 由宿主选择检查器的结构化外部条件，不是任意命令行
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "knowledge.condition", version = 1)]
 pub struct Condition {
@@ -25,8 +27,9 @@ impl Condition {
                 arguments: BTreeMap::from([("path".into(), path.into())]),
             });
         }
-        let condition: Self = serde_json::from_str(text)
-            .map_err(|_| Error::Invalid("condition需结构化checker/arguments".into()))?;
+        let condition: Self = serde_json::from_str(text).map_err(|_| {
+            Error::Invalid("condition需结构化checker/arguments".into())
+        })?;
         if condition.checker.is_empty()
             || condition.checker.len() > 128
             || condition.checker.chars().any(char::is_control)
@@ -41,7 +44,9 @@ impl Condition {
         Ok(condition)
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue,
+)]
 #[component_value(name = "knowledge.condition_observation", version = 1)]
 /// 一次外部观察；无证据时由 Runner 校验下一检查时间
 pub struct ConditionObservation {
@@ -68,7 +73,8 @@ impl ConditionService {
         condition: Condition,
         control: ObjectRef<ConditionCancellation>,
     ) -> composition_compat::Result<Result<ConditionObservation>> {
-        let control = ConditionCancellationClient::new(control.object, context)?;
+        let control =
+            ConditionCancellationClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
         let result = tokio::select! {
             biased;
@@ -84,7 +90,11 @@ pub struct ConditionCancellation {
     /// 当前调用的取消权威
     pub token: tokio_util::sync::CancellationToken,
 }
-#[component_interface(namespace = "knowledge", name = "condition_cancel", version = 1)]
+#[component_interface(
+    namespace = "knowledge",
+    name = "condition_cancel",
+    version = 1
+)]
 impl ConditionCancellation {
     /// 等待 token 取消，不轮询条件、不执行外部操作
     pub async fn wait(&self) -> composition_compat::Result<()> {
@@ -94,7 +104,12 @@ impl ConditionCancellation {
 }
 impl KnowledgeStore {
     /// 检查 (id, revision) 是否无未来调度记录；不读取正文或授予权限
-    pub fn condition_due(&self, id: u64, revision: u64, now_ms: u64) -> Result<bool> {
+    pub fn condition_due(
+        &self,
+        id: u64,
+        revision: u64,
+        now_ms: u64,
+    ) -> Result<bool> {
         Ok(self.db.borrow().query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM condition_checks WHERE id=?1 AND revision=?2 AND next_check>?3)",
             rusqlite::params![id, revision, now_ms], |row| row.get(0),

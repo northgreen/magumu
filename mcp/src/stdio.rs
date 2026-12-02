@@ -21,7 +21,9 @@ pub(crate) struct Stdio {
     failed: bool,
 }
 impl Stdio {
-    pub(crate) fn spawn(mut command: tokio::process::Command) -> io::Result<Self> {
+    pub(crate) fn spawn(
+        mut command: tokio::process::Command,
+    ) -> io::Result<Self> {
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped());
@@ -66,10 +68,12 @@ impl Transport<RoleClient> for Stdio {
     fn send(
         &mut self,
         message: TxJsonRpcMessage<RoleClient>,
-    ) -> impl std::future::Future<Output = io::Result<()>> + Send + 'static {
+    ) -> impl std::future::Future<Output = io::Result<()>> + Send + 'static
+    {
         let input = self.input.clone();
         async move {
-            let mut bytes = serde_json::to_vec(&message).map_err(|_| missing())?;
+            let mut bytes =
+                serde_json::to_vec(&message).map_err(|_| missing())?;
             bytes.push(b'\n');
             let mut lock = input.lock().await;
             let input = lock.as_mut().ok_or_else(missing)?;
@@ -89,7 +93,9 @@ impl Transport<RoleClient> for Stdio {
     }
     async fn close(&mut self) -> io::Result<()> {
         self.input.lock().await.take();
-        match tokio::time::timeout(Duration::from_secs(1), self.child.wait()).await {
+        match tokio::time::timeout(Duration::from_secs(1), self.child.wait())
+            .await
+        {
             Ok(result) => {
                 result?;
             }

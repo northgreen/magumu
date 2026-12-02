@@ -97,7 +97,8 @@ fn table_and_nested_lists_keep_all_cells_and_markers() {
     }
 }
 #[tokio::test]
-async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_independent() {
+async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_independent()
+ {
     let source = concat!(
         "中文\n===\n\n| key | value |\n| :--- | ---: |\n",
         "| alpha | beta gamma delta |\n\n```rust\n",

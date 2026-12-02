@@ -3,7 +3,8 @@ use composition_core::View;
 use magumu_agent::*;
 use std::{collections::BTreeMap, time::Duration};
 #[tokio::test]
-async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coordinator() {
+async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coordinator()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -71,7 +72,8 @@ async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coord
     }
 }
 #[tokio::test]
-async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinator() {
+async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinator()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -83,7 +85,8 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
             .interfaces()
             .declare_contract(descriptor)
             .unwrap();
-        let mut loader = Loader::new(application.executor(), application.interfaces());
+        let mut loader =
+            Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = format!(
             r#"return function(ctx)
@@ -148,19 +151,20 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
                 })
                 .await
                 .unwrap();
-            let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    let snapshot = client.snapshot().await.unwrap();
-                    if matches!(
-                        snapshot.turns[&task].execution.state,
-                        TaskState::Completed | TaskState::Failed
-                    ) {
-                        break snapshot;
+            let snapshot =
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if matches!(
+                            snapshot.turns[&task].execution.state,
+                            TaskState::Completed | TaskState::Failed
+                        ) {
+                            break snapshot;
+                        }
+                        tokio::task::yield_now().await
                     }
-                    tokio::task::yield_now().await
-                }
-            })
-            .await;
+                })
+                .await;
             let snapshot = match snapshot {
                 Ok(snapshot) => snapshot,
                 Err(_) => panic!(

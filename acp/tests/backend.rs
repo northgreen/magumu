@@ -8,9 +8,12 @@ use std::{collections::BTreeMap, time::Duration};
 async fn external_agent_runs_without_models_and_denies_unknown_permissions() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(Duration::from_secs(30), scenario("normal", false))
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                scenario("normal", false),
+            )
+            .await
+            .unwrap();
         })
         .await;
 }
@@ -40,7 +43,10 @@ async fn explicit_external_task_is_rejected_before_process_starts() {
                         external::ExternalAgent {
                             program: "/usr/bin/python3".into(),
                             args: vec![
-                                format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
+                                format!(
+                                    "{}/tests/fake_agent.py",
+                                    env!("CARGO_MANIFEST_DIR")
+                                ),
                                 root.path().to_str().unwrap().into(),
                                 "normal".into(),
                             ],
@@ -72,7 +78,10 @@ async fn explicit_external_task_is_rejected_before_process_starts() {
                 let snapshot = client.snapshot().await.unwrap();
                 client.shutdown().await.unwrap();
                 application.shutdown().await.unwrap();
-                assert!(matches!(result, Err(Error::TaskCompletionUnavailable(_))));
+                assert!(matches!(
+                    result,
+                    Err(Error::TaskCompletionUnavailable(_))
+                ));
                 assert!(snapshot.tasks.is_empty());
                 assert!(snapshot.turns.is_empty());
                 assert!(snapshot.runs.is_empty());
@@ -110,7 +119,10 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
                     external::ExternalAgent {
                         program: "/usr/bin/python3".into(),
                         args: vec![
-                            format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
+                            format!(
+                                "{}/tests/fake_agent.py",
+                                env!("CARGO_MANIFEST_DIR")
+                            ),
                             root.path().to_str().unwrap().into(),
                             "clear".into(),
                         ],
@@ -130,14 +142,18 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
                 })
                 .await
                 .unwrap();
-            let before = external_clear_turn(&client, agent, "OLD_REMOTE_ONLY").await;
+            let before =
+                external_clear_turn(&client, agent, "OLD_REMOTE_ONLY").await;
             let old = before.agents[&agent].session;
             let new = client
                 .command(Command::ClearSession { agent })
                 .await
                 .unwrap();
-            let after = external_clear_turn(&client, agent, "NEW_REMOTE_ONLY").await;
-            let requests = std::fs::read_to_string(root.path().join("remote-prompts")).unwrap();
+            let after =
+                external_clear_turn(&client, agent, "NEW_REMOTE_ONLY").await;
+            let requests =
+                std::fs::read_to_string(root.path().join("remote-prompts"))
+                    .unwrap();
             let requests = requests.lines().collect::<Vec<_>>();
             assert_eq!(requests.len(), 2);
             assert!(requests[0].contains("OLD_REMOTE_ONLY"));
@@ -156,7 +172,11 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
         .await;
 }
 
-async fn external_clear_turn(client: &Client, agent: Id, text: &str) -> Snapshot {
+async fn external_clear_turn(
+    client: &Client,
+    agent: Id,
+    text: &str,
+) -> Snapshot {
     let mut events = client.subscribe();
     let turn = client
         .command(Command::SendMessage {
@@ -180,9 +200,17 @@ async fn external_clear_turn(client: &Client, agent: Id, text: &str) -> Snapshot
                     "runs={:?}",
                     snapshot.runs
                 );
-                assert_eq!(execution.attempts.len(), 1, "runs={:?}", snapshot.runs);
+                assert_eq!(
+                    execution.attempts.len(),
+                    1,
+                    "runs={:?}",
+                    snapshot.runs
+                );
                 let run = &snapshot.runs[&execution.attempts[0]];
-                assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+                assert_eq!(
+                    run.subject,
+                    ExecutionSubject::ConversationTurn(turn)
+                );
                 assert!(snapshot.tasks.is_empty());
                 assert!(snapshot.agents[&agent].current.is_none());
                 break snapshot;
@@ -198,9 +226,12 @@ async fn external_clear_turn(client: &Client, agent: Id, text: &str) -> Snapshot
 async fn external_agent_cancel_resolves_permission_and_reaps_process() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(Duration::from_secs(30), scenario("normal", true))
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                scenario("normal", true),
+            )
+            .await
+            .unwrap();
         })
         .await;
 }
@@ -209,9 +240,12 @@ async fn external_agent_cancel_resolves_permission_and_reaps_process() {
 async fn external_agent_crash_is_not_replayed() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(Duration::from_secs(30), scenario("crash", false))
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                scenario("crash", false),
+            )
+            .await
+            .unwrap();
         })
         .await;
 }
@@ -220,9 +254,12 @@ async fn external_agent_crash_is_not_replayed() {
 async fn root_retirement_drains_external_pending_permission() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(Duration::from_secs(20), scenario("shutdown", true))
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                scenario("shutdown", true),
+            )
+            .await
+            .unwrap();
         })
         .await;
 }
@@ -232,9 +269,12 @@ async fn selected_bridge_pending_answers_preserve_live_authority() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in ["deny", "allow", "revoke"] {
-                tokio::time::timeout(Duration::from_secs(20), scenario(mode, true))
-                    .await
-                    .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    scenario(mode, true),
+                )
+                .await
+                .unwrap();
             }
         })
         .await;
@@ -245,9 +285,14 @@ async fn external_stdout_and_foreign_session_attacks_fail_closed() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in ["oversize", "pollute", "bad_jsonrpc", "foreign"] {
-                tokio::time::timeout(Duration::from_secs(20), scenario(mode, false))
-                    .await
-                    .unwrap_or_else(|_| panic!("external attack did not drain: {mode}"));
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    scenario(mode, false),
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("external attack did not drain: {mode}")
+                });
             }
         })
         .await;
@@ -292,9 +337,12 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let application = Application::new();
     application.start().await.unwrap();
     let attachments = AttachmentStore::new(root.path().join("attachments"));
-    module_capabilities::attachments::install(&application, attachments.clone())
-        .await
-        .unwrap();
+    module_capabilities::attachments::install(
+        &application,
+        attachments.clone(),
+    )
+    .await
+    .unwrap();
     let tools = Tools::in_application(application.clone());
     let mut config = Config::demo();
     if cancel {
@@ -405,7 +453,9 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
             let interaction = snapshot
                 .interactions
                 .values()
-                .find(|interaction| interaction.run == run.id && !interaction.expired)
+                .find(|interaction| {
+                    interaction.run == run.id && !interaction.expired
+                })
                 .unwrap();
             if matches!(mode, "deny" | "allow" | "revoke") {
                 if mode == "revoke" {
@@ -482,9 +532,10 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
                 .iter()
                 .any(|tool| tool.state.starts_with("remote_reported:"))
         );
-        let outcome: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.path().join("permission-outcome")).unwrap())
-                .unwrap();
+        let outcome: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.path().join("permission-outcome")).unwrap(),
+        )
+        .unwrap();
         let expected = if mode == "allow" { "allow" } else { "deny" };
         assert_eq!(outcome["optionId"], expected);
         if cancel {
@@ -501,14 +552,17 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
             .all(|resource| resource.released)
     );
     if official {
-        let received: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.path().join("received")).unwrap()).unwrap();
+        let received: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.path().join("received")).unwrap(),
+        )
+        .unwrap();
         assert!(
             received["prompt"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|block| block["type"] == "image" && block["mimeType"] == "image/png")
+                .any(|block| block["type"] == "image"
+                    && block["mimeType"] == "image/png")
         );
     }
     assert_reaped(root.path());

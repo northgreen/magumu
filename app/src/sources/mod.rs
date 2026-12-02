@@ -24,7 +24,9 @@ pub mod skills;
 /// 绑定项目身份与来源快照的启动信任记录。
 pub mod trust;
 
-pub use configuration::{ConfigSelection, ConfigSnapshot, ConfigSource, load_config};
+pub use configuration::{
+    ConfigSelection, ConfigSnapshot, ConfigSource, load_config,
+};
 pub use files::{SourceError, SourceErrorKind, SourceResult};
 pub use instructions::{InstructionLoader, InstructionStore, ProjectScope};
 pub use paths::{Platform, UserDirectories};

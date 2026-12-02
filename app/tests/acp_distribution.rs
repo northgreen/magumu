@@ -19,7 +19,10 @@ fn fixture() -> tempfile::TempDir {
     release
 }
 fn document(root: &Path) -> serde_json::Value {
-    serde_json::from_slice(&std::fs::read(root.join("release-manifest.json")).unwrap()).unwrap()
+    serde_json::from_slice(
+        &std::fs::read(root.join("release-manifest.json")).unwrap(),
+    )
+    .unwrap()
 }
 fn write(root: &Path, document: &serde_json::Value) {
     std::fs::write(
@@ -29,21 +32,22 @@ fn write(root: &Path, document: &serde_json::Value) {
     .unwrap();
 }
 fn rejected(root: &Path, expected: &str) {
-    let output =
-        std::process::Command::new(root.join(format!("magumu{}", std::env::consts::EXE_SUFFIX)))
-            .args(["--acp-stdio", "--memory", "--no-log", "--config"])
-            .arg(root.join("config.json"))
-            .arg("--workspace")
-            .arg(root)
-            .current_dir(root)
-            .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_STATE_HOME", root.join("state"))
-            .env("XDG_CACHE_HOME", root.join("cache"))
-            .env("MAGUMU_ACP_MODULE", root.join("untrusted.so"))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
+    let output = std::process::Command::new(
+        root.join(format!("magumu{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .args(["--acp-stdio", "--memory", "--no-log", "--config"])
+    .arg(root.join("config.json"))
+    .arg("--workspace")
+    .arg(root)
+    .current_dir(root)
+    .env("HOME", root.join("home"))
+    .env("XDG_CONFIG_HOME", root.join("config"))
+    .env("XDG_STATE_HOME", root.join("state"))
+    .env("XDG_CACHE_HOME", root.join("cache"))
+    .env("MAGUMU_ACP_MODULE", root.join("untrusted.so"))
+    .stdin(std::process::Stdio::null())
+    .output()
+    .unwrap();
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains(expected), "{error}");
@@ -74,7 +78,10 @@ fn declared_missing_artifact_is_distinct() {
     let release = fixture();
     let root = release.path();
     let manifest = document(root);
-    std::fs::remove_file(root.join(manifest["modules"][0]["path"].as_str().unwrap())).unwrap();
+    std::fs::remove_file(
+        root.join(manifest["modules"][0]["path"].as_str().unwrap()),
+    )
+    .unwrap();
     rejected(root, "OfficialArtifactMissing");
 }
 #[test]

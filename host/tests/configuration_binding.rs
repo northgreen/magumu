@@ -1,6 +1,7 @@
 //! 配置字段在真实业务代次解析；不同实例不共享段或Reader代次。
 use composition_compat::{
-    ExportObject, GuestContext, InterfaceId, LocalExecutor, Result, component_interface,
+    ExportObject, GuestContext, InterfaceId, LocalExecutor, Result,
+    component_interface,
 };
 use composition_config::{ConfigBinding, ConfigRef, Definition, JsonSchema};
 use composition_host::{
@@ -68,7 +69,11 @@ async fn record(
     instance.saved.borrow_mut().push(instance.settings.clone());
     Ok(instance)
 }
-#[component_interface(namespace = "config_test", name = "configured", version = 1)]
+#[component_interface(
+    namespace = "config_test",
+    name = "configured",
+    version = 1
+)]
 impl Configured {
     /// 返回本实例配置与当前依赖，不重新选择配置段。
     pub async fn text(&self) -> Result<String> {
@@ -110,7 +115,8 @@ async fn configured_client(
     (scope, client)
 }
 #[tokio::test]
-async fn real_activation_keeps_independent_bindings_after_install_scope_closes() {
+async fn real_activation_keeps_independent_bindings_after_install_scope_closes()
+{
     tokio::task::LocalSet::new()
         .run_until(verify_bindings())
         .await;
@@ -124,8 +130,11 @@ async fn verify_bindings() {
         .await
         .unwrap();
     let control_object = publisher.require(CONTROL).await.unwrap();
-    let control =
-        ConfigurationControlClient::new(control_object.clone(), publisher.context()).unwrap();
+    let control = ConfigurationControlClient::new(
+        control_object.clone(),
+        publisher.context(),
+    )
+    .unwrap();
     for (id, value) in [
         ("first", json!({"text":"first"})),
         ("second", json!({"text":"second", "limit":null})),
@@ -142,7 +151,8 @@ async fn verify_bindings() {
     control
         .register(
             Definition::typed::<Toggle>("toggle").unwrap(),
-            composition_compat::Data::from_json(json!({"enabled":true})).unwrap(),
+            composition_compat::Data::from_json(json!({"enabled":true}))
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -150,7 +160,9 @@ async fn verify_bindings() {
 
     // 只在安装Scope签发Binder，不在这里获取Reader。
     let temporary = app.scope_root("temporary-install", vec![]).await.unwrap();
-    let installer = ConfigurationControlClient::new(control_object, temporary.context()).unwrap();
+    let installer =
+        ConfigurationControlClient::new(control_object, temporary.context())
+            .unwrap();
     let first = installer.binder("first".into()).await.unwrap().unwrap();
     let second = installer.binder("second".into()).await.unwrap().unwrap();
     let toggle = installer.binder("toggle".into()).await.unwrap().unwrap();

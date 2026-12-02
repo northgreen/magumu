@@ -34,10 +34,12 @@
 //! ```
 use crate::{Application, Component};
 use composition_compat::{
-    Data, ExportObject, GuestContext, LocalExecutor, Object, TypedEffect, component_interface,
-    portable::ServiceRef,
+    Data, ExportObject, GuestContext, LocalExecutor, Object, TypedEffect,
+    component_interface, portable::ServiceRef,
 };
-use composition_config::{CompiledDefinition, Definition, Error, ErrorKind, Result};
+use composition_config::{
+    CompiledDefinition, Definition, Error, ErrorKind, Result,
+};
 use composition_core::ActivationOwner;
 use std::{
     cell::{Cell, RefCell},
@@ -51,8 +53,8 @@ pub const CATALOG: &str = "configuration.catalog/v1";
 pub const CONTROL: &str = "configuration.control/v1";
 
 pub use composition_config::protocol::{
-    ConfigurationBinder, ConfigurationBinderClient, ConfigurationReader, ConfigurationReaderClient,
-    ConfigurationSnapshot,
+    ConfigurationBinder, ConfigurationBinderClient, ConfigurationReader,
+    ConfigurationReaderClient, ConfigurationSnapshot,
 };
 pub use composition_config::{ConfigBinding, ConfigRef, ConfigSnapshot};
 mod binding;
@@ -77,10 +79,17 @@ struct Directory {
 pub struct ConfigurationCatalog {
     directory: Rc<Directory>,
 }
-#[component_interface(namespace = "configuration", name = "catalog", version = 1)]
+#[component_interface(
+    namespace = "configuration",
+    name = "catalog",
+    version = 1
+)]
 impl ConfigurationCatalog {
     /// 返回当前已注册的Schema；不读取文件、调用模型或返回实例配置。
-    pub fn definitions(&self, caller: GuestContext) -> composition_compat::Result<Vec<Definition>> {
+    pub fn definitions(
+        &self,
+        caller: GuestContext,
+    ) -> composition_compat::Result<Vec<Definition>> {
         let own_batch = caller.view().publication();
         Ok(self
             .directory
@@ -90,7 +99,9 @@ impl ConfigurationCatalog {
             .filter(|entry| {
                 entry.publication.as_ref().is_none_or(|batch| {
                     batch.is_visible()
-                        || own_batch.as_ref().is_some_and(|own| own.same_batch(batch))
+                        || own_batch
+                            .as_ref()
+                            .is_some_and(|own| own.same_batch(batch))
                 })
             })
             .map(|entry| entry.definition.clone())
@@ -103,7 +114,11 @@ pub struct ConfigurationControl {
     code: ActivationOwner,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "configuration", name = "control", version = 1)]
+#[component_interface(
+    namespace = "configuration",
+    name = "control",
+    version = 1
+)]
 impl ConfigurationControl {
     /// 注册前编译Schema、检查说明和实例；失败不发布，成功回执绑定真实注册者。
     pub async fn register(
@@ -112,11 +127,14 @@ impl ConfigurationControl {
         definition: Definition,
         value: Data,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
-        let prepared = tokio::task::spawn_blocking(move || prepare(definition, value))
-            .await
-            .map_err(|_| {
-                composition_compat::Error::InvalidOperation("配置声明编译任务失败".into())
-            })?;
+        let prepared =
+            tokio::task::spawn_blocking(move || prepare(definition, value))
+                .await
+                .map_err(|_| {
+                    composition_compat::Error::InvalidOperation(
+                        "配置声明编译任务失败".into(),
+                    )
+                })?;
         let (definition, compiled, value) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return Ok(TypedEffect::read(Err(error))),
@@ -179,7 +197,8 @@ impl ConfigurationControl {
         &self,
         caller: GuestContext,
         definition: String,
-    ) -> composition_compat::Result<Result<ServiceRef<ConfigurationBinder>>> {
+    ) -> composition_compat::Result<Result<ServiceRef<ConfigurationBinder>>>
+    {
         let entry = self.directory.entries.borrow().get(&definition).cloned();
         let Some(entry) = entry else {
             return Ok(Err(failure(
@@ -211,7 +230,10 @@ fn failure(kind: ErrorKind, definition: &str, constraint: &str) -> Error {
         constraint: constraint.into(),
     }
 }
-fn prepare(definition: Definition, value: Data) -> Result<(Definition, CompiledDefinition, Data)> {
+fn prepare(
+    definition: Definition,
+    value: Data,
+) -> Result<(Definition, CompiledDefinition, Data)> {
     let compiled = definition.compile()?;
     let json = value.clone().into_json().map_err(|_| {
         failure(
@@ -252,7 +274,9 @@ fn export_services(
     ])
 }
 /// 在当前Application安装一个真实core组件，同时发布公开Schema目录和受限控制面。
-pub async fn install(application: &Application) -> composition_compat::Result<()> {
+pub async fn install(
+    application: &Application,
+) -> composition_compat::Result<()> {
     application
         .install::<ConfigurationAssembly>(ConfigurationAssemblyInputs {})
         .await?;

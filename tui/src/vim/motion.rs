@@ -61,7 +61,9 @@ fn word(text: &str, mut at: usize, key: char) -> usize {
             at = next(text, at);
         }
         let kind = class(text, at);
-        while at < text.len() && next(text, at) < text.len() && class(text, next(text, at)) == kind
+        while at < text.len()
+            && next(text, at) < text.len()
+            && class(text, next(text, at)) == kind
         {
             at = next(text, at);
         }
@@ -94,7 +96,9 @@ pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
                 }
             }
             'j' | 'k' => editor.vertical(key == 'j'),
-            'w' | 'b' | 'e' => editor.cursor = word(&editor.text, editor.cursor, key),
+            'w' | 'b' | 'e' => {
+                editor.cursor = word(&editor.text, editor.cursor, key)
+            }
             '0' => editor.home(),
             '^' => {
                 editor.home();

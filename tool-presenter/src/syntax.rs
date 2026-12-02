@@ -9,7 +9,9 @@ pub const INPUTS: &str = "ui.official_syntax.inputs/v1";
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
 /// 一次冻结的代码着色请求，正文始终完整保留。
-#[derive(Clone, composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[derive(
+    Clone, composition_compat::ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "ui.syntax.request", version = 1)]
 pub struct Request {
     /// 原始代码，不包含终端转义执行能力。
@@ -32,7 +34,12 @@ impl Request {
 }
 /// 宿主合同门面；调用的实现由外置组件提供。
 pub struct Syntax;
-#[composition_compat::component_interface(namespace = "ui", name = "syntax", version = 1, portable)]
+#[composition_compat::component_interface(
+    namespace = "ui",
+    name = "syntax",
+    version = 1,
+    portable
+)]
 impl Syntax {
     /// 仅用于生成合同与客户端；实例只提供最小语义文本。
     pub async fn highlight(

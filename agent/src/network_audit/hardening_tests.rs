@@ -31,7 +31,8 @@ fn unused_store_is_lazy_and_first_request_persists_before_admission() {
 #[test]
 fn reopen_marks_interruption_and_tightens_existing_record_permissions() {
     let root = tempfile::tempdir().unwrap();
-    let mut store = store::Store::open(Settings::default(), Some(root.path().into()));
+    let mut store =
+        store::Store::open(Settings::default(), Some(root.path().into()));
     store.begin(start()).unwrap();
     drop(store);
     #[cfg(unix)]
@@ -43,7 +44,8 @@ fn reopen_marks_interruption_and_tightens_existing_record_permissions() {
         )
         .unwrap();
     }
-    let mut store = store::Store::open(Settings::default(), Some(root.path().into()));
+    let mut store =
+        store::Store::open(Settings::default(), Some(root.path().into()));
     let page = store.page(0, 100).unwrap();
     assert_eq!(page.records[0].outcome, Some(Outcome::Interrupted));
     assert!(page.records[0].gap);

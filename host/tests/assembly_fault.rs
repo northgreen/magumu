@@ -1,6 +1,7 @@
 //! 装配层不能把清理失败的组件当作已安全卸载；状态和资源必须保持可诊断
 use composition_compat::{
-    Effect, Error, GuestContext, LocalExecutor, Result, Value, component_interface,
+    Effect, Error, GuestContext, LocalExecutor, Result, Value,
+    component_interface,
 };
 use composition_host::{Application, Component};
 use std::{cell::Cell, rc::Rc};
@@ -41,14 +42,17 @@ async fn reject_cleanup(live: Rc<Cell<usize>>) -> Result<()> {
     Err(Error::Script("resource cleanup rejected".into()))
 }
 #[tokio::test]
-async fn assembled_component_keeps_faulted_state_and_does_not_claim_resource_release() {
+async fn assembled_component_keeps_faulted_state_and_does_not_claim_resource_release()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
             app.start().await.unwrap();
             let live = Rc::new(Cell::new(0));
             let installed = app
-                .install::<FaultingResource>(FaultingResourceInputs { live: live.clone() })
+                .install::<FaultingResource>(FaultingResourceInputs {
+                    live: live.clone(),
+                })
                 .await
                 .unwrap();
             assert!(installed.retire().await.is_err());

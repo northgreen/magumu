@@ -84,7 +84,10 @@ impl Manager {
     }
     /// 将管理服务装配进 application 并返回共享管理器；装配错误返回 Protocol
     /// 不自动加载清单，服务与受管根最终由 Application 关闭回收
-    pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
+    pub async fn install(
+        application: Application,
+        tools: Tools,
+    ) -> Result<Rc<Self>> {
         if application
             .provider(composition_host::configuration::CONTROL)
             .await
@@ -96,7 +99,9 @@ impl Manager {
                 .map_err(bridge)?;
         }
         let manager = Rc::new(Self {
-            graph_authority: composition_host::graph::GraphAuthority::new(application.clone()),
+            graph_authority: composition_host::graph::GraphAuthority::new(
+                application.clone(),
+            ),
             trust: Default::default(),
             credential_protector: RefCell::new(None),
             client: RefCell::new(None),
@@ -119,7 +124,10 @@ impl Manager {
         Ok(manager)
     }
     /// 冻结启动实例设置；只提取 settings，不保存全局配置。
-    pub fn set_configuration(&self, document: &serde_json::Value) -> Result<()> {
+    pub fn set_configuration(
+        &self,
+        document: &serde_json::Value,
+    ) -> Result<()> {
         let mut settings = BTreeMap::new();
         for component in document
             .get("components")
@@ -127,7 +135,8 @@ impl Manager {
             .into_iter()
             .flatten()
         {
-            let (config, value) = configuration::discovery::component_envelope(component)?;
+            let (config, value) =
+                configuration::discovery::component_envelope(component)?;
             if let Some(value) = value {
                 settings.insert(config.name, value);
             }
@@ -163,12 +172,15 @@ impl Manager {
         provider.validate()?;
         if self.providers.borrow().contains_key(&provider.name) {
             return Err(Error::Configuration(
-                "Provider已存在；请使用/provider reload 名称重新判定环境".into(),
+                "Provider已存在；请使用/provider reload 名称重新判定环境"
+                    .into(),
             ));
         }
         // 工厂激活前拒绝覆盖已有动态模型，避免已发布候选与目录刷新自碰撞。
         for model in &provider.models {
-            let interface = magumu_agent::components::model::interface(&provider.model_id(model));
+            let interface = magumu_agent::components::model::interface(
+                &provider.model_id(model),
+            );
             if self
                 .application
                 .provider(&interface)
@@ -182,7 +194,9 @@ impl Manager {
         if let Some(protect) = self.credential_protector.borrow().clone() {
             protect(&provider)?;
         } else if provider.api_key_env.is_some() {
-            return Err(Error::Configuration("宿主未安装凭据脱敏登记器".into()));
+            return Err(Error::Configuration(
+                "宿主未安装凭据脱敏登记器".into(),
+            ));
         }
         magumu_agent::components::providers::install(
             &self.application,
@@ -218,7 +232,10 @@ impl Manager {
     }
     /// 按加载依赖排序并依次装配；循环依赖返回 Configuration
     /// 任一项失败立即停止，已提交的前序组件保留，不承诺整批回滚
-    pub async fn install_many(&self, manifests: Vec<ComponentConfig>) -> Result<()> {
+    pub async fn install_many(
+        &self,
+        manifests: Vec<ComponentConfig>,
+    ) -> Result<()> {
         let mut pending = manifests;
         while !pending.is_empty() {
             let interfaces = pending
@@ -232,7 +249,9 @@ impl Manager {
                         .iter()
                         .all(|required| !interfaces.contains(required))
                 })
-                .ok_or_else(|| Error::Configuration("组件清单存在循环依赖".into()))?;
+                .ok_or_else(|| {
+                    Error::Configuration("组件清单存在循环依赖".into())
+                })?;
             let config = pending.remove(position);
             self.load(config, None).await?;
         }
@@ -240,13 +259,17 @@ impl Manager {
     }
     /// 先装配 Backend/Adapter 及其递归加载依赖；不提前加载无关业务组件
     /// 错误和已提交前序项的保留规则与 install_many 一致
-    pub async fn install_prerequisites(&self, manifests: &[ComponentConfig]) -> Result<()> {
+    pub async fn install_prerequisites(
+        &self,
+        manifests: &[ComponentConfig],
+    ) -> Result<()> {
         let mut needed = manifests
             .iter()
             .filter(|module| {
                 matches!(
                     module.target,
-                    ComponentTarget::Adapter { .. } | ComponentTarget::Backend { .. }
+                    ComponentTarget::Adapter { .. }
+                        | ComponentTarget::Backend { .. }
                 )
             })
             .map(ComponentConfig::interface)
@@ -254,7 +277,8 @@ impl Manager {
         loop {
             let before = needed.len();
             for module in manifests {
-                if module.interfaces().iter().any(|name| needed.contains(name)) {
+                if module.interfaces().iter().any(|name| needed.contains(name))
+                {
                     needed.extend(native_assembly::load_dependencies(module));
                 }
             }
@@ -265,7 +289,9 @@ impl Manager {
         self.install_many(
             manifests
                 .iter()
-                .filter(|module| module.interfaces().iter().any(|name| needed.contains(name)))
+                .filter(|module| {
+                    module.interfaces().iter().any(|name| needed.contains(name))
+                })
                 .cloned()
                 .collect(),
         )
@@ -282,7 +308,8 @@ impl Manager {
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let mut document = Config::parse_document(&source)?;
         languages::resolve_reference(&self.application, &mut document).await?;
-        let (mut manifest, settings) = configuration::discovery::component_envelope(&document)?;
+        let (mut manifest, settings) =
+            configuration::discovery::component_envelope(&document)?;
         manifest.resolve(path.parent().unwrap_or(Path::new(".")));
         self.load_configured(manifest, Some(path), settings).await
     }
@@ -302,7 +329,11 @@ impl Manager {
             self.load(config, None).await
         }
     }
-    async fn load(&self, config: ComponentConfig, origin: Option<PathBuf>) -> Result<String> {
+    async fn load(
+        &self,
+        config: ComponentConfig,
+        origin: Option<PathBuf>,
+    ) -> Result<String> {
         let settings = self.settings.borrow().get(&config.name).cloned();
         self.load_configured(config, origin, settings).await
     }
@@ -339,7 +370,8 @@ impl Manager {
             })
         {
             return Err(Error::Configuration(
-                "Provider模型只能通过Adapter替换，不允许绕过Provider策略".into(),
+                "Provider模型只能通过Adapter替换，不允许绕过Provider策略"
+                    .into(),
             ));
         }
         let name = config.name.clone();
@@ -360,32 +392,38 @@ impl Manager {
                     .iter()
                     .any(|provided| config.interfaces().contains(provided))
         }) {
-            return Err(Error::Configuration("接口已由另一个受管模块提供".into()));
+            return Err(Error::Configuration(
+                "接口已由另一个受管模块提供".into(),
+            ));
         }
         let parent = if config.is_ui() {
-            Some(
-                self.ui
-                    .borrow()
-                    .clone()
-                    .ok_or_else(|| Error::Configuration("无界面模式不加载UI组件".into()))?,
-            )
+            Some(self.ui.borrow().clone().ok_or_else(|| {
+                Error::Configuration("无界面模式不加载UI组件".into())
+            })?)
         } else {
             None
         };
-        let publication =
-            transaction::CandidatePublication::prepare(&self.application, &config, parent.as_ref())
-                .await?;
-        let mut migrations =
-            migration::Migration::discover(&self.application, &config.interfaces())
-                .await
-                .map_err(bridge)?;
+        let publication = transaction::CandidatePublication::prepare(
+            &self.application,
+            &config,
+            parent.as_ref(),
+        )
+        .await?;
+        let mut migrations = migration::Migration::discover(
+            &self.application,
+            &config.interfaces(),
+        )
+        .await
+        .map_err(bridge)?;
         if !migrations.is_empty() && grant.is_none() {
             return Err(Error::Configuration(
                 "authority状态迁移需要显式full_product批准".into(),
             ));
         }
-        let backend_id =
-            configuration::discovery::backend_id(config.backend.as_str(), config.backend_version);
+        let backend_id = configuration::discovery::backend_id(
+            config.backend.as_str(),
+            config.backend_version,
+        );
         let backend = self
             .records
             .borrow()
@@ -393,8 +431,12 @@ impl Manager {
             .filter_map(|record| record.prepared.backend_options.as_ref())
             .find(|definition| definition.id == backend_id)
             .cloned();
-        configuration::discovery::check_backend_options(&config, backend.as_ref())?;
-        let candidate = configuration::discovery::discover(&config, settings.as_ref())?;
+        configuration::discovery::check_backend_options(
+            &config,
+            backend.as_ref(),
+        )?;
+        let candidate =
+            configuration::discovery::discover(&config, settings.as_ref())?;
         tracing::debug!(
             event = "manager_startup_stage",
             module = config.name,
@@ -408,7 +450,8 @@ impl Manager {
             .as_ref()
             .map(|candidate| candidate.source_sha256.clone());
         let official_code = official::expected_code(&config)?;
-        if let (Some(declared), Some(released)) = (&discovered_code, &official_code)
+        if let (Some(declared), Some(released)) =
+            (&discovered_code, &official_code)
             && declared != released
         {
             return Err(Error::Configuration(
@@ -420,7 +463,14 @@ impl Manager {
             .as_ref()
             .and_then(|candidate| candidate.adapter.clone());
         let configured = if let Some(candidate) = candidate {
-            Some(configuration::grant(&self.application, candidate, publication.view()).await?)
+            Some(
+                configuration::grant(
+                    &self.application,
+                    candidate,
+                    publication.view(),
+                )
+                .await?,
+            )
         } else {
             None
         };
@@ -540,9 +590,16 @@ impl Manager {
         }
         Ok(format!("组件 {name} 已加载"))
     }
-    async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
+    async fn register(
+        &self,
+        config: &ComponentConfig,
+    ) -> Result<Option<Registration>> {
         if let ComponentTarget::Model { alias } = &config.target {
-            magumu_agent::components::model_directory::declare(&self.application, alias).await?;
+            magumu_agent::components::model_directory::declare(
+                &self.application,
+                alias,
+            )
+            .await?;
         }
         if let ComponentTarget::Tool { spec } = &config.target {
             let registration = self
@@ -564,12 +621,20 @@ impl Manager {
             .remove(name)
             .ok_or_else(|| Error::Unknown(format!("组件：{name}")))?;
         record.registration.take();
-        if let Err(error) = self.application.retire(record.id).await.map_err(bridge) {
+        if let Err(error) =
+            self.application.retire(record.id).await.map_err(bridge)
+        {
             self.records.borrow_mut().insert(name.into(), record);
             return Err(error);
         }
-        let directory = if let ComponentTarget::Model { alias } = &record.prepared.config.target {
-            magumu_agent::components::model_directory::remove(&self.application, alias).await
+        let directory = if let ComponentTarget::Model { alias } =
+            &record.prepared.config.target
+        {
+            magumu_agent::components::model_directory::remove(
+                &self.application,
+                alias,
+            )
+            .await
         } else {
             Ok(())
         };
@@ -585,10 +650,11 @@ impl Manager {
                 .borrow_mut()
                 .push((record.prepared.config.name, library.downgrade()));
         }
-        self.retained
-            .borrow_mut()
-            .retain(|(_, library)| library.upgrade()
-                .is_some_and(|code| code.live_instances() != 0));
+        self.retained.borrow_mut().retain(|(_, library)| {
+            library
+                .upgrade()
+                .is_some_and(|code| code.live_instances() != 0)
+        });
     }
     /// 以实际内核快照返回受管项和存活代码租约；不解析不透明 FiberId
     /// 状态查询失败返回 Protocol，已从内核移出的项显示 Removed/无 epoch
@@ -602,15 +668,20 @@ impl Manager {
             .values()
             .filter_map(|record| record.prepared.library.clone())
             .collect::<Vec<_>>();
-        libraries.extend(self.retained.borrow().iter()
-            .filter_map(|(_, code)| code.upgrade()));
+        libraries.extend(
+            self.retained
+                .borrow()
+                .iter()
+                .filter_map(|(_, code)| code.upgrade()),
+        );
         for library in libraries {
             library.drain().await.map_err(bridge)?;
         }
-        self.retained
-            .borrow_mut()
-            .retain(|(_, library)| library.upgrade()
-                .is_some_and(|code| code.live_instances() != 0));
+        self.retained.borrow_mut().retain(|(_, library)| {
+            library
+                .upgrade()
+                .is_some_and(|code| code.live_instances() != 0)
+        });
         let modules = self
             .records
             .borrow()
@@ -626,9 +697,10 @@ impl Manager {
                     name: name.clone(),
                     interface: record.prepared.config.interface(),
                     id: format!("{:?}", record.id),
-                    state: fiber.map_or(inventory::ModuleState::Removed, |fiber| {
-                        inventory::ModuleState::from(fiber.state)
-                    }),
+                    state: fiber
+                        .map_or(inventory::ModuleState::Removed, |fiber| {
+                            inventory::ModuleState::from(fiber.state)
+                        }),
                     epoch: fiber.map(|fiber| fiber.epoch),
                     native_instances,
                 }
@@ -638,13 +710,20 @@ impl Manager {
             .retained
             .borrow()
             .iter()
-            .filter_map(|(name, library)| Some(inventory::RetainedCode {
-                name: name.clone(),
-                native_instances: library.upgrade()?.live_instances(),
-            }))
+            .filter_map(|(name, library)| {
+                Some(inventory::RetainedCode {
+                    name: name.clone(),
+                    native_instances: library.upgrade()?.live_instances(),
+                })
+            })
             .collect::<Vec<_>>();
         Ok(inventory::Inventory {
-            providers: self.provider_inventory.borrow().values().cloned().collect(),
+            providers: self
+                .provider_inventory
+                .borrow()
+                .values()
+                .cloned()
+                .collect(),
             modules,
             retained_code: retained,
         })

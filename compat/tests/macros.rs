@@ -41,13 +41,17 @@ impl PolicyService {
         Ok(Limits::from_value(value)?.value)
     }
 }
-const POLICY: composition_core::Key<PolicyService> = composition_core::Key::new("policy");
+const POLICY: composition_core::Key<PolicyService> =
+    composition_core::Key::new("policy");
 struct PolicyActivation;
 impl composition_core::Activation for PolicyActivation {
     fn next(
         &mut self,
         ctx: composition_core::Context,
-    ) -> composition_core::BoxFuture<'_, composition_core::Result<composition_core::Step>> {
+    ) -> composition_core::BoxFuture<
+        '_,
+        composition_core::Result<composition_core::Step>,
+    > {
         Box::pin(async move {
             ctx.provide(POLICY, PolicyService).await?;
             Ok(composition_core::Step::done())
@@ -61,7 +65,10 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
             let ex = LocalExecutor::new();
             let interfaces = Interfaces::default();
             let name = interfaces
-                .bind_native_with::<PolicyService, Limits>(POLICY, ex.dispatcher())
+                .bind_native_with::<PolicyService, Limits>(
+                    POLICY,
+                    ex.dispatcher(),
+                )
                 .unwrap();
             let loader = Loader::new(ex.clone(), interfaces);
             let rt = Runtime::new_local();
@@ -110,7 +117,11 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
             base.update_intercept(POLICY, Limits { value: 7 }).unwrap();
             assert_eq!(client.inspect().await.unwrap(), 7);
             let derived = ctx
-                .intercept(&base, &name, Limits { value: 3 }.into_value().unwrap())
+                .intercept(
+                    &base,
+                    &name,
+                    Limits { value: 3 }.into_value().unwrap(),
+                )
                 .unwrap();
             let slot = Rc::new(RefCell::new(None));
             let saved = slot.clone();
@@ -130,8 +141,10 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
                             let name = interface.clone();
                             Box::pin(async move {
                                 let object = ctx.require_object(&name).await?;
-                                let client = PolicyServiceClient::new(object, ctx)?;
-                                *saved.borrow_mut() = Some(client.inspect().await?);
+                                let client =
+                                    PolicyServiceClient::new(object, ctx)?;
+                                *saved.borrow_mut() =
+                                    Some(client.inspect().await?);
                                 Ok(Effect::read(Value::Null))
                             })
                         },
@@ -150,13 +163,17 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
         })
         .await;
 }
-const NATIVE_ECHO: composition_core::Key<Echo> = composition_core::Key::new("native.echo");
+const NATIVE_ECHO: composition_core::Key<Echo> =
+    composition_core::Key::new("native.echo");
 struct NativeActivation;
 impl composition_core::Activation for NativeActivation {
     fn next(
         &mut self,
         ctx: composition_core::Context,
-    ) -> composition_core::BoxFuture<'_, composition_core::Result<composition_core::Step>> {
+    ) -> composition_core::BoxFuture<
+        '_,
+        composition_core::Result<composition_core::Step>,
+    > {
         Box::pin(async move {
             ctx.provide(NATIVE_ECHO, Echo).await?;
             Ok(composition_core::Step::done())
@@ -178,7 +195,8 @@ async fn existing_typed_key_is_not_duplicated_for_dynamic_consumers() {
                 .insert(
                     composition_core::Component::new(
                         "existing-native",
-                        composition_core::ComponentSpec::new().provide(NATIVE_ECHO),
+                        composition_core::ComponentSpec::new()
+                            .provide(NATIVE_ECHO),
                         || NativeActivation,
                     ),
                     View::default(),
@@ -272,7 +290,8 @@ async fn typed_and_dynamic_clients_resolve_the_same_registered_object() {
                     move |ctx, _| {
                         let local = local.clone();
                         Box::pin(async move {
-                            let object = Rc::new(Echo).export(&local, ctx.clone())?;
+                            let object =
+                                Rc::new(Echo).export(&local, ctx.clone())?;
                             ctx.provide_object(&local, object).await?;
                             Ok(Effect::read(Value::Null))
                         })
@@ -297,14 +316,16 @@ async fn typed_and_dynamic_clients_resolve_the_same_registered_object() {
                         let interface = interface.clone();
                         Box::pin(async move {
                             let object = ctx.require_object(&interface).await?;
-                            let client = EchoClient::new(object.clone(), ctx.clone())?;
+                            let client =
+                                EchoClient::new(object.clone(), ctx.clone())?;
                             let output = client
                                 .echo(Options {
                                     title: "same object".into(),
                                     count: 7,
                                 })
                                 .await?;
-                            *slot.borrow_mut() = Some((object.identity(), output));
+                            *slot.borrow_mut() =
+                                Some((object.identity(), output));
                             Ok(Effect::read(Value::Null))
                         })
                     },

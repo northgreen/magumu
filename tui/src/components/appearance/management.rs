@@ -88,7 +88,11 @@ impl Appearance {
     }
 
     /// 验证名称和注册代次；失败保留完整旧状态
-    pub async fn configure(&self, expected: u64, settings: ThemeSettings) -> Result<u64> {
+    pub async fn configure(
+        &self,
+        expected: u64,
+        settings: ThemeSettings,
+    ) -> Result<u64> {
         let (base, token) = if settings.theme == "frappe" {
             (
                 theme_provider::builtin_theme("frappe").map_err(foreign)?,
@@ -98,13 +102,14 @@ impl Appearance {
             (self.state.borrow().provider_theme.clone(), None)
         } else {
             let state = self.state.borrow();
-            let entry = state
-                .registered
-                .get(&settings.theme)
-                .ok_or_else(|| foreign(format!("未知主题：{}", settings.theme)))?;
+            let entry =
+                state.registered.get(&settings.theme).ok_or_else(|| {
+                    foreign(format!("未知主题：{}", settings.theme))
+                })?;
             (entry.definition.clone(), Some(entry.token))
         };
-        let (theme, resolved) = self.compile_candidate(expected, base, &settings).await?;
+        let (theme, resolved) =
+            self.compile_candidate(expected, base, &settings).await?;
         // 编译期间退役或重注册的主题不能发布旧配色
         let mut state = self.state.borrow_mut();
         let actual_token = state
@@ -151,7 +156,11 @@ impl Appearance {
     }
 
     /// 重新编译当前注册定义；旧控制接口的provider模式保持原刷新语义
-    pub async fn reload(&self, application: &Application, parent: &GuestContext) -> Result<u64> {
+    pub async fn reload(
+        &self,
+        application: &Application,
+        parent: &GuestContext,
+    ) -> Result<u64> {
         let settings = self.state.borrow().settings.clone();
         if settings.theme != "provider" {
             return self.configure(self.theme().revision, settings).await;
@@ -177,7 +186,9 @@ impl Appearance {
             attempted_provider: state.source.map(|id| format!("{id:?}")),
             attempted_provider_revision: state.provider_revision,
             source_error: state.source_error.clone(),
-            effective_color_mode: self.terminal.resolve(state.settings.color_mode),
+            effective_color_mode: self
+                .terminal
+                .resolve(state.settings.color_mode),
             theme: state.theme.clone(),
             diagnostics: diagnostics(&state),
         }
@@ -237,7 +248,9 @@ impl ThemeManager {
             .map_err(Into::into))
     }
     /// 重新读取当前定义，失败保留旧画面
-    pub async fn reload(&self) -> Result<std::result::Result<u64, ThemeFailure>> {
+    pub async fn reload(
+        &self,
+    ) -> Result<std::result::Result<u64, ThemeFailure>> {
         Ok(self
             .appearance
             .reload(&self.application, &self.owner)
@@ -265,7 +278,8 @@ fn diagnostics(state: &State) -> Vec<GroupDiagnostic> {
         .into_iter()
         .map(|(group, declarations)| {
             let assigned = state.resolved.assigned(&group);
-            let source = if state.settings.overrides.groups.contains_key(&group) {
+            let source = if state.settings.overrides.groups.contains_key(&group)
+            {
                 "override"
             } else if !assigned {
                 "missing"

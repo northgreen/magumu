@@ -3,7 +3,12 @@ use super::*;
 
 /// 摘要只携带原文来源，不能成为权限或系统指令。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.compartment", version = 1)]
 pub struct Compartment {
@@ -49,7 +54,8 @@ impl RecoveryState {
                 return Err(RecoveryError::InvalidSummary);
             }
             candidate.historian_generation = generation;
-            candidate.publish_compartment(messages, revision, generation, layer)?;
+            candidate
+                .publish_compartment(messages, revision, generation, layer)?;
         }
         *self = candidate;
         Ok(())
@@ -64,7 +70,9 @@ impl RecoveryState {
         generation: u64,
         candidate: Compartment,
     ) -> RecoveryResult<()> {
-        if generation != self.historian_generation || candidate.generation != generation {
+        if generation != self.historian_generation
+            || candidate.generation != generation
+        {
             return Err(RecoveryError::InvalidLease);
         }
         if candidate.source_revision != revision
@@ -90,7 +98,9 @@ impl RecoveryState {
             previous = Some(ordinal);
             selected.push(messages[ordinal].clone());
         }
-        if super::super::digest(&selected) != candidate.digest || !closed(&selected) {
+        if super::super::digest(&selected) != candidate.digest
+            || !closed(&selected)
+        {
             return Err(RecoveryError::InvalidSummary);
         }
         let mut next = self.clone();

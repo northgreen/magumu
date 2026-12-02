@@ -1,7 +1,9 @@
 //! native完整组件只改变部署入口，清单、权限和候选提交仍由Manager负责。
 use super::*;
 use composition_compat::{CapabilityGrant, ExportObject, Interfaces};
-use composition_compat::{assembly::AssemblyDefinition, portable::factory::ComponentModule};
+use composition_compat::{
+    assembly::AssemblyDefinition, portable::factory::ComponentModule,
+};
 use composition_host::{PreparedAssembly, Scope};
 use composition_native::NativeLibrary;
 
@@ -36,7 +38,8 @@ pub(super) async fn prepare(
         .scope_root(format!("module.code:{}", config.name), vec![])
         .await
         .map_err(bridge)?;
-    let factory = prepare_factory(app, &library, &module_scope, definition, inputs);
+    let factory =
+        prepare_factory(app, &library, &module_scope, definition, inputs);
     let prepared = factory.await?.retain(module_scope.clone());
     prepared
         .register_contracts(&app.interfaces())
@@ -78,7 +81,12 @@ async fn prepare_factory(
         .map_err(bridge)?;
     let expected = Some(definition);
     let prepared = app
-        .prepare_component_module_checked(object, caller.context(), inputs, expected)
+        .prepare_component_module_checked(
+            object,
+            caller.context(),
+            inputs,
+            expected,
+        )
         .await;
     caller.close().await.map_err(bridge)?;
     prepared.map_err(bridge)

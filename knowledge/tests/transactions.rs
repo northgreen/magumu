@@ -146,7 +146,13 @@ fn vector_generation_content_updates_and_archival_invalidate_hits() {
             .is_empty()
     );
     assert_eq!(
-        db.index_vector("reader", entry.id, 1, &embedding.identity(), &[1., 0.]),
+        db.index_vector(
+            "reader",
+            entry.id,
+            1,
+            &embedding.identity(),
+            &[1., 0.]
+        ),
         Err(Error::Conflict)
     );
     db.transition("reader", entry.id, 2, EntryState::Archived)
@@ -157,7 +163,13 @@ fn vector_generation_content_updates_and_archival_invalidate_hits() {
             .is_empty()
     );
     assert_eq!(
-        db.index_vector("reader", entry.id, 3, &embedding.identity(), &[1., 0.]),
+        db.index_vector(
+            "reader",
+            entry.id,
+            3,
+            &embedding.identity(),
+            &[1., 0.]
+        ),
         Err(Error::Conflict)
     );
 }
@@ -221,7 +233,9 @@ fn smart_note_state_changes_and_chinese_exact_search() {
     let draft = Draft {
         kind: EntryKind::Note {
             session: Some("worktree-a".into()),
-            condition: Some(r#"{"checker":"issue_closed","arguments":{"id":"12"}}"#.into()),
+            condition: Some(
+                r#"{"checker":"issue_closed","arguments":{"id":"12"}}"#.into(),
+            ),
         },
         content: "检查组件契约完成情况".into(),
         sources: vec![source()],
@@ -268,7 +282,11 @@ fn schema_future_version_and_invalid_drafts_are_rejected() {
     raw.pragma_update(None, "user_version", 4).unwrap();
     drop(raw);
     assert!(matches!(
-        KnowledgeStore::open(&path, project(), Rc::new(Authority(Cell::new(true)))),
+        KnowledgeStore::open(
+            &path,
+            project(),
+            Rc::new(Authority(Cell::new(true)))
+        ),
         Err(Error::Invalid(_))
     ));
     let (db, _) = store(&dir.path().join("db"));
@@ -303,11 +321,13 @@ impl SourceAuthority for AnyRevision {
 fn source_tombstone_blocks_new_digest_and_revision_even_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = KnowledgeStore::open(&path, project(), Rc::new(AnyRevision)).unwrap();
+    let store =
+        KnowledgeStore::open(&path, project(), Rc::new(AnyRevision)).unwrap();
     store.write("reader", memory("original")).unwrap();
     store.delete_source("reader", &source()).unwrap();
     drop(store);
-    let store = KnowledgeStore::open(&path, project(), Rc::new(AnyRevision)).unwrap();
+    let store =
+        KnowledgeStore::open(&path, project(), Rc::new(AnyRevision)).unwrap();
     let mut draft = memory("future source content");
     draft.sources[0].revision = 42;
     draft.sources[0].digest = "sha256:new-bytes".into();

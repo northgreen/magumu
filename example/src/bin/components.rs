@@ -4,7 +4,8 @@
 //! 差别只在装配：手动方式显式声明并解析依赖，声明式方式由 inject 生成。
 //! 运行 cargo run -p example --bin components；无网络、配置文件或用户数据。
 use composition_compat::{
-    ExportObject, GuestContext, LocalExecutor, Object, Result, component_interface,
+    ExportObject, GuestContext, LocalExecutor, Object, Result,
+    component_interface,
 };
 use composition_host::{Application, Component, Service};
 use std::rc::Rc;
@@ -39,7 +40,11 @@ struct Greeter {
 #[component_interface(namespace = "demo", name = "greeter", version = 1)]
 impl Greeter {
     /// 使用实际 caller 调用依赖，不把调用资源记在装配者名下。
-    pub async fn greet(&self, caller: GuestContext, name: String) -> Result<String> {
+    pub async fn greet(
+        &self,
+        caller: GuestContext,
+        name: String,
+    ) -> Result<String> {
         self.echo
             .in_context(caller)
             .echo(format!("{}，{name}", self.prefix))
@@ -62,7 +67,13 @@ async fn run_manual() -> Result<()> {
         .provide_with(
             Greeter::contract(),
             vec![Echo::interface_id().key()],
-            |owner, executor| Box::pin(create_greeter_manually(owner, executor, "你好".into())),
+            |owner, executor| {
+                Box::pin(create_greeter_manually(
+                    owner,
+                    executor,
+                    "你好".into(),
+                ))
+            },
         )
         .await?;
 
@@ -78,7 +89,10 @@ async fn run_manual() -> Result<()> {
     close_application(&application).await
 }
 
-async fn install_echo_manually(application: &Application, prefix: String) -> Result<Service> {
+async fn install_echo_manually(
+    application: &Application,
+    prefix: String,
+) -> Result<Service> {
     application
         .provide(Echo::contract(), move |owner, executor| {
             Box::pin(create_echo_manually(owner, executor, prefix.clone()))
@@ -143,7 +157,10 @@ async fn run_declarative() -> Result<()> {
 
 // 第四部分：两种方式使用相同客户端、代次检查和清理机制。
 
-async fn call_greeter(application: &Application, expected: &str) -> Result<Object> {
+async fn call_greeter(
+    application: &Application,
+    expected: &str,
+) -> Result<Object> {
     // 调用方只被授予 Greeter，不直接取得 Echo 实现或修改其状态。
     let name = Greeter::interface_id().key();
     let caller = application
@@ -160,7 +177,10 @@ async fn call_greeter(application: &Application, expected: &str) -> Result<Objec
     Ok(object)
 }
 
-async fn verify_old_object_is_stale(application: &Application, original: Object) -> Result<()> {
+async fn verify_old_object_is_stale(
+    application: &Application,
+    original: Object,
+) -> Result<()> {
     let name = Greeter::interface_id().key();
     let caller = application
         .scope("example.stale-check", vec![name.clone()])
@@ -173,7 +193,9 @@ async fn verify_old_object_is_stale(application: &Application, original: Object)
     let error = old_client.greet("旧调用".into()).await.unwrap_err();
     assert!(matches!(
         error,
-        composition_compat::Error::Core(composition_core::Error::StaleActivation)
+        composition_compat::Error::Core(
+            composition_core::Error::StaleActivation
+        )
     ));
     println!("提供者已替换：旧 Greeter 对象拒绝调用，新绑定可正常使用");
     caller.close().await

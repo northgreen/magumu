@@ -4,7 +4,10 @@ use std::{collections::BTreeSet, ops::Range};
 
 /// 保留最后一个含墓碑的完整工具组之后的闭合范围。
 /// 不拼接不连续来源，也不把删除占位符当作可发布的原文摘要来源。
-pub(super) fn available_range(session: &Session, end: usize) -> RecoveryResult<Range<usize>> {
+pub(super) fn available_range(
+    session: &Session,
+    end: usize,
+) -> RecoveryResult<Range<usize>> {
     if end > session.messages.len() {
         return Err(RecoveryError::InvalidSummary);
     }

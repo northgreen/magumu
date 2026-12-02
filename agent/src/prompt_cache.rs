@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 
 mod responses;
 pub use responses::{
-    ResponsesCacheMode, ResponsesCacheOptions, ResponsesCachePolicy, ResponsesCacheTtl,
+    ResponsesCacheMode, ResponsesCacheOptions, ResponsesCachePolicy,
+    ResponsesCacheTtl,
 };
 
 #[cfg(test)]
@@ -18,7 +19,9 @@ mod responses_tests;
 mod tests;
 
 /// 客户端请求的缓存保留策略；默认请求24小时长期保留。
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheRetention {
     /// 不发送缓存键、保留期或显式断点。
@@ -30,7 +33,9 @@ pub enum CacheRetention {
     Long,
 }
 /// 缓存键兼容策略；未知代理只有显式 enabled 才发送非通用参数。
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheKeyMode {
     /// 仅自动识别官方 OpenAI 主机。
@@ -42,7 +47,9 @@ pub enum CacheKeyMode {
     Disabled,
 }
 /// 内置 Chat Completions/Responses Adapter 的严格缓存选项。
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 #[schemars(transform = responses_constraints)]
 pub struct PromptCacheConfig {
@@ -142,7 +149,9 @@ impl ModelUsage {
         if !value.is_object() {
             return Err(Error::Protocol("模型usage必须为对象".into()));
         }
-        if value.get("prompt_tokens").is_none() && value.get("completion_tokens").is_none() {
+        if value.get("prompt_tokens").is_none()
+            && value.get("completion_tokens").is_none()
+        {
             return Ok(None);
         }
         let input = counter(value.get("prompt_tokens"))?.unwrap_or(0);
@@ -161,7 +170,8 @@ impl ModelUsage {
             })
             .or_else(|| value.get("cached_tokens").filter(|v| !v.is_null()));
         let cache_read = counter(read)?;
-        let cache_write = counter(details.and_then(|v| v.get("cache_write_tokens")))?;
+        let cache_write =
+            counter(details.and_then(|v| v.get("cache_write_tokens")))?;
         let usage = Self {
             input,
             output,
@@ -181,15 +191,19 @@ fn counter(value: Option<&Value>) -> Result<Option<u64>> {
     value
         .filter(|value| !value.is_null())
         .map(|value| {
-            value
-                .as_u64()
-                .ok_or_else(|| Error::Protocol("模型用量必须为非负u64整数".into()))
+            value.as_u64().ok_or_else(|| {
+                Error::Protocol("模型用量必须为非负u64整数".into())
+            })
         })
         .transpose()
 }
 /// 持久项目域、Session 与用途生成不含原文的稳定请求身份。
 /// 空项目域不猜测身份，直接调用者也可不提供缓存会话。
-pub fn prompt_cache_scope(project: &str, session: u64, purpose: &str) -> Option<String> {
+pub fn prompt_cache_scope(
+    project: &str,
+    session: u64,
+    purpose: &str,
+) -> Option<String> {
     if project.is_empty() {
         return None;
     }
@@ -214,8 +228,11 @@ impl PromptCacheConfig {
         let config: Self = options
             .get("prompt_cache")
             .map(|value| {
-                serde_json::from_value(value.clone())
-                    .map_err(|error| Error::Configuration(format!("无效Prompt Cache配置：{error}")))
+                serde_json::from_value(value.clone()).map_err(|error| {
+                    Error::Configuration(format!(
+                        "无效Prompt Cache配置：{error}"
+                    ))
+                })
             })
             .unwrap_or_else(|| Ok(Self::default()))?;
         config.validate_responses(true)?;
@@ -249,8 +266,8 @@ impl PromptCacheConfig {
             let model = body["model"].as_str().unwrap_or("");
             body["prompt_cache_key"] = json!(digest(&[provider, model, scope]));
         }
-        let long =
-            matches!(self.retention, CacheRetention::Long) && (self.long_retention || official);
+        let long = matches!(self.retention, CacheRetention::Long)
+            && (self.long_retention || official);
         if long && !self.anthropic_control {
             body["prompt_cache_retention"] = json!("24h");
         }
@@ -266,15 +283,18 @@ impl PromptCacheConfig {
                 tool["cache_control"] = control.clone();
             }
             if let Some(messages) = body["messages"].as_array_mut() {
-                if let Some(message) = messages
-                    .iter_mut()
-                    .find(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
-                {
+                if let Some(message) = messages.iter_mut().find(|m| {
+                    matches!(m["role"].as_str(), Some("system" | "developer"))
+                }) {
                     mark_text(message, &control);
                 }
                 if let Some(message) = messages.iter_mut().rev().find(|m| {
-                    matches!(m["role"].as_str(), Some("user" | "assistant" | "tool"))
-                        && m["content"].as_str().is_some_and(|text| !text.is_empty())
+                    matches!(
+                        m["role"].as_str(),
+                        Some("user" | "assistant" | "tool")
+                    ) && m["content"]
+                        .as_str()
+                        .is_some_and(|text| !text.is_empty())
                 }) {
                     mark_text(message, &control);
                 }
@@ -299,7 +319,9 @@ impl PromptCacheConfig {
     }
 }
 fn mark_text(message: &mut Value, control: &Value) {
-    if let Some(text) = message["content"].as_str().filter(|text| !text.is_empty()) {
+    if let Some(text) =
+        message["content"].as_str().filter(|text| !text.is_empty())
+    {
         message["content"] = json!([{
             "type":"text", "text":text, "cache_control":control
         }]);

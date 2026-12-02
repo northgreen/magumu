@@ -7,9 +7,9 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     if standard::selected(schema) {
         return standard::compile(schema).map(|_| ());
     }
-    let obj = schema
-        .as_object()
-        .ok_or_else(|| Error::Configuration("schema must be an object".into()))?;
+    let obj = schema.as_object().ok_or_else(|| {
+        Error::Configuration("schema must be an object".into())
+    })?;
     for key in obj.keys() {
         if ![
             "$schema",
@@ -57,12 +57,13 @@ pub fn check_schema(schema: &Value) -> Result<()> {
         ));
     }
     if let Some(examples) = obj.get("examples") {
-        let examples = examples
-            .as_array()
-            .ok_or_else(|| Error::Configuration("schema examples must be array".into()))?;
+        let examples = examples.as_array().ok_or_else(|| {
+            Error::Configuration("schema examples must be array".into())
+        })?;
         for example in examples {
-            validate_at(schema, example, "examples")
-                .map_err(|_| Error::Configuration("invalid schema example".into()))?;
+            validate_at(schema, example, "examples").map_err(|_| {
+                Error::Configuration("invalid schema example".into())
+            })?;
         }
     }
     for (key, allowed) in [
@@ -86,7 +87,9 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     if let Some(properties) = obj.get("properties") {
         for s in properties
             .as_object()
-            .ok_or_else(|| Error::Configuration("properties must be object".into()))?
+            .ok_or_else(|| {
+                Error::Configuration("properties must be object".into())
+            })?
             .values()
         {
             check_schema(s)?;
@@ -97,14 +100,15 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     }
     if let Some(required) = obj.get("required") {
         let mut seen = std::collections::BTreeSet::new();
-        for field in required
-            .as_array()
-            .ok_or_else(|| Error::Configuration("required must be array".into()))?
-        {
-            let field = field
-                .as_str()
-                .ok_or_else(|| Error::Configuration("required entries must be strings".into()))?;
-            if !seen.insert(field) || obj.get("properties").and_then(|p| p.get(field)).is_none() {
+        for field in required.as_array().ok_or_else(|| {
+            Error::Configuration("required must be array".into())
+        })? {
+            let field = field.as_str().ok_or_else(|| {
+                Error::Configuration("required entries must be strings".into())
+            })?;
+            if !seen.insert(field)
+                || obj.get("properties").and_then(|p| p.get(field)).is_none()
+            {
                 return Err(Error::Configuration(
                     "duplicate or undeclared required property".into(),
                 ));
@@ -151,7 +155,9 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     }
     if let Some(values) = obj.get("enum").and_then(Value::as_array) {
         for (index, value) in values.iter().enumerate() {
-            if values[..index].contains(value) || validate_at(schema, value, "enum").is_err() {
+            if values[..index].contains(value)
+                || validate_at(schema, value, "enum").is_err()
+            {
                 return Err(Error::Configuration(
                     "duplicate or invalid enum entry".into(),
                 ));
@@ -169,7 +175,8 @@ pub fn validate(schema: &Value, value: &Value) -> Result<()> {
     validate_at(schema, value, "$")
 }
 fn validate_at(s: &Value, v: &Value, path: &str) -> Result<()> {
-    let fail = || Error::InvalidArguments(format!("value at {path} violates schema"));
+    let fail =
+        || Error::InvalidArguments(format!("value at {path} violates schema"));
     let valid = match s["type"].as_str() {
         Some("object") => v.is_object(),
         Some("array") => v.is_array(),

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 pub(super) struct ContractObject(pub Contract);
 impl<'de> Deserialize<'de> for ContractObject {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
         decode(deserializer).map(Self)
     }
 }
@@ -46,13 +48,19 @@ struct MethodFields {
 impl From<MethodFields> for Method {
     fn from(fields: MethodFields) -> Self {
         Self {
-            arguments: fields.arguments.into_iter().map(|shape| shape.0).collect(),
+            arguments: fields
+                .arguments
+                .into_iter()
+                .map(|shape| shape.0)
+                .collect(),
             output: fields.output.0,
         }
     }
 }
 
-pub(super) fn decode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Contract, D::Error> {
+pub(super) fn decode<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Contract, D::Error> {
     let fields: ContractFields = object(deserializer)?;
     Ok(Contract {
         interface: fields.interface.0.into(),
@@ -67,7 +75,9 @@ pub(super) fn decode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Contr
 
 pub(super) struct ShapeObject(pub Shape);
 impl<'de> Deserialize<'de> for ShapeObject {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
         let shape: ShapeFields = object(deserializer)?;
         Ok(Self(shape.into()))
     }
@@ -105,7 +115,9 @@ struct FloatFields {
     bits: u8,
 }
 
-fn shape_fields(fields: BTreeMap<String, ShapeObject>) -> BTreeMap<String, Shape> {
+fn shape_fields(
+    fields: BTreeMap<String, ShapeObject>,
+) -> BTreeMap<String, Shape> {
     fields
         .into_iter()
         .map(|(key, shape)| (key, shape.0))
@@ -121,7 +133,9 @@ impl From<ShapeFields> for Shape {
                 signed: fields.signed,
                 bits: fields.bits,
             },
-            ShapeFields::Float(Object(fields)) => Self::Float { bits: fields.bits },
+            ShapeFields::Float(Object(fields)) => {
+                Self::Float { bits: fields.bits }
+            }
             ShapeFields::String => Self::String,
             ShapeFields::Bytes => Self::Bytes,
             ShapeFields::List(shape) => Self::List(Box::new(shape.0)),
@@ -144,6 +158,8 @@ pub(super) fn interface<'de, D: Deserializer<'de>>(
     object::<_, InterfaceFields>(deserializer).map(Into::into)
 }
 
-pub(super) fn method<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Method, D::Error> {
+pub(super) fn method<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Method, D::Error> {
     object::<_, MethodFields>(deserializer).map(Into::into)
 }

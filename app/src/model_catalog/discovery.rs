@@ -41,35 +41,43 @@ pub fn discover(source: Option<&Path>) -> Result<Discovery> {
         return Err(Error::Configuration("Pi --source 路径不存在".into()));
     }
     let home =
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from);
     let agent = std::env::var_os("PI_CODING_AGENT_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .map(|path| expand_home(path, home.as_deref()))
         .or_else(|| home.as_ref().map(|home| home.join(".pi/agent")));
-    if let Some(root) = std::env::var_os("PI_PACKAGE_DIR").filter(|value| !value.is_empty()) {
+    if let Some(root) =
+        std::env::var_os("PI_PACKAGE_DIR").filter(|value| !value.is_empty())
+    {
         let root = expand_home(PathBuf::from(root), home.as_deref());
         let metadata = read_json(&root.join("package.json"))?;
-        let configured_agent =
-            if std::env::var_os("PI_CODING_AGENT_DIR").is_some_and(|value| !value.is_empty()) {
-                agent
-            } else {
-                home.as_ref().map(|home| {
-                    home.join(metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"))
-                        .join("agent")
-                })
-            };
+        let configured_agent = if std::env::var_os("PI_CODING_AGENT_DIR")
+            .is_some_and(|value| !value.is_empty())
+        {
+            agent
+        } else {
+            home.as_ref().map(|home| {
+                home.join(
+                    metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"),
+                )
+                .join("agent")
+            })
+        };
         // Pi显式包目录（包括Nix/Guix）优先于PATH，且不执行包中的任何代码。
         return package(&root, configured_agent.as_deref());
     }
     let mut candidates = BTreeSet::new();
     if let Some(paths) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&paths) {
-            let executable = directory.join(if cfg!(windows) { "pi.cmd" } else { "pi" });
+            let executable =
+                directory.join(if cfg!(windows) { "pi.cmd" } else { "pi" });
             if let Ok(real) = executable.canonicalize() {
                 for ancestor in real.ancestors().skip(1).take(7) {
                     if ancestor.join("package.json").is_file()
-                        && let Ok(meta) = read_json(&ancestor.join("package.json"))
+                        && let Ok(meta) =
+                            read_json(&ancestor.join("package.json"))
                         && meta["name"].as_str().is_some_and(is_pi_package)
                     {
                         candidates.insert(ancestor.to_path_buf());
@@ -105,15 +113,18 @@ pub fn discover(source: Option<&Path>) -> Result<Discovery> {
     }
     if let Some(package_path) = candidates.first() {
         let metadata = read_json(&package_path.join("package.json"))?;
-        let agent =
-            if std::env::var_os("PI_CODING_AGENT_DIR").is_some_and(|value| !value.is_empty()) {
-                agent
-            } else {
-                home.as_ref().map(|home| {
-                    home.join(metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"))
-                        .join("agent")
-                })
-            };
+        let agent = if std::env::var_os("PI_CODING_AGENT_DIR")
+            .is_some_and(|value| !value.is_empty())
+        {
+            agent
+        } else {
+            home.as_ref().map(|home| {
+                home.join(
+                    metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"),
+                )
+                .join("agent")
+            })
+        };
         return package(package_path, agent.as_deref());
     }
     if let Some(agent) = agent {
@@ -145,7 +156,8 @@ fn agent_directory(path: &Path) -> Result<Discovery> {
     let custom = present(path.join("models.json"));
     if cache.is_none() && custom.is_none() {
         return Err(Error::Configuration(
-            "未发现 Pi 安装、models-store.json 或 models.json；未下载任何数据".into(),
+            "未发现 Pi 安装、models-store.json 或 models.json；未下载任何数据"
+                .into(),
         ));
     }
     Ok(Discovery {
@@ -179,14 +191,17 @@ fn package(path: &Path, agent: Option<&Path>) -> Result<Discovery> {
                 .unwrap_or(path)
                 .to_path_buf(),
         ] {
-            let candidate = modules.join(scope).join("pi-ai/dist/providers/data");
+            let candidate =
+                modules.join(scope).join("pi-ai/dist/providers/data");
             if candidate.join(".manifest.json").is_file() {
                 data = Some(candidate);
             }
         }
     }
     let data = data.ok_or_else(|| {
-        Error::Configuration("Pi 安装缺少纯数据 providers/data；拒绝执行或解析任意 JS".into())
+        Error::Configuration(
+            "Pi 安装缺少纯数据 providers/data；拒绝执行或解析任意 JS".into(),
+        )
     })?;
     let manifest = read_json(&data.join(".manifest.json"))?;
     Ok(Discovery {

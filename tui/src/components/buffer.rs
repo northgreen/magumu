@@ -5,8 +5,8 @@ use super::{
 };
 use crate::framework::*;
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
-    component_interface,
+    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object,
+    ObjectRef, Result, component_interface,
 };
 #[cfg(test)]
 use composition_compat::{InterfaceId, Method, Shape};
@@ -64,7 +64,9 @@ mod tests {
             types: BTreeMap::new(),
             methods: methods
                 .into_iter()
-                .map(|(name, arguments, output)| (name.into(), Method { arguments, output }))
+                .map(|(name, arguments, output)| {
+                    (name.into(), Method { arguments, output })
+                })
                 .collect(),
         };
         use composition_compat::ComponentValue;
@@ -74,7 +76,9 @@ mod tests {
         previous.methods.get_mut("document").unwrap().arguments =
             vec![revision_shape(), Document::shape(&mut previous.types)];
         for method in ["surface", "window"] {
-            let Shape::Object(id) = &mut previous.methods.get_mut(method).unwrap().output else {
+            let Shape::Object(id) =
+                &mut previous.methods.get_mut(method).unwrap().output
+            else {
                 unreachable!()
             };
             id.major = if method == "window" { 3 } else { 2 };
@@ -103,17 +107,31 @@ impl BufferService {
         self.binding.revision()
     }
     /// 注册获授Buffer命名空间内的局部键位；完整校验成功后才发布
-    pub async fn keymap(&self, caller: GuestContext, input: crate::keymap::Config) -> Result<()> {
+    pub async fn keymap(
+        &self,
+        caller: GuestContext,
+        input: crate::keymap::Config,
+    ) -> Result<()> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.bind_keymap(input)
     }
     /// 替换可编辑草稿并重定位共享视图；最多2MiB，版本冲突返回RevisionConflict
-    pub async fn edit(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+    pub async fn edit(
+        &self,
+        caller: GuestContext,
+        expected: u64,
+        text: String,
+    ) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.edit(expected, text)
     }
     /// 将纯文本转为正文并返回新版本；撤销旧Surface，冲突返回RevisionConflict
-    pub async fn update(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+    pub async fn update(
+        &self,
+        caller: GuestContext,
+        expected: u64,
+        text: String,
+    ) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.update(expected, parse_text(&text)?)
     }
@@ -154,7 +172,11 @@ impl BufferService {
         self.binding.surface(&self.executor, &caller)
     }
     /// 打开视图并返回Window数值身份；清理期间拒绝创建，关闭视图不删除内容
-    pub async fn open(&self, caller: GuestContext, floating: bool) -> Result<u64> {
+    pub async fn open(
+        &self,
+        caller: GuestContext,
+        floating: bool,
+    ) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(foreign("退役清理期间不能创建窗口"));
@@ -179,7 +201,11 @@ impl BoundBuffer {
             binding: self.clone(),
             executor: executor.clone(),
         })
-        .export_owned(executor, self.authority.code.clone(), contract().interface)
+        .export_owned(
+            executor,
+            self.authority.code.clone(),
+            contract().interface,
+        )
     }
 
     fn text(&self) -> Result<String> {
@@ -200,8 +226,13 @@ impl BoundBuffer {
     }
     fn bind_keymap(&self, input: crate::keymap::Config) -> Result<()> {
         let mut ui = self.authority.state.borrow_mut();
-        super::keymap::bind_buffer(&mut ui, &self.key, input, self.authority.owner.identity())
-            .map_err(foreign)?;
+        super::keymap::bind_buffer(
+            &mut ui,
+            &self.key,
+            input,
+            self.authority.owner.identity(),
+        )
+        .map_err(foreign)?;
         self.authority.touch();
         Ok(())
     }
@@ -218,7 +249,8 @@ impl BoundBuffer {
         if actual != expected {
             return Err(Error::RevisionConflict { expected, actual });
         }
-        let revision = ui.replace_editor_text(self.id, text).map_err(foreign)?;
+        let revision =
+            ui.replace_editor_text(self.id, text).map_err(foreign)?;
         self.authority.touch();
         Ok(revision)
     }

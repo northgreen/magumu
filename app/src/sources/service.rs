@@ -26,7 +26,10 @@ impl From<super::SourceError> for SourceFailure {
 impl SourceFailure {
     /// 保留分类及展示路径，转换为协调器使用的 Configuration 错误
     pub fn into_agent_error(self) -> magumu_agent::Error {
-        magumu_agent::Error::Configuration(format!("来源错误 {:?}: {}", self.kind, self.path))
+        magumu_agent::Error::Configuration(format!(
+            "来源错误 {:?}: {}",
+            self.kind, self.path
+        ))
     }
 }
 
@@ -72,7 +75,8 @@ impl ConfigSnapshot {
                 .iter()
                 .map(|s| ConfigSourceInfo {
                     path: s.logical_path.display().to_string(),
-                    canonical_path: (s.status == "loaded").then(|| s.path.display().to_string()),
+                    canonical_path: (s.status == "loaded")
+                        .then(|| s.path.display().to_string()),
                     base_directory: s
                         .path
                         .parent()
@@ -119,15 +123,21 @@ pub struct PromptSnapshot {
 #[component_interface(namespace = "app", name = "sources", version = 2)]
 impl SourceService {
     /// 返回启动时配置清单；只克隆内存值，无来源 I/O
-    pub fn config_sources(&self) -> composition_compat::Result<ConfigInventory> {
+    pub fn config_sources(
+        &self,
+    ) -> composition_compat::Result<ConfigInventory> {
         Ok(self.configuration.clone())
     }
     /// 返回当前主指令快照的来源清单，不暴露正文或重新读盘
-    pub fn instruction_sources(&self) -> composition_compat::Result<InstructionInventory> {
+    pub fn instruction_sources(
+        &self,
+    ) -> composition_compat::Result<InstructionInventory> {
         Ok(self.instructions.snapshot().inventory())
     }
     /// 完整正文只交给明确依赖此接口的可信上下文提供者。
-    pub fn instruction_snapshot(&self) -> composition_compat::Result<InstructionSnapshot> {
+    pub fn instruction_snapshot(
+        &self,
+    ) -> composition_compat::Result<InstructionSnapshot> {
         Ok((*self.instructions.snapshot()).clone())
     }
     /// 按宿主冻结的 scope 取得正文；首次作用域准备可能同步读盘
@@ -135,7 +145,8 @@ impl SourceService {
     pub async fn instruction_snapshot_for(
         &self,
         scope: magumu_agent::instructions::InstructionScope,
-    ) -> composition_compat::Result<Result<InstructionSnapshot, SourceFailure>> {
+    ) -> composition_compat::Result<Result<InstructionSnapshot, SourceFailure>>
+    {
         let workspace = match std::path::PathBuf::try_from(scope.workspace) {
             Ok(path) => path,
             Err(_) => {
@@ -180,7 +191,12 @@ impl SourceService {
         };
         Ok(self
             .instructions
-            .prompt_snapshot_for_async(&workspace, &active, role.as_deref(), target.as_ref())
+            .prompt_snapshot_for_async(
+                &workspace,
+                &active,
+                role.as_deref(),
+                target.as_ref(),
+            )
             .await
             .map(|batch| PromptSnapshot {
                 instructions: (*batch.instructions).clone(),
@@ -192,7 +208,8 @@ impl SourceService {
     /// 整批重载已发现作用域并返回新清单；内层失败保留全部旧快照
     pub async fn reload_instructions(
         &self,
-    ) -> composition_compat::Result<Result<InstructionInventory, SourceFailure>> {
+    ) -> composition_compat::Result<Result<InstructionInventory, SourceFailure>>
+    {
         let roles = self.current_roles().await?;
         Ok(self
             .instructions
@@ -206,9 +223,12 @@ impl SourceService {
 impl SourceService {
     async fn current_roles(
         &self,
-    ) -> composition_compat::Result<Option<std::collections::BTreeMap<String, magumu_agent::Role>>>
-    {
-        use magumu_agent::components::coordinator::{CoordinatorServiceClient, INTERFACE};
+    ) -> composition_compat::Result<
+        Option<std::collections::BTreeMap<String, magumu_agent::Role>>,
+    > {
+        use magumu_agent::components::coordinator::{
+            CoordinatorServiceClient, INTERFACE,
+        };
         if self.application.provider(INTERFACE).await?.is_none() {
             return Ok(None);
         }
@@ -218,11 +238,11 @@ impl SourceService {
             .await?;
         let result = async {
             let object = scope.require(INTERFACE).await?;
-            let client = CoordinatorServiceClient::new(object, scope.context())?;
-            let snapshot = client
-                .snapshot()
-                .await?
-                .map_err(|_| composition_compat::Error::ValueType("角色快照读取失败"))?;
+            let client =
+                CoordinatorServiceClient::new(object, scope.context())?;
+            let snapshot = client.snapshot().await?.map_err(|_| {
+                composition_compat::Error::ValueType("角色快照读取失败")
+            })?;
             Ok(Some(snapshot.roles))
         }
         .await;
@@ -270,7 +290,11 @@ pub fn format_instructions(info: InstructionInventory) -> String {
     for source in info.sources {
         lines.push(format!(
             "{} | {} | {} | {} bytes | {}",
-            source.scope, source.status, source.path, source.bytes, source.digest
+            source.scope,
+            source.status,
+            source.path,
+            source.bytes,
+            source.digest
         ));
     }
     lines.join("\n")

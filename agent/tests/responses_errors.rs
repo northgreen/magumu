@@ -14,7 +14,10 @@ async fn open() -> (ResponsesModel, tokio::net::TcpListener) {
         model: "test".into(),
         api_key_env: None,
         api_key: None,
-        endpoint: format!("http://{}/responses", listener.local_addr().unwrap()),
+        endpoint: format!(
+            "http://{}/responses",
+            listener.local_addr().unwrap()
+        ),
         timeouts: Default::default(),
     })
     .unwrap();
@@ -67,11 +70,10 @@ async fn failed_error_and_eof_without_terminal_fail_closed() {
         let (result, events) = collect(event).await;
         assert!(result.is_err());
         assert!(!format!("{result:?}").contains("private server detail"));
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, ModelEvent::Call(_) | ModelEvent::Replay(_)))
-        );
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            ModelEvent::Call(_) | ModelEvent::Replay(_)
+        )));
     }
 }
 #[tokio::test]
@@ -113,10 +115,13 @@ async fn cancel_closes_real_stream_and_never_replays() {
             "\"output_index\":0,\"content_index\":0,\"delta\":\"partial\"}\n\n",
         );
         socket.write_all(wire.as_bytes()).await.unwrap();
-        let eof = tokio::time::timeout(std::time::Duration::from_secs(2), socket.read(&mut buffer))
-            .await
-            .unwrap()
-            .unwrap();
+        let eof = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            socket.read(&mut buffer),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(eof, 0, "取消必须关闭真实连接");
     });
     let (tx, mut rx) = mpsc::channel(16);

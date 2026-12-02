@@ -27,7 +27,8 @@ impl Model for Recorder {
     }
 }
 #[tokio::test]
-async fn revocation_during_projection_rejects_candidate_before_model_generation() {
+async fn revocation_during_projection_rejects_candidate_before_model_generation()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             for dynamic in [false, true] {
@@ -198,7 +199,10 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
         .await;
 }
 
-async fn register_projection(owner: &composition_host::Scope, tools: &[&str]) -> u64 {
+async fn register_projection(
+    owner: &composition_host::Scope,
+    tools: &[&str],
+) -> u64 {
     let api = capability::service::CapabilityServiceClient::new(
         owner.require(capability::service::INTERFACE).await.unwrap(),
         owner.context(),

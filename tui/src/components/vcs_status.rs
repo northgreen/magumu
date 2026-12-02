@@ -1,7 +1,11 @@
 //! 后台串行采样与有界路径缓存；paint 仅消费已提交的状态快照。
-use composition_compat::{ExportObject, GuestContext, LocalExecutor, component_interface};
+use composition_compat::{
+    ExportObject, GuestContext, LocalExecutor, component_interface,
+};
 use magumu_agent::{Application, Error, Result, vcs};
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +87,8 @@ async fn activate(
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<composition_compat::Object>> {
     let stop = CancellationToken::new();
-    let task = tokio::task::spawn_local(watch(monitor, owner.clone(), stop.clone()));
+    let task =
+        tokio::task::spawn_local(watch(monitor, owner.clone(), stop.clone()));
     super::providers::register_cleanup(&owner, &executor, task, stop).await?;
     Ok(vec![Rc::new(Ready).export(&executor, owner)?])
 }
@@ -106,7 +111,11 @@ pub(super) async fn install(
         .map_err(|error| Error::Protocol(format!("VCS 状态监视：{error}")))?;
     Ok(())
 }
-async fn watch(monitor: Rc<Monitor>, owner: GuestContext, stop: CancellationToken) {
+async fn watch(
+    monitor: Rc<Monitor>,
+    owner: GuestContext,
+    stop: CancellationToken,
+) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -122,7 +131,8 @@ async fn watch(monitor: Rc<Monitor>, owner: GuestContext, stop: CancellationToke
             .map(|agent| agent.workspace.clone());
         let Some(path) = path else { continue };
         // 每次查询独立 Scope，返回的仓库对象随它释放，避免每秒积累导出对象。
-        let result = query(&monitor.application, &owner, path.clone(), &stop).await;
+        let result =
+            query(&monitor.application, &owner, path.clone(), &stop).await;
         let entry = match result {
             Ok(Some(status)) => Entry::Ready(status),
             Ok(None) => Entry::NoRepository,
@@ -158,11 +168,14 @@ async fn query(
             return Ok(None);
         };
         let repository =
-            vcs::RepositoryClient::new(repository.object, scope.context()).map_err(bridge)?;
-        let (control, guard) = vcs::control::export(application, scope.context(), stop)?;
+            vcs::RepositoryClient::new(repository.object, scope.context())
+                .map_err(bridge)?;
+        let (control, guard) =
+            vcs::control::export(application, scope.context(), stop)?;
         let result = repository
             .status_cancellable(
-                composition_compat::portable::ServiceRef::new(control.into()).map_err(bridge)?,
+                composition_compat::portable::ServiceRef::new(control.into())
+                    .map_err(bridge)?,
             )
             .await;
         drop(guard);
@@ -183,7 +196,8 @@ fn bridge(error: composition_compat::Error) -> Error {
 mod tests {
     use super::*;
     #[test]
-    fn status_labels_distinguish_repository_failures_and_merge_identical_samples() {
+    fn status_labels_distinguish_repository_failures_and_merge_identical_samples()
+     {
         let path = PathBuf::from("/tmp/workspace");
         let mut cache = Cache::default();
         assert_eq!(cache.label(&path), "VCS 查询中");

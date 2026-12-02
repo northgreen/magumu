@@ -48,7 +48,10 @@ impl Options {
         while let Some(argument) = arguments.next() {
             let value = arguments.next().ok_or_else(usage)?;
             match argument.as_str() {
-                "--out" if options.action != "check" && options.output.is_none() => {
+                "--out"
+                    if options.action != "check"
+                        && options.output.is_none() =>
+                {
                     options.output = Some(value.into());
                 }
                 "--config" if options.configuration.is_none() => {
@@ -84,7 +87,8 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     }
     let arguments = std::iter::once(first).chain(arguments);
     let options = Options::parse(arguments)?;
-    let standalone = matches!(options.component.as_deref(), Some("keymap" | "startup"));
+    let standalone =
+        matches!(options.component.as_deref(), Some("keymap" | "startup"));
     if options.action == "check" && standalone {
         return check_standalone(&options);
     }
@@ -163,26 +167,32 @@ pub fn parse_keymap(text: &str) -> Result<magumu_tui::Bindings> {
         .map_err(configuration_error)?
         .validate(&value)
         .map_err(|error| {
-            Error::Configuration(parsed.error(&error.pointer, error.constraint).to_string())
+            Error::Configuration(
+                parsed.error(&error.pointer, error.constraint).to_string(),
+            )
         })?;
     if let Some(object) = value.as_object_mut() {
         object.remove("$schema");
     }
-    magumu_tui::Bindings::from_document(value)
-        .map_err(|error| Error::Configuration(parsed.error("", error.to_string()).to_string()))
+    magumu_tui::Bindings::from_document(value).map_err(|error| {
+        Error::Configuration(parsed.error("", error.to_string()).to_string())
+    })
 }
 fn check_standalone(options: &Options) -> Result<()> {
     let id = options.component.as_deref().ok_or_else(usage)?;
     let path = options.configuration.as_deref().ok_or_else(usage)?;
     let text = sources::files::read_explicit_configuration(path)?;
     if id == "keymap" {
-        parse_keymap(&text)
-            .map_err(|error| Error::Configuration(format!("{}: {error}", path.display())))?;
+        parse_keymap(&text).map_err(|error| {
+            Error::Configuration(format!("{}: {error}", path.display()))
+        })?;
         println!("配置校验通过");
         return Ok(());
     }
-    let parsed = composition_config::ParsedDocument::parse(&text)
-        .map_err(|error| Error::Configuration(format!("{}:{error}", path.display())))?;
+    let parsed =
+        composition_config::ParsedDocument::parse(&text).map_err(|error| {
+            Error::Configuration(format!("{}:{error}", path.display()))
+        })?;
     Catalog::builtin()?
         .definition(id)
         .expect("standalone declaration")
@@ -217,7 +227,8 @@ fn load(path: &Path) -> Result<sources::ConfigSnapshot> {
         project: std::env::current_dir()?,
         project_trusted: false,
     };
-    sources::load_config(&selection).map_err(|error| Error::Configuration(error.to_string()))
+    sources::load_config(&selection)
+        .map_err(|error| Error::Configuration(error.to_string()))
 }
 fn emit(path: Option<&Path>, text: &str) -> Result<()> {
     let Some(path) = path else {

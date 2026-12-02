@@ -64,7 +64,10 @@ fn zero_interface_version_is_rejected() {
             pub fn call(&self) -> Result<()> { Ok(()) }
         }
     };
-    assert!(interface(quote!(namespace = "test", name = "api", version = 0), item).is_err());
+    assert!(
+        interface(quote!(namespace = "test", name = "api", version = 0), item)
+            .is_err()
+    );
 }
 
 #[test]
@@ -88,14 +91,15 @@ fn generated_client_retains_method_contract_documentation() {
     let documented = methods
         .flat_map(|item| &item.items)
         .filter_map(|item| match item {
-            syn::ImplItem::Fn(method) if method.sig.ident == "call" => Some(method),
+            syn::ImplItem::Fn(method) if method.sig.ident == "call" => {
+                Some(method)
+            }
             _ => None,
         })
         .filter(|method| {
-            method
-                .attrs
-                .iter()
-                .any(|attribute| quote!(#attribute).to_string().contains("本轮输入"))
+            method.attrs.iter().any(|attribute| {
+                quote!(#attribute).to_string().contains("本轮输入")
+            })
         })
         .count();
     // 实现方法和生成方法都要保留领域说明，不能只为生成方法附一段机械说明

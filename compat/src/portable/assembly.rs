@@ -1,6 +1,8 @@
 //! 可部署装配的唯一准备描述；工厂只在宿主激活时构造业务状态
 use super::{CallContext, CallEffect, ServiceObject};
-use crate::{ComponentValue, Contract, Error, LocalFuture, Result, Shape, Value};
+use crate::{
+    ComponentValue, Contract, Error, LocalFuture, Result, Shape, Value,
+};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 显式opt-in的组件，不允许把宿主私有Inputs当作跨库配置
@@ -46,7 +48,10 @@ pub trait PortableAssembly: Sized + 'static {
     /// 身份表达式只在这里求值一次，激活不再重新计算
     fn prepare_portable(inputs: Self::Inputs) -> Result<PreparedComponent>;
 }
-type Factory = dyn Fn(CallContext, Vec<ServiceObject>) -> LocalFuture<Result<CallEffect<Value>>>;
+type Factory = dyn Fn(
+    CallContext,
+    Vec<ServiceObject>,
+) -> LocalFuture<Result<CallEffect<Value>>>;
 /// 冻结输入、契约与依赖的完整工厂；不含激活后的业务实例
 #[derive(Clone)]
 pub struct PreparedComponent {
@@ -77,7 +82,10 @@ impl PreparedComponent {
         provides: Vec<Contract>,
         requires: Vec<Contract>,
         children: Vec<Self>,
-        factory: impl Fn(CallContext, Vec<ServiceObject>) -> LocalFuture<Result<CallEffect<Value>>>
+        factory: impl Fn(
+            CallContext,
+            Vec<ServiceObject>,
+        ) -> LocalFuture<Result<CallEffect<Value>>>
         + 'static,
     ) -> Result<Self> {
         let mut types = BTreeMap::new();
@@ -125,7 +133,9 @@ impl PreparedComponent {
         if dependencies.len() != self.definition.requires.len() {
             return Err(Error::InvalidDefinition("授予依赖数目不匹配".into()));
         }
-        for (object, contract) in dependencies.iter().zip(&self.definition.requires) {
+        for (object, contract) in
+            dependencies.iter().zip(&self.definition.requires)
+        {
             if object.contract().fingerprint()? != contract.fingerprint()? {
                 return Err(Error::ContractMismatch(contract.interface.key()));
             }
@@ -157,7 +167,9 @@ pub fn check_exports(value: Value, contracts: &[Contract]) -> Result<Value> {
         }
     }
     for contract in contracts {
-        if actual.get(&contract.interface.key()) != Some(&contract.fingerprint()?) {
+        if actual.get(&contract.interface.key())
+            != Some(&contract.fingerprint()?)
+        {
             return Err(Error::ContractMismatch(contract.interface.key()));
         }
     }
@@ -181,7 +193,9 @@ fn check_data(value: &Value, depth: usize) -> Result<()> {
     }
     match value {
         Value::Handle(_) | Value::Object(_) | Value::Transport(_) => {
-            return Err(Error::InvalidDefinition("组件输入不能夹带能力".into()));
+            return Err(Error::InvalidDefinition(
+                "组件输入不能夹带能力".into(),
+            ));
         }
         Value::List(values) => {
             for value in values {

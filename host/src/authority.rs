@@ -1,8 +1,8 @@
 //! 状态权威的稳定存储与可替换控制门面分离；跨ABI只转交DTO和受管Object
 use crate::Application;
 use composition_compat::{
-    ComponentValue, Contract, Effect, Error, ExportObject, GuestContext, LocalExecutor,
-    LocalFuture, Object, Result, Value, component_interface,
+    ComponentValue, Contract, Effect, Error, ExportObject, GuestContext,
+    LocalExecutor, LocalFuture, Object, Result, Value, component_interface,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -73,28 +73,33 @@ impl Authority {
     }
 
     /// 快照结构由稳定状态所有者声明，导出和导入共享同一契约
-    pub fn new_typed<T: ComponentValue, F>(services: Vec<Object>, snapshot: F) -> Result<Self>
+    pub fn new_typed<T: ComponentValue, F>(
+        services: Vec<Object>,
+        snapshot: F,
+    ) -> Result<Self>
     where
         F: Fn(GuestContext) -> LocalFuture<Result<Value>> + 'static,
     {
         let mut types = BTreeMap::new();
         let shape = T::shape(&mut types);
-        let snapshot_schema = composition_compat::ContractDescriptor::new(Contract {
-            interface: composition_compat::InterfaceId {
-                namespace: "composition".into(),
-                name: "authority_snapshot".into(),
-                major: 1,
-            },
-            types,
-            methods: BTreeMap::from([(
-                "state".into(),
-                composition_compat::Method {
-                    arguments: vec![shape],
-                    output: composition_compat::Shape::Null,
+        let snapshot_schema =
+            composition_compat::ContractDescriptor::new(Contract {
+                interface: composition_compat::InterfaceId {
+                    namespace: "composition".into(),
+                    name: "authority_snapshot".into(),
+                    major: 1,
                 },
-            )]),
-        })?;
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                types,
+                methods: BTreeMap::from([(
+                    "state".into(),
+                    composition_compat::Method {
+                        arguments: vec![shape],
+                        output: composition_compat::Shape::Null,
+                    },
+                )]),
+            })?;
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
         let mut bound = BTreeMap::new();
         for object in services {
             let name = object.contract().interface.key();
@@ -139,8 +144,13 @@ impl Authority {
         let object = Rc::new(Transfer {
             authority: self.clone(),
         })
-        .export_owned(executor, owner.core_owner(), Self::contract(name).interface)?;
-        *self.0.continuity.borrow_mut() = Some((executor.clone(), owner, name.into()));
+        .export_owned(
+            executor,
+            owner.core_owner(),
+            Self::contract(name).interface,
+        )?;
+        *self.0.continuity.borrow_mut() =
+            Some((executor.clone(), owner, name.into()));
         Ok(object)
     }
 
@@ -174,7 +184,11 @@ impl Authority {
                 Box::pin(async move {
                     let mut objects = Vec::new();
                     for source in authority.0.services.values() {
-                        objects.push(authority.facade(&executor, owner.clone(), source.clone())?);
+                        objects.push(authority.facade(
+                            &executor,
+                            owner.clone(),
+                            source.clone(),
+                        )?);
                     }
                     objects.push(control.forward(&executor, owner)?);
                     Ok(objects)
@@ -216,7 +230,9 @@ impl Authority {
                     }
                     authority.0.in_flight.set(authority.0.in_flight.get() + 1);
                     let _guard = Flight(authority.clone());
-                    Ok(Effect::read(source.invoke(&caller, &method, args).await?))
+                    Ok(Effect::read(
+                        source.invoke(&caller, &method, args).await?,
+                    ))
                 })
             },
         )
@@ -232,7 +248,11 @@ impl Drop for Flight {
 struct Transfer {
     authority: Authority,
 }
-#[component_interface(namespace = "composition", name = "authority", version = 1)]
+#[component_interface(
+    namespace = "composition",
+    name = "authority",
+    version = 1
+)]
 impl Transfer {
     /// 读取冻结状态和在途计数，不获取新的业务资源
     pub fn status(&self) -> Result<AuthorityStatus> {
@@ -270,7 +290,10 @@ impl Transfer {
         Ok(self.status_value())
     }
     /// 只在冻结排空时导出；await后再次校验边界，能力持有原owner租约
-    pub async fn export_state(&self, caller: GuestContext) -> Result<AuthorityState> {
+    pub async fn export_state(
+        &self,
+        caller: GuestContext,
+    ) -> Result<AuthorityState> {
         self.check_drained()?;
         let snapshot = (self.authority.0.snapshot)(caller).await?;
         self.authority
@@ -291,7 +314,11 @@ impl Transfer {
         for (name, object) in &self.authority.0.services {
             services.insert(
                 name.clone(),
-                Value::Object(object.retain(&executor, owner.clone(), lease.clone())?),
+                Value::Object(object.retain(
+                    &executor,
+                    owner.clone(),
+                    lease.clone(),
+                )?),
             );
         }
         let Value::Object(continuity) = self.continuity()? else {
@@ -302,16 +329,24 @@ impl Transfer {
             revision: self.authority.0.revision.get(),
             snapshot,
             services,
-            continuity: Value::Object(continuity.retain(&executor, owner, lease)?),
+            continuity: Value::Object(
+                continuity.retain(&executor, owner, lease)?,
+            ),
         })
     }
     /// 核对主体、修订、快照Schema及全部能力origin和完整指纹
-    pub fn validate_state(&self, state: AuthorityState) -> Result<AuthorityStatus> {
+    pub fn validate_state(
+        &self,
+        state: AuthorityState,
+    ) -> Result<AuthorityStatus> {
         self.validate(&state)?;
         Ok(self.status_value())
     }
     /// 验证冻结信封并确认连续性，不复制或重建稳定业务引擎
-    pub fn import_state(&self, state: AuthorityState) -> Result<AuthorityStatus> {
+    pub fn import_state(
+        &self,
+        state: AuthorityState,
+    ) -> Result<AuthorityStatus> {
         self.check_drained()?;
         self.validate(&state)?;
         // 存储和在途资源由稳定owner保持，不重建Session、Run、Buffer或工具事实
@@ -356,8 +391,12 @@ impl Transfer {
         Ok(())
     }
     fn check_drained(&self) -> Result<()> {
-        if !self.authority.0.quiesced.get() || self.authority.0.in_flight.get() != 0 {
-            return Err(Error::InvalidOperation("状态权威尚未quiesce/drain".into()));
+        if !self.authority.0.quiesced.get()
+            || self.authority.0.in_flight.get() != 0
+        {
+            return Err(Error::InvalidOperation(
+                "状态权威尚未quiesce/drain".into(),
+            ));
         }
         Ok(())
     }
@@ -375,10 +414,15 @@ impl Transfer {
             ));
         }
         for (name, object) in &self.authority.0.services {
-            let Some(Value::Object(candidate)) = state.services.get(name) else {
-                return Err(Error::InvalidDefinition("状态缺少受管服务对象".into()));
+            let Some(Value::Object(candidate)) = state.services.get(name)
+            else {
+                return Err(Error::InvalidDefinition(
+                    "状态缺少受管服务对象".into(),
+                ));
             };
-            if !candidate.shares_origin(object) || candidate.fingerprint() != object.fingerprint() {
+            if !candidate.shares_origin(object)
+                || candidate.fingerprint() != object.fingerprint()
+            {
                 return Err(Error::ContractMismatch(name.clone()));
             }
         }
@@ -390,10 +434,14 @@ impl Transfer {
             .clone()
             .ok_or(Error::Closed)?;
         let Value::Object(control) = &state.continuity else {
-            return Err(Error::InvalidDefinition("连续性控制面不是Object".into()));
+            return Err(Error::InvalidDefinition(
+                "连续性控制面不是Object".into(),
+            ));
         };
         let expected = self.authority.control(&executor, owner, &name)?;
-        if !control.shares_origin(&expected) || control.fingerprint() != expected.fingerprint() {
+        if !control.shares_origin(&expected)
+            || control.fingerprint() != expected.fingerprint()
+        {
             return Err(Error::ContractMismatch(
                 "连续性控制面签发者或契约不符".into(),
             ));

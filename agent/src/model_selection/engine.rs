@@ -23,18 +23,28 @@ impl Engine {
         }
         for alias in &self.available_models {
             self.models.entry(alias.clone()).or_insert_with(|| {
-                crate::components::model::client(self.client.application(), alias)
+                crate::components::model::client(
+                    self.client.application(),
+                    alias,
+                )
             });
         }
     }
-    pub(crate) fn select_model(&self, requested: Option<&str>) -> Result<ModelSelection> {
+    pub(crate) fn select_model(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<ModelSelection> {
         select(
             requested,
             self.snapshot.default_model.as_deref(),
             &self.available_models,
         )
     }
-    pub(crate) fn record_model_choice(&mut self, agent: Id, choice: ModelSelection) {
+    pub(crate) fn record_model_choice(
+        &mut self,
+        agent: Id,
+        choice: ModelSelection,
+    ) {
         if choice
             .requested
             .as_ref()

@@ -19,7 +19,8 @@ pub(super) fn source_text(ui: &Ui, window: WindowId) -> Result<String> {
             if let Some(previous) = &mut pending
                 && Arc::ptr_eq(&previous.text, &raw.text)
             {
-                previous.range.start = previous.range.start.min(raw.range.start);
+                previous.range.start =
+                    previous.range.start.min(raw.range.start);
                 previous.range.end = previous.range.end.max(raw.range.end);
                 continue;
             }
@@ -28,20 +29,25 @@ pub(super) fn source_text(ui: &Ui, window: WindowId) -> Result<String> {
         } else {
             flush(&mut result, pending.take());
             let line = text(ui, window, index).ok_or_else(missing)?;
-            let first = if index == start.line && selection.mode == OutputMode::Visual {
+            let first = if index == start.line
+                && selection.mode == OutputMode::Visual
+            {
                 start.byte
             } else {
                 0
             };
-            let last = if index == end.line && selection.mode == OutputMode::Visual {
-                next(&line, end.byte)
-            } else {
-                line.len()
-            };
+            let last =
+                if index == end.line && selection.mode == OutputMode::Visual {
+                    next(&line, end.byte)
+                } else {
+                    line.len()
+                };
             append(&mut result, line.get(first..last).ok_or_else(missing)?);
         }
         if result.len() > crate::components::clipboard::MAX_TEXT_BYTES {
-            return Err(Error::InvalidOutput("源码选区超过1MiB复制预算".into()));
+            return Err(Error::InvalidOutput(
+                "源码选区超过1MiB复制预算".into(),
+            ));
         }
     }
     flush(&mut result, pending);

@@ -16,7 +16,9 @@ fn writer_rejects_invalid_output_without_partial_acceptance() {
     let mut output = FrameOutput::default();
     let user = (&mut output as *mut FrameOutput).cast();
     // A one-byte pointer is safe here: the length check must happen before read.
-    unsafe { copy_output(user, bytes.as_ptr(), crate::codec::MAX_FRAME_BYTES + 1) };
+    unsafe {
+        copy_output(user, bytes.as_ptr(), crate::codec::MAX_FRAME_BYTES + 1)
+    };
     assert!(output.invalid);
     assert!(output.bytes.is_empty());
 

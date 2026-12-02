@@ -17,7 +17,8 @@ pub(crate) async fn prepare(
     {
         return Ok(None);
     }
-    let (scope, resource) = runtime::bound(&worker.client.application(), worker.run).await?;
+    let (scope, resource) =
+        runtime::bound(&worker.client.application(), worker.run).await?;
     loop {
         resource.capacity().await.map_err(bridge)?;
         let reason = match resource.admit().await.map_err(bridge)? {
@@ -25,7 +26,10 @@ pub(crate) async fn prepare(
                 scope.close().await.map_err(bridge)?;
                 return Ok(None);
             }
-            Err(reason @ (ResourceError::DiskLow | ResourceError::ObservationUnknown)) => reason,
+            Err(
+                reason @ (ResourceError::DiskLow
+                | ResourceError::ObservationUnknown),
+            ) => reason,
             Err(reason) => {
                 scope.close().await.map_err(bridge)?;
                 return Err(Error::Resource(reason));
@@ -59,7 +63,9 @@ pub(crate) async fn prepare(
             "recheck" => continue,
             _ => {
                 scope.close().await.map_err(bridge)?;
-                return Err(Error::PermissionDenied("资源风险操作被用户拒绝".into()));
+                return Err(Error::PermissionDenied(
+                    "资源风险操作被用户拒绝".into(),
+                ));
             }
         }
     }
@@ -81,9 +87,9 @@ pub(crate) async fn check(
                 .await
                 .map_err(bridge)?
                 .map_err(runtime::failure)?;
-            if permit
-                .is_some_and(|permit| permit.reason == reason && permit.revision == status.revision)
-            {
+            if permit.is_some_and(|permit| {
+                permit.reason == reason && permit.revision == status.revision
+            }) {
                 Ok(())
             } else {
                 Err(Error::Resource(reason))

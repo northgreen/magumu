@@ -29,7 +29,8 @@ pub(in crate::components) async fn install(
         state: state.clone(),
         changes,
     };
-    bindings::ensure(app, root, &registry.directory, catalog(app).await?).await?;
+    bindings::ensure(app, root, &registry.directory, catalog(app).await?)
+        .await?;
     app.install_in::<PresenterRegistry>(
         root,
         PresenterRegistryInputs {
@@ -96,7 +97,8 @@ impl PresenterRegistry {
             .map_err(foreign)?
             .into_iter()
             .find(|spec| {
-                spec.name == registration.tool && spec.generation == registration.generation
+                spec.name == registration.tool
+                    && spec.generation == registration.generation
             })
             .ok_or_else(|| foreign("工具或代次不存在"))?;
         let expected = bindings::contract(&spec);
@@ -120,7 +122,11 @@ impl PresenterRegistry {
             .await?
             .ok_or_else(|| foreign("原工具提供者不可用"))
     }
-    fn remove(&self, key: (String, u64), identity: composition_core::BindingId) {
+    fn remove(
+        &self,
+        key: (String, u64),
+        identity: composition_core::BindingId,
+    ) {
         let remove = self.directory.entries.remove_owned(&key, identity);
         if remove {
             changed(&self.state, &self.changes);

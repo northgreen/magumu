@@ -68,7 +68,8 @@ async fn check_failed_effects() {
     let loader = Loader::new(executor.clone(), Interfaces::default());
     let resources = Rc::new(Resources::default());
     let saved = Rc::new(RefCell::new(None));
-    let (slot, state, local) = (saved.clone(), resources.clone(), executor.clone());
+    let (slot, state, local) =
+        (saved.clone(), resources.clone(), executor.clone());
     let definition = Definition {
         name: "effect-owner".into(),
         backend: "native".into(),
@@ -78,10 +79,11 @@ async fn check_failed_effects() {
     };
     let component = loader
         .native(definition, move |owner, _| {
-            let (slot, resources, executor) = (slot.clone(), state.clone(), local.clone());
+            let (slot, resources, executor) =
+                (slot.clone(), state.clone(), local.clone());
             Box::pin(async move {
-                let object =
-                    Rc::new(ResourceService { resources }).export(&executor, owner.clone())?;
+                let object = Rc::new(ResourceService { resources })
+                    .export(&executor, owner.clone())?;
                 *slot.borrow_mut() = Some((owner, object));
                 Ok(Effect::read(Value::Null))
             })

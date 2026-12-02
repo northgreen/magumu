@@ -9,7 +9,8 @@ pub use blocks::ToolRef;
 pub(crate) use blocks::{NativeBlock, NativeTable};
 use magumu_agent::{Error, Result};
 pub use magumu_tool_presenter::document::{
-    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
+    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan,
+    DocumentStyle,
 };
 use ratatui::{layout::Alignment, style::Modifier};
 pub(crate) struct NativeDocument {
@@ -19,7 +20,9 @@ pub(crate) struct NativeDocument {
     pub pages: Vec<Vec<Line<'static>>>,
 }
 impl NativeDocument {
-    pub(crate) fn capture(mut projection: crate::render::content::Projection) -> Result<Self> {
+    pub(crate) fn capture(
+        mut projection: crate::render::content::Projection,
+    ) -> Result<Self> {
         if !projection.blocks.is_empty()
             && (!projection.lines.is_empty()
                 || !projection.items.is_empty()
@@ -65,14 +68,20 @@ impl NativeDocument {
             96 + style(l.style.clone())
                 + l.spans
                     .iter()
-                    .map(|s| 64 + style(s.style.clone()) + s.content.len().saturating_mul(6))
+                    .map(|s| {
+                        64 + style(s.style.clone())
+                            + s.content.len().saturating_mul(6)
+                    })
                     .sum::<usize>()
         }
         let bound = 64
             + projection
                 .blocks
                 .iter()
-                .map(|block| 512 * block.count() + block.source_lines().map(line).sum::<usize>())
+                .map(|block| {
+                    512 * block.count()
+                        + block.source_lines().map(line).sum::<usize>()
+                })
                 .sum::<usize>()
             + projection.lines.iter().map(line).sum::<usize>()
             + projection
@@ -83,9 +92,12 @@ impl NativeDocument {
             + projection
                 .items
                 .iter()
-                .map(|i| 64 + style(i.style.clone()) + i.text.len().saturating_mul(6))
+                .map(|i| {
+                    64 + style(i.style.clone()) + i.text.len().saturating_mul(6)
+                })
                 .sum::<usize>();
-        if bound > 8_388_608 && sizing::projection_size(&projection) > 8_388_608 {
+        if bound > 8_388_608 && sizing::projection_size(&projection) > 8_388_608
+        {
             return Err(Error::InvalidOutput("内容超过8MiB".into()));
         }
         // 原生枚举已保证样式/对齐有效，但正文仍使用和跨语言Document相同的终端字符清理
@@ -115,9 +127,10 @@ impl NativeDocument {
                 .items
                 .into_iter()
                 .map(|i| {
-                    let mut item =
-                        crate::render::content::ContentItem::new(crate::render::safe(&i.text))
-                            .style(i.style);
+                    let mut item = crate::render::content::ContentItem::new(
+                        crate::render::safe(&i.text),
+                    )
+                    .style(i.style);
                     item.target = i.target;
                     item
                 })
@@ -238,7 +251,10 @@ impl DocumentExt for Document {
             lines.push(Line::styled(item.text, item.style));
         }
         for (index, page) in native.pages.into_iter().enumerate() {
-            lines.push(Line::styled(format!("页 {}", index + 1), Style::default()));
+            lines.push(Line::styled(
+                format!("页 {}", index + 1),
+                Style::default(),
+            ));
             lines.extend(page);
         }
         Ok(vec![NativeBlock {
@@ -273,7 +289,9 @@ impl DocumentExt for Document {
             96 + style(&l.style)
                 + l.spans
                     .iter()
-                    .map(|s| 64 + style(&s.style) + s.text.len().saturating_mul(6))
+                    .map(|s| {
+                        64 + style(&s.style) + s.text.len().saturating_mul(6)
+                    })
                     .sum::<usize>()
         }
         let bound = 64
@@ -313,10 +331,10 @@ impl DocumentExt for Document {
             .items
             .into_iter()
             .map(|item| {
-                Ok(
-                    crate::render::content::ContentItem::new(crate::render::safe(&item.text))
-                        .style(item.style.native()?),
+                Ok(crate::render::content::ContentItem::new(
+                    crate::render::safe(&item.text),
                 )
+                .style(item.style.native()?))
             })
             .collect::<Result<_>>()?;
         let pages = self
@@ -358,7 +376,9 @@ impl DocumentExt for Document {
             pages: projection
                 .pages
                 .into_iter()
-                .map(|page| page.into_iter().map(DocumentLine::capture).collect())
+                .map(|page| {
+                    page.into_iter().map(DocumentLine::capture).collect()
+                })
                 .collect(),
         }
     }
@@ -391,17 +411,23 @@ mod native_tests {
                     .is_err()
             );
         }
-        let semantic: DocumentStyle =
-            serde_json::from_value(serde_json::json!({"groups":["diagnostic.error"],"add":1}))
-                .unwrap();
+        let semantic: DocumentStyle = serde_json::from_value(
+            serde_json::json!({"groups":["diagnostic.error"],"add":1}),
+        )
+        .unwrap();
         assert_eq!(
             semantic.native().unwrap().groups.as_ref(),
             &vec!["diagnostic.error".to_string(), "text.bold".to_string()]
         );
-        let serialized =
-            serde_json::to_value(DocumentStyle::capture(Style::group("ui.title"))).unwrap();
+        let serialized = serde_json::to_value(DocumentStyle::capture(
+            Style::group("ui.title"),
+        ))
+        .unwrap();
         assert_eq!(serialized["groups"], serde_json::json!(["ui.title"]));
-        assert!(serialized["foreground"].is_null() && serialized["background"].is_null());
+        assert!(
+            serialized["foreground"].is_null()
+                && serialized["background"].is_null()
+        );
     }
     #[test]
     fn native_payload_counter_matches_json_with_blocks_and_escaping() {
@@ -416,7 +442,8 @@ mod native_tests {
                 input.lines[0].alignment = alignment;
                 input.lines[0].spans.push(Span::styled(
                     "中文\n\t\u{1b}\"\\",
-                    Style::group("syntax.string").add_modifier(Modifier::ITALIC),
+                    Style::group("syntax.string")
+                        .add_modifier(Modifier::ITALIC),
                 ));
                 if card {
                     input.blocks = vec![NativeBlock {
@@ -426,9 +453,9 @@ mod native_tests {
                     }];
                     input.blocks[0].children = vec![NativeBlock {
                         table: Some(std::sync::Arc::new(NativeTable {
-                            headings: vec![
-                                Line::raw("field").alignment(alignment.unwrap_or(Alignment::Left)),
-                            ],
+                            headings: vec![Line::raw("field").alignment(
+                                alignment.unwrap_or(Alignment::Left),
+                            )],
                             rows: vec![vec![Line::styled(
                                 "value\n\t\"中文",
                                 Style::group("diagnostic.info"),
@@ -468,8 +495,10 @@ mod native_tests {
     #[test]
     fn native_transfer_matches_typed_document_sanitization_and_styles() {
         use composition_compat::ComponentValue;
-        let via_value =
-            Document::from_value(Document::capture(projection()).into_value().unwrap()).unwrap();
+        let via_value = Document::from_value(
+            Document::capture(projection()).into_value().unwrap(),
+        )
+        .unwrap();
         let expected = via_value.native().unwrap();
         let actual = NativeDocument::capture(projection()).unwrap();
         assert_eq!(actual.lines, expected.lines);

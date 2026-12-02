@@ -11,7 +11,11 @@ struct Candidate {
 }
 
 impl Appearance {
-    pub(crate) async fn poll_source(&self, app: &Application, parent: &GuestContext) -> Result<()> {
+    pub(crate) async fn poll_source(
+        &self,
+        app: &Application,
+        parent: &GuestContext,
+    ) -> Result<()> {
         if self.state.borrow().versioned_source {
             self.source_changed();
         }
@@ -35,7 +39,9 @@ impl Appearance {
         parent: &GuestContext,
         force: bool,
     ) -> Result<()> {
-        if self.state.borrow().settings.theme != "provider" || !self.source_dirty.replace(false) {
+        if self.state.borrow().settings.theme != "provider"
+            || !self.source_dirty.replace(false)
+        {
             return Ok(());
         }
         let modern = app.provider(theme_provider::REVISIONED).await?;
@@ -47,7 +53,9 @@ impl Appearance {
                 theme_provider::INTERFACE,
             )
         };
-        let Some(provider) = self.accept_discovery(modern.is_some(), provider, force) else {
+        let Some(provider) =
+            self.accept_discovery(modern.is_some(), provider, force)
+        else {
             return Ok(());
         };
         self.read_source(app, parent, provider, interface, force)
@@ -130,14 +138,18 @@ impl Appearance {
         } else {
             None
         };
-        let Some(request) = self.begin_attempt(provider, revision, modern, force)? else {
+        let Some(request) =
+            self.begin_attempt(provider, revision, modern, force)?
+        else {
             return Ok(());
         };
         let theme = if modern {
-            let input =
-                theme_provider::RevisionedThemeProviderClient::new(object, context.clone())?
-                    .snapshot()
-                    .await?;
+            let input = theme_provider::RevisionedThemeProviderClient::new(
+                object,
+                context.clone(),
+            )?
+            .snapshot()
+            .await?;
             if Some(input.revision) != revision {
                 self.source_changed();
                 return Ok(());
@@ -173,7 +185,8 @@ impl Appearance {
         {
             return Ok(None);
         }
-        state.source_request = state.source_request.checked_add(1).ok_or(Error::Closed)?;
+        state.source_request =
+            state.source_request.checked_add(1).ok_or(Error::Closed)?;
         state.source = Some(provider);
         state.provider_revision = revision;
         state.versioned_source = modern;
@@ -194,21 +207,25 @@ impl Appearance {
         candidate: &Candidate,
     ) -> Result<bool> {
         if !self.candidate_matches(candidate)
-            || app.provider(candidate.interface).await? != Some(candidate.provider)
+            || app.provider(candidate.interface).await?
+                != Some(candidate.provider)
         {
             return Ok(false);
         }
         if let Some(expected) = candidate.revision {
             let object = context.require_object(candidate.interface).await?;
-            let client =
-                theme_provider::RevisionedThemeProviderClient::new(object, context.clone())?;
+            let client = theme_provider::RevisionedThemeProviderClient::new(
+                object,
+                context.clone(),
+            )?;
             if client.revision().await? != expected {
                 return Ok(false);
             }
         }
         // 最后一次RPC仍是异步边界；发现查询完成后再同步复核请求令牌
         let provider = app.provider(candidate.interface).await?;
-        Ok(provider == Some(candidate.provider) && self.candidate_matches(candidate))
+        Ok(provider == Some(candidate.provider)
+            && self.candidate_matches(candidate))
     }
 
     async fn publish_source(

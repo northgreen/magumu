@@ -1,6 +1,7 @@
 //! 独立回环HTTP：终态须保留已显示正文与已完成工具，Azure仅允许补全密文。
 use magumu_agent::{
-    Error, HttpModelSettings, Message, Model, ModelEvent, ModelRequest, ResponsesModel,
+    Error, HttpModelSettings, Message, Model, ModelEvent, ModelRequest,
+    ResponsesModel,
 };
 use serde_json::{Value, json};
 use std::{
@@ -28,7 +29,8 @@ fn consume_request(socket: &mut TcpStream) {
 }
 
 fn request_complete(input: &[u8]) -> bool {
-    let Some(start) = input.windows(4).position(|part| part == b"\r\n\r\n") else {
+    let Some(start) = input.windows(4).position(|part| part == b"\r\n\r\n")
+    else {
         return false;
     };
     let head = String::from_utf8_lossy(&input[..start]);
@@ -60,7 +62,9 @@ fn respond(socket: &mut TcpStream, frames: Vec<Value>) {
     .unwrap();
 }
 
-async fn generate(frames: Vec<Value>) -> (magumu_agent::Result<()>, Vec<ModelEvent>) {
+async fn generate(
+    frames: Vec<Value>,
+) -> (magumu_agent::Result<()>, Vec<ModelEvent>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
@@ -149,12 +153,16 @@ fn delta(content_index: usize, text: &str) -> Value {
     })
 }
 
-fn assert_protocol_failure(result: magumu_agent::Result<()>, events: &[ModelEvent]) {
+fn assert_protocol_failure(
+    result: magumu_agent::Result<()>,
+    events: &[ModelEvent],
+) {
     assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
     assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, ModelEvent::Call(_) | ModelEvent::Replay(_))),
+        !events.iter().any(|event| matches!(
+            event,
+            ModelEvent::Call(_) | ModelEvent::Replay(_)
+        )),
         "冲突校验须先于工具及重放发布：{events:?}",
     );
     assert!(
@@ -168,7 +176,8 @@ fn assert_protocol_failure(result: magumu_agent::Result<()>, events: &[ModelEven
 
 #[tokio::test]
 async fn completed_cannot_erase_an_already_streamed_message() {
-    let (result, events) = generate(vec![delta(0, "partial evidence"), completed(vec![])]).await;
+    let (result, events) =
+        generate(vec![delta(0, "partial evidence"), completed(vec![])]).await;
     assert_protocol_failure(result, &events);
     assert!(events.iter().any(|event| matches!(
         event,
@@ -197,7 +206,8 @@ async fn terminal_cannot_replace_completed_tool_identity_or_arguments() {
         let mut replaced = tool();
         replaced[field] = json!(value);
         let (result, events) =
-            generate(vec![item_done(0, tool()), completed(vec![replaced])]).await;
+            generate(vec![item_done(0, tool()), completed(vec![replaced])])
+                .await;
         assert_protocol_failure(result, &events);
     }
 }

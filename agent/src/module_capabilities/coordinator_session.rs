@@ -24,7 +24,10 @@ pub struct CoordinatorSession(Rc<State>);
 )]
 impl CoordinatorSession {
     /// 进入原协调器，记下本连接真正创建的 Agent，关闭时由原 Actor 回收。
-    pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {
+    pub async fn command(
+        &self,
+        command: Command,
+    ) -> composition_compat::Result<Result<Id>> {
         let _operation = self.0.closing.lock().await;
         if self.0.stop.is_cancelled() {
             return Ok(Err(crate::Error::Cancelled));
@@ -50,14 +53,19 @@ impl CoordinatorSession {
         }
     }
     /// 等待原持久化检查点，连接关闭后明确拒绝新工作。
-    pub async fn durable(&self) -> composition_compat::Result<Result<Snapshot>> {
+    pub async fn durable(
+        &self,
+    ) -> composition_compat::Result<Result<Snapshot>> {
         if self.0.stop.is_cancelled() {
             return Ok(Err(crate::Error::Cancelled));
         }
         self.0.coordinator.durable().await
     }
     /// 取消原 Run，权限、Journal 和真实执行回收仍归宿主。
-    pub async fn cancel_current(&self, agent: Id) -> composition_compat::Result<Result<()>> {
+    pub async fn cancel_current(
+        &self,
+        agent: Id,
+    ) -> composition_compat::Result<Result<()>> {
         self.0.coordinator.cancel_current(agent).await
     }
     /// 观察连接结束或原 Application 关闭。
@@ -82,15 +90,18 @@ pub(super) fn open(
         agents: RefCell::new(BTreeSet::new()),
         closing: futures_util::lock::Mutex::new(()),
     });
-    let session = context.publish(Rc::new(CoordinatorSession(state.clone())))?;
+    let session =
+        context.publish(Rc::new(CoordinatorSession(state.clone())))?;
     let value = ServiceRef::new(session)?;
     Ok(CallEffect::new(
         value,
         Box::new(move |_| {
             Box::pin(async move {
-                close(state)
-                    .await
-                    .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))
+                close(state).await.map_err(|error| {
+                    composition_compat::Error::InvalidOperation(
+                        error.to_string(),
+                    )
+                })
             })
         }),
     ))
@@ -117,12 +128,13 @@ async fn close(state: Rc<State>) -> Result<()> {
     }
     let mut after = None;
     loop {
-        let snapshot = match state.coordinator.snapshot(after).await.map_err(foreign)? {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                return observed_completion(&state).unwrap_or(Err(error));
-            }
-        };
+        let snapshot =
+            match state.coordinator.snapshot(after).await.map_err(foreign)? {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    return observed_completion(&state).unwrap_or(Err(error));
+                }
+            };
         if agents.iter().all(|id| {
             snapshot
                 .agents

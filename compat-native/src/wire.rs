@@ -125,7 +125,9 @@ pub(crate) enum Response {
 
 // Serde 默认把缺少的 Option 字段当成 None。能力描述和回执必须显式出现，
 // 即使值是 nil，也不能让损坏封包静默抹去协议字段
-pub(crate) fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn required_option<'de, D, T>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -141,7 +143,10 @@ pub(crate) mod binary {
     };
     use std::fmt;
 
-    pub(crate) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(
+        bytes: &[u8],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serde_bytes::serialize(bytes, serializer)
     }
 
@@ -150,8 +155,10 @@ pub(crate) mod binary {
     ) -> Result<Vec<u8>, D::Error> {
         // 人类可读分支只供独立 JSON 基准使用；ABI 始终使用二进制反序列化器
         if deserializer.is_human_readable() {
-            return <serde_bytes::ByteBuf as serde::Deserialize>::deserialize(deserializer)
-                .map(serde_bytes::ByteBuf::into_vec);
+            return <serde_bytes::ByteBuf as serde::Deserialize>::deserialize(
+                deserializer,
+            )
+            .map(serde_bytes::ByteBuf::into_vec);
         }
         struct Binary;
         impl<'de> Visitor<'de> for Binary {
@@ -159,10 +166,16 @@ pub(crate) mod binary {
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("MessagePack bin")
             }
-            fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
+            fn visit_bytes<E: de::Error>(
+                self,
+                bytes: &[u8],
+            ) -> Result<Vec<u8>, E> {
                 Ok(bytes.to_vec())
             }
-            fn visit_byte_buf<E: de::Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
+            fn visit_byte_buf<E: de::Error>(
+                self,
+                bytes: Vec<u8>,
+            ) -> Result<Vec<u8>, E> {
                 Ok(bytes)
             }
         }

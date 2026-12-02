@@ -89,7 +89,8 @@ fn known_length_lists_allocate_exact_value_capacity() {
 
 #[test]
 fn conversion_keeps_strict_fields_cases_identity_and_scalars() {
-    let Value::Record { type_name, fields } = node(1).into_value().unwrap() else {
+    let Value::Record { type_name, fields } = node(1).into_value().unwrap()
+    else {
         panic!("expected record")
     };
 

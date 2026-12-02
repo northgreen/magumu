@@ -100,20 +100,26 @@ fn credential_aliases_are_normalized_and_every_value_type_is_redacted() {
         for secret in &types {
             let input = json!({"access_token":"OAuth sentinel", "ordinary":"normal body",
                 alias: secret});
-            let output =
-                content::project_body(&serde_json::to_vec(&input).unwrap(), Purpose::OAuth, &[])
-                    .unwrap();
+            let output = content::project_body(
+                &serde_json::to_vec(&input).unwrap(),
+                Purpose::OAuth,
+                &[],
+            )
+            .unwrap();
             let projected: Value = serde_json::from_str(&output).unwrap();
             assert_eq!(projected[alias], "[REDACTED]", "alias={alias}");
             assert_eq!(projected["ordinary"], "normal body");
-            for sentinel in ["19937", "SECRET_ARRAY", "SECRET_PATH", "SECRET_STRING"] {
+            for sentinel in
+                ["19937", "SECRET_ARRAY", "SECRET_PATH", "SECRET_STRING"]
+            {
                 assert!(!output.contains(sentinel), "credential value leaked");
             }
         }
     }
 }
 #[test]
-fn registered_secret_across_json_escapes_and_sse_fragments_never_reaches_disk() {
+fn registered_secret_across_json_escapes_and_sse_fragments_never_reaches_disk()
+{
     let root = tempfile::tempdir().unwrap();
     let secret = "ESCAPED_\n\"值";
     let settings = Settings {
@@ -125,8 +131,10 @@ fn registered_secret_across_json_escapes_and_sse_fragments_never_reaches_disk() 
         },
         ..Default::default()
     };
-    let secrets = std::sync::Arc::new(std::sync::RwLock::new(vec![secret.to_owned()]));
-    let mut store = store::Store::open(settings, Some(root.path().into())).with_secrets(secrets);
+    let secrets =
+        std::sync::Arc::new(std::sync::RwLock::new(vec![secret.to_owned()]));
+    let mut store = store::Store::open(settings, Some(root.path().into()))
+        .with_secrets(secrets);
     let id = store
         .begin(Start {
             purpose: Purpose::Chat,

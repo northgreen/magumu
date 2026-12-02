@@ -45,7 +45,9 @@ pub(in super::super) fn file_identity(path: &Path) -> Result<FileIdentity> {
         .map_err(command::io)?;
     let mut information = Information::default();
     // SAFETY: 句柄在调用期间有效，输出布局匹配 BY_HANDLE_FILE_INFORMATION。
-    let result = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) };
+    let result = unsafe {
+        GetFileInformationByHandle(file.as_raw_handle(), &mut information)
+    };
     if result == 0 {
         return Err(command::io(std::io::Error::last_os_error()));
     }
@@ -54,7 +56,8 @@ pub(in super::super) fn file_identity(path: &Path) -> Result<FileIdentity> {
     }
     Ok(FileIdentity {
         volume: information.volume.into(),
-        index: (u64::from(information.index_high) << 32) | u64::from(information.index_low),
+        index: (u64::from(information.index_high) << 32)
+            | u64::from(information.index_low),
         creation: super::creation(&metadata),
     })
 }

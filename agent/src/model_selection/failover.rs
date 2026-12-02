@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 pub const MAX_TRANSFERS: usize = 8;
 
 /// 目标使用完整可移植正文及工具协议骨架，供应商 opaque 状态留在原 Journal。
-pub(crate) fn discard_foreign_replay(messages: &mut [crate::Message], domain: &str) {
+pub(crate) fn discard_foreign_replay(
+    messages: &mut [crate::Message],
+    domain: &str,
+) {
     for message in messages {
         if message
             .replay
@@ -57,7 +60,10 @@ pub fn eligible(error: &Error) -> bool {
 
 /// 按配置顺序展开一个 Provider 的直接目标；Provider 目标展开其模型原顺序。
 /// 未知引用、重复目标及空 Provider 均明确拒绝，绝不寻找隐式替代模型。
-pub fn targets(providers: &[ProviderConfig], model: &str) -> Result<Vec<String>> {
+pub fn targets(
+    providers: &[ProviderConfig],
+    model: &str,
+) -> Result<Vec<String>> {
     let (name, _) = crate::model_catalog::split_reference(model)?;
     let source = provider(providers, name)?;
     let mut targets = Vec::new();
@@ -73,11 +79,16 @@ pub fn targets(providers: &[ProviderConfig], model: &str) -> Result<Vec<String>>
     Ok(targets)
 }
 
-fn provider<'a>(providers: &'a [ProviderConfig], name: &str) -> Result<&'a ProviderConfig> {
+fn provider<'a>(
+    providers: &'a [ProviderConfig],
+    name: &str,
+) -> Result<&'a ProviderConfig> {
     providers
         .iter()
         .find(|value| value.name == name)
-        .ok_or_else(|| Error::Configuration(format!("故障转移 Provider 未知：{name}")))
+        .ok_or_else(|| {
+            Error::Configuration(format!("故障转移 Provider 未知：{name}"))
+        })
 }
 
 fn expand(providers: &[ProviderConfig], target: &str) -> Result<Vec<String>> {
@@ -85,7 +96,9 @@ fn expand(providers: &[ProviderConfig], target: &str) -> Result<Vec<String>> {
         let (name, model) = crate::model_catalog::split_reference(target)?;
         let provider = provider(providers, name)?;
         if !provider.models.iter().any(|value| value.name == model) {
-            return Err(Error::Configuration(format!("故障转移模型未知：{target}")));
+            return Err(Error::Configuration(format!(
+                "故障转移模型未知：{target}"
+            )));
         }
         return Ok(vec![target.into()]);
     }
@@ -151,7 +164,8 @@ mod tests {
     use crate::ModelTimeoutPhase;
 
     #[test]
-    fn transferring_projects_portable_history_without_mutating_source_or_tool_links() {
+    fn transferring_projects_portable_history_without_mutating_source_or_tool_links()
+     {
         let mut message = crate::Message::text("assistant", "retained body");
         message.calls.push(crate::ToolCall {
             id: "call-1".into(),

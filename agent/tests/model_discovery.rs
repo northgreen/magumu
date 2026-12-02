@@ -21,9 +21,16 @@ impl Drop for Server {
     }
 }
 /// 每个连接读取一个请求；测试fixture生命周期只拥有自己的监听任务。
-fn serve(listener: TcpListener, replies: Vec<(u16, String, &'static str)>) -> Server {
+fn serve(
+    listener: TcpListener,
+    replies: Vec<(u16, String, &'static str)>,
+) -> Server {
     let requests = Rc::new(RefCell::new(Vec::new()));
-    let task = tokio::task::spawn_local(serve_replies(listener, replies, requests.clone()));
+    let task = tokio::task::spawn_local(serve_replies(
+        listener,
+        replies,
+        requests.clone(),
+    ));
     Server { task, requests }
 }
 async fn serve_replies(
@@ -79,9 +86,12 @@ async fn application(provider: &ProviderConfig) -> Application {
     components::adapter::install_builtin(&application)
         .await
         .unwrap();
-    components::providers::install(&application, std::slice::from_ref(provider))
-        .await
-        .unwrap();
+    components::providers::install(
+        &application,
+        std::slice::from_ref(provider),
+    )
+    .await
+    .unwrap();
     application
 }
 async fn close(application: &Application) {
@@ -145,7 +155,8 @@ async fn startup_scenario() {
     );
     let encoded = serde_json::to_value(&snapshot.candidates.models[0]).unwrap();
     assert_eq!(encoded, json!({"id":"org/a"}));
-    let before = std::fs::read(cache::path(directory.path(), &provider)).unwrap();
+    let before =
+        std::fs::read(cache::path(directory.path(), &provider)).unwrap();
     let error = cache::refresh(
         &application,
         directory.path(),
@@ -166,7 +177,9 @@ async fn startup_scenario() {
             .stale
     );
     assert_eq!(server.requests.borrow().len(), 4, "401不重试、不切模型");
-    assert!(server.requests.borrow()[2].starts_with("GET /v1/models?after=same "));
+    assert!(
+        server.requests.borrow()[2].starts_with("GET /v1/models?after=same ")
+    );
     assert!(
         server
             .requests
@@ -255,7 +268,8 @@ async fn cancel_scenario() {
 }
 
 #[tokio::test]
-async fn limits_cycles_cross_origin_redirect_and_timeouts_are_closed_failures() {
+async fn limits_cycles_cross_origin_redirect_and_timeouts_are_closed_failures()
+{
     tokio::task::LocalSet::new()
         .run_until(limits_scenario())
         .await;
@@ -303,7 +317,12 @@ async fn limits_scenario() {
         }
         let application = application(&provider).await;
         let server = serve(listener, vec![(status, body.to_string(), extra)]);
-        let result = discovery::refresh(&application, &provider, CancellationToken::new()).await;
+        let result = discovery::refresh(
+            &application,
+            &provider,
+            CancellationToken::new(),
+        )
+        .await;
         assert!(result.is_err(), "{case}");
         assert_eq!(server.requests.borrow().len(), 1, "{case}");
         close(&application).await;

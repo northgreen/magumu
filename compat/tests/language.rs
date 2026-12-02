@@ -65,7 +65,8 @@ fn options_preserve_exact_integers_bytes_and_null_without_text() {
 #[test]
 fn unknown_fields_capabilities_and_invalid_budgets_are_rejected() {
     let mut request = request();
-    request.options = Data::Map(BTreeMap::from([("unknown".into(), Data::Bool(true))]));
+    request.options =
+        Data::Map(BTreeMap::from([("unknown".into(), Data::Bool(true))]));
     assert!(description().check(&request).is_err());
     request.options = Data::Map(BTreeMap::new());
     let mut limited = description();
@@ -79,7 +80,9 @@ fn unknown_fields_capabilities_and_invalid_budgets_are_rejected() {
         request.validate(),
         Err(Error::InvalidDefinition(_))
     ));
-    let Value::Variant { type_name, .. } = Capability::Memory.into_value().unwrap() else {
+    let Value::Variant { type_name, .. } =
+        Capability::Memory.into_value().unwrap()
+    else {
         panic!("variant")
     };
     assert!(
@@ -136,7 +139,8 @@ fn invalid_or_excessively_nested_option_schemas_are_rejected() {
     assert!(description.validate().is_err());
     description.options = OptionsSchema::Null;
     for _ in 0..66 {
-        description.options = OptionsSchema::List(Box::new(description.options));
+        description.options =
+            OptionsSchema::List(Box::new(description.options));
     }
     assert!(matches!(
         description.validate(),

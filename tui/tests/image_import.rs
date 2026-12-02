@@ -16,7 +16,10 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
             let client = start_in_application(
                 application.clone(),
                 Config::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
                 Tools::in_application(application.clone()),
                 Journal::memory(),
                 Snapshot::default(),
@@ -44,11 +47,16 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
                 .attach("test.images".into(), "图片测试".into())
                 .await
                 .unwrap();
-            let buffer =
-                magumu_tui::components::BufferClient::new(buffer.object, context.clone()).unwrap();
-            let importer =
-                ImageImportClient::new(scope.require("ui.image_import/v1").await.unwrap(), context)
-                    .unwrap();
+            let buffer = magumu_tui::components::BufferClient::new(
+                buffer.object,
+                context.clone(),
+            )
+            .unwrap();
+            let importer = ImageImportClient::new(
+                scope.require("ui.image_import/v1").await.unwrap(),
+                context,
+            )
+            .unwrap();
             let mut bytes = std::io::Cursor::new(Vec::new());
             image::DynamicImage::new_rgb8(16, 16)
                 .write_to(&mut bytes, image::ImageFormat::Png)

@@ -66,9 +66,9 @@ fn directory_reports_shadowing_and_context_changes_clear_prefix() {
         && r.binding.keys == ["z"]
         && matches!(r.status, BindingStatus::Shadowed(_))));
     assert!(
-        entries
-            .iter()
-            .any(|r| r.layer == "mode:edit" && r.status == BindingStatus::Active)
+        entries.iter().any(
+            |r| r.layer == "mode:edit" && r.status == BindingStatus::Active
+        )
     );
     maps.resolve(&mut state, context(), parse_key("Ctrl+x").unwrap());
     maps.reconcile(
@@ -146,17 +146,23 @@ fn hint_is_bottom_right_without_modal_or_focus_and_toggle_preserves_binding() {
     key_action(&mut ui, parse_key("Esc").unwrap()).unwrap();
     prepare(&mut ui, Rect::new(0, 0, 100, 30));
     assert!(
-        ui.desktop
-            .windows()
-            .all(|w| ui.desktop.buffer(w.buffer).unwrap().title != "下一键")
+        ui.desktop.windows().all(|w| ui
+            .desktop
+            .buffer(w.buffer)
+            .unwrap()
+            .title
+            != "下一键")
     );
     ui.command("/which-key off".into()).unwrap();
     key_action(&mut ui, parse_key("Ctrl+w").unwrap()).unwrap();
     prepare(&mut ui, Rect::new(0, 0, 100, 30));
     assert!(
-        ui.desktop
-            .windows()
-            .all(|w| ui.desktop.buffer(w.buffer).unwrap().title != "下一键")
+        ui.desktop.windows().all(|w| ui
+            .desktop
+            .buffer(w.buffer)
+            .unwrap()
+            .title
+            != "下一键")
     );
     let count = ui.desktop.windows().count();
     key_action(&mut ui, parse_key("v").unwrap()).unwrap();

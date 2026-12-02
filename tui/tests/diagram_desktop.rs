@@ -80,7 +80,8 @@ async fn toggle(desktop: &DesktopSession, mode: &str, message: &str) {
     .unwrap();
 }
 #[tokio::test]
-async fn diagram_real_desktop_theme_only_paints_and_source_command_switches_both_ways() {
+async fn diagram_real_desktop_theme_only_paints_and_source_command_switches_both_ways()
+ {
     tokio::task::LocalSet::new()
         .run_until(verify_desktop())
         .await;
@@ -111,10 +112,11 @@ async fn verify_desktop() {
         .unwrap();
     let mut snapshot = client.snapshot().await.unwrap();
     let session = snapshot.agents[&agent].session;
-    snapshot.sessions.get_mut(&session).unwrap().messages = vec![Message::text(
-        "assistant",
-        "```mermaid\nflowchart LR\n A[Start] --> B[End]\n```\n",
-    )];
+    snapshot.sessions.get_mut(&session).unwrap().messages =
+        vec![Message::text(
+            "assistant",
+            "```mermaid\nflowchart LR\n A[Start] --> B[End]\n```\n",
+        )];
     desktop
         .dispatch(InputAction::Snapshot(Box::new(snapshot)))
         .await

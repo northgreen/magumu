@@ -133,7 +133,13 @@ async fn code_message_and_first_match_rules_count_actual_http_attempts() {
         .await;
 }
 
-async fn check_attempts(status: u16, body: &str, rules: Vec<Value>, default: u32, expected: u32) {
+async fn check_attempts(
+    status: u16,
+    body: &str,
+    rules: Vec<Value>,
+    default: u32,
+    expected: u32,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let response = format!(
@@ -145,10 +151,11 @@ async fn check_attempts(status: u16, body: &str, rules: Vec<Value>, default: u32
         let mut count = 0;
         for _ in 0..expected {
             let accepting = listener.accept();
-            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), accepting)
-                .await
-                .unwrap()
-                .unwrap();
+            let (mut socket, _) =
+                tokio::time::timeout(Duration::from_secs(2), accepting)
+                    .await
+                    .unwrap()
+                    .unwrap();
             request(&mut socket).await;
             count += 1;
             socket.write_all(response.as_bytes()).await.unwrap();

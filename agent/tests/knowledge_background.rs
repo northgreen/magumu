@@ -25,7 +25,8 @@ async fn read(socket: &mut tokio::net::TcpStream) -> Value {
         let n = socket.read(&mut part).await.unwrap();
         assert!(n > 0);
         bytes.extend_from_slice(&part[..n]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        {
             let header = String::from_utf8_lossy(&bytes[..end]);
             let length: usize = header
                 .lines()
@@ -36,7 +37,10 @@ async fn read(socket: &mut tokio::net::TcpStream) -> Value {
                 })
                 .unwrap();
             if bytes.len() >= end + 4 + length {
-                return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+                return serde_json::from_slice(
+                    &bytes[end + 4..end + 4 + length],
+                )
+                .unwrap();
             }
         }
     }
@@ -124,7 +128,11 @@ fn seed(root: &std::path::Path) -> Snapshot {
     snapshot.sessions.insert(2, session);
     snapshot
 }
-async fn boot(root: &std::path::Path, url: String, enabled: bool) -> (Client, KnowledgeRuntime) {
+async fn boot(
+    root: &std::path::Path,
+    url: String,
+    enabled: bool,
+) -> (Client, KnowledgeRuntime) {
     boot_with_config(root, url, config(enabled)).await
 }
 async fn boot_with_config(
@@ -190,7 +198,10 @@ async fn boot_with_config(
     .unwrap();
     (client, runtime)
 }
-async fn until(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+async fn until(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         let mut events = client.subscribe();
         loop {
@@ -232,7 +243,8 @@ async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/chat", listener.local_addr().unwrap());
             let server = tokio::task::spawn_local(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
@@ -247,7 +259,8 @@ async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
             });
             let mut config = config(true);
             config.output_reserve = 32;
-            let (client, runtime) = boot_with_config(root.path(), url, config.clone()).await;
+            let (client, runtime) =
+                boot_with_config(root.path(), url, config.clone()).await;
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
@@ -288,7 +301,8 @@ async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
 }
 
 #[tokio::test]
-async fn enabled_http_historian_consumes_projection_and_restarts_without_duplicate_receipt() {
+async fn enabled_http_historian_consumes_projection_and_restarts_without_duplicate_receipt()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -435,11 +449,13 @@ async fn enabled_http_historian_consumes_projection_and_restarts_without_duplica
 }
 
 #[tokio::test]
-async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels_socket() {
+async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels_socket()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!(
                 "http://{}/v1/chat/completions",
                 listener.local_addr().unwrap()
@@ -515,15 +531,19 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
             release.notify_one();
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 while count.get() < 2 {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
                 }
             })
             .await
             .unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(2), background.shutdown())
-                .await
-                .unwrap()
-                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                background.shutdown(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             client.shutdown().await.unwrap();
             client.application().shutdown().await.unwrap();
             stop.cancel();

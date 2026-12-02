@@ -9,10 +9,12 @@ use magumu_agent::{
     module_capabilities::{
         attachments::AttachmentsClient,
         audit::AuditClient,
-        capabilities::{CandidateSession, CandidateSessionClient, CandidatesClient},
+        capabilities::{
+            CandidateSession, CandidateSessionClient, CandidatesClient,
+        },
         tools::{
-            Ticket, ToolCallback, ToolControlClient, ToolRegistrationClient, ToolRegistryClient,
-            ToolSession, ToolSessionClient,
+            Ticket, ToolCallback, ToolControlClient, ToolRegistrationClient,
+            ToolRegistryClient, ToolSession, ToolSessionClient,
         },
     },
     network_audit::{Correlation, Outcome, Progress, Purpose, Start},
@@ -49,7 +51,12 @@ async fn initialize(
     *instance.candidates_session.borrow_mut() = Some(candidates);
     Ok(CallEffect::read(instance))
 }
-#[component_interface(namespace = "test", name = "module_probe", version = 1, portable)]
+#[component_interface(
+    namespace = "test",
+    name = "module_probe",
+    version = 1,
+    portable
+)]
 impl Probe {
     /// 宿主只接收公开工具 DTO 和类型化回调，返回实际代次。
     pub async fn register(
@@ -60,96 +67,110 @@ impl Probe {
     ) -> composition_compat::Result<ToolSpec> {
         let attachments = self.attachments.clone();
         let audit = self.audit.clone();
-        let callback = ToolCallback::new(Rc::new(move |context, input, control| {
-            let attachments = attachments.in_context(context.clone());
-            let audit = audit.in_context(context.clone());
-            let png = png.clone();
-            Box::pin(async move {
-                let (stop, mut stopped) = tokio::sync::watch::channel(false);
-                let signal = StopSignal::new(move || {
-                    stop.send_replace(true);
-                });
-                let signal = context.publish(Rc::new(signal)).map_err(foreign)?;
-                let control = ToolControlClient::new(control.object, context).map_err(foreign)?;
-                control
-                    .subscribe_cancel(ServiceRef::new(signal).map_err(foreign)?)
-                    .await
-                    .map_err(foreign)?;
-                control
-                    .progress("module-progress".into())
-                    .await
-                    .map_err(foreign)?;
-                if control.is_cancelled().await.map_err(foreign)? {
-                    return Err(magumu_agent::Error::Cancelled);
-                }
-                let arguments = input.arguments.into_json().map_err(foreign)?;
-                if arguments
-                    .get("wait_cancel")
-                    .and_then(|value| value.as_bool())
-                    == Some(true)
-                {
+        let callback =
+            ToolCallback::new(Rc::new(move |context, input, control| {
+                let attachments = attachments.in_context(context.clone());
+                let audit = audit.in_context(context.clone());
+                let png = png.clone();
+                Box::pin(async move {
+                    let (stop, mut stopped) =
+                        tokio::sync::watch::channel(false);
+                    let signal = StopSignal::new(move || {
+                        stop.send_replace(true);
+                    });
+                    let signal =
+                        context.publish(Rc::new(signal)).map_err(foreign)?;
+                    let control =
+                        ToolControlClient::new(control.object, context)
+                            .map_err(foreign)?;
                     control
-                        .progress("waiting-for-cancel".into())
+                        .subscribe_cancel(
+                            ServiceRef::new(signal).map_err(foreign)?,
+                        )
                         .await
                         .map_err(foreign)?;
-                    if !*stopped.borrow() {
-                        stopped
-                            .changed()
-                            .await
-                            .map_err(|_| magumu_agent::Error::Interrupted)?;
+                    control
+                        .progress("module-progress".into())
+                        .await
+                        .map_err(foreign)?;
+                    if control.is_cancelled().await.map_err(foreign)? {
+                        return Err(magumu_agent::Error::Cancelled);
                     }
-                    return Err(magumu_agent::Error::Cancelled);
-                }
-                tokio::task::spawn_local(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(3)).await;
-                })
-                .await
-                .map_err(|_| magumu_agent::Error::Interrupted)?;
-                let id = audit
-                    .begin(Start {
-                        purpose: Purpose::Mcp,
-                        route: "http".into(),
-                        correlation: Correlation {
-                            agent: Some(input.agent),
-                            task: Some(input.task),
-                            run: Some(input.run),
-                            ..Correlation::default()
-                        },
-                        sent_bytes: Some(7),
+                    let arguments =
+                        input.arguments.into_json().map_err(foreign)?;
+                    if arguments
+                        .get("wait_cancel")
+                        .and_then(|value| value.as_bool())
+                        == Some(true)
+                    {
+                        control
+                            .progress("waiting-for-cancel".into())
+                            .await
+                            .map_err(foreign)?;
+                        if !*stopped.borrow() {
+                            stopped.changed().await.map_err(|_| {
+                                magumu_agent::Error::Interrupted
+                            })?;
+                        }
+                        return Err(magumu_agent::Error::Cancelled);
+                    }
+                    tokio::task::spawn_local(async {
+                        tokio::time::sleep(std::time::Duration::from_millis(3))
+                            .await;
                     })
                     .await
-                    .map_err(foreign)?
-                    .map_err(|_| magumu_agent::Error::NetworkAuditBeforeSend)?;
-                let image = attachments
-                    .import(png.clone(), "module-image".into())
-                    .await
-                    .map_err(foreign)??;
-                // 同一宿主 owner 跨 ABI 返回 typed Bytes，引用不会变成路径。
-                let read: composition_compat::Bytes =
-                    attachments.read(image.clone()).await.map_err(foreign)??;
-                assert_eq!(read.0, png);
-                audit
-                    .finish(
-                        id,
-                        Outcome::Completed,
-                        Progress {
-                            send_invoked: true,
+                    .map_err(|_| magumu_agent::Error::Interrupted)?;
+                    let id = audit
+                        .begin(Start {
+                            purpose: Purpose::Mcp,
+                            route: "http".into(),
+                            correlation: Correlation {
+                                agent: Some(input.agent),
+                                task: Some(input.task),
+                                run: Some(input.run),
+                                ..Correlation::default()
+                            },
                             sent_bytes: Some(7),
-                            status: Some(200),
-                            received_bytes: Some(8),
-                            chunks: Some(1),
-                            phase: "response_body".into(),
-                        },
-                    )
-                    .await
-                    .map_err(foreign)?
-                    .map_err(|_| magumu_agent::Error::NetworkAuditAfterSend)?;
-                Ok(ToolOutput {
-                    value: serde_json::json!({"ok": true}),
-                    content: vec![ContentBlock::Image { image }],
+                        })
+                        .await
+                        .map_err(foreign)?
+                        .map_err(|_| {
+                            magumu_agent::Error::NetworkAuditBeforeSend
+                        })?;
+                    let image = attachments
+                        .import(png.clone(), "module-image".into())
+                        .await
+                        .map_err(foreign)??;
+                    // 同一宿主 owner 跨 ABI 返回 typed Bytes，引用不会变成路径。
+                    let read: composition_compat::Bytes = attachments
+                        .read(image.clone())
+                        .await
+                        .map_err(foreign)??;
+                    assert_eq!(read.0, png);
+                    audit
+                        .finish(
+                            id,
+                            Outcome::Completed,
+                            Progress {
+                                send_invoked: true,
+                                sent_bytes: Some(7),
+                                status: Some(200),
+                                received_bytes: Some(8),
+                                chunks: Some(1),
+                                phase: "response_body".into(),
+                            },
+                        )
+                        .await
+                        .map_err(foreign)?
+                        .map_err(|_| {
+                            magumu_agent::Error::NetworkAuditAfterSend
+                        })?;
+                    Ok(ToolOutput {
+                        value: serde_json::json!({"ok": true}),
+                        content: vec![ContentBlock::Image { image }],
+                    })
                 })
-            })
-        }));
+            }));
         let callback = ServiceRef::new(context.publish(Rc::new(callback))?)?;
         let spec = ToolSpec {
             name: "portable.probe".into(),
@@ -183,7 +204,9 @@ impl Probe {
             .register(magumu_agent::capability::Definition {
                 name: "mcp.probe".into(),
                 description: "模块候选组".into(),
-                members: vec![magumu_agent::capability::Member::Tool(spec.name.clone())],
+                members: vec![magumu_agent::capability::Member::Tool(
+                    spec.name.clone(),
+                )],
             })
             .await?
             .map_err(component)?;
@@ -191,7 +214,10 @@ impl Probe {
         Ok(spec)
     }
     /// 使用 ticket 的限代次撤销能力，随后旧快照应失效。
-    pub async fn revoke(&self, context: CallContext) -> composition_compat::Result<()> {
+    pub async fn revoke(
+        &self,
+        context: CallContext,
+    ) -> composition_compat::Result<()> {
         let ticket = self.ticket.borrow_mut().take();
         if let Some(ticket) = ticket {
             ToolRegistrationClient::new(ticket.lease.object, context.clone())?

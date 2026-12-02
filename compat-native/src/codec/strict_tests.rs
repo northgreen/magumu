@@ -140,7 +140,8 @@ fn every_shape_ordinal_is_rejected_in_maps_and_positional_form() {
     // Cover all 15 current Shape variants, not only Null or Dynamic. The
     // scanner rejects integer identifiers before any Serde ordinal matching.
     for ordinal in 0..15 {
-        for integer in [vec![ordinal], vec![0xcc, ordinal], vec![0xd0, ordinal]] {
+        for integer in [vec![ordinal], vec![0xcc, ordinal], vec![0xd0, ordinal]]
+        {
             let mut map = b"\x92\x02\x81\xa4kind".to_vec();
             map.extend_from_slice(&integer);
             assert_eq!(
@@ -283,7 +284,9 @@ fn output_node_budget_stops_before_serializing_impossible_map_children() {
             serializer: S,
         ) -> std::result::Result<S::Ok, S::Error> {
             let _map = serializer.serialize_map(Some(1))?;
-            panic!("node-impossible map header must fail before visiting its keys");
+            panic!(
+                "node-impossible map header must fail before visiting its keys"
+            );
         }
     }
     struct NearlyFull;

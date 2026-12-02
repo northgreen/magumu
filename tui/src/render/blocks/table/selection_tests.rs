@@ -219,10 +219,12 @@ fn mapped_card_tabs_placeholders_and_nested_padding_keep_whole_graphemes() {
         );
         let mut wrapped = WrappedLines::default();
         wrapped.update(1, width, &output).unwrap();
-        let cells = (0..wrapped.count()).flat_map(|row| wrapped.source_cells(row));
+        let cells =
+            (0..wrapped.count()).flat_map(|row| wrapped.source_cells(row));
         for (point, _, _) in cells {
             assert_eq!(point.line, 0);
-            let boundary = source.grapheme_indices(true).any(|(i, _)| i == point.byte);
+            let boundary =
+                source.grapheme_indices(true).any(|(i, _)| i == point.byte);
             assert!(boundary);
         }
     }

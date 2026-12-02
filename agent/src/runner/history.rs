@@ -73,7 +73,9 @@ impl Engine {
                 self.snapshot
                     .sessions
                     .values()
-                    .find(|session| session.messages.iter().any(|m| m.run == Some(run)))
+                    .find(|session| {
+                        session.messages.iter().any(|m| m.run == Some(run))
+                    })
                     .map(|session| session.id)
             })
             .unwrap_or(
@@ -96,7 +98,9 @@ impl Engine {
                 || args.get("message_start").is_some()
                 || args.get("message_limit").is_some()
             {
-                return Err(Error::InvalidArguments("call与消息选择器互斥".into()));
+                return Err(Error::InvalidArguments(
+                    "call与消息选择器互斥".into(),
+                ));
             }
             // 审计缺少逐条 SourceRef，故整个 Run 的审计都须有已发布的配对
             // 原文覆盖。仅有用户消息、旧 run=None 或尚在途的审计均拒绝；
@@ -105,12 +109,10 @@ impl Engine {
             for (ordinal, message) in session.messages.iter().enumerate() {
                 if message.run == Some(run) {
                     self.history_source(agent, task, session, ordinal)?;
-                    if session
-                        .recovery
-                        .sources
-                        .iter()
-                        .any(|entry| entry.ordinal == ordinal && entry.reference.call.is_some())
-                    {
+                    if session.recovery.sources.iter().any(|entry| {
+                        entry.ordinal == ordinal
+                            && entry.reference.call.is_some()
+                    }) {
                         paired_sources += 1;
                     }
                 }
@@ -160,7 +162,9 @@ impl Engine {
             return paginate(metadata, vec![], part, &text, &args);
         }
         if args["part"].as_str().is_some_and(|part| part != "content") {
-            return Err(Error::InvalidArguments("消息读取的part须为content".into()));
+            return Err(Error::InvalidArguments(
+                "消息读取的part须为content".into(),
+            ));
         }
         let (start, end) = selection(session, &args)?;
         let mut metadata = Vec::new();
@@ -207,7 +211,9 @@ impl Engine {
         ordinal: usize,
     ) -> Result<()> {
         if !self.context_source_allowed(agent, task, session.id, ordinal) {
-            return Err(Error::PermissionDenied("history message source".into()));
+            return Err(Error::PermissionDenied(
+                "history message source".into(),
+            ));
         }
         let source = session
             .recovery
@@ -225,7 +231,9 @@ impl Engine {
                 .source_deleted(&runtime.source(&source.reference)?)
                 .map_err(Error::Knowledge)?
         {
-            return Err(Error::Knowledge(magumu_knowledge::Error::DeletedSource));
+            return Err(Error::Knowledge(
+                magumu_knowledge::Error::DeletedSource,
+            ));
         }
         Ok(())
     }
@@ -251,7 +259,9 @@ fn raw_value(value: Option<&Value>) -> Result<String> {
 fn selection(session: &Session, args: &Value) -> Result<(usize, usize)> {
     let start = if let Some(id) = args["message"].as_u64() {
         if args.get("message_start").is_some() {
-            return Err(Error::InvalidArguments("message与message_start互斥".into()));
+            return Err(Error::InvalidArguments(
+                "message与message_start互斥".into(),
+            ));
         }
         session
             .recovery
@@ -266,7 +276,8 @@ fn selection(session: &Session, args: &Value) -> Result<(usize, usize)> {
     if start >= session.messages.len() {
         return Err(Error::InvalidArguments("message_start超出历史".into()));
     }
-    let count = super::context_selection::page_number(args, "message_limit", 1)?;
+    let count =
+        super::context_selection::page_number(args, "message_limit", 1)?;
     let mut begin = start;
     let mut end = (start + count).min(session.messages.len());
     // 依稳定owner扩展整批调用弧；provider_id仅留给模型协议配对。

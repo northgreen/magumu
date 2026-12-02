@@ -50,7 +50,8 @@ impl ToolSession {
             .borrow_mut()
             .insert(name.clone(), registration.clone());
         let registry = ToolRegistry::new(self.0.tools.clone());
-        let ticket = registry.ticket(context, &name, registration.clone()).await;
+        let ticket =
+            registry.ticket(context, &name, registration.clone()).await;
         if ticket.is_err() || self.0.closed.get() {
             self.0.entries.borrow_mut().remove(&name);
             registration.borrow_mut().take();
@@ -81,9 +82,11 @@ pub(super) fn open(
         value,
         Box::new(move |_| {
             Box::pin(async move {
-                close(state)
-                    .await
-                    .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))
+                close(state).await.map_err(|error| {
+                    composition_compat::Error::InvalidOperation(
+                        error.to_string(),
+                    )
+                })
             })
         }),
     ))

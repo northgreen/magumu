@@ -40,8 +40,10 @@ impl Region {
     pub fn clipped(self, clip: Rect) -> Rect {
         let x = self.x.max(i64::from(clip.x));
         let y = self.y.max(i64::from(clip.y));
-        let right = (self.x + i64::from(self.width)).min(i64::from(clip.right()));
-        let bottom = (self.y + i64::from(self.height)).min(i64::from(clip.bottom()));
+        let right =
+            (self.x + i64::from(self.width)).min(i64::from(clip.right()));
+        let bottom =
+            (self.y + i64::from(self.height)).min(i64::from(clip.bottom()));
         if right <= x || bottom <= y {
             return Rect::default();
         }
@@ -129,7 +131,9 @@ impl Engine {
     ) -> Result<Layout> {
         super::statistics::layout();
         let root = tree.root().ok_or_else(|| invalid("Document缺少根节点"))?;
-        let Content::Column { children, gap: 0 } = &tree.node(root).unwrap().content else {
+        let Content::Column { children, gap: 0 } =
+            &tree.node(root).unwrap().content
+        else {
             return Err(invalid("Document适配根必须为无间隙文本列"));
         };
         self.flows.retain(|id, _| tree.node(*id).is_some());
@@ -244,7 +248,12 @@ impl Engine {
         }
         Ok(layout)
     }
-    fn flow(&mut self, tree: &Tree, id: NodeId, width: u32) -> Result<Arc<Vec<TextRow>>> {
+    fn flow(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        width: u32,
+    ) -> Result<Arc<Vec<TextRow>>> {
         let version = tree.layout_version(id).unwrap_or(0);
         let width = width.min(u32::from(u16::MAX)) as u16;
         if let Some(flow) = self.flows.get(&id)
@@ -256,7 +265,9 @@ impl Engine {
         let rows = Arc::new(flow::rows(tree.node(id).unwrap(), width)?);
         let count = self
             .row_count
-            .saturating_sub(self.flows.get(&id).map_or(0, |flow| flow.rows.len()))
+            .saturating_sub(
+                self.flows.get(&id).map_or(0, |flow| flow.rows.len()),
+            )
             .saturating_add(rows.len());
         if count > 131_072 {
             return Err(invalid("显示树排版总行数超过131072"));
@@ -272,7 +283,12 @@ impl Engine {
         );
         Ok(rows)
     }
-    fn measure(&mut self, tree: &Tree, id: NodeId, mut available: Extent) -> Result<Extent> {
+    fn measure(
+        &mut self,
+        tree: &Tree,
+        id: NodeId,
+        mut available: Extent,
+    ) -> Result<Extent> {
         let version = tree.layout_version(id).unwrap_or(0);
         let node = tree.node(id).ok_or_else(|| invalid("布局节点不存在"))?;
         // 非Flex文本的高度只依赖折行宽度，不依赖父级分配给它的高度。
@@ -299,7 +315,8 @@ impl Engine {
             Size::Cells { value } => u32::from(value),
             Size::Flex { .. } => available.width,
         };
-        let width = constrain(width, node.geometry.min_width, node.geometry.max_width);
+        let width =
+            constrain(width, node.geometry.min_width, node.geometry.max_width);
         let inside = Extent {
             width,
             height: available.height,
@@ -307,16 +324,19 @@ impl Engine {
         let natural = match &node.content {
             Content::Text { .. } => self.flow(tree, id, width)?.len() as u32,
             Content::Column { children, gap } => {
-                let sizes = self.allocations(tree, children, inside, false, *gap)?;
+                let sizes =
+                    self.allocations(tree, children, inside, false, *gap)?;
                 let mut total = gaps(children.len(), *gap);
                 for (child, height) in children.iter().zip(sizes) {
-                    let size = self.measure(tree, *child, Extent { width, height })?;
+                    let size =
+                        self.measure(tree, *child, Extent { width, height })?;
                     total = total.saturating_add(size.height);
                 }
                 total
             }
             Content::Row { children, gap } => {
-                let sizes = self.allocations(tree, children, inside, true, *gap)?;
+                let sizes =
+                    self.allocations(tree, children, inside, true, *gap)?;
                 let mut maximum = 0;
                 for (child, width) in children.iter().zip(sizes) {
                     maximum = maximum.max(
@@ -359,7 +379,11 @@ impl Engine {
         };
         let size = Extent {
             width,
-            height: constrain(height, node.geometry.min_height, node.geometry.max_height),
+            height: constrain(
+                height,
+                node.geometry.min_height,
+                node.geometry.max_height,
+            ),
         };
         self.measure.insert(
             id,
@@ -448,13 +472,15 @@ impl Engine {
                     .text
                     .insert(id, self.flow(tree, id, region.width)?);
             }
-            Content::Row { children, gap } | Content::Column { children, gap } => {
+            Content::Row { children, gap }
+            | Content::Column { children, gap } => {
                 let horizontal = matches!(node.content, Content::Row { .. });
                 let available = Extent {
                     width: region.width,
                     height: region.height,
                 };
-                let sizes = self.allocations(tree, children, available, horizontal, *gap)?;
+                let sizes = self
+                    .allocations(tree, children, available, horizontal, *gap)?;
                 let mut cursor = 0i64;
                 for (child, main) in children.iter().zip(sizes) {
                     let room = if horizontal {
@@ -484,14 +510,27 @@ impl Engine {
                         align(geometry, region.width, size.width)
                     };
                     let child_region = Region {
-                        x: region.x + if horizontal { cursor } else { i64::from(cross) },
-                        y: region.y + if horizontal { i64::from(cross) } else { cursor },
+                        x: region.x
+                            + if horizontal {
+                                cursor
+                            } else {
+                                i64::from(cross)
+                            },
+                        y: region.y
+                            + if horizontal {
+                                i64::from(cross)
+                            } else {
+                                cursor
+                            },
                         width: size.width,
                         height: size.height,
                     };
                     self.place(*child, child_region, visible, Some(id), job)?;
-                    cursor += i64::from(if horizontal { size.width } else { size.height })
-                        + i64::from(*gap);
+                    cursor += i64::from(if horizontal {
+                        size.width
+                    } else {
+                        size.height
+                    }) + i64::from(*gap);
                 }
             }
             Content::Box {
@@ -499,7 +538,8 @@ impl Engine {
                 padding,
                 border,
             } => {
-                let inner = region.inner(u32::from(*padding) + u32::from(*border));
+                let inner =
+                    region.inner(u32::from(*padding) + u32::from(*border));
                 let size = self.measure(
                     tree,
                     *child,

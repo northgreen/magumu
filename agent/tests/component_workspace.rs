@@ -43,14 +43,16 @@ fn spec(name: &str) -> ToolSpec {
     }
 }
 #[tokio::test]
-async fn separate_tool_directories_share_one_canonical_workspace_lock_authority() {
+async fn separate_tool_directories_share_one_canonical_workspace_lock_authority()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
             let first = Tools::in_application(application.clone());
             let second = Tools::in_application(application.clone());
-            let (active, maximum) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            let (active, maximum) =
+                (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
             let (entered, mut entries) = mpsc::channel(4);
             let release = CancellationToken::new();
             let _a = first
@@ -99,7 +101,11 @@ async fn separate_tool_directories_share_one_canonical_workspace_lock_authority(
             second_context.workspace = root.path().join(".");
             let b = tokio::task::spawn_local(async move {
                 second
-                    .execute(&second_spec, second_context, serde_json::json!({}))
+                    .execute(
+                        &second_spec,
+                        second_context,
+                        serde_json::json!({}),
+                    )
                     .await
             });
             assert!(

@@ -31,7 +31,11 @@ impl DateRange {
 fn date(value: &Value, inclusive_end: bool) -> Result<u64> {
     let invalid = || {
         Error::InvalidArguments(
-            concat!("日期须为1970..9999年的有效YYYY-MM-DD", "（UTC，两端包含）").into(),
+            concat!(
+                "日期须为1970..9999年的有效YYYY-MM-DD",
+                "（UTC，两端包含）"
+            )
+            .into(),
         )
     };
     let text = value.as_str().ok_or_else(invalid)?;

@@ -1,5 +1,6 @@
 use composition_compat::{
-    ComponentValue, ExportObject, GuestContext, Result, Value, component_interface, language,
+    ComponentValue, ExportObject, GuestContext, Result, Value,
+    component_interface, language,
 };
 use composition_host::{
     Application, Component,
@@ -15,7 +16,10 @@ struct JournalProbe {
 }
 #[component_interface(namespace = "agent", name = "journal", version = 2)]
 impl JournalProbe {
-    pub fn append(&self, snapshot: magumu_agent::Snapshot) -> Result<magumu_agent::Result<()>> {
+    pub fn append(
+        &self,
+        snapshot: magumu_agent::Snapshot,
+    ) -> Result<magumu_agent::Result<()>> {
         self.committed.set(snapshot.sequence);
         Ok(Ok(()))
     }
@@ -56,7 +60,9 @@ pub async fn check_native_persistence() {
         fixed_host
     );
     eprintln!("OPENNESS fixed_host_sha256={fixed_host:x}");
-    let library = unsafe { composition_native::NativeLibrary::open_versioned(artifact) }.unwrap();
+    let library =
+        unsafe { composition_native::NativeLibrary::open_versioned(artifact) }
+            .unwrap();
     let code_owner = app
         .scope_root("late-native-code-generation", vec![])
         .await
@@ -64,12 +70,16 @@ pub async fn check_native_persistence() {
     let root = library
         .object(&app.executor(), code_owner.context())
         .unwrap();
-    let root = composition_host::language::retain(code_owner, app.executor(), root).unwrap();
+    let root =
+        composition_host::language::retain(code_owner, app.executor(), root)
+            .unwrap();
     app.provide(
         language::contract("journal-audit", 2),
         move |owner, executor| {
             let root = root.clone();
-            Box::pin(async move { composition_host::language::discovery(&executor, owner, root) })
+            Box::pin(async move {
+                composition_host::language::discovery(&executor, owner, root)
+            })
         },
     )
     .await
@@ -80,7 +90,8 @@ pub async fn check_native_persistence() {
         .unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(owner.context()).unwrap();
-    let graph = GraphControlClient::new(grant.control.object, owner.context()).unwrap();
+    let graph =
+        GraphControlClient::new(grant.control.object, owner.context()).unwrap();
     let before = app
         .scope_root("journal-before", vec!["agent.journal/v2".into()])
         .await
@@ -171,7 +182,11 @@ fn build_backend(directory: &Path, target: &Path) -> std::path::PathBuf {
         root.join("compat-native"),
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
-    std::fs::write(directory.join("lib.rs"), include_str!("openness_native.rs")).unwrap();
+    std::fs::write(
+        directory.join("lib.rs"),
+        include_str!("openness_native.rs"),
+    )
+    .unwrap();
     let output = std::process::Command::new("cargo")
         .args(["build", "--offline", "--manifest-path"])
         .arg(directory.join("Cargo.toml"))

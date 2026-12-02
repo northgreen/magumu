@@ -6,7 +6,10 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, Config) {
+async fn start(
+    root: &std::path::Path,
+    url: &str,
+) -> (Client, KnowledgeRuntime, Config) {
     let runtime = KnowledgeRuntime::open(
         &root.join("knowledge.sqlite3"),
         magumu_knowledge::ProjectIdentity {
@@ -15,7 +18,8 @@ async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, 
         },
     )
     .unwrap();
-    let (journal, mut snapshot) = Journal::open(&root.join("history.jsonl")).unwrap();
+    let (journal, mut snapshot) =
+        Journal::open(&root.join("history.jsonl")).unwrap();
     if snapshot.agents.is_empty() {
         snapshot.next_id = 2;
         snapshot.agents.insert(
@@ -88,7 +92,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
         let count = socket.read(&mut part).await.unwrap();
         assert!(count > 0);
         bytes.extend_from_slice(&part[..count]);
-        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        else {
             continue;
         };
         let headers = String::from_utf8_lossy(&bytes[..end]);
@@ -101,7 +106,8 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -118,11 +124,13 @@ async fn respond(socket: &mut tokio::net::TcpStream, frame: Value) {
 }
 
 #[tokio::test]
-async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_request() {
+async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_request()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let directory = tempfile::tempdir().unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!(
                 "http://{}/v1/chat/completions",
                 listener.local_addr().unwrap()
@@ -138,10 +146,14 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
                         socket = listener.accept() => socket.unwrap(),
                     };
                     let request = request(&mut socket).await;
-                    let data: Value =
-                        serde_json::from_str(request["messages"][1]["content"].as_str().unwrap())
-                            .unwrap();
-                    assert_eq!(data["kind"], "Historian", "空知识库不能发付费维护请求");
+                    let data: Value = serde_json::from_str(
+                        request["messages"][1]["content"].as_str().unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        data["kind"], "Historian",
+                        "空知识库不能发付费维护请求"
+                    );
                     captured.set(captured.get() + 1);
                     let frame = json!({
                         "choices":[{
@@ -158,9 +170,11 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
             let mut before_delivery = None;
             for generation in 0..2 {
                 // 每次使用全新Runtime、SQLite连接、Application与Coordinator。
-                let (client, runtime, config) = start(directory.path(), &url).await;
+                let (client, runtime, config) =
+                    start(directory.path(), &url).await;
                 if generation == 0 {
-                    before_delivery = Some(client.durable_snapshot().await.unwrap());
+                    before_delivery =
+                        Some(client.durable_snapshot().await.unwrap());
                 }
                 let background = KnowledgeBackground::start(
                     runtime.clone(),
@@ -196,9 +210,15 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
                     snapshot.sessions[&2].recovery.knowledge_publications.len(),
                     1
                 );
-                assert_eq!(snapshot.sessions[&2].recovery.compartments.len(), 2);
+                assert_eq!(
+                    snapshot.sessions[&2].recovery.compartments.len(),
+                    2
+                );
                 assert_eq!(calls.get(), 1, "generation={generation}");
-                assert_eq!(runtime.status().unwrap().spending.recorded_input_tokens, 90);
+                assert_eq!(
+                    runtime.status().unwrap().spending.recorded_input_tokens,
+                    90
+                );
                 background.shutdown().await.unwrap();
                 client.shutdown().await.unwrap();
                 client.application().shutdown().await.unwrap();
@@ -207,7 +227,8 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
                     // 模拟SQLite已发布、Journal尚未消费receipt的崩溃边界。
                     // 下次全新Coordinator须先重放handoff，再按新持久快照规划。
                     let (mut journal, _) =
-                        Journal::open(&directory.path().join("history.jsonl")).unwrap();
+                        Journal::open(&directory.path().join("history.jsonl"))
+                            .unwrap();
                     journal.append(before_delivery.as_ref().unwrap()).unwrap();
                 }
             }

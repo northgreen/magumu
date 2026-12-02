@@ -1,5 +1,7 @@
 use super::*;
-use crate::{HttpModel, HttpModelSettings, Model, ModelRequest, ResponsesModel};
+use crate::{
+    HttpModel, HttpModelSettings, Model, ModelRequest, ResponsesModel,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -11,10 +13,16 @@ pub(super) fn key(root: &tempfile::TempDir) -> String {
         root.path().file_name().unwrap().to_string_lossy()
     )
 }
-pub(super) fn source(root: &tempfile::TempDir, value: &str) -> CredentialSource {
+pub(super) fn source(
+    root: &tempfile::TempDir,
+    value: &str,
+) -> CredentialSource {
     source_at(root.path(), value)
 }
-pub(super) fn source_at(root: &std::path::Path, value: &str) -> CredentialSource {
+pub(super) fn source_at(
+    root: &std::path::Path,
+    value: &str,
+) -> CredentialSource {
     CredentialSource::Command(CredentialCommand {
         argv: vec!["python3".into(), "-c".into(),
             "import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(.03); print(sys.argv[2])".into(),
@@ -31,7 +39,8 @@ async fn credentials_lazy_singleflight_success_only_cache() {
     assert!(!format!("{source:?}").contains(&value));
     assert!(!root.path().join("count").exists());
     let cancel = CancellationToken::new();
-    let (left, right) = tokio::join!(credentials.get(&cancel), credentials.get(&cancel));
+    let (left, right) =
+        tokio::join!(credentials.get(&cancel), credentials.get(&cancel));
     assert_eq!(left.unwrap(), Some(value.clone()));
     assert_eq!(right.unwrap(), Some(value.clone()));
     credentials.get(&cancel).await.unwrap();
@@ -55,7 +64,8 @@ async fn credentials_failed_commands_retry_and_hide_output() {
     let CredentialSource::Command(command) = &mut source else {
         unreachable!()
     };
-    command.argv[2].push_str("; print(sys.argv[2],file=sys.stderr); sys.exit(9)");
+    command.argv[2]
+        .push_str("; print(sys.argv[2],file=sys.stderr); sys.exit(9)");
     let credentials = Credentials::new(None, Some(source)).unwrap();
     for _ in 0..2 {
         let error = credentials
@@ -118,7 +128,8 @@ async fn credentials_cancel_timeout_reap_process_group() {
                     if std::fs::read_dir(root.path()).unwrap().count() >= 2 {
                         break;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(5))
+                        .await;
                 }
                 stop.cancel();
             }
@@ -134,7 +145,10 @@ async fn credentials_cancel_timeout_reap_process_group() {
         for entry in std::fs::read_dir(root.path()).unwrap() {
             let pid = std::fs::read_to_string(entry.unwrap().path()).unwrap();
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-            assert!(stat.is_err() || stat.unwrap().split_whitespace().nth(2) == Some("Z"));
+            assert!(
+                stat.is_err()
+                    || stat.unwrap().split_whitespace().nth(2) == Some("Z")
+            );
         }
     }
 }
@@ -152,10 +166,13 @@ fn credentials_strict_config_schema_and_debug() {
     let value = key(&root);
     let mut valid = provider();
     valid["api_key"] = value.clone().into();
-    let parsed: crate::ProviderConfig = serde_json::from_value(valid.clone()).unwrap();
+    let parsed: crate::ProviderConfig =
+        serde_json::from_value(valid.clone()).unwrap();
     parsed.validate().unwrap();
     assert!(!format!("{parsed:?}").contains(&value));
-    let schema = serde_json::to_value(schemars::schema_for!(crate::ProviderConfig)).unwrap();
+    let schema =
+        serde_json::to_value(schemars::schema_for!(crate::ProviderConfig))
+            .unwrap();
     let schema = jsonschema::validator_for(&schema).unwrap();
     schema.validate(&valid).unwrap();
     valid["api_key_env"] = "CONFLICT".into();
@@ -173,12 +190,12 @@ fn credentials_strict_config_schema_and_debug() {
     ] {
         let mut value = provider();
         value["api_key"] = invalid;
-        assert!(
-            match serde_json::from_value::<crate::ProviderConfig>(value.clone()) {
-                Ok(provider) => provider.validate().is_err(),
-                Err(_) => true,
-            }
-        );
+        assert!(match serde_json::from_value::<crate::ProviderConfig>(
+            value.clone()
+        ) {
+            Ok(provider) => provider.validate().is_err(),
+            Err(_) => true,
+        });
         assert!(schema.validate(&value).is_err());
     }
 }
@@ -203,7 +220,10 @@ pub(super) async fn server(
                     break;
                 }
             }
-            assert!(String::from_utf8_lossy(&request).contains(&format!("Bearer {value}")));
+            assert!(
+                String::from_utf8_lossy(&request)
+                    .contains(&format!("Bearer {value}"))
+            );
             let body = if responses {
                 "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
             } else {

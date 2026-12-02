@@ -33,11 +33,15 @@ impl Cursor {
         }
     }
     /// 单批按条目和墙钟预算推进，返回游标与当前累计事实。
-    pub fn step(mut self, config: &ResourceSettings) -> (Option<Self>, DiskObservation) {
+    pub fn step(
+        mut self,
+        config: &ResourceSettings,
+    ) -> (Option<Self>, DiskObservation) {
         let start = Instant::now();
         let mut entries = 0;
         while entries < config.scan_max_entries.get()
-            && start.elapsed().as_millis() < u128::from(config.scan_max_duration_ms.get())
+            && start.elapsed().as_millis()
+                < u128::from(config.scan_max_duration_ms.get())
         {
             let path = if let Some(path) = self.pending.pop() {
                 Some(path)
@@ -64,8 +68,10 @@ impl Cursor {
         }
         self.total.entries = self.total.entries.saturating_add(entries);
         self.total.sampled_at_ms = super::now_ms();
-        self.total.filesystem_available_bytes = sensor::filesystem_available(&self.roots);
-        let unfinished = !self.pending.is_empty() || !self.directories.is_empty();
+        self.total.filesystem_available_bytes =
+            sensor::filesystem_available(&self.roots);
+        let unfinished =
+            !self.pending.is_empty() || !self.directories.is_empty();
         self.total.partial = unfinished || self.failed;
         let output = self.total.clone();
         (unfinished.then_some(self), output)
@@ -85,9 +91,11 @@ impl Cursor {
                 Ok(directory) => self.directories.push(directory),
                 Err(_) => self.failed = true,
             }
-        } else if meta.is_file() && (!cfg!(unix) || self.identities.insert(sensor::identity(&meta)))
+        } else if meta.is_file()
+            && (!cfg!(unix) || self.identities.insert(sensor::identity(&meta)))
         {
-            self.total.logical_bytes = self.total.logical_bytes.saturating_add(meta.len());
+            self.total.logical_bytes =
+                self.total.logical_bytes.saturating_add(meta.len());
             self.total.allocated_bytes = self
                 .total
                 .allocated_bytes

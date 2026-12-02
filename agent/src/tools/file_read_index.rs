@@ -20,14 +20,17 @@ struct Source {
 
 impl LineIndex {
     /// 仅复用同一路径和文件版本；触达时淘汰旧身份，授权由调用边缘执行。
-    pub(super) fn nearest(&mut self, path: &Path, version: &str, target: u64) -> (u64, u64) {
+    pub(super) fn nearest(
+        &mut self,
+        path: &Path,
+        version: &str,
+        target: u64,
+    ) -> (u64, u64) {
         self.sources
             .retain(|source| source.path != path || source.version == version);
-        let Some(index) = self
-            .sources
-            .iter()
-            .position(|source| source.path == path && source.version == version)
-        else {
+        let Some(index) = self.sources.iter().position(|source| {
+            source.path == path && source.version == version
+        }) else {
             return (1, 0);
         };
         let source = self.sources.remove(index).unwrap();
@@ -43,7 +46,13 @@ impl LineIndex {
     }
 
     /// 只保存实际请求到达的行首，向量容量上限约64KiB加路径和版本。
-    pub(super) fn remember(&mut self, path: &Path, version: &str, line: u64, byte: u64) {
+    pub(super) fn remember(
+        &mut self,
+        path: &Path,
+        version: &str,
+        line: u64,
+        byte: u64,
+    ) {
         if line == 1 || path.as_os_str().len() > 4096 {
             return;
         }

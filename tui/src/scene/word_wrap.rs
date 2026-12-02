@@ -88,7 +88,9 @@ impl<'a> Wrapper<'a> {
         {
             self.finish_segment();
         }
-        if self.line_width >= width || (size > 0 && self.column() + size > width) {
+        if self.line_width >= width
+            || (size > 0 && self.column() + size > width)
+        {
             self.finish_row(width);
             if whitespace && self.spaces.is_empty() {
                 return;

@@ -77,7 +77,9 @@ impl ProtocolField for Box<str> {
     }
 }
 // 有类型键不强转字符串；重复键在边界拒绝，避免静默覆盖快照身份。
-impl<K: ProtocolField + Ord, V: ProtocolField> ProtocolField for BTreeMap<K, V> {
+impl<K: ProtocolField + Ord, V: ProtocolField> ProtocolField
+    for BTreeMap<K, V>
+{
     type Wire = Vec<(K::Wire, V::Wire)>;
     fn to_wire(self) -> Result<Self::Wire> {
         self.into_iter()

@@ -50,20 +50,18 @@ impl ContextBuilder {
         )?;
         let derived = derived_history(&projected, &indices);
         let m0 = format!("<session-history>\n{derived}\n</session-history>");
-        let entries = freeze_entries(input.session, input.tools, &projected, &indices);
+        let entries =
+            freeze_entries(input.session, input.tools, &projected, &indices);
         let history = projected
             .iter()
             .zip(&indices)
             .filter_map(|(message, index)| index.map(|_| message.clone()))
             .collect();
-        let previous_epoch = input
-            .session
-            .recovery
-            .materialized
-            .as_ref()
-            .map_or(input.session.recovery.materialization_epoch, |cached| {
-                cached.epoch
-            });
+        let previous_epoch =
+            input.session.recovery.materialized.as_ref().map_or(
+                input.session.recovery.materialization_epoch,
+                |cached| cached.epoch,
+            );
         let epoch = previous_epoch
             .checked_add(1)
             .ok_or_else(|| Error::Protocol("上下文物化代次耗尽".into()))?;
@@ -75,16 +73,25 @@ impl ContextBuilder {
             project: input.session.recovery.project.id.clone(),
             system_digest: fingerprint(&input.system)?,
             tools_digest: fingerprint(&input.tools)?,
-            selection_digest: fingerprint(&input.session.recovery.tool_selection)?,
+            selection_digest: fingerprint(
+                &input.session.recovery.tool_selection,
+            )?,
             budget: self.budget()?,
             source_count: input.session.messages.len(),
-            source_digest: sources_digest(input.session, input.session.messages.len())?,
+            source_digest: sources_digest(
+                input.session,
+                input.session.messages.len(),
+            )?,
             visibility_digest: visibility_digest(input.session)?,
             summaries_digest: summaries_digest(input.session)?,
             summaries_count: input.session.summaries.len(),
             compartments_count: input.session.recovery.compartments.len(),
             baseline_summaries_count: input.session.summaries.len(),
-            baseline_compartments_count: input.session.recovery.compartments.len(),
+            baseline_compartments_count: input
+                .session
+                .recovery
+                .compartments
+                .len(),
             m0,
             m1: HISTORY_SINCE_EMPTY.into(),
             entries,
@@ -103,7 +110,10 @@ impl ContextBuilder {
     }
 }
 
-pub(super) fn derived_history(messages: &[Message], indices: &[Option<usize>]) -> String {
+pub(super) fn derived_history(
+    messages: &[Message],
+    indices: &[Option<usize>],
+) -> String {
     messages
         .iter()
         .zip(indices)

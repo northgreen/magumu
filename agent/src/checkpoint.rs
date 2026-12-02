@@ -102,15 +102,14 @@ impl Engine {
         }
         for snapshot in std::mem::take(&mut self.checkpoints) {
             let sequence = snapshot.sequence;
-            let result = self
-                .writer
-                .as_ref()
-                .ok_or(Error::Interrupted)
-                .and_then(|writer| {
-                    writer
-                        .send(Write { snapshot })
-                        .map_err(|_| Error::Io("Journal提交任务已终止".into()))
-                });
+            let result =
+                self.writer.as_ref().ok_or(Error::Interrupted).and_then(
+                    |writer| {
+                        writer.send(Write { snapshot }).map_err(|_| {
+                            Error::Io("Journal提交任务已终止".into())
+                        })
+                    },
+                );
             if let Err(error) = result {
                 self.storage_failed(error);
                 break;
@@ -208,16 +207,21 @@ impl Engine {
             | Command::UnloadTool { .. }
             | Command::SetAgentEnabled { enabled: false, .. } => true,
             Command::Answer { answer, .. } => answer != "allow",
-            Command::UpdateRole(role) => self.snapshot.roles.get(&role.name).is_some_and(|old| {
-                (!role.write || old.write)
-                    && (!role.execute || old.execute)
-                    && (!role.manage || old.manage)
-                    && role.tools.iter().all(|tool| old.tools.contains(tool))
-                    && role
-                        .capabilities
-                        .iter()
-                        .all(|name| old.capabilities.contains(name))
-            }),
+            Command::UpdateRole(role) => {
+                self.snapshot.roles.get(&role.name).is_some_and(|old| {
+                    (!role.write || old.write)
+                        && (!role.execute || old.execute)
+                        && (!role.manage || old.manage)
+                        && role
+                            .tools
+                            .iter()
+                            .all(|tool| old.tools.contains(tool))
+                        && role
+                            .capabilities
+                            .iter()
+                            .all(|name| old.capabilities.contains(name))
+                })
+            }
             _ => false,
         }
     }

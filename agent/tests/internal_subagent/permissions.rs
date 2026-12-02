@@ -2,7 +2,10 @@
 use super::*;
 use std::collections::VecDeque;
 
-pub(super) async fn wait_for(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+pub(super) async fn wait_for(
+    client: &Client,
+    predicate: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {

@@ -127,7 +127,12 @@ async fn internal_ceiling_confirmation_uses_parent_run_owner() {
             for parent_yolo in [false, true] {
                 for child_yolo in [false, true] {
                     for parent_confirm in [false, true] {
-                        internal_ceiling_scenario(parent_yolo, child_yolo, parent_confirm).await;
+                        internal_ceiling_scenario(
+                            parent_yolo,
+                            child_yolo,
+                            parent_confirm,
+                        )
+                        .await;
                     }
                 }
             }
@@ -135,7 +140,11 @@ async fn internal_ceiling_confirmation_uses_parent_run_owner() {
         .await;
 }
 
-async fn internal_ceiling_scenario(parent_yolo: bool, child_yolo: bool, parent_confirm: bool) {
+async fn internal_ceiling_scenario(
+    parent_yolo: bool,
+    child_yolo: bool,
+    parent_confirm: bool,
+) {
     let root = tempfile::tempdir().unwrap();
     let (mut engine, spec, _registrations) = fixture(root.path());
     let mut frozen = engine.snapshot.roles["implementer"].clone();

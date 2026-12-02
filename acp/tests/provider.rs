@@ -63,11 +63,12 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
                 ready.notified().await;
                 app.shutdown().await
             };
-            let (_served, closed) = tokio::time::timeout(Duration::from_secs(10), async {
-                tokio::join!(serve, close)
-            })
-            .await
-            .unwrap();
+            let (_served, closed) =
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(serve, close)
+                })
+                .await
+                .unwrap();
             closed.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
             #[cfg(target_os = "linux")]
@@ -89,8 +90,12 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
 #[tokio::test]
 async fn overlapping_modules_keep_connection_local_publications() {
     use magumu_acp_protocol::ByteTransport;
-    use magumu_agent::module_capabilities::coordinator::{self, CoordinatorClient};
-    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    use magumu_agent::module_capabilities::coordinator::{
+        self, CoordinatorClient,
+    };
+    use tokio_util::compat::{
+        TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt,
+    };
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -132,15 +137,20 @@ async fn overlapping_modules_keep_connection_local_publications() {
             a.close().await.unwrap();
             let (host, peer) = tokio::io::duplex(65536);
             let (read, write) = tokio::io::split(host);
-            let endpoint =
-                magumu_acp::endpoint::Endpoint::streams(&app, Box::pin(read), Box::pin(write));
+            let endpoint = magumu_acp::endpoint::Endpoint::streams(
+                &app,
+                Box::pin(read),
+                Box::pin(write),
+            );
             let (read, write) = tokio::io::split(peer);
             let counterpart = acp::Client.v1().connect_with(
                 acp::ByteStreams::new(write.compat_write(), read.compat()),
                 async |cx| {
-                    cx.send_request(InitializeRequest::new(acp::schema::ProtocolVersion::V1))
-                        .block_task()
-                        .await?;
+                    cx.send_request(InitializeRequest::new(
+                        acp::schema::ProtocolVersion::V1,
+                    ))
+                    .block_task()
+                    .await?;
                     Ok(())
                 },
             );
@@ -151,11 +161,12 @@ async fn overlapping_modules_keep_connection_local_publications() {
                 "implementer".into(),
                 "test".into(),
             );
-            let (served, connected) = tokio::time::timeout(Duration::from_secs(10), async {
-                tokio::join!(served, counterpart)
-            })
-            .await
-            .unwrap();
+            let (served, connected) =
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(served, counterpart)
+                })
+                .await
+                .unwrap();
             served.unwrap().unwrap();
             connected.unwrap();
             endpoint.close().await.unwrap();
@@ -204,7 +215,8 @@ async fn scenario() {
         ]),
     ])))) as Rc<dyn magumu_agent::Model>;
     let journal_path = root.path().join("journal.jsonl");
-    let (journal, snapshot) = magumu_agent::Journal::open(&journal_path).unwrap();
+    let (journal, snapshot) =
+        magumu_agent::Journal::open(&journal_path).unwrap();
     let client = magumu_agent::start_in_application(
         application.clone(),
         magumu_agent::Config::demo(),
@@ -214,11 +226,14 @@ async fn scenario() {
         snapshot,
     )
     .unwrap();
-    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    use tokio_util::compat::{
+        TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt,
+    };
     let (agent_pipe, client_pipe) = tokio::io::duplex(65536);
     let agent_transport = tokio::io::split(agent_pipe);
     let (read, write) = tokio::io::split(client_pipe);
-    let client_transport = acp::ByteStreams::new(write.compat_write(), read.compat());
+    let client_transport =
+        acp::ByteStreams::new(write.compat_write(), read.compat());
     let updates = Arc::new(Mutex::new(Vec::new()));
     let capture = updates.clone();
     let path = root.path().to_path_buf();
@@ -241,7 +256,9 @@ async fn scenario() {
                     .is_err()
             );
             let initialize = cx
-                .send_request(InitializeRequest::new(acp::schema::ProtocolVersion::V1))
+                .send_request(InitializeRequest::new(
+                    acp::schema::ProtocolVersion::V1,
+                ))
                 .block_task()
                 .await?;
             assert!(!initialize.agent_capabilities.load_session);
@@ -265,7 +282,9 @@ async fn scenario() {
             let response = cx
                 .send_request(PromptRequest::new(
                     session,
-                    vec![ContentBlock::Text(TextContent::new("读取proof.txt并回答"))],
+                    vec![ContentBlock::Text(TextContent::new(
+                        "读取proof.txt并回答",
+                    ))],
                 ))
                 .block_task()
                 .await?;
@@ -322,7 +341,8 @@ async fn scenario() {
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
-    let (_journal, recovered) = magumu_agent::Journal::open(&journal_path).unwrap();
+    let (_journal, recovered) =
+        magumu_agent::Journal::open(&journal_path).unwrap();
     assert_eq!(recovered.runs.len(), 1);
     assert!(recovered.sessions.values().any(|session| {
         session

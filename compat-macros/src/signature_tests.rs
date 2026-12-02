@@ -2,7 +2,11 @@
 use quote::{ToTokens, quote};
 use syn::{ImplItem, Item, ItemImpl, Signature, parse_quote};
 
-fn implementation<'a>(file: &'a syn::File, target: &str, trait_impl: bool) -> &'a ItemImpl {
+fn implementation<'a>(
+    file: &'a syn::File,
+    target: &str,
+    trait_impl: bool,
+) -> &'a ItemImpl {
     file.items
         .iter()
         .find_map(|item| {
@@ -115,7 +119,8 @@ fn generic_value_signature_preserves_where_clause_and_adds_only_value_bound() {
     let file: syn::File = syn::parse2(tokens).unwrap();
     let item = implementation(&file, "Envelope < T >", true);
     let generics = &item.generics;
-    let baseline: syn::Generics = parse_quote!(<T: Clone + ::composition_compat::ComponentValue>);
+    let baseline: syn::Generics =
+        parse_quote!(<T: Clone + ::composition_compat::ComponentValue>);
     assert_eq!(
         generics.params.to_token_stream().to_string(),
         baseline.params.to_token_stream().to_string()

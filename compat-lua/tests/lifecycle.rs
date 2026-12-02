@@ -45,7 +45,9 @@ async fn objects_created_during_a_call_belong_to_lua_owner_not_rust_caller() {
         f.observer().await;
         quiet(&f.rt).await;
         let ctx = f.ctx.borrow().clone().unwrap();
-        let Value::Object(object) = ctx.call("test.lua/v1", Value::Null).await.unwrap() else {
+        let Value::Object(object) =
+            ctx.call("test.lua/v1", Value::Null).await.unwrap()
+        else {
             panic!("expected object");
         };
         let slot = Rc::new(RefCell::new(None));
@@ -124,21 +126,27 @@ async fn captured_lua_proxy_accounts_effects_to_current_caller_not_exporter() {
                     let ex = ex.clone();
                     let contract = contract.clone();
                     Box::pin(async move {
-                        let object = Object::export(&ex, ctx.clone(), contract, move |_, _, _| {
-                            let resource = resource.clone();
-                            Box::pin(async move {
-                                resource.set(resource.get() + 1);
-                                Ok(Effect::new(
-                                    Value::Null,
-                                    Box::new(move |_| {
-                                        Box::pin(async move {
-                                            resource.set(resource.get() - 1);
-                                            Ok(())
-                                        })
-                                    }),
-                                ))
-                            })
-                        })?;
+                        let object = Object::export(
+                            &ex,
+                            ctx.clone(),
+                            contract,
+                            move |_, _, _| {
+                                let resource = resource.clone();
+                                Box::pin(async move {
+                                    resource.set(resource.get() + 1);
+                                    Ok(Effect::new(
+                                        Value::Null,
+                                        Box::new(move |_| {
+                                            Box::pin(async move {
+                                                resource
+                                                    .set(resource.get() - 1);
+                                                Ok(())
+                                            })
+                                        }),
+                                    ))
+                                })
+                            },
+                        )?;
                         ctx.provide_object(&ex, object).await?;
                         Ok(Effect::read(Value::Null))
                     })
@@ -208,7 +216,8 @@ async fn lua_discovers_native_contract_and_exports_an_equivalent_object() {
                 move |ctx, _| {
                     let ex = ex.clone();
                     Box::pin(async move {
-                        let object = Rc::new(DynamicService).export(&ex, ctx.clone())?;
+                        let object =
+                            Rc::new(DynamicService).export(&ex, ctx.clone())?;
                         ctx.provide_object(&ex, object).await?;
                         Ok(Effect::read(Value::Null))
                     })
@@ -262,7 +271,8 @@ async fn lua_discovers_native_contract_and_exports_an_equivalent_object() {
 }
 
 #[tokio::test]
-async fn unknown_object_methods_are_proxied_both_directions_without_type_bindings() {
+async fn unknown_object_methods_are_proxied_both_directions_without_type_bindings()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -322,10 +332,11 @@ async fn unknown_object_methods_are_proxied_both_directions_without_type_binding
             status.get(provider)
         );
         let ctx = f.ctx.borrow().clone().unwrap();
-        let native = Object::export(&f.ex, ctx.clone(), contract, |_, _, mut args| {
-            Box::pin(async move { Ok(Effect::read(args.remove(0))) })
-        })
-        .unwrap();
+        let native =
+            Object::export(&f.ex, ctx.clone(), contract, |_, _, mut args| {
+                Box::pin(async move { Ok(Effect::read(args.remove(0))) })
+            })
+            .unwrap();
         let output = ctx
             .call(
                 "test.lua/v1",
@@ -354,7 +365,12 @@ async fn unknown_object_methods_are_proxied_both_directions_without_type_binding
     }
 }
 
-fn definition(name: &str, source: &str, inject: &[&str], provide: &[&str]) -> Definition {
+fn definition(
+    name: &str,
+    source: &str,
+    inject: &[&str],
+    provide: &[&str],
+) -> Definition {
     Definition {
         name: name.into(),
         backend: "lua".into(),
@@ -419,7 +435,12 @@ impl Fixture {
         let component = self
             .loader
             .native(
-                definition("observer", "", &["test.lua/v1", "test.sink/v1"], &[]),
+                definition(
+                    "observer",
+                    "",
+                    &["test.lua/v1", "test.sink/v1"],
+                    &[],
+                ),
                 move |ctx, _| {
                     let slot = slot.clone();
                     Box::pin(async move {
@@ -504,7 +525,8 @@ async fn lua_error_rolls_back_rust_effects_and_does_not_restart_siblings() {
 }
 
 #[tokio::test]
-async fn result_conversion_failure_keeps_inverse_and_cleanup_failure_remains_faulted() {
+async fn result_conversion_failure_keeps_inverse_and_cleanup_failure_remains_faulted()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -547,7 +569,8 @@ async fn result_conversion_failure_keeps_inverse_and_cleanup_failure_remains_fau
 }
 
 #[tokio::test]
-async fn retired_callback_context_is_rejected_and_new_revision_uses_fresh_lua_state() {
+async fn retired_callback_context_is_rejected_and_new_revision_uses_fresh_lua_state()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -594,7 +617,8 @@ async fn retired_callback_context_is_rejected_and_new_revision_uses_fresh_lua_st
 }
 
 #[tokio::test]
-async fn dynamic_definitions_validate_before_loading_and_unavailable_dependencies_stay_inactive() {
+async fn dynamic_definitions_validate_before_loading_and_unavailable_dependencies_stay_inactive()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {

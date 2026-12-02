@@ -3,8 +3,8 @@ use magumu_agent::module_capabilities::audit::AuditSessionClient;
 use magumu_agent::{
     Application,
     network_audit::{
-        self as audit, Correlation, Direction, NetworkAuditClient, Outcome, Progress, Purpose,
-        Start,
+        self as audit, Correlation, Direction, NetworkAuditClient, Outcome,
+        Progress, Purpose, Start,
     },
 };
 use std::rc::Rc;
@@ -42,7 +42,9 @@ impl Client {
         secret: String,
     ) -> composition_compat::Result<Result<(), audit::Failure>> {
         match &self.owner {
-            Owner::Host(_) => self.native.as_ref().unwrap().register_secret(secret).await,
+            Owner::Host(_) => {
+                self.native.as_ref().unwrap().register_secret(secret).await
+            }
             Owner::Module(client, lock) => {
                 let _guard = lock.lock().await;
                 client.register_secret(secret).await
@@ -129,7 +131,10 @@ impl Port {
     }
     /// 外置组件的专属在途审计 pump；客户端只使用 pump 本次上下文。
     pub fn install_remote(client: AuditSessionClient) -> (Self, Worker) {
-        Self::install_owner(Owner::Module(client, Rc::new(tokio::sync::Mutex::new(()))))
+        Self::install_owner(Owner::Module(
+            client,
+            Rc::new(tokio::sync::Mutex::new(())),
+        ))
     }
     fn install_owner(owner: Owner) -> (Self, Worker) {
         let (sender, mut receiver) = mpsc::channel::<Begin>(32);
@@ -182,7 +187,11 @@ impl Port {
         }
     }
     /// 冻结真实宿主 Invocation；同会话工具串行，管理和 SSE 请求继续运行。
-    pub async fn correlate(&self, remote: String, correlation: Correlation) -> CorrelationLease {
+    pub async fn correlate(
+        &self,
+        remote: String,
+        correlation: Correlation,
+    ) -> CorrelationLease {
         let guard = self.correlation.gate.clone().lock_owned().await;
         *self.correlation.current.lock().unwrap() = Some((remote, correlation));
         CorrelationLease {
@@ -191,22 +200,32 @@ impl Port {
         }
     }
     /// 仅从真实 outgoing tools/call 匹配宿主冻结关联，其他协议 IO 保持无关联。
-    pub async fn message(&self, route: String, body: &[u8]) -> Result<Receipt, crate::Error> {
+    pub async fn message(
+        &self,
+        route: String,
+        body: &[u8],
+    ) -> Result<Receipt, crate::Error> {
         let message = serde_json::from_slice::<serde_json::Value>(body).ok();
         let correlation = {
             let current = self.correlation.current.lock().unwrap();
             match (current.as_ref(), message.as_ref()) {
                 (Some((remote, correlation)), Some(message))
                     if message["method"] == "tools/call"
-                        && message["params"]["name"].as_str() == Some(remote.as_str()) =>
+                        && message["params"]["name"].as_str()
+                            == Some(remote.as_str()) =>
                 {
                     correlation.clone()
                 }
                 _ => Correlation::default(),
             }
         };
-        self.begin_correlated(Purpose::Mcp, route, body.len() as u64, correlation)
-            .await
+        self.begin_correlated(
+            Purpose::Mcp,
+            route,
+            body.len() as u64,
+            correlation,
+        )
+        .await
     }
     /// 严格等待可靠审计begin确认；失败时调用方必须停止发送。
     pub async fn begin(
@@ -249,7 +268,11 @@ impl Receipt {
         self.send(Event::Chunk(bytes)).await
     }
     /// 完整协议JSON送原审计组件脱敏，不在MCP中创建第二套存储。
-    pub async fn json(&self, direction: Direction, bytes: Vec<u8>) -> Result<(), crate::Error> {
+    pub async fn json(
+        &self,
+        direction: Direction,
+        bytes: Vec<u8>,
+    ) -> Result<(), crate::Error> {
         self.send(Event::Json(direction, bytes)).await
     }
     /// token在后续正文采集之前登记；原值只传原凭据登记表。
@@ -310,7 +333,8 @@ async fn run(app: Owner, begin: Begin, cancel: CancellationToken) {
                         .unwrap_or(0)
                         .saturating_add(bytes as u64),
                 );
-                progress.chunks = Some(progress.chunks.unwrap_or(0).saturating_add(1));
+                progress.chunks =
+                    Some(progress.chunks.unwrap_or(0).saturating_add(1));
             }
             Some(Event::Json(direction, bytes)) => {
                 let _ = client.capture(id, direction, bytes).await;
@@ -333,7 +357,9 @@ async fn run(app: Owner, begin: Begin, cancel: CancellationToken) {
                     Some(scope) => scope.close().await,
                     None => Ok(()),
                 };
-                let _ = answer.send(result.and(cleanup.map_err(|_| crate::Error::Protocol)));
+                let _ = answer.send(
+                    result.and(cleanup.map_err(|_| crate::Error::Protocol)),
+                );
                 return;
             }
             None => {
@@ -357,7 +383,8 @@ async fn initialize(
                 purpose: begin.purpose,
                 route: begin.route.clone(),
                 correlation: begin.correlation.clone(),
-                sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
+                sent_bytes: (begin.purpose != Purpose::Mcp)
+                    .then_some(begin.bytes),
             })
             .await
             .map_err(|_| crate::Error::Protocol)?
@@ -383,14 +410,15 @@ async fn initialize(
             .require(audit::INTERFACE)
             .await
             .map_err(|_| crate::Error::Protocol)?;
-        let client =
-            NetworkAuditClient::new(object, scope.context()).map_err(|_| crate::Error::Protocol)?;
+        let client = NetworkAuditClient::new(object, scope.context())
+            .map_err(|_| crate::Error::Protocol)?;
         let id = client
             .begin(Start {
                 purpose: begin.purpose,
                 route: begin.route.clone(),
                 correlation: begin.correlation.clone(),
-                sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
+                sent_bytes: (begin.purpose != Purpose::Mcp)
+                    .then_some(begin.bytes),
             })
             .await
             .map_err(|_| crate::Error::Protocol)?

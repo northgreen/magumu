@@ -88,10 +88,11 @@ async fn verify() {
     app.retire(old.unwrap().fiber).await.unwrap();
     let mut snapshot = client.snapshot().await.unwrap();
     let session = snapshot.agents[&agent].session;
-    snapshot.sessions.get_mut(&session).unwrap().messages = vec![Message::text(
-        "assistant",
-        "```mermaid\nflowchart LR\n A[Unpublished] --> B[Source]\n```\n",
-    )];
+    snapshot.sessions.get_mut(&session).unwrap().messages =
+        vec![Message::text(
+            "assistant",
+            "```mermaid\nflowchart LR\n A[Unpublished] --> B[Source]\n```\n",
+        )];
     desktop
         .dispatch(InputAction::Snapshot(Box::new(snapshot)))
         .await
@@ -111,7 +112,10 @@ async fn verify() {
         .await
         .unwrap();
     let renderer = app
-        .install_in::<PublishedRenderer>(&scope.context(), PublishedRendererInputs {})
+        .install_in::<PublishedRenderer>(
+            &scope.context(),
+            PublishedRendererInputs {},
+        )
         .await
         .unwrap();
     // 让监视器先观察已Active但未发布的候选，不能靠激活事件碰巧刷新。
@@ -125,7 +129,8 @@ async fn verify() {
             .unwrap()
             .is_none()
     );
-    let candidate = app.runtime().provider(key, staging).await.unwrap().unwrap();
+    let candidate =
+        app.runtime().provider(key, staging).await.unwrap().unwrap();
     let before = app.runtime().status().await.unwrap();
     let revision = app.runtime().discovery_revision().await.unwrap();
     app.runtime()

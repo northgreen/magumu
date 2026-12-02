@@ -20,22 +20,25 @@ impl CandidatePublication {
         let mut expected = BTreeMap::new();
         for interface in config.interfaces() {
             // 新接口的契约稍后由代码准备阶段登记；当前不存在即冻结为None。
-            let binding = if application.interfaces().describe(&interface).is_ok() {
-                let key = application
-                    .interfaces()
-                    .service_key(&interface)
-                    .map_err(bridge)?;
-                application
-                    .runtime()
-                    .provider(key, destination.clone())
-                    .await
-                    .map_err(|error| bridge(error.into()))?
-            } else {
-                None
-            };
+            let binding =
+                if application.interfaces().describe(&interface).is_ok() {
+                    let key = application
+                        .interfaces()
+                        .service_key(&interface)
+                        .map_err(bridge)?;
+                    application
+                        .runtime()
+                        .provider(key, destination.clone())
+                        .await
+                        .map_err(|error| bridge(error.into()))?
+                } else {
+                    None
+                };
             expected.insert(interface, binding);
         }
-        let view = destination.stage_publication(expected.values().filter_map(|id| *id).collect());
+        let view = destination.stage_publication(
+            expected.values().filter_map(|id| *id).collect(),
+        );
         Ok(Self { view, expected })
     }
     pub(super) fn view(&self) -> View {
@@ -84,17 +87,20 @@ impl Manager {
                 .interfaces()
                 .service_key(&interface)
                 .map_err(bridge)?;
-            let expected = publication
-                .expected
-                .get(&interface)
-                .copied()
-                .ok_or_else(|| Error::Protocol("候选导出集合在准备后改变".into()))?;
+            let expected =
+                publication.expected.get(&interface).copied().ok_or_else(
+                    || Error::Protocol("候选导出集合在准备后改变".into()),
+                )?;
             staging = staging.isolate_service(key, realm);
             changes.push((key, expected));
         }
         let id = if let Some(parent) = parent {
             self.application
-                .mount_in_view(parent, prepared.component.clone(), staging.clone())
+                .mount_in_view(
+                    parent,
+                    prepared.component.clone(),
+                    staging.clone(),
+                )
                 .await
         } else {
             self.application
@@ -124,7 +130,9 @@ impl Manager {
                 .provider(key, staging.clone())
                 .await
                 .map_err(|error| bridge(error.into()))?
-                .ok_or_else(|| Error::Protocol("候选完整激活但没有发布声明服务".into()))?;
+                .ok_or_else(|| {
+                    Error::Protocol("候选完整激活但没有发布声明服务".into())
+                })?;
             batch.push(DiscoveryChange {
                 key,
                 expected,
@@ -172,8 +180,11 @@ impl Manager {
             }
         }
         // 清理只提交给core，不在已提交发现后声称外部副作用已回滚
-        let covered =
-            composition_host::ownership::covered_roots(&ownership, &managed, &committed.displaced);
+        let covered = composition_host::ownership::covered_roots(
+            &ownership,
+            &managed,
+            &committed.displaced,
+        );
         for displaced in composition_host::ownership::retirement_roots(
             &ownership,
             &covered,

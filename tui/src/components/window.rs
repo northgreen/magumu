@@ -2,8 +2,8 @@
 use super::authority::Authority;
 use crate::framework::*;
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
-    component_interface,
+    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object,
+    ObjectRef, Result, component_interface,
 };
 use std::{cell::RefCell, rc::Rc};
 fn contract() -> Contract {
@@ -31,7 +31,10 @@ pub struct WindowService {
     executor: LocalExecutor,
 }
 impl WindowService {
-    async fn pin(&self, caller: &GuestContext) -> Result<Option<composition_core::CallLease>> {
+    async fn pin(
+        &self,
+        caller: &GuestContext,
+    ) -> Result<Option<composition_core::CallLease>> {
         let lease = self.authority.pin(caller).await?;
         if self
             .authority
@@ -61,7 +64,11 @@ impl WindowService {
             .options)
     }
     /// 原子替换视觉选项；清理期间拒绝改画面，权限和内容owner检查不变。
-    pub async fn set_options(&self, caller: GuestContext, options: WindowOptions) -> Result<()> {
+    pub async fn set_options(
+        &self,
+        caller: GuestContext,
+        options: WindowOptions,
+    ) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(error("清理期间不能修改窗口装饰"));
@@ -90,9 +97,11 @@ impl WindowService {
             .close_window(self.window)
             .map_err(error)?;
         if !self.authority.state.is_staged() {
-            crate::embedded_terminal::reconcile_closed(self.authority.state.raw())
-                .await
-                .map_err(error)?;
+            crate::embedded_terminal::reconcile_closed(
+                self.authority.state.raw(),
+            )
+            .await
+            .map_err(error)?;
         }
         self.authority.touch();
         Ok(())
@@ -124,7 +133,11 @@ impl WindowService {
         Ok(())
     }
     /// 原子验证锚点后转换/移动浮窗；清理期间拒绝创建浮层
-    pub async fn float(&self, caller: GuestContext, placement: FloatPlacement) -> Result<()> {
+    pub async fn float(
+        &self,
+        caller: GuestContext,
+        placement: FloatPlacement,
+    ) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(error("清理期间不能创建浮层"));
@@ -139,7 +152,11 @@ impl WindowService {
         Ok(())
     }
     /// 更新独立视口；编辑光标须为合法UTF-8字节边界，否则InvalidOperation
-    pub async fn set_viewport(&self, caller: GuestContext, view: Viewport) -> Result<()> {
+    pub async fn set_viewport(
+        &self,
+        caller: GuestContext,
+        view: Viewport,
+    ) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         let mut state = self.authority.state.borrow_mut();
         let buffer = state.desktop.buffer(self.expected).unwrap();
@@ -258,7 +275,8 @@ mod tests {
             vec![FloatPlacement::shape(&mut previous.types)];
         previous.methods.get_mut("set_viewport").unwrap().arguments =
             vec![Viewport::shape(&mut previous.types)];
-        previous.methods.get_mut("viewport").unwrap().output = Viewport::shape(&mut previous.types);
+        previous.methods.get_mut("viewport").unwrap().output =
+            Viewport::shape(&mut previous.types);
         previous.methods.get_mut("split").unwrap().arguments =
             vec![Split::shape(&mut previous.types)];
         previous.methods.get_mut("split").unwrap().output =
