@@ -1,5 +1,8 @@
-//! 响应头只按固定名称读取，先限长再解析，文本标识经过凭据脱敏。
+//! 响应头只按固定名称读取，先限长再解析。
+//! 关联标识先经凭据脱敏，再输出全长 SHA-256 摘要以便审计。
+//! 摘要是单向关联表示，区别于可逆掩码；短值仍可能被枚举猜测。
 use reqwest::header::HeaderMap;
+use sha2::{Digest, Sha256};
 
 pub(super) struct ResponseMetadata {
     pub request_id: Option<String>,
@@ -23,7 +26,7 @@ impl ResponseMetadata {
                         byte.is_ascii_alphanumeric() || b"-_.".contains(&byte)
                     })
                 })
-                .map(crate::credentials::redact),
+                .map(request_id_digest),
             retry_after_ms: retry
                 .and_then(integer)
                 .filter(|seconds| *seconds <= 86400)
@@ -45,6 +48,11 @@ impl ResponseMetadata {
             reset_tokens_ms: reset(headers, "x-ratelimit-reset-tokens"),
         }
     }
+}
+
+fn request_id_digest(text: &str) -> String {
+    let redacted = crate::credentials::redact(text);
+    format!("sha256:{:x}", Sha256::digest(redacted.as_bytes()))
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -115,3 +123,7 @@ fn duration_part(number: &str, unit: u64) -> Option<u64> {
         / 10_u64.pow(fraction.len() as u32);
     whole.checked_add(fraction)
 }
+
+#[cfg(test)]
+#[path = "model_response_metadata_tests.rs"]
+mod tests;

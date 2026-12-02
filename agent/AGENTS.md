@@ -105,6 +105,8 @@
   错误只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、原始头值或模型正文。
   Chat/Responses每HTTP请求（含重试）生成独立UUID的X-Client-Request-Id；
   响应白名单仅诊断：x-request-id最多128字符ASCII字母数字及-_.，
+  经过凭据脱敏后仅以全长`sha256:`摘要记录，保留请求关联；低熵值仍有
+  枚举风险，摘要不能作为秘密存储。重复响应头及非法标识忽略。
   Retry-After十进制秒数≤86400，x-ratelimit额度为非负u64、reset≤24h；
   非法值忽略，保持现有重试策略。reqwest的decode=true不等同于压缩错误
 - `network_audit/`：独立network.audit/v1与有界元数据存储，公开Client复用宿主Application。
