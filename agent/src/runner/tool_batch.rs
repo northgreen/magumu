@@ -28,7 +28,7 @@ impl Worker {
                 let prepared = timing
                     .measure(
                         "prepare_admission",
-                        self.prepare_batch_call(tools, &call, mixed),
+                        self.prepare_batch_call(tools, &call, mixed, &timing),
                     )
                     .await;
                 let result = timing
@@ -47,7 +47,7 @@ impl Worker {
                 let ready = timing
                     .measure(
                         "prepare_admission",
-                        self.prepare_batch_call(tools, &call, mixed),
+                        self.prepare_batch_call(tools, &call, mixed, &timing),
                     )
                     .await;
                 prepared.push((call, ready, timing));
@@ -108,14 +108,19 @@ impl Worker {
         tools: &[ToolSpec],
         call: &ToolCall,
         mixed: bool,
+        timing: &Timing,
     ) -> Result<PreparedTool> {
-        self.admit_tool().await?;
+        timing
+            .measure("budget_admission", self.admit_tool())
+            .await?;
         if mixed && call.name == "task_complete" {
             return Err(Error::TaskCompletionRejected(
                 TaskCompletionRejection::MixedBatch,
             ));
         }
-        self.prepare_tool(tools, call).await
+        timing
+            .measure("authorization_prepare", self.prepare_tool(tools, call))
+            .await
     }
 
     async fn execute_batch_call(

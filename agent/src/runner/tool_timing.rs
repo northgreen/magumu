@@ -1,4 +1,7 @@
-//! Opt-in, content-free timings for one accepted model tool call.
+//! 按需启用的单次已接受模型工具调用计时，仅记录无正文的阶段信息。
+//!
+//! prepare_admission 包含 budget_admission 和 authorization_prepare；
+//! 父子阶段使用 inclusive 耗时，汇总时须避免将所有阶段直接相加。
 use crate::{Error, Result, ToolSpec};
 use sha2::{Digest, Sha256};
 use std::{future::Future, time::Instant};

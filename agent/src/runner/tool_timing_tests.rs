@@ -284,7 +284,7 @@ fn production_batch(manage: bool) {
         assert!(timings.is_empty());
         return;
     }
-    assert_eq!(timings.len(), 12);
+    assert_eq!(timings.len(), 16);
     for hash in timings
         .iter()
         .filter(|event| event.contains("phase=\"call\""))
@@ -300,8 +300,10 @@ fn production_batch(manage: bool) {
             .iter()
             .filter(|event| event.contains(hash))
             .collect::<Vec<_>>();
-        assert_eq!(related.len(), 6);
+        assert_eq!(related.len(), 8);
         for phase in [
+            "budget_admission",
+            "authorization_prepare",
             "prepare_admission",
             "execute",
             "tool_done_send",
@@ -315,11 +317,55 @@ fn production_batch(manage: bool) {
                     .any(|event| event.contains(&format!("phase=\"{phase}\"")))
             );
         }
+        for phase in ["authorization_prepare", "prepare_admission", "call"] {
+            let event = related
+                .iter()
+                .find(|event| event.contains(&format!("phase=\"{phase}\"")))
+                .unwrap();
+            let status = if manage { "success" } else { "failed" };
+            assert!(event.contains(&format!("outcome=\"{status}\"")));
+        }
+        let budget = related
+            .iter()
+            .find(|event| event.contains("phase=\"budget_admission\""))
+            .unwrap();
+        assert!(budget.contains("outcome=\"success\""));
         assert!(events.iter().any(|event| event.contains(if manage {
             "tool_completed"
         } else {
             "tool_failed"
         }) && event.contains(hash)));
+    }
+}
+
+#[test]
+fn budget_failure_preserves_error_and_nested_terminal_hash() {
+    let events = run_capture(async {
+        let mut timing = Timing::with_enabled(true, 1, 2, "budget-call", None);
+        let result = timing
+            .measure("prepare_admission", async {
+                timing
+                    .measure::<()>("budget_admission", async {
+                        Err(Error::Cancelled)
+                    })
+                    .await?;
+                timing
+                    .measure("authorization_prepare", async { Ok(()) })
+                    .await
+            })
+            .await;
+        assert!(matches!(result, Err(Error::Cancelled)));
+        timing.finish(outcome(&result));
+    });
+    let hash = call_hash(1, 2, "budget-call");
+    assert_eq!(events.len(), 3);
+    for phase in ["budget_admission", "prepare_admission", "call"] {
+        let event = events
+            .iter()
+            .find(|event| event.contains(&format!("phase=\"{phase}\"")))
+            .unwrap();
+        assert!(event.contains(&hash));
+        assert!(event.contains("outcome=\"cancelled\""));
     }
 }
 
