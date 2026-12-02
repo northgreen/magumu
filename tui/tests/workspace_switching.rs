@@ -55,7 +55,7 @@ proptest! {
         assert_eq!(ui.desktop.window(window).unwrap().viewport.scroll, before);
     }
     #[test]
-    fn shortcuts_bind_only_the_focused_split_and_preserve_layout(
+    fn shortcuts_bind_only_the_default_window_and_preserve_layout(
         draft in "[a-z中]{1,24}", axis_vertical in any::<bool>(),
     ) {
         let mut ui = Ui::new(Default::default());
@@ -77,29 +77,82 @@ proptest! {
         let other = ui.split_focused(if axis_vertical {
             Axis::Vertical
         } else { Axis::Horizontal }).unwrap();
-        for focus in [editor, other] {
+        let sidebar = ui.desktop.windows().find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Agents
+        }).unwrap().id;
+        for focus in [editor, other, sidebar, session] {
             ui.focus_window(focus).unwrap();
-            let untouched = if focus == editor { other } else { editor };
-            let previous = ui.desktop.window(untouched).unwrap().clone();
+            let previous = ui.desktop.windows().filter(|w| w.id != session)
+                .cloned().collect::<Vec<_>>();
             let tab = ui.desktop.active_tab().unwrap();
             let layout = ui.desktop.tab(tab).unwrap().clone();
-            for (digit, kind, view) in [
-                ('1', BufferKind::Conversation, View::Agents),
-                ('2', BufferKind::Tasks, View::Tasks),
-                ('3', BufferKind::Inbox, View::Inbox),
-                ('4', BufferKind::Runtime, View::Components),
+            for (digit, kind) in [
+                ('1', BufferKind::Conversation),
+                ('2', BufferKind::Tasks),
+                ('3', BufferKind::Inbox),
+                ('4', BufferKind::Runtime),
             ] {
                 assert!(key_action(&mut ui, KeyEvent::new(
                     KeyCode::Char(digit), KeyModifiers::ALT)).unwrap().is_none());
-                assert_eq!(ui.focused_kind(), Some(kind));
-                assert_eq!(ui.view, view);
+                let target = ui.desktop.window(session).unwrap().buffer;
+                assert_eq!(ui.desktop.buffer(target).unwrap().content.kind,
+                    kind);
                 assert_eq!(ui.desktop.active_tab(), Some(tab));
                 assert_eq!(ui.desktop.focused(), Some(focus));
                 assert_eq!(ui.desktop.tab(tab), Some(&layout));
-                assert_eq!(ui.desktop.window(untouched), Some(&previous));
+                assert_eq!(ui.desktop.windows().filter(|w| w.id != session)
+                    .cloned().collect::<Vec<_>>(), previous);
             }
-            ui.bind_window(focus, editor_buffer).unwrap();
-            assert_eq!(ui.pane().editor.text, draft);
+        }
+        ui.focus_window(editor).unwrap();
+        assert_eq!(ui.desktop.window(editor).unwrap().buffer, editor_buffer);
+        assert_eq!(ui.pane().editor.text, draft);
+    }
+
+    #[test]
+    fn default_target_survives_detach_and_rejects_destroy_atomically(
+        digit in 1u8..5,
+    ) {
+        let mut ui = Ui::new(Default::default());
+        let target = ui.desktop.windows().find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Conversation
+        }).unwrap().id;
+        let first_tab = ui.desktop.active_tab().unwrap();
+        let input = ui.desktop.focused().unwrap();
+        ui.new_tab().unwrap();
+        let current_tab = ui.desktop.active_tab().unwrap();
+        ui.desktop.detach_tab_window(current_tab, target).unwrap();
+        let layout = ui.desktop.tab(current_tab).unwrap().clone();
+        let view = match digit {
+            1 => View::Agents,
+            2 => View::Tasks,
+            3 => View::Inbox,
+            _ => View::Components,
+        };
+        ui.select_view(view).unwrap();
+        assert_eq!(ui.desktop.active_tab(), Some(current_tab));
+        assert_eq!(ui.desktop.focused(), Some(input));
+        assert_eq!(ui.desktop.tab(current_tab), Some(&layout));
+        assert!(ui.desktop.member(current_tab, target).is_none());
+        ui.desktop.detach_tab_window(first_tab, target).unwrap();
+        assert_eq!(ui.desktop.membership_count(target), 0);
+        ui.select_view(view).unwrap();
+        assert_eq!(ui.desktop.membership_count(target), 0);
+        ui.desktop.close_window(target).unwrap();
+        let windows = ui.desktop.windows().cloned().collect::<Vec<_>>();
+        let buffers = ui.desktop.buffers().count();
+        for digit in ['1', '2', '3', '4'] {
+            let error = key_action(&mut ui, KeyEvent::new(
+                KeyCode::Char(digit), KeyModifiers::ALT)).unwrap_err();
+            assert!(matches!(error, magumu_agent::Error::InvalidTransition(
+                ref message) if message.contains("默认业务视图窗口")));
+            assert_eq!(ui.desktop.windows().cloned().collect::<Vec<_>>(),
+                windows);
+            assert_eq!(ui.desktop.buffers().count(), buffers);
+            assert_eq!(ui.desktop.tab(current_tab), Some(&layout));
+            assert_eq!(ui.desktop.focused(), Some(input));
         }
     }
 
@@ -118,7 +171,9 @@ proptest! {
         assert_eq!(ui.desktop.focused(), Some(window));
         assert_eq!(ui.desktop.membership_count(window), 2);
         ui.desktop.viewport_mut(window).unwrap().scroll = scroll;
-        ui.select_view(View::Tasks).unwrap();
+        let tasks = ui.desktop.buffers().find(|b|
+            b.content.kind == BufferKind::Tasks).unwrap().id;
+        ui.bind_window(window, tasks).unwrap();
         let tasks = ui.desktop.window(window).unwrap().buffer;
         ui.desktop.select_tab(first_tab).unwrap();
         assert_eq!(ui.desktop.window(window).unwrap().buffer, tasks);

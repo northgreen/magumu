@@ -38,8 +38,10 @@ Buffer规则还可指定minor_modes数组，按列出的顺序在Buffer局部绑
 - `palette`：筛选全局Action，Tab补全ID及参数分隔符，Enter执行
 - `candidates`：上下选择、Tab/Enter仅补全、Esc关闭提示；只在存在合法斜杠候选时临时激活
 
-Alt+1～4 将会话、任务、收件箱、运行时 Buffer 绑定到焦点 Window，保留 Window、
-Tab、布局和焦点身份。Alt+↑↓切 agent；F5～8打开工具、差异、摘要、提示词，
+Alt+1～4 将会话、任务、收件箱、运行时 Buffer 绑定到初始会话 Window，保留当前
+Tab、布局和焦点。目标通过固定 WindowId 保存，关闭后提示缺失并保持其他窗口
+原样；detach 保留目标身份，切换内容保持现有布局引用。Alt+↑↓切 agent；
+F5～8打开工具、差异、摘要、提示词，
 F9打开命令面板，F1～4默认空闲。Ctrl+c先清空草稿，否则取消当前视图的外部动作
 或agent执行；Ctrl+d退出应用。
 

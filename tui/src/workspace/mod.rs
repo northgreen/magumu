@@ -172,11 +172,7 @@ impl Ui {
             .is_some_and(|buffer| buffer.content.pane.is_some())
     }
     /// 保存旧Buffer视口并恢复新Buffer的窗口局部视图；未知身份转InvalidTransition
-    pub fn bind_window(
-        &mut self,
-        window: WindowId,
-        buffer: BufferId,
-    ) -> Result<()> {
+    pub fn bind_window(&mut self, window: WindowId, buffer: BufferId) -> Result<()> {
         self.desktop
             .check_bind(window, buffer)
             .map_err(framework_error)?;
@@ -207,10 +203,9 @@ impl Ui {
         if self.desktop.tabs().next().is_some() {
             return;
         }
-        let header = self.desktop.create_buffer(
-            "运行概览",
-            AppBuffer::view(BufferKind::Header, None),
-        );
+        let header = self
+            .desktop
+            .create_buffer("运行概览", AppBuffer::view(BufferKind::Header, None));
         let status = self
             .desktop
             .create_buffer("状态栏", AppBuffer::view(BufferKind::Status, None));
@@ -240,14 +235,12 @@ impl Ui {
             let f = self.desktop.add_tiled(tab, status, false).unwrap();
             let sidebar = self
                 .desktop
-                .add_tiled(
-                    tab,
-                    self.shared_buffers[&(BufferKind::Agents as u8)],
-                    true,
-                )
+                .add_tiled(tab, self.shared_buffers[&(BufferKind::Agents as u8)], true)
                 .unwrap();
             let main_buffer = self.agent_buffers[&agent].conversation;
             let main = self.desktop.add_tiled(tab, main_buffer, true).unwrap();
+            self.default_view_window = Some(main);
+            self.window_agents.insert(main, agent);
             {
                 self.desktop
                     .set_buffer_tabs(
@@ -297,12 +290,7 @@ impl Ui {
                 Axis::Vertical,
                 SplitSize::First(2),
                 Tile::Window(h),
-                Tile::split(
-                    Axis::Vertical,
-                    SplitSize::Second(2),
-                    body,
-                    Tile::Window(f),
-                ),
+                Tile::split(Axis::Vertical, SplitSize::Second(2), body, Tile::Window(f)),
             );
             self.desktop.set_layout(tab, root).unwrap();
             self.desktop.focus(input).unwrap();
@@ -343,8 +331,7 @@ impl Ui {
                 (buffers.candidates, "candidates-title"),
             ] {
                 if let Some(buffer) = self.desktop.buffer_mut(buffer) {
-                    buffer.title =
-                        format!("{} {agent}", self.translation.label(id));
+                    buffer.title = format!("{} {agent}", self.translation.label(id));
                 }
             }
         }
@@ -363,10 +350,7 @@ impl Ui {
             .filter(|id| self.desktop.buffer(*id).is_some())
             .unwrap_or_else(|| {
                 self.desktop.create_buffer(
-                    format!(
-                        "{} {agent}",
-                        self.translation.label("conversation-title")
-                    ),
+                    format!("{} {agent}", self.translation.label("conversation-title")),
                     AppBuffer::view(BufferKind::Conversation, Some(agent)),
                 )
             });
@@ -375,10 +359,7 @@ impl Ui {
             .filter(|id| self.desktop.buffer(*id).is_some())
             .unwrap_or_else(|| {
                 self.desktop.create_buffer(
-                    format!(
-                        "{} {agent}",
-                        self.translation.label("input-title")
-                    ),
+                    format!("{} {agent}", self.translation.label("input-title")),
                     AppBuffer::view(BufferKind::Editor, Some(agent)),
                 )
             });
@@ -396,10 +377,7 @@ impl Ui {
             .filter(|id| self.desktop.buffer(*id).is_some())
             .unwrap_or_else(|| {
                 self.desktop.create_buffer(
-                    format!(
-                        "{} {agent}",
-                        self.translation.label("candidates-title")
-                    ),
+                    format!("{} {agent}", self.translation.label("candidates-title")),
                     AppBuffer::view(BufferKind::Candidates, Some(agent)),
                 )
             });
@@ -412,10 +390,7 @@ impl Ui {
             },
         );
     }
-    pub(crate) fn ensure_shared_buffer(
-        &mut self,
-        kind: BufferKind,
-    ) -> BufferId {
+    pub(crate) fn ensure_shared_buffer(&mut self, kind: BufferKind) -> BufferId {
         if let Some(id) = self
             .shared_buffers
             .get(&(kind as u8))
@@ -552,14 +527,11 @@ impl Ui {
             .desktop
             .window(id)
             .and_then(|window| self.desktop.buffer(window.buffer))
-            .is_some_and(|buffer| {
-                buffer.content.kind == BufferKind::Conversation
-            });
+            .is_some_and(|buffer| buffer.content.kind == BufferKind::Conversation);
         let Ok(view) = self.desktop.viewport_mut(id) else {
             return;
         };
-        let next = (i64::from(view.scroll) + i64::from(delta))
-            .clamp(0, i64::from(limit)) as u16;
+        let next = (i64::from(view.scroll) + i64::from(delta)).clamp(0, i64::from(limit)) as u16;
         // 取消页动画后，follow必须依据当前视口重算；零位移也要撤销旧尾部意图。
         view.follow = conversation && next == limit;
         if next == view.scroll {

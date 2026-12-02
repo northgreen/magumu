@@ -283,14 +283,14 @@ def main():
                 ),
                 "modal close",
             )
-            # 所有业务切换保持焦点Window和Tab；正文在同一真实窗口内切换。
+            # 从输入窗口操作默认会话窗口，焦点和当前Tab保持原身份。
             initial = events("tui_workspace_initialized")[-1]
             assert initial["buffer_references"] == 4
-            os.write(master, b"\x1b[<0;70;10M\x1b[<0;70;10m")
+            window_key("i")
             until(
                 lambda: events("tui_focus_changed")[-1]["window"]
-                == initial["window"],
-                "focus session window",
+                == initial["input"],
+                "focus non-target input window",
             )
             for digit, view, marker in [
                 ("2", "Tasks", b"Tasks"),
@@ -299,6 +299,7 @@ def main():
                 ("1", "Agents", "会话".encode()),
             ]:
                 count = len(events("tui_view_selected"))
+                focus_count = len(events("tui_focus_changed"))
                 send("\x1b" + digit)
                 until(
                     lambda: len(events("tui_view_selected")) > count
@@ -309,7 +310,17 @@ def main():
                 assert selected["window"] == initial["window"]
                 assert selected["tab"] == tab["tab"]
                 assert selected["view"] == view
+                assert len(events("tui_focus_changed")) == focus_count
+                send("!")
+                until(lambda: b"shared draft!" in visible(), "input retains focus")
+                send("\x7f")
+                settle()
             # 两个Tab先后detach，最后布局引用释放仍能在管理页重挂载。
+            os.write(master, b"\x1b[<0;70;10M\x1b[<0;70;10m")
+            until(
+                lambda: events("tui_focus_changed")[-1]["window"]
+                == initial["window"], "focus target for detach",
+            )
             send("\x1bOQ")  # F2，测试配置中的独立detach动作。
             until(lambda: bool(events("tui_window_detached")), "local detach")
             assert events("tui_window_detached")[-1]["window"] == initial["window"]
@@ -364,6 +375,16 @@ def main():
             assert closed["layouts"] == 2
             assert len([e for e in events("tui_window_closed")
                         if e["window"] == initial["window"]]) == 1
+            selected_count = len(events("tui_view_selected"))
+            for digit in "1234":
+                rejected = len(events("tui_action_rejected"))
+                send("\x1b" + digit)
+                until(
+                    lambda: len(events("tui_action_rejected")) > rejected
+                    and "默认业务视图窗口已关闭或缺失".encode() in visible(),
+                    "destroyed default target reports explicit failure",
+                )
+                assert len(events("tui_view_selected")) == selected_count
             send("\x1bOR")  # F3：closeTab只释放布局成员。
             until(lambda: bool(events("tui_tab_closed")), "close inherited tab")
             for rows, cols in [(12, 48), (35, 120)]:

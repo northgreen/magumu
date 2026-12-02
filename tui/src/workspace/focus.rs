@@ -92,18 +92,30 @@ impl Ui {
         self.sync_focus();
         Ok(())
     }
-    /// 将业务内容绑定到当前焦点窗口，保留Tab、焦点和布局身份。
+    /// 将业务内容绑定到初始会话窗口，保留当前Tab、焦点及布局。
+    /// 目标销毁后返回InvalidTransition；detach保留目标身份。
     pub fn select_view(&mut self, view: View) -> Result<()> {
-        let window = self
-            .desktop
-            .focused()
-            .ok_or_else(|| framework_error(FrameworkError::UnknownWindow))?;
         if self.desktop.modal().is_some() {
             return Err(framework_error(FrameworkError::ModalBlocked));
         }
+        let window = self
+            .default_view_window
+            .filter(|id| self.desktop.window(*id).is_some())
+            .ok_or_else(|| {
+                Error::InvalidTransition("默认业务视图窗口已关闭或缺失".into())
+            })?;
+        self.desktop
+            .check_bind(window, self.desktop.window(window).unwrap().buffer)
+            .map_err(framework_error)?;
         let buffer = match view {
             View::Agents => {
-                let agent = self.focused_agent().unwrap_or(0);
+                let agent = self
+                    .desktop
+                    .window(window)
+                    .and_then(|w| self.desktop.buffer(w.buffer))
+                    .and_then(|b| b.content.agent)
+                    .or_else(|| self.window_agents.get(&window).copied())
+                    .unwrap_or(0);
                 self.ensure_agent_buffers(agent);
                 self.agent_buffers[&agent].conversation
             }

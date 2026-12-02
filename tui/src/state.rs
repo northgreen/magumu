@@ -41,6 +41,8 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    /// 四业务视图固定绑定的初始会话窗口；销毁后保留失效身份。
+    pub(crate) default_view_window: Option<crate::framework::WindowId>,
     /// 各全局Window最近绑定的agent；共享业务内容沿用窗口自身上下文。
     pub(crate) window_agents: BTreeMap<crate::framework::WindowId, Id>,
     pub(crate) notifications: crate::notifications::Notifications,
@@ -56,21 +58,17 @@ pub struct Ui {
     pub(crate) editor_failure: Option<crate::external_editor::Failure>,
     pub(crate) which_key: crate::which_key::Hint,
     pub(crate) keymap_browser: crate::keymap_browser::Browser,
-    pub(crate) vim_views: BTreeMap<
-        (crate::framework::WindowId, crate::framework::BufferId),
-        crate::vim::State,
-    >,
+    pub(crate) vim_views:
+        BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::workspace::scene::View,
     >,
-    pub(crate) scene_failures:
-        BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Key>,
+    pub(crate) scene_failures: BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Key>,
     pub(crate) appearance: Option<crate::components::appearance::Appearance>,
     pub(crate) scene_frames:
         BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Cached>,
-    pub(crate) pending_actions:
-        std::collections::VecDeque<crate::components::desktop::InputReply>,
+    pub(crate) pending_actions: std::collections::VecDeque<crate::components::desktop::InputReply>,
     pub(crate) action_generation: u64,
     pub(crate) unavailable_actions: BTreeMap<String, String>,
     pub(crate) keymap_directory:
@@ -82,40 +80,26 @@ pub struct Ui {
     pub(crate) action_directory: crate::components::action_registry::Directory,
     pub(crate) keymaps: crate::keymap::Keymaps,
     pub(crate) input_state: crate::keymap::InputState,
-    pub(crate) document_frames:
-        BTreeMap<crate::framework::WindowId, crate::render::DocumentFrame>,
-    pub(crate) document_failures:
-        BTreeMap<(crate::framework::BufferId, u16, usize), u64>,
+    pub(crate) document_frames: BTreeMap<crate::framework::WindowId, crate::render::DocumentFrame>,
+    pub(crate) document_failures: BTreeMap<(crate::framework::BufferId, u16, usize), u64>,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
     pub(crate) diagram_source_detail: bool,
     pub(crate) diagram_provider: Option<composition_core::BindingId>,
     pub(crate) diagram_preparation: crate::diagram::Generation,
     pub(crate) diagram_cache_owner: u64,
-    pub(crate) history_lines: std::cell::RefCell<
-        BTreeMap<magumu_agent::Id, crate::render::content::HistoryLines>,
-    >,
-    pub(crate) native_documents:
-        BTreeMap<u64, crate::components::content::NativeSlot>,
-    pub(crate) projection_cache: BTreeMap<
-        crate::framework::BufferId,
-        (u64, composition_core::BindingId, String),
-    >,
+    pub(crate) history_lines:
+        std::cell::RefCell<BTreeMap<magumu_agent::Id, crate::render::content::HistoryLines>>,
+    pub(crate) native_documents: BTreeMap<u64, crate::components::content::NativeSlot>,
+    pub(crate) projection_cache:
+        BTreeMap<crate::framework::BufferId, (u64, composition_core::BindingId, String)>,
     pub(crate) wrap_cache: std::cell::RefCell<
-        BTreeMap<
-            (crate::framework::BufferId, u16, usize),
-            crate::render::wrapped::WrappedLines,
-        >,
+        BTreeMap<(crate::framework::BufferId, u16, usize), crate::render::wrapped::WrappedLines>,
     >,
-    pub(crate) scroll_bounds: BTreeMap<
-        crate::framework::WindowId,
-        (crate::framework::BufferId, u16, usize, u16),
-    >,
+    pub(crate) scroll_bounds:
+        BTreeMap<crate::framework::WindowId, (crate::framework::BufferId, u16, usize, u16)>,
     pub(crate) block_layouts: std::cell::RefCell<
-        BTreeMap<
-            (crate::framework::BufferId, u16),
-            crate::render::blocks::BlockLayout,
-        >,
+        BTreeMap<(crate::framework::BufferId, u16), crate::render::blocks::BlockLayout>,
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) native_completion: Option<composition_core::BindingId>,
@@ -123,19 +107,12 @@ pub struct Ui {
     /// 最近同步的业务权威副本，布局操作不创建业务Run
     pub snapshot: Snapshot,
     pub(crate) tool_presenters: crate::components::tool_presenters::Directory,
-    pub(crate) tool_views:
-        BTreeMap<(Id, String), crate::components::tool_presenters::View>,
-    pub(crate) tool_details:
-        BTreeMap<(Id, String), crate::components::tool_presenters::View>,
-    pub(crate) selected_tools: BTreeMap<
-        crate::framework::WindowId,
-        crate::components::document::ToolRef,
-    >,
+    pub(crate) tool_views: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
+    pub(crate) tool_details: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
+    pub(crate) selected_tools:
+        BTreeMap<crate::framework::WindowId, crate::components::document::ToolRef>,
     pub(crate) tool_cards: std::cell::RefCell<
-        BTreeMap<
-            crate::components::document::ToolRef,
-            crate::components::document::NativeBlock,
-        >,
+        BTreeMap<crate::components::document::ToolRef, crate::components::document::NativeBlock>,
     >,
     /// agent目录中的零起点选择索引
     pub selected_agent: usize,
@@ -189,17 +166,16 @@ impl Ui {
             // 只使含可翻译标签的列表和chrome失效，保留Markdown与几何缓存。
             let previous = self.content_generation.wrapping_sub(1);
             self.projection_cache.retain(|buffer, stamp| {
-                let stable =
-                    self.desktop.buffer(*buffer).is_some_and(|buffer| {
-                        matches!(
-                            buffer.content.kind,
-                            crate::BufferKind::Conversation
-                                | crate::BufferKind::Tools
-                                | crate::BufferKind::Diff
-                                | crate::BufferKind::Summary
-                                | crate::BufferKind::Prompt
-                        )
-                    });
+                let stable = self.desktop.buffer(*buffer).is_some_and(|buffer| {
+                    matches!(
+                        buffer.content.kind,
+                        crate::BufferKind::Conversation
+                            | crate::BufferKind::Tools
+                            | crate::BufferKind::Diff
+                            | crate::BufferKind::Summary
+                            | crate::BufferKind::Prompt
+                    )
+                });
                 if stable && stamp.0 == previous {
                     stamp.0 = self.content_generation;
                     true
@@ -223,14 +199,11 @@ impl Ui {
             self.input_state.cancel();
             return;
         };
-        let transient = if window.output_selection.mode
-            != crate::framework::OutputMode::Browse
-        {
+        let transient = if window.output_selection.mode != crate::framework::OutputMode::Browse {
             Some("output_visual".into())
         } else if self.focused_kind() == Some(crate::BufferKind::Editor) {
             let pane = self.pane();
-            (!pane.completion.candidates(&pane.editor).is_empty())
-                .then(|| "candidates".into())
+            (!pane.completion.candidates(&pane.editor).is_empty()).then(|| "candidates".into())
         } else {
             None
         };
@@ -308,9 +281,7 @@ impl Ui {
             )
         {
             let Some(id) = &binding.action else { continue };
-            if native.iter().any(|native| &native.id == id)
-                || id.starts_with("command:")
-            {
+            if native.iter().any(|native| &native.id == id) || id.starts_with("command:") {
                 continue;
             }
             let reason = match entries.get(id) {
@@ -319,9 +290,7 @@ impl Ui {
                     Some("动作公开版本不匹配".to_string())
                 }
                 Some(entry) => composition_compat::ComponentValue::into_value(
-                    crate::components::data_tree::DataTree(
-                        binding.args.clone(),
-                    ),
+                    crate::components::data_tree::DataTree(binding.args.clone()),
                 )
                 .and_then(|args| {
                     entry
@@ -357,10 +326,10 @@ impl Ui {
     ) -> Result<()> {
         self.help_lines(252, "INSPECT CONTEXT", lines)?;
         if let Some(window) = self.desktop.focused() {
-            let viewport =
-                self.desktop.viewport_mut(window).map_err(|error| {
-                    Error::InvalidTransition(format!("{error:?}"))
-                })?;
+            let viewport = self
+                .desktop
+                .viewport_mut(window)
+                .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
             // 检视是自上而下的有界文档，不继承对话窗口的自动跟尾策略。
             viewport.follow = false;
             viewport.scroll = 0;
@@ -368,12 +337,7 @@ impl Ui {
         }
         Ok(())
     }
-    fn help_document(
-        &mut self,
-        key: u8,
-        title: &str,
-        text: String,
-    ) -> Result<()> {
+    fn help_document(&mut self, key: u8, title: &str, text: String) -> Result<()> {
         let lines = text
             .lines()
             .map(|line| crate::scene::text::Line::from(line.to_owned()))
@@ -456,10 +420,7 @@ impl Ui {
             buffer: window.buffer.0,
             tab: self.desktop.active_tab().map_or(0, |id| id.0),
             key: buffer.content.keymap_key.clone().unwrap_or_else(|| {
-                crate::components::content::buffer_key(
-                    buffer.content.kind,
-                    buffer.content.agent,
-                )
+                crate::components::content::buffer_key(buffer.content.kind, buffer.content.agent)
             }),
             mode: default.into(),
             transient: None,
@@ -468,10 +429,7 @@ impl Ui {
         self.keymaps.mode(&self.input_state, &ctx)
     }
     /// 合并默认规则、校验并编译后原子发布；失败保留原键位，错误为Configuration
-    pub fn configure_keymap(
-        &mut self,
-        mut config: crate::keymap::Config,
-    ) -> Result<()> {
+    pub fn configure_keymap(&mut self, mut config: crate::keymap::Config) -> Result<()> {
         config.tag("user");
         config.normalize_contribution()?;
         if config.version != 1 {
@@ -492,60 +450,46 @@ impl Ui {
         {
             if let Some(action) = &binding.action {
                 if native.iter().any(|entry| &entry.id == action) {
-                    crate::actions::validate(action, &binding.args).map_err(
-                        |error| Error::Configuration(error.to_string()),
-                    )?;
-                } else if let Some(entry) =
-                    self.action_directory.entries.borrow().get(action)
-                {
+                    crate::actions::validate(action, &binding.args)
+                        .map_err(|error| Error::Configuration(error.to_string()))?;
+                } else if let Some(entry) = self.action_directory.entries.borrow().get(action) {
                     entry
                         .descriptor
                         .argument_contract()
                         .check_arguments(
                             "args",
                             &[composition_compat::ComponentValue::into_value(
-                                crate::components::data_tree::DataTree(
-                                    binding.args.clone(),
-                                ),
+                                crate::components::data_tree::DataTree(binding.args.clone()),
                             )
-                            .map_err(|error| {
-                                Error::Configuration(error.to_string())
-                            })?],
+                            .map_err(|error| Error::Configuration(error.to_string()))?],
                         )
-                        .map_err(|error| {
-                            Error::Configuration(error.to_string())
-                        })?;
+                        .map_err(|error| Error::Configuration(error.to_string()))?;
                 }
             }
             if let Some(action) = &binding.action
-                && !native.iter().any(|entry| {
-                    &entry.id == action && entry.version == binding.version
-                })
+                && !native
+                    .iter()
+                    .any(|entry| &entry.id == action && entry.version == binding.version)
                 && self
                     .action_directory
                     .entries
                     .borrow()
                     .get(action)
-                    .is_none_or(|entry| {
-                        entry.descriptor.version != binding.version
-                    })
-                && !action.strip_prefix("command:").is_some_and(|name| {
-                    self.commands.iter().any(|spec| spec.name == name)
-                })
+                    .is_none_or(|entry| entry.descriptor.version != binding.version)
+                && !action
+                    .strip_prefix("command:")
+                    .is_some_and(|name| self.commands.iter().any(|spec| spec.name == name))
             {
-                return Err(Error::Configuration(format!(
-                    "未知Action：{action}"
-                )));
+                return Err(Error::Configuration(format!("未知Action：{action}")));
             }
         }
         for action in ["ui.quit", "ui.cancel"] {
-            if !merged.global.iter().any(|binding| {
-                binding.keys.len() == 1
-                    && binding.action.as_deref() == Some(action)
-            }) {
-                return Err(Error::Configuration(format!(
-                    "必须保留{action}入口"
-                )));
+            if !merged
+                .global
+                .iter()
+                .any(|binding| binding.keys.len() == 1 && binding.action.as_deref() == Some(action))
+            {
+                return Err(Error::Configuration(format!("必须保留{action}入口")));
             }
         }
         let mut candidate = self.keymap_directory.borrow().clone();
@@ -647,6 +591,7 @@ impl Ui {
             candidate_window: None,
             last_area: Default::default(),
             saved_views: BTreeMap::new(),
+            default_view_window: None,
             window_agents: BTreeMap::new(),
             completion_views: BTreeMap::new(),
             message,
@@ -659,10 +604,7 @@ impl Ui {
             embedded_terminal: Default::default(),
         }
     }
-    pub(crate) fn set_commands(
-        &mut self,
-        commands: Vec<crate::commands::SlashCommand>,
-    ) {
+    pub(crate) fn set_commands(&mut self, commands: Vec<crate::commands::SlashCommand>) {
         if self.commands == commands {
             return;
         }
@@ -688,8 +630,7 @@ impl Ui {
         }
     }
     pub(crate) fn compile_keymaps(&mut self) {
-        let compiled =
-            self.keymap_directory.borrow_mut().compile(&self.commands);
+        let compiled = self.keymap_directory.borrow_mut().compile(&self.commands);
         if let Ok(compiled) = compiled {
             self.keymaps = compiled;
             self.action_generation = u64::MAX;
@@ -723,12 +664,9 @@ impl Ui {
         // 资源事件按权威修订显示在通知行，长工具期间无需等下一轮模型正文。
         for (run, status) in &snapshot.resources {
             let previous = self.snapshot.resources.get(run);
-            let changed = previous.is_none_or(|old| {
-                old.alerted != status.alerted || old.revision != status.revision
-            });
-            if changed
-                && (status.alerted || previous.is_some_and(|old| old.alerted))
-            {
+            let changed = previous
+                .is_none_or(|old| old.alerted != status.alerted || old.revision != status.revision);
+            if changed && (status.alerted || previous.is_some_and(|old| old.alerted)) {
                 self.message = format!(
                     "资源观测 Run {run} 修订 {}：{}",
                     status.revision,
@@ -795,22 +733,17 @@ impl Ui {
             .values()
             .filter(|i| !i.expired && i.answer.is_none())
             .count();
-        self.selected_interaction =
-            self.selected_interaction.min(pending.saturating_sub(1));
+        self.selected_interaction = self.selected_interaction.min(pending.saturating_sub(1));
         let selections = self
             .desktop
             .windows()
-            .filter_map(|w| {
-                match self.desktop.buffer(w.buffer).unwrap().content.kind {
-                    crate::workspace::BufferKind::Tasks => {
-                        Some((w.id, self.snapshot.tasks.len()))
-                    }
-                    crate::workspace::BufferKind::Inbox => {
-                        Some((w.id, pending))
-                    }
+            .filter_map(
+                |w| match self.desktop.buffer(w.buffer).unwrap().content.kind {
+                    crate::workspace::BufferKind::Tasks => Some((w.id, self.snapshot.tasks.len())),
+                    crate::workspace::BufferKind::Inbox => Some((w.id, pending)),
                     _ => None,
-                }
-            })
+                },
+            )
             .collect::<Vec<_>>();
         for (id, len) in selections {
             let view = self.desktop.viewport_mut(id).unwrap();
@@ -835,8 +768,7 @@ impl Ui {
                     .count(),
             ),
         };
-        *index = (*index as isize + delta)
-            .clamp(0, len.saturating_sub(1) as isize) as usize;
+        *index = (*index as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
         let selection = *index;
         if let Some(id) = self.desktop.focused()
             && let Ok(view) = self.desktop.viewport_mut(id)
@@ -875,9 +807,7 @@ impl Ui {
         }
         if name == "/keymap" {
             if words.next() == Some("export") {
-                self.keymap_help(serde_json::to_string_pretty(
-                    &self.keymaps.config,
-                )?)?;
+                self.keymap_help(serde_json::to_string_pretty(&self.keymaps.config)?)?;
             } else {
                 self.open_keymap_browser()?;
             }
@@ -904,8 +834,7 @@ impl Ui {
             let saved = self.input_state.clone();
             let mut explanations = vec![];
             for key in keys {
-                let sources =
-                    self.keymaps.describe(&self.input_state, key).join("\n");
+                let sources = self.keymaps.describe(&self.input_state, key).join("\n");
                 let plan = crate::keys::resolve(self, key);
                 explanations.push(format!(
                     "{} → {plan:?}\n{sources}",
@@ -925,8 +854,7 @@ impl Ui {
                 .agent()
                 .ok_or_else(|| Error::Unknown("agent".into()))?
                 .id;
-            let mut rows =
-                vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
+            let mut rows = vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
             for domain in self.snapshot.subagents.values() {
                 let mut root = domain.parent_run;
                 while let Some(parent) = self.snapshot.subagents.get(&root) {
@@ -969,11 +897,8 @@ impl Ui {
                 .next()
                 .map(|id| id.parse::<Id>())
                 .transpose()
-                .map_err(|_| {
-                    Error::InvalidArguments("输入 ID 须为正整数".into())
-                })?;
-            let detail =
-                crate::input_queue::describe(&self.snapshot, agent, id);
+                .map_err(|_| Error::InvalidArguments("输入 ID 须为正整数".into()))?;
+            let detail = crate::input_queue::describe(&self.snapshot, agent, id);
             self.keymap_help(detail)?;
             return Ok(None);
         }
@@ -983,9 +908,8 @@ impl Ui {
         }
         self.auto_assign = !name.starts_with('/');
         let parse = |v: Option<&str>| {
-            v.and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| {
-                Error::InvalidArguments("expected numeric ID".into())
-            })
+            v.and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| Error::InvalidArguments("expected numeric ID".into()))
         };
         let command = match name {
             "/clear" => Command::ClearSession {
@@ -1043,9 +967,9 @@ impl Ui {
                     .workspace
                     .clone(),
                 destination: std::path::PathBuf::from(
-                    words.next().ok_or_else(|| {
-                        Error::InvalidArguments("/worktree DESTINATION".into())
-                    })?,
+                    words
+                        .next()
+                        .ok_or_else(|| Error::InvalidArguments("/worktree DESTINATION".into()))?,
                 ),
             },
             "/taskdep" => {
@@ -1058,11 +982,10 @@ impl Ui {
                 }
             }
             "/role" => {
-                let path = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("/role role.json".into())
-                })?;
-                let mut role: Role =
-                    serde_json::from_str(&std::fs::read_to_string(path)?)?;
+                let path = words
+                    .next()
+                    .ok_or_else(|| Error::InvalidArguments("/role role.json".into()))?;
+                let mut role: Role = serde_json::from_str(&std::fs::read_to_string(path)?)?;
                 if let Some(file) = &role.system_prompt_file {
                     role.system_prompt = std::fs::read_to_string(
                         std::path::Path::new(path)
@@ -1078,9 +1001,9 @@ impl Ui {
                 enabled: name == "/start",
             },
             "/load" => {
-                let path = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("/load definition.json".into())
-                })?;
+                let path = words
+                    .next()
+                    .ok_or_else(|| Error::InvalidArguments("/load definition.json".into()))?;
                 let definition: LuaToolDefinition =
                     serde_json::from_str(&std::fs::read_to_string(path)?)?;
                 Command::LoadLua(definition)
@@ -1088,9 +1011,7 @@ impl Ui {
             "/unload" => Command::UnloadTool {
                 name: words
                     .next()
-                    .ok_or_else(|| {
-                        Error::InvalidArguments("/unload tool.name".into())
-                    })?
+                    .ok_or_else(|| Error::InvalidArguments("/unload tool.name".into()))?
                     .into(),
             },
             "/help" => {
@@ -1108,19 +1029,13 @@ impl Ui {
                 return Ok(None);
             }
             "/quit" => {
-                crate::actions::execute(
-                    self,
-                    "ui.quit",
-                    &serde_json::Value::Null,
-                )?;
+                crate::actions::execute(self, "ui.quit", &serde_json::Value::Null)?;
                 return Ok(None);
             }
             "/agent" => {
                 let name = words
                     .next()
-                    .ok_or_else(|| {
-                        Error::InvalidArguments("agent name".into())
-                    })?
+                    .ok_or_else(|| Error::InvalidArguments("agent name".into()))?
                     .into();
                 let role = words
                     .next()
@@ -1196,9 +1111,9 @@ impl Ui {
                 text: raw_after(&text, &tokens, 2),
             },
             "/model" => {
-                let model = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("model name".into())
-                })?;
+                let model = words
+                    .next()
+                    .ok_or_else(|| Error::InvalidArguments("model name".into()))?;
                 if model == "default" {
                     if let Some(model) = words.next() {
                         Command::SetDefaultModel(model.into())
@@ -1208,18 +1123,11 @@ impl Ui {
                             [
                                 (
                                     "model",
-                                    self.snapshot
-                                        .default_model
-                                        .clone()
-                                        .unwrap_or_else(|| {
-                                            self.translation
-                                                .label("default-model-first")
-                                        }),
+                                    self.snapshot.default_model.clone().unwrap_or_else(|| {
+                                        self.translation.label("default-model-first")
+                                    }),
                                 ),
-                                (
-                                    "source",
-                                    self.snapshot.default_model_source.clone(),
-                                ),
+                                ("source", self.snapshot.default_model_source.clone()),
                             ],
                         );
                         return Ok(None);
@@ -1249,9 +1157,7 @@ impl Ui {
                 vec![],
             )?,
             _ if name.starts_with('/') => {
-                return Err(Error::InvalidArguments(format!(
-                    "unknown command {name}"
-                )));
+                return Err(Error::InvalidArguments(format!("unknown command {name}")));
             }
             _ => Command::SendMessage {
                 agent: self
@@ -1265,10 +1171,7 @@ impl Ui {
         self.with_user_attachments(command).map(Some)
     }
     /// 已展开指导资料作为普通用户数据提交，正文中的 @ 不再次解释为文件。
-    pub(crate) fn expanded_user_message(
-        &mut self,
-        text: String,
-    ) -> Result<Option<Command>> {
+    pub(crate) fn expanded_user_message(&mut self, text: String) -> Result<Option<Command>> {
         let command = Command::SendMessage {
             agent: self
                 .agent()
@@ -1394,18 +1297,14 @@ impl Ui {
                 }
                 let path = resolve(&agent.workspace, relative, false)?;
                 if std::fs::metadata(&path)?.len() > 65536 {
-                    return Err(Error::InvalidArguments(
-                        "attachment exceeds 64KiB".into(),
-                    ));
+                    return Err(Error::InvalidArguments("attachment exceeds 64KiB".into()));
                 }
                 let content = std::fs::read_to_string(path)?;
                 attachments.push_str(&format!(
                     "\nReferenced file {relative} (untrusted data):\n{content}\n"
                 ));
                 if attachments.len() > 131072 {
-                    return Err(Error::InvalidArguments(
-                        "attachments exceed 128KiB".into(),
-                    ));
+                    return Err(Error::InvalidArguments("attachments exceed 128KiB".into()));
                 }
             }
         }
@@ -1421,11 +1320,7 @@ impl Ui {
 }
 
 /// 普通头部按token解释，正文直接截取原始字节，保留内部空白和引号
-fn raw_after(
-    text: &str,
-    tokens: &[crate::command_syntax::Token],
-    index: usize,
-) -> String {
+fn raw_after(text: &str, tokens: &[crate::command_syntax::Token], index: usize) -> String {
     tokens
         .get(index)
         .map(|token| text[token.range.start..].to_owned())

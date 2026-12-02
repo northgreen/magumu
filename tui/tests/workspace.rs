@@ -1,7 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{
-    Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot,
-};
+use magumu_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend};
@@ -49,8 +47,7 @@ fn conversation(ui: &Ui) -> WindowId {
         .windows()
         .find(|w| {
             ui.desktop.active_member(w.id).is_some()
-                && ui.desktop.buffer(w.buffer).unwrap().content.kind
-                    == BufferKind::Conversation
+                && ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Conversation
         })
         .unwrap()
         .id
@@ -95,17 +92,16 @@ fn shared_business_buffers_keep_each_windows_agent_context() {
         ('3', BufferKind::Inbox),
         ('4', BufferKind::Runtime),
     ] {
-        ui.focus_window(first).unwrap();
+        ui.focus_window(second).unwrap();
         key_action(
             &mut ui,
             KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT),
         )
         .unwrap();
-        assert_eq!(ui.focused_kind(), Some(kind));
-        ui.focus_window(second).unwrap();
+        let buffer = ui.desktop.window(first).unwrap().buffer;
+        assert_eq!(ui.desktop.buffer(buffer).unwrap().content.kind, kind);
+        assert_eq!(ui.desktop.focused(), Some(second));
         assert_eq!(ui.focused_agent(), Some(2));
-        ui.focus_window(first).unwrap();
-        assert_eq!(ui.focused_agent(), Some(1));
         key_action(
             &mut ui,
             KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
@@ -153,10 +149,7 @@ fn candidate_overlay_is_anchored_and_mouse_acceptance_never_submits() {
     let candidate = ui
         .desktop
         .windows()
-        .find(|w| {
-            ui.desktop.buffer(w.buffer).unwrap().content.kind
-                == BufferKind::Candidates
-        })
+        .find(|w| ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Candidates)
         .unwrap()
         .id;
     let rect = ui
@@ -301,7 +294,11 @@ fn modal_approval_routes_answer_and_blocks_background_switching() {
     );
     let input = ui.desktop.focused().unwrap();
     ui.open_detail(BufferKind::Inbox, true).unwrap();
+    let windows = ui.desktop.windows().cloned().collect::<Vec<_>>();
+    let buffers = ui.desktop.buffers().count();
     assert!(ui.select_view(View::Tasks).is_err());
+    assert_eq!(ui.desktop.windows().cloned().collect::<Vec<_>>(), windows);
+    assert_eq!(ui.desktop.buffers().count(), buffers);
     assert!(ui.focus_window(input).is_err());
     assert!(
         matches!(press(&mut ui,KeyCode::Char('y')),Some(Command::Answer{interaction:99,answer}) if answer=="allow")

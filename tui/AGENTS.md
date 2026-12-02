@@ -48,7 +48,8 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 外部编辑器Failure保留于DesktopSession::editor_failure，译文外壳包含原始诊断，
 不能转成InvalidTransition字符串。用户说明见../app/LOCALIZATION.md
 
-Alt+1～Alt+4 将会话、任务、收件箱、运行时 Buffer 绑定到焦点 Window；F1～F4
+Alt+1～Alt+4 将四业务 Buffer 绑定到固定初始会话 Window，保持当前焦点、Tab 和
+布局；目标销毁后提示缺失，detach 保留目标身份。F1～F4
 默认空闲。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 全局关闭 Window、
 f 浮动/平铺、t 继承当前布局新建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态
 收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口。

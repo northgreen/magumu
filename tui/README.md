@@ -11,7 +11,8 @@ cargo run -p magumu -- --memory
 界面基于 Buffer / Window / Tab 框架：Buffer 保存内容，Window 持有内容引用和
 视口，Tab 保存窗口布局。默认一个 Workspace Tab，包含概览、状态、agent 列表、
 会话和输入窗口；初始会话窗口持有 Conversation、Tasks、Inbox、Runtime 四个
-Buffer。所有 Window 平等，业务切换作用于焦点窗口。后台执行保持当前焦点。
+Buffer。所有 Window 平等，Alt+1～4 固定切换初始会话窗口的业务内容，保持当前
+焦点。默认目标关闭后提示缺失，其他窗口保持原样；移出布局保留该目标身份。
 
 ## 窗口与 Tab
 
@@ -63,7 +64,7 @@ Alt+Up/Down 切 agent，另一个视图保留原内容
 
 | 按键 | 操作 |
 |---|---|
-| Alt+1 / Alt+2 / Alt+3 / Alt+4 | 焦点 Window 切换会话 / 任务 / 收件箱 / 运行时 Buffer |
+| Alt+1 / Alt+2 / Alt+3 / Alt+4 | 默认 Window 切换会话 / 任务 / 收件箱 / 运行时 Buffer |
 | Alt+Left / Alt+Right | 焦点 Window 切换上一个 / 下一个内容引用 |
 | Alt+Up / Alt+Down | 切换 agent |
 | Enter / Alt+Enter | 编辑窗口中提交 / 换行 |

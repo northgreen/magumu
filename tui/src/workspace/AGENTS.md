@@ -1,7 +1,7 @@
 # 窗口框架的 agent 适配
 
 - `mod.rs`：AppBuffer、BufferKind、默认布局、agent 的会话/输入/候选身份及内容绑定
-- `focus.rs`：窗口焦点与业务选择同步、焦点窗口内容切换、agent 切换及编辑器缓存
+- `focus.rs`：焦点与业务选择同步、默认窗口业务切换、agent 切换及编辑器缓存
 - `windows.rs`：分割、浮动平铺转换、浮层、布局继承及 Window/Tab/内容引用关闭
 - `buffers.rs`：内容与窗口管理页、真实目标身份、选择保持及重新挂载
 - `input.rs`：共享文本修改的光标重定位、粘贴、鼠标及候选浮窗生命周期
@@ -13,8 +13,10 @@
 初始只有一个 Workspace Tab，包含概览、状态、agent 列表、会话及输入窗口。
 初始会话窗口持有 Conversation、Tasks、Inbox、Runtime 四个真实 Buffer 引用，
 后台项也计入内容引用。所有 Window 平等，Alt+1～4 对应 ui.view.agents/tasks/
-inbox/runtime，将业务 Buffer 绑定到焦点 Window，保留该 Window、Tab、布局及
-焦点身份；绑定新内容追加引用。Alt+Left/Right 沿焦点窗口的内容列表切换。
+inbox/runtime，通过 default_view_window 固定初始会话 WindowId，将业务 Buffer
+绑定到该目标，使用其自身 agent 上下文，保留当前 Tab、布局及焦点。目标销毁后
+返回 InvalidTransition 并反馈缺失；detach 保留目标身份，切换保持布局引用。
+绑定新内容追加引用。Alt+Left/Right 沿焦点窗口的内容列表切换。
 
 会话和编辑内容归对应 agent 的 Buffer；任务、收件箱、运行时及概览等为共享
 Buffer。工具详情、差异、摘要和提示词归对应 agent 内容。Ui.view 从焦点绑定的
