@@ -83,7 +83,7 @@ ast-grep test
 ast-grep scan --filter '^rust-component-inline-control-flow$' --report-style short
 ```
 
-注意，全量运行测试代价极其昂贵，验收只需要运行关心的测试以及lint即可
+注意，全量运行测试代价**极其昂贵**，验收只需要运行关心的测试以及lint即可
 
 AST结构规则位于rules/，正反例与诊断快照位于rule-tests/，配置入口sgconfig.yml。默认warning扫描组件工厂/回调的大型内联分派和深层闭包；显式--error可作失败门禁，不能用自动fix改资源清理。规则边界见rules/README.md
 
