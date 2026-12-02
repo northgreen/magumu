@@ -174,12 +174,11 @@ async fn mount_theme(
     let retired = installed.retire().await.map_err(Error::Abi);
     result?;
     retired?;
-    if let Some(appearance) = appearance {
-        if appearance.list() != ["frappe"]
-            || appearance.snapshot().settings.theme != "frappe"
-        {
-            return Err(probe_failure(name, "主题退役未清理注册或回退 frappe"));
-        }
+    if let Some(appearance) = appearance
+        && (appearance.list() != ["frappe"]
+            || appearance.snapshot().settings.theme != "frappe")
+    {
+        return Err(probe_failure(name, "主题退役未清理注册或回退 frappe"));
     }
     Ok(())
 }
