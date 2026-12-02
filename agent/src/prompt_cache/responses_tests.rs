@@ -2,7 +2,7 @@ use super::*;
 use composition_config::Definition;
 
 fn explicit() -> PromptCacheConfig {
-    PromptCacheConfig::from_options(&json!({"prompt_cache":{"responses":{
+    PromptCacheConfig::from_options(&json!({"prompt_cache":{"retention":"short","responses":{
         "mode":"explicit", "ttl":"12h", "policy":"stable_prefix"
     }}}))
     .unwrap()
@@ -89,7 +89,7 @@ fn responses_cache_implicit_and_absent_keep_existing_request_semantics() {
     assert!(defaults.responses.is_none());
     for ttl in ["30m", "12h"] {
         let config = PromptCacheConfig::from_options(
-            &json!({"prompt_cache":{"responses":{"ttl":ttl}}}),
+            &json!({"prompt_cache":{"retention":"short","responses":{"ttl":ttl}}}),
         )
         .unwrap();
         let mut body = json!({"input":[]});
@@ -149,7 +149,7 @@ fn responses_cache_schema_and_parser_reject_invalid_configuration() {
     }
     for mode in ["implicit", "explicit"] {
         for ttl in ["30m", "12h"] {
-            let value = json!({"routing_headers":true,"responses":{
+            let value = json!({"retention":"short","routing_headers":true,"responses":{
                 "mode":mode,"ttl":ttl,"policy":if mode == "explicit" {"stable_prefix"} else {"none"}
             }});
             schema.validate(&value).unwrap();
@@ -188,7 +188,7 @@ fn responses_cache_adapter_validation_runs_before_open() {
         let mut provider: crate::ProviderConfig =
             serde_json::from_value(json!({
                 "name":"local", "adapter":api, "endpoint":"http://localhost/v1",
-                "options":{"prompt_cache":{"routing_headers":true,"responses":{
+                "options":{"prompt_cache":{"retention":"short","routing_headers":true,"responses":{
                     "mode":"explicit","ttl":"12h","policy":"stable_prefix"
                 }}}
             }))

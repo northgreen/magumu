@@ -127,7 +127,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 ```json
 "options": {
   "prompt_cache": {
-    "retention": "short",
+    "retention": "long",
     "key_mode": "auto",
     "routing_headers": false,
     "long_retention": false,
@@ -137,7 +137,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 }
 ```
 
-- `retention`：`none / short / long`，默认 `short`，参照 Pi 的缺省策略
+- `retention`：`none / short / long`，默认 `long`，请求24小时缓存保留
 - `key_mode`：`auto` 只自动识别 HTTPS 官方 `api.openai.com:443`；
   `enabled` 用于已确认支持 `prompt_cache_key` 的代理；`disabled` 不发送该键。
   此项独立控制请求体缓存键，与路由头开关分开
@@ -160,7 +160,8 @@ Anthropic 兼容断点是 `ephemeral`，长期使用 `ttl: "1h"`。
 上述枚举和布尔字段不接受 null，未知字段和错类型在发布前拒绝。
 
 仅 Responses 可选配置 `prompt_cache.responses`，省略时保持现有行为，
-新策略默认未启用。例如在上述 `prompt_cache` 中增加：
+新策略默认未启用。启用时将 `prompt_cache.retention` 显式改为 `short`，
+并增加：
 
 ```json
 "responses": {"mode": "explicit", "ttl": "30m", "policy": "stable_prefix"}

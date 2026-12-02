@@ -192,6 +192,7 @@ fn provider(
         }]
     });
     if responses && enabled {
+        document["options"]["prompt_cache"]["retention"] = json!("short");
         document["options"]["prompt_cache"]["responses"] = json!({
             "mode": "explicit", "ttl": "30m", "policy": "stable_prefix",
         });

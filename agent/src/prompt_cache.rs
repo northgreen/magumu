@@ -17,16 +17,16 @@ mod responses_tests;
 #[cfg(test)]
 mod tests;
 
-/// 客户端请求的缓存保留策略；缺省采用 Pi 的 short 策略。
+/// 客户端请求的缓存保留策略；默认请求24小时长期保留。
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheRetention {
     /// 不发送缓存键、保留期或显式断点。
     None,
     /// 使用供应商默认短期缓存。
-    #[default]
     Short,
     /// 在 Adapter 明确支持时请求长期缓存，否则保持短期语义。
+    #[default]
     Long,
 }
 /// 缓存键兼容策略；未知代理只有显式 enabled 才发送非通用参数。
@@ -48,7 +48,7 @@ pub enum CacheKeyMode {
 pub struct PromptCacheConfig {
     /// 显式为中转发送稳定session-id/thread-id路由头；默认关闭。
     pub routing_headers: bool,
-    /// 客户端保留策略，默认 short。
+    /// 客户端保留策略，默认long；Responses原生缓存显式选择short。
     pub retention: CacheRetention,
     /// 缓存键兼容策略，默认 auto。
     pub key_mode: CacheKeyMode,

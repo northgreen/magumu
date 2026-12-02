@@ -25,6 +25,7 @@ fn official_host_and_proxy_capability_are_not_substring_detection() {
             .apply(&mut request, endpoint, "provider", Some("session"))
             .unwrap();
         assert!(request.get("prompt_cache_key").is_none());
+        assert!(request.get("prompt_cache_retention").is_none());
         assert!(request.get("stream_options").is_none());
     }
     let mut request = body();
@@ -37,6 +38,25 @@ fn official_host_and_proxy_capability_are_not_substring_detection() {
         )
         .unwrap();
     assert_eq!(request["prompt_cache_key"].as_str().unwrap().len(), 64);
+    assert_eq!(request["prompt_cache_retention"], "24h");
+    assert_eq!(request["stream_options"]["include_usage"], true);
+}
+#[test]
+fn explicit_short_omits_long_retention_on_official_host() {
+    let mut request = body();
+    PromptCacheConfig {
+        retention: CacheRetention::Short,
+        ..Default::default()
+    }
+    .apply(
+        &mut request,
+        "https://api.openai.com/v1/chat/completions",
+        "provider",
+        Some("session"),
+    )
+    .unwrap();
+    assert_eq!(request["prompt_cache_key"].as_str().unwrap().len(), 64);
+    assert!(request.get("prompt_cache_retention").is_none());
     assert_eq!(request["stream_options"]["include_usage"], true);
 }
 #[test]
