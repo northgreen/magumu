@@ -6,13 +6,15 @@ use super::{SourceError, SourceErrorKind, SourceResult, configuration::digest, f
 use magumu_agent::instructions::{InstructionSection, InstructionSnapshot, InstructionSource};
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
 mod managed;
+mod models;
+use models::ModelPublication;
 #[derive(Clone, Debug)]
 /// 一次宿主选择的工作树与活动目录，不从模型输入推断活动目录
 pub struct ProjectScope {
@@ -254,11 +256,20 @@ pub struct InstructionStore {
     loader: InstructionLoader,
     current: Rc<RefCell<Published>>,
     reader: Option<super::reader::Reader>,
+    model_prompts: Option<super::model_prompts::ModelPrompts>,
 }
 struct Published {
     primary: Rc<InstructionSnapshot>,
     scoped: Vec<ScopedSnapshot>,
+    roles: Rc<RolePrompts>,
+    models: ModelPublication,
 }
+pub(super) struct PromptBatch {
+    pub instructions: Rc<InstructionSnapshot>,
+    pub role: Option<Vec<magumu_agent::InstructionSection>>,
+    pub model: Option<super::model_prompts::Selection>,
+}
+pub(super) type RolePrompts = BTreeMap<String, Vec<magumu_agent::InstructionSection>>;
 struct ScopedSnapshot {
     loader: InstructionLoader,
     snapshot: Rc<InstructionSnapshot>,
@@ -270,12 +281,20 @@ impl InstructionStore {
         let current = Rc::new(RefCell::new(Published {
             primary,
             scoped: Vec::new(),
+            roles: Rc::default(),
+            models: ModelPublication::default(),
         }));
         Ok(Self {
             loader,
             current,
             reader: None,
+            model_prompts: None,
         })
+    }
+    /// Attach the approved loader before cloning or installing this store.
+    pub fn with_model_prompts(mut self, catalog: super::model_prompts::ModelPrompts) -> Self {
+        self.model_prompts = Some(catalog);
+        self
     }
     /// 返回当前主快照的 Rc，不读盘；请求持有该 Rc 直到提交结束
     pub fn snapshot(&self) -> Rc<InstructionSnapshot> {
@@ -290,10 +309,12 @@ impl InstructionStore {
         }
         let mut project = ProjectScope::discover(workspace, active, false)?;
         project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
-        Self::open(InstructionLoader {
+        let mut store = Self::open(InstructionLoader {
             global: self.loader.global.clone(),
             project,
-        })
+        })?;
+        store.model_prompts = self.model_prompts.clone();
+        Ok(store)
     }
     /// 新 agent/workspace 第一次使用时只发现该祖先链；后续请求使用已发布值。
     /// active 必须由宿主明确选择，读取工具不会调用此方法改变活动目录。
@@ -340,6 +361,13 @@ impl InstructionStore {
     ///
     /// 代次溢出、任一读取或预算错误均保留整批旧快照；在途 Rc 不变
     pub fn reload(&self) -> SourceResult<Rc<InstructionSnapshot>> {
+        self.reload_with_roles(None)
+    }
+
+    fn reload_with_roles(
+        &self,
+        roles: Option<Rc<RolePrompts>>,
+    ) -> SourceResult<Rc<InstructionSnapshot>> {
         if self.reader.is_some() {
             return Err(SourceError::new(
                 SourceErrorKind::ReaderUnavailable,
@@ -364,10 +392,101 @@ impl InstructionStore {
             })
             .collect::<SourceResult<Vec<_>>>()?;
         // 所有 fallible 工作结束后才取得可变借用，防止部分作用域先发布
+        let roles = roles.unwrap_or_else(|| self.current.borrow().roles.clone());
+        let models = ModelPublication::load(
+            self.model_prompts.as_ref(),
+            self.current.borrow().models.targets(),
+        )?;
         *self.current.borrow_mut() = Published {
             primary: next.clone(),
             scoped,
+            roles,
+            models,
         };
         Ok(next)
+    }
+
+    fn freeze_roles(
+        &self,
+        roles: Option<BTreeMap<String, magumu_agent::Role>>,
+    ) -> SourceResult<Option<Rc<RolePrompts>>> {
+        let Some(roles) = roles else { return Ok(None) };
+        let mut bytes = 0_usize;
+        let mut prompts = BTreeMap::new();
+        for (name, role) in roles {
+            let sections = magumu_agent::PromptInstructions::for_role(&role).role;
+            bytes = bytes.saturating_add(name.len());
+            for section in &sections {
+                bytes = bytes
+                    .saturating_add(section.text.len())
+                    .saturating_add(section.source.len())
+                    .saturating_add(section.digest.len());
+            }
+            if prompts.len() >= 1024 || bytes > TOTAL_LIMIT {
+                return Err(SourceError::new(
+                    SourceErrorKind::TooLarge,
+                    &self.loader.global,
+                ));
+            }
+            prompts.insert(name, sections);
+        }
+        Ok(Some(Rc::new(prompts)))
+    }
+}
+
+#[cfg(test)]
+mod prompt_publication_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn same_content_reload_publishes_roles_and_failure_keeps_the_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let global = root.path().join("global");
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let store = InstructionStore::open(InstructionLoader {
+            global: global.clone(),
+            project: ProjectScope::discover(&workspace, &workspace, true).unwrap(),
+        })
+        .unwrap();
+        let initial = store.snapshot();
+        let mut role = magumu_agent::Config::demo().roles[0].clone();
+        role.system_prompt = "published role".into();
+        let roles = BTreeMap::from([(role.name.clone(), role.clone())]);
+        store.reload_with_role_snapshot(Some(roles)).await.unwrap();
+        let batch = store
+            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), None)
+            .await
+            .unwrap();
+        let published = batch.instructions;
+        let frozen_role = batch.role;
+        assert_eq!(published.digest, initial.digest);
+        assert_eq!(published.generation, initial.generation + 1);
+        assert!(
+            frozen_role.as_ref().unwrap()[0]
+                .text
+                .contains("published role")
+        );
+        assert!(
+            store
+                .prompt_snapshot_for_async(&workspace, &workspace, None, None)
+                .await
+                .unwrap()
+                .role
+                .is_none()
+        );
+
+        std::fs::write(global.join("AGENTS.md"), [0xff]).unwrap();
+        role.system_prompt = "unpublished role".into();
+        let roles = BTreeMap::from([(role.name.clone(), role.clone())]);
+        assert!(store.reload_with_role_snapshot(Some(roles)).await.is_err());
+        let after = store
+            .prompt_snapshot_for_async(&workspace, &workspace, Some(&role.name), None)
+            .await
+            .unwrap();
+        assert!(Rc::ptr_eq(&after.instructions, &published));
+        assert_eq!(after.role, frozen_role);
+        assert_eq!(initial.generation, 1);
     }
 }

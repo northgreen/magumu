@@ -16,7 +16,7 @@ use magumu_agent::{
 };
 
 #[derive(composition_host::Component)]
-/// 完整 context/v5 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
+/// 完整 context/v6 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
@@ -25,11 +25,9 @@ pub struct InstructionContext {
     #[input]
     application: Application,
     #[input]
-    model_prompts: Option<super::model_prompts::ModelPrompts>,
-    #[input]
     language: String,
 }
-#[component_interface(namespace = "agent", name = "context", version = 5)]
+#[component_interface(namespace = "agent", name = "context", version = 6)]
 impl InstructionContext {
     /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
@@ -101,10 +99,32 @@ impl InstructionContext {
             active: input.workspace.clone(),
             workspace: input.workspace.clone(),
         };
-        let snapshot = match self.sources.instruction_snapshot_for(scope).await? {
+        let target = input
+            .system
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.model.as_ref())
+            .map(|model| super::model_prompts::ModelTarget {
+                alias: input.model.clone(),
+                model: model.clone(),
+            });
+        let published = match self
+            .sources
+            .prompt_snapshot_for(scope, input.role.clone(), target)
+            .await?
+        {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };
+        let snapshot = published.instructions;
+        if let Some(role) = published.role {
+            input.system.role = role;
+        }
+        let mut model_sources = Vec::new();
+        if let Some(selection) = published.model {
+            input.system.model = selection.section.into_iter().collect();
+            model_sources = selection.sources;
+        }
         // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
         // 真正的指令正文变化仍由物化器签名立即触发新代次。
         let skills = match self.skills.snapshot_for(input.workspace.clone()).await? {
@@ -118,21 +138,8 @@ impl InstructionContext {
             digest: super::configuration::digest(skill_text.as_bytes()),
             text: skill_text,
         });
-        let mut model_sources = Vec::new();
         if let Some(runtime) = &mut input.system.runtime {
             runtime.language = self.effective_language().await?;
-            if let Some(catalog) = &self.model_prompts
-                && let Some(model) = &runtime.model
-            {
-                let workspace = std::path::PathBuf::try_from(input.workspace.clone())
-                    .map_err(|_| composition_compat::Error::ValueType("工作区编码无效"))?;
-                let selection = match catalog.select(&workspace, &input.model, model) {
-                    Ok(selection) => selection,
-                    Err(error) => return Ok(Err(error.into())),
-                };
-                input.system.model = selection.section.into_iter().collect();
-                model_sources = selection.sources;
-            }
         }
         let mut inventory = snapshot.inventory_for_prompt(&input.system);
         if !model_sources.is_empty() {
@@ -181,15 +188,11 @@ impl InstructionContext {
 /// 校验完整原生契约后安装装饰器；契约不一致返回 Configuration
 /// 装配失败返回 Protocol，已发布快照不会因此重载
 pub async fn install(application: &Application) -> Result<()> {
-    install_with_runtime(application, None, "zh-CN".into()).await
+    install_with_runtime(application, "zh-CN".into()).await
 }
 
 /// 生产宿主传入已批准来源和有效 headless 配置；UI 存在时逐请求查询其快照。
-pub async fn install_with_runtime(
-    application: &Application,
-    model_prompts: Option<super::model_prompts::ModelPrompts>,
-    language: String,
-) -> Result<()> {
+pub async fn install_with_runtime(application: &Application, language: String) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
     if InstructionContext::contract() != magumu_agent::components::context::contract() {
         return Err(Error::Configuration("指令上下文适配器契约不一致".into()));
@@ -197,7 +200,6 @@ pub async fn install_with_runtime(
     application
         .install::<InstructionContext>(InstructionContextInputs {
             application: application.clone(),
-            model_prompts,
             language,
         })
         .await

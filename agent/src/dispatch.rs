@@ -98,9 +98,12 @@ impl Engine {
             Command::Interject { agent, text } => self.interject(agent, text),
             Command::WithdrawInput { agent, id } => self.withdraw_input(agent, id),
             Command::StartBtw { agent, text } => self.start_btw(agent, text),
-            Command::UpdateInput { agent, id, text, blocks } => {
-                self.update_input(agent, id, text, blocks)
-            }
+            Command::UpdateInput {
+                agent,
+                id,
+                text,
+                blocks,
+            } => self.update_input(agent, id, text, blocks),
             Command::StopCurrent { agent, force } => self.stop_current(agent, force),
             Command::ApproveCapability { name, revision } => {
                 let grant = self.capabilities.grant(&name, revision)?;
@@ -171,6 +174,8 @@ impl Engine {
                     );
                 }
                 self.config.providers.push(provider);
+                // 新目标在显式注册边界冻结模型层，普通请求只读取已发布值。
+                self.model_prompts = crate::runtime_prompt::model_layers(&self.config);
                 self.publish(EventKind::Changed);
                 Ok(0)
             }

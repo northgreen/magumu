@@ -8,7 +8,7 @@
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
   模型接口为v6，Adapter为v8，模型观察者为v4，Error为v8；ModelRequest为v3，
-  Context为v5，Projection为v3，PromptInstructions为v3，
+   Context为v6，Projection为v4，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
   Command为v8，Snapshot为v5，Role为v4、Agent为v2，RequestRecord为v5，
   ModelConfig为v4、Provider/OpenRequest为v4，Coordinator/Engine为v5。
@@ -36,7 +36,11 @@
   implementer/reviewer模板只描述职责；角色覆盖保留公共层，后台生成使用专用提示词。
   `runtime-context.md`由`runtime_prompt.rs`单次扫描槽位生成尾部实时数据；
   `PromptInstructions.model`按实际远端ID精确绑定稳定模型层。
-  Prepare与检视共用`context_system`，failover每次按目标重新绑定。
+   Prepare、外部后端与检视共读Engine拥有的指令快照；日期由Application
+   启动时刻冻结为UTC的`YYYY-MM-DD`，跨秒、跨日及项目重载沿用。
+   角色提示词修改只更新配置，已有正文保持；手动项目重载成功后，
+   当前角色正文与来源指令按同一代次发布。实时权限、工具和任务继续核验。
+   failover按实际目标绑定模型层，Projection携带显式角色身份。
   `runtime_time`仅供程序内固定时钟验收，磁盘配置保持原有字段边界。
   `default_role`精确引用现有角色，省略/null沿用roles首项；仅影响创建入口，
   恢复与显式角色保持原选择，模型由default_model独立选择。

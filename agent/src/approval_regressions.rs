@@ -1,8 +1,8 @@
 //! 固定调度顺序复现权限预算与自动批准来源丢失，避免依赖运行时抢占。
-#[path = "approval_regressions/role_properties.rs"]
-mod role_properties;
 #[path = "approval_regressions/handoff.rs"]
 mod handoff;
+#[path = "approval_regressions/role_properties.rs"]
+mod role_properties;
 use crate::coordinator::{Control, Engine};
 use crate::permission::*;
 use crate::runner::{Authorization, WorkerEvent};
@@ -107,6 +107,13 @@ pub(crate) fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registra
         .resolve(&config.roles[0])
         .unwrap();
     let engine = Engine {
+        model_prompts: crate::runtime_prompt::model_layers(&config.agent),
+        runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(std::time::UNIX_EPOCH),
+        role_prompts: snapshot
+            .roles
+            .iter()
+            .map(|(name, role)| (name.clone(), PromptInstructions::for_role(role)))
+            .collect(),
         child_answers: BTreeMap::new(),
         capabilities: crate::capability::Directory::new(&[]).unwrap(),
         _resource_registrations: vec![],

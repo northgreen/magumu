@@ -3,6 +3,8 @@
 包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
+  `started_at()`读取应用实例创建时的固定时钟；克隆及子系统复用同一值，
+  应用内重新装配保持原启动时间，新应用实例重新采集
 - configuration.rs：公开Schema目录、受限登记和单段Binder签发。Schema编译在
   计算池完成后复核注册者代次；undo只移除同一注册revision。
   configuration/binding.rs在受管调用中取得实际消费者，不把临时安装Scope当消费代次；

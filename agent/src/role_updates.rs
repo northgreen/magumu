@@ -53,6 +53,12 @@ impl Engine {
             self.config = previous_config;
             return Err(error);
         }
+        // 已有角色正文保留至显式重载，新角色先发布自己的初始快照。
+        for (name, role) in &self.snapshot.roles {
+            self.role_prompts
+                .entry(name.clone())
+                .or_insert_with(|| crate::PromptInstructions::for_role(role));
+        }
         Ok(0)
     }
 }

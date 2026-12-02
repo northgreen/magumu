@@ -270,6 +270,9 @@ pub(crate) struct Control {
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    pub runtime_prompt: crate::runtime_prompt::RuntimePrompt,
+    pub role_prompts: BTreeMap<String, PromptInstructions>,
+    pub model_prompts: BTreeMap<String, Vec<InstructionSection>>,
     pub child_answers: BTreeMap<Id, oneshot::Sender<Result<crate::components::policy::Answer>>>,
     pub capabilities: crate::capability::Directory,
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
@@ -505,6 +508,15 @@ fn start_host_with_knowledge(
     }
     .into();
     let engine = Engine {
+        model_prompts: crate::runtime_prompt::model_layers(&config),
+        runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(
+            config.runtime_time.unwrap_or(application.started_at()),
+        ),
+        role_prompts: snapshot
+            .roles
+            .iter()
+            .map(|(name, role)| (name.clone(), PromptInstructions::for_role(role)))
+            .collect(),
         child_answers: BTreeMap::new(),
         capabilities,
         knowledge,

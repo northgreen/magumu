@@ -98,11 +98,25 @@ impl ConfigSnapshot {
 /// 可信宿主来源门面；指令发布权仍归注入的 InstructionStore
 pub struct SourceService {
     #[input]
+    application: composition_host::Application,
+    #[input]
     instructions: InstructionStore,
     #[input]
     configuration: ConfigInventory,
 }
-#[component_interface(namespace = "app", name = "sources", version = 1)]
+#[derive(Clone, Debug, ComponentValue)]
+#[component_value(name = "app.prompt_snapshot", version = 1)]
+/// 同批发布的来源指令、角色与模型层，供可信投影者只读消费。
+pub struct PromptSnapshot {
+    /// 当前工作区的来源正文及审计代次。
+    pub instructions: InstructionSnapshot,
+    /// 显式角色身份匹配的已发布正文；无覆盖时沿用调用方快照。
+    pub role: Option<Vec<magumu_agent::InstructionSection>>,
+    /// 同代次的目标模型选择，包含正文与完整来源元数据。
+    pub model: Option<super::model_prompts::Selection>,
+}
+
+#[component_interface(namespace = "app", name = "sources", version = 2)]
 impl SourceService {
     /// 返回启动时配置清单；只克隆内存值，无来源 I/O
     pub fn config_sources(&self) -> composition_compat::Result<ConfigInventory> {
@@ -147,16 +161,73 @@ impl SourceService {
             .map(|snapshot| (*snapshot).clone())
             .map_err(Into::into))
     }
+
+    /// Instructions, role and model are copied from one immutable publication.
+    pub async fn prompt_snapshot_for(
+        &self,
+        scope: magumu_agent::instructions::InstructionScope,
+        role: Option<String>,
+        target: Option<super::model_prompts::ModelTarget>,
+    ) -> composition_compat::Result<Result<PromptSnapshot, SourceFailure>> {
+        let (Ok(workspace), Ok(active)) = (
+            std::path::PathBuf::try_from(scope.workspace),
+            std::path::PathBuf::try_from(scope.active),
+        ) else {
+            return Ok(Err(SourceFailure {
+                kind: super::SourceErrorKind::InvalidScope,
+                path: String::new(),
+            }));
+        };
+        Ok(self
+            .instructions
+            .prompt_snapshot_for_async(&workspace, &active, role.as_deref(), target.as_ref())
+            .await
+            .map(|batch| PromptSnapshot {
+                instructions: (*batch.instructions).clone(),
+                role: batch.role,
+                model: batch.model,
+            })
+            .map_err(Into::into))
+    }
     /// 整批重载已发现作用域并返回新清单；内层失败保留全部旧快照
     pub async fn reload_instructions(
         &self,
     ) -> composition_compat::Result<Result<InstructionInventory, SourceFailure>> {
+        let roles = self.current_roles().await?;
         Ok(self
             .instructions
-            .reload_async()
+            .reload_with_role_snapshot(roles)
             .await
             .map(|s| s.inventory())
             .map_err(Into::into))
+    }
+}
+
+impl SourceService {
+    async fn current_roles(
+        &self,
+    ) -> composition_compat::Result<Option<std::collections::BTreeMap<String, magumu_agent::Role>>>
+    {
+        use magumu_agent::components::coordinator::{CoordinatorServiceClient, INTERFACE};
+        if self.application.provider(INTERFACE).await?.is_none() {
+            return Ok(None);
+        }
+        let scope = self
+            .application
+            .scope("prompt.reload", vec![INTERFACE.into()])
+            .await?;
+        let result = async {
+            let object = scope.require(INTERFACE).await?;
+            let client = CoordinatorServiceClient::new(object, scope.context())?;
+            let snapshot = client
+                .snapshot()
+                .await?
+                .map_err(|_| composition_compat::Error::ValueType("角色快照读取失败"))?;
+            Ok(Some(snapshot.roles))
+        }
+        .await;
+        let cleanup = scope.close().await;
+        result.and_then(|roles| cleanup.map(|_| roles))
     }
 }
 /// 在应用中装配来源服务；桥接/装配失败映射为 Protocol
@@ -167,6 +238,7 @@ pub async fn install(
     configuration: ConfigInventory,
 ) -> magumu_agent::Result<()> {
     app.install::<SourceService>(SourceServiceInputs {
+        application: app.clone(),
         instructions,
         configuration,
     })

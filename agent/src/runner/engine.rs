@@ -134,6 +134,7 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) role: String,
     /// 实际请求的连接域；只过滤副本，原文及同域续写状态保持完整。
     pub(super) replay_domain: Option<String>,
     pub(super) failover: Vec<String>,
@@ -890,6 +891,7 @@ impl Engine {
                 .insert(spec.name.clone(), spec.generation);
         }
         Ok(Prepared {
+            role: a.role.clone(),
             replay_domain,
             failover,
             request_index,

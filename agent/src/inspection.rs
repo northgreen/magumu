@@ -3,6 +3,10 @@ use crate::runner::InspectionSeed;
 use crate::*;
 use composition_compat::ComponentValue;
 
+#[cfg(test)]
+#[path = "inspection_tests.rs"]
+mod tests;
+
 /// 可信用户的上下文检查请求，不作为模型工具暴露。
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "agent.context_inspection_request", version = 1)]
@@ -224,6 +228,7 @@ async fn project_copy(
     for _ in 0..2 {
         let projected = projector
             .project(crate::components::context::Projection {
+                role: Some(seed.agent.role.clone()),
                 workspace: seed.agent.workspace.clone().into(),
                 session: session.clone(),
                 builder: seed.builder.clone(),

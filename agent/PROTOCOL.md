@@ -54,7 +54,7 @@ Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道�
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
-| `agent.context/v5` | `project(Projection)`、`guidance(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<String, Error>`、`Result<Option<Summary>, Error>` |
+| `agent.context/v6` | `project(Projection)`、`guidance(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<String, Error>`、`Result<Option<Summary>, Error>` |
 | `agent.coordinator/v5` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |

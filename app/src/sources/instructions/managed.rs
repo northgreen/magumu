@@ -38,9 +38,12 @@ impl InstructionStore {
         Ok(Self {
             loader,
             reader: Some(reader),
+            model_prompts: None,
             current: Rc::new(RefCell::new(Published {
                 primary,
                 scoped: vec![],
+                roles: Rc::default(),
+                models: ModelPublication::default(),
             })),
         })
     }
@@ -100,10 +103,18 @@ impl InstructionStore {
     }
     /// 异步重载完整批次，桥接失败和并发代次变化均保留旧快照。
     pub async fn reload_async(&self) -> SourceResult<Rc<InstructionSnapshot>> {
+        self.reload_with_role_snapshot(None).await
+    }
+
+    pub(in crate::sources) async fn reload_with_role_snapshot(
+        &self,
+        roles: Option<BTreeMap<String, magumu_agent::Role>>,
+    ) -> SourceResult<Rc<InstructionSnapshot>> {
+        let roles = self.freeze_roles(roles)?;
         let Some(reader) = &self.reader else {
-            return self.reload();
+            return self.reload_with_roles(roles);
         };
-        let (previous, loaders) = {
+        let (previous, loaders, targets) = {
             let current = self.current.borrow();
             (
                 current.primary.generation,
@@ -112,6 +123,7 @@ impl InstructionStore {
                     .iter()
                     .map(|s| s.loader.clone())
                     .collect::<Vec<_>>(),
+                current.models.targets(),
             )
         };
         let generation = previous
@@ -123,8 +135,13 @@ impl InstructionStore {
             let snapshot = Rc::new(loader.load_managed(generation, Some(&next), reader).await?);
             scoped.push(ScopedSnapshot { loader, snapshot });
         }
+        let target_count = targets.len();
+        let models = ModelPublication::load(self.model_prompts.as_ref(), targets)?;
         let mut current = self.current.borrow_mut();
-        if current.primary.generation != previous || current.scoped.len() != scoped.len() {
+        if current.primary.generation != previous
+            || current.scoped.len() != scoped.len()
+            || current.models.len() != target_count
+        {
             return Err(SourceError::new(
                 SourceErrorKind::ChangedDuringRead,
                 &self.loader.global,
@@ -133,7 +150,36 @@ impl InstructionStore {
         *current = Published {
             primary: next.clone(),
             scoped,
+            roles: roles.unwrap_or_else(|| current.roles.clone()),
+            models,
         };
         Ok(next)
+    }
+
+    /// 从同一发布批次冻结来源指令及匹配的角色和模型层。
+    pub(in crate::sources) async fn prompt_snapshot_for_async(
+        &self,
+        workspace: &Path,
+        active: &Path,
+        role: Option<&str>,
+        target: Option<&crate::sources::model_prompts::ModelTarget>,
+    ) -> SourceResult<PromptBatch> {
+        let instructions = self.snapshot_for_async(workspace, active).await?;
+        let mut published = self.current.borrow_mut();
+        if instructions.generation != published.primary.generation {
+            return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, active));
+        }
+        let role = role.and_then(|name| published.roles.get(name)).cloned();
+        let model = match (self.model_prompts.as_ref(), target) {
+            (Some(catalog), Some(target)) => {
+                Some(published.models.select(catalog, workspace, target)?)
+            }
+            _ => None,
+        };
+        Ok(PromptBatch {
+            instructions,
+            role,
+            model,
+        })
     }
 }

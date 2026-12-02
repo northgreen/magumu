@@ -51,11 +51,13 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v5";
+pub const INTERFACE: &str = "agent.context/v6";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_projection", version = 3)]
+#[component_value(name = "agent.context_projection", version = 4)]
 pub struct Projection {
+    /// 显式交互角色身份；独立投影省略后保留传入的角色层。
+    pub role: Option<String>,
     /// 协调器在 Prepare 时冻结的可信工作区；不能从 live 文本反推路径。
     pub workspace: crate::protocol::PathValue,
     /// 已授权不可变会话快照
@@ -159,7 +161,7 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 5)]
+#[component_interface(namespace = "agent", name = "context", version = 6)]
 impl ContextService {
     /// 外部执行复用同一分层正文与尾部数据，无需调用模型计数。
     pub fn guidance(

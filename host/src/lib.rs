@@ -31,6 +31,7 @@ pub struct Application(Rc<Host>);
 struct Host {
     authorities: authority::Registry,
     instance_id: String,
+    started_at: std::time::SystemTime,
     cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
     executor: LocalExecutor,
@@ -77,7 +78,8 @@ impl Application {
     pub fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let time = std::time::SystemTime::now()
+        let started_at = std::time::SystemTime::now();
+        let time = started_at
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
@@ -87,6 +89,7 @@ impl Application {
         Self(Rc::new(Host {
             authorities: authority::Registry::default(),
             instance_id: format!("{}-{time:x}-{sequence:x}", std::process::id()),
+            started_at,
             cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),
             executor,
@@ -99,6 +102,10 @@ impl Application {
     /// 运行记录的进程/应用来源标签，不是权限令牌；恢复历史不能因数值generation复用而冒充当前调用
     pub fn instance_id(&self) -> &str {
         &self.0.instance_id
+    }
+    /// 应用实例的启动时钟快照，由各子系统共同复用。
+    pub fn started_at(&self) -> std::time::SystemTime {
+        self.0.started_at
     }
     /// 可信宿主的同一core管理句柄；普通Kernel不暴露此入口
     pub fn runtime(&self) -> Runtime {

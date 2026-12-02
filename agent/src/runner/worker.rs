@@ -123,6 +123,7 @@ impl Worker {
         .await?;
         let mut prepared = rx.await.map_err(|_| Error::Interrupted)??;
         let input = crate::components::context::Projection {
+            role: Some(prepared.role.clone()),
             workspace: prepared.workspace.clone(),
             session: prepared.session.clone(),
             builder: prepared.builder.clone(),
@@ -348,6 +349,7 @@ impl Worker {
         if let Err(error) = crate::components::context::project(
             &self.client.application(),
             crate::components::context::Projection {
+                role: Some(prepared.role.clone()),
                 workspace: prepared.workspace.clone(),
                 session: candidate,
                 builder: prepared.builder.clone(),
@@ -746,11 +748,7 @@ impl Worker {
     ) -> Result<Authorization> {
         crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
     }
-    async fn prepare_tool(
-        &self,
-        snapshot: &[ToolSpec],
-        call: &ToolCall,
-    ) -> Result<PreparedTool> {
+    async fn prepare_tool(&self, snapshot: &[ToolSpec], call: &ToolCall) -> Result<PreparedTool> {
         if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -796,15 +794,13 @@ impl Worker {
         let spec = match prepared {
             PreparedTool::Execute(spec) => spec,
             PreparedTool::Deferred(Authorization::Pending(reply)) => {
-                return prepared_output(reply.wait(&self.cancel).await?)
-                    .map(Into::into);
+                return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
             }
             PreparedTool::Deferred(Authorization::Special(output)) => {
                 return Ok(output.into());
             }
             PreparedTool::Deferred(Authorization::Question(reply)) => {
-                return question_output(reply.wait(&self.cancel).await?)
-                    .map(Into::into);
+                return question_output(reply.wait(&self.cancel).await?).map(Into::into);
             }
             PreparedTool::Deferred(_) => {
                 return Err(Error::Protocol("工具准备留下未决授权".into()));

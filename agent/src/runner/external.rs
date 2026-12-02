@@ -30,6 +30,7 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
     let guidance = crate::components::context::guidance(
         &application,
         crate::components::context::Projection {
+            role: Some(agent.role.clone()),
             workspace: agent.workspace.clone().into(),
             session: snapshot.sessions[&agent.session].clone(),
             builder: prepared.builder,

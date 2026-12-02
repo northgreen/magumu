@@ -51,6 +51,7 @@ fn record_ui_setup_stage(stage: &'static str, started: std::time::Instant) {
 
 /// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
+    let runtime_time = std::time::SystemTime::now();
     if std::env::args().nth(1).as_deref() == Some("migrate") {
         return sources::migration::command(std::env::args().skip(2));
     }
@@ -200,7 +201,9 @@ async fn run() -> Result<()> {
                 ));
                 return Ok(());
             }
-            _ => return Err(Error::Configuration(format!("unknown option {arg}"))),
+            _ => {
+                return Err(Error::Configuration(format!("unknown option {arg}")));
+            }
         }
     }
     configuration::LaunchSettings {
@@ -357,6 +360,12 @@ async fn run() -> Result<()> {
             .start()
             .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
+        let model_prompts = sources::model_prompts::ModelPrompts::new(
+            directories.config.clone(),
+            project.clone(),
+            &loaded,
+        )?;
+        let instructions = instructions.with_model_prompts(model_prompts);
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
         bindings = bindings.with_clipboard(configuration.clipboard().await?);
         bindings = bindings.with_external_editor(configuration.external_editor().await?)?;
@@ -385,19 +394,11 @@ async fn run() -> Result<()> {
         .await?;
         sources::prompts::service::install(&application, prompts).await?;
         let localization = configuration.localization().await?;
-        let model_prompts = sources::model_prompts::ModelPrompts::new(
-            directories.config.clone(),
-            project.clone(),
-            &loaded,
-        )?;
-        sources::context::install_with_runtime(
-            &application,
-            Some(model_prompts),
-            localization.language.as_str().into(),
-        )
-        .await?;
+        sources::context::install_with_runtime(&application, localization.language.as_str().into())
+            .await?;
         let localized_resources = sources::localization::load(&loaded, &localization)?;
-        let config = configuration.bootstrap(loaded.config).await?;
+        let mut config = configuration.bootstrap(loaded.config).await?;
+        config.agent.runtime_time.get_or_insert(runtime_time);
         config.validate()?;
         if external_agent.is_some() && requested_model.is_some() {
             return Err(Error::Configuration(
@@ -484,7 +485,10 @@ async fn run() -> Result<()> {
         let _registrations = tools.builtins()?;
         if trust_project {
             lsp_runtime = Some(magumu_agent::lsp::install(
-                &application, &tools, config.lsp.clone(), true,
+                &application,
+                &tools,
+                config.lsp.clone(),
+                true,
             )?);
         } else if !config.lsp.servers.is_empty() {
             tracing::info!(

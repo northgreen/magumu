@@ -91,9 +91,12 @@ async fn install_prompt_host(
     store: InstructionStore,
     config: &ConfigSnapshot,
 ) {
+    let scope = ProjectScope::discover(project, project, true).unwrap();
+    let model_prompts =
+        sources::model_prompts::ModelPrompts::new(global.into(), scope.clone(), config).unwrap();
     sources::service::install(
         app,
-        store,
+        store.with_model_prompts(model_prompts),
         sources::service::ConfigInventory {
             sources: vec![],
             winners: vec![],
@@ -101,16 +104,13 @@ async fn install_prompt_host(
     )
     .await
     .unwrap();
-    let scope = ProjectScope::discover(project, project, true).unwrap();
     let skills =
         sources::skills::SkillCatalog::open(global.into(), scope.clone(), Default::default())
             .unwrap();
     sources::skills::service::install(app, skills)
         .await
         .unwrap();
-    let model_prompts =
-        sources::model_prompts::ModelPrompts::new(global.into(), scope, config).unwrap();
-    sources::context::install_with_runtime(app, Some(model_prompts), "en-US".into())
+    sources::context::install_with_runtime(app, "en-US".into())
         .await
         .unwrap();
 }
@@ -229,7 +229,7 @@ async fn default_request() {
     let runtime = request["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap();
-    for value in ["GMT", "en-US", "gpt-4.1", "default-provider"] {
+    for value in ["1970-01-01", "en-US", "gpt-4.1", "default-provider"] {
         assert!(runtime.contains(value));
     }
     assert!(runtime.contains(project.to_str().unwrap()));
@@ -364,7 +364,12 @@ async fn actual_requests(file_role: bool) {
         "GLOBAL_MODEL_SHADOWED",
     );
     install_prompt_host(&app, &global, &project, store, &source_config).await;
-    let restored_config = config.clone();
+    let mut restored_config = config.clone();
+    // 新应用拥有新启动日期；恢复的旧RequestRecord仍保留原事实。
+    restored_config.agent.runtime_time = config
+        .agent
+        .runtime_time
+        .map(|time| time + Duration::from_secs(2 * 86_400));
     let role = config.roles[0].name.clone();
     let model = HttpModel::new(&HttpModelSettings {
         name: "loopback".into(),
@@ -403,6 +408,45 @@ async fn actual_requests(file_role: bool) {
         .await
         .unwrap();
     let preview_system = &preview.request.as_ref().unwrap().messages[0].content;
+    let model_marker = format!(
+        "MODEL_UPDATED_{}",
+        temp.path().file_name().unwrap().to_string_lossy()
+    );
+    let model_path = if file_role {
+        project.join("model-prompts/explicit.md")
+    } else {
+        project.join(".magumu/model-prompts/local-test.md")
+    };
+    write(&model_path, &model_marker);
+    let role_marker = format!(
+        "ROLE_UPDATED_{}",
+        temp.path().file_name().unwrap().to_string_lossy()
+    );
+    let expected_role = client.snapshot().await.unwrap().roles[&role].clone();
+    client
+        .command(Command::UpdateRolePrompt {
+            role: role.clone(),
+            expected: expected_role,
+            prompt: role_marker.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        client.snapshot().await.unwrap().roles[&role].system_prompt,
+        role_marker
+    );
+    // 配置接受修改，检视和下一真实请求仍读取此前发布的正文。
+    let after_edit = client
+        .inspect_context(ContextInspectionRequest {
+            agent,
+            draft: Some("TASK_DATA_ONLY".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        after_edit.request.unwrap().messages[0].content,
+        *preview_system
+    );
     let first_turn = send_message(&client, agent, "TASK_DATA_ONLY").await;
     // 触发并断言：首请求停在服务端，核对 system/role/task 的实际线上位置。
     let first = tokio::time::timeout(Duration::from_secs(15), requests.recv())
@@ -419,8 +463,8 @@ async fn actual_requests(file_role: bool) {
     assert!(runtime.contains("en-US"));
     assert!(runtime.contains("local-test"));
     assert!(runtime.contains("loopback"));
-    assert!(runtime.contains("GMT"));
-    assert!(runtime.contains("Mon, 30 Nov 2026 02:40:00 GMT"));
+    assert!(runtime.contains("UTC 日期"));
+    assert!(runtime.contains("2026-11-30"));
     assert!(runtime.contains(project.to_str().unwrap()));
     assert!(!old_system.contains("GMT"));
     let preview_runtime = &preview
@@ -431,7 +475,7 @@ async fn actual_requests(file_role: bool) {
         .last()
         .unwrap()
         .content;
-    for field in ["en-US", "local-test", "loopback", "GMT"] {
+    for field in ["en-US", "local-test", "loopback", "2026-11-30"] {
         assert!(preview_runtime.contains(field));
     }
     assert!(old_system.contains("GLOBAL_SKILL_METADATA"));
@@ -466,12 +510,12 @@ async fn actual_requests(file_role: bool) {
     let scope = app
         .scope(
             "source_test",
-            vec!["app.sources/v1".into(), "app.skills/v1".into()],
+            vec!["app.sources/v2".into(), "app.skills/v1".into()],
         )
         .await
         .unwrap();
     let sources = sources::service::SourceServiceClient::new(
-        scope.require("app.sources/v1").await.unwrap(),
+        scope.require("app.sources/v2").await.unwrap(),
         scope.context(),
     )
     .unwrap();
@@ -531,6 +575,10 @@ async fn actual_requests(file_role: bool) {
         .unwrap()
         .to_owned();
     assert!(new_system.contains("GLOBAL_NEW"));
+    assert!(new_system.contains(&model_marker));
+    assert!(!new_system.contains(expected_model_layer));
+    assert!(new_system.contains(&role_marker));
+    assert!(!new_system.contains("ROLE_SECTION"));
     assert_eq!(new_system.matches(RUNTIME_RULES).count(), 1);
     assert!(!new_system.contains("GLOBAL_OLD"));
     assert!(!new_system.contains("instruction snapshot generation="));
@@ -592,8 +640,37 @@ async fn actual_requests(file_role: bool) {
     // 同内容重载可以推进审计代次，但不能改变模型系统正文或M0/M1。
     let reloaded = sources.reload_instructions().await.unwrap().unwrap();
     assert!(reloaded.generation > 2);
+    let mut changed_role = client.snapshot().await.unwrap().roles[&role].clone();
+    changed_role.system_prompt = format!("NEXT_{role_marker}");
+    client
+        .command(Command::UpdateRole(changed_role))
+        .await
+        .unwrap();
     // 失败重载不能把已读成功的全局文件半发布。
     write(&global.join("AGENTS.md"), "NOT_PUBLISHED");
+    write(&model_path, " \n\t");
+    assert_eq!(
+        sources
+            .reload_instructions()
+            .await
+            .unwrap()
+            .unwrap_err()
+            .kind,
+        SourceErrorKind::InvalidConfig
+    );
+    let failed_model = client
+        .inspect_context(ContextInspectionRequest { agent, draft: None })
+        .await
+        .unwrap();
+    assert_eq!(
+        failed_model.request.unwrap().messages[0].content,
+        new_system
+    );
+    assert_eq!(
+        sources.instruction_sources().await.unwrap().generation,
+        reloaded.generation
+    );
+    write(&model_path, "MODEL_NOT_PUBLISHED");
     fs::write(project.join("AGENTS.md"), [0xff]).unwrap();
     assert_eq!(
         sources
@@ -606,6 +683,12 @@ async fn actual_requests(file_role: bool) {
     );
     let third_turn = send_message(&client, agent, "THIRD_DATA").await;
     let third = requests.recv().await.unwrap();
+    assert!(
+        third["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("2026-11-30")
+    );
     assert!(
         third["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
@@ -645,6 +728,8 @@ async fn actual_requests(file_role: bool) {
         old_system
     );
     let other = temp.path().join("other-worktree");
+    // 新模型目标允许建立自己的快照，使用当前已发布正文作对照。
+    write(&model_path, &model_marker);
     if !file_role {
         client
             .command(Command::ChangeModel {
@@ -698,7 +783,7 @@ async fn actual_requests(file_role: bool) {
     assert!(!other_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!other_system.contains("OTHER_UNTRUSTED_PROJECT"));
     assert!(other_system.contains(if file_role {
-        "EXPLICIT_MODEL_LAYER"
+        &model_marker
     } else {
         "GLOBAL_MODEL_SHADOWED"
     }));
@@ -716,6 +801,7 @@ async fn actual_requests(file_role: bool) {
     );
     write(&global.join("AGENTS.md"), "GLOBAL_NEW");
     write(&project.join("AGENTS.md"), "PROJECT_RULE");
+    write(&model_path, expected_model_layer);
     let restored_store = InstructionStore::open(InstructionLoader {
         global: global.clone(),
         project: ProjectScope::discover(&project, &project, true).unwrap(),
@@ -743,6 +829,16 @@ async fn actual_requests(file_role: bool) {
     let restored_turn = send_message(&restored_client, agent, "RESTORED_DATA").await;
     let restored_request = requests.recv().await.unwrap();
     let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        restored_request["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("2026-12-02")
+    );
     assert_eq!(restored_system.matches(RUNTIME_RULES).count(), 1);
     assert!(restored_system.contains("ROLE_SECTION"));
     assert!(restored_system.contains(expected_model_layer));
@@ -836,6 +932,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
             .unwrap();
     let output = context
         .project(Projection {
+            role: None,
             workspace: workspace.to_path_buf().into(),
             session: session.clone(),
             builder: ContextBuilder {

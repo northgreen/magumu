@@ -1,5 +1,5 @@
 [runtime context — 当前请求的数据快照]
-UTC 时间：{{time}}
+UTC 日期：{{time}}
 规范工作区：{{workspace}}
 有效语言：{{language}}
 实际远端模型 ID：{{model}}

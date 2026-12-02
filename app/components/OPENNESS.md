@@ -11,7 +11,7 @@
 |扩展面|生产接口|替换方式|
 |---|---|---|
 |工具授权策略|`agent.policy/v2.authorize`|完整返回`Result<AuthorizationReply>`，不能用字符串伪造Allowed或回答能力|
-|上下文与恢复|`agent.context/v5`|实现project/guidance/compress/expand/search/historian全部方法；装饰器转发完整原协议|
+|上下文与恢复|`agent.context/v6`|实现project/guidance/compress/expand/search/historian全部方法；装饰器转发完整原协议|
 |主题|`ui.theme_provider/v2.snapshot`|返回结构化Theme；可变主题使用v3 revision协议|
 |检查点策略|`agent.journal/v2.append`|成功确认必须承担实际提交责任；原生示例写入并sync_all后才返回|
 |内置调度控制门面|`agent.coordinator/v5`和`composition.authority_coordinator/v1`|经连续性协议替换，稳定Actor仍为单写者|

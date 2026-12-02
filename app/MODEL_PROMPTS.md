@@ -6,13 +6,24 @@
 
 ## 当前请求的信息
 
-`agent/prompts/runtime-context.md` 是统一内嵌数据模板，提供 UTC 时间、规范工作区、
+`agent/prompts/runtime-context.md` 是统一内嵌数据模板，提供 UTC 日期、规范工作区、
 工具描述使用指南、有效语言、真实远端模型 ID 和本次 Provider 名称槽位
 具名 `RuntimePrompt` 按一次扫描渲染，槽位值以 JSON 字符串编码，花括号与控制符保留为字面数据
 
 这些信息位于请求尾部 runtime 数据段。正常轮次的稳定 system 及 M0/M1 前缀沿用
 已有冻结内容；模型、缓存域、预算、工具或稳定规则改变时由现有物化器重新冻结
-只读上下文检视、正常请求与超时 failover 复用相同绑定和渲染逻辑
+只读上下文检视、正常请求与超时 failover 读取同一应用拥有的指令快照
+
+日期在应用初始化时采集，格式为 `YYYY-MM-DD`，按 UTC 确定日期
+同一应用中的请求、检视、跨日及项目指令重载均沿用启动日期，重启应用后重新采集
+日期字段仍使用公开 `RuntimePrompt.time`，字段内容为日级日期文本
+
+角色提示词修改先保存到当前配置，已经发布的系统提示词正文保持原值
+手动重载项目指令成功后，当前角色提示词与项目指令共同形成新快照
+重载失败保留已发布快照，在途请求继续使用其原有代次
+已使用的模型目标也在重载发布前验证并冻结，模型文件错误使整批重载失败
+普通请求直接复用已选模型层，磁盘修改在手动重载成功后进入现有目标快照
+角色的权限、工具准入以及任务和邮件状态沿原有路径实时校验
 
 语言来自有效 UI 语言快照，`/language` 的选择作用于之后准备的请求
 headless 使用 `localization.language` 启动值，默认 `zh-CN`
@@ -74,10 +85,10 @@ macOS 为 `~/Library/Application Support/magumu`，Windows 为 Roaming AppData �
 用户配置采用无版本 JSONC，支持行块注释和尾随逗号；嵌套重复键、未知字段、
 非法 null 与空路径在配置加载时拒绝。HTTP、ABI 与机器发布物保持严格 JSON
 
-模型模板保持在稳定 system 中。正常时间推进和语言切换只更新尾部数据，
+模型模板保持在稳定 system 中。正常时间推进保持启动日期，语言切换更新尾部数据，
 切换模型或超时转移按实际目标重新选择模板并应用目标预算
 
-接口使用 `agent.context/v5`、Projection v3 和 PromptInstructions v3
+接口使用 `agent.context/v6`、Projection v4 和 PromptInstructions v3
 实现该接口的外置组件须同步 `guidance` 方法及对应 DTO 契约
-模型声明的 `prompt_file` 使用 ModelConfig v4、Provider/OpenRequest v3，
-Adapter 工厂为 v6，RegisterProvider 所在 Command 为 v7，Coordinator/Engine 为 v5
+模型声明的 `prompt_file` 使用 ModelConfig v4、Provider/OpenRequest v4，
+Adapter 工厂为 v8，RegisterProvider 所在 Command 为 v8，Coordinator/Engine 为 v5

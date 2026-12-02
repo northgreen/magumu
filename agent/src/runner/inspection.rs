@@ -24,6 +24,61 @@ pub(crate) struct InspectionSeed {
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     pub durable: bool,
 }
+
+#[cfg(test)]
+mod prompt_snapshot_tests {
+
+    #[tokio::test]
+    async fn role_updates_keep_published_body_and_new_roles_get_a_snapshot() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut engine, _, _registrations) =
+                    crate::approval::regressions::fixture(root.path());
+                let mut agent = engine.snapshot.agents[&1].clone();
+                let before = engine.context_system(&agent, &agent.model, &[]);
+                engine
+                    .update_role_prompt(&agent.role, "replacement".into())
+                    .unwrap();
+                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                assert_eq!(
+                    engine.snapshot.roles[&agent.role].system_prompt,
+                    "replacement"
+                );
+
+                let mut role = engine.snapshot.roles[&agent.role].clone();
+                role.name = "added".into();
+                engine.update_inherited_role(role).unwrap();
+                agent.role = "added".into();
+                assert!(
+                    engine
+                        .context_system(&agent, &agent.model, &[])
+                        .assemble()
+                        .contains("replacement")
+                );
+                engine.client.application().shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn request_prompt_uses_frozen_startup_date() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut engine, _, _registrations) =
+                    crate::approval::regressions::fixture(root.path());
+                let agent = engine.snapshot.agents[&1].clone();
+                let before = engine.context_system(&agent, &agent.model, &[]);
+                engine.config.runtime_time =
+                    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(172_800));
+                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                assert_eq!(before.runtime.unwrap().time, "1970-01-01");
+                engine.client.application().shutdown().await.unwrap();
+            })
+            .await;
+    }
+}
 impl Engine {
     /// 每次 Prepare 按实际目标绑定，超时转移不能沿用 agent 默认模型身份。
     pub(super) fn context_system(
@@ -32,12 +87,8 @@ impl Engine {
         model: &str,
         tools: &[ToolSpec],
     ) -> PromptInstructions {
-        let mut system = PromptInstructions::for_role(&self.snapshot.roles[&agent.role]);
-        let mut runtime = crate::runtime_prompt::RuntimePrompt::at(
-            self.config
-                .runtime_time
-                .unwrap_or_else(std::time::SystemTime::now),
-        );
+        let mut system = self.role_prompts[&agent.role].clone();
+        let mut runtime = self.runtime_prompt.clone();
         runtime.workspace = agent.workspace.display().to_string();
         runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
         if agent.backend.is_some() {
@@ -56,10 +107,8 @@ impl Engine {
         } else {
             runtime.provider = "本地组件".into();
         }
-        system.bind_runtime(runtime);
-        if let Some(section) = self.config.model_prompt_overrides.get(model) {
-            system.model = vec![section.clone()];
-        }
+        system.runtime = Some(runtime);
+        system.model = self.model_prompts.get(model).cloned().unwrap_or_default();
         system
     }
     /// 普通生成与只读检视共用过滤规则，避免预览比真实请求多暴露工具。
@@ -107,9 +156,12 @@ impl Engine {
         if explicit_task {
             tools.push(crate::task_completion::spec());
         }
-        if self.snapshot.subagents.values().any(|domain| {
-            domain.agent.id == agent.id && domain.read_only
-        }) {
+        if self
+            .snapshot
+            .subagents
+            .values()
+            .any(|domain| domain.agent.id == agent.id && domain.read_only)
+        {
             tools.retain(|spec| self.verified_btw_read(spec));
             tools.push(crate::btw::feedback_spec());
         }
@@ -157,13 +209,19 @@ impl Engine {
                     .unwrap_or_else(|| "普通会话；执行身份将在发送时确定".into())
             });
         let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
-        let identity = self.snapshot.subagents.values()
+        let identity = self
+            .snapshot
+            .subagents
+            .values()
             .find(|domain| domain.agent.id == agent.id && domain.read_only)
-            .map(|domain| format!(
-                "你是 btw 只读旁路；父 Run {}。创建时上下文已冻结；\
+            .map(|domain| {
+                format!(
+                    "你是 btw 只读旁路；父 Run {}。创建时上下文已冻结；\
                  通过 btw.parent 查询后续及反馈，主线独立继续执行。",
-                domain.parent_run,
-            )).unwrap_or_default();
+                    domain.parent_run,
+                )
+            })
+            .unwrap_or_default();
         [
             format!("Agent {} role {}", agent.name, agent.role),
             identity,

@@ -183,7 +183,7 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     let context = caller.context();
-    let source = context.require_object("agent.context/v5").await.unwrap();
+    let source = context.require_object("agent.context/v6").await.unwrap();
     let context_client =
         magumu_agent::components::context::ContextServiceClient::new(source, context.clone())
             .unwrap();
@@ -198,6 +198,7 @@ pub async fn check_product_contracts() {
     assert!(found.is_empty());
     let projected = context_client
         .project(magumu_agent::components::context::Projection {
+            role: None,
             workspace: workspace.path().to_path_buf().into(),
             session: before.sessions[&before.agents[&agent].session].clone(),
             builder: magumu_agent::ContextBuilder {

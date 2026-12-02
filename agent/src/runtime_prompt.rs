@@ -10,7 +10,7 @@ pub const TEMPLATE: &str = include_str!("../prompts/runtime-context.md");
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.runtime_prompt", version = 1)]
 pub struct RuntimePrompt {
-    /// UTC 时钟快照，使用 HTTP-date 的 GMT 表示。
+    /// 应用启动时冻结的 UTC 日期，格式为 YYYY-MM-DD。
     pub time: String,
     /// 宿主已规范化的工作区展示值。
     pub workspace: String,
@@ -28,7 +28,7 @@ impl RuntimePrompt {
     /// 时钟由边缘传入，测试可固定时间，无需修改进程环境。
     pub fn at(time: SystemTime) -> Self {
         Self {
-            time: httpdate::fmt_http_date(time),
+            time: utc_date(time),
             workspace: String::new(),
             language: "zh-CN".into(),
             model: None,
@@ -56,6 +56,27 @@ impl RuntimePrompt {
         ];
         render_slots(TEMPLATE, &slots)
     }
+}
+
+fn utc_date(time: SystemTime) -> String {
+    // HTTP-date布局固定为ASCII，沿用已有公历和闰年转换。
+    let date = httpdate::fmt_http_date(time);
+    let month = match &date[8..11] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => unreachable!("HTTP-date month"),
+    };
+    format!("{}-{month:02}-{}", &date[12..16], &date[5..7])
 }
 
 fn render_slots(template: &str, slots: &[(&str, &str)]) -> String {
@@ -110,8 +131,12 @@ pub fn model_filename(model: &str) -> String {
 pub fn model_section(model: &str) -> Option<crate::InstructionSection> {
     let text = match model {
         "gpt-4.1" => include_str!("../prompts/models/gpt-4%2E1.md"),
-        "claude-sonnet-4-5" => include_str!("../prompts/models/claude-sonnet-4-5.md"),
-        "deepseek-reasoner" => include_str!("../prompts/models/deepseek-reasoner.md"),
+        "claude-sonnet-4-5" => {
+            include_str!("../prompts/models/claude-sonnet-4-5.md")
+        }
+        "deepseek-reasoner" => {
+            include_str!("../prompts/models/deepseek-reasoner.md")
+        }
         _ => return None,
     };
     Some(crate::InstructionSection {
@@ -119,6 +144,24 @@ pub fn model_section(model: &str) -> Option<crate::InstructionSection> {
         digest: crate::instructions::text_digest(text),
         text: text.into(),
     })
+}
+
+pub(crate) fn model_layers(
+    settings: &crate::config::declarations::AgentSettings,
+) -> std::collections::BTreeMap<String, Vec<crate::InstructionSection>> {
+    let mut layers = std::collections::BTreeMap::new();
+    for provider in &settings.providers {
+        for model in &provider.models {
+            layers.insert(
+                provider.model_id(model),
+                model_section(&model.model).into_iter().collect(),
+            );
+        }
+    }
+    for (alias, section) in &settings.model_prompt_overrides {
+        layers.insert(alias.clone(), vec![section.clone()]);
+    }
+    layers
 }
 
 #[cfg(test)]
@@ -143,6 +186,26 @@ mod tests {
 
     proptest! {
         #[test]
+        fn utc_date_has_iso_shape_and_day_precision(
+            day in 0_u64..2_932_896,
+            seconds in 0_u64..86_400,
+        ) {
+            let midnight = std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(day * 86_400);
+            let date = RuntimePrompt::at(midnight).time;
+            prop_assert_eq!(date.len(), 10);
+            prop_assert_eq!(&date[4..5], "-");
+            prop_assert_eq!(&date[7..8], "-");
+            let valid = date.bytes().enumerate().all(|(index, byte)| {
+                matches!(index, 4 | 7) || byte.is_ascii_digit()
+            });
+            prop_assert!(valid, "日期只包含数字与连字符");
+            prop_assert_eq!(RuntimePrompt::at(
+                midnight + std::time::Duration::from_secs(seconds)
+            ).time, date);
+        }
+
+        #[test]
         fn filename_is_single_component(id in ".{1,64}") {
             let name = model_filename(&id);
             prop_assert_eq!(std::path::Path::new(&name).components().count(), 1);
@@ -163,6 +226,19 @@ mod tests {
             prop_assert_eq!(model_filename(&a) == model_filename(&b), a == b);
             prop_assert_eq!(model_filename(&a)
                 .eq_ignore_ascii_case(&model_filename(&b)), a == b);
+        }
+    }
+
+    #[test]
+    fn utc_date_tracks_calendar_boundaries() {
+        for (input, expected) in [
+            ("Thu, 01 Jan 1970 00:00:00 GMT", "1970-01-01"),
+            ("Thu, 29 Feb 2024 23:59:59 GMT", "2024-02-29"),
+            ("Mon, 30 Nov 2026 23:59:59 GMT", "2026-11-30"),
+            ("Tue, 01 Dec 2026 00:00:00 GMT", "2026-12-01"),
+        ] {
+            let time = httpdate::parse_http_date(input).unwrap();
+            assert_eq!(RuntimePrompt::at(time).time, expected);
         }
     }
 
