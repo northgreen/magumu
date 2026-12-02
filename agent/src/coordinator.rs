@@ -420,9 +420,67 @@ fn start_host_with_knowledge(
     models: Models,
     tools: Tools,
     journal: Journal,
-    mut snapshot: Snapshot,
+    snapshot: Snapshot,
     knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<Client> {
+    let host = prepare_host(
+        application.clone(),
+        owns_host,
+        config,
+        models,
+        tools,
+        snapshot,
+        knowledge,
+    )?;
+    let client = host.client.clone();
+    tokio::task::spawn_local(run_host(application, host, journal));
+    Ok(client)
+}
+
+/// 启动完成但尚未进入 Actor 循环的宿主句柄与 Engine。
+struct PreparedHost {
+    client: Client,
+    rx: mpsc::Receiver<Input>,
+    ready: watch::Sender<Option<Result<()>>>,
+    done: watch::Sender<Option<Result<()>>>,
+    completion: watch::Receiver<Option<Result<()>>>,
+    engine: Engine,
+}
+
+/// 客户端与 Actor 共用的命令通道和监视句柄。
+struct ClientChannels {
+    client: Client,
+    rx: mpsc::Receiver<Input>,
+    ready: watch::Sender<Option<Result<()>>>,
+    done: watch::Sender<Option<Result<()>>>,
+    completion: watch::Receiver<Option<Result<()>>>,
+    events: broadcast::Sender<Event>,
+}
+
+/// Engine 装配所需的启动输入。
+struct EngineInput {
+    application: Application,
+    config: AgentSettings,
+    snapshot: Snapshot,
+    capabilities: crate::capability::Directory,
+    models: Models,
+    tools: Tools,
+    knowledge: Option<crate::knowledge::KnowledgeRuntime>,
+    client: Client,
+    events: broadcast::Sender<Event>,
+    lua: LuaTools,
+    registrations: BTreeMap<String, Registration>,
+    resource_registrations: Vec<Registration>,
+}
+
+/// 校验配置与恢复快照，并解析启动使用的能力目录。
+fn prepare_snapshot(
+    application: &Application,
+    config: &AgentSettings,
+    tools: &Tools,
+    snapshot: &mut Snapshot,
+    knowledge: Option<&crate::knowledge::KnowledgeRuntime>,
+) -> Result<crate::capability::Directory> {
     config.validate()?;
     snapshot.validate_domains()?;
     tools.attach(application.clone())?;
@@ -437,7 +495,7 @@ fn start_host_with_knowledge(
         capabilities.resolve(role)?;
     }
     capabilities.restore(&snapshot.capability_grants);
-    if let Some(knowledge) = &knowledge {
+    if let Some(knowledge) = knowledge {
         *knowledge.capabilities.borrow_mut() = capabilities.clone();
     }
     if config
@@ -492,7 +550,16 @@ fn start_host_with_knowledge(
             ));
         }
     }
-    let (tx, mut rx) = mpsc::channel(128);
+    Ok(capabilities)
+}
+
+/// 创建客户端命令通道以及 Actor 就绪、完成监视。
+fn create_client(
+    application: &Application,
+    owns_host: bool,
+    capabilities: &crate::capability::Directory,
+) -> ClientChannels {
+    let (tx, rx) = mpsc::channel(128);
     let (events, _) = broadcast::channel(256);
     let (ready, readiness) = watch::channel(None);
     let (done, completion) = watch::channel(None);
@@ -506,9 +573,18 @@ fn start_host_with_knowledge(
         tx,
         events: events.clone(),
     };
-    let lua = LuaTools::in_application(application.clone())?;
-    let registrations = BTreeMap::new();
-    let resource_registrations = crate::resources::register(&tools, &client)?;
+    ClientChannels {
+        client,
+        rx,
+        ready,
+        done,
+        completion,
+        events,
+    }
+}
+
+/// 把配置声明的 Lua 工具和模型默认值并入恢复快照。
+fn merge_snapshot_config(snapshot: &mut Snapshot, config: &AgentSettings) {
     for definition in &config.lua_tools {
         snapshot.lua_tools.retain(|d| d.name != definition.name);
         snapshot.lua_tools.push(definition.clone());
@@ -522,6 +598,24 @@ fn start_host_with_knowledge(
         "declaration_order"
     }
     .into();
+}
+
+/// 用启动输入装配尚未启动的 Engine。
+fn assemble_engine(input: EngineInput) -> Result<Engine> {
+    let EngineInput {
+        application,
+        config,
+        snapshot,
+        capabilities,
+        models,
+        tools,
+        knowledge,
+        client,
+        events,
+        lua,
+        registrations,
+        resource_registrations,
+    } = input;
     let engine = Engine {
         model_prompts: crate::runtime_prompt::model_layers(&config),
         runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(
@@ -562,7 +656,7 @@ fn start_host_with_knowledge(
         checkpoints: vec![],
         outgoing: vec![],
         confirmations: vec![],
-        client: client.clone(),
+        client,
         events,
         controls: BTreeMap::new(),
         answers: BTreeMap::new(),
@@ -573,437 +667,630 @@ fn start_host_with_knowledge(
         _resource_registrations: resource_registrations,
         storage_error: None,
     };
-    tokio::task::spawn_local(async move {
-        let mut lifetime = ActorLifetime {
-            done,
-            outcome: None,
-        };
-        let mut engine = engine;
-        if let Err(error) = application.start().await {
-            engine.storage_error = Some(Error::Protocol(error.to_string()));
-            engine.stopping = true;
-        }
-        if !engine.stopping
-            && let Err(error) = crate::capability::service::install(
-                &application,
-                engine.capabilities.clone(),
-            )
-            .await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping {
-            match crate::components::journal::install(&application, journal)
-                .await
-            {
-                Ok(journal) => engine.journal = Some(journal),
-                Err(error) => {
-                    engine.storage_error = Some(error);
-                    engine.stopping = true;
-                }
-            }
-        }
-        if !engine.stopping
-            && let Err(error) = crate::components::model_budget::install(
-                &application,
-                engine.config.max_per_model,
-            )
-            .await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping {
-            match crate::components::model::install(
-                &application,
-                std::mem::take(&mut engine.models),
-            )
-            .await
-            {
-                Ok(models) => engine.models = models,
-                Err(error) => {
-                    engine.storage_error = Some(error);
-                    engine.stopping = true;
-                }
-            }
-        }
-        if !engine.stopping
-            && let Err(error) =
-                crate::components::context::install(&application).await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping {
-            match crate::components::model_directory::snapshot(&application)
-                .await
-            {
-                Ok(entries) => {
-                    engine.update_model_availability(
-                        entries.into_iter().map(|entry| entry.alias).collect(),
-                    );
-                }
-                Err(error) => {
-                    engine.storage_error = Some(error);
-                    engine.stopping = true;
-                }
-            }
-        }
-        if !engine.stopping
-            && let Err(error) = engine.tools.ready().await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping {
-            for definition in engine.snapshot.lua_tools.clone() {
-                match engine
-                    .lua
-                    .register(
-                        &engine.tools,
-                        definition.spec(),
-                        definition.source,
-                    )
-                    .await
-                {
-                    Ok(registration) => {
-                        engine
-                            .registrations
-                            .insert(definition.name, registration);
-                    }
-                    Err(error) => {
-                        engine.storage_error = Some(error);
-                        engine.stopping = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if !engine.stopping
-            && let Err(error) =
-                crate::components::workspace::install(&application).await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping
-            && let Err(error) = crate::resources::install(
-                &application,
-                engine.config.resources.clone(),
-            )
-            .await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping
-            && let Err(error) =
-                crate::components::catalog::install(&application).await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if !engine.stopping {
-            match crate::components::catalog::snapshot(&application).await {
-                Ok(catalog) => engine.snapshot.catalog = catalog,
-                Err(error) => {
-                    engine.storage_error = Some(error);
-                    engine.stopping = true;
-                }
-            }
-        }
-        if !engine.stopping {
-            match crate::components::coordinator::install(
-                &application,
-                engine.client.clone(),
-                completion,
-            )
-            .await
-            {
-                Ok(context) => {
-                    if let Some(journal) = &engine.journal {
-                        journal.bind(context);
-                    }
-                }
-                Err(error) => {
-                    engine.storage_error = Some(error);
-                    engine.stopping = true;
-                }
-            }
-        }
-        if !engine.stopping
-            && let Err(error) = crate::components::policy::install(
-                &application,
-                engine.client.clone(),
-            )
-            .await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
-        }
-        if let Some(error) = engine.storage_error.clone() {
-            let _ = ready.send(Some(Err(error)));
-            lifetime.outcome = Some(Ok(()));
-            return;
-        }
-        if let Err(error) = crate::components::inspection::install(
-            &application,
-            engine.client.clone(),
-        )
-        .await
-        {
-            let _ = ready.send(Some(Err(error)));
-            lifetime.outcome = Some(Ok(()));
-            return;
-        }
-        if let Err(error) = crate::components::context_tools::install(
-            &application,
-            engine.client.clone(),
-        )
-        .await
-        {
-            let _ = ready.send(Some(Err(error)));
-            lifetime.outcome = Some(Ok(()));
-            return;
-        }
-        if let Some(journal) = &engine.journal {
-            let (writer, task) = crate::checkpoint::start(
-                journal.clone(),
-                engine.client.tx.clone(),
-            );
-            engine.writer = Some(writer);
-            engine.writer_task = Some(task);
-        }
-        engine.publish(EventKind::Changed);
-        engine.persist();
-        let _ =
-            ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
-        let root_cancel = application.cancellation();
-        let mut root_seen = false;
-        loop {
-            let input = tokio::select! {
-                input = rx.recv() => match input {
-                    Some(input) => input,
-                    None => break,
-                },
-                _ = root_cancel.cancelled(), if !root_seen => {
-                    root_seen = true;
-                    engine.cancel_confirmations();
-                    continue;
-                }
-            };
-            match input {
-                Input::CompleteTask {
-                    agent,
-                    task,
-                    run,
-                    lease,
-                    summary,
-                    reply,
-                } => {
-                    let result =
-                        engine.complete_task(agent, task, run, lease, summary);
-                    engine.confirm(reply, result);
-                }
-                Input::AdmitTaskModel {
-                    run,
-                    input,
-                    output,
-                    retry,
-                    reply,
-                } => {
-                    let result =
-                        engine.admit_task_model(run, input, output, retry);
-                    engine.confirm(reply, result);
-                }
-                Input::PreparedLua(prepared) => {
-                    let PreparedLua {
-                        definition,
-                        compiled,
-                        reply,
-                        origin,
-                    } = *prepared;
-                    let refreshed =
-                        crate::capability::service::snapshot(&application)
-                            .await;
-                    let authority = refreshed.and_then(|_| {
-                        origin.map_or(Ok(()), |(run, spec, call)| {
-                            engine.recheck_permission(run, &spec, &call)
-                        })
-                    });
-                    let result = if engine.stopping {
-                        Err(Error::Interrupted)
-                    } else if let Err(error) = authority {
-                        Err(error)
-                    } else if !engine
-                        .admits(&Command::LoadLua(definition.clone()))
-                    {
-                        Err(Error::Protocol(
-                            "Journal提交积压，暂不接受新增工作".into(),
-                        ))
-                    } else {
-                        engine
-                            .lua
-                            .register_prepared(
-                                &engine.tools,
-                                definition.spec(),
-                                compiled,
-                            )
-                            .map(|registration| {
-                                engine.registrations.insert(
-                                    definition.name.clone(),
-                                    registration,
-                                );
-                                engine
-                                    .snapshot
-                                    .lua_tools
-                                    .retain(|old| old.name != definition.name);
-                                engine.snapshot.lua_tools.push(definition);
-                                engine.publish(EventKind::Changed);
-                                0
-                            })
-                    };
-                    engine.confirm_command("LoadLua", reply, result);
-                }
-                Input::Command(command, reply) => {
-                    let kind = command.kind();
-                    let result = if engine.stopping {
-                        Err(Error::Interrupted)
-                    } else if !engine.admits(&command) {
-                        Err(Error::Protocol(
-                            "Journal提交积压，暂不接受新增工作".into(),
-                        ))
-                    } else {
-                        engine.command(command)
-                    };
-                    let result =
-                        engine.storage_error.clone().map_or(result, Err);
-                    engine.confirm_command(kind, reply, result);
-                }
-                Input::ModelAvailability(available) => {
-                    engine.update_model_availability(available);
-                }
-                Input::Snapshot(reply) => {
-                    engine.snapshot.tool_selections = engine
-                        .snapshot
-                        .roles
-                        .iter()
-                        .map(|(name, role)| {
-                            (
-                                name.clone(),
-                                engine
-                                    .capabilities
-                                    .resolve(role)
-                                    .unwrap_or_default(),
-                            )
-                        })
-                        .collect();
-                    if let Ok(components) = engine.lua.status().await {
-                        engine.snapshot.components = components;
-                    }
-                    let _ = reply.send(engine.snapshot.clone());
-                }
-                Input::Inspect {
-                    agent,
-                    catalog,
-                    reply,
-                } => {
-                    let _ = reply.send(engine.inspection_seed(agent, catalog));
-                }
-                Input::ContextTool {
-                    agent,
-                    tool,
-                    arguments,
-                    reply,
-                } => {
-                    let result =
-                        engine.user_context_tool(agent, tool, arguments);
-                    engine.confirm(reply, result);
-                }
-                Input::DurableSnapshot(reply) => {
-                    let result = engine.synchronize_sources();
-                    let result = result.map(|()| engine.snapshot.clone());
-                    engine.confirm(reply, result);
-                }
-                Input::Worker(event) => engine.worker(event),
-                Input::Checkpoint { sequence, result } => {
-                    engine.checkpoint(sequence, result)
-                }
-                Input::Stop(reply, context) => {
-                    if let Some(context) = context
-                        && let Some(journal) = &engine.journal
-                    {
-                        journal.bind(context);
-                    }
-                    tracing::info!(
-                        event = "shutdown_requested",
-                        active_runs = engine.controls.len(),
-                        "正在关闭协调器"
-                    );
-                    engine.stopping = true;
-                    engine.stop_waiters.push(reply);
-                    for job in engine.historians.values() {
-                        job.cancel.cancel();
-                    }
-                    for control in engine.controls.values_mut() {
-                        control.pause = false;
-                        control.handoff = None;
-                        control.cancel.cancel();
-                    }
-                }
-            }
-            engine.persist();
-            if engine.commits.is_empty()
-                && engine.checkpoints.is_empty()
-                && !engine.finalizing
-            {
-                engine.schedule();
-                engine.persist();
-            }
-            if engine.stopping
-                && engine.controls.is_empty()
-                && engine.historians.is_empty()
-                && engine.commits.is_empty()
-                && engine.checkpoints.is_empty()
-                && (!application.cancellation().is_cancelled()
-                    || engine.storage_error.is_some()
-                    || engine
-                        .journal
-                        .as_ref()
-                        .is_none_or(|journal| journal.is_cleanup()))
-            {
-                if !engine.finalizing && engine.storage_error.is_none() {
-                    engine.finalizing = true;
-                    engine.publish(EventKind::Closed);
-                    engine.persist();
-                    continue;
-                }
-                let result = if let Some(error) = &engine.storage_error {
-                    Err(error.clone())
-                } else {
-                    Ok(())
-                }
-                .and(engine.lua.close().await);
-                engine.writer.take();
-                if let Some(task) = engine.writer_task.take() {
-                    let _ = task.await;
-                }
-                lifetime.outcome = Some(result.clone());
-                tracing::info!(
-                    event = "shutdown_completed",
-                    success = result.is_ok(),
-                    "协调器收尾完成"
-                );
-                for reply in engine.stop_waiters.drain(..) {
-                    let _ = reply.send(result.clone());
-                }
-                break;
-            }
-        }
-    });
-    Ok(client)
+    Ok(engine)
 }
+
+/// 校验启动输入、创建客户端通道并装配尚未启动的 Engine。
+fn prepare_host(
+    application: Application,
+    owns_host: bool,
+    config: AgentSettings,
+    models: Models,
+    tools: Tools,
+    mut snapshot: Snapshot,
+    knowledge: Option<crate::knowledge::KnowledgeRuntime>,
+) -> Result<PreparedHost> {
+    let capabilities = prepare_snapshot(
+        &application,
+        &config,
+        &tools,
+        &mut snapshot,
+        knowledge.as_ref(),
+    )?;
+    let ClientChannels {
+        client,
+        rx,
+        ready,
+        done,
+        completion,
+        events,
+    } = create_client(&application, owns_host, &capabilities);
+    let lua = LuaTools::in_application(application.clone())?;
+    let registrations = BTreeMap::new();
+    let resource_registrations = crate::resources::register(&tools, &client)?;
+    merge_snapshot_config(&mut snapshot, &config);
+    let engine = assemble_engine(EngineInput {
+        application,
+        config,
+        snapshot,
+        capabilities,
+        models,
+        tools,
+        knowledge,
+        client: client.clone(),
+        events,
+        lua,
+        registrations,
+        resource_registrations,
+    })?;
+    Ok(PreparedHost {
+        client,
+        rx,
+        ready,
+        done,
+        completion,
+        engine,
+    })
+}
+
+/// 启动应用并装配能力、Journal、模型与上下文等核心服务。
+async fn start_core_services(
+    engine: &mut Engine,
+    application: &Application,
+    journal: &mut Option<Journal>,
+) -> Option<Error> {
+    if let Err(error) = application.start().await {
+        engine.storage_error = Some(Error::Protocol(error.to_string()));
+        engine.stopping = true;
+    }
+    if !engine.stopping
+        && let Err(error) = crate::capability::service::install(
+            application,
+            engine.capabilities.clone(),
+        )
+        .await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping {
+        let pending = journal.take().expect("启动阶段只安装一次 Journal");
+        match crate::components::journal::install(application, pending).await {
+            Ok(journal) => engine.journal = Some(journal),
+            Err(error) => {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
+        }
+    }
+    if !engine.stopping
+        && let Err(error) = crate::components::model_budget::install(
+            application,
+            engine.config.max_per_model,
+        )
+        .await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping {
+        match crate::components::model::install(
+            application,
+            std::mem::take(&mut engine.models),
+        )
+        .await
+        {
+            Ok(models) => engine.models = models,
+            Err(error) => {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
+        }
+    }
+    if !engine.stopping
+        && let Err(error) =
+            crate::components::context::install(application).await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping {
+        match crate::components::model_directory::snapshot(application).await {
+            Ok(entries) => {
+                engine.update_model_availability(
+                    entries.into_iter().map(|entry| entry.alias).collect(),
+                );
+            }
+            Err(error) => {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
+        }
+    }
+    if engine.stopping {
+        engine.storage_error.clone()
+    } else {
+        None
+    }
+}
+
+/// 注册工具与 Lua，装配工作区、资源及工具目录。
+async fn start_tool_services(
+    engine: &mut Engine,
+    application: &Application,
+) -> Option<Error> {
+    if !engine.stopping
+        && let Err(error) = engine.tools.ready().await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping {
+        for definition in engine.snapshot.lua_tools.clone() {
+            match engine
+                .lua
+                .register(&engine.tools, definition.spec(), definition.source)
+                .await
+            {
+                Ok(registration) => {
+                    engine.registrations.insert(definition.name, registration);
+                }
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                    break;
+                }
+            }
+        }
+    }
+    if !engine.stopping
+        && let Err(error) =
+            crate::components::workspace::install(application).await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping
+        && let Err(error) = crate::resources::install(
+            application,
+            engine.config.resources.clone(),
+        )
+        .await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping
+        && let Err(error) =
+            crate::components::catalog::install(application).await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if !engine.stopping {
+        match crate::components::catalog::snapshot(application).await {
+            Ok(catalog) => engine.snapshot.catalog = catalog,
+            Err(error) => {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
+        }
+    }
+    if engine.stopping {
+        engine.storage_error.clone()
+    } else {
+        None
+    }
+}
+
+/// 装配协调器与策略服务，并把完成监视交给宿主。
+async fn start_coordinator_services(
+    engine: &mut Engine,
+    application: &Application,
+    completion: watch::Receiver<Option<Result<()>>>,
+) -> Option<Error> {
+    if !engine.stopping {
+        match crate::components::coordinator::install(
+            application,
+            engine.client.clone(),
+            completion,
+        )
+        .await
+        {
+            Ok(context) => {
+                if let Some(journal) = &engine.journal {
+                    journal.bind(context);
+                }
+            }
+            Err(error) => {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
+        }
+    }
+    if !engine.stopping
+        && let Err(error) = crate::components::policy::install(
+            application,
+            engine.client.clone(),
+        )
+        .await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
+    if engine.stopping {
+        engine.storage_error.clone()
+    } else {
+        None
+    }
+}
+
+/// 装配检视入口与检查点写者，并向客户端发布启动结果。
+async fn finish_startup(
+    engine: &mut Engine,
+    application: &Application,
+    ready: &watch::Sender<Option<Result<()>>>,
+) -> bool {
+    if let Some(error) = engine.storage_error.clone() {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    if let Err(error) = crate::components::inspection::install(
+        application,
+        engine.client.clone(),
+    )
+    .await
+    {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    if let Err(error) = crate::components::context_tools::install(
+        application,
+        engine.client.clone(),
+    )
+    .await
+    {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    if let Some(journal) = &engine.journal {
+        let (writer, task) =
+            crate::checkpoint::start(journal.clone(), engine.client.tx.clone());
+        engine.writer = Some(writer);
+        engine.writer_task = Some(task);
+    }
+    engine.publish(EventKind::Changed);
+    engine.persist();
+    let _ = ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
+    true
+}
+
+/// 按依赖顺序装配启动服务；失败时已通知 ready。
+async fn start_components(
+    engine: &mut Engine,
+    application: &Application,
+    journal: Journal,
+    completion: watch::Receiver<Option<Result<()>>>,
+    ready: &watch::Sender<Option<Result<()>>>,
+) -> bool {
+    let mut journal = Some(journal);
+    let core = start_core_services(engine, application, &mut journal).await;
+    if let Some(error) = core {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    if let Some(error) = start_tool_services(engine, application).await {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    if let Some(error) =
+        start_coordinator_services(engine, application, completion).await
+    {
+        let _ = ready.send(Some(Err(error)));
+        return false;
+    }
+    finish_startup(engine, application, ready).await
+}
+
+/// 下一次循环输入或终止信号。
+#[allow(clippy::large_enum_variant)]
+enum NextInput {
+    Input(Input),
+    Cancelled,
+    Closed,
+}
+
+/// 等待下一条命令、Worker 事实或根取消通知。
+async fn next_input(
+    rx: &mut mpsc::Receiver<Input>,
+    root_cancel: &CancellationToken,
+    root_seen: &mut bool,
+) -> NextInput {
+    tokio::select! {
+        input = rx.recv() => match input {
+            Some(input) => NextInput::Input(input),
+            None => NextInput::Closed,
+        },
+        _ = root_cancel.cancelled(), if !*root_seen => {
+            *root_seen = true;
+            NextInput::Cancelled
+        }
+    }
+}
+
+/// 复核并提交模型侧准备好的 Lua 工具。
+async fn handle_prepared_lua(
+    engine: &mut Engine,
+    application: &Application,
+    prepared: Box<PreparedLua>,
+) {
+    let PreparedLua {
+        definition,
+        compiled,
+        reply,
+        origin,
+    } = *prepared;
+    let refreshed = crate::capability::service::snapshot(application).await;
+    let authority = refreshed.and_then(|_| {
+        origin.map_or(Ok(()), |(run, spec, call)| {
+            engine.recheck_permission(run, &spec, &call)
+        })
+    });
+    let result = if engine.stopping {
+        Err(Error::Interrupted)
+    } else if let Err(error) = authority {
+        Err(error)
+    } else if !engine.admits(&Command::LoadLua(definition.clone())) {
+        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
+    } else {
+        engine
+            .lua
+            .register_prepared(&engine.tools, definition.spec(), compiled)
+            .map(|registration| {
+                engine
+                    .registrations
+                    .insert(definition.name.clone(), registration);
+                engine
+                    .snapshot
+                    .lua_tools
+                    .retain(|old| old.name != definition.name);
+                engine.snapshot.lua_tools.push(definition);
+                engine.publish(EventKind::Changed);
+                0
+            })
+    };
+    engine.confirm_command("LoadLua", reply, result);
+}
+
+/// 检查准入后提交一条可信管理命令。
+fn handle_command(
+    engine: &mut Engine,
+    command: Command,
+    reply: oneshot::Sender<Result<Id>>,
+) {
+    let kind = command.kind();
+    let result = if engine.stopping {
+        Err(Error::Interrupted)
+    } else if !engine.admits(&command) {
+        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
+    } else {
+        engine.command(command)
+    };
+    let result = engine.storage_error.clone().map_or(result, Err);
+    engine.confirm_command(kind, reply, result);
+}
+
+/// 刷新工具选择和 Lua 组件状态后返回内存快照。
+async fn handle_snapshot(
+    engine: &mut Engine,
+    reply: oneshot::Sender<Snapshot>,
+) {
+    engine.snapshot.tool_selections = engine
+        .snapshot
+        .roles
+        .iter()
+        .map(|(name, role)| {
+            (
+                name.clone(),
+                engine.capabilities.resolve(role).unwrap_or_default(),
+            )
+        })
+        .collect();
+    if let Ok(components) = engine.lua.status().await {
+        engine.snapshot.components = components;
+    }
+    let _ = reply.send(engine.snapshot.clone());
+}
+
+/// 停止接收新工作并取消现存 Run、Historian 的等待。
+fn begin_shutdown(
+    engine: &mut Engine,
+    reply: oneshot::Sender<Result<()>>,
+    context: Option<composition_compat::GuestContext>,
+) {
+    if let Some(context) = context
+        && let Some(journal) = &engine.journal
+    {
+        journal.bind(context);
+    }
+    tracing::info!(
+        event = "shutdown_requested",
+        active_runs = engine.controls.len(),
+        "正在关闭协调器"
+    );
+    engine.stopping = true;
+    engine.stop_waiters.push(reply);
+    for job in engine.historians.values() {
+        job.cancel.cancel();
+    }
+    for control in engine.controls.values_mut() {
+        control.pause = false;
+        control.handoff = None;
+        control.cancel.cancel();
+    }
+}
+
+/// 分派一条已接收的 Actor 输入。
+async fn dispatch_input(
+    engine: &mut Engine,
+    application: &Application,
+    input: Input,
+) {
+    match input {
+        Input::CompleteTask {
+            agent,
+            task,
+            run,
+            lease,
+            summary,
+            reply,
+        } => {
+            let result = engine.complete_task(agent, task, run, lease, summary);
+            engine.confirm(reply, result);
+        }
+        Input::AdmitTaskModel {
+            run,
+            input,
+            output,
+            retry,
+            reply,
+        } => {
+            let result = engine.admit_task_model(run, input, output, retry);
+            engine.confirm(reply, result);
+        }
+        Input::PreparedLua(prepared) => {
+            handle_prepared_lua(engine, application, prepared).await;
+        }
+        Input::Command(command, reply) => {
+            handle_command(engine, command, reply);
+        }
+        Input::ModelAvailability(available) => {
+            engine.update_model_availability(available);
+        }
+        Input::Snapshot(reply) => {
+            handle_snapshot(engine, reply).await;
+        }
+        Input::Inspect {
+            agent,
+            catalog,
+            reply,
+        } => {
+            let _ = reply.send(engine.inspection_seed(agent, catalog));
+        }
+        Input::ContextTool {
+            agent,
+            tool,
+            arguments,
+            reply,
+        } => {
+            let result = engine.user_context_tool(agent, tool, arguments);
+            engine.confirm(reply, result);
+        }
+        Input::DurableSnapshot(reply) => {
+            let result = engine.synchronize_sources();
+            let result = result.map(|()| engine.snapshot.clone());
+            engine.confirm(reply, result);
+        }
+        Input::Worker(event) => engine.worker(event),
+        Input::Checkpoint { sequence, result } => {
+            engine.checkpoint(sequence, result)
+        }
+        Input::Stop(reply, context) => {
+            begin_shutdown(engine, reply, context);
+        }
+    }
+}
+
+/// 处理输入后的持久化、调度与收尾判定；返回 Some 表示应退出。
+async fn settle_actor(
+    engine: &mut Engine,
+    application: &Application,
+) -> Option<Result<()>> {
+    engine.persist();
+    if engine.commits.is_empty()
+        && engine.checkpoints.is_empty()
+        && !engine.finalizing
+    {
+        engine.schedule();
+        engine.persist();
+    }
+    let ready_to_stop = engine.stopping
+        && engine.controls.is_empty()
+        && engine.historians.is_empty()
+        && engine.commits.is_empty()
+        && engine.checkpoints.is_empty()
+        && (!application.cancellation().is_cancelled()
+            || engine.storage_error.is_some()
+            || engine
+                .journal
+                .as_ref()
+                .is_none_or(|journal| journal.is_cleanup()));
+    if !ready_to_stop {
+        return None;
+    }
+    if !engine.finalizing && engine.storage_error.is_none() {
+        engine.finalizing = true;
+        engine.publish(EventKind::Closed);
+        engine.persist();
+        return None;
+    }
+    let result = if let Some(error) = &engine.storage_error {
+        Err(error.clone())
+    } else {
+        Ok(())
+    }
+    .and(engine.lua.close().await);
+    engine.writer.take();
+    if let Some(task) = engine.writer_task.take() {
+        let _ = task.await;
+    }
+    Some(result)
+}
+
+/// Actor 主循环：等待输入、分派处理并在停止条件满足时退出。
+async fn run_host(
+    application: Application,
+    host: PreparedHost,
+    journal: Journal,
+) {
+    let PreparedHost {
+        client: _,
+        mut rx,
+        ready,
+        done,
+        completion,
+        engine,
+    } = host;
+    let mut lifetime = ActorLifetime {
+        done,
+        outcome: None,
+    };
+    let mut engine = engine;
+    if !start_components(&mut engine, &application, journal, completion, &ready)
+        .await
+    {
+        lifetime.outcome = Some(Ok(()));
+        return;
+    }
+    let root_cancel = application.cancellation();
+    let mut root_seen = false;
+    loop {
+        match next_input(&mut rx, &root_cancel, &mut root_seen).await {
+            NextInput::Input(input) => {
+                dispatch_input(&mut engine, &application, input).await;
+            }
+            NextInput::Cancelled => {
+                engine.cancel_confirmations();
+                continue;
+            }
+            NextInput::Closed => break,
+        }
+        let Some(result) = settle_actor(&mut engine, &application).await else {
+            continue;
+        };
+        lifetime.outcome = Some(result.clone());
+        tracing::info!(
+            event = "shutdown_completed",
+            success = result.is_ok(),
+            "协调器收尾完成"
+        );
+        for reply in engine.stop_waiters.drain(..) {
+            let _ = reply.send(result.clone());
+        }
+        break;
+    }
+}
+
 struct ActorLifetime {
     done: watch::Sender<Option<Result<()>>>,
     outcome: Option<Result<()>>,
