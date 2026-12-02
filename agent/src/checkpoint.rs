@@ -2,12 +2,19 @@
 use crate::coordinator::{Engine, Input};
 use crate::*;
 use tokio::sync::{mpsc, oneshot};
+mod diagnostics;
+use diagnostics::Timing;
+pub(crate) use diagnostics::gate as observe_gate;
+#[cfg(test)]
+mod tests;
 pub(crate) type Confirmation = Box<dyn FnOnce(Option<Error>)>;
 pub(crate) struct Batch {
+    timing: Option<Timing>,
     pub confirmations: Vec<Confirmation>,
     pub events: Vec<Event>,
 }
 pub(crate) struct Write {
+    timing: Option<Timing>,
     pub snapshot: Snapshot,
 }
 pub(crate) fn start(
@@ -19,19 +26,39 @@ pub(crate) fn start(
         let mut failure: Option<Error> = None;
         while let Some(write) = rx.recv().await {
             let sequence = write.snapshot.sequence;
+            if let Some(timing) = &write.timing {
+                timing.record("queue_wait", "received", None, rx.len());
+            }
             let result = if let Some(error) = &failure {
                 Err(error.clone())
             } else {
-                journal.append(&write.snapshot).await
+                let append = write
+                    .timing
+                    .as_ref()
+                    .and_then(|_| Timing::new(sequence, "append_wall"));
+                let result = journal.append(&write.snapshot).await;
+                if let Some(append) = append {
+                    append.finish("completed", result.as_ref().err());
+                }
+                result
             };
+            let error = write
+                .timing
+                .as_ref()
+                .and_then(|_| result.as_ref().err().cloned());
             if let Err(error) = &result {
                 failure = Some(error.clone());
             }
-            if reply
+            let sent = reply
                 .send(Input::Checkpoint { sequence, result })
                 .await
-                .is_err()
-            {
+                .is_ok();
+            if let Some(timing) = write.timing {
+                let outcome =
+                    if sent { "ack_enqueued" } else { "reply_closed" };
+                timing.finish(outcome, error.as_ref());
+            }
+            if !sent {
                 break;
             }
         }
@@ -102,19 +129,32 @@ impl Engine {
         }
         for snapshot in std::mem::take(&mut self.checkpoints) {
             let sequence = snapshot.sequence;
-            let result =
-                self.writer.as_ref().ok_or(Error::Interrupted).and_then(
-                    |writer| {
-                        writer.send(Write { snapshot }).map_err(|_| {
-                            Error::Io("Journal提交任务已终止".into())
+            let timing = Timing::new(sequence, "submit_to_confirmation");
+            let writer_timing = timing.as_ref().map(|time| time.fork("writer"));
+            if let Some(timing) = &timing {
+                timing.record("submit", "enqueuing", None, self.commits.len());
+            }
+            let result = self
+                .writer
+                .as_ref()
+                .ok_or(Error::Interrupted)
+                .and_then(|writer| {
+                    writer
+                        .send(Write {
+                            snapshot,
+                            timing: writer_timing,
                         })
-                    },
-                );
+                        .map_err(|_| Error::Io("Journal提交任务已终止".into()))
+                });
             if let Err(error) = result {
+                if let Some(timing) = timing {
+                    timing.finish("submit_failed", Some(&error));
+                }
                 self.storage_failed(error);
                 break;
             }
             self.commits.entry(sequence).or_insert_with(|| Batch {
+                timing,
                 confirmations: vec![],
                 events: vec![],
             });
@@ -136,6 +176,13 @@ impl Engine {
         }
     }
     pub(crate) fn checkpoint(&mut self, sequence: u64, result: Result<()>) {
+        if let Some(timing) = self
+            .commits
+            .get_mut(&sequence)
+            .and_then(|batch| batch.timing.take())
+        {
+            timing.finish("confirmation_received", result.as_ref().err());
+        }
         if let Err(error) = result {
             self.storage_failed(error);
         }
@@ -159,6 +206,14 @@ impl Engine {
             confirmation(Some(Error::Cancelled));
         }
         for batch in self.commits.values_mut() {
+            if let Some(timing) = &batch.timing {
+                timing.record(
+                    "confirmations_cancelled",
+                    "cancelled",
+                    Some(&Error::Cancelled),
+                    0,
+                );
+            }
             for confirmation in batch.confirmations.drain(..) {
                 confirmation(Some(Error::Cancelled));
             }

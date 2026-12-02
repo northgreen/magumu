@@ -220,6 +220,11 @@ impl Engine {
         ) && !self.commits.is_empty()
         {
             // 只有摘要发布需要等待原文落盘；错误通知须先于后续回复和终态可见。
+            crate::checkpoint::observe_gate(
+                &event,
+                self.commits.len(),
+                self.commits.last_key_value().map(|(sequence, _)| *sequence),
+            );
             self.deferred_workers.push(event);
             return;
         }
