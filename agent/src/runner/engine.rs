@@ -223,13 +223,16 @@ impl Engine {
             self.deferred_workers.push(event);
             return;
         }
+        self.worker_dispatch(event);
+    }
+    /// 按事件种类转入对应的提交方法。
+    fn worker_dispatch(&mut self, event: WorkerEvent) {
         match event {
             WorkerEvent::AdmitTool { run, reply } => {
-                let result = self.admit_task_tool(run);
-                self.confirm(reply, result);
+                self.worker_admit_tool(run, reply)
             }
             WorkerEvent::RemoteReport { run, report } => {
-                self.remote_report(run, report);
+                self.worker_remote_report(run, report)
             }
             WorkerEvent::ResourceQuestion {
                 run,
@@ -237,57 +240,17 @@ impl Engine {
                 call,
                 reason,
                 reply,
-            } => {
-                let result = self.check_tool_authority(run, &spec).and_then(|()| {
-                    if call.name != spec.name || !matches!(reason,
-                        crate::resources::ResourceError::DiskLow
-                            | crate::resources::ResourceError::ObservationUnknown)
-                    { return Err(Error::InvalidArguments("资源确认边界无效".into())); }
-                    let label = match reason {
-                        crate::resources::ResourceError::DiskLow => "文件系统可用空间低于保底",
-                        _ => "平台容量观测能力缺失，实际可用空间未知",
-                    };
-                    self.interaction(run, InteractionKind::Question {
-                        question: format!("资源准入：{label}。allow_once仅批准当前工具一次；recheck在清理后重新测量；deny拒绝。本次批准仍受角色、任务租约和工具代次约束"),
-                        options: vec!["allow_once".into(), "recheck".into(), "deny".into()],
-                    })
-                });
-                self.confirm(reply, result);
-            }
+            } => self.worker_resource_question(run, spec, call, reason, reply),
             WorkerEvent::ResourceRecord { status, reply } => {
-                let run = status.owner.run;
-                let valid =
-                    self.snapshot.runs.get(&run).is_some_and(|execution| {
-                        execution.agent == status.owner.agent
-                            && execution.task == status.owner.task
-                            && execution.lease == status.owner.lease
-                    });
-                if !valid {
-                    let _ = reply.send(Err(Error::Cancelled));
-                } else {
-                    self.snapshot.resources.insert(run, *status);
-                    self.publish(EventKind::Changed);
-                    self.confirm(reply, Ok(()));
-                }
+                self.worker_resource_record(status, reply)
             }
             WorkerEvent::ResourceNotice {
                 run,
                 revision,
                 active,
-            } => {
-                self.snapshot.notices.push(format!(
-                    "资源观测 Run {run} 修订 {revision}：{}",
-                    if active {
-                        "达到阈值，请清理或请求扩容"
-                    } else {
-                        "告警解除"
-                    }
-                ));
-                self.publish(EventKind::Changed);
-            }
+            } => self.worker_resource_notice(run, revision, active),
             WorkerEvent::Knowledge { publication, reply } => {
-                let result = self.consume_knowledge(publication);
-                self.confirm(reply, result);
+                self.worker_knowledge(publication, reply)
             }
             WorkerEvent::Compartments {
                 session,
@@ -295,326 +258,40 @@ impl Engine {
                 generation,
                 result,
             } => {
-                self.historians.remove(&session);
-                let result = result.and_then(|layers| {
-                    self.publish_compartments(
-                        session, revision, generation, layers,
-                    )
-                });
-                if let Err(error) = result {
-                    self.snapshot
-                        .notices
-                        .push(format!("Historian发布失败：{error}"));
-                }
-                self.publish(EventKind::Changed);
+                self.worker_compartments(session, revision, generation, result)
             }
             WorkerEvent::Finish { run, finish } => {
-                if finish.error().is_none()
-                    && let Some(execution) = self.snapshot.runs.get(&run)
-                {
-                    // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
-                    let session =
-                        self.snapshot.subject(execution.agent).unwrap().session;
-                    if let Some(cached) =
-                        self.snapshot.sessions.get_mut(&session).and_then(
-                            |session| session.recovery.materialized.as_mut(),
-                        )
-                    {
-                        cached.last_used_ms = crate::now_ms();
-                    }
-                    self.snapshot
-                        .sessions
-                        .get_mut(&session)
-                        .unwrap()
-                        .recovery
-                        .restored
-                        .clear();
-                }
-                if let Some(record) = self
-                    .snapshot
-                    .runs
-                    .get_mut(&run)
-                    .and_then(|run| run.requests.last_mut())
-                {
-                    record.finish = Some(finish);
-                }
-                self.publish(EventKind::Changed);
+                self.worker_finish(run, finish)
             }
-            WorkerEvent::Phase { run, state } => {
-                tracing::debug!(event="run_phase",run,state=?state,"执行阶段更新");
-                if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.state = state;
-                }
-                self.publish(EventKind::Changed);
-            }
+            WorkerEvent::Phase { run, state } => self.worker_phase(run, state),
             WorkerEvent::Request { run, record } => {
-                if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.requests.push(*record);
-                }
-                self.publish(EventKind::Changed);
+                self.worker_request(run, record)
             }
             WorkerEvent::Usage { run, input, output } => {
-                if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.input_tokens = r.input_tokens.saturating_add(input);
-                    r.output_tokens = r.output_tokens.saturating_add(output);
-                }
-                self.publish(EventKind::Changed);
+                self.worker_usage(run, input, output)
             }
             WorkerEvent::UsageDetails { run, usage } => {
-                if let Some(r) = self.snapshot.runs.get_mut(&run)
-                    && let Some(request) = r.requests.last_mut()
-                {
-                    // SSE用量是本次请求的绝对快照；重复或更新帧替换旧事实。
-                    let previous = request.usage.replace(usage.clone());
-                    r.input_tokens = r
-                        .input_tokens
-                        .saturating_sub(
-                            previous.as_ref().map_or(0, |u| u.input),
-                        )
-                        .saturating_add(usage.input);
-                    r.output_tokens = r
-                        .output_tokens
-                        .saturating_sub(
-                            previous.as_ref().map_or(0, |u| u.output),
-                        )
-                        .saturating_add(usage.output);
-                }
-                self.publish(EventKind::Changed);
+                self.worker_usage_details(run, usage)
             }
             WorkerEvent::Prepare {
                 run,
                 model,
                 thinking,
-                reply,
                 catalog,
-            } => {
-                self.snapshot.catalog = catalog.clone();
-                let result = self.prepare(run, catalog, model, thinking);
-                self.confirm(reply, result);
-            }
+                reply,
+            } => self.worker_prepare(run, model, thinking, catalog, reply),
             WorkerEvent::RequestFailed { run, error } => {
-                if let Some(record) = self
-                    .snapshot
-                    .runs
-                    .get_mut(&run)
-                    .and_then(|run| run.requests.last_mut())
-                {
-                    record.failure = Some(error);
-                }
-                self.publish(EventKind::Changed);
+                self.worker_request_failed(run, error)
             }
             WorkerEvent::ExternalPrepare { run, reply } => {
-                let result = self.prepare_external(run);
-                self.confirm(reply, result);
+                self.worker_external_prepare(run, reply)
             }
-            WorkerEvent::ContextBuilt {
-                catalog,
-                tools,
-                selection,
-                materialization_epoch,
-                materialization,
-                run,
-                revision,
-                binding_revision,
-                policy_revision,
-                prompt,
-                tokens,
-                knowledge_visible,
-                reply,
-            } => {
-                let result = (|| {
-                    self.check_btw_sources(run)?;
-                    if policy_revision != self.snapshot.approval.revision {
-                        return Err(Error::Conflict {
-                            expected: policy_revision,
-                            actual: self.snapshot.approval.revision,
-                        });
-                    }
-                    let r = self
-                        .snapshot
-                        .runs
-                        .get(&run)
-                        .ok_or(Error::Interrupted)?;
-                    if r.tools != tools
-                        || self.controls[&run].selection != selection
-                    {
-                        return Err(Error::Conflict {
-                            expected: 0,
-                            actual: 1,
-                        });
-                    }
-                    let task = self
-                        .snapshot
-                        .execution(r.task)
-                        .ok_or(Error::Cancelled)?;
-                    if task.lease != r.lease || task.assigned != Some(r.agent) {
-                        return Err(Error::Cancelled);
-                    }
-                    if !self.snapshot.subagents.contains_key(&run) {
-                        self.check_agent(r.agent, r.task)?;
-                    }
-                    let agent = self
-                        .snapshot
-                        .subject(r.agent)
-                        .ok_or(Error::Cancelled)?
-                        .clone();
-                    let role = self.role_of(&agent.role)?;
-                    let mut live = self.capabilities.resolve(role)?;
-                    let mut visible =
-                        self.context_tools(&agent, Some(task), catalog)?;
-                    visible.retain(|spec| {
-                        self.controls[&run]
-                            .generations
-                            .get(&spec.name)
-                            .is_none_or(|generation| {
-                                *generation == spec.generation
-                            })
-                    });
-                    live.tools.retain(|tool| {
-                        visible.iter().any(|spec| spec.name == tool.name)
-                    });
-                    if live != selection || visible != tools {
-                        return Err(Error::Conflict {
-                            expected: 0,
-                            actual: 1,
-                        });
-                    }
-                    let session = self.session_of(agent.session)?;
-                    if session.context_revision != revision
-                        || agent.revision != binding_revision
-                    {
-                        return Err(Error::Conflict {
-                            expected: revision,
-                            actual: session.context_revision,
-                        });
-                    }
-                    if session.recovery.materialization_epoch
-                        != materialization_epoch
-                    {
-                        return Err(Error::Conflict {
-                            expected: materialization_epoch,
-                            actual: session.recovery.materialization_epoch,
-                        });
-                    }
-                    if self.controls[&run].cancel.is_cancelled() {
-                        return Err(Error::Cancelled);
-                    }
-                    let session = agent.session;
-                    self.snapshot
-                        .sessions
-                        .get_mut(&session)
-                        .unwrap()
-                        .recovery
-                        .tool_selection = selection;
-                    let budget = self.builder(&agent.model).budget()?;
-                    let protection =
-                        self.projection_protection(&agent.model)?;
-                    if materialization.as_ref().is_some_and(|view| {
-                        view.reason != MaterializationReason::PrefixReplay
-                    }) {
-                        let state =
-                            self.snapshot.sessions.get_mut(&session).unwrap();
-                        let previous = state.recovery.revision;
-                        // 规则/模型/历史发布已要求改写前缀时，让pending回收
-                        // 共用这个边界；一旦可见性改变，拒绝旧候选并重建。
-                        if state.recovery.operations.iter().any(|operation| {
-                            matches!(
-                                operation.status,
-                                ProjectionStatus::Pending
-                            )
-                        }) {
-                            state.recovery.rebuild(
-                                &state.messages,
-                                state.messages.len(),
-                                &protection,
-                                true,
-                                "materialization_boundary_after_journal_confirmation",
-                            );
-                        }
-                        if previous != state.recovery.revision {
-                            let expected = state.context_revision;
-                            state.context_revision = expected.saturating_add(1);
-                            return Err(Error::Conflict {
-                                expected,
-                                actual: state.context_revision,
-                            });
-                        }
-                    }
-                    let stats = &mut self
-                        .snapshot
-                        .sessions
-                        .get_mut(&session)
-                        .unwrap()
-                        .recovery
-                        .stats;
-                    stats.measured_input_tokens = tokens;
-                    stats.input_budget_tokens = budget;
-                    self.snapshot
-                        .sessions
-                        .get_mut(&session)
-                        .unwrap()
-                        .context_tokens = tokens;
-                    if let Some(mut candidate) = materialization {
-                        // 版本/执行权检查全部通过后才接收物化候选，不能让
-                        // 异步旧投影覆盖/rebuild或来源删除后的会话状态。
-                        candidate.last_used_ms = crate::now_ms();
-                        tracing::debug!(
-                            event = "context_materialization",
-                            session,
-                            epoch = candidate.epoch,
-                            reason = candidate.reason.key(),
-                            source_count = candidate.source_count,
-                            tokens,
-                            "提交会话物化投影"
-                        );
-                        let recovery = &mut self
-                            .snapshot
-                            .sessions
-                            .get_mut(&session)
-                            .unwrap()
-                            .recovery;
-                        recovery.materialization_epoch = candidate.epoch;
-                        recovery.materialized = Some(*candidate);
-                    } else {
-                        // 外部投影器可以退出默认物化；不能让旧缓存继续延后
-                        // 它的回收策略。硬预算失败同样不能保留可直接重放的旧视图。
-                        self.snapshot
-                            .sessions
-                            .get_mut(&session)
-                            .unwrap()
-                            .recovery
-                            .materialized = None;
-                    }
-                    self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
-                    self.controls.get_mut(&run).unwrap().knowledge_visible =
-                        knowledge_visible;
-                    Ok(())
-                })();
-                self.confirm(reply, result);
+            WorkerEvent::ContextBuilt { .. } => {
+                self.worker_context_built(event)
             }
-            WorkerEvent::Delta { run, text } => {
-                if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.text.push_str(&text);
-                }
-                self.publish(EventKind::TextDelta { run, text });
-            }
+            WorkerEvent::Delta { run, text } => self.worker_delta(run, text),
             WorkerEvent::Messages { run, messages } => {
-                if let Some(r) = self.snapshot.runs.get(&run) {
-                    let session =
-                        self.snapshot.subject(r.agent).unwrap().session;
-                    let s = self.snapshot.sessions.get_mut(&session).unwrap();
-                    // 时间只在原文接受边缘赋值，投影重放不能刷新它。
-                    let now = crate::now_ms();
-                    s.messages.extend(messages.into_iter().map(
-                        |mut message| {
-                            message.recorded_at_ms = Some(now);
-                            message.run.get_or_insert(run);
-                            message
-                        },
-                    ));
-                    s.context_revision += 1;
-                }
-                self.publish(EventKind::Changed);
+                self.worker_messages(run, messages)
             }
             WorkerEvent::Authorize {
                 run,
@@ -624,104 +301,10 @@ impl Engine {
                 catalog,
                 reply,
             } => {
-                let result = self.authorize(run, spec, call, approved, catalog);
-                self.confirm(reply, result);
+                self.worker_authorize(run, spec, call, approved, catalog, reply)
             }
             WorkerEvent::ToolDone { run, call, result } => {
-                // Run 记录随取消或恢复消失时，这条迟到的完成事实已无
-                // 归属可写，直接丢弃而不是让单写者崩溃。
-                let Some(execution) = self.snapshot.runs.get(&run) else {
-                    return;
-                };
-                let (agent, task) = (execution.agent, execution.task);
-                let generation = execution
-                    .tools
-                    .iter()
-                    .find(|tool| tool.name == call.name)
-                    .map_or(0, |tool| tool.generation);
-                let tool = execution
-                    .tools
-                    .iter()
-                    .find(|spec| spec.name == call.name)
-                    .map(|spec| spec.name.clone())
-                    .unwrap_or_else(|| "<unregistered>".into());
-                let progress = self
-                    .snapshot
-                    .tools
-                    .iter()
-                    .find(|t| t.run == run && t.id == call.id)
-                    .map(|t| t.progress.clone())
-                    .unwrap_or_default();
-                let started_ms = self
-                    .snapshot
-                    .tools
-                    .iter()
-                    .find(|t| t.run == run && t.id == call.id)
-                    .map(|t| t.started_ms)
-                    .unwrap_or_else(crate::now_ms);
-                let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
-                match &result {
-                    Ok(_) => {
-                        tracing::info!(
-                            event = "tool_completed",
-                            run,
-                            agent,
-                            task,
-                            tool,
-                            elapsed_ms,
-                            "工具完成"
-                        )
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            event = "tool_failed",
-                            run,
-                            agent,
-                            task,
-                            tool,
-                            elapsed_ms,
-                            error_kind = error.kind(),
-                            "工具失败"
-                        )
-                    }
-                }
-                let execution = ToolExecution {
-                    tool_session: Some(
-                        self.client.application().instance_id().into(),
-                    ),
-                    tool_generation: generation,
-                    approval: self.auto_grants.remove(&(run, call.id.clone())),
-                    id: call.id,
-                    run,
-                    agent,
-                    name: call.name,
-                    arguments: call.arguments,
-                    state: if result.is_ok() {
-                        "completed"
-                    } else if result == Err(Error::Cancelled) {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    }
-                    .into(),
-                    output: result.clone().ok(),
-                    error: result.err(),
-                    progress,
-                    started_ms,
-                    finished_ms: Some(crate::now_ms()),
-                };
-                if let Some(existing) =
-                    self.snapshot.tools.iter_mut().find(|t| {
-                        t.run == execution.run && t.id == execution.id
-                    })
-                {
-                    *existing = execution;
-                } else {
-                    self.snapshot.tools.push(execution);
-                }
-                self.snapshot.runs.get_mut(&run).unwrap().state =
-                    RunState::Generating;
-                self.publish(EventKind::Changed);
+                self.worker_tool_done(run, call, result)
             }
             WorkerEvent::Summary {
                 run,
@@ -730,134 +313,763 @@ impl Engine {
                 generation,
                 result,
             } => {
-                match result {
-                    Ok(Some(summary)) => {
-                        let Some(s) = self.snapshot.sessions.get(&session)
-                        else {
-                            self.snapshot
-                                .notices
-                                .push("摘要对应的会话已消失".into());
-                            self.publish(EventKind::Changed);
-                            return;
-                        };
-                        if s.context_revision == revision
-                            && self.controls.get(&run).is_some_and(|control| {
-                                !control.cancel.is_cancelled()
-                            })
-                            && self.snapshot.runs.get(&run).is_some_and(
-                                |execution| {
-                                    self.snapshot
-                                        .execution(execution.task)
-                                        .is_some_and(|task| {
-                                            task.lease == execution.lease
-                                        })
-                                },
-                            )
-                            && s.recovery.historian_generation == generation
-                            && summary.start <= summary.end
-                            && summary.end <= s.messages.len()
-                            && summary.source_digest
-                                == digest(
-                                    &s.messages[summary.start..summary.end],
-                                )
-                        {
-                            let mut candidate = s.clone();
-                            let publication = self.prepare_summary_publication(
-                                &mut candidate,
-                                &summary,
-                                revision,
-                                generation,
-                            );
-                            if let Err(error) = publication {
-                                self.snapshot.notices.push(format!(
-                                    "Historian发布失败：{error:?}"
-                                ));
-                                self.publish(EventKind::Changed);
-                                return;
-                            }
-                            candidate.summaries.push(summary);
-                            let valid = self
-                                .snapshot
-                                .agents
-                                .values()
-                                .chain(
-                                    self.snapshot
-                                        .subagents
-                                        .values()
-                                        .map(|d| &d.agent),
-                                )
-                                .find(|a| a.session == session)
-                                .is_some_and(|a| {
-                                    let Some(role) =
-                                        self.snapshot.roles.get(&a.role)
-                                    else {
-                                        return false;
-                                    };
-                                    let Some(model) = self.models.get(&a.model)
-                                    else {
-                                        return false;
-                                    };
-                                    let visible = self
-                                        .tools
-                                        .snapshot()
-                                        .into_iter()
-                                        .filter(|s| {
-                                            self.role_allows(
-                                                role,
-                                                &s.name,
-                                                &s.permission,
-                                            )
-                                        })
-                                        .collect::<Vec<_>>();
-                                    self.builder(&a.model)
-                                        .build(
-                                            &candidate,
-                                            &role.system_prompt,
-                                            "",
-                                            &visible,
-                                            model.as_ref(),
-                                        )
-                                        .is_ok()
-                                });
-                            if valid {
-                                candidate.context_revision += 1;
-                                self.snapshot
-                                    .sessions
-                                    .insert(session, candidate);
-                            } else {
-                                self.snapshot.notices.push(
-                                    concat!(
-                                        "compression candidate rejected by ",
-                                        "budget check; previous version retained"
-                                    )
-                                    .into(),
-                                );
-                            }
-                        }
-                    }
-                    Err(error) => self
-                        .snapshot
-                        .notices
-                        .push(format!("compression failed: {error}")),
-                    _ => {}
-                }
-                self.publish(EventKind::Changed);
+                self.worker_summary(run, session, revision, generation, result)
+            }
+            WorkerEvent::Progress { run, call, text } => {
+                self.worker_progress(run, call, text)
             }
             WorkerEvent::Done { run, result } => self.finish(run, result),
-            WorkerEvent::Progress { run, call, text } => {
-                if let Some(tool) = self
-                    .snapshot
-                    .tools
-                    .iter_mut()
-                    .find(|t| t.run == run && t.id == call)
-                    && let Some(text) =
-                        super::progress::append(&mut tool.progress, text)
+        }
+    }
+
+    /// 处理工具准入请求并回复预算裁决。
+    fn worker_admit_tool(
+        &mut self,
+        run: Id,
+        reply: oneshot::Sender<Result<()>>,
+    ) {
+        let result = self.admit_task_tool(run);
+        self.confirm(reply, result);
+    }
+
+    /// 记录外部后端上报的远端事实。
+    fn worker_remote_report(
+        &mut self,
+        run: Id,
+        report: crate::components::execution::Report,
+    ) {
+        self.remote_report(run, report);
+    }
+
+    /// 核对资源确认边界并发起提问。
+    fn worker_resource_question(
+        &mut self,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+        reason: crate::resources::ResourceError,
+        reply: oneshot::Sender<Result<Authorization>>,
+    ) {
+        let result = self.check_tool_authority(run, &spec).and_then(|()| {
+            if call.name != spec.name
+                || !matches!(
+                    reason,
+                    crate::resources::ResourceError::DiskLow
+                        | crate::resources::ResourceError::ObservationUnknown
+                )
+            {
+                return Err(Error::InvalidArguments("资源确认边界无效".into()));
+            }
+            let label = match reason {
+                crate::resources::ResourceError::DiskLow => {
+                    "文件系统可用空间低于保底"
+                }
+                _ => "平台容量观测能力缺失，实际可用空间未知",
+            };
+            self.interaction(
+                run,
+                InteractionKind::Question {
+                    question: format!(
+                        "资源准入：{label}。allow_once仅批准当前工具一次；\
+                        recheck在清理后重新测量；deny拒绝。本次批准仍受角色、\
+                        任务租约和工具代次约束"
+                    ),
+                    options: vec![
+                        "allow_once".into(),
+                        "recheck".into(),
+                        "deny".into(),
+                    ],
+                },
+            )
+        });
+        self.confirm(reply, result);
+    }
+
+    /// 在 Run 身份仍匹配时记录资源观测。
+    fn worker_resource_record(
+        &mut self,
+        status: Box<crate::resources::Status>,
+        reply: oneshot::Sender<Result<()>>,
+    ) {
+        let run = status.owner.run;
+        let valid = self.snapshot.runs.get(&run).is_some_and(|execution| {
+            execution.agent == status.owner.agent
+                && execution.task == status.owner.task
+                && execution.lease == status.owner.lease
+        });
+        if !valid {
+            let _ = reply.send(Err(Error::Cancelled));
+        } else {
+            self.snapshot.resources.insert(run, *status);
+            self.publish(EventKind::Changed);
+            self.confirm(reply, Ok(()));
+        }
+    }
+
+    /// 将资源告警变化写入快照通知。
+    fn worker_resource_notice(&mut self, run: Id, revision: u64, active: bool) {
+        self.snapshot.notices.push(format!(
+            "资源观测 Run {run} 修订 {revision}：{}",
+            if active {
+                "达到阈值，请清理或请求扩容"
+            } else {
+                "告警解除"
+            }
+        ));
+        self.publish(EventKind::Changed);
+    }
+
+    /// 发布知识检索结果并回复提交状态。
+    fn worker_knowledge(
+        &mut self,
+        publication: magumu_knowledge::Publication,
+        reply: oneshot::Sender<Result<()>>,
+    ) {
+        let result = self.consume_knowledge(publication);
+        self.confirm(reply, result);
+    }
+
+    /// 发布 Historian 分层并移除在途任务。
+    fn worker_compartments(
+        &mut self,
+        session: Id,
+        revision: u64,
+        generation: u64,
+        result: Result<Vec<Compartment>>,
+    ) {
+        self.historians.remove(&session);
+        let result = result.and_then(|layers| {
+            self.publish_compartments(session, revision, generation, layers)
+        });
+        if let Err(error) = result {
+            self.snapshot
+                .notices
+                .push(format!("Historian发布失败：{error}"));
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 记录模型终态并刷新恢复保护。
+    fn worker_finish(&mut self, run: Id, finish: ModelFinish) {
+        if finish.error().is_none()
+            && let Some(execution) = self.snapshot.runs.get(&run)
+        {
+            // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
+            let session =
+                self.snapshot.subject(execution.agent).unwrap().session;
+            if let Some(cached) = self
+                .snapshot
+                .sessions
+                .get_mut(&session)
+                .and_then(|session| session.recovery.materialized.as_mut())
+            {
+                cached.last_used_ms = crate::now_ms();
+            }
+            self.snapshot
+                .sessions
+                .get_mut(&session)
+                .unwrap()
+                .recovery
+                .restored
+                .clear();
+        }
+        if let Some(record) = self
+            .snapshot
+            .runs
+            .get_mut(&run)
+            .and_then(|run| run.requests.last_mut())
+        {
+            record.finish = Some(finish);
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 更新 Run 的执行阶段。
+    fn worker_phase(&mut self, run: Id, state: RunState) {
+        tracing::debug!(event="run_phase",run,state=?state,"执行阶段更新");
+        if let Some(r) = self.snapshot.runs.get_mut(&run) {
+            r.state = state;
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 追加本次请求的快照记录。
+    fn worker_request(&mut self, run: Id, record: Box<RequestRecord>) {
+        if let Some(r) = self.snapshot.runs.get_mut(&run) {
+            r.requests.push(*record);
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 累加本次请求的 token 用量。
+    fn worker_usage(&mut self, run: Id, input: u64, output: u64) {
+        if let Some(r) = self.snapshot.runs.get_mut(&run) {
+            r.input_tokens = r.input_tokens.saturating_add(input);
+            r.output_tokens = r.output_tokens.saturating_add(output);
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 以绝对快照替换最近请求的分项用量。
+    fn worker_usage_details(&mut self, run: Id, usage: crate::ModelUsage) {
+        if let Some(r) = self.snapshot.runs.get_mut(&run)
+            && let Some(request) = r.requests.last_mut()
+        {
+            // SSE用量是本次请求的绝对快照；重复或更新帧替换旧事实。
+            let previous = request.usage.replace(usage.clone());
+            r.input_tokens = r
+                .input_tokens
+                .saturating_sub(previous.as_ref().map_or(0, |u| u.input))
+                .saturating_add(usage.input);
+            r.output_tokens = r
+                .output_tokens
+                .saturating_sub(previous.as_ref().map_or(0, |u| u.output))
+                .saturating_add(usage.output);
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 冻结模型请求前提并回复准备结果。
+    fn worker_prepare(
+        &mut self,
+        run: Id,
+        model: Option<String>,
+        thinking: Option<Option<magumu_knowledge::Thinking>>,
+        catalog: Vec<ToolSpec>,
+        reply: oneshot::Sender<Result<Prepared>>,
+    ) {
+        self.snapshot.catalog = catalog.clone();
+        let result = self.prepare(run, catalog, model, thinking);
+        self.confirm(reply, result);
+    }
+
+    /// 记录最近请求的失败事实。
+    fn worker_request_failed(&mut self, run: Id, error: Error) {
+        if let Some(record) = self
+            .snapshot
+            .runs
+            .get_mut(&run)
+            .and_then(|run| run.requests.last_mut())
+        {
+            record.failure = Some(error);
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 准备外部后端生成前提并回复结果。
+    fn worker_external_prepare(
+        &mut self,
+        run: Id,
+        reply: oneshot::Sender<Result<super::external::Preparation>>,
+    ) {
+        let result = self.prepare_external(run);
+        self.confirm(reply, result);
+    }
+
+    /// 提交构建完成的上下文并复核冻结前提。
+    fn worker_context_built(&mut self, event: WorkerEvent) {
+        let WorkerEvent::ContextBuilt {
+            catalog,
+            tools,
+            selection,
+            materialization_epoch,
+            materialization,
+            run,
+            revision,
+            binding_revision,
+            policy_revision,
+            prompt,
+            tokens,
+            knowledge_visible,
+            reply,
+        } = event
+        else {
+            unreachable!("worker_context_built 只接受 ContextBuilt 事件");
+        };
+        let result = (|| {
+            self.prepare_context_built(
+                run,
+                policy_revision,
+                &tools,
+                &selection,
+            )?;
+            let agent =
+                self.verify_context_tools(run, catalog, &tools, &selection)?;
+            let session = self.verify_context_session(
+                run,
+                &agent,
+                revision,
+                binding_revision,
+                materialization_epoch,
+            )?;
+            self.commit_context_materialization(
+                session,
+                selection,
+                materialization,
+                tokens,
+                &agent.model,
+            )?;
+            self.finish_context_built(run, prompt, knowledge_visible);
+            Ok(())
+        })();
+        self.confirm(reply, result);
+    }
+    /// 校验策略修订、Run 归属与工具选择绑定。
+    fn prepare_context_built(
+        &mut self,
+        run: Id,
+        policy_revision: u64,
+        tools: &[ToolSpec],
+        selection: &crate::capability::Selection,
+    ) -> Result<()> {
+        self.check_btw_sources(run)?;
+        if policy_revision != self.snapshot.approval.revision {
+            return Err(Error::Conflict {
+                expected: policy_revision,
+                actual: self.snapshot.approval.revision,
+            });
+        }
+        let r = self.snapshot.runs.get(&run).ok_or(Error::Interrupted)?;
+        if r.tools.as_slice() != tools
+            || self.controls[&run].selection != *selection
+        {
+            return Err(Error::Conflict {
+                expected: 0,
+                actual: 1,
+            });
+        }
+        let task = self.snapshot.execution(r.task).ok_or(Error::Cancelled)?;
+        if task.lease != r.lease || task.assigned != Some(r.agent) {
+            return Err(Error::Cancelled);
+        }
+        if !self.snapshot.subagents.contains_key(&run) {
+            self.check_agent(r.agent, r.task)?;
+        }
+        Ok(())
+    }
+    /// 复核能力代次与模型可见工具，返回本次冻结的 Agent。
+    fn verify_context_tools(
+        &mut self,
+        run: Id,
+        catalog: Vec<ToolSpec>,
+        tools: &[ToolSpec],
+        selection: &crate::capability::Selection,
+    ) -> Result<Agent> {
+        let r = self.snapshot.runs.get(&run).ok_or(Error::Interrupted)?;
+        let task = self.snapshot.execution(r.task).ok_or(Error::Cancelled)?;
+        let agent = self
+            .snapshot
+            .subject(r.agent)
+            .ok_or(Error::Cancelled)?
+            .clone();
+        let role = self.role_of(&agent.role)?;
+        let mut live = self.capabilities.resolve(role)?;
+        let mut visible = self.context_tools(&agent, Some(task), catalog)?;
+        visible.retain(|spec| {
+            self.controls[&run]
+                .generations
+                .get(&spec.name)
+                .is_none_or(|generation| *generation == spec.generation)
+        });
+        live.tools
+            .retain(|tool| visible.iter().any(|spec| spec.name == tool.name));
+        if live != *selection || visible.as_slice() != tools {
+            return Err(Error::Conflict {
+                expected: 0,
+                actual: 1,
+            });
+        }
+        Ok(agent)
+    }
+    /// 复核会话、绑定与物化代次后返回会话身份。
+    fn verify_context_session(
+        &mut self,
+        run: Id,
+        agent: &Agent,
+        revision: u64,
+        binding_revision: u64,
+        materialization_epoch: u64,
+    ) -> Result<Id> {
+        let session = self.session_of(agent.session)?;
+        if session.context_revision != revision
+            || agent.revision != binding_revision
+        {
+            return Err(Error::Conflict {
+                expected: revision,
+                actual: session.context_revision,
+            });
+        }
+        if session.recovery.materialization_epoch != materialization_epoch {
+            return Err(Error::Conflict {
+                expected: materialization_epoch,
+                actual: session.recovery.materialization_epoch,
+            });
+        }
+        if self.controls[&run].cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(agent.session)
+    }
+    /// 提交工具选择、物化候选与上下文用量统计。
+    fn commit_context_materialization(
+        &mut self,
+        session: Id,
+        selection: crate::capability::Selection,
+        materialization: Option<Box<ContextMaterialization>>,
+        tokens: usize,
+        model: &str,
+    ) -> Result<()> {
+        self.snapshot
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .recovery
+            .tool_selection = selection;
+        let budget = self.builder(model).budget()?;
+        let protection = self.projection_protection(model)?;
+        if materialization.as_ref().is_some_and(|view| {
+            view.reason != MaterializationReason::PrefixReplay
+        }) {
+            let state = self.snapshot.sessions.get_mut(&session).unwrap();
+            let previous = state.recovery.revision;
+            // 规则/模型/历史发布已要求改写前缀时，让pending回收
+            // 共用这个边界；一旦可见性改变，拒绝旧候选并重建。
+            if state.recovery.operations.iter().any(|operation| {
+                matches!(operation.status, ProjectionStatus::Pending)
+            }) {
+                state.recovery.rebuild(
+                    &state.messages,
+                    state.messages.len(),
+                    &protection,
+                    true,
+                    "materialization_boundary_after_journal_confirmation",
+                );
+            }
+            if previous != state.recovery.revision {
+                let expected = state.context_revision;
+                state.context_revision = expected.saturating_add(1);
+                return Err(Error::Conflict {
+                    expected,
+                    actual: state.context_revision,
+                });
+            }
+        }
+        let stats = &mut self
+            .snapshot
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .recovery
+            .stats;
+        stats.measured_input_tokens = tokens;
+        stats.input_budget_tokens = budget;
+        self.snapshot
+            .sessions
+            .get_mut(&session)
+            .unwrap()
+            .context_tokens = tokens;
+        if let Some(mut candidate) = materialization {
+            // 版本/执行权检查全部通过后才接收物化候选，不能让
+            // 异步旧投影覆盖/rebuild或来源删除后的会话状态。
+            candidate.last_used_ms = crate::now_ms();
+            tracing::debug!(
+                event = "context_materialization",
+                session,
+                epoch = candidate.epoch,
+                reason = candidate.reason.key(),
+                source_count = candidate.source_count,
+                tokens,
+                "提交会话物化投影"
+            );
+            let recovery =
+                &mut self.snapshot.sessions.get_mut(&session).unwrap().recovery;
+            recovery.materialization_epoch = candidate.epoch;
+            recovery.materialized = Some(*candidate);
+        } else {
+            // 外部投影器可以退出默认物化；不能让旧缓存继续延后
+            // 它的回收策略。硬预算失败同样不能保留可直接重放的旧视图。
+            self.snapshot
+                .sessions
+                .get_mut(&session)
+                .unwrap()
+                .recovery
+                .materialized = None;
+        }
+        Ok(())
+    }
+    /// 提交提示词与知识可见快照。
+    fn finish_context_built(
+        &mut self,
+        run: Id,
+        prompt: String,
+        knowledge_visible: Vec<magumu_knowledge::Entry>,
+    ) {
+        self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
+        self.controls.get_mut(&run).unwrap().knowledge_visible =
+            knowledge_visible;
+    }
+
+    /// 追加模型正文增量并发布事件。
+    fn worker_delta(&mut self, run: Id, text: String) {
+        if let Some(r) = self.snapshot.runs.get_mut(&run) {
+            r.text.push_str(&text);
+        }
+        self.publish(EventKind::TextDelta { run, text });
+    }
+
+    /// 接受模型消息并写入时间与 Run 归属。
+    fn worker_messages(&mut self, run: Id, messages: Vec<Message>) {
+        if let Some(r) = self.snapshot.runs.get(&run) {
+            let session = self.snapshot.subject(r.agent).unwrap().session;
+            let s = self.snapshot.sessions.get_mut(&session).unwrap();
+            // 时间只在原文接受边缘赋值，投影重放不能刷新它。
+            let now = crate::now_ms();
+            s.messages.extend(messages.into_iter().map(|mut message| {
+                message.recorded_at_ms = Some(now);
+                message.run.get_or_insert(run);
+                message
+            }));
+            s.context_revision += 1;
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 处理工具授权请求并回复决定。
+    fn worker_authorize(
+        &mut self,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+        catalog: Option<Vec<ToolSpec>>,
+        reply: oneshot::Sender<Result<Authorization>>,
+    ) {
+        let result = self.authorize(run, spec, call, approved, catalog);
+        self.confirm(reply, result);
+    }
+
+    /// 提交工具完成事实并恢复生成状态。
+    fn worker_tool_done(
+        &mut self,
+        run: Id,
+        call: ToolCall,
+        result: Result<Value>,
+    ) {
+        // Run 记录随取消或恢复消失时，这条迟到的完成事实已无
+        // 归属可写，直接丢弃而不是让单写者崩溃。
+        let Some(execution) = self.snapshot.runs.get(&run) else {
+            return;
+        };
+        let (agent, task) = (execution.agent, execution.task);
+        let generation = execution
+            .tools
+            .iter()
+            .find(|tool| tool.name == call.name)
+            .map_or(0, |tool| tool.generation);
+        let tool = execution
+            .tools
+            .iter()
+            .find(|spec| spec.name == call.name)
+            .map(|spec| spec.name.clone())
+            .unwrap_or_else(|| "<unregistered>".into());
+        let progress = self
+            .snapshot
+            .tools
+            .iter()
+            .find(|t| t.run == run && t.id == call.id)
+            .map(|t| t.progress.clone())
+            .unwrap_or_default();
+        let started_ms = self
+            .snapshot
+            .tools
+            .iter()
+            .find(|t| t.run == run && t.id == call.id)
+            .map(|t| t.started_ms)
+            .unwrap_or_else(crate::now_ms);
+        let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
+        match &result {
+            Ok(_) => {
+                tracing::info!(
+                    event = "tool_completed",
+                    run,
+                    agent,
+                    task,
+                    tool,
+                    elapsed_ms,
+                    "工具完成"
+                )
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "tool_failed",
+                    run,
+                    agent,
+                    task,
+                    tool,
+                    elapsed_ms,
+                    error_kind = error.kind(),
+                    "工具失败"
+                )
+            }
+        }
+        let execution = ToolExecution {
+            tool_session: Some(self.client.application().instance_id().into()),
+            tool_generation: generation,
+            approval: self.auto_grants.remove(&(run, call.id.clone())),
+            id: call.id,
+            run,
+            agent,
+            name: call.name,
+            arguments: call.arguments,
+            state: if result.is_ok() {
+                "completed"
+            } else if result == Err(Error::Cancelled) {
+                "cancelled"
+            } else {
+                "failed"
+            }
+            .into(),
+            output: result.clone().ok(),
+            error: result.err(),
+            progress,
+            started_ms,
+            finished_ms: Some(crate::now_ms()),
+        };
+        if let Some(existing) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|t| t.run == execution.run && t.id == execution.id)
+        {
+            *existing = execution;
+        } else {
+            self.snapshot.tools.push(execution);
+        }
+        self.snapshot.runs.get_mut(&run).unwrap().state = RunState::Generating;
+        self.publish(EventKind::Changed);
+    }
+
+    /// 发布通过预算复核的摘要候选。
+    fn worker_summary(
+        &mut self,
+        run: Id,
+        session: Id,
+        revision: u64,
+        generation: u64,
+        result: Result<Option<Summary>>,
+    ) {
+        match result {
+            Ok(Some(summary)) => {
+                let Some(s) = self.snapshot.sessions.get(&session) else {
+                    self.snapshot.notices.push("摘要对应的会话已消失".into());
+                    self.publish(EventKind::Changed);
+                    return;
+                };
+                if s.context_revision == revision
+                    && self
+                        .controls
+                        .get(&run)
+                        .is_some_and(|control| !control.cancel.is_cancelled())
+                    && self.snapshot.runs.get(&run).is_some_and(|execution| {
+                        self.snapshot
+                            .execution(execution.task)
+                            .is_some_and(|task| task.lease == execution.lease)
+                    })
+                    && s.recovery.historian_generation == generation
+                    && summary.start <= summary.end
+                    && summary.end <= s.messages.len()
+                    && summary.source_digest
+                        == digest(&s.messages[summary.start..summary.end])
                 {
-                    // 展示已饱和时没有新事实；完整stdout由工具结果路径保留。
-                    // 空发布会持续制造序号缺口恢复及整份Snapshot的重复遍历。
-                    self.publish(EventKind::ToolProgress { call, text });
+                    let mut candidate = s.clone();
+                    let publication = self.prepare_summary_publication(
+                        &mut candidate,
+                        &summary,
+                        revision,
+                        generation,
+                    );
+                    if let Err(error) = publication {
+                        self.snapshot
+                            .notices
+                            .push(format!("Historian发布失败：{error:?}"));
+                        self.publish(EventKind::Changed);
+                        return;
+                    }
+                    candidate.summaries.push(summary);
+                    let valid = self
+                        .snapshot
+                        .agents
+                        .values()
+                        .chain(
+                            self.snapshot.subagents.values().map(|d| &d.agent),
+                        )
+                        .find(|a| a.session == session)
+                        .is_some_and(|a| {
+                            let Some(role) = self.snapshot.roles.get(&a.role)
+                            else {
+                                return false;
+                            };
+                            let Some(model) = self.models.get(&a.model) else {
+                                return false;
+                            };
+                            let visible = self
+                                .tools
+                                .snapshot()
+                                .into_iter()
+                                .filter(|s| {
+                                    self.role_allows(
+                                        role,
+                                        &s.name,
+                                        &s.permission,
+                                    )
+                                })
+                                .collect::<Vec<_>>();
+                            self.builder(&a.model)
+                                .build(
+                                    &candidate,
+                                    &role.system_prompt,
+                                    "",
+                                    &visible,
+                                    model.as_ref(),
+                                )
+                                .is_ok()
+                        });
+                    if valid {
+                        candidate.context_revision += 1;
+                        self.snapshot.sessions.insert(session, candidate);
+                    } else {
+                        self.snapshot.notices.push(
+                            concat!(
+                                "compression candidate rejected by ",
+                                "budget check; previous version retained"
+                            )
+                            .into(),
+                        );
+                    }
                 }
             }
+            Err(error) => self
+                .snapshot
+                .notices
+                .push(format!("compression failed: {error}")),
+            _ => {}
+        }
+        self.publish(EventKind::Changed);
+    }
+
+    /// 追加工具进度增量并发布展示事件。
+    fn worker_progress(&mut self, run: Id, call: String, text: String) {
+        if let Some(tool) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|t| t.run == run && t.id == call)
+            && let Some(text) =
+                super::progress::append(&mut tool.progress, text)
+        {
+            // 展示已饱和时没有新事实；完整stdout由工具结果路径保留。
+            // 空发布会持续制造序号缺口恢复及整份Snapshot的重复遍历。
+            self.publish(EventKind::ToolProgress { call, text });
         }
     }
     fn prepare(

@@ -1,6 +1,7 @@
 //! 可信管理命令的单写者分派；更新检查 revision，交接等待旧 Run 收尾再换租约
 use crate::coordinator::{Engine, Input};
 use crate::*;
+use std::path::PathBuf;
 
 /// 新任务在首次发布前的完整初始状态。
 ///
@@ -161,6 +162,10 @@ impl Engine {
         Ok(id)
     }
 
+    /// 可信管理命令的唯一分派入口。
+    ///
+    /// 这里只保留内部任务保护和领域转交；各领域处理器继续执行原有
+    /// 的校验、状态修改与发布顺序。
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         let global_task = match &command {
             Command::Assign { task, .. }
@@ -182,48 +187,11 @@ impl Engine {
             ));
         }
         match command {
-            Command::StartTask {
-                agent,
-                title,
-                acceptance,
-                budget,
-                blocks,
-            } => {
-                let budget = budget.freeze(self.config.max_steps)?;
-                if !self.snapshot.agents.contains_key(&agent) {
-                    return Err(Error::Unknown("agent".into()));
-                }
-                crate::attachments::validate_blocks(&blocks)?;
-                self.resolve_agent_model(agent)?;
-                self.task_model_ready(agent, None)?;
-                let task = self.insert_task(TaskDraft {
-                    title,
-                    acceptance,
-                    parent: None,
-                    dependencies: vec![],
-                    budget: Some(budget),
-                    blocks,
-                })?;
-                self.assign(task, agent);
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
             Command::SendMessage {
                 agent,
                 text,
                 blocks,
             } => self.send_message(agent, text, blocks),
-            Command::SetSupervisor { agent, enabled } => {
-                if !self.snapshot.agents.contains_key(&agent) {
-                    return Err(Error::Unknown("agent".into()));
-                }
-                self.snapshot.supervisors.retain(|id| *id != agent);
-                if enabled {
-                    self.snapshot.supervisors.push(agent);
-                }
-                self.publish(EventKind::Changed);
-                Ok(agent)
-            }
             Command::ClearSession { agent } => self.clear_session(agent),
             Command::Interject { agent, text } => self.interject(agent, text),
             Command::WithdrawInput { agent, id } => {
@@ -239,6 +207,669 @@ impl Engine {
             Command::StopCurrent { agent, force } => {
                 self.stop_current(agent, force)
             }
+            Command::SetThinking { agent, thinking } => {
+                self.set_thinking(agent, thinking)
+            }
+            Command::SetYolo { scope, enabled } => {
+                self.set_yolo(scope, enabled)
+            }
+            Command::ReplacePermissions { scope, rules } => {
+                self.replace_permissions(scope, rules)
+            }
+            Command::AddApprovalRule {
+                scope,
+                tool,
+                pattern,
+            } => self.add_approval_rule(scope, tool, pattern),
+            Command::RemoveApprovalRule { scope, id } => {
+                self.remove_approval_rule(scope, Some(id))
+            }
+            Command::ClearApprovalRules { scope } => {
+                self.remove_approval_rule(scope, None)
+            }
+            Command::FlushContext { agent } => self.flush_context(agent),
+            Command::Answer {
+                interaction,
+                answer,
+            } => self.answer(interaction, answer),
+            Command::CreateWorkspace { .. } => self.command_create_workspace(),
+            Command::LoadLua(_) => self.command_load_lua(),
+            Command::UnloadTool { name } => self.command_unload_tool(name),
+            Command::Send {
+                from,
+                to,
+                task,
+                reply_to,
+                text,
+            } => self.command_send(from, to, task, reply_to, text),
+            command @ (Command::StartTask { .. }
+            | Command::CreateTask { .. }
+            | Command::CreateTaskWithContent { .. }
+            | Command::Assign { .. }
+            | Command::Pause { .. }
+            | Command::Resume { .. }
+            | Command::Cancel { .. }
+            | Command::Handoff { .. }
+            | Command::Accept { .. }
+            | Command::Rework { .. }) => self.command_task(command),
+            command @ (Command::CreateAgent { .. }
+            | Command::CreateExternalAgent { .. }
+            | Command::ChangeModel { .. }
+            | Command::SetSupervisor { .. }
+            | Command::SetAgentEnabled { .. }
+            | Command::CancelCurrent { .. }) => self.command_agent(command),
+            command @ (Command::UpdateRolePrompt { .. }
+            | Command::UpdateRole(_)) => self.command_role(command),
+            command @ (Command::ApproveCapability { .. }
+            | Command::RevokeCapability { .. }
+            | Command::SetDefaultModel(_)
+            | Command::RegisterProvider(_)) => self.command_registry(command),
+            command @ (Command::RebuildContext { .. }
+            | Command::Compress { .. }) => self.command_context(command),
+        }
+    }
+
+    /// 任务命令的子分派入口。
+    ///
+    /// 顶层入口只按领域转交，这里再把字段拆给具体任务命令；各命令
+    /// 保持原有的校验、状态修改与发布顺序。
+    fn command_task(&mut self, command: Command) -> Result<Id> {
+        match command {
+            Command::StartTask {
+                agent,
+                title,
+                acceptance,
+                budget,
+                blocks,
+            } => self
+                .command_start_task(agent, title, acceptance, budget, blocks),
+            Command::CreateTaskWithContent {
+                title,
+                acceptance,
+                parent,
+                dependencies,
+                blocks,
+            } => self.command_create_task_with_content(
+                title,
+                acceptance,
+                parent,
+                dependencies,
+                blocks,
+            ),
+            Command::CreateTask {
+                title,
+                acceptance,
+                parent,
+                dependencies,
+            } => self.command_create_task(
+                title,
+                acceptance,
+                parent,
+                dependencies,
+            ),
+            Command::Assign {
+                task,
+                agent,
+                revision,
+            } => self.command_assign(task, agent, revision),
+            Command::Pause { task, revision } => {
+                self.command_pause(task, revision)
+            }
+            Command::Resume { task, revision } => {
+                self.command_resume(task, revision)
+            }
+            Command::Cancel {
+                task,
+                revision,
+                cascade,
+            } => self.command_cancel(task, revision, cascade),
+            Command::Handoff {
+                task,
+                agent,
+                revision,
+            } => self.command_handoff(task, agent, revision),
+            Command::Accept { task, revision } => {
+                self.command_accept(task, revision)
+            }
+            Command::Rework {
+                task,
+                revision,
+                instruction,
+            } => self.command_rework(task, revision, instruction),
+            _ => unreachable!("任务命令只经任务分派进入"),
+        }
+    }
+
+    /// 在当前 Agent 创建并分配显式任务。
+    ///
+    /// 预算在接受边缘冻结，附件、模型和任务记录都校验成功后才发布。
+    fn command_start_task(
+        &mut self,
+        agent: Id,
+        title: String,
+        acceptance: String,
+        budget: TaskBudget,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        let budget = budget.freeze(self.config.max_steps)?;
+        if !self.snapshot.agents.contains_key(&agent) {
+            return Err(Error::Unknown("agent".into()));
+        }
+        crate::attachments::validate_blocks(&blocks)?;
+        self.resolve_agent_model(agent)?;
+        self.task_model_ready(agent, None)?;
+        let task = self.insert_task(TaskDraft {
+            title,
+            acceptance,
+            parent: None,
+            dependencies: vec![],
+            budget: Some(budget),
+            blocks,
+        })?;
+        self.assign(task, agent);
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 创建带类型化附件的任务。
+    ///
+    /// 附件先经统一校验，任务记录完整写入后才发布一次变更。
+    fn command_create_task_with_content(
+        &mut self,
+        title: String,
+        acceptance: String,
+        parent: Option<Id>,
+        dependencies: Vec<Id>,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        crate::attachments::validate_blocks(&blocks)?;
+        let id = self.insert_task(TaskDraft {
+            title,
+            acceptance,
+            parent,
+            dependencies,
+            budget: None,
+            blocks,
+        })?;
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
+    /// 创建不含附件的显式任务。
+    ///
+    /// 任务草稿只经 [`Engine::insert_task`] 写入，成功后再发布变更。
+    fn command_create_task(
+        &mut self,
+        title: String,
+        acceptance: String,
+        parent: Option<Id>,
+        dependencies: Vec<Id>,
+    ) -> Result<Id> {
+        let id = self.insert_task(TaskDraft {
+            title,
+            acceptance,
+            parent,
+            dependencies,
+            budget: None,
+            blocks: vec![],
+        })?;
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
+    /// 按修订把任务分配给 Agent。
+    ///
+    /// 只有未分配、阻塞或暂停的任务可以重新归属，校验顺序不变。
+    fn command_assign(
+        &mut self,
+        task: Id,
+        agent: Id,
+        revision: u64,
+    ) -> Result<Id> {
+        let task_state = &self.check_revision(task, revision)?.state;
+        if !matches!(
+            task_state,
+            TaskState::Unassigned | TaskState::Blocked | TaskState::Paused
+        ) {
+            return Err(Error::InvalidTransition(
+                "task is already owned; use handoff".into(),
+            ));
+        }
+        self.check_agent(agent, task)?;
+        self.assign(task, agent);
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 请求暂停任务并排空当前 Run。
+    ///
+    /// 运行中的任务先写入暂停标记并请求取消，再进入 Pausing；排队
+    /// 或阻塞的任务直接标记暂停。
+    fn command_pause(&mut self, task: Id, revision: u64) -> Result<Id> {
+        let t = self.check_revision(task, revision)?;
+        if matches!(t.state, TaskState::Running | TaskState::AwaitingInput) {
+            let run = *t.attempts.last().unwrap();
+            if let Some(control) = self.controls.get_mut(&run) {
+                control.pause = true;
+                control.cancel.cancel();
+            }
+            self.snapshot.tasks.get_mut(&task).unwrap().state =
+                TaskState::Pausing;
+        } else if matches!(t.state, TaskState::Queued | TaskState::Blocked) {
+            self.snapshot.tasks.get_mut(&task).unwrap().state =
+                TaskState::Paused;
+        } else {
+            return Err(Error::InvalidTransition("cannot pause".into()));
+        }
+        self.snapshot.tasks.get_mut(&task).unwrap().revision += 1;
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 将暂停任务重新排队。
+    ///
+    /// 任务必须处于暂停态且有执行者，归属检查仍走统一入口。
+    fn command_resume(&mut self, task: Id, revision: u64) -> Result<Id> {
+        let t = self.check_revision(task, revision)?;
+        if t.state != TaskState::Paused {
+            return Err(Error::InvalidTransition("task not paused".into()));
+        }
+        let agent = t
+            .assigned
+            .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+        self.check_agent(agent, task)?;
+        self.assign(task, agent);
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 取消任务，可按命令要求级联其子任务。
+    ///
+    /// 修订号先经校验，取消本身由既有取消路径处理。
+    fn command_cancel(
+        &mut self,
+        task: Id,
+        revision: u64,
+        cascade: bool,
+    ) -> Result<Id> {
+        self.check_revision(task, revision)?;
+        self.cancel(task, cascade)?;
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 把任务移交给新的 Agent。
+    ///
+    /// 存在受控 Run 时只登记交接并请求取消旧 Run；否则立即重新
+    /// 分配。终态和待验收任务拒绝移交。
+    fn command_handoff(
+        &mut self,
+        task: Id,
+        agent: Id,
+        revision: u64,
+    ) -> Result<Id> {
+        let t = self.check_revision(task, revision)?;
+        if t.state.terminal() || t.state == TaskState::AwaitingReview {
+            return Err(Error::InvalidTransition(
+                "cannot handoff terminal task".into(),
+            ));
+        }
+        self.check_agent(agent, task)?;
+        if let Some(run) = self
+            .task_of(task)?
+            .attempts
+            .last()
+            .copied()
+            .filter(|r| self.controls.contains_key(r))
+        {
+            let control =
+                self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
+            control.handoff = Some(agent);
+            control.cancel.cancel();
+            let t =
+                self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
+            t.state = TaskState::Cancelling;
+            t.revision += 1;
+        } else {
+            self.assign(task, agent);
+        }
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 验收待人工检查的任务。
+    ///
+    /// 只有 AwaitingReview 状态可验收，成功后任务进入 Completed。
+    fn command_accept(&mut self, task: Id, revision: u64) -> Result<Id> {
+        if self.check_revision(task, revision)?.state
+            != TaskState::AwaitingReview
+        {
+            return Err(Error::InvalidTransition(
+                "task not awaiting review".into(),
+            ));
+        }
+        let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
+        t.state = TaskState::Completed;
+        t.revision += 1;
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 对待验收、失败或中断的任务追加返工要求并重新调度。
+    ///
+    /// 返工正文只追加到任务标题，不作为系统权限授予。
+    fn command_rework(
+        &mut self,
+        task: Id,
+        revision: u64,
+        instruction: String,
+    ) -> Result<Id> {
+        let t = self.check_revision(task, revision)?;
+        if !matches!(
+            t.state,
+            TaskState::AwaitingReview
+                | TaskState::Failed
+                | TaskState::Interrupted
+        ) {
+            return Err(Error::InvalidTransition("cannot rework".into()));
+        }
+        let agent = t
+            .assigned
+            .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+        self.check_agent(agent, task)?;
+        self.snapshot
+            .tasks
+            .get_mut(&task)
+            .unwrap()
+            .title
+            .push_str(&format!("\nRework: {instruction}"));
+        self.assign(task, agent);
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// Agent 命令的子分派入口。
+    ///
+    /// 顶层入口只按领域转交，这里再把字段拆给具体 Agent 命令；各命令
+    /// 保持原有的校验、状态修改与发布顺序。
+    fn command_agent(&mut self, command: Command) -> Result<Id> {
+        match command {
+            Command::SetSupervisor { agent, enabled } => {
+                self.command_set_supervisor(agent, enabled)
+            }
+            Command::CreateAgent {
+                name,
+                role,
+                model,
+                workspace,
+            } => self.command_create_agent(name, role, model, workspace),
+            Command::CreateExternalAgent {
+                name,
+                role,
+                backend,
+                workspace,
+            } => self
+                .command_create_external_agent(name, role, backend, workspace),
+            Command::SetAgentEnabled { agent, enabled } => {
+                self.command_set_agent_enabled(agent, enabled)
+            }
+            Command::ChangeModel { agent, model } => {
+                self.command_change_model(agent, model)
+            }
+            Command::CancelCurrent { agent } => {
+                self.command_cancel_current(agent)
+            }
+            _ => unreachable!("Agent命令只经Agent分派进入"),
+        }
+    }
+
+    /// 标记或取消 Agent 的全局主管身份。
+    ///
+    /// 只接受已登记 Agent；先移除旧标记再按需追加，最后发布变更。
+    fn command_set_supervisor(
+        &mut self,
+        agent: Id,
+        enabled: bool,
+    ) -> Result<Id> {
+        if !self.snapshot.agents.contains_key(&agent) {
+            return Err(Error::Unknown("agent".into()));
+        }
+        self.snapshot.supervisors.retain(|id| *id != agent);
+        if enabled {
+            self.snapshot.supervisors.push(agent);
+        }
+        self.publish(EventKind::Changed);
+        Ok(agent)
+    }
+
+    /// 创建新的 Agent、会话和可选模型选择记录。
+    ///
+    /// 角色、名称、工作区和模型都校验完成后再写入快照并发布。
+    fn command_create_agent(
+        &mut self,
+        name: String,
+        role: String,
+        model: String,
+        workspace: PathBuf,
+    ) -> Result<Id> {
+        if !self.snapshot.roles.contains_key(&role)
+            || name.trim().is_empty()
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::Configuration(
+                "unknown role or invalid agent name".into(),
+            ));
+        }
+        let workspace = workspace_root(&workspace)?;
+        let choice = self.select_model(Some(&model));
+        let model = match &choice {
+            Ok(choice) => choice.resolved.clone(),
+            Err(Error::NoAvailableModel) => String::new(),
+            Err(error) => return Err(error.clone()),
+        };
+        let session = self.id();
+        let id = self.id();
+        if let Ok(choice) = choice {
+            self.record_model_choice(id, choice);
+        }
+        self.snapshot.sessions.insert(
+            session,
+            Session {
+                recovery: RecoveryState {
+                    project: ProjectIdentity::session_workspace(&workspace),
+                    ..Default::default()
+                },
+                id: session,
+                messages: vec![],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        self.snapshot.agents.insert(
+            id,
+            Agent {
+                backend: None,
+                id,
+                name,
+                role,
+                model,
+                workspace,
+                session,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
+        );
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
+    /// 创建由外部执行提供者驱动的 Agent。
+    ///
+    /// 先确认执行组件已装配，再复用普通创建分支并清空模型绑定。
+    fn command_create_external_agent(
+        &mut self,
+        name: String,
+        role: String,
+        backend: String,
+        workspace: PathBuf,
+    ) -> Result<Id> {
+        if backend.is_empty() || backend.len() > 128 {
+            return Err(Error::Configuration("外部执行提供者键无效".into()));
+        }
+        self.client
+            .application()
+            .interfaces()
+            .describe(crate::components::execution::INTERFACE)
+            .map_err(|_| Error::Configuration("外部执行组件尚未装配".into()))?;
+        let id = self.command(Command::CreateAgent {
+            name,
+            role,
+            model: String::new(),
+            workspace,
+        })?;
+        let agent = self.snapshot.agents.get_mut(&id).unwrap();
+        agent.backend = Some(backend);
+        agent.model.clear();
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
+    /// 控制是否调度 Agent 的新任务。
+    ///
+    /// 禁用时先递增修订号，再取消其尚未进入终态和待验收的任务。
+    fn command_set_agent_enabled(
+        &mut self,
+        agent: Id,
+        enabled: bool,
+    ) -> Result<Id> {
+        let a = self
+            .snapshot
+            .agents
+            .get_mut(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        a.enabled = enabled;
+        a.revision += 1;
+        if !enabled {
+            let tasks = self
+                .snapshot
+                .tasks
+                .values()
+                .filter(|t| {
+                    t.assigned == Some(agent)
+                        && !t.state.terminal()
+                        && t.state != TaskState::AwaitingReview
+                })
+                .map(|t| t.id)
+                .collect::<Vec<_>>();
+            for task in tasks {
+                self.cancel(task, true)?;
+            }
+        }
+        self.publish(EventKind::Changed);
+        Ok(agent)
+    }
+
+    /// 切换 Agent 的模型绑定。
+    ///
+    /// 外部 Agent 和运行中的 Agent 拒绝切换；模型变化才递增修订号，
+    /// 选择记录始终写入。
+    fn command_change_model(&mut self, agent: Id, model: String) -> Result<Id> {
+        if self
+            .snapshot
+            .agents
+            .get(&agent)
+            .is_some_and(|agent| agent.backend.is_some())
+        {
+            return Err(Error::InvalidTransition(
+                "外部Agent模型属于其ACP会话".into(),
+            ));
+        }
+        let choice = self.select_model(Some(&model))?;
+        let a = self
+            .snapshot
+            .agents
+            .get_mut(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        if a.current.is_some() {
+            return Err(Error::InvalidTransition(
+                "切换模型须等待当前Run结束".into(),
+            ));
+        }
+        if a.model != choice.resolved {
+            a.model = choice.resolved.clone();
+            a.revision += 1;
+        }
+        self.record_model_choice(agent, choice);
+        self.publish(EventKind::Changed);
+        Ok(agent)
+    }
+
+    /// 请求取消 Agent 当前 Run。
+    ///
+    /// 命令只登记取消并发布变更，Run 的真实结束仍由后续事件确认。
+    fn command_cancel_current(&mut self, agent: Id) -> Result<Id> {
+        let task = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .and_then(|a| a.current)
+            .ok_or_else(|| {
+                Error::InvalidTransition("agent has no active run".into())
+            })?;
+        self.cancel(task, false)?;
+        self.publish(EventKind::Changed);
+        Ok(task)
+    }
+
+    /// 实时角色与角色提示词更新命令。
+    ///
+    /// 提示词更新先比较完整角色并检查大小上限，角色更新先校验名称
+    /// 与已解析正文，之后才进入既有更新路径。
+    fn command_role(&mut self, command: Command) -> Result<Id> {
+        match command {
+            Command::UpdateRolePrompt {
+                role,
+                expected,
+                prompt,
+            } => {
+                let current =
+                    self.snapshot.roles.get(&role).ok_or_else(|| {
+                        Error::Unknown(format!("role:{role}"))
+                    })?;
+                if expected.name != role || current != &expected {
+                    return Err(Error::InvalidTransition(
+                        "角色提示词修订冲突，原值保留".into(),
+                    ));
+                }
+                if prompt.len() > 2 * 1024 * 1024 {
+                    return Err(Error::InvalidArguments(
+                        "角色提示词超过2MiB".into(),
+                    ));
+                }
+                self.update_role_prompt(&role, prompt)
+            }
+            Command::UpdateRole(role) => {
+                role.validate()?;
+                if role.system_prompt.trim().is_empty() {
+                    return Err(Error::Configuration(
+                        "resolve prompt file before role update".into(),
+                    ));
+                }
+                self.update_inherited_role(role)
+            }
+            _ => unreachable!("角色命令只经角色分派进入"),
+        }
+    }
+
+    /// 能力、Provider 与默认模型的登记命令。
+    ///
+    /// 能力批准成功后才写入授权快照；Provider 注册先核对声明与
+    /// 已装配接口，再刷新模型客户端和提示词层。
+    fn command_registry(&mut self, command: Command) -> Result<Id> {
+        match command {
             Command::ApproveCapability { name, revision } => {
                 let grant = self.capabilities.grant(&name, revision)?;
                 self.capabilities.approve(&name, revision)?;
@@ -263,26 +894,6 @@ impl Engine {
                 self.snapshot.default_model_source = "runtime".into();
                 self.publish(EventKind::Changed);
                 Ok(0)
-            }
-            Command::SetThinking { agent, thinking } => {
-                self.set_thinking(agent, thinking)
-            }
-            Command::SetYolo { scope, enabled } => {
-                self.set_yolo(scope, enabled)
-            }
-            Command::ReplacePermissions { scope, rules } => {
-                self.replace_permissions(scope, rules)
-            }
-            Command::AddApprovalRule {
-                scope,
-                tool,
-                pattern,
-            } => self.add_approval_rule(scope, tool, pattern),
-            Command::RemoveApprovalRule { scope, id } => {
-                self.remove_approval_rule(scope, Some(id))
-            }
-            Command::ClearApprovalRules { scope } => {
-                self.remove_approval_rule(scope, None)
             }
             Command::RegisterProvider(provider) => {
                 let provider = *provider;
@@ -329,6 +940,16 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(0)
             }
+            _ => unreachable!("登记命令只经登记分派进入"),
+        }
+    }
+
+    /// 上下文重建与 Historian 启动命令。
+    ///
+    /// 重建取消在途 Historian 并重置派生投影；压缩只启动后台任务，
+    /// 不在命令内等待生成结果。
+    fn command_context(&mut self, command: Command) -> Result<Id> {
+        match command {
             Command::RebuildContext { agent } => {
                 let a = self
                     .snapshot
@@ -349,439 +970,6 @@ impl Engine {
                 }
                 s.recovery.reset_projection();
                 s.context_revision += 1;
-                self.publish(EventKind::Changed);
-                Ok(agent)
-            }
-            Command::FlushContext { agent } => self.flush_context(agent),
-            Command::CancelCurrent { agent } => {
-                let task = self
-                    .snapshot
-                    .agents
-                    .get(&agent)
-                    .and_then(|a| a.current)
-                    .ok_or_else(|| {
-                        Error::InvalidTransition(
-                            "agent has no active run".into(),
-                        )
-                    })?;
-                self.cancel(task, false)?;
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::CreateWorkspace { .. } => Err(Error::InvalidTransition(
-                "workspace operation must go through Client".into(),
-            )),
-            Command::CreateAgent {
-                name,
-                role,
-                model,
-                workspace,
-            } => {
-                if !self.snapshot.roles.contains_key(&role)
-                    || name.trim().is_empty()
-                    || name.chars().any(char::is_control)
-                {
-                    return Err(Error::Configuration(
-                        "unknown role or invalid agent name".into(),
-                    ));
-                }
-                let workspace = workspace_root(&workspace)?;
-                let choice = self.select_model(Some(&model));
-                let model = match &choice {
-                    Ok(choice) => choice.resolved.clone(),
-                    Err(Error::NoAvailableModel) => String::new(),
-                    Err(error) => return Err(error.clone()),
-                };
-                let session = self.id();
-                let id = self.id();
-                if let Ok(choice) = choice {
-                    self.record_model_choice(id, choice);
-                }
-                self.snapshot.sessions.insert(
-                    session,
-                    Session {
-                        recovery: RecoveryState {
-                            project: ProjectIdentity::session_workspace(
-                                &workspace,
-                            ),
-                            ..Default::default()
-                        },
-                        id: session,
-                        messages: vec![],
-                        summaries: vec![],
-                        context_tokens: 0,
-                        context_revision: 0,
-                    },
-                );
-                self.snapshot.agents.insert(
-                    id,
-                    Agent {
-                        backend: None,
-                        id,
-                        name,
-                        role,
-                        model,
-                        workspace,
-                        session,
-                        current: None,
-                        queue: vec![],
-                        revision: 0,
-                        enabled: true,
-                    },
-                );
-                self.publish(EventKind::Changed);
-                Ok(id)
-            }
-            Command::CreateExternalAgent {
-                name,
-                role,
-                backend,
-                workspace,
-            } => {
-                if backend.is_empty() || backend.len() > 128 {
-                    return Err(Error::Configuration(
-                        "外部执行提供者键无效".into(),
-                    ));
-                }
-                self.client
-                    .application()
-                    .interfaces()
-                    .describe(crate::components::execution::INTERFACE)
-                    .map_err(|_| {
-                        Error::Configuration("外部执行组件尚未装配".into())
-                    })?;
-                let id = self.command(Command::CreateAgent {
-                    name,
-                    role,
-                    model: String::new(),
-                    workspace,
-                })?;
-                let agent = self.snapshot.agents.get_mut(&id).unwrap();
-                agent.backend = Some(backend);
-                agent.model.clear();
-                self.publish(EventKind::Changed);
-                Ok(id)
-            }
-            Command::CreateTaskWithContent {
-                title,
-                acceptance,
-                parent,
-                dependencies,
-                blocks,
-            } => {
-                crate::attachments::validate_blocks(&blocks)?;
-                let id = self.insert_task(TaskDraft {
-                    title,
-                    acceptance,
-                    parent,
-                    dependencies,
-                    budget: None,
-                    blocks,
-                })?;
-                self.publish(EventKind::Changed);
-                Ok(id)
-            }
-            Command::CreateTask {
-                title,
-                acceptance,
-                parent,
-                dependencies,
-            } => {
-                let id = self.insert_task(TaskDraft {
-                    title,
-                    acceptance,
-                    parent,
-                    dependencies,
-                    budget: None,
-                    blocks: vec![],
-                })?;
-                self.publish(EventKind::Changed);
-                Ok(id)
-            }
-            Command::Assign {
-                task,
-                agent,
-                revision,
-            } => {
-                let task_state = &self.check_revision(task, revision)?.state;
-                if !matches!(
-                    task_state,
-                    TaskState::Unassigned
-                        | TaskState::Blocked
-                        | TaskState::Paused
-                ) {
-                    return Err(Error::InvalidTransition(
-                        "task is already owned; use handoff".into(),
-                    ));
-                }
-                self.check_agent(agent, task)?;
-                self.assign(task, agent);
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Pause { task, revision } => {
-                let t = self.check_revision(task, revision)?;
-                if matches!(
-                    t.state,
-                    TaskState::Running | TaskState::AwaitingInput
-                ) {
-                    let run = *t.attempts.last().unwrap();
-                    if let Some(control) = self.controls.get_mut(&run) {
-                        control.pause = true;
-                        control.cancel.cancel();
-                    }
-                    self.snapshot.tasks.get_mut(&task).unwrap().state =
-                        TaskState::Pausing;
-                } else if matches!(
-                    t.state,
-                    TaskState::Queued | TaskState::Blocked
-                ) {
-                    self.snapshot.tasks.get_mut(&task).unwrap().state =
-                        TaskState::Paused;
-                } else {
-                    return Err(Error::InvalidTransition(
-                        "cannot pause".into(),
-                    ));
-                }
-                self.snapshot.tasks.get_mut(&task).unwrap().revision += 1;
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Resume { task, revision } => {
-                let t = self.check_revision(task, revision)?;
-                if t.state != TaskState::Paused {
-                    return Err(Error::InvalidTransition(
-                        "task not paused".into(),
-                    ));
-                }
-                let agent = t.assigned.ok_or_else(|| {
-                    Error::InvalidTransition("unassigned".into())
-                })?;
-                self.check_agent(agent, task)?;
-                self.assign(task, agent);
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Cancel {
-                task,
-                revision,
-                cascade,
-            } => {
-                self.check_revision(task, revision)?;
-                self.cancel(task, cascade)?;
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Handoff {
-                task,
-                agent,
-                revision,
-            } => {
-                let t = self.check_revision(task, revision)?;
-                if t.state.terminal() || t.state == TaskState::AwaitingReview {
-                    return Err(Error::InvalidTransition(
-                        "cannot handoff terminal task".into(),
-                    ));
-                }
-                self.check_agent(agent, task)?;
-                if let Some(run) = self
-                    .task_of(task)?
-                    .attempts
-                    .last()
-                    .copied()
-                    .filter(|r| self.controls.contains_key(r))
-                {
-                    let control =
-                        self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
-                    control.handoff = Some(agent);
-                    control.cancel.cancel();
-                    let t = self
-                        .snapshot
-                        .tasks
-                        .get_mut(&task)
-                        .ok_or(Error::Cancelled)?;
-                    t.state = TaskState::Cancelling;
-                    t.revision += 1;
-                } else {
-                    self.assign(task, agent);
-                }
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Accept { task, revision } => {
-                if self.check_revision(task, revision)?.state
-                    != TaskState::AwaitingReview
-                {
-                    return Err(Error::InvalidTransition(
-                        "task not awaiting review".into(),
-                    ));
-                }
-                let t = self
-                    .snapshot
-                    .tasks
-                    .get_mut(&task)
-                    .ok_or(Error::Cancelled)?;
-                t.state = TaskState::Completed;
-                t.revision += 1;
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Rework {
-                task,
-                revision,
-                instruction,
-            } => {
-                let t = self.check_revision(task, revision)?;
-                if !matches!(
-                    t.state,
-                    TaskState::AwaitingReview
-                        | TaskState::Failed
-                        | TaskState::Interrupted
-                ) {
-                    return Err(Error::InvalidTransition(
-                        "cannot rework".into(),
-                    ));
-                }
-                let agent = t.assigned.ok_or_else(|| {
-                    Error::InvalidTransition("unassigned".into())
-                })?;
-                self.check_agent(agent, task)?;
-                self.snapshot
-                    .tasks
-                    .get_mut(&task)
-                    .unwrap()
-                    .title
-                    .push_str(&format!("\nRework: {instruction}"));
-                self.assign(task, agent);
-                self.publish(EventKind::Changed);
-                Ok(task)
-            }
-            Command::Answer {
-                interaction,
-                answer,
-            } => self.answer(interaction, answer),
-            Command::Send {
-                from,
-                to,
-                task,
-                reply_to,
-                text,
-            } => {
-                if !self.snapshot.agents.contains_key(&from)
-                    || !self.snapshot.agents.contains_key(&to)
-                    || text.trim().is_empty()
-                {
-                    return Err(Error::InvalidArguments(
-                        "invalid mailbox target/message".into(),
-                    ));
-                }
-                if reply_to.is_some_and(|id| {
-                    !self
-                        .snapshot
-                        .mail
-                        .iter()
-                        .any(|m| m.id == id && m.from == to && m.to == from)
-                }) {
-                    return Err(Error::InvalidArguments(
-                        "invalid reply association".into(),
-                    ));
-                }
-                let id = self.id();
-                self.snapshot.mail.push(Mail {
-                    id,
-                    from,
-                    to,
-                    task,
-                    reply_to,
-                    text,
-                });
-                self.publish(EventKind::Changed);
-                Ok(id)
-            }
-            Command::SetAgentEnabled { agent, enabled } => {
-                let a = self
-                    .snapshot
-                    .agents
-                    .get_mut(&agent)
-                    .ok_or_else(|| Error::Unknown("agent".into()))?;
-                a.enabled = enabled;
-                a.revision += 1;
-                if !enabled {
-                    let tasks = self
-                        .snapshot
-                        .tasks
-                        .values()
-                        .filter(|t| {
-                            t.assigned == Some(agent)
-                                && !t.state.terminal()
-                                && t.state != TaskState::AwaitingReview
-                        })
-                        .map(|t| t.id)
-                        .collect::<Vec<_>>();
-                    for task in tasks {
-                        self.cancel(task, true)?;
-                    }
-                }
-                self.publish(EventKind::Changed);
-                Ok(agent)
-            }
-            Command::UpdateRolePrompt {
-                role,
-                expected,
-                prompt,
-            } => {
-                let current =
-                    self.snapshot.roles.get(&role).ok_or_else(|| {
-                        Error::Unknown(format!("role:{role}"))
-                    })?;
-                if expected.name != role || current != &expected {
-                    return Err(Error::InvalidTransition(
-                        "角色提示词修订冲突，原值保留".into(),
-                    ));
-                }
-                if prompt.len() > 2 * 1024 * 1024 {
-                    return Err(Error::InvalidArguments(
-                        "角色提示词超过2MiB".into(),
-                    ));
-                }
-                self.update_role_prompt(&role, prompt)
-            }
-            Command::UpdateRole(role) => {
-                role.validate()?;
-                if role.system_prompt.trim().is_empty() {
-                    return Err(Error::Configuration(
-                        "resolve prompt file before role update".into(),
-                    ));
-                }
-                self.update_inherited_role(role)
-            }
-            Command::ChangeModel { agent, model } => {
-                if self
-                    .snapshot
-                    .agents
-                    .get(&agent)
-                    .is_some_and(|agent| agent.backend.is_some())
-                {
-                    return Err(Error::InvalidTransition(
-                        "外部Agent模型属于其ACP会话".into(),
-                    ));
-                }
-                let choice = self.select_model(Some(&model))?;
-                let a = self
-                    .snapshot
-                    .agents
-                    .get_mut(&agent)
-                    .ok_or_else(|| Error::Unknown("agent".into()))?;
-                if a.current.is_some() {
-                    return Err(Error::InvalidTransition(
-                        "切换模型须等待当前Run结束".into(),
-                    ));
-                }
-                if a.model != choice.resolved {
-                    a.model = choice.resolved.clone();
-                    a.revision += 1;
-                }
-                self.record_model_choice(agent, choice);
                 self.publish(EventKind::Changed);
                 Ok(agent)
             }
@@ -861,19 +1049,83 @@ impl Engine {
                 });
                 Ok(agent)
             }
-            Command::LoadLua(_) => Err(Error::InvalidArguments(
-                "语言工具须经宿主异步准备入口加载".into(),
-            )),
-            Command::UnloadTool { name } => {
-                self.registrations
-                    .remove(&name)
-                    .ok_or_else(|| Error::Unknown(name.clone()))?;
-                self.snapshot.lua_tools.retain(|d| d.name != name);
-                self.publish(EventKind::Changed);
-                Ok(0)
-            }
+            _ => unreachable!("上下文命令只经上下文分派进入"),
         }
     }
+
+    /// 工作区创建必须经宿主 Client 完成。
+    ///
+    /// 管理命令通道不持有工作区路径的信任边界，直接拒绝。
+    fn command_create_workspace(&self) -> Result<Id> {
+        Err(Error::InvalidTransition(
+            "workspace operation must go through Client".into(),
+        ))
+    }
+
+    /// 拒绝经命令通道同步加载语言工具。
+    ///
+    /// 语言后端准备需要异步入口，管理命令只返回明确错误。
+    fn command_load_lua(&self) -> Result<Id> {
+        Err(Error::InvalidArguments(
+            "语言工具须经宿主异步准备入口加载".into(),
+        ))
+    }
+
+    /// 撤销工具当前注册代次并清理快照中的声明。
+    ///
+    /// 未登记的工具名按未知实体拒绝，成功时发布一次变更。
+    fn command_unload_tool(&mut self, name: String) -> Result<Id> {
+        self.registrations
+            .remove(&name)
+            .ok_or_else(|| Error::Unknown(name.clone()))?;
+        self.snapshot.lua_tools.retain(|d| d.name != name);
+        self.publish(EventKind::Changed);
+        Ok(0)
+    }
+
+    /// 发送 Agent 间数据邮件。
+    ///
+    /// 收发双方、正文和回复关联都经校验后才写入快照并发布。
+    fn command_send(
+        &mut self,
+        from: Id,
+        to: Id,
+        task: Option<Id>,
+        reply_to: Option<Id>,
+        text: String,
+    ) -> Result<Id> {
+        if !self.snapshot.agents.contains_key(&from)
+            || !self.snapshot.agents.contains_key(&to)
+            || text.trim().is_empty()
+        {
+            return Err(Error::InvalidArguments(
+                "invalid mailbox target/message".into(),
+            ));
+        }
+        if reply_to.is_some_and(|id| {
+            !self
+                .snapshot
+                .mail
+                .iter()
+                .any(|m| m.id == id && m.from == to && m.to == from)
+        }) {
+            return Err(Error::InvalidArguments(
+                "invalid reply association".into(),
+            ));
+        }
+        let id = self.id();
+        self.snapshot.mail.push(Mail {
+            id,
+            from,
+            to,
+            task,
+            reply_to,
+            text,
+        });
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
     pub(crate) fn answer(&mut self, id: Id, answer: String) -> Result<Id> {
         let i = self
             .snapshot
