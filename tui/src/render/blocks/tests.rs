@@ -59,6 +59,13 @@ fn card_and_table_adapters_do_not_split_graphemes_at_semantic_style_boundaries()
 #[test]
 fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
     let block = card("中文abc👩‍💻xyz");
+    let theme = crate::components::theme_provider::default_theme()
+        .compile(0)
+        .unwrap();
+    let expected_background = theme
+        .style("user.surface")
+        .bg
+        .expect("user.surface必须声明背景");
     for width in [1, 2, 3, 8, 15, 60] {
         let lines = layout_block(&block, width);
         let padding = 1u16.min(width.saturating_sub(1) / 2);
@@ -70,22 +77,75 @@ fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
         let area = Rect::new(0, 0, width, lines.len() as u16);
         let mut layout = crate::render::wrapped::WrappedLines::default();
         layout.update(1, width, &lines).unwrap();
-        let cells = layout.paint(
-            area,
-            0,
-            0,
-            &crate::components::theme_provider::default_theme()
-                .compile(0)
-                .unwrap(),
-        );
+        let cells = layout.paint(area, 0, 0, &theme);
         for y in 0..area.height {
             for x in 0..width {
                 assert_eq!(
                     cells[(x, y)].bg,
-                    Color::Rgb(24, 24, 37),
+                    expected_background,
                     "width={width},x={x},y={y}"
                 );
             }
+        }
+    }
+}
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+    #[test]
+    fn card_background_follows_injected_semantic_group(
+        red in 0u8..=255,
+        green in 0u8..=255,
+        blue in 0u8..=255,
+        user_surface in proptest::bool::ANY,
+        width in 1u16..=64,
+    ) {
+        use crate::scene::highlight::{Assignment, Theme};
+
+        let (group, other_group) = if user_surface {
+            ("user.surface", "tool.surface")
+        } else {
+            ("tool.surface", "user.surface")
+        };
+        let expected_background = Color::Rgb(red, green, blue);
+        let mut theme = Theme::default();
+        // 两组使用不同背景，捕获误用另一语义组的情况。
+        for (name, r) in [(group, red), (other_group, red ^ 0xff)] {
+            theme.groups.insert(name.into(), Assignment::Style {
+                foreground: None,
+                background: Some(format!("#{r:02x}{green:02x}{blue:02x}")),
+                add: vec![],
+                remove: vec![],
+            });
+        }
+        let theme = theme.compile(0).unwrap();
+        let source = "中文abc👩‍💻xyz";
+        let block = NativeBlock {
+            card: Some((Style::group(group), 1)),
+            ..card(source)
+        };
+        let lines = layout_block(&block, width);
+        proptest::prop_assert!(
+            lines.iter().all(|line| line.width() <= width as usize)
+        );
+        let mut layout = crate::render::wrapped::WrappedLines::default();
+        layout.update(1, width, &lines).unwrap();
+        let area = Rect::new(0, 0, width, lines.len() as u16);
+        let cells = layout.paint(area, 0, 0, &theme);
+        for y in 0..area.height {
+            for x in 0..width {
+                proptest::prop_assert_eq!(
+                    cells[(x, y)].bg,
+                    expected_background,
+                    "group={},width={},x={},y={}", group, width, x, y
+                );
+            }
+        }
+        let padding = 1u16.min(width.saturating_sub(1) / 2);
+        if width - padding * 2 >= 2 {
+            let rendered = cells.content.iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            proptest::prop_assert_eq!(rendered.replace(' ', ""), source);
         }
     }
 }
@@ -218,19 +278,20 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
     let lines = layout_block(&native.blocks[0], 20);
     let mut layout = crate::render::wrapped::WrappedLines::default();
     layout.update(1, 20, &lines).unwrap();
-    let cells = layout.paint(
-        Rect::new(0, 0, 20, lines.len() as u16),
-        0,
-        0,
-        &crate::components::theme_provider::default_theme()
-            .compile(0)
-            .unwrap(),
-    );
+    let theme = crate::components::theme_provider::default_theme()
+        .compile(0)
+        .unwrap();
+    let expected_background = theme
+        .style("tool.surface")
+        .bg
+        .expect("tool.surface必须声明背景");
+    let cells =
+        layout.paint(Rect::new(0, 0, 20, lines.len() as u16), 0, 0, &theme);
     assert!(
         cells
             .content
             .iter()
-            .all(|cell| cell.bg == Color::Rgb(49, 50, 68))
+            .all(|cell| cell.bg == expected_background)
     );
     if let DocumentBlock::Card { blocks, .. } = &mut document.blocks[0]
         && let DocumentBlock::Table { rows, .. } = &mut blocks[0]
