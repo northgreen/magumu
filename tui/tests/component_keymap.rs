@@ -143,23 +143,30 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
 
     async fn scenario() {
         let (app, desktop, _dir) = setup().await;
-        let actions = app.provider("ui.actions/v2").await.unwrap().unwrap();
+        let actions = app.provider("ui.actions/v3").await.unwrap().unwrap();
         let keymaps = app.provider("ui.keymaps/v2").await.unwrap().unwrap();
         assert_ne!(actions.fiber, keymaps.fiber);
         let mut loader = Loader::new(app.executor(), app.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local buffer=ctx:require('ui.desktop/v3'):attach('test.keys','LocalKeys')
-            local actions=ctx:require('ui.actions/v2')
-            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{invoke=function(args)
-                local invocation=args[1]
-                assert(invocation.action=='example.probe' and invocation.buffer~=nil)
-                buffer:update(buffer:revision(),'LOCAL_ACTION_EXECUTED')
-                return '动作完成'
-            end})
-            p.call(actions,'ui.actions/v2','register',{{
-                id='example.probe',description='测试动作',
+            local desktop=ctx:require('ui.desktop/v3')
+            local buffer=desktop:attach('test.keys','LocalKeys')
+            local actions=ctx:require('ui.actions/v3')
+            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{
+                invoke=function(args)
+                    local invocation=args[1]
+                    assert(invocation.action=='example.probe'
+                        and invocation.buffer~=nil)
+                    buffer:update(buffer:revision(),'LOCAL_ACTION_EXECUTED')
+                    return '动作完成'
+                end,
+            })
+            p.call(actions,'ui.actions/v3','register',{{
+                id='example.probe',
+                name='测试动作',
+                scope='window',
+                description='测试动作',
                 version=1,parameters={kind='Dynamic'},
             },handler})
             local changed_motion=pcall(function()
@@ -195,7 +202,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 name: "buffer-keymap".into(),
                 backend: "lua".into(),
                 source: support::lua(source),
-                inject: vec!["ui.desktop/v3".into(), "ui.actions/v2".into()],
+                inject: vec!["ui.desktop/v3".into(), "ui.actions/v3".into()],
                 provide: vec![],
             })
             .unwrap();

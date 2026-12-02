@@ -34,21 +34,30 @@ async fn scenario() {
     loader.backend("lua", composition_lua::LuaJit).unwrap();
     let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local buffer=ctx:require('ui.desktop/v3'):attach('test.node.action','NODE ACTION')
+            local desktop=ctx:require('ui.desktop/v3')
+            local buffer=desktop:attach('test.node.action','NODE ACTION')
             local surface=buffer:surface()
-            local actions=ctx:require('ui.actions/v2')
+            local actions=ctx:require('ui.actions/v3')
             local calls=0
-            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{invoke=function(args)
-                local request=args[1]
-                calls=calls+1
-                assert(request.action=='example.node' and tostring(request.version)=='1')
-                assert(tostring(request.node.value.node)=='1' and tostring(request.node.value.revision)=='1')
-                assert(request.window~=nil and request.buffer~=nil and request.arguments=='accepted')
-                buffer:update(buffer:revision(),'NODE_CLICK_RESULT')
-                return 'NODE_CLICK_DONE_'..calls
-            end})
-            p.call(actions,'ui.actions/v2','register',{{
-                id='example.node',description='节点动作',
+            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{
+                invoke=function(args)
+                    local request=args[1]
+                    calls=calls+1
+                    assert(request.action=='example.node'
+                        and tostring(request.version)=='1')
+                    assert(tostring(request.node.value.node)=='1'
+                        and tostring(request.node.value.revision)=='1')
+                    assert(request.window~=nil and request.buffer~=nil
+                        and request.arguments=='accepted')
+                    buffer:update(buffer:revision(),'NODE_CLICK_RESULT')
+                    return 'NODE_CLICK_DONE_'..calls
+                end,
+            })
+            p.call(actions,'ui.actions/v3','register',{{
+                id='example.node',
+                name='节点动作',
+                scope='window',
+                description='节点动作',
                 version=1,parameters={kind='String'},
             },handler})
             local function update(action,version,value)
@@ -62,9 +71,15 @@ async fn scenario() {
                     edits={{op='put',node=node},{op='root',id=1}},
                 }})
             end
-            assert(not pcall(function()update('ui.quit',1,'accepted')end),'节点不能借用宿主动作')
-            assert(not pcall(function()update('example.node',2,'accepted')end),'公开版本必须匹配')
-            assert(not pcall(function()update('example.node',1,123)end),'动作参数必须按Schema校验')
+            assert(not pcall(function()
+                update('ui.quit',1,'accepted')
+            end),'节点不能借用宿主动作')
+            assert(not pcall(function()
+                update('example.node',2,'accepted')
+            end),'公开版本必须匹配')
+            assert(not pcall(function()
+                update('example.node',1,123)
+            end),'动作参数必须按Schema校验')
             update('example.node',1,'accepted')
             buffer:open(false)
         end"#;
@@ -73,7 +88,7 @@ async fn scenario() {
             name: "node.action".into(),
             backend: "lua".into(),
             source: support::lua(source),
-            inject: vec!["ui.desktop/v3".into(), "ui.actions/v2".into()],
+            inject: vec!["ui.desktop/v3".into(), "ui.actions/v3".into()],
             provide: vec![],
         })
         .unwrap();
