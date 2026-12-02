@@ -441,7 +441,7 @@ impl Tools {
                     output: json!({"type":"object"}),
                     generation: 0,
                     permission,
-                    parallel: name != "fs.patch" && name != "process.exec",
+                    parallel: true,
                 },
                 Builtin(name, store.clone(), self.application.clone(), Rc::default()),
             )?;

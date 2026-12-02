@@ -8,6 +8,25 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Notify, mpsc};
+
+#[test]
+fn builtin_patch_and_process_allow_parallel_without_changing_permissions() {
+    let directory = tempfile::tempdir().unwrap();
+    let tools = Tools::default();
+    let _registrations = tools.builtins_with_attachments(
+        AttachmentStore::new(directory.path().join("attachments")),
+    ).unwrap();
+    let snapshot = tools.snapshot();
+    for (name, permission) in [
+        ("fs.patch", Permission::Write),
+        ("process.exec", Permission::Execute),
+    ] {
+        let spec = snapshot.iter().find(|spec| spec.name == name).unwrap();
+        assert!(spec.parallel, "{name}应允许批次并行");
+        assert_eq!(spec.permission, permission);
+    }
+}
+
 struct Rendezvous(Rc<Cell<usize>>, Rc<tokio::sync::Notify>);
 impl Tool for Rendezvous {
     fn execute(
