@@ -29,7 +29,7 @@
 
 - 阶段六：HANDOFF 点名的六个最严重函数已全部拆分；按 120 行阈值
   仍有约 74 个长函数
-- 阶段七：行宽报告仍有约 2980 行，主要在 Markdown、Python 和不可
+- 阶段七：行宽报告仍有约 2960 行，主要在 Markdown、Python 和不可
   格式化的 Rust 字符串/注释
 - 阶段三：`vcs-provider`、`tui/diagram`、Windows ACP worker 仍各有一处
   同步忙等，需要结合调用边界改异步或条件变量
