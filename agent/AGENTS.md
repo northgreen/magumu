@@ -53,7 +53,10 @@
   独立于模型，真实Worker/Run/lease和资源监控保持。acp.bridge只作宿主权限决定，
   远端工具状态标记remote_reported。Config.external_agents声明受信argv与环境引用
 - `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
-- `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
+- `runner/worker.rs`与`runner/tool_batch.rs`：协调器之外的模型工具循环与有界
+  模型事件。同批调用按序准备，默认并发执行、全部排空后按原序回填；
+  `tool_execution: sequential`或任一工具`parallel: false`使整批串行。
+  权限及工作区锁独立检查；取消仍补齐已提交调用的结果配对。
 - 普通模型投影按实际请求连接域过滤异域replay，切模型、超时转移和工具后
   恢复原模型均保留同域状态与可移植工具配对；Journal原文始终保留。
   Prepare统一使用Snapshot::subject解析全局与内部子主体。

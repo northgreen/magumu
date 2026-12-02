@@ -471,6 +471,7 @@ impl Engine {
             task,
             client: self.client.clone(),
             tools: self.tools.clone(),
+            tool_execution: self.config.tool_execution,
             max_steps,
             cancel,
             stop,

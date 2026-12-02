@@ -4,6 +4,7 @@ use super::{
     declarations::{AgentSettings, agent_schema},
 };
 use composition_config::Definition;
+use proptest::prelude::*;
 use serde_json::{Value, json};
 
 fn agent_document() -> Value {
@@ -23,7 +24,8 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     let root = Definition::typed::<Config>("application").unwrap();
     let root = root.schema.into_json().unwrap();
     let fields = owner["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), 21);
+    assert_eq!(fields.len(), 23);
+    assert!(fields.contains_key("tool_execution"));
     assert!(fields.contains_key("thinking"));
     assert!(fields.contains_key("subagents"));
     assert!(fields.contains_key("external_agents"));
@@ -80,6 +82,7 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
         assert_eq!(value.max_agents, demo.max_agents);
         assert_eq!(value.max_per_model, demo.max_per_model);
         assert_eq!(value.max_steps, demo.max_steps);
+        assert_eq!(value.tool_execution, super::ToolExecutionMode::Parallel);
         assert_eq!(value.compression_timeout_ms, Some(30_000));
         assert_eq!(value.context_limit, demo.context_limit);
         assert_eq!(value.output_reserve, demo.output_reserve);
@@ -98,6 +101,10 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
     assert_eq!(
         schema["properties"]["max_steps"]["default"],
         json!(demo.max_steps)
+    );
+    assert_eq!(
+        schema["properties"]["tool_execution"]["default"],
+        "parallel"
     );
     assert_eq!(
         schema["properties"]["compression_timeout_ms"]["default"],
@@ -148,7 +155,8 @@ fn reader_apply_preserves_injected_budgets_and_other_owners() {
     config.output_reserve = 2048;
     config.knowledge.schedule_ms = 77;
     config.theme.theme = "dark".into();
-    let mut settings: AgentSettings = serde_json::from_value(agent_document()).unwrap();
+    let mut settings: AgentSettings =
+        serde_json::from_value(agent_document()).unwrap();
     settings.max_agents = 9;
     settings.apply(&mut config);
     assert_eq!(config.max_agents, 9);
@@ -217,7 +225,8 @@ fn compression_timeout_integer_notation_matches_schema_and_parser() {
         .unwrap();
     for text in ["30000.0", "3e4"] {
         let mut document = agent_document();
-        document["compression_timeout_ms"] = serde_json::from_str(text).unwrap();
+        document["compression_timeout_ms"] =
+            serde_json::from_str(text).unwrap();
         definition.validate(&document).unwrap();
         let root = Config::parse(&document.to_string()).unwrap();
         let owner: AgentSettings = serde_json::from_value(document).unwrap();
@@ -257,6 +266,71 @@ fn compression_timeout_invalid_inputs_match_schema_and_parser() {
 }
 
 proptest::proptest! {
+    #[test]
+    fn tool_execution_valid_values_roundtrip_across_boundaries(
+        sequential in any::<bool>(),
+        role in "[a-z][a-z0-9_]{0,15}",
+    ) {
+        let mut document = agent_document();
+        document["roles"][0]["name"] = json!(role);
+        let (text, expected) = if sequential {
+            ("sequential", super::ToolExecutionMode::Sequential)
+        } else {
+            ("parallel", super::ToolExecutionMode::Parallel)
+        };
+        document["tool_execution"] = json!(text);
+        let definition = Definition::typed::<AgentSettings>("agent")
+            .unwrap()
+            .compile()
+            .unwrap();
+        let owner: AgentSettings = definition.decode(document.clone()).unwrap();
+        let root = Config::parse(&document.to_string()).unwrap();
+        prop_assert_eq!(owner.tool_execution, expected);
+        prop_assert_eq!(root.tool_execution, expected);
+        let encoded = serde_json::to_value(&owner).unwrap();
+        prop_assert_eq!(
+            encoded["tool_execution"].as_str(),
+            Some(text)
+        );
+        document.as_object_mut().unwrap().remove("tool_execution");
+        let default: AgentSettings = definition.decode(document.clone()).unwrap();
+        prop_assert_eq!(default.tool_execution, super::ToolExecutionMode::Parallel);
+        prop_assert_eq!(
+            Config::parse(&document.to_string()).unwrap().tool_execution,
+            super::ToolExecutionMode::Parallel
+        );
+    }
+
+    #[test]
+    fn tool_execution_invalid_values_rejected_across_boundaries(
+        value in prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(Value::from),
+            any::<i64>().prop_map(Value::from),
+            any::<String>()
+                .prop_filter("unknown tool execution", |value| {
+                    value != "parallel" && value != "sequential"
+                })
+                .prop_map(Value::from),
+            prop::collection::vec(any::<bool>(), 0..4)
+                .prop_map(|values| json!(values)),
+            "[a-z]{1,12}".prop_map(|key| json!({key: true})),
+        ],
+        role in "[a-z][a-z0-9_]{0,15}",
+    ) {
+        let mut document = agent_document();
+        document["roles"][0]["name"] = json!(role);
+        document["tool_execution"] = value;
+        let definition = Definition::typed::<AgentSettings>("agent")
+            .unwrap()
+            .compile()
+            .unwrap();
+        prop_assert!(definition.validate(&document).is_err());
+        prop_assert!(Config::parse(&document.to_string()).is_err());
+        prop_assert!(serde_json::from_value::<Config>(document.clone()).is_err());
+        prop_assert!(serde_json::from_value::<AgentSettings>(document).is_err());
+    }
+
     #[test]
     fn compression_timeout_platform_boundary(ms in proptest::num::u64::ANY) {
         let mut document = agent_document();

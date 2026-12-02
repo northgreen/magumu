@@ -412,8 +412,13 @@ pub struct ToolSpec {
     pub generation: u64,
     /// 基础能力等级，特殊动作可实时提升所需权限
     pub permission: Permission,
-    /// 是否允许同一工具并行调用；不免除工作区锁
+    /// 默认允许批次并行；false使包含该工具的整批串行，工作区锁仍生效。
+    #[serde(default = "default_tool_parallel")]
     pub parallel: bool,
+}
+
+fn default_tool_parallel() -> bool {
+    true
 }
 /// 角色和任务继承上限共同约束的工具能力等级
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]

@@ -7,13 +7,21 @@ use crate::components::context::{compress, retry_task_model};
 use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
 use crate::*;
-use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
+
+#[path = "tool_batch.rs"]
+mod tool_batch;
+
+/// 准备阶段冻结声明；已接受的受管异步操作由执行阶段负责排空。
+enum PreparedTool {
+    Execute(ToolSpec),
+    Deferred(Authorization),
+}
 
 /// 等待一个摘要候选；超时只取消该候选并等待其清理，父取消仍向上传播。
 async fn await_candidate<T>(
@@ -435,43 +443,7 @@ impl Worker {
                 }).await?;
                 continue;
             }
-            let mixed_completion =
-                calls.len() > 1 && calls.iter().any(|call| call.name == "task_complete");
-            let parallel = calls.iter().all(|c| {
-                request.tools.iter().any(|s| {
-                    s.name == c.name
-                        && s.parallel
-                        && (s.permission == Permission::Read || s.name == "subagent")
-                })
-            });
-            let mut results = futures_util::stream::iter(calls.into_iter().map(|call| {
-                let tools = &request.tools;
-                async move {
-                    let result = match self.admit_tool().await {
-                        Err(error) => Err(error),
-                        Ok(()) if mixed_completion && call.name == "task_complete" => Err(
-                            Error::TaskCompletionRejected(TaskCompletionRejection::MixedBatch),
-                        ),
-                        Ok(()) => self.tool(tools, call.clone()).await,
-                    };
-                    (call, result)
-                }
-            }))
-            .buffered(if parallel { 4 } else { 1 });
-            // Even cancellation emits one result for every committed tool call.
-            let mut quota_error = None;
-            let mut completed = false;
-            while let Some((call, result)) = results.next().await {
-                if matches!(result, Err(Error::TaskBudgetExceeded(_))) {
-                    quota_error = result.as_ref().err().cloned();
-                }
-                completed |= call.name == "task_complete" && result.is_ok();
-                self.record_result(call, result).await?;
-            }
-            if let Some(error) = quota_error {
-                return Err(error);
-            }
-            if completed {
+            if self.run_tool_batch(&request.tools, calls).await? {
                 return Ok(());
             }
             if self.cancel.is_cancelled() || self.stop.is_cancelled() {
@@ -774,8 +746,12 @@ impl Worker {
     ) -> Result<Authorization> {
         crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
     }
-    async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<crate::ToolOutput> {
-        if self.stop.is_cancelled() {
+    async fn prepare_tool(
+        &self,
+        snapshot: &[ToolSpec],
+        call: &ToolCall,
+    ) -> Result<PreparedTool> {
+        if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let spec = snapshot
@@ -789,23 +765,14 @@ impl Worker {
             })?
             .clone();
         crate::schema::validate(&spec.input, &call.arguments)?;
-        match self.authorize(spec.clone(), call.clone(), false).await? {
-            Authorization::Pending(reply) => {
-                return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
-            }
-            Authorization::Special(output) => return Ok(output.into()),
-            Authorization::Question(reply) => {
-                return question_output(reply.wait(&self.cancel).await?).map(Into::into);
-            }
+        let decision = match self.authorize(spec.clone(), call.clone(), false).await? {
             Authorization::Wait(reply) => {
                 let answer = reply.wait(&self.cancel).await?;
                 require_approval(answer)?;
                 match self.authorize(spec.clone(), call.clone(), true).await? {
-                    Authorization::Pending(reply) => {
-                        return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
-                    }
-                    Authorization::Special(value) => return Ok(value.into()),
-                    Authorization::Allowed => {}
+                    decision @ (Authorization::Pending(_)
+                    | Authorization::Special(_)
+                    | Authorization::Allowed) => decision,
                     _ => {
                         return Err(Error::PermissionDenied(
                             "approval no longer authorizes operation".into(),
@@ -813,8 +780,36 @@ impl Worker {
                     }
                 }
             }
-            Authorization::Allowed => {}
+            decision => decision,
+        };
+        match decision {
+            Authorization::Allowed => Ok(PreparedTool::Execute(spec)),
+            decision => Ok(PreparedTool::Deferred(decision)),
         }
+    }
+
+    async fn execute_prepared_tool(
+        &self,
+        prepared: PreparedTool,
+        call: ToolCall,
+    ) -> Result<crate::ToolOutput> {
+        let spec = match prepared {
+            PreparedTool::Execute(spec) => spec,
+            PreparedTool::Deferred(Authorization::Pending(reply)) => {
+                return prepared_output(reply.wait(&self.cancel).await?)
+                    .map(Into::into);
+            }
+            PreparedTool::Deferred(Authorization::Special(output)) => {
+                return Ok(output.into());
+            }
+            PreparedTool::Deferred(Authorization::Question(reply)) => {
+                return question_output(reply.wait(&self.cancel).await?)
+                    .map(Into::into);
+            }
+            PreparedTool::Deferred(_) => {
+                return Err(Error::Protocol("工具准备留下未决授权".into()));
+            }
+        };
         if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }

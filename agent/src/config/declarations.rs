@@ -1,6 +1,27 @@
 //! Agent自有配置声明；应用负责将字段挂载到严格无版本用户文件。
 use super::*;
 
+/// 同一模型响应内的工具执行策略，对齐 Pi Agent.toolExecution。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolExecution {
+    /// 默认并行；工具声明要求串行时整批按调用顺序执行。
+    #[default]
+    Parallel,
+    /// 整批工具始终按模型调用顺序执行。
+    Sequential,
+}
+
 /// 角色、Provider、调度和上下文的启动设置；修改需要重启。
 ///
 /// 不包含主题、知识维护或第三方组件设置，不能读取其他组件的配置。
@@ -93,6 +114,10 @@ pub struct AgentSettings {
     #[serde(default = "parallel")]
     #[schemars(range(min = 1))]
     pub max_per_model: usize,
+    /// 同批工具默认 parallel；sequential 按模型调用顺序整批串行。
+    /// 工具的 parallel: false 声明也要求整批串行；显式 null 非法。
+    #[serde(default)]
+    pub tool_execution: ToolExecution,
     /// 每个 Run 的最大模型循环步数；省略为32，null无限，修改需要重启。
     #[serde(default = "steps")]
     #[schemars(range(min = 1))]
@@ -268,6 +293,7 @@ impl AgentSettings {
             max_agents: parallel(),
             permissions: Vec::new(),
             max_per_model: parallel(),
+            tool_execution: ToolExecution::default(),
             max_steps: steps(),
             subagents: Default::default(),
             context_limit: budget(),

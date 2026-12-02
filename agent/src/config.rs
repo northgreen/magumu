@@ -8,6 +8,7 @@ mod compression_timeout;
 mod declaration_tests;
 /// 各 Agent 子系统的独立配置声明，不依赖应用聚合 Config。
 pub mod declarations;
+pub use declarations::ToolExecution as ToolExecutionMode;
 mod document;
 pub mod external;
 mod model_prompts;

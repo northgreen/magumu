@@ -174,6 +174,7 @@ pub(crate) struct Worker {
     pub client: Client,
     pub tools: Tools,
     pub max_steps: Option<usize>,
+    pub tool_execution: crate::config::ToolExecutionMode,
     pub cancel: CancellationToken,
     pub stop: CancellationToken,
 }
