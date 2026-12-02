@@ -31,7 +31,7 @@ impl ProcessRepository {
         };
         // 意图先落盘；只有独占创建的目录实例才获得预留授权。
         self.registry.insert(&workspace)?;
-        if let Err(error) = std::fs::create_dir(&destination) {
+        if let Err(error) = tokio::fs::create_dir(&destination).await {
             self.registry.remove(&workspace)?;
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 return Err(Failure::DestinationExists);
@@ -196,7 +196,9 @@ impl ProcessRepository {
         )
         .await?;
         expected.verify_filesystem(&path)?;
-        std::fs::remove_dir_all(&path).map_err(command::io)
+        tokio::fs::remove_dir_all(&path)
+            .await
+            .map_err(command::io)
     }
 
     async fn verify_identity(

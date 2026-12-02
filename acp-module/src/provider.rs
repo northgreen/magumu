@@ -30,7 +30,9 @@ pub(crate) async fn serve<T: acp::ConnectTo<acp::Agent>>(
     model: String,
     transport: T,
 ) -> acp::Result<()> {
-    let root = std::fs::canonicalize(workspace).map_err(|_| acp::Error::invalid_params())?;
+    let root = tokio::fs::canonicalize(workspace)
+        .await
+        .map_err(|_| acp::Error::invalid_params())?;
     let state = Arc::new(State {
         bridge,
         sessions: Mutex::new(HashMap::new()),
@@ -112,7 +114,9 @@ async fn create_session(
     if !*state.initialized.lock().await || !request.mcp_servers.is_empty() {
         return Err(acp::Error::invalid_params());
     }
-    let workspace = std::fs::canonicalize(request.cwd).map_err(|_| acp::Error::invalid_params())?;
+    let workspace = tokio::fs::canonicalize(request.cwd)
+        .await
+        .map_err(|_| acp::Error::invalid_params())?;
     if !workspace.starts_with(&state.root) {
         return Err(acp::Error::invalid_params());
     }

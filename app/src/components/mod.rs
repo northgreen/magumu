@@ -278,7 +278,7 @@ impl Manager {
     /// 规范化并读取有界清单，再准备、预检和提交候选，返回完成提示
     /// 配置/依赖/信任失败保留旧发现；提交后的失败以 PartialEffects 表达
     pub async fn load_file(&self, path: &Path) -> Result<String> {
-        let path = std::fs::canonicalize(path)?;
+        let path = tokio::fs::canonicalize(path).await?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let mut document = Config::parse_document(&source)?;
         languages::resolve_reference(&self.application, &mut document).await?;

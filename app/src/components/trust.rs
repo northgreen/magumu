@@ -28,8 +28,18 @@ impl TrustStore {
     }
 
     /// 绑定规范清单路径与名称；持久写入在进程间锁内重读合并
+    #[cfg(test)]
     pub fn approve(&mut self, path: &Path, name: String) -> Result<()> {
         let path = std::fs::canonicalize(path)?;
+        self.approve_canonical(path, name)
+    }
+
+    /// 写入已经规范化的路径；异步调用方负责在阻塞池外完成解析。
+    pub(super) fn approve_canonical(
+        &mut self,
+        path: PathBuf,
+        name: String,
+    ) -> Result<()> {
         let update = move |saved: &mut SavedTrust| -> Result<()> {
             if saved
                 .full_product
@@ -134,12 +144,12 @@ impl Manager {
     /// 显式批准规范清单路径与主体名称，持久化后返回提示；不会隐式加载组件
     /// 路径、清单或持久化失败返回原错误，不能由项目正文调用来自授信任
     pub async fn approve_full_product(&self, path: &Path) -> Result<String> {
-        let path = std::fs::canonicalize(path)?;
+        let path = tokio::fs::canonicalize(path).await?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let config = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
         self.trust
             .borrow_mut()
-            .approve(&path, config.name.clone())?;
+            .approve_canonical(path, config.name.clone())?;
         Ok(format!(
             "已明确批准 {} 的full_product权限；可用/component revoke {}实时撤销",
             config.name, config.name

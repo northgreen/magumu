@@ -153,7 +153,7 @@ impl CredentialStore for FileStore {
         self.save_file(credentials)
     }
     async fn clear(&self) -> Result<(), AuthError> {
-        match std::fs::remove_file(self.path()) {
+        match tokio::fs::remove_file(self.path()).await {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(failure()),
