@@ -1,6 +1,8 @@
 //! 显式运行的真实 HTTP 工具续接探针，预热与正式样本分列。
 //! 分别记录 Provider 完成 flush 到下一连接 accept、完整正文解析完成。
 //! 该边界覆盖工具、调度、持久化及请求续接，归因需后续阶段事件。
+#[path = "tool_latency_probe/history.rs"]
+mod history;
 #[path = "tool_latency_probe/wire.rs"]
 mod wire;
 
@@ -19,6 +21,7 @@ struct Settings {
     measured: usize,
     output: PathBuf,
     perf: Option<String>,
+    history: String,
 }
 
 fn count(name: &str, default: usize, min: usize) -> ProbeResult<usize> {
@@ -59,11 +62,12 @@ fn settings() -> ProbeResult<Settings> {
         measured: count("MAGUMU_PROBE_SAMPLES", 5, 1)?,
         output: output.keep(),
         perf: std::env::var("MAGUMU_PERF").ok(),
+        history: history::prepare()?,
     })
 }
 
 fn random_utf8() -> ProbeResult<String> {
-    let strategy = proptest::collection::vec(any::<u8>(), 32..128);
+    let strategy = proptest::collection::vec(any::<u8>(), 96..=96);
     let bytes = strategy
         .new_tree(&mut TestRunner::default())
         .map_err(|e| format!("fixture.random: {e}"))?
@@ -101,6 +105,8 @@ async fn drive_turns(
     root: &Path,
     total: usize,
     mut completed: tokio::sync::mpsc::Receiver<usize>,
+    prior: &str,
+    output: &Path,
 ) -> ProbeResult<Snapshot> {
     let agent = client
         .command(Command::CreateAgent {
@@ -116,7 +122,7 @@ async fn drive_turns(
             let turn = client
                 .command(Command::SendMessage {
                     agent,
-                    text: format!("读取临时文件，轮次 {index}"),
+                    text: history::turn_text(index, prior),
                     blocks: vec![],
                 })
                 .await
@@ -128,7 +134,8 @@ async fn drive_turns(
             if received != index {
                 return Err(format!("turn.{index}: completion_index_mismatch"));
             }
-            wait_turn(client, turn).await
+            let snapshot = wait_turn(client, turn).await?;
+            history::observe_journal(output, root, index, &snapshot)
         })
         .await
         .map_err(|_| format!("turn.{index}: timeout_125s"))??;
@@ -139,7 +146,7 @@ async fn drive_turns(
         .map_err(|e| format!("snapshot.final: {e}"))
 }
 
-async fn wait_turn(client: &Client, turn: Id) -> ProbeResult<()> {
+async fn wait_turn(client: &Client, turn: Id) -> ProbeResult<Snapshot> {
     loop {
         let snapshot = client
             .snapshot()
@@ -152,7 +159,7 @@ async fn wait_turn(client: &Client, turn: Id) -> ProbeResult<()> {
                     "turn.semantics: expected zero explicit tasks".into()
                 );
             }
-            return Ok(());
+            return Ok(snapshot);
         }
         if matches!(execution.state, TaskState::Failed | TaskState::Cancelled) {
             return Err(format!("turn.terminal: {:?}", execution.error));
@@ -181,6 +188,8 @@ async fn exercise(
         install_models(app, format!("http://{address}/v1/responses")).await?;
     let mut config = Config::demo();
     config.providers = vec![provider];
+    config.agent.context_limit = 128000;
+    config.agent.output_reserve = 1024;
     config.roles[0].tools = vec!["fs.read".into()];
     let tools = Tools::in_application(app.clone());
     let _registrations = tools
@@ -222,6 +231,7 @@ async fn exchange(
         settings.warmup,
         settings.measured,
         completed,
+        settings.history.clone(),
     ));
     let response = async {
         (&mut server)
@@ -235,6 +245,8 @@ async fn exchange(
             root,
             settings.warmup + settings.measured,
             receiver,
+            &settings.history,
+            &settings.output,
         ),
     );
     // 错误路径也取消并等待监听任务，释放所有回环连接。
@@ -265,6 +277,7 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
     let root =
         tempfile::tempdir().map_err(|e| format!("fixture.tempdir: {e}"))?;
     let expected = random_utf8()?;
+    let file_bytes = expected.len();
     std::fs::write(root.path().join("probe.txt"), &expected)
         .map_err(|e| format!("fixture.write: {e}"))?;
     let app = Application::new();
@@ -279,6 +292,9 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
     let (_journal, restored) =
         Journal::open(&root.path().join("history.jsonl"))
             .map_err(|e| format!("journal.reopen: {e}"))?;
+    let journal_bytes = std::fs::metadata(root.path().join("history.jsonl"))
+        .map_err(|e| format!("journal.metadata: {e}"))?
+        .len();
     for (id, session) in &snapshot.sessions {
         if restored.sessions.get(id).map(|s| &s.messages)
             != Some(&session.messages)
@@ -290,7 +306,15 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
         sample.turn_status = "completed";
     }
     Ok(json!({
-        "schema": "magumu.http_tool_latency/1", "date": "2026-12-02",
+        "schema": "magumu.http_tool_latency/2", "date": "2026-12-02",
+        "history_bytes": settings.history.len(), "file_bytes": file_bytes,
+        "journal_final_bytes": journal_bytes,
+        "journal_final_sequence": restored.sequence,
+        "journal_observations": "journal-observations.jsonl",
+        "history_policy": "first_turn_prior_retained_in_every_wire_input",
+        "context_limit": 128000, "output_reserve": 1024,
+        "usage_policy": "synthetic_ceil_wire_body_bytes_div4_input_output10",
+        "estimated_input_policy": "unchanged_production_estimator",
         "boundaries": {
             "accept": "response_completed_flush_to_next_tcp_accept",
             "body": "response_completed_flush_to_next_body_read_and_parse"

@@ -15,6 +15,10 @@ pub(super) struct Sample {
     pub warmup: bool,
     pub initial_body_bytes: usize,
     pub next_body_bytes: usize,
+    pub synthetic_initial_input_tokens: usize,
+    pub synthetic_next_input_tokens: usize,
+    pub history_verified_bytes: usize,
+    pub history_verified_requests: usize,
     pub arguments_wire_type: &'static str,
     pub arguments_decoded_type: &'static str,
     pub flush_to_next_accept_ms: f64,
@@ -98,12 +102,13 @@ async fn receive(
 async fn respond(
     socket: &mut TcpStream,
     output: Value,
+    input_tokens: usize,
 ) -> ProbeResult<Instant> {
     let event = json!({
         "type": "response.completed",
         "response": {
             "status": "completed", "output": [output],
-            "usage": {"input_tokens": 20, "output_tokens": 10}
+            "usage": {"input_tokens": input_tokens, "output_tokens": 10}
         }
     });
     let body = format!("data: {event}\r\n\r\n");
@@ -157,9 +162,11 @@ async fn serve_sample(
     expected: &str,
     index: usize,
     warmup: bool,
+    prior: &str,
 ) -> ProbeResult<Sample> {
     let (mut first, _, _, payload, initial_body_bytes) =
         receive(listener).await?;
+    super::history::verify_request(&payload, prior)?;
     let tools = payload["tools"]
         .as_array()
         .ok_or("provider.tools: expected array")?;
@@ -175,11 +182,13 @@ async fn serve_sample(
             "call_id": id, "name": "t_66732e72656164",
             "arguments": arguments.to_string(), "status": "completed"
         }),
+        initial_body_bytes.div_ceil(4),
     )
     .await?;
     drop(first);
     let (mut next, accepted, body_parsed, payload, next_body_bytes) =
         receive(listener).await?;
+    super::history::verify_request(&payload, prior)?;
     verify_tool(&payload, &id, expected)?;
     respond(
         &mut next,
@@ -189,6 +198,7 @@ async fn serve_sample(
             "content": [{"type": "output_text", "text": "读取完成",
                 "annotations": []}]
         }),
+        next_body_bytes.div_ceil(4),
     )
     .await?;
     Ok(Sample {
@@ -196,6 +206,10 @@ async fn serve_sample(
         warmup,
         initial_body_bytes,
         next_body_bytes,
+        synthetic_initial_input_tokens: initial_body_bytes.div_ceil(4),
+        synthetic_next_input_tokens: next_body_bytes.div_ceil(4),
+        history_verified_bytes: prior.len(),
+        history_verified_requests: 2,
         arguments_wire_type: "string",
         arguments_decoded_type: "object",
         flush_to_next_accept_ms: accepted.duration_since(flushed).as_secs_f64()
@@ -217,13 +231,19 @@ pub(super) async fn serve(
     warmup: usize,
     measured: usize,
     completed: tokio::sync::mpsc::Sender<usize>,
+    prior: String,
 ) -> ProbeResult<Vec<Sample>> {
     let mut samples = Vec::new();
     for index in 0..warmup + measured {
         let sample = tokio::time::timeout(Duration::from_secs(125), async {
-            let sample =
-                serve_sample(&listener, &expected, index, index < warmup)
-                    .await?;
+            let sample = serve_sample(
+                &listener,
+                &expected,
+                index,
+                index < warmup,
+                &prior,
+            )
+            .await?;
             // 最终正文已 flush，此后允许客户端查询轮次终态。
             completed
                 .send(index)
