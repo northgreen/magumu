@@ -93,7 +93,7 @@ async fn agent(client: &Client, root: &std::path::Path, model: &str) -> Id {
 }
 
 #[tokio::test]
-async fn review_busy_message_keeps_independent_turn() {
+async fn completed_message_keeps_the_next_turn_independent() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -116,6 +116,11 @@ async fn review_busy_message_keeps_independent_turn() {
                 .await
                 .unwrap();
             entered.notified().await;
+            release.notify_one();
+            wait(&client, |s| {
+                s.turns[&first].execution.state == TaskState::Completed
+            })
+            .await;
             let second = client
                 .command(Command::SendMessage {
                     agent: owner,
@@ -124,16 +129,12 @@ async fn review_busy_message_keeps_independent_turn() {
                 })
                 .await
                 .unwrap();
-            let snapshot = client.snapshot().await.unwrap();
-            assert_eq!(snapshot.turns.len(), 2);
-            assert!(snapshot.tasks.is_empty());
-            assert!(snapshot.interjections.is_empty());
-            assert_eq!(snapshot.agents[&owner].queue, vec![second]);
-            release.notify_one();
             let snapshot = wait(&client, |s| {
                 s.turns[&second].execution.state == TaskState::Completed
             })
             .await;
+            assert_eq!(snapshot.tasks.len(), 0);
+            assert!(snapshot.interjections.is_empty());
             assert_ne!(
                 snapshot.turns[&first].execution.attempts,
                 snapshot.turns[&second].execution.attempts

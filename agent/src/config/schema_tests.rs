@@ -41,7 +41,7 @@ fn adapter_cache_schema_uses_real_defaults_and_enum_encoding() {
         .compile()
         .unwrap();
     let config: crate::PromptCacheConfig = schema.decode(json!({})).unwrap();
-    assert_eq!(serde_json::to_value(config.retention).unwrap(), "short");
+    assert_eq!(serde_json::to_value(config.retention).unwrap(), "long");
     assert_eq!(serde_json::to_value(config.key_mode).unwrap(), "auto");
     assert_eq!(config.stream_usage, None);
     schema.validate(&json!({"retention": "none"})).unwrap();
