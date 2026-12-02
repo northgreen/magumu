@@ -2,6 +2,26 @@
 use crate::coordinator::{Engine, Input};
 use crate::*;
 
+/// 新任务在首次发布前的完整初始状态。
+///
+/// 预算与附件由不同命令提供：`CreateTask` 用默认预算和空附件，
+/// `CreateTaskWithContent` 补附件，`StartTask` 同时给出两者。
+/// 把它们收进同一个草稿，快照就能一次写成终态再发布。
+struct TaskDraft {
+    /// 原样用户正文。
+    title: String,
+    /// 原样验收数据。
+    acceptance: String,
+    /// 可选委派父任务。
+    parent: Option<Id>,
+    /// 前置任务 ID。
+    dependencies: Vec<Id>,
+    /// 已冻结预算；`None` 表示采用受 `max_steps` 约束的默认值。
+    budget: Option<TaskBudget>,
+    /// 已通过 [`crate::attachments::validate_blocks`] 校验的附件。
+    blocks: Vec<ContentBlock>,
+}
+
 impl Engine {
     /// Flush只失效派生缓存；不撤销pending操作，也不重新执行任何模型或工具。
     fn flush_context(&mut self, agent: Id) -> Result<Id> {
@@ -30,6 +50,107 @@ impl Engine {
         self.publish(EventKind::Changed);
         Ok(agent)
     }
+    /// 子任务的工具上限不超过父任务执行者当前解析出的工具集。
+    ///
+    /// 父任务自身已有上限时继续求交，委派因此只能收窄不能放宽。
+    fn inherited_authority(&self, parent: Id, owner: Id) -> Vec<String> {
+        let role = &self.snapshot.roles[&self.snapshot.agents[&owner].role];
+        let inherited = self.snapshot.tasks[&parent].authority.as_ref();
+        self.capabilities
+            .resolve(role)
+            .map(|selection| selection.names())
+            .unwrap_or_default()
+            .iter()
+            .filter(|name| inherited.is_none_or(|v| v.contains(name)))
+            .cloned()
+            .collect()
+    }
+
+    /// 委派时冻结父任务执行者的角色能力，作为子任务的权限天花板。
+    ///
+    /// 能力声明被清空、工具名展开为具体集合，后续提权无法绕过这里。
+    fn inherited_ceiling(&self, parent: Id, owner: Id) -> Role {
+        let owner_role = &self.snapshot.agents[&owner].role;
+        let mut role = self.snapshot.roles[owner_role].clone();
+        role.tools = self
+            .capabilities
+            .resolve(&role)
+            .map(|selection| selection.names())
+            .unwrap_or_default();
+        role.capabilities.clear();
+        if let Some(parent) = &self.snapshot.tasks[&parent].ceiling {
+            role.write &= parent.write;
+            role.execute &= parent.execute;
+            role.manage &= parent.manage;
+        }
+        role
+    }
+
+    /// 把草稿写入快照并返回新任务 ID，**不发布**任何事件。
+    ///
+    /// 调用方须在任务完全就绪后发布唯一一次 `Changed`。
+    /// [`Engine::publish`] 会克隆整份快照压入检查点再写进日志，
+    /// 因此中途发布会把预算、归属或附件尚未落位的中间态固化进
+    /// 回放记录，并让订阅者看到一个不自洽的任务。
+    fn insert_task(&mut self, draft: TaskDraft) -> Result<Id> {
+        let TaskDraft {
+            title,
+            acceptance,
+            parent,
+            dependencies,
+            budget,
+            blocks,
+        } = draft;
+        if title.trim().is_empty()
+            || parent.is_some_and(|p| !self.snapshot.tasks.contains_key(&p))
+            || dependencies
+                .iter()
+                .any(|id| !self.snapshot.tasks.contains_key(id))
+        {
+            return Err(Error::Configuration(
+                "invalid task title/parent/dependency".into(),
+            ));
+        }
+        let budget = match budget {
+            Some(budget) => budget,
+            None => TaskBudget::default().freeze(self.config.max_steps)?,
+        };
+        // parent 已在上面确认存在，下面两处索引因此不会缺键。
+        let delegated = parent
+            .and_then(|p| self.snapshot.tasks[&p].assigned.map(|a| (p, a)));
+        let authority =
+            delegated.map(|(p, a)| self.inherited_authority(p, a));
+        let ceiling = delegated.map(|(p, a)| self.inherited_ceiling(p, a));
+        let id = self.id();
+        self.snapshot.tasks.insert(
+            id,
+            Task {
+                budget,
+                usage: TaskUsage::default(),
+                completion: None,
+                acceptance,
+                parent,
+                dependencies,
+                execution: Execution {
+                    blocks,
+                    id,
+                    title,
+                    assigned: None,
+                    state: TaskState::Unassigned,
+                    revision: 0,
+                    lease: 0,
+                    attempts: vec![],
+                    result: None,
+                    error: None,
+                    authority,
+                    ceiling,
+                    handoff_ceilings: Default::default(),
+                },
+            },
+        );
+        Ok(id)
+    }
+
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         let global_task = match &command {
             Command::Assign { task, .. }
@@ -65,15 +186,14 @@ impl Engine {
                 crate::attachments::validate_blocks(&blocks)?;
                 self.resolve_agent_model(agent)?;
                 self.task_model_ready(agent, None)?;
-                let task = self.command(Command::CreateTask {
+                let task = self.insert_task(TaskDraft {
                     title,
                     acceptance,
                     parent: None,
                     dependencies: vec![],
+                    budget: Some(budget),
+                    blocks,
                 })?;
-                let state = self.snapshot.tasks.get_mut(&task).unwrap();
-                state.budget = budget;
-                state.blocks = blocks;
                 self.assign(task, agent);
                 self.publish(EventKind::Changed);
                 Ok(task)
@@ -310,13 +430,15 @@ impl Engine {
                 blocks,
             } => {
                 crate::attachments::validate_blocks(&blocks)?;
-                let id = self.command(Command::CreateTask {
+                let id = self.insert_task(TaskDraft {
                     title,
                     acceptance,
                     parent,
                     dependencies,
+                    budget: None,
+                    blocks,
                 })?;
-                self.snapshot.tasks.get_mut(&id).unwrap().blocks = blocks;
+                self.publish(EventKind::Changed);
                 Ok(id)
             }
             Command::CreateTask {
@@ -325,72 +447,14 @@ impl Engine {
                 parent,
                 dependencies,
             } => {
-                if title.trim().is_empty()
-                    || parent.is_some_and(|p| !self.snapshot.tasks.contains_key(&p))
-                    || dependencies
-                        .iter()
-                        .any(|id| !self.snapshot.tasks.contains_key(id))
-                {
-                    return Err(Error::Configuration(
-                        "invalid task title/parent/dependency".into(),
-                    ));
-                }
-                let parent_role =
-                    parent.and_then(|p| self.snapshot.tasks[&p].assigned.map(|a| (p, a)));
-                let authority = parent_role.map(|(p, a)| {
-                    let role = &self.snapshot.roles[&self.snapshot.agents[&a].role];
-                    let inherited = self.snapshot.tasks[&p].authority.as_ref();
-                    self.capabilities
-                        .resolve(role)
-                        .map(|selection| selection.names())
-                        .unwrap_or_default()
-                        .iter()
-                        .filter(|name| inherited.is_none_or(|v| v.contains(name)))
-                        .cloned()
-                        .collect()
-                });
-                let ceiling = parent_role.map(|(p, a)| {
-                    let mut role = self.snapshot.roles[&self.snapshot.agents[&a].role].clone();
-                    role.tools = self
-                        .capabilities
-                        .resolve(&role)
-                        .map(|selection| selection.names())
-                        .unwrap_or_default();
-                    role.capabilities.clear();
-                    if let Some(parent) = &self.snapshot.tasks[&p].ceiling {
-                        role.write &= parent.write;
-                        role.execute &= parent.execute;
-                        role.manage &= parent.manage;
-                    }
-                    role
-                });
-                let id = self.id();
-                self.snapshot.tasks.insert(
-                    id,
-                    Task {
-                        budget: TaskBudget::default().freeze(self.config.max_steps)?,
-                        usage: TaskUsage::default(),
-                        completion: None,
-                        acceptance,
-                        parent,
-                        dependencies,
-                        execution: Execution {
-                            blocks: vec![],
-                            id,
-                            title,
-                            assigned: None,
-                            state: TaskState::Unassigned,
-                            revision: 0,
-                            lease: 0,
-                            attempts: vec![],
-                            result: None,
-                            error: None,
-                            authority,
-                            ceiling,
-                            handoff_ceilings: Default::default(),
-                        },
-                    },
-                );
+                let id = self.insert_task(TaskDraft {
+                    title,
+                    acceptance,
+                    parent,
+                    dependencies,
+                    budget: None,
+                    blocks: vec![],
+                })?;
                 self.publish(EventKind::Changed);
                 Ok(id)
             }
