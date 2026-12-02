@@ -41,6 +41,8 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    /// 各全局Window最近绑定的agent；共享业务内容沿用窗口自身上下文。
+    pub(crate) window_agents: BTreeMap<crate::framework::WindowId, Id>,
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) embedded_terminal: crate::embedded_terminal::View,
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
@@ -147,7 +149,6 @@ pub struct Ui {
     pub desktop: crate::framework::Desktop<crate::workspace::AppBuffer>,
     pub(crate) agent_buffers: BTreeMap<Id, crate::workspace::AgentBuffers>,
     pub(crate) shared_buffers: BTreeMap<u8, crate::framework::BufferId>,
-    pub(crate) defaults: Vec<crate::workspace::Defaults>,
     pub(crate) candidate_window: Option<crate::framework::WindowId>,
     pub(crate) last_area: ratatui::layout::Rect,
     pub(crate) saved_views: BTreeMap<
@@ -238,7 +239,7 @@ impl Ui {
             has_agent: self.agent().is_some(),
             window: window.id.0,
             buffer: window.buffer.0,
-            tab: window.tab.0,
+            tab: self.desktop.active_tab().expect("焦点属于活动Tab").0,
             key: self
                 .desktop
                 .buffer(window.buffer)
@@ -386,8 +387,13 @@ impl Ui {
         lines: Vec<crate::scene::text::Line<'static>>,
     ) -> Result<()> {
         use crate::framework::FloatPlacement;
-        let buffer = if let Some(id) = self.shared_buffers.get(&key) {
-            *id
+        let buffer = if let Some(id) = self
+            .shared_buffers
+            .get(&key)
+            .copied()
+            .filter(|id| self.desktop.buffer(*id).is_some())
+        {
+            id
         } else {
             let id = self
                 .desktop
@@ -638,10 +644,10 @@ impl Ui {
             desktop: Default::default(),
             agent_buffers: BTreeMap::new(),
             shared_buffers: BTreeMap::new(),
-            defaults: vec![],
             candidate_window: None,
             last_area: Default::default(),
             saved_views: BTreeMap::new(),
+            window_agents: BTreeMap::new(),
             completion_views: BTreeMap::new(),
             message,
             quitting: false,
@@ -955,13 +961,19 @@ impl Ui {
             return Ok(None);
         }
         if name == "/inputs" {
-            let agent = self.agent()
-                .ok_or_else(|| Error::Unknown("agent".into()))?.id;
-            let id = words.next().map(|id| id.parse::<Id>())
-                .transpose().map_err(|_| {
+            let agent = self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id;
+            let id = words
+                .next()
+                .map(|id| id.parse::<Id>())
+                .transpose()
+                .map_err(|_| {
                     Error::InvalidArguments("输入 ID 须为正整数".into())
                 })?;
-            let detail = crate::input_queue::describe(&self.snapshot, agent, id);
+            let detail =
+                crate::input_queue::describe(&self.snapshot, agent, id);
             self.keymap_help(detail)?;
             return Ok(None);
         }
@@ -990,18 +1002,24 @@ impl Ui {
                 text: raw_after(&text, &tokens, 1),
             },
             "/btw" => Command::StartBtw {
-                agent: self.agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
                 text: raw_after(&text, &tokens, 1),
             },
             "/withdraw" => Command::WithdrawInput {
-                agent: self.agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
                 id: words.next().map(|id| parse(Some(id))).transpose()?,
             },
             "/input-edit" => Command::UpdateInput {
-                agent: self.agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
                 id: parse(words.next())?,
                 text: raw_after(&text, &tokens, 2),
                 blocks: vec![],
@@ -1264,14 +1282,29 @@ impl Ui {
     /// 两条用户消息入口共享显式图片附件及清理路径。
     fn with_user_attachments(&mut self, command: Command) -> Result<Command> {
         let command = match command {
-            Command::UpdateInput { agent, id, text, mut blocks } => {
-                blocks.extend(self.pane().attachments.iter().cloned()
-                    .map(|image| ContentBlock::Image { image }));
+            Command::UpdateInput {
+                agent,
+                id,
+                text,
+                mut blocks,
+            } => {
+                blocks.extend(
+                    self.pane()
+                        .attachments
+                        .iter()
+                        .cloned()
+                        .map(|image| ContentBlock::Image { image }),
+                );
                 magumu_agent::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 self.auto_assign = false;
-                Command::UpdateInput { agent, id, text, blocks }
+                Command::UpdateInput {
+                    agent,
+                    id,
+                    text,
+                    blocks,
+                }
             }
             Command::StartTask {
                 agent,

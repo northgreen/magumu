@@ -13,9 +13,9 @@ pub(crate) struct Hint {
 
 impl Ui {
     pub(crate) fn which_key_enabled(&self) -> bool {
-        self.which_key
-            .enabled_override
-            .unwrap_or(self.keymaps.config.which_key.unwrap_or_default().enabled)
+        self.which_key.enabled_override.unwrap_or(
+            self.keymaps.config.which_key.unwrap_or_default().enabled,
+        )
     }
 
     pub(crate) fn which_key_timer_active(&self) -> bool {
@@ -24,15 +24,19 @@ impl Ui {
             && self.which_key.window.is_none()
             && !self
                 .keymaps
-                .continuations_available(&self.input_state, &self.unavailable_actions)
+                .continuations_available(
+                    &self.input_state,
+                    &self.unavailable_actions,
+                )
                 .is_empty()
     }
 
     pub(crate) fn sync_which_key(&mut self) {
         let settings = self.keymaps.config.which_key.unwrap_or_default();
-        let rows = self
-            .keymaps
-            .continuations_available(&self.input_state, &self.unavailable_actions);
+        let rows = self.keymaps.continuations_available(
+            &self.input_state,
+            &self.unavailable_actions,
+        );
         if !self.which_key_enabled()
             || rows.is_empty()
             || !self.keymaps.hint_due(&self.input_state, settings.delay_ms)
@@ -66,7 +70,10 @@ impl Ui {
                 row.label.clone()
             };
             let mut line = Line::from(vec![
-                Span::styled(format!("{} → ", row.key), Style::group("ui.accent")),
+                Span::styled(
+                    format!("{} → ", row.key),
+                    Style::group("ui.accent"),
+                ),
                 Span::styled(label, Style::group("ui.text")),
             ]);
             line.overflow = crate::scene::Overflow::Clip;
@@ -81,7 +88,11 @@ impl Ui {
             self.translation.label(messages::WHICH_KEY_FOOTER),
             Style::group("ui.muted"),
         )]));
-        let buffer = match self.which_key.buffer {
+        let buffer = match self
+            .which_key
+            .buffer
+            .filter(|id| self.desktop.buffer(*id).is_some())
+        {
             Some(buffer) => buffer,
             None => {
                 let buffer = self.desktop.create_buffer(
@@ -108,19 +119,22 @@ impl Ui {
             anchor: Anchor::Tab,
             align: Align::BottomRight,
             width: Dimension::Cells(settings.width),
-            height: Dimension::Cells(settings.height.min((rows.len() + 4) as u16)),
+            height: Dimension::Cells(
+                settings.height.min((rows.len() + 4) as u16),
+            ),
             layer: 200,
             ..Default::default()
         };
         let live = self
             .which_key
             .window
-            .filter(|id| self.desktop.window(*id).is_some_and(|w| w.tab == tab));
+            .filter(|id| self.desktop.member(tab, *id).is_some());
         if let Some(window) = live {
             let _ = self.desktop.set_float(window, placement);
         } else {
             self.close_which_key();
-            self.which_key.window = self.desktop.open_float(tab, buffer, placement, false).ok();
+            self.which_key.window =
+                self.desktop.open_float(tab, buffer, placement, false).ok();
         }
     }
 
@@ -138,16 +152,22 @@ mod tests {
     fn deadline_keeps_one_wakeup_until_the_hint_is_actually_published() {
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.configure_keymap(
-            serde_json::from_value(serde_json::json!({"which_key":{"delay_ms":0}})).unwrap(),
+            serde_json::from_value(
+                serde_json::json!({"which_key":{"delay_ms":0}}),
+            )
+            .unwrap(),
         )
         .unwrap();
-        crate::key_action(&mut ui, crate::keymap::parse_key("Ctrl+w").unwrap()).unwrap();
+        crate::key_action(&mut ui, crate::keymap::parse_key("Ctrl+w").unwrap())
+            .unwrap();
         assert!(ui.which_key_timer_active());
         crate::prepare(&mut ui, ratatui::layout::Rect::new(0, 0, 120, 35));
         assert!(!ui.which_key_timer_active());
-        crate::key_action(&mut ui, crate::keymap::parse_key("Esc").unwrap()).unwrap();
+        crate::key_action(&mut ui, crate::keymap::parse_key("Esc").unwrap())
+            .unwrap();
         ui.command("/which-key off".into()).unwrap();
-        crate::key_action(&mut ui, crate::keymap::parse_key("Ctrl+w").unwrap()).unwrap();
+        crate::key_action(&mut ui, crate::keymap::parse_key("Ctrl+w").unwrap())
+            .unwrap();
         assert!(!ui.which_key_timer_active());
     }
 }

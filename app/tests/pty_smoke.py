@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import pty
 import pyte
-import re
 import select
 import signal
 import struct
@@ -46,6 +45,7 @@ def run(panic=False):
                 str(configuration),
                 "--workspace",
                 directory,
+                "--trust-project",
                 "--journal",
                 str(journal),
                 "--log-dir",
@@ -70,7 +70,24 @@ def run(panic=False):
         stream = pyte.ByteStream(screen)
 
         def visible_output():
-            return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
+            return "\n".join(
+                "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                for y in range(screen.lines)
+            ).encode()
+
+        def view_events():
+            path = Path(directory) / "logs/diagnostic.jsonl"
+            if not path.exists():
+                return []
+            records = []
+            for line in path.read_bytes().splitlines():
+                try:
+                    fields = json.loads(line).get("fields", {})
+                    if fields.get("event") == "tui_view_selected":
+                        records.append(fields)
+                except json.JSONDecodeError:
+                    pass
+            return records
 
         def pump(timeout=0.05):
             """同时保留原始转义字节与VT画面，终端关闭的EIO仅作为EOF。"""
@@ -167,19 +184,29 @@ def run(panic=False):
             until(
                 lambda: len(snapshot().get("agents", {})) == 2, "second agent"
             )
-            for digit, marker in [
-                ("3", b"Inbox"),
-                ("4", b"Runtime"),
-                ("1", b"Agents"),
+            selected_window = None
+            selected_tab = None
+            for digit, view, marker in [
+                ("3", "Inbox", b"Inbox"),
+                ("4", "Components", b"Runtime"),
+                ("1", "Agents", "会话".encode()),
             ]:
                 output.clear()
+                count = len(view_events())
                 send("\x1b" + digit)
                 until(
-                    lambda: marker.decode() in "".join(
-                        screen.buffer[0][x].data for x in range(screen.columns)
-                    ),
+                    lambda: len(view_events()) > count
+                    and marker in visible_output(),
                     "Alt+" + digit + " view",
                 )
+                selected = view_events()[-1]
+                assert selected["view"] == view
+                if selected_window is None:
+                    selected_window = selected["window"]
+                    selected_tab = selected["tab"]
+                assert selected["window"] == selected_window
+                assert selected["tab"] == selected_tab
+            send("\x17i")  # 显式聚焦编辑内容，随后粘贴草稿。
             # Bracketed paste must retain literal newline without submitting.
             send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
             for _ in range(5):
@@ -200,7 +227,7 @@ def run(panic=False):
             assert snapshot()["tools"][0]["state"] == "completed"
             output.clear()
             send("\x1b2")  # Alt+2：任务
-            until(lambda: b"TASKS" in output, "task view")
+            until(lambda: b"Tasks" in visible_output(), "task view")
             task = next(iter(snapshot()["tasks"].values()))
             assert task["title"] == "inspect workspace", task
             # 版本化操作必须基于真正显示的新结果，不能用已落盘的后台状态代替可见状态
@@ -241,6 +268,7 @@ def run(panic=False):
                     "local cancellation fixture"
                 )
             send("\x1b1")  # Alt+1：agent
+            send("\x17i")
             send("/task -- cancel this run\r")
             until(
                 lambda: any(

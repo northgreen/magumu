@@ -28,7 +28,8 @@ proptest::proptest! {
         assert_eq!(desktop.window(first_window).unwrap().viewport.scroll, scroll);
         assert_eq!(desktop.window(second).unwrap().buffer, first);
         assert!(desktop.take_closed_buffer_views().contains(&terminal));
-        assert!(desktop.remove_buffer(terminal).is_ok());
+        assert!(desktop.buffer(terminal).is_none());
+        assert!(desktop.take_closed_buffer_views().is_empty());
     }
 
     #[test]
@@ -40,12 +41,21 @@ proptest::proptest! {
         desktop.set_buffer_tabs(window, Some(vec![first, terminal])).unwrap();
         if close_tab {
             desktop.close_tab(tab).unwrap();
+            assert!(desktop.take_closed_buffer_views().is_empty());
+            assert!(desktop.has_buffer_view(terminal));
+            assert!(desktop.window(window).is_some());
+            assert_eq!(desktop.membership_count(window), 0);
+            let tab = desktop.create_tab("reattach");
+            desktop.attach_tab_window(tab, window).unwrap();
+            assert_eq!(desktop.window(window).unwrap().buffer, first);
+            assert_eq!(desktop.membership_count(window), 1);
+            desktop.close_window(window).unwrap();
         } else {
             desktop.close_window(window).unwrap();
         }
         assert!(desktop.take_closed_buffer_views().contains(&terminal));
         assert!(!desktop.has_buffer_view(terminal));
-        assert!(desktop.remove_buffer(terminal).is_ok());
+        assert!(desktop.buffer(terminal).is_none());
     }
 
     #[test]
@@ -84,8 +94,10 @@ proptest::proptest! {
         assert_eq!(view.viewport.cursor, cursor);
         assert_eq!(view.output_selection.mode, OutputMode::Visual);
         desktop.close_window(window).unwrap();
-        assert!(desktop.remove_buffer(first).is_ok());
-        assert!(desktop.remove_buffer(second).is_ok());
+        assert!(desktop.buffer(first).is_none());
+        assert!(desktop.buffer(second).is_none());
+        assert_eq!(desktop.take_closed_buffer_views(),
+            std::collections::BTreeSet::from([first, second]));
     }
 }
 
@@ -256,7 +268,11 @@ fn shared_buffers_have_independent_window_state_and_lifetime() {
         vec![w]
     );
     d.close_window(w).unwrap();
-    assert_eq!(d.remove_buffer(b).unwrap(), "共享原文，已更新");
+    assert!(d.buffer(b).is_none());
+    assert_eq!(
+        d.take_closed_buffer_views(),
+        std::collections::BTreeSet::from([b])
+    );
 }
 #[test]
 fn nested_tiles_cover_area_without_overlap_on_resize() {
@@ -379,7 +395,7 @@ fn anchored_floats_reposition_and_close_with_their_parent() {
     );
     d.close_window(w).unwrap();
     assert!(d.window(float).is_none());
-    assert!(d.buffer(b).is_some());
+    assert!(d.buffer(b).is_none());
 }
 #[test]
 fn layout_validation_and_stale_handles_do_not_mutate_valid_state() {

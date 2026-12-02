@@ -208,13 +208,34 @@ async fn lifecycle() {
     reconcile(&desktop).await;
     assert!(!alive(pid), "last close awaited actual process reap");
     let (window, _, pid) = open(&desktop).await;
-    let tab = state.borrow().desktop.window(window).unwrap().tab;
+    let tab = state.borrow().desktop.active_tab().unwrap();
     state.borrow_mut().desktop.close_tab(tab).unwrap();
     reconcile(&desktop).await;
-    assert!(!alive(pid), "tab close releases its last terminal view");
-    // Recreate a page after the explicit Tab close.
+    assert!(alive(pid), "layout close keeps the detached terminal alive");
+    assert!(state.borrow().desktop.window(window).is_some());
     let tab = state.borrow_mut().desktop.create_tab("cleanup");
     state.borrow_mut().desktop.select_tab(tab).unwrap();
+    state
+        .borrow_mut()
+        .desktop
+        .attach_tab_window(tab, window)
+        .unwrap();
+    let inherited = state.borrow_mut().desktop.inherit_tab("shared").unwrap();
+    state.borrow_mut().close_window(window).unwrap();
+    reconcile(&desktop).await;
+    assert!(!alive(pid), "global close awaits real process reap");
+    assert!(state.borrow().desktop.tab(tab).unwrap().members.is_empty());
+    assert!(
+        state
+            .borrow()
+            .desktop
+            .tab(inherited)
+            .unwrap()
+            .members
+            .is_empty()
+    );
+    reconcile(&desktop).await;
+    assert!(!alive(pid), "repeated reconciliation stays drained");
     let (_, _, pid) = open(&desktop).await;
     desktop
         .configure_terminal(Settings::default())

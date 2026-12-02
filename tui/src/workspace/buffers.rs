@@ -9,7 +9,7 @@ pub(crate) enum Target {
     Window {
         id: WindowId,
         buffer: BufferId,
-        tab: TabId,
+        tab: Option<TabId>,
     },
 }
 
@@ -22,7 +22,11 @@ fn item(text: String, target: Target) -> ContentItem {
 pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
     let mut items = vec![];
     for tab in ui.desktop.tabs() {
-        for window in ui.desktop.windows().filter(|w| w.tab == tab.id) {
+        for window in ui
+            .desktop
+            .windows()
+            .filter(|w| tab.members.contains_key(&w.id))
+        {
             let Some(buffer) = ui.desktop.buffer(window.buffer) else {
                 continue;
             };
@@ -52,10 +56,33 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
                 Target::Window {
                     id: window.id,
                     buffer: buffer.id,
-                    tab: tab.id,
+                    tab: Some(tab.id),
                 },
             ));
         }
+    }
+    for window in ui
+        .desktop
+        .windows()
+        .filter(|w| ui.desktop.membership_count(w.id) == 0)
+    {
+        let Some(buffer) = ui.desktop.buffer(window.buffer) else {
+            continue;
+        };
+        items.push(item(
+            format!(
+                "窗口 / 未挂载 · {} · W{} B{} · {}个内容引用",
+                buffer.title,
+                window.id.0,
+                buffer.id.0,
+                window.buffer_tabs.as_ref().map_or(1, Vec::len)
+            ),
+            Target::Window {
+                id: window.id,
+                buffer: buffer.id,
+                tab: None,
+            },
+        ));
     }
     for buffer in ui.desktop.buffers() {
         if buffer.content.kind == BufferKind::Buffers {
@@ -64,11 +91,11 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
         let windows = ui
             .desktop
             .windows()
-            .filter(|w| w.buffer == buffer.id)
+            .filter(|w| w.holds_buffer(buffer.id))
             .collect::<Vec<_>>();
         let visible = windows
             .iter()
-            .any(|w| Some(w.tab) == ui.desktop.active_tab());
+            .any(|w| ui.desktop.active_member(w.id).is_some());
         let state = if buffer.content.offline {
             "离线 · 保留内容"
         } else if visible {
@@ -99,7 +126,11 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
 }
 
 /// 发布新清单时按目标重定位，已消失目标保留失效行，避免刷新后误关相邻项。
-pub(crate) fn preserve_selection(ui: &mut Ui, buffer: BufferId, items: &mut Vec<ContentItem>) {
+pub(crate) fn preserve_selection(
+    ui: &mut Ui,
+    buffer: BufferId,
+    items: &mut Vec<ContentItem>,
+) {
     let Some(old) = ui.desktop.buffer(buffer) else {
         return;
     };
@@ -136,7 +167,11 @@ pub(crate) fn preserve_selection(ui: &mut Ui, buffer: BufferId, items: &mut Vec<
     }
 }
 
-pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Result<()> {
+pub(crate) fn action(
+    ui: &mut Ui,
+    action: &str,
+    args: &serde_json::Value,
+) -> Result<()> {
     let window = ui
         .desktop
         .focused()
@@ -154,9 +189,9 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
     if matches!(action, "buffers.insert" | "buffers.backspace") {
         let content = &mut ui.desktop.buffer_mut(buffer).unwrap().content;
         if action == "buffers.insert" {
-            content
-                .query
-                .push_str(args.get("text").and_then(|v| v.as_str()).unwrap_or(""));
+            content.query.push_str(
+                args.get("text").and_then(|v| v.as_str()).unwrap_or(""),
+            );
         } else {
             content.query.pop();
         }
@@ -166,13 +201,12 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
         ui.content_generation = ui.content_generation.wrapping_add(1);
         return Ok(());
     }
-    let target = selected.ok_or_else(|| Error::InvalidTransition("没有选中项".into()))?;
+    let target = selected
+        .ok_or_else(|| Error::InvalidTransition("没有选中项".into()))?;
     match target {
         Target::Window { id, buffer, tab } => {
-            if ui
-                .desktop
-                .window(id)
-                .is_none_or(|w| w.buffer != buffer || w.tab != tab)
+            if ui.desktop.window(id).is_none_or(|w| w.buffer != buffer)
+                || tab.is_some_and(|tab| ui.desktop.member(tab, id).is_none())
             {
                 return Err(Error::InvalidTransition(
                     "目标窗口已关闭或重绑，请重新选择".into(),
@@ -182,7 +216,23 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
                 return ui.close_window(id);
             }
             ui.close_window(window)?;
-            ui.desktop.select_tab(tab).map_err(framework_error)?;
+            if let Some(tab) = tab {
+                ui.desktop.select_tab(tab).map_err(framework_error)?;
+            } else {
+                let tab = ui.desktop.active_tab().ok_or_else(|| {
+                    framework_error(FrameworkError::UnknownTab)
+                })?;
+                ui.desktop
+                    .attach_tab_window(tab, id)
+                    .map_err(framework_error)?;
+                tracing::info!(
+                    event = "tui_window_attached",
+                    tab = tab.0,
+                    window = id.0,
+                    buffer = buffer.0,
+                    "重新挂载窗口"
+                );
+            }
             ui.focus_window(id)?;
         }
         Target::Buffer(id) => {
@@ -195,10 +245,9 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
                 return Err(Error::InvalidTransition("目标内容已移除".into()));
             }
             ui.close_window(window)?;
-            let parent = ui
-                .desktop
-                .focused()
-                .ok_or_else(|| Error::InvalidTransition("没有可以展示内容的窗口".into()))?;
+            let parent = ui.desktop.focused().ok_or_else(|| {
+                Error::InvalidTransition("没有可以展示内容的窗口".into())
+            })?;
             ui.bind_window(parent, id)?;
             ui.focus_window(parent)?;
         }

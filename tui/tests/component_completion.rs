@@ -8,7 +8,8 @@ use magumu_tui::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test]
-async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_not_trap_quit() {
+async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_not_trap_quit()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -17,7 +18,10 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
         let client = start_in_application(
             application.clone(),
             Config::demo(),
-            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            BTreeMap::from([(
+                "demo".into(),
+                Rc::new(DemoModel) as Rc<dyn Model>,
+            )]),
             Tools::in_application(application.clone()),
             Journal::memory(),
             Snapshot::default(),
@@ -42,7 +46,8 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
             .unwrap()
             .unwrap();
         application.retire(previous.fiber).await.unwrap();
-        let mut loader = Loader::new(application.executor(), application.interfaces());
+        let mut loader =
+            Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
@@ -120,10 +125,14 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
         let unavailable = desktop.inspect().await.unwrap();
         assert!(!unavailable.buffers.iter().any(|buffer| {
             buffer.title == "斜杠命令"
-                && unavailable
-                    .windows
-                    .iter()
-                    .any(|window| window.buffer == buffer.id && window.floating)
+                && unavailable.windows.iter().any(|window| {
+                    window.buffer == buffer.id
+                        && unavailable.tabs.iter().any(|tab| {
+                            tab.windows.iter().any(|member| {
+                                member.id == window.id && member.floating
+                            })
+                        })
+                })
         }));
         assert!(client.snapshot().await.unwrap().tasks.is_empty());
         let registry = application

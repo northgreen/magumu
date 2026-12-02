@@ -2,7 +2,7 @@
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.desktop.snapshot", version = 2)]
+#[component_value(name = "ui.desktop.snapshot", version = 3)]
 /// 可信宿主读取的桌面快照；不携带框架或组件可变能力
 pub struct DesktopSnapshot {
     /// 当前已发布命令目录
@@ -17,6 +17,8 @@ pub struct DesktopSnapshot {
     pub tabs: Vec<TabSnapshot>,
     /// 当前合法焦点Window身份
     pub focused: Option<u64>,
+    /// 当前选中的布局页。
+    pub active: Option<u64>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,7 +42,7 @@ pub struct BufferSnapshot {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.window.snapshot", version = 2)]
+#[component_value(name = "ui.window.snapshot", version = 3)]
 /// 单个Window的独立状态；多个窗口可引用同一Buffer
 pub struct WindowSnapshot {
     /// 当前宽度和页选择对应的已准备正文布局元数据
@@ -50,10 +52,10 @@ pub struct WindowSnapshot {
     pub id: u64,
     /// 当前绑定Buffer数值身份
     pub buffer: u64,
-    /// 所属Tab数值身份
-    pub tab: u64,
-    /// 是否为浮动窗口
-    pub floating: bool,
+    /// 全部布局引用；空列表表示可重新挂载的窗口。
+    pub tabs: Vec<u64>,
+    /// 当前及后台真实内容引用。
+    pub buffers: Vec<u64>,
     /// 编辑光标的UTF-8字节位置
     pub cursor: usize,
     /// 排版后垂直行偏移
@@ -85,13 +87,28 @@ pub struct DocumentLayoutSnapshot {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.tab.snapshot", version = 2)]
+#[component_value(name = "ui.tab.snapshot", version = 3)]
 /// 布局页的稳定标识，不等同于业务View或agent
 pub struct TabSnapshot {
     /// Tab数值身份
     pub id: u64,
     /// 页签显示名称
     pub name: String,
+    /// 本布局中的窗口身份及局部形态。
+    pub windows: Vec<TabWindowSnapshot>,
+    /// 本布局保存的焦点身份。
+    pub focused: Option<u64>,
+}
+/// 布局局部成员形态；几何来自当前Tab的只读排版。
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tab.window_snapshot", version = 1)]
+pub struct TabWindowSnapshot {
+    /// 全局Window身份。
+    pub id: u64,
+    /// 在本布局中是否为浮窗。
+    pub floating: bool,
 }
 pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
     DesktopSnapshot {
@@ -116,8 +133,17 @@ pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
                 document: document_layout(ui, window),
                 id: window.id.0,
                 buffer: window.buffer.0,
-                tab: window.tab.0,
-                floating: matches!(window.mode, crate::framework::WindowMode::Floating(_)),
+                tabs: ui
+                    .desktop
+                    .tabs()
+                    .filter(|tab| tab.members.contains_key(&window.id))
+                    .map(|tab| tab.id.0)
+                    .collect(),
+                buffers: window
+                    .buffer_tabs
+                    .as_ref()
+                    .map(|tabs| tabs.iter().map(|id| id.0).collect())
+                    .unwrap_or_else(|| vec![window.buffer.0]),
                 cursor: window.viewport.cursor,
                 scroll: window.viewport.scroll,
                 horizontal: window.viewport.horizontal,
@@ -131,9 +157,22 @@ pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
             .map(|tab| TabSnapshot {
                 id: tab.id.0,
                 name: tab.name.clone(),
+                windows: tab
+                    .members
+                    .iter()
+                    .map(|(id, member)| TabWindowSnapshot {
+                        id: id.0,
+                        floating: matches!(
+                            member.mode,
+                            crate::framework::WindowMode::Floating(_)
+                        ),
+                    })
+                    .collect(),
+                focused: tab.focus.map(|id| id.0),
             })
             .collect(),
         focused: ui.desktop.focused().map(|id| id.0),
+        active: ui.desktop.active_tab().map(|id| id.0),
     }
 }
 fn document_layout(

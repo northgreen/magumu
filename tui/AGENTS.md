@@ -48,7 +48,10 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 外部编辑器Failure保留于DesktopSession::editor_failure，译文外壳包含原始诊断，
 不能转成InvalidTransition字符串。用户说明见../app/LOCALIZATION.md
 
-主视图使用 Alt+1～Alt+4，不绑定 F1～F4。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 关闭、f 浮动/平铺、t 创建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口
+Alt+1～Alt+4 将会话、任务、收件箱、运行时 Buffer 绑定到焦点 Window；F1～F4
+默认空闲。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 全局关闭 Window、
+f 浮动/平铺、t 继承当前布局新建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态
+收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口。
 
 布局由 Action/Keymap 操作，查询 `/buffers` 保留内容与窗口管理页。
 `/quit` 与退出键位共用 `ui.quit`，退出沿原运行时关闭链排空。
@@ -56,7 +59,12 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 可信宿主经 DesktopSession::configure_default_role 冻结的启动默认角色，
 显式角色和恢复快照保持原身份。配置字段及跨语言 DTO 维持原形状
 
-Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一个 Buffer 可被不同 Tab 内多个 Window 展示。关闭视图不能删除 Buffer。平铺/浮动转换保持同一个 Window 和 Buffer 身份，Tab 不绑定 agent
+默认一个 Tab，初始会话 Window 持有 Conversation、Tasks、Inbox、Runtime 四个
+Buffer；所有 Window 平等。Window 保存内容引用和逐 Buffer 视图；Tab 保存成员、
+布局形态和焦点。同一 Window 可跨 Tab 复用；分割产生独立 Window。
+关闭 Window 全局移除并释放内容引用，detach 仅移除指定 Tab 的成员位置。
+零布局引用保留 Window 供重挂载；零内容引用关闭 Window，Buffer 最后有效引用
+释放后自动关闭。平铺/浮动转换保留身份，布局与 agent 身份分别管理。
 
 只有焦点编辑窗口能修改草稿或接受粘贴。只读窗口不能悄悄把文字写进隐藏的输入。全局动作先处理，随后遵循模态范围和当前焦点；鼠标从顶层向下命中，非焦点型候选浮窗可接收点击但不夺走键盘焦点。浮窗关闭后恢复有效旧焦点
 

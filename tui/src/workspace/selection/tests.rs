@@ -1,6 +1,8 @@
 //! 真实排版与Window状态回归；复制断言源字节而非终端填充格。
 use super::*;
-use crate::{AppBuffer, framework::*, render::wrapped::WrappedLines, scene::text::Line};
+use crate::{
+    AppBuffer, framework::*, render::wrapped::WrappedLines, scene::text::Line,
+};
 use ratatui::layout::Rect;
 
 fn fixture(width: u16, lines: &[&str]) -> (Ui, WindowId) {
@@ -27,7 +29,8 @@ fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
             .unwrap();
     } else {
         let mut blocks = crate::render::blocks::BlockLayout::default();
-        let lines = blocks.update(source.revision, width, &source.content.blocks);
+        let lines =
+            blocks.update(source.revision, width, &source.content.blocks);
         layout
             .update_shared(source.revision, width, &lines)
             .unwrap();
@@ -126,7 +129,7 @@ fn window_selection_is_independent_and_retirement_rebinding_invalidate() {
     let original = ui.desktop.window(first).unwrap().clone();
     let second = ui
         .desktop
-        .add_tiled(original.tab, original.buffer, true)
+        .add_tiled(ui.desktop.active_tab().unwrap(), original.buffer, true)
         .unwrap();
     assert_eq!(
         ui.desktop.window(second).unwrap().output_selection.mode,

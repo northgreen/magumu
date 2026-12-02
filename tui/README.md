@@ -8,13 +8,23 @@
 cargo run -p magumu -- --memory
 ```
 
-界面基于 Buffer / Window / Tab 框架：内容放在 Buffer，Window 提供独立视口，一组 Window 的排列属于 Tab。初始提供 agent、任务、收件箱和运行时四个默认 Tab，也可创建自己的排列。后台执行不抢焦点
+界面基于 Buffer / Window / Tab 框架：Buffer 保存内容，Window 持有内容引用和
+视口，Tab 保存窗口布局。默认一个 Workspace Tab，包含概览、状态、agent 列表、
+会话和输入窗口；初始会话窗口持有 Conversation、Tasks、Inbox、Runtime 四个
+Buffer。所有 Window 平等，业务切换作用于焦点窗口。后台执行保持当前焦点。
 
 ## 窗口与 Tab
 
-- 同一个 Buffer 可以在多个 Window、不同 Tab 中同时展示，内容共享，滚动和光标各自独立
+- 同一个 Buffer 可由多个 Window 展示，各 Window 分别保存视口、光标和选择
+- 同一个 Window 可挂载到多个 Tab，共享内容绑定和逐 Buffer 视图状态；各 Tab
+  分别保存成员、布局形态和焦点
 - 平铺窗口通过横纵分割树排列；浮动窗口支持锚点、尺寸、偏移、层级和模态
-- 平铺与浮动互转保留窗口身份、内容和视口；关闭窗口不删除 Buffer
+- 平铺与浮动互转保留窗口身份、内容和视口；新 Tab 继承当前布局及 Window 身份，
+  随后可分别调整布局
+- 关闭 Window 从所有 Tab 移除该身份并释放全部内容引用；detach 只移除指定 Tab
+  的成员位置，零布局引用的 Window 仍保留内容并可重新挂载
+- Buffer 最后一个有效内容引用释放后自动关闭；Window 最后一个内容引用释放后
+  全局关闭。后台内容页签也计入内容引用，布局成员数量单独统计
 - Tab 不绑定某个 agent，可以把不同 agent 的会话、任务、收件箱排在一起
 - 状态和标题显示 Tab、Window、Buffer 身份，便于定向操作
 
@@ -24,15 +34,22 @@ cargo run -p magumu -- --memory
 |---|---|
 | v / s | 左右分割 / 上下分割，展示同一个 Buffer |
 | w | 循环切换窗口焦点 |
-| c | 关闭当前窗口，保留 Buffer |
+| c | 全局关闭当前 Window，释放其内容引用 |
 | f | 当前窗口在平铺与浮动间转换 |
-| t | 新建 Tab，展示当前 Buffer |
+| t | 新建并切换到继承当前布局的 Tab |
 | n / p | 下一个 / 上一个 Tab |
 | i | 聚焦输入窗口；当前 Tab 没有输入窗口时打开输入浮窗 |
 | m | 打开模态收件箱，处理授权和提问 |
 
 窗口布局通过 Action 与 Keymap 操作，Ctrl+D 或 `/quit` 退出应用
-`/buffers` 打开内容与窗口管理页：Enter 聚焦窗口或打开内容，Delete 关闭窗口并保留内容
+`/buffers` 打开内容与窗口管理页：Enter（`buffers.open`）聚焦已挂载窗口，
+或把未挂载窗口以平铺形式挂到当前 Tab；内容行在返回的父窗口打开该 Buffer。
+Delete（`buffers.close`）全局关闭选中的窗口，内容行须先选择对应窗口。
+
+Alt+x/F9 的全局 Action 面板可执行 `ui.window.detach`，将焦点窗口移出当前
+Tab；`ui.tab.close` 关闭当前布局页并保留成员窗口；`ui.buffer.close` 释放焦点
+Window 的当前内容引用。三项动作均无默认快捷键。
+
 若要并排看两个 agent，可先聚焦会话窗口并分割，再在其中一个窗口用
 Alt+Up/Down 切 agent，另一个视图保留原内容
 
@@ -46,7 +63,8 @@ Alt+Up/Down 切 agent，另一个视图保留原内容
 
 | 按键 | 操作 |
 |---|---|
-| Alt+1 / Alt+2 / Alt+3 / Alt+4 | agent / 任务 / 收件箱 / 运行时 |
+| Alt+1 / Alt+2 / Alt+3 / Alt+4 | 焦点 Window 切换会话 / 任务 / 收件箱 / 运行时 Buffer |
+| Alt+Left / Alt+Right | 焦点 Window 切换上一个 / 下一个内容引用 |
 | Alt+Up / Alt+Down | 切换 agent |
 | Enter / Alt+Enter | 编辑窗口中提交 / 换行 |
 | Tab | 补全命令或 `@relative/path` |

@@ -7,7 +7,8 @@ use magumu_tui::{
 };
 use std::collections::BTreeMap;
 #[tokio::test]
-async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer() {
+async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -56,11 +57,14 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
             .find(|buffer| buffer.title == format!("会话 {agent}"))
             .unwrap()
             .id;
-        let name = magumu_tui::components::content::interface(magumu_tui::BufferKind::Conversation);
+        let name = magumu_tui::components::content::interface(
+            magumu_tui::BufferKind::Conversation,
+        );
         let old = application.provider(&name).await.unwrap().unwrap();
         // 只替换内容提供者；下面必须仍找到同一 Buffer 和未发送草稿。
         application.retire(old.fiber).await.unwrap();
-        let mut loader = Loader::new(application.executor(), application.interfaces());
+        let mut loader =
+            Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = format!(
             r#"return function(ctx)
@@ -121,7 +125,8 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
     }
 }
 #[tokio::test]
-async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_reclaims_float() {
+async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_reclaims_float()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
@@ -207,12 +212,12 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
                 .count(),
             2
         );
-        assert!(
-            first
-                .windows
-                .iter()
-                .any(|window| window.buffer == panel_id && window.floating)
-        );
+        assert!(first.windows.iter().any(|window| window.buffer == panel_id
+            && first.tabs.iter().any(|tab| {
+                tab.windows
+                    .iter()
+                    .any(|member| member.id == window.id && member.floating)
+            })));
         let reader = application
             .scope("panel-reader", vec!["test.panel/v1".into()])
             .await
@@ -226,7 +231,8 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
             panic!("expected Buffer object")
         };
         reader.close().await.unwrap();
-        let independent = application.scope("independent", vec![]).await.unwrap();
+        let independent =
+            application.scope("independent", vec![]).await.unwrap();
         application.retire(provider).await.unwrap();
         assert!(
             old.invoke(&independent.context(), "revision", vec![])
@@ -251,12 +257,13 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
                 .count(),
             1
         );
-        assert!(
-            !offline
-                .windows
-                .iter()
-                .any(|window| window.buffer == panel_id && window.floating)
-        );
+        assert!(!offline.windows.iter().any(|window| window.buffer
+            == panel_id
+            && offline.tabs.iter().any(|tab| {
+                tab.windows
+                    .iter()
+                    .any(|member| member.id == window.id && member.floating)
+            })));
         let source = r#"
             return function(ctx)
                 local desktop = ctx:require('ui.desktop/v3')

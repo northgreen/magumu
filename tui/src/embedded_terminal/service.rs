@@ -360,7 +360,11 @@ fn ui_error(e: crate::framework::FrameworkError) -> Error {
 }
 fn detach_views(ui: &mut Ui, id: BufferId) -> Result<()> {
     let released = ui.desktop.release_buffer_views(id).map_err(ui_error);
-    let removed = ui.desktop.remove_buffer(id).map(|_| ()).map_err(ui_error);
+    let removed = if ui.desktop.buffer(id).is_some() {
+        ui.desktop.remove_buffer(id).map(|_| ()).map_err(ui_error)
+    } else {
+        Ok(())
+    };
     ui.embedded_terminal.screens.remove(&id);
     released.and(removed)
 }

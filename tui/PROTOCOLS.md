@@ -51,6 +51,13 @@
 Window的显式buffer tabs与逐内容视口归原Window管理；隐藏页签也计入Buffer引用，
 切换保存合法选择并清除拖动捕获，关闭最后一个终端引用由宿主等待会话回收。
 
+桌面快照使用 `ui.desktop.snapshot/v3`、`ui.window.snapshot/v3` 和
+`ui.tab.snapshot/v3`。WindowSnapshot.tabs 列出全部布局引用，空数组表示未挂载；
+buffers 列出当前及后台内容引用，buffer 标识当前内容。TabSnapshot.windows 中的
+`ui.tab.window_snapshot/v1` 保存 Window 身份和本页 floating，focused 保存本页
+焦点；桌面 active 与 focused 表示活动布局和当前合法焦点。共享 Window 的内容
+绑定与逐 Buffer 视图跨 Tab 共享，布局形态和成员归对应 Tab。
+
 `ui.window.options/v1`含必填bool字段border/title/separator和
 `ui.window.backdrop/v1`枚举None/Dim。options/set_options仅操作原Window，
 保留Authority、owner与Buffer绑定校验。border开启占四周一格；关闭时title

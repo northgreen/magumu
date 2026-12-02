@@ -14,8 +14,8 @@ use crate::{
 };
 use cleanup::{AttachmentCleanup, register_cleanup};
 use composition_compat::{
-    Contract, Effect, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
-    component_interface,
+    Contract, Effect, Error, ExportObject, GuestContext, LocalExecutor, Object,
+    ObjectRef, Result, component_interface,
 };
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
@@ -24,10 +24,12 @@ pub use image_import::{ImageImport, ImageImportClient};
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
-pub(super) type Registry = Rc<super::registrations::Registrations<String, Binding>>;
+pub(super) type Registry =
+    Rc<super::registrations::Registrations<String, Binding>>;
 #[derive(Clone)]
 pub(super) struct Binding {
     buffer: BufferId,
+    lease: u64,
     owner: ActivationOwner,
     temporary: Rc<RefCell<Vec<WindowId>>>,
     access: super::ui_draft::Access,
@@ -125,7 +127,9 @@ mod tests {
             ]),
         };
         previous.interface.major = 3;
-        let Shape::Object(buffer) = &mut previous.methods.get_mut("attach").unwrap().output else {
+        let Shape::Object(buffer) =
+            &mut previous.methods.get_mut("attach").unwrap().output
+        else {
             unreachable!()
         };
         buffer.major = 3;
@@ -165,8 +169,10 @@ pub(super) async fn install(
             },
         )
         .await?;
-    let (owner, authority): (GuestContext, composition_host::authority::Authority) =
-        authority_slot.borrow_mut().take().ok_or(Error::Closed)?;
+    let (owner, authority): (
+        GuestContext,
+        composition_host::authority::Authority,
+    ) = authority_slot.borrow_mut().take().ok_or(Error::Closed)?;
     authority
         .install_facade(
             application,
@@ -198,7 +204,9 @@ struct DesktopAssembly {
     #[input]
     root: GuestContext,
     #[input]
-    authority_slot: Rc<RefCell<Option<(GuestContext, composition_host::authority::Authority)>>>,
+    authority_slot: Rc<
+        RefCell<Option<(GuestContext, composition_host::authority::Authority)>>,
+    >,
 }
 fn engine_contract(mut contract: Contract) -> Contract {
     contract.interface.name.push_str("_engine");
@@ -223,11 +231,16 @@ fn export_desktop(
     .export(&executor, owner.clone())?;
     let private = control.export(owner.clone(), &executor)?;
     let snapshot = private.clone();
-    let authority = composition_host::authority::Authority::new_typed::<super::DesktopSnapshot, _>(
+    let authority = composition_host::authority::Authority::new_typed::<
+        super::DesktopSnapshot,
+        _,
+    >(
         vec![public.clone(), private.clone(), images.clone()],
         move |caller| {
             let snapshot = snapshot.clone();
-            Box::pin(async move { snapshot.invoke(&caller, "snapshot", vec![]).await })
+            Box::pin(async move {
+                snapshot.invoke(&caller, "snapshot", vec![]).await
+            })
         },
     )?;
     *instance.authority_slot.borrow_mut() = Some((owner.clone(), authority));
@@ -241,7 +254,9 @@ fn export_desktop(
                 move |caller, method, args| {
                     let source = source.clone();
                     Box::pin(async move {
-                        Ok(Effect::read(source.invoke(&caller, &method, args).await?))
+                        Ok(Effect::read(
+                            source.invoke(&caller, &method, args).await?,
+                        ))
                     })
                 },
             )
@@ -249,7 +264,11 @@ fn export_desktop(
         .collect()
 }
 impl DesktopService {
-    fn export(&self, owner: &GuestContext, executor: &LocalExecutor) -> Result<Object> {
+    fn export(
+        &self,
+        owner: &GuestContext,
+        executor: &LocalExecutor,
+    ) -> Result<Object> {
         Rc::new(DesktopApi {
             service: self.clone(),
             executor: executor.clone(),
@@ -287,7 +306,9 @@ impl DesktopService {
             key: key.clone(),
             binding: binding.clone(),
         };
-        if let Err(error) = register_cleanup(caller, executor, cleanup.clone()).await {
+        if let Err(error) =
+            register_cleanup(caller, executor, cleanup.clone()).await
+        {
             // 未获得受管回执时由本地收回候选，不能留下无owner清理的私有草稿。
             cleanup.release()?;
             return Err(error);
@@ -303,7 +324,11 @@ impl DesktopService {
         }
         buffer.export(executor)
     }
-    async fn check_available(&self, key: &str, caller: &GuestContext) -> Result<()> {
+    async fn check_available(
+        &self,
+        key: &str,
+        caller: &GuestContext,
+    ) -> Result<()> {
         // 不让注册表借用跨越内核pin请求；旧内容提供者退役后允许复用Buffer身份
         let previous = self
             .registry
@@ -319,7 +344,12 @@ impl DesktopService {
         }
         Ok(())
     }
-    fn bind(&self, key: &str, title: String, caller: &GuestContext) -> Result<Binding> {
+    fn bind(
+        &self,
+        key: &str,
+        title: String,
+        caller: &GuestContext,
+    ) -> Result<Binding> {
         let access = self.access(caller)?;
         let owner = caller.core_owner();
         let attached = self.registry.owned(&key.to_owned(), caller.identity());
@@ -332,17 +362,22 @@ impl DesktopService {
         let mut ui = access.borrow_mut();
         if existing.is_none()
             && ui.desktop.buffers().any(|buffer| {
-                super::content::buffer_key(buffer.content.kind, buffer.content.agent) == key
+                super::content::buffer_key(
+                    buffer.content.kind,
+                    buffer.content.agent,
+                ) == key
             })
         {
             return Err(foreign(
                 "内置Buffer由内容提供者更新，扩展不能接管用户草稿或历史",
             ));
         }
-        let id = existing.unwrap_or_else(|| {
-            ui.desktop
-                .create_buffer(title.clone(), AppBuffer::extension())
-        });
+        let id = existing
+            .filter(|id| ui.desktop.buffer(*id).is_some())
+            .unwrap_or_else(|| {
+                ui.desktop
+                    .create_buffer(title.clone(), AppBuffer::extension())
+            });
         if let Some(buffer) = ui.desktop.buffer_mut(id) {
             buffer.title = title;
             buffer.content.keymap_key = Some(key.into());
@@ -352,6 +387,7 @@ impl DesktopService {
         }
         let binding = Binding {
             buffer: id,
+            lease: ui.desktop.retain_buffer(id).map_err(foreign)?,
             owner,
             temporary: attached.map_or_else(
                 || Rc::new(RefCell::new(Vec::new())),
@@ -368,7 +404,12 @@ impl DesktopService {
         }
         Ok(binding)
     }
-    fn authority(&self, key: &str, binding: &Binding, code: ActivationOwner) -> Authority {
+    fn authority(
+        &self,
+        key: &str,
+        binding: &Binding,
+        code: ActivationOwner,
+    ) -> Authority {
         let registry = self.registry.clone();
         let key = key.to_owned();
         let identity = binding.owner.identity();
@@ -381,7 +422,9 @@ impl DesktopService {
         }
     }
     fn access(&self, caller: &GuestContext) -> Result<super::ui_draft::Access> {
-        let Some(publication) = caller.view().publication().filter(|p| !p.is_visible()) else {
+        let Some(publication) =
+            caller.view().publication().filter(|p| !p.is_visible())
+        else {
             return Ok(super::ui_draft::Access::live(self.state.clone()));
         };
         self.drafts
@@ -408,7 +451,9 @@ impl DesktopService {
         Ok(super::ui_draft::Access::staged(self.state.clone(), draft))
     }
     fn track(&self, caller: &GuestContext, id: BufferId, key: &str) {
-        let Some(publication) = caller.view().publication().filter(|p| !p.is_visible()) else {
+        let Some(publication) =
+            caller.view().publication().filter(|p| !p.is_visible())
+        else {
             return;
         };
         for draft in self

@@ -38,7 +38,10 @@ Buffer规则还可指定minor_modes数组，按列出的顺序在Buffer局部绑
 - `palette`：筛选全局Action，Tab补全ID及参数分隔符，Enter执行
 - `candidates`：上下选择、Tab/Enter仅补全、Esc关闭提示；只在存在合法斜杠候选时临时激活
 
-Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、摘要、提示词，F9打开命令面板，F1～4默认空闲。Ctrl+c先清空草稿，否则取消当前视图的外部动作或agent执行；Ctrl+d退出应用
+Alt+1～4 将会话、任务、收件箱、运行时 Buffer 绑定到焦点 Window，保留 Window、
+Tab、布局和焦点身份。Alt+↑↓切 agent；F5～8打开工具、差异、摘要、提示词，
+F9打开命令面板，F1～4默认空闲。Ctrl+c先清空草稿，否则取消当前视图的外部动作
+或agent执行；Ctrl+d退出应用。
 
 Alt+x、F9或Browse下的`:`打开独立全局Action面板。面板显示中文可读名、
 稳定ID、用途和scope，按名称/ID/用途模糊匹配；仅列出global动作。
@@ -47,8 +50,11 @@ Alt+x、F9或Browse下的`:`打开独立全局Action面板。面板显示中文�
 Tab补全，Enter执行，Esc恢复原焦点；筛选文本归独立Buffer，agent草稿保持原文。
 面板为无边框阴影浮层；参数或执行失败进入统一右上消息气泡。
 
-Alt+Left/Right切换当前Window显式声明的buffer tabs。它与Ctrl+w n/p切换
-桌面Tab区分；视口、光标和选择位置归Window，并按内容保存/恢复。
+默认一个 Workspace Tab，初始会话 Window 持有 Conversation、Tasks、Inbox、
+Runtime 四个 Buffer。Alt+Left/Right 切换焦点 Window 的真实内容引用列表；
+新绑定追加内容引用，后台项也保活 Buffer。Ctrl+w n/p 切换桌面 Tab。
+视口、光标和选择位置归 Window，并按内容保存/恢复；跨 Tab 复用同一 Window
+时共享这份状态，分割创建的 Window 各自保存视口。
 单击及零位移拖动保持Browse，首次有效拖动才进入Visual。
 
 ### 交互终端与通知
@@ -68,6 +74,24 @@ Linux桌面通知使用受管notify-send及gdbus关闭路径，缺少工具或�
 ### 窗口序列与Hydra
 
 原有`Ctrl+w`后接v/s/w/c/f/t/n/p/i/m继续有效，分别是左右分割、上下分割、下个窗口、关闭窗口、浮动/平铺、新Tab、下/上Tab、返回输入、模态收件箱
+
+`Ctrl+w t`（`ui.tab.new`）继承当前布局并复用 Window 身份，随后各 Tab 可分别
+调整布局。`Ctrl+w c`（`ui.window.close`）全局销毁焦点 Window，从全部 Tab 移除
+并释放内容引用。以下独立动作可从 Alt+x/F9 全局面板执行，默认键位留空：
+
+| Action | 操作 |
+|---|---|
+| `ui.window.detach` | 移除当前 Tab 的焦点成员，保留 Window 及内容引用 |
+| `ui.tab.close` | 关闭当前布局页，保留其成员窗口 |
+| `ui.buffer.close` | 释放焦点 Window 的当前内容引用 |
+
+零布局引用的 Window 可重新挂载；Window 内容引用清空时全局关闭，Buffer 的
+最后有效内容引用及显式持有租约释放后自动关闭。
+
+`/buffers` 管理页默认 Enter → `buffers.open`，Delete → `buffers.close`。
+Enter 在已挂载窗口行切到记录的 Tab 并聚焦，在未挂载窗口行以平铺方式挂入当前
+Tab，在内容行绑定到返回的父窗口。Delete 全局关闭窗口行；内容行要求先选择
+对应窗口。管理页普通字符用于搜索，Backspace 删除筛选字符，方向键选择项目。
 
 `Ctrl+w Space`进入持续窗口Hydra：按w/v/s/f/n/p可连续操作，i返回输入并退出，Esc只退出Hydra。提示不抢焦点。用户可以另定义head和作用域
 

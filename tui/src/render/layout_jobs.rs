@@ -4,7 +4,8 @@ use crate::components::document::NativeBlock;
 use crate::scene::text::Line;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 type Key = (crate::framework::BufferId, u16, usize);
-type Geometry = Vec<(WindowId, Rect, Option<(crate::framework::BufferId, usize)>)>;
+type Geometry =
+    Vec<(WindowId, Rect, Option<(crate::framework::BufferId, usize)>)>;
 fn geometry(ui: &Ui, area: Rect) -> Geometry {
     ui.desktop
         .arrange(area)
@@ -14,7 +15,9 @@ fn geometry(ui: &Ui, area: Rect) -> Geometry {
                 place.window,
                 ui.desktop
                     .window(place.window)
-                    .map_or(place.area, |window| window.content_rect(place.area)),
+                    .map_or(place.area, |window| {
+                        window.content_rect(place.area)
+                    }),
                 ui.desktop
                     .window(place.window)
                     .map(|window| (window.buffer, window.viewport.selection)),
@@ -114,17 +117,21 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
     jobs
 }
 /// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
-pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> magumu_agent::Result<()> {
+pub(crate) async fn prepare(
+    state: &Rc<RefCell<Ui>>,
+    area: Rect,
+) -> magumu_agent::Result<()> {
     restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
     if !jobs.is_empty() {
-        let jobs =
-            tokio::task::spawn_blocking(move || jobs.into_iter().map(run_job).collect::<Vec<_>>())
-                .await
-                .map_err(|error| {
-                    magumu_agent::Error::Protocol(format!("排版计算任务失败：{error}"))
-                })?;
+        let jobs = tokio::task::spawn_blocking(move || {
+            jobs.into_iter().map(run_job).collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|error| {
+            magumu_agent::Error::Protocol(format!("排版计算任务失败：{error}"))
+        })?;
         let mut ui = state.borrow_mut();
         // 分割/切Tab/另一个宽度准备已改变几何时，连缓存也不能提交，否则会丢掉旧阅读锚点
         if geometry(&ui, ui.last_area) != before {
@@ -136,7 +143,8 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> magumu_agent
                 Ok(job) => job,
                 Err(error) => {
                     ui.document_failures.insert(key, revision);
-                    ui.message = format!("内容排版失败（保留上次画面）：{error}");
+                    ui.message =
+                        format!("内容排版失败（保留上次画面）：{error}");
                     continue;
                 }
             };
@@ -217,11 +225,9 @@ fn restore_cached_readers(ui: &mut Ui, area: Rect) {
             window.content_rect(placement.area).width.max(1),
             window.viewport.selection,
         );
-        if ui
-            .scroll_bounds
-            .get(&window.id)
-            .is_some_and(|old| old.0 == key.0 && old.2 == key.2 && old.1 != key.1)
-        {
+        if ui.scroll_bounds.get(&window.id).is_some_and(|old| {
+            old.0 == key.0 && old.2 == key.2 && old.1 != key.1
+        }) {
             keys.insert(key);
         }
     }
@@ -231,7 +237,8 @@ fn restore_cached_readers(ui: &mut Ui, area: Rect) {
         };
         let has_blocks = !buffer.content.blocks.is_empty();
         let wrapped = ui.wrap_cache.borrow().get(&key).cloned();
-        let Some(wrapped) = wrapped.filter(|w| w.current(buffer.revision)) else {
+        let Some(wrapped) = wrapped.filter(|w| w.current(buffer.revision))
+        else {
             continue;
         };
         let layout = ui.block_layouts.borrow().get(&(key.0, key.1)).cloned();
@@ -259,29 +266,48 @@ fn restore_readers(
             (window.buffer == key.0
                 && window.viewport.selection == key.2
                 && (!window.viewport.follow
-                    || ui
-                        .scroll_motions
-                        .contains_key(&(window.id, window.buffer, None)))
+                    || ui.scroll_motions.contains_key(&(
+                        window.id,
+                        window.buffer,
+                        None,
+                    )))
                 && window.content_rect(place.area).width.max(1) == key.1)
                 .then_some((window.id, window.viewport.scroll))
         })
         .collect::<Vec<_>>();
     for (id, scroll) in windows {
-        let Some((buffer, width, page, _)) = ui
-            .scroll_bounds
-            .get(&id)
-            .copied()
-            .filter(|(buffer, _, page, _)| *buffer == key.0 && *page == key.2)
+        let Some((buffer, width, page, _)) =
+            ui.scroll_bounds.get(&id).copied().filter(
+                |(buffer, _, page, _)| *buffer == key.0 && *page == key.2,
+            )
         else {
             continue;
         };
-        let restore = |scroll: u16| {
+        let anchor = ui
+            .desktop
+            .window(id)
+            .unwrap()
+            .reading_anchor
+            .clone()
+            .filter(|anchor| {
+                anchor.page == page && anchor.mapped_scroll == scroll
+            });
+        let restore = |scroll: u16, preserve: bool| {
             let wrappers = ui.wrap_cache.borrow();
             let Some(old) = wrappers.get(&(buffer, width, page)) else {
-                return scroll as usize;
+                return (scroll as usize, 0, scroll as usize);
             };
-            let logical = old.logical_line(scroll as usize);
-            let row = (scroll as usize).saturating_sub(old.screen_line(logical));
+            let (logical, row) = anchor
+                .as_ref()
+                .filter(|_| preserve)
+                .map(|anchor| (anchor.line, anchor.row))
+                .unwrap_or_else(|| {
+                    let line = old.logical_line(scroll as usize);
+                    (
+                        line,
+                        (scroll as usize).saturating_sub(old.screen_line(line)),
+                    )
+                });
             let layouts = ui.block_layouts.borrow();
             let target = if !has_blocks {
                 logical
@@ -291,11 +317,13 @@ fn restore_readers(
                     .and_then(|layout| layout.anchor(logical))
                     .map_or(logical, |anchor| block_layout.resolve(&anchor))
             };
-            wrapped.screen_line(target) + row.min(wrapped.row_height(target).saturating_sub(1))
+            let mapped = wrapped.screen_line(target)
+                + row.min(wrapped.row_height(target).saturating_sub(1));
+            (target, row, mapped)
         };
-        let restored = restore(scroll);
+        let (line, row, restored) = restore(scroll, true);
         if let Some(moving) = ui.scroll_motions.get(&(id, buffer, None)) {
-            let target = restore(moving.motion.target as u16);
+            let (_, _, target) = restore(moving.motion.target as u16, false);
             ui.scroll_motions
                 .get_mut(&(id, buffer, None))
                 .unwrap()
@@ -305,6 +333,16 @@ fn restore_readers(
                     target.min(u16::MAX as usize) as u32,
                 );
         }
-        ui.desktop.viewport_mut(id).unwrap().scroll = restored.min(u16::MAX as usize) as u16;
+        ui.desktop.viewport_mut(id).unwrap().scroll =
+            restored.min(u16::MAX as usize) as u16;
+        ui.desktop.set_reading_anchor(
+            id,
+            crate::framework::ReadingAnchor {
+                line,
+                row,
+                page,
+                mapped_scroll: restored.min(u16::MAX as usize) as u16,
+            },
+        );
     }
 }

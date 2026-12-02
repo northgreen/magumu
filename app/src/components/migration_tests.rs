@@ -80,7 +80,11 @@ fn source(name: &str, services: &[Contract], fail_import: bool) -> String {
     )
 }
 
-fn manifest(name: &str, services: Vec<Contract>, fail_import: bool) -> serde_json::Value {
+fn manifest(
+    name: &str,
+    services: Vec<Contract>,
+    fail_import: bool,
+) -> serde_json::Value {
     let script = source(name, &services, fail_import);
     let mut provides = services;
     provides.push(composition_host::authority::Authority::contract(name));
@@ -107,7 +111,8 @@ fn manifest(name: &str, services: Vec<Contract>, fail_import: bool) -> serde_jso
 }
 
 #[tokio::test]
-async fn coordinator_and_desktop_migrate_live_state_and_reject_bad_import_without_replay() {
+async fn coordinator_and_desktop_migrate_live_state_and_reject_bad_import_without_replay()
+ {
     tokio::task::LocalSet::new()
         .run_until(check_migration())
         .await;
@@ -151,23 +156,27 @@ async fn check_migration() {
         })
         .await
         .unwrap();
-    let before = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let snapshot = client.snapshot().await.unwrap();
-            let execution = &snapshot.turns[&turn].execution;
-            assert!(
-                !matches!(execution.state, TaskState::Failed | TaskState::Interrupted),
-                "migration turn failed: {:?}",
-                execution.error
-            );
-            if execution.state == TaskState::Completed {
-                break snapshot;
+    let before =
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let snapshot = client.snapshot().await.unwrap();
+                let execution = &snapshot.turns[&turn].execution;
+                assert!(
+                    !matches!(
+                        execution.state,
+                        TaskState::Failed | TaskState::Interrupted
+                    ),
+                    "migration turn failed: {:?}",
+                    execution.error
+                );
+                if execution.state == TaskState::Completed {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
     assert_eq!(calls.get(), 1);
     assert!(before.tasks.is_empty());
     assert_eq!(
@@ -179,10 +188,12 @@ async fn check_migration() {
         .await
         .unwrap()
         .unwrap();
-    let desktop =
-        magumu_tui::components::DesktopSession::mount(&client, magumu_tui::Bindings::default())
-            .await
-            .unwrap();
+    let desktop = magumu_tui::components::DesktopSession::mount(
+        &client,
+        magumu_tui::Bindings::default(),
+    )
+    .await
+    .unwrap();
     manager.set_ui(desktop.owner_context());
     desktop
         .dispatch(magumu_tui::components::InputAction::Paste(
@@ -253,7 +264,7 @@ async fn check_migration() {
     let desktop_path = directory.path().join("desktop.json");
     let contracts = vec![
         app.interfaces().describe("ui.desktop/v3").unwrap(),
-        app.interfaces().describe("ui.desktop_control/v2").unwrap(),
+        app.interfaces().describe("ui.desktop_control/v3").unwrap(),
         app.interfaces().describe("ui.image_import/v1").unwrap(),
     ];
     std::fs::write(

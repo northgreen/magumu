@@ -2,7 +2,11 @@
 use super::*;
 
 impl Ui {
-    pub(crate) fn replace_editor_text(&mut self, buffer: BufferId, text: String) -> Result<u64> {
+    pub(crate) fn replace_editor_text(
+        &mut self,
+        buffer: BufferId,
+        text: String,
+    ) -> Result<u64> {
         let window = self
             .desktop
             .focused()
@@ -48,7 +52,10 @@ impl Ui {
         let pane = self.desktop.buffer(w.buffer)?.content.pane.as_ref()?;
         Some((id, w.buffer, pane.editor.text.clone()))
     }
-    pub(crate) fn edit_after(&mut self, before: Option<(WindowId, BufferId, String)>) {
+    pub(crate) fn edit_after(
+        &mut self,
+        before: Option<(WindowId, BufferId, String)>,
+    ) {
         let Some((window, buffer, before)) = before else {
             return;
         };
@@ -70,7 +77,9 @@ impl Ui {
                 .zip(after.bytes())
                 .take_while(|(a, b)| a == b)
                 .count();
-            while !before.is_char_boundary(prefix) || !after.is_char_boundary(prefix) {
+            while !before.is_char_boundary(prefix)
+                || !after.is_char_boundary(prefix)
+            {
                 prefix -= 1;
             }
             let mut suffix = before[prefix..]
@@ -160,14 +169,20 @@ impl Ui {
                 .into_iter()
                 .find(|p| p.window == id)
                 .unwrap();
-            let WindowMode::Floating(ref float) = window.mode else {
+            let Some(TabWindow {
+                mode: WindowMode::Floating(float),
+                ..
+            }) = self.desktop.active_member(id)
+            else {
                 return Ok(());
             };
             let Anchor::Window(parent) = float.anchor else {
                 return Ok(());
             };
             let inner = window.content_rect(placement.area);
-            if !inner.contains((x, y).into()) || y >= inner.bottom().saturating_sub(1) {
+            if !inner.contains((x, y).into())
+                || y >= inner.bottom().saturating_sub(1)
+            {
                 return Ok(());
             }
             self.focus_window(parent)?;
@@ -218,7 +233,8 @@ impl Ui {
             // 连续输入以当前画面为基准；撤掉翻页的待到达目标，不跳到旧目标。
             self.scroll_motions.retain(|key, _| key.0 != id);
             if self.which_key.window == Some(id) {
-                self.which_key.scroll = self.which_key.scroll.saturating_add_signed(delta as isize);
+                self.which_key.scroll =
+                    self.which_key.scroll.saturating_add_signed(delta as isize);
                 self.sync_which_key();
                 return;
             }
@@ -239,7 +255,9 @@ impl Ui {
                 | BufferKind::Palette
                 | BufferKind::Buffers => Some(buffer.items.len()),
                 BufferKind::Inbox => Some(buffer.pages.len()),
-                BufferKind::Extension if !buffer.items.is_empty() => Some(buffer.items.len()),
+                BufferKind::Extension if !buffer.items.is_empty() => {
+                    Some(buffer.items.len())
+                }
                 _ => None,
             };
             if let Some(count) = count {
@@ -254,7 +272,8 @@ impl Ui {
                     .scroll_bounds
                     .get(&id)
                     .filter(|(buffer, _, page, _)| {
-                        *buffer == window.buffer && *page == window.viewport.selection
+                        *buffer == window.buffer
+                            && *page == window.viewport.selection
                     })
                     .map_or(0, |(_, _, _, limit)| *limit);
                 self.scroll_window_by(id, delta, limit);
@@ -300,8 +319,9 @@ impl Ui {
             return;
         }
         let editor = editor.unwrap();
-        let tab = self.desktop.window(editor).unwrap().tab;
+        let tab = self.desktop.active_tab().unwrap();
         let agent = self.focused_agent().unwrap_or(0);
+        self.ensure_agent_buffers(agent);
         let buffer = self.agent_buffers[&agent].candidates;
         let count = {
             let pane = self.pane();
@@ -333,13 +353,14 @@ impl Ui {
             ..Default::default()
         };
         if let Some(id) = self.candidate_window {
-            if self.desktop.window(id).is_some_and(|w| w.tab == tab) {
+            if self.desktop.member(tab, id).is_some() {
                 let _ = self.desktop.bind(id, buffer);
                 let _ = self.desktop.set_float(id, placement);
                 return;
             }
             let _ = self.desktop.close_window(id);
         }
-        self.candidate_window = self.desktop.open_float(tab, buffer, placement, false).ok();
+        self.candidate_window =
+            self.desktop.open_float(tab, buffer, placement, false).ok();
     }
 }

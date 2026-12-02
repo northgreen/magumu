@@ -65,6 +65,7 @@ pub(super) struct Draft {
     baseline: Topology,
     saved_views: RefCell<BTreeMap<(WindowId, BufferId), Viewport>>,
     completion_views: RefCell<BTreeMap<(WindowId, BufferId), Completion>>,
+    window_agents: RefCell<BTreeMap<WindowId, magumu_agent::Id>>,
     keymap_generation: u64,
     source_buffers: BTreeMap<BufferId, ExpectedBuffer>,
     buffers: RefCell<BTreeMap<BufferId, Option<ExpectedBuffer>>>,
@@ -88,7 +89,16 @@ fn topology(ui: &Ui) -> Topology {
     Topology {
         cursor: ui.desktop.identity_cursor(),
         active: ui.desktop.active_tab(),
-        windows: ui.desktop.windows().cloned().collect(),
+        windows: ui
+            .desktop
+            .windows()
+            .cloned()
+            .map(|mut window| {
+                // 后台内容视图由各自内容权威合并；它们并非几何冲突。
+                window.buffer_views.clear();
+                window
+            })
+            .collect(),
         tabs: ui.desktop.tabs().cloned().collect(),
     }
 }
@@ -116,12 +126,14 @@ impl Draft {
         staged.commands = ui.commands.clone();
         staged.saved_views = ui.saved_views.clone();
         staged.completion_views = ui.completion_views.clone();
+        staged.window_agents = ui.window_agents.clone();
         let draft = Rc::new(Self {
             publication: publication.clone(),
             state: Rc::new(RefCell::new(staged)),
             baseline: topology(&ui),
             saved_views: RefCell::new(ui.saved_views.clone()),
             completion_views: RefCell::new(ui.completion_views.clone()),
+            window_agents: RefCell::new(ui.window_agents.clone()),
             keymap_generation: ui.keymap_directory.borrow().generation,
             source_buffers: ui
                 .desktop
@@ -188,6 +200,7 @@ impl Draft {
             *self.state.borrow_mut() = Ui::empty(Default::default());
             self.saved_views.borrow_mut().clear();
             self.completion_views.borrow_mut().clear();
+            self.window_agents.borrow_mut().clear();
         }
     }
     fn validate(&self, live: &Ui) -> composition_core::Result<()> {
@@ -228,6 +241,11 @@ impl Draft {
             &staged.completion_views,
             &live.completion_views,
         )?;
+        validate_cache_changes(
+            &self.window_agents.borrow(),
+            &staged.window_agents,
+            &live.window_agents,
+        )?;
         Ok(())
     }
     // 仅在同一LocalSet同步validate成功后调用；这里不能新增await或可重入用户回调，
@@ -262,12 +280,20 @@ impl Draft {
             &staged.completion_views,
             &mut live.completion_views,
         );
+        import_cache_changes(
+            &self.window_agents.borrow(),
+            &staged.window_agents,
+            &mut live.window_agents,
+        );
+        live.window_agents
+            .retain(|window, _| live.desktop.window(*window).is_some());
         live.commands_dirty = true;
         live.reconcile_input();
         // 发布后句柄改用live，立即释放候选复制的历史正文和布局，不延长缓存寿命。
         *staged = Ui::empty(magumu_agent::Snapshot::default());
         self.saved_views.borrow_mut().clear();
         self.completion_views.borrow_mut().clear();
+        self.window_agents.borrow_mut().clear();
     }
 }
 

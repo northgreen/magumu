@@ -1,17 +1,56 @@
 //! 内容和布局的唯一可变目录；同步操作不借用业务运行时或跨越await
 use super::*;
+#[cfg(test)]
+mod candidate_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn published_candidate_reclaims_the_live_last_buffer_once() {
+        for (held, granted) in [(false, false), (false, true), (true, true)] {
+            let mut live = Desktop::default();
+            let buffer = live.create_buffer("ordinary", "content");
+            let tab = live.create_tab("layout");
+            let window = live.add_tiled(tab, buffer, true).unwrap();
+            let holder = held.then(|| live.retain_buffer(buffer).unwrap());
+            let mut candidate = live.clone();
+            candidate.close_window(window).unwrap();
+            if let Some(holder) = holder {
+                candidate.release_buffer(holder);
+            }
+            assert!(live.window(window).is_some());
+            assert!(live.buffer(buffer).is_some());
+            assert!(live.take_closed_buffer_views().is_empty());
+            assert!(candidate.window(window).is_none());
+            assert!(candidate.buffer(buffer).is_none());
+            let buffers = std::slice::from_ref(&buffer);
+            live.adopt_candidate(
+                &mut candidate,
+                if granted { buffers } else { &[] },
+            );
+            assert!(live.window(window).is_none());
+            assert!(live.buffer(buffer).is_none());
+            assert!(live.tab(tab).unwrap().members.is_empty());
+            assert_eq!(
+                live.take_closed_buffer_views(),
+                std::collections::BTreeSet::from([buffer])
+            );
+            assert!(live.take_closed_buffer_views().is_empty());
+        }
+    }
+}
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 /// 宿主内容B的窗口管理器；关闭视图保留内容，更新内容失效全部引用窗口
 pub struct Desktop<B> {
     next: u64,
-    buffers: BTreeMap<BufferId, Buffer<B>>,
+    pub(super) buffers: BTreeMap<BufferId, Buffer<B>>,
     pub(super) windows: BTreeMap<WindowId, Window>,
     pub(super) tabs: BTreeMap<TabId, Tab>,
     pub(super) active: Option<TabId>,
-    invalidated: BTreeSet<WindowId>,
+    pub(super) invalidated: BTreeSet<WindowId>,
     pub(super) closed_buffer_views: BTreeSet<BufferId>,
+    pub(super) buffer_holders: BTreeMap<u64, BufferId>,
 }
 impl<B> Default for Desktop<B> {
     fn default() -> Self {
@@ -23,6 +62,7 @@ impl<B> Default for Desktop<B> {
             active: None,
             invalidated: BTreeSet::new(),
             closed_buffer_views: BTreeSet::new(),
+            buffer_holders: BTreeMap::new(),
         }
     }
 }
@@ -41,52 +81,27 @@ impl<B> Desktop<B> {
                     .is_some_and(|tabs| tabs.contains(&buffer))
         })
     }
+    /// 为明确宿主所有者登记内容租约；持有者须成对调用release_buffer。
+    pub fn retain_buffer(&mut self, buffer: BufferId) -> FrameworkResult<u64> {
+        if !self.buffers.contains_key(&buffer) {
+            return Err(FrameworkError::UnknownBuffer);
+        }
+        let lease = self.id();
+        self.buffer_holders.insert(lease, buffer);
+        Ok(lease)
+    }
+    /// 幂等释放宿主内容租约，并同步处理零引用关闭。
+    pub fn release_buffer(&mut self, lease: u64) {
+        if let Some(buffer) = self.buffer_holders.remove(&lease) {
+            self.collect_released([buffer]);
+        }
+    }
     /// 显式关闭内容的全部窗口引用；业务资源由调用者自行排空。
     pub fn release_buffer_views(
         &mut self,
         buffer: BufferId,
     ) -> FrameworkResult<()> {
-        let windows = self
-            .windows
-            .values()
-            .filter(|w| {
-                w.buffer == buffer
-                    || w.buffer_tabs
-                        .as_ref()
-                        .is_some_and(|tabs| tabs.contains(&buffer))
-            })
-            .map(|w| w.id)
-            .collect::<Vec<_>>();
-        let mut failure = None;
-        for id in windows {
-            let Some(window) = self.windows.get(&id).cloned() else {
-                continue;
-            };
-            let remaining = window.buffer_tabs.as_ref().map(|tabs| {
-                tabs.iter()
-                    .copied()
-                    .filter(|item| *item != buffer)
-                    .collect::<Vec<_>>()
-            });
-            let result = if window.buffer == buffer {
-                match remaining.as_ref().and_then(|tabs| tabs.first()).copied()
-                {
-                    Some(replacement) => self
-                        .bind(id, replacement)
-                        .and_then(|_| self.set_buffer_tabs(id, remaining)),
-                    None => self.close_window(id),
-                }
-            } else {
-                self.set_buffer_tabs(id, remaining)
-            };
-            if let Some(window) = self.windows.get_mut(&id) {
-                window.buffer_views.remove(&buffer);
-            }
-            if let Err(error) = result {
-                failure.get_or_insert(error);
-            }
-        }
-        failure.map_or(Ok(()), Err)
+        self.release_references(buffer, None)
     }
     pub(crate) fn identity_cursor(&self) -> u64 {
         self.next
@@ -102,13 +117,36 @@ impl<B> Desktop<B> {
                 self.buffers.insert(*id, buffer);
             }
         }
+        self.buffer_holders
+            .retain(|_, buffer| !buffers.contains(buffer));
+        self.buffer_holders.extend(
+            candidate
+                .buffer_holders
+                .iter()
+                .filter(|(_, buffer)| buffers.contains(buffer))
+                .map(|(lease, buffer)| (*lease, *buffer)),
+        );
         self.next = self.next.max(candidate.next);
-        self.windows = std::mem::take(&mut candidate.windows);
+        let mut windows = std::mem::take(&mut candidate.windows);
+        for (id, window) in &mut windows {
+            if let Some(live) = self.windows.get(id) {
+                window
+                    .buffer_views
+                    .retain(|buffer, _| buffers.contains(buffer));
+                window.buffer_views.extend(
+                    live.buffer_views
+                        .iter()
+                        .filter(|(buffer, _)| !buffers.contains(buffer))
+                        .map(|(buffer, view)| (*buffer, view.clone())),
+                );
+            }
+        }
+        self.windows = windows;
         self.tabs = std::mem::take(&mut candidate.tabs);
         self.active = candidate.active;
         // 候选关闭只在发布后生效，资源所有者随后经 core 排空末视图。
-        self.closed_buffer_views
-            .extend(std::mem::take(&mut candidate.closed_buffer_views));
+        let released = std::mem::take(&mut candidate.closed_buffer_views);
+        self.collect_released(released);
         self.invalidated.extend(self.windows.keys().copied());
     }
     fn id(&mut self) -> u64 {
@@ -191,6 +229,30 @@ impl<B> Desktop<B> {
             .ok_or(FrameworkError::UnknownWindow)?
             .viewport)
     }
+    pub(crate) fn set_reading_anchor(
+        &mut self,
+        window: WindowId,
+        anchor: ReadingAnchor,
+    ) {
+        self.windows.get_mut(&window).unwrap().reading_anchor = Some(anchor);
+    }
+    pub(crate) fn map_reading_scroll(
+        &mut self,
+        window: WindowId,
+        previous: u16,
+        mapped: u16,
+    ) {
+        if let Some(anchor) = self
+            .windows
+            .get_mut(&window)
+            .unwrap()
+            .reading_anchor
+            .as_mut()
+            .filter(|anchor| anchor.mapped_scroll == previous)
+        {
+            anchor.mapped_scroll = mapped;
+        }
+    }
     /// 借用布局页；未知身份返回None
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.get(&id)
@@ -212,6 +274,9 @@ impl<B> Desktop<B> {
     }
     /// 删除并归还内容；仍被窗口引用返回BufferInUse，未知身份返回UnknownBuffer
     pub fn remove_buffer(&mut self, id: BufferId) -> FrameworkResult<B> {
+        if self.buffer_holders.values().any(|buffer| *buffer == id) {
+            return Err(FrameworkError::BufferInUse);
+        }
         if self.windows.values().any(|w| {
             w.buffer == id
                 || w.buffer_tabs
@@ -236,6 +301,7 @@ impl<B> Desktop<B> {
                 layout: None,
                 focus: None,
                 floats: vec![],
+                members: BTreeMap::new(),
             },
         );
         if self.active.is_none() {
@@ -269,24 +335,10 @@ impl<B> Desktop<B> {
                 as usize],
         )
     }
-    /// 关闭该页全部窗口但保留Buffer；未知页返回UnknownTab
+    /// 删除布局页；成员窗口及其内容引用保持存活。
     pub fn close_tab(&mut self, id: TabId) -> FrameworkResult<()> {
-        if !self.tabs.contains_key(&id) {
-            return Err(FrameworkError::UnknownTab);
-        }
-        let ids = self
-            .windows
-            .values()
-            .filter(|w| w.tab == id)
-            .map(|w| w.id)
-            .collect::<Vec<_>>();
-        for id in ids {
-            if let Some(window) = self.windows.remove(&id) {
-                self.closed_buffer_views.insert(window.buffer);
-                self.closed_buffer_views
-                    .extend(window.buffer_tabs.iter().flatten().copied());
-            }
-        }
+        let tab = self.tabs.get(&id).ok_or(FrameworkError::UnknownTab)?;
+        self.preflight_detach(id, &tab.members.keys().copied().collect())?;
         self.tabs.remove(&id);
         if self.active == Some(id) {
             self.active = self.tabs.keys().next().copied();
@@ -312,11 +364,10 @@ impl<B> Desktop<B> {
             id,
             Window {
                 id,
-                tab,
                 buffer,
                 buffer_tabs: None,
                 buffer_views: BTreeMap::new(),
-                mode,
+                reading_anchor: None,
                 viewport: Viewport::default(),
                 output_selection: OutputSelection::default(),
                 focusable,
@@ -324,6 +375,12 @@ impl<B> Desktop<B> {
                 options: WindowOptions::default(),
                 min_width: 1,
                 min_height: 1,
+            },
+        );
+        self.tabs.get_mut(&tab).unwrap().members.insert(
+            id,
+            TabWindow {
+                mode,
                 return_focus: previous,
                 dock_layout: None,
             },
@@ -360,11 +417,11 @@ impl<B> Desktop<B> {
         layout: Tile,
     ) -> FrameworkResult<()> {
         let t = self.tabs.get(&tab).ok_or(FrameworkError::UnknownTab)?;
-        let expected = self
-            .windows
-            .values()
-            .filter(|w| w.tab == tab && matches!(w.mode, WindowMode::Tiled))
-            .map(|w| w.id)
+        let expected = t
+            .members
+            .iter()
+            .filter(|(_, member)| matches!(member.mode, WindowMode::Tiled))
+            .map(|(id, _)| *id)
             .collect::<BTreeSet<_>>();
         let ids = layout.windows();
         let unique = ids.iter().copied().collect::<BTreeSet<_>>();
@@ -384,6 +441,7 @@ impl<B> Desktop<B> {
         if !self.buffers.contains_key(&buffer) {
             return Err(FrameworkError::UnknownBuffer);
         }
+        self.preflight_binding(window)?;
         let w = self
             .windows
             .get_mut(&window)
@@ -392,22 +450,24 @@ impl<B> Desktop<B> {
             w.output_selection.clear();
             return Ok(());
         }
-        if let Some(tabs) = &mut w.buffer_tabs
-            && !tabs.contains(&buffer)
-        {
+        let tabs = w.buffer_tabs.get_or_insert_with(|| vec![w.buffer]);
+        if !tabs.contains(&buffer) {
             tabs.push(buffer);
         }
         // 按键捕获只属于当前展示期；源选区范围可跨内容切换保留。
         let mut selection = w.output_selection.clone();
         selection.dragging = false;
-        w.buffer_views
-            .insert(w.buffer, (w.viewport.clone(), selection));
+        w.buffer_views.insert(
+            w.buffer,
+            (w.viewport.clone(), selection, w.reading_anchor.take()),
+        );
         w.buffer = buffer;
-        let (viewport, mut selection) =
+        let (viewport, mut selection, anchor) =
             w.buffer_views.get(&buffer).cloned().unwrap_or_default();
         selection.dragging = false;
         w.viewport = viewport;
         w.output_selection = selection;
+        w.reading_anchor = anchor;
         Ok(())
     }
     /// 声明真实内容引用；关闭页签条时释放后台视图状态。
@@ -421,6 +481,7 @@ impl<B> Desktop<B> {
         }) {
             return Err(FrameworkError::UnknownBuffer);
         }
+        self.preflight_binding(window)?;
         let view = self
             .windows
             .get_mut(&window)
@@ -439,15 +500,18 @@ impl<B> Desktop<B> {
         } else if let Some(tabs) = &view.buffer_tabs {
             view.buffer_views.retain(|id, _| tabs.contains(id));
         }
-        self.closed_buffer_views
-            .extend(previous.into_iter().filter(|id| {
+        let released = previous
+            .into_iter()
+            .filter(|id| {
                 *id != view.buffer
                     && !view
                         .buffer_tabs
                         .as_ref()
                         .is_some_and(|tabs| tabs.contains(id))
-            }));
+            })
+            .collect::<Vec<_>>();
         self.invalidated.insert(window);
+        self.collect_released(released);
         Ok(())
     }
     /// 计算相邻内容引用，绑定仍走统一bind生命周期。
@@ -471,7 +535,7 @@ impl<B> Desktop<B> {
         rebase: impl Fn(usize) -> usize,
     ) {
         for window in self.windows.values_mut() {
-            if let Some((view, _)) = window.buffer_views.get_mut(&buffer) {
+            if let Some((view, _, _)) = window.buffer_views.get_mut(&buffer) {
                 view.cursor = rebase(view.cursor);
             }
         }
@@ -542,23 +606,25 @@ impl<B> Desktop<B> {
             .get(&id)
             .ok_or(FrameworkError::UnknownWindow)?
             .clone();
-        if !matches!(w.mode, WindowMode::Tiled) {
+        let tab = self.active_membership(id)?;
+        if !matches!(self.tabs[&tab].members[&id].mode, WindowMode::Tiled) {
             return Err(FrameworkError::NotTiled);
         }
         let new =
-            self.new_window(w.tab, w.buffer, WindowMode::Tiled, w.focusable)?;
+            self.new_window(tab, w.buffer, WindowMode::Tiled, w.focusable)?;
         self.windows.get_mut(&new).unwrap().viewport = w.viewport;
         let copy = self.windows.get_mut(&new).unwrap();
         copy.title = w.title;
         copy.options = w.options;
         copy.buffer_tabs = w.buffer_tabs;
         copy.buffer_views = w.buffer_views;
+        copy.reading_anchor = w.reading_anchor;
         copy.min_width = w.min_width;
         copy.min_height = w.min_height;
         let replacement =
             Tile::split(axis, size, Tile::Window(id), Tile::Window(new));
         self.tabs
-            .get_mut(&w.tab)
+            .get_mut(&tab)
             .unwrap()
             .layout
             .as_mut()
@@ -578,12 +644,12 @@ impl<B> Desktop<B> {
             if Some(target) == id || !seen.insert(target) {
                 return Err(FrameworkError::InvalidAnchor);
             }
-            let w = self
-                .windows
-                .get(&target)
-                .filter(|w| w.tab == tab)
+            let member = self
+                .tabs
+                .get(&tab)
+                .and_then(|tab| tab.members.get(&target))
                 .ok_or(FrameworkError::InvalidAnchor)?;
-            current = match &w.mode {
+            current = match &member.mode {
                 WindowMode::Tiled => Anchor::Tab,
                 WindowMode::Floating(p) => p.anchor,
             };
@@ -630,32 +696,35 @@ impl<B> Desktop<B> {
         if placement.modal && !w.focusable {
             return Err(FrameworkError::InvalidLayout);
         }
-        self.validate_anchor(w.tab, Some(id), placement.anchor)?;
-        if matches!(w.mode, WindowMode::Tiled) {
-            let t = self.tabs.get_mut(&w.tab).unwrap();
-            self.windows.get_mut(&id).unwrap().dock_layout = t.layout.clone();
+        let tab = self.active_membership(id)?;
+        self.validate_anchor(tab, Some(id), placement.anchor)?;
+        if matches!(self.tabs[&tab].members[&id].mode, WindowMode::Tiled) {
+            let t = self.tabs.get_mut(&tab).unwrap();
+            t.members.get_mut(&id).unwrap().dock_layout = t.layout.clone();
             t.layout = t.layout.take().and_then(|node| node.remove(id));
             t.floats.push(id);
         }
-        self.windows.get_mut(&id).unwrap().mode =
-            WindowMode::Floating(placement);
+        self.tabs
+            .get_mut(&tab)
+            .unwrap()
+            .members
+            .get_mut(&id)
+            .unwrap()
+            .mode = WindowMode::Floating(placement);
         Ok(())
     }
     /// 保留身份转为平铺；原树未改变时恢复旧位置，否则追加等分，非浮窗返回NotFloating
     pub fn dock(&mut self, id: WindowId) -> FrameworkResult<()> {
-        let w = self
-            .windows
-            .get(&id)
-            .ok_or(FrameworkError::UnknownWindow)?
-            .clone();
-        if !matches!(w.mode, WindowMode::Floating(_)) {
+        let tab = self.active_membership(id)?;
+        let member = self.tabs[&tab].members[&id].clone();
+        if !matches!(member.mode, WindowMode::Floating(_)) {
             return Err(FrameworkError::NotFloating);
         }
-        self.windows.get_mut(&id).unwrap().mode = WindowMode::Tiled;
-        self.windows.get_mut(&id).unwrap().dock_layout = None;
-        let t = self.tabs.get_mut(&w.tab).unwrap();
+        let t = self.tabs.get_mut(&tab).unwrap();
+        t.members.get_mut(&id).unwrap().mode = WindowMode::Tiled;
+        t.members.get_mut(&id).unwrap().dock_layout = None;
         t.floats.retain(|f| *f != id);
-        if let Some(saved) = w.dock_layout
+        if let Some(saved) = member.dock_layout
             && saved.clone().remove(id) == t.layout
         {
             t.layout = Some(saved);

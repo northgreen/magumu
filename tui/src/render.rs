@@ -177,12 +177,21 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
     crate::workspace::selection::reconcile(ui);
     ui.selected_tools
         .retain(|id, _| ui.desktop.window(*id).is_some());
+    ui.window_agents
+        .retain(|id, _| ui.desktop.window(*id).is_some());
     ui.scroll_bounds
         .retain(|id, _| ui.desktop.window(*id).is_some());
     for placement in ui.desktop.arrange(area) {
         if placement.area.width > 0 && placement.area.height > 0 {
             let viewport =
                 prepared_viewport(ui, placement.window, placement.area);
+            let previous =
+                ui.desktop.window(placement.window).unwrap().viewport.scroll;
+            ui.desktop.map_reading_scroll(
+                placement.window,
+                previous,
+                viewport.scroll,
+            );
             *ui.desktop.viewport_mut(placement.window).unwrap() = viewport;
             let window = ui.desktop.window(placement.window).unwrap();
             let buffer = window.buffer;

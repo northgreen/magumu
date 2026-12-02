@@ -46,23 +46,8 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
                 span(
                     format!(
                         " {} ",
-                        tab.map(|t| {
-                            ui.defaults
-                                .iter()
-                                .position(|default| default.tab == t.id)
-                                .map(|index| {
-                                    ui.translation.label(
-                                        [
-                                            "agents-title",
-                                            "tasks-title",
-                                            "inbox-title",
-                                            "runtime-title",
-                                        ][index],
-                                    )
-                                })
-                                .unwrap_or_else(|| t.name.clone())
-                        })
-                        .unwrap_or_else(|| ui.translation.label("no-tab"))
+                        tab.map(|t| t.name.clone())
+                            .unwrap_or_else(|| ui.translation.label("no-tab"))
                     ),
                     "ui.topbar",
                 ),
@@ -74,11 +59,15 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
                             std::collections::BTreeMap::from([
                                 (
                                     "running".into(),
-                                    magumu_i18n::Argument::Number(running as f64)
+                                    magumu_i18n::Argument::Number(
+                                        running as f64
+                                    )
                                 ),
                                 (
                                     "requests".into(),
-                                    magumu_i18n::Argument::Number(requests as f64)
+                                    magumu_i18n::Argument::Number(
+                                        requests as f64
+                                    )
                                 ),
                             ])
                         )
@@ -120,7 +109,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     ),
                     (
                         "count".into(),
-                        magumu_i18n::Argument::Number(ui.snapshot.approval.rule_count(a.id) as f64),
+                        magumu_i18n::Argument::Number(
+                            ui.snapshot.approval.rule_count(a.id) as f64,
+                        ),
                     ),
                 ]),
             )
@@ -208,9 +199,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     format!(
                         " [{}] {} ",
                         crate::vim::status(ui),
-                        agent
-                            .map(|a| a.name.clone())
-                            .unwrap_or_else(|| ui.translation.label("no-agent"))
+                        agent.map(|a| a.name.clone()).unwrap_or_else(|| ui
+                            .translation
+                            .label("no-agent"))
                     ),
                     "ui.mode",
                 ),
@@ -224,7 +215,12 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                 ),
                 span(
                     agent
-                        .map(|agent| format!(" {} ", ui.vcs_status.label(&agent.workspace)))
+                        .map(|agent| {
+                            format!(
+                                " {} ",
+                                ui.vcs_status.label(&agent.workspace)
+                            )
+                        })
                         .unwrap_or_else(|| " VCS — ".into()),
                     "ui.mode",
                 ),
@@ -294,7 +290,8 @@ mod tests {
                 .expect("超预算轨道以106.7%开头");
             assert_eq!(fields[meter_start - 1].content, " ");
             assert_eq!(fields.last().unwrap().content, " ");
-            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            let mut terminal =
+                Terminal::new(TestBackend::new(width, 20)).unwrap();
             terminal
                 .draw(|frame| crate::render::render(frame, &ui))
                 .unwrap();
@@ -315,12 +312,9 @@ mod tests {
             assert!(!visible.contains("分项"), "{width}: {text}");
             assert!(!visible.contains("System:"), "{width}: {text}");
             let error = crate::render::theme(&ui).style("diagnostic.error");
-            assert!(
-                buffer
-                    .content
-                    .iter()
-                    .any(|cell| { cell.symbol() == "1" && Some(cell.fg) == error.fg })
-            );
+            assert!(buffer.content.iter().any(|cell| {
+                cell.symbol() == "1" && Some(cell.fg) == error.fg
+            }));
         }
     }
 

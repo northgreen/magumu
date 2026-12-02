@@ -41,8 +41,9 @@ fn selected_two_line_item_fills_blank_cells_and_wide_continuations() {
         .desktop
         .windows()
         .find(|w| {
-            Some(w.tab) == ui.desktop.active_tab()
-                && ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Agents
+            ui.desktop.active_member(w.id).is_some()
+                && ui.desktop.buffer(w.buffer).unwrap().content.kind
+                    == BufferKind::Agents
         })
         .unwrap()
         .id;
@@ -106,7 +107,10 @@ fn buffer_manager_search_closes_only_selected_window_and_preserves_content() {
     assert_eq!(ui.desktop.focused(), Some(manager));
     frame(&mut ui);
     // 失效选择会明确拒绝，不能刷新后误关相邻窗口。
-    assert!(key_action(&mut ui, KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)).is_err());
+    assert!(
+        key_action(&mut ui, KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE))
+            .is_err()
+    );
     assert!(ui.desktop.window(editor).is_some());
 }
 
@@ -118,7 +122,10 @@ fn nested_dim_is_visual_and_completion_never_enables_it() {
     let candidates = ui
         .desktop
         .windows()
-        .find(|w| ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Candidates)
+        .find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Candidates
+        })
         .unwrap();
     assert_eq!(candidates.options.backdrop, Backdrop::None);
     assert!(ui.desktop.modal().is_none());

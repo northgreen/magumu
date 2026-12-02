@@ -33,6 +33,12 @@ def main():
         }))
         journal = root / "history.jsonl"
         logs = root / "logs"
+        keys = root / "keys.json"
+        keys.write_text(json.dumps({"global": [
+            {"keys": ["F2"], "action": "ui.window.detach"},
+            {"keys": ["F3"], "action": "ui.tab.close"},
+            {"keys": ["F4"], "action": "ui.buffer.close"},
+        ]}))
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
         fcntl.ioctl(
@@ -48,8 +54,11 @@ def main():
                 os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
                 "--config",
                 str(config),
+                "--keys",
+                str(keys),
                 "--workspace",
                 directory,
+                "--trust-project",
                 "--journal",
                 str(journal),
                 "--log-dir",
@@ -59,7 +68,14 @@ def main():
             stdout=slave,
             stderr=slave,
             preexec_fn=setup,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                "HOME": str(root / "home"),
+                "XDG_CONFIG_HOME": str(root / "config"),
+                "XDG_STATE_HOME": str(root / "state"),
+                "XDG_CACHE_HOME": str(root / "cache"),
+            },
         )
         output = bytearray()
         screen = pyte.Screen(120, 30)
@@ -80,7 +96,10 @@ def main():
             return result
 
         def visible():
-            return "\n".join(screen.display).encode()
+            return "\n".join(
+                "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                for y in range(screen.lines)
+            ).encode()
 
         def until(check, label):
             deadline = time.monotonic() + 8
@@ -114,7 +133,7 @@ def main():
             until(lambda: b"MAGUMU" in output, "initial frame")
             removed = [
                 "/vsplit", "/split", "/float", "/close", "/tabnew",
-                "/tabnext", "/tabprev", "/buffer", "/window", "/quit",
+                "/tabnext", "/tabprev", "/buffer", "/window",
                 "/agent-default",
             ]
             layout_events = [
@@ -140,11 +159,27 @@ def main():
                 settle()
                 send("\r")
                 error = f"命令不存在或已卸载：{command}".encode()
-                until(lambda: error in visible(), "removed slash rejected")
+                until(
+                    lambda: error in visible() or (
+                        "命令不存在或已卸载：".encode() in visible()
+                        and f"command:{command}".encode() in visible()
+                        and b"InvalidArguments" in visible()
+                    ),
+                    "removed slash rejected with explicit error type",
+                )
                 assert process.poll() is None
                 assert before == {
                     name: len(events(name)) for name in layout_events
                 }, command
+            send("/quit")
+            until(
+                lambda: "关闭运行时并退出".encode() in visible(),
+                "valid quit candidate remains available",
+            )
+            send("\x1b")
+            settle()
+            send("\x03")
+            settle()
             window_key("s")
             until(lambda: bool(events("tui_window_split")), "horizontal split")
             horizontal = events("tui_window_split")[-1]
@@ -217,7 +252,8 @@ def main():
             )
             window_key("p")
             until(
-                lambda: events("tui_tab_selected")[-1]["tab"] != tab["tab"],
+                lambda: events("tui_tab_selected")
+                and events("tui_tab_selected")[-1]["tab"] != tab["tab"],
                 "previous tab",
             )
             window_key("n")
@@ -247,6 +283,89 @@ def main():
                 ),
                 "modal close",
             )
+            # 所有业务切换保持焦点Window和Tab；正文在同一真实窗口内切换。
+            initial = events("tui_workspace_initialized")[-1]
+            assert initial["buffer_references"] == 4
+            os.write(master, b"\x1b[<0;70;10M\x1b[<0;70;10m")
+            until(
+                lambda: events("tui_focus_changed")[-1]["window"]
+                == initial["window"],
+                "focus session window",
+            )
+            for digit, view, marker in [
+                ("2", "Tasks", b"Tasks"),
+                ("3", "Inbox", b"Inbox"),
+                ("4", "Components", b"Runtime"),
+                ("1", "Agents", "会话".encode()),
+            ]:
+                count = len(events("tui_view_selected"))
+                send("\x1b" + digit)
+                until(
+                    lambda: len(events("tui_view_selected")) > count
+                    and marker in visible(),
+                    f"Alt+{digit} same-window content",
+                )
+                selected = events("tui_view_selected")[-1]
+                assert selected["window"] == initial["window"]
+                assert selected["tab"] == tab["tab"]
+                assert selected["view"] == view
+            # 两个Tab先后detach，最后布局引用释放仍能在管理页重挂载。
+            send("\x1bOQ")  # F2，测试配置中的独立detach动作。
+            until(lambda: bool(events("tui_window_detached")), "local detach")
+            assert events("tui_window_detached")[-1]["window"] == initial["window"]
+            window_key("p")
+            until(
+                lambda: events("tui_tab_selected")[-1]["tab"] == initial["tab"],
+                "original inherited layout",
+            )
+            os.write(master, b"\x1b[<0;70;10M\x1b[<0;70;10m")
+            until(
+                lambda: events("tui_focus_changed")[-1]["window"]
+                == initial["window"], "shared identity in original tab",
+            )
+            detached = len(events("tui_window_detached"))
+            send("\x1bOQ")
+            until(
+                lambda: len(events("tui_window_detached")) > detached,
+                "last layout detach",
+            )
+            window_key("i")
+            send("\x03")
+            settle()
+            send("/buffers\r")
+            settle()
+            if b"[buffers]" not in visible():
+                send("\r")  # 首次Enter可能仅接受异步候选。
+            until(
+                lambda: b"[buffers]" in visible(), "buffer directory",
+            )
+            send(f"W{initial['window']}")
+            until(
+                lambda: "未挂载".encode() in visible()
+                and f"W{initial['window']}".encode() in visible(),
+                "select detached identity",
+            )
+            send("\r")
+            until(
+                lambda: bool(events("tui_window_attached")), "reattach identity",
+            )
+            attached = events("tui_window_attached")[-1]
+            assert attached["window"] == initial["window"]
+            window_key("t")
+            until(lambda: len(events("tui_tab_created")) == 2, "inherit reattached window")
+            window_key("c")
+            until(
+                lambda: any(e["window"] == initial["window"]
+                            for e in events("tui_window_closed")),
+                "global close shared identity",
+            )
+            closed = next(e for e in events("tui_window_closed")
+                          if e["window"] == initial["window"])
+            assert closed["layouts"] == 2
+            assert len([e for e in events("tui_window_closed")
+                        if e["window"] == initial["window"]]) == 1
+            send("\x1bOR")  # F3：closeTab只释放布局成员。
+            until(lambda: bool(events("tui_tab_closed")), "close inherited tab")
             for rows, cols in [(12, 48), (35, 120)]:
                 fcntl.ioctl(
                     slave,
@@ -277,7 +396,7 @@ def main():
                 "shared draft" not in (logs / "diagnostic.jsonl").read_text()
             ), "editor content leaked into diagnostics"
             print(
-                "PTY PASS: 11 removed slashes rejected, zero exact VT candidates; "
+                "PTY PASS: 10 removed slashes rejected, valid quit candidate; "
                 "Ctrl+w s/c/v, shared buffer, float, Tab, mouse, modal, resize; "
                 "zero Task/Run, one Agent, terminal restored"
             )

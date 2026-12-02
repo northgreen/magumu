@@ -16,7 +16,7 @@ mod inspection;
 mod network_audit;
 #[cfg(test)]
 mod wheel_tests;
-pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
+pub(super) const INTERFACE: &str = "ui.desktop_control/v3";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -55,7 +55,7 @@ mod contract_tests {
         assert!(validate_notice_target(&ui, &request).is_err());
     }
     #[test]
-    fn generated_control_keeps_previous_wire_contract() {
+    fn generated_control_uses_shared_window_snapshot_contract() {
         let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
@@ -126,7 +126,7 @@ mod contract_tests {
             ]),
         };
         use composition_compat::ComponentValue;
-        previous.interface.major = 2;
+        previous.interface.major = 3;
         previous
             .methods
             .get_mut("commands_changed")
@@ -173,7 +173,7 @@ pub(super) struct Control {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
-#[component_interface(namespace = "ui", name = "desktop_control", version = 2)]
+#[component_interface(namespace = "ui", name = "desktop_control", version = 3)]
 impl Control {
     pub fn commands_dirty(&self) -> composition_compat::Result<()> {
         self.state.borrow_mut().commands_dirty = true;
@@ -218,7 +218,7 @@ impl Control {
     }
     pub fn initialize(&self) -> composition_compat::Result<()> {
         let mut state = self.state.borrow_mut();
-        if state.defaults.is_empty() {
+        if state.desktop.tabs().next().is_none() {
             state.initialize_workspace();
             super::desktop::touch(&self.changes);
         }

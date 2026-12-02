@@ -33,9 +33,12 @@ impl AttachmentCleanup {
             .borrow()
             .get(&self.key)
             .is_some_and(|binding| binding.owner.identity() == identity);
-        if still_bound && let Some(buffer) = ui.desktop.buffer_mut(self.binding.buffer) {
+        if still_bound
+            && let Some(buffer) = ui.desktop.buffer_mut(self.binding.buffer)
+        {
             buffer.content.offline = true;
         }
+        ui.desktop.release_buffer(self.binding.lease);
         if !self.binding.access.is_staged() {
             touch(&self.service.changes);
         }

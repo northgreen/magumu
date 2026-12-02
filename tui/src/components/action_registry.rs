@@ -1,7 +1,7 @@
 //! 动作目录独立于Keymap；固定接口由宏生成，参数Schema仍是运行时数据
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Method, Object, ObjectRef, Shape,
-    TypedEffect, Value, component_interface,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Method,
+    Object, ObjectRef, Shape, TypedEffect, Value, component_interface,
 };
 use magumu_agent::{Application, Error, Result};
 use std::{
@@ -14,7 +14,9 @@ pub const INTERFACE: &str = "ui.actions/v3";
 pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
     id.rsplit_once('@')
-        .and_then(|(name, version)| version.parse().ok().map(|version| (name, version)))
+        .and_then(|(name, version)| {
+            version.parse().ok().map(|version| (name, version))
+        })
         .unwrap_or((id, 1))
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -158,21 +160,17 @@ impl ActionRegistry {
             .map(|entry| entry.descriptor.clone())
             .collect::<Vec<_>>();
         descriptors.extend(crate::actions::descriptors());
-        descriptors.extend(
-            self.directory
-                .commands
-                .borrow()
-                .iter()
-                .map(|command| Descriptor {
-                    id: format!("command:{}", command.name),
-                    name: command.name.clone(),
-                    scope: "agent".into(),
-                    description: command.description.clone(),
-                    version: 1,
-                    parameters: Shape::Dynamic,
-                    types: BTreeMap::new(),
-                }),
-        );
+        descriptors.extend(self.directory.commands.borrow().iter().map(
+            |command| Descriptor {
+                id: format!("command:{}", command.name),
+                name: command.name.clone(),
+                scope: "agent".into(),
+                description: command.description.clone(),
+                version: 1,
+                parameters: Shape::Dynamic,
+                types: BTreeMap::new(),
+            },
+        ));
         Ok(descriptors)
     }
     pub fn register(
@@ -188,7 +186,8 @@ impl ActionRegistry {
         descriptor.argument_contract().validate()?;
         let id = descriptor.id.clone();
         let identity = caller.identity();
-        let delegate = RegisteredActionClient::new(handler.object, caller.clone())?;
+        let delegate =
+            RegisteredActionClient::new(handler.object, caller.clone())?;
         let handler = Rc::new(RegisteredAction {
             busy: self.directory.busy.clone(),
             delegate,
@@ -283,7 +282,8 @@ async fn initialize_registry(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<ActionRegistry> {
-    register_cleanup(&owner, &executor, instance.directory.tasks.clone()).await?;
+    register_cleanup(&owner, &executor, instance.directory.tasks.clone())
+        .await?;
     Ok(instance)
 }
 type Tasks = Rc<RefCell<BTreeMap<String, tokio::task::JoinHandle<()>>>>;
@@ -361,7 +361,7 @@ mod tests {
             ]),
         };
         use composition_compat::ComponentValue;
-        registry.interface.major = 2;
+        registry.interface.major = 3;
         registry.methods.get_mut("register").unwrap().arguments[0] =
             Descriptor::shape(&mut registry.types);
         registry.methods.get_mut("snapshot").unwrap().output =

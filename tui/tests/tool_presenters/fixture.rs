@@ -5,7 +5,9 @@ use composition_host::Scope;
 use magumu_agent::*;
 use magumu_tui::{
     Bindings,
-    components::{DesktopSession, DesktopSnapshot, InputAction, tool_presenters},
+    components::{
+        DesktopSession, DesktopSnapshot, InputAction, tool_presenters,
+    },
 };
 use serde_json::json;
 use std::{
@@ -86,7 +88,10 @@ impl Fixture {
                 name: name.into(),
                 backend: "lua".into(),
                 source: super::support::lua(source),
-                inject: vec![tool_presenters::INTERFACE.into(), self.binding_interface()],
+                inject: vec![
+                    tool_presenters::INTERFACE.into(),
+                    self.binding_interface(),
+                ],
                 provide: vec![],
             })
             .unwrap();
@@ -96,7 +101,10 @@ impl Fixture {
         self.app
             .scope_root(
                 name,
-                vec![tool_presenters::INTERFACE.into(), self.binding_interface()],
+                vec![
+                    tool_presenters::INTERFACE.into(),
+                    self.binding_interface(),
+                ],
             )
             .await
             .unwrap()
@@ -132,7 +140,8 @@ impl Fixture {
                 .sessions
                 .values()
                 .flat_map(|session| &session.messages)
-                .any(|message| message.role == "tool" && message.content.contains("RAW_ONLY")),
+                .any(|message| message.role == "tool"
+                    && message.content.contains("RAW_ONLY")),
             "模型历史必须保留原始工具输出"
         );
         assert_eq!(snapshot.runs.len(), 1, "展示操作不能重放任务");
@@ -188,17 +197,12 @@ impl Fixture {
     }
 }
 fn visible_text(snapshot: DesktopSnapshot) -> String {
-    let active_tab = snapshot
-        .windows
-        .iter()
-        .find(|window| Some(window.id) == snapshot.focused)
-        .expect("测试界面必须有焦点窗口")
-        .tab;
+    let active_tab = snapshot.active.expect("测试界面必须有活动Tab");
     // 已关闭详情的Buffer仍会保留，不能让隐藏的旧结果掩盖摘要回退失败
     let visible = snapshot
         .windows
         .iter()
-        .filter(|window| window.tab == active_tab)
+        .filter(|window| window.tabs.contains(&active_tab))
         .map(|window| window.buffer)
         .collect::<std::collections::BTreeSet<_>>();
     snapshot

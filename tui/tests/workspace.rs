@@ -1,5 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
+use magumu_agent::{
+    Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot,
+};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend};
@@ -46,8 +48,9 @@ fn conversation(ui: &Ui) -> WindowId {
     ui.desktop
         .windows()
         .find(|w| {
-            Some(w.tab) == ui.desktop.active_tab()
-                && ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Conversation
+            ui.desktop.active_member(w.id).is_some()
+                && ui.desktop.buffer(w.buffer).unwrap().content.kind
+                    == BufferKind::Conversation
         })
         .unwrap()
         .id
@@ -78,6 +81,47 @@ fn switching_one_split_agent_does_not_rebind_the_other_conversation() {
     assert_eq!(ui.focused_kind(), Some(BufferKind::Editor));
 }
 #[test]
+fn shared_business_buffers_keep_each_windows_agent_context() {
+    let mut ui = ui();
+    let first = conversation(&ui);
+    ui.focus_window(first).unwrap();
+    let first_buffer = ui.desktop.window(first).unwrap().buffer;
+    let second = ui.split_focused(Axis::Horizontal).unwrap();
+    ui.navigate_agent(1);
+    let second_buffer = ui.desktop.window(second).unwrap().buffer;
+    assert_ne!(first_buffer, second_buffer);
+    for (digit, kind) in [
+        ('2', BufferKind::Tasks),
+        ('3', BufferKind::Inbox),
+        ('4', BufferKind::Runtime),
+    ] {
+        ui.focus_window(first).unwrap();
+        key_action(
+            &mut ui,
+            KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT),
+        )
+        .unwrap();
+        assert_eq!(ui.focused_kind(), Some(kind));
+        ui.focus_window(second).unwrap();
+        assert_eq!(ui.focused_agent(), Some(2));
+        ui.focus_window(first).unwrap();
+        assert_eq!(ui.focused_agent(), Some(1));
+        key_action(
+            &mut ui,
+            KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
+        )
+        .unwrap();
+        assert_eq!(ui.desktop.window(first).unwrap().buffer, first_buffer);
+        assert_eq!(ui.desktop.window(second).unwrap().buffer, second_buffer);
+        ui.select_view(View::Tasks).unwrap();
+        ui.focus_window(second).unwrap();
+        ui.focus_window(first).unwrap();
+        ui.focus_editor().unwrap();
+        assert_eq!(ui.focused_kind(), Some(BufferKind::Editor));
+        assert_eq!(ui.focused_agent(), Some(1));
+    }
+}
+#[test]
 fn modal_questions_can_open_a_child_editor_without_focusing_background() {
     let mut ui = ui();
     let background = ui.desktop.focused().unwrap();
@@ -86,9 +130,8 @@ fn modal_questions_can_open_a_child_editor_without_focusing_background() {
     let child = ui.desktop.focused().unwrap();
     assert_ne!(child, background);
     assert_ne!(child, modal);
-    assert!(
-        matches!(&ui.desktop.window(child).unwrap().mode,WindowMode::Floating(p) if p.anchor==Anchor::Window(modal))
-    );
+    assert!(matches!(&ui.desktop.active_member(child).unwrap().mode,
+            WindowMode::Floating(p) if p.anchor == Anchor::Window(modal)));
     assert!(ui.focus_window(background).is_err());
     press(&mut ui, KeyCode::Esc);
     assert_eq!(ui.desktop.focused(), Some(modal));
@@ -110,7 +153,10 @@ fn candidate_overlay_is_anchored_and_mouse_acceptance_never_submits() {
     let candidate = ui
         .desktop
         .windows()
-        .find(|w| ui.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Candidates)
+        .find(|w| {
+            ui.desktop.buffer(w.buffer).unwrap().content.kind
+                == BufferKind::Candidates
+        })
         .unwrap()
         .id;
     let rect = ui
@@ -318,7 +364,7 @@ fn split_resize_float_and_mouse_focus_work_with_existing_content() {
     assert_eq!(ui.desktop.focused(), Some(second));
     ui.toggle_float().unwrap();
     assert!(matches!(
-        ui.desktop.window(second).unwrap().mode,
+        ui.desktop.active_member(second).unwrap().mode,
         WindowMode::Tiled
     ));
     for (w, h) in [(48, 12), (120, 40)] {

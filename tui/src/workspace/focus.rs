@@ -38,9 +38,7 @@ impl Ui {
             .unwrap_or_default();
         completion.catalogue = self.commands.clone();
         let buffer = &mut self.desktop.buffer_mut(w.buffer).unwrap().content;
-        if let Some(view) = buffer.kind.view() {
-            self.view = view;
-        }
+        self.view = buffer.kind.view().unwrap_or(View::Agents);
         if let Some(pane) = &mut buffer.pane {
             let mut cursor = w.viewport.cursor.min(pane.editor.text.len());
             while !pane.editor.text.is_char_boundary(cursor) {
@@ -52,11 +50,17 @@ impl Ui {
         }
         match buffer.kind {
             BufferKind::Tasks => self.selected_task = w.viewport.selection,
-            BufferKind::Inbox => self.selected_interaction = w.viewport.selection,
+            BufferKind::Inbox => {
+                self.selected_interaction = w.viewport.selection
+            }
             _ => {}
         }
+        if let Some(agent) = buffer.agent {
+            self.window_agents.insert(id, agent);
+        }
         if let Some(agent) = self.focused_agent()
-            && let Some(index) = self.snapshot.agents.keys().position(|id| *id == agent)
+            && let Some(index) =
+                self.snapshot.agents.keys().position(|id| *id == agent)
         {
             self.selected_agent = index;
         }
@@ -73,7 +77,7 @@ impl Ui {
             tracing::info!(
                 event = "tui_focus_changed",
                 window = id.0,
-                tab = w.tab.0,
+                tab = self.desktop.active_tab().map(|tab| tab.0),
                 buffer = w.buffer.0,
                 "窗口焦点已切换"
             );
@@ -88,34 +92,34 @@ impl Ui {
         self.sync_focus();
         Ok(())
     }
-    /// 选择默认业务Tab并聚焦其输入或主窗口；模态阻止时保留当前页
+    /// 将业务内容绑定到当前焦点窗口，保留Tab、焦点和布局身份。
     pub fn select_view(&mut self, view: View) -> Result<()> {
-        self.finish_all_scroll();
-        self.save_cursor();
-        let index = match view {
-            View::Agents => 0,
-            View::Tasks => 1,
-            View::Inbox => 2,
-            View::Components => 3,
-        };
-        let defaults = self.defaults[index];
-        self.desktop
-            .select_tab(defaults.tab)
-            .map_err(framework_error)?;
-        self.view = view;
-        let target = if view == View::Agents {
-            defaults.input
-        } else {
-            defaults.main
-        };
-        if self.desktop.window(target).is_some() {
-            self.desktop.focus(target).map_err(framework_error)?;
+        let window = self
+            .desktop
+            .focused()
+            .ok_or_else(|| framework_error(FrameworkError::UnknownWindow))?;
+        if self.desktop.modal().is_some() {
+            return Err(framework_error(FrameworkError::ModalBlocked));
         }
+        let buffer = match view {
+            View::Agents => {
+                let agent = self.focused_agent().unwrap_or(0);
+                self.ensure_agent_buffers(agent);
+                self.agent_buffers[&agent].conversation
+            }
+            View::Tasks => self.ensure_shared_buffer(BufferKind::Tasks),
+            View::Inbox => self.ensure_shared_buffer(BufferKind::Inbox),
+            View::Components => self.ensure_shared_buffer(BufferKind::Runtime),
+        };
+        self.bind_window(window, buffer)?;
         self.sync_focus();
         tracing::info!(
-            event = "tui_tab_selected",
-            tab = defaults.tab.0,
-            "切换默认Tab"
+            event = "tui_view_selected",
+            window = window.0,
+            buffer = buffer.0,
+            tab = self.desktop.active_tab().map(|tab| tab.0),
+            view = ?view,
+            "切换窗口内容"
         );
         Ok(())
     }
@@ -125,10 +129,9 @@ impl Ui {
             return;
         }
         self.save_cursor();
-        if let Some(current) = self
-            .focused_agent()
-            .and_then(|agent| self.snapshot.agents.keys().position(|id| *id == agent))
-        {
+        if let Some(current) = self.focused_agent().and_then(|agent| {
+            self.snapshot.agents.keys().position(|id| *id == agent)
+        }) {
             self.selected_agent = current;
         }
         self.selected_agent = (self.selected_agent as isize + delta)
@@ -142,41 +145,6 @@ impl Ui {
             .unwrap();
         self.ensure_agent_buffers(agent);
         let b = self.agent_buffers[&agent];
-        let paired = self
-            .defaults
-            .iter()
-            .find(|d| Some(d.tab) == self.desktop.active_tab())
-            .is_some_and(|d| {
-                self.desktop.focused() == Some(d.main) || self.desktop.focused() == Some(d.input)
-            })
-            || matches!(
-                self.focused_kind(),
-                Some(
-                    BufferKind::Agents
-                        | BufferKind::Tasks
-                        | BufferKind::Inbox
-                        | BufferKind::Runtime
-                )
-            );
-        if let Some(d) = self
-            .defaults
-            .iter()
-            .find(|d| Some(d.tab) == self.desktop.active_tab())
-            .copied()
-            .filter(|_| paired)
-        {
-            if self
-                .desktop
-                .window(d.main)
-                .and_then(|w| self.desktop.buffer(w.buffer))
-                .is_some_and(|b| b.content.kind == BufferKind::Conversation)
-            {
-                let _ = self.bind_window(d.main, b.conversation);
-            }
-            if self.desktop.window(d.input).is_some() {
-                let _ = self.bind_window(d.input, b.editor);
-            }
-        }
         if let Some(id) = self.desktop.focused()
             && self
                 .desktop
@@ -216,13 +184,15 @@ impl Ui {
             .desktop
             .windows()
             .filter(|w| {
-                Some(w.tab) == self.desktop.active_tab()
-                    && self.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Agents
+                self.desktop.active_member(w.id).is_some()
+                    && self.desktop.buffer(w.buffer).unwrap().content.kind
+                        == BufferKind::Agents
             })
             .map(|w| w.id)
             .collect::<Vec<_>>();
         for id in rails {
-            self.desktop.viewport_mut(id).unwrap().selection = self.selected_agent;
+            self.desktop.viewport_mut(id).unwrap().selection =
+                self.selected_agent;
         }
         self.sync_focus();
     }
@@ -234,7 +204,7 @@ impl Ui {
         let agent = self.focused_agent().unwrap_or(0);
         self.ensure_agent_buffers(agent);
         if let Some(modal) = self.desktop.modal() {
-            let layer = match &self.desktop.window(modal).unwrap().mode {
+            let layer = match &self.desktop.active_member(modal).unwrap().mode {
                 WindowMode::Floating(p) => p.layer.saturating_add(1),
                 _ => 101,
             };
@@ -257,26 +227,14 @@ impl Ui {
                 .map_err(framework_error)?;
             return self.focus_window(id);
         }
+        let editor = self.agent_buffers[&agent].editor;
         let found = self
-            .defaults
-            .iter()
-            .find(|d| d.tab == tab)
-            .map(|d| d.input)
-            .filter(|id| {
-                self.desktop.window(*id).is_some_and(|w| {
-                    self.desktop.buffer(w.buffer).unwrap().content.kind == BufferKind::Editor
-                })
+            .desktop
+            .windows()
+            .find(|w| {
+                self.desktop.member(tab, w.id).is_some() && w.buffer == editor
             })
-            .or_else(|| {
-                self.desktop
-                    .windows()
-                    .find(|w| {
-                        w.tab == tab
-                            && self.desktop.buffer(w.buffer).unwrap().content.kind
-                                == BufferKind::Editor
-                    })
-                    .map(|w| w.id)
-            });
+            .map(|w| w.id);
         if let Some(id) = found {
             self.bind_window(id, self.agent_buffers[&agent].editor)?;
             return self.focus_window(id);

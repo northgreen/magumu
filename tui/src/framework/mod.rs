@@ -5,6 +5,8 @@
 mod desktop;
 mod focus;
 mod layout;
+mod lifecycle;
+mod membership;
 mod selection;
 pub use desktop::*;
 pub use layout::*;
@@ -113,19 +115,19 @@ pub enum WindowMode {
 pub struct Window {
     /// 视图身份
     pub id: WindowId,
-    /// 所属布局页
-    pub tab: TabId,
     /// 当前展示的共享内容
     pub buffer: BufferId,
     /// 可选内容页签；身份引用由本窗口持有，与布局Tab分别管理。
     pub buffer_tabs: Option<Vec<BufferId>>,
-    pub(crate) buffer_views: std::collections::BTreeMap<BufferId, (Viewport, OutputSelection)>,
+    pub(crate) buffer_views: std::collections::BTreeMap<
+        BufferId,
+        (Viewport, OutputSelection, Option<ReadingAnchor>),
+    >,
+    pub(crate) reading_anchor: Option<ReadingAnchor>,
     /// 本窗口的滚动、编辑光标和选择
     pub viewport: Viewport,
     /// 只读正文的源锚点选区；独立于编辑与列表选择。
     pub output_selection: OutputSelection,
-    /// 平铺或浮动位置
-    pub mode: WindowMode,
     /// 是否接受键盘焦点；不影响鼠标遮挡命中
     pub focusable: bool,
     /// 覆盖Buffer标题；None使用内容默认标题
@@ -136,8 +138,14 @@ pub struct Window {
     pub min_width: u16,
     /// 期望最小行数；屏幕不足时允许缩至零
     pub min_height: u16,
-    pub(crate) return_focus: Option<WindowId>,
-    pub(crate) dock_layout: Option<Tile>,
+}
+/// 源行及其原始折行内偏移；屏幕映射改变时保留原始阅读意图。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadingAnchor {
+    pub line: usize,
+    pub row: usize,
+    pub page: usize,
+    pub mapped_scroll: u16,
 }
 /// 窗口的视觉策略；不包含颜色，所有装饰均引用独立主题的高亮组。
 #[derive(
@@ -173,6 +181,14 @@ impl Default for WindowOptions {
     }
 }
 impl Window {
+    /// 查询当前及后台内容的有效引用。
+    pub fn holds_buffer(&self, buffer: BufferId) -> bool {
+        self.buffer == buffer
+            || self
+                .buffer_tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.contains(&buffer))
+    }
     /// 所有排版、命中和光标共用的正文矩形，单位为终端单元格。
     pub fn content_rect(&self, area: Rect) -> Rect {
         let content = self.options.content_rect(area);
@@ -225,6 +241,16 @@ pub struct Tab {
     /// 页内保存的焦点；实际可用焦点还须经过模态过滤
     pub focus: Option<WindowId>,
     pub(crate) floats: Vec<WindowId>,
+    /// 本布局持有的窗口成员及局部形态。
+    pub members: std::collections::BTreeMap<WindowId, TabWindow>,
+}
+/// Window在指定Tab中的布局状态；内容引用归全局Window持有。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabWindow {
+    /// 本布局中的平铺或浮动位置。
+    pub mode: WindowMode,
+    pub(crate) return_focus: Option<WindowId>,
+    pub(crate) dock_layout: Option<Tile>,
 }
 #[derive(
     Clone,
@@ -292,7 +318,9 @@ impl Dimension {
     pub(crate) fn resolve(self, available: u16) -> u16 {
         match self {
             Self::Cells(n) => n,
-            Self::Percent(p) => (u32::from(available) * u32::from(p.min(100)) / 100) as u16,
+            Self::Percent(p) => {
+                (u32::from(available) * u32::from(p.min(100)) / 100) as u16
+            }
         }
     }
 }
@@ -334,7 +362,13 @@ impl Default for FloatPlacement {
     }
 }
 impl FloatPlacement {
-    pub(crate) fn rect(&self, anchor: Rect, bounds: Rect, min_width: u16, min_height: u16) -> Rect {
+    pub(crate) fn rect(
+        &self,
+        anchor: Rect,
+        bounds: Rect,
+        min_width: u16,
+        min_height: u16,
+    ) -> Rect {
         let width = self
             .width
             .resolve(anchor.width)
@@ -347,8 +381,10 @@ impl FloatPlacement {
             .min(bounds.height);
         let (x, y) = match self.align {
             Align::Center => (
-                i32::from(anchor.x) + (i32::from(anchor.width) - i32::from(width)) / 2,
-                i32::from(anchor.y) + (i32::from(anchor.height) - i32::from(height)) / 2,
+                i32::from(anchor.x)
+                    + (i32::from(anchor.width) - i32::from(width)) / 2,
+                i32::from(anchor.y)
+                    + (i32::from(anchor.height) - i32::from(height)) / 2,
             ),
             Align::TopLeft => (i32::from(anchor.x), i32::from(anchor.y)),
             Align::TopRight => (
@@ -359,8 +395,12 @@ impl FloatPlacement {
                 i32::from(anchor.right()) - i32::from(width),
                 i32::from(anchor.bottom()) - i32::from(height),
             ),
-            Align::AboveLeft => (i32::from(anchor.x), i32::from(anchor.y) - i32::from(height)),
-            Align::BelowLeft => (i32::from(anchor.x), i32::from(anchor.bottom())),
+            Align::AboveLeft => {
+                (i32::from(anchor.x), i32::from(anchor.y) - i32::from(height))
+            }
+            Align::BelowLeft => {
+                (i32::from(anchor.x), i32::from(anchor.bottom()))
+            }
         };
         Rect::new(
             (x + i32::from(self.offset_x)).clamp(

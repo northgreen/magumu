@@ -44,8 +44,10 @@ pub(crate) fn descriptors()
         "ui.window.split",
         "ui.window.next",
         "ui.window.close",
+        "ui.window.detach",
         "ui.window.float",
         "ui.tab.new",
+        "ui.tab.close",
         "ui.tab.next",
         "ui.tab.previous",
         "ui.focus_editor",
@@ -71,6 +73,7 @@ pub(crate) fn descriptors()
         "ui.command.panel",
         "ui.buffer.next",
         "ui.buffer.previous",
+        "ui.buffer.close",
         "agent.task.accept",
         "agent.task.pause",
         "agent.task.resume",
@@ -349,9 +352,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             if ui
                 .desktop
                 .focused()
-                .and_then(|id| ui.desktop.window(id))
-                .is_some_and(|window| {
-                    matches!(window.mode, framework::WindowMode::Floating(_))
+                .and_then(|id| ui.desktop.active_member(id))
+                .is_some_and(|member| {
+                    matches!(member.mode, framework::WindowMode::Floating(_))
                 })
             {
                 ui.close_focused()?;
@@ -399,6 +402,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "ui.window.next" => ui.cycle_focus(1)?,
         "ui.window.close" => ui.close_focused()?,
+        "ui.window.detach" => ui.detach_focused()?,
+        "ui.tab.close" => ui.close_current_tab()?,
+        "ui.buffer.close" => ui.close_focused_buffer()?,
         "ui.window.float" => ui.toggle_float()?,
         "ui.tab.new" => ui.new_tab()?,
         "ui.tab.next" => ui.cycle_tab(1)?,
