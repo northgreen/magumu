@@ -2,6 +2,7 @@
 //!
 //! Desktop拥有Buffer与视口。排版/正文缓存只保存派生结果，异步工作须携带
 //! generation并在提交时复核；Ui不跨await或计算池传递RefCell借用
+use crate::command_syntax::Token;
 use crate::editor::Editor;
 use magumu_agent::*;
 use std::collections::BTreeMap;
@@ -867,131 +868,241 @@ impl Ui {
             return crate::approval_commands::command(self, &text);
         }
         if name == "/editor" {
-            let target = words.next();
-            let role = if target == Some("role") {
-                words.next()
-            } else {
-                None
-            };
-            self.request_external_editor(role)?;
-            return Ok(None);
+            return self.command_editor(&tokens);
         }
         if name == "/keymap" {
-            if words.next() == Some("export") {
-                self.keymap_help(serde_json::to_string_pretty(
-                    &self.keymaps.config,
-                )?)?;
-            } else {
-                self.open_keymap_browser()?;
-            }
-            return Ok(None);
+            return self.command_keymap(&tokens);
         }
         if name == "/which-key" {
-            self.which_key.enabled_override = Some(match words.next() {
-                Some("on") => true,
-                Some("off") => false,
-                _ => !self.which_key_enabled(),
-            });
-            self.sync_which_key();
-            return Ok(None);
+            return self.command_which_key(&tokens);
         }
         if name == "/describe-key" {
-            let keys = words
-                .map(crate::keymap::parse_key)
-                .collect::<Result<Vec<_>>>()?;
-            if keys.is_empty() || keys.len() > 8 {
-                return Err(Error::InvalidArguments(
-                    "/describe-key KEY [KEY...]，最多8键".into(),
-                ));
-            }
-            let saved = self.input_state.clone();
-            let mut explanations = vec![];
-            for key in keys {
-                let sources =
-                    self.keymaps.describe(&self.input_state, key).join("\n");
-                let plan = crate::keys::resolve(self, key);
-                explanations.push(format!(
-                    "{} → {plan:?}\n{sources}",
-                    crate::keymap::key_name(key)
-                ));
-            }
-            self.input_state = saved;
-            self.keymap_help(format!(
-                "模式：{}\n{}\n未执行动作",
-                self.active_mode(),
-                explanations.join("\n")
-            ))?;
-            return Ok(None);
+            return self.command_describe_key(&tokens);
         }
         if name == "/subagents" {
-            let agent = self
-                .agent()
-                .ok_or_else(|| Error::Unknown("agent".into()))?
-                .id;
-            let mut rows =
-                vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
-            for domain in self.snapshot.subagents.values() {
-                let mut root = domain.parent_run;
-                while let Some(parent) = self.snapshot.subagents.get(&root) {
-                    root = parent.parent_run;
-                }
-                if self
-                    .snapshot
-                    .runs
-                    .get(&root)
-                    .is_none_or(|run| run.agent != agent)
-                {
-                    continue;
-                }
-                let Some(run) = self.snapshot.runs.get(&domain.run) else {
-                    continue;
-                };
-                rows.push(format!(
-                    "{} / {} / {} / {} · {:?} · {} · {}\n{}",
-                    domain.parent_run,
-                    domain.run,
-                    domain.depth,
-                    if domain.drained {
-                        "已排空"
-                    } else {
-                        "执行中"
-                    },
-                    run.state,
-                    domain.agent.role,
-                    domain.agent.model,
-                    run.text,
-                ));
-            }
-            self.keymap_help(rows.join("\n\n"))?;
-            return Ok(None);
+            return self.command_subagents();
         }
         if name == "/inputs" {
-            let agent = self
-                .agent()
-                .ok_or_else(|| Error::Unknown("agent".into()))?
-                .id;
-            let id = words
-                .next()
-                .map(|id| id.parse::<Id>())
-                .transpose()
-                .map_err(|_| {
-                    Error::InvalidArguments("输入 ID 须为正整数".into())
-                })?;
-            let detail =
-                crate::input_queue::describe(&self.snapshot, agent, id);
-            self.keymap_help(detail)?;
-            return Ok(None);
+            return self.command_inputs(&tokens);
         }
         if name == "/buffers" {
             self.open_detail(crate::BufferKind::Buffers, false)?;
             return Ok(None);
         }
         self.auto_assign = !name.starts_with('/');
-        let parse = |v: Option<&str>| {
-            v.and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| {
-                Error::InvalidArguments("expected numeric ID".into())
-            })
+        if let Some(command) = self.command_queue(name, &text, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_context(name)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_workspace(name, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_taskdep(name, &text, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_role(name, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_agent_enabled(name, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_lua(name, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if name == "/help" {
+            self.command_help();
+            return Ok(None);
+        }
+        if name == "/quit" {
+            self.command_quit()?;
+            return Ok(None);
+        }
+        if let Some(command) = self.command_agent(name, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_tasks(name, &text, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_messages(name, &text, &tokens)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if name == "/model" {
+            let Some(command) = self.command_model(&tokens)? else {
+                return Ok(None);
+            };
+            return self.with_user_attachments(command).map(Some);
+        }
+        if name == "/thinking" {
+            return self.thinking_command(words.collect());
+        }
+        if let Some(command) = self.command_compress(name)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if let Some(command) = self.command_task_create(name, &text)? {
+            return self.with_user_attachments(command).map(Some);
+        }
+        if name.starts_with('/') {
+            return Err(Error::InvalidArguments(format!(
+                "unknown command {name}"
+            )));
+        }
+        let command = Command::SendMessage {
+            agent: self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id,
+            text: self.attach_files(text)?,
+            blocks: vec![],
         };
+        self.with_user_attachments(command).map(Some)
+    }
+    /// 处理 `/editor [role 名称]`，打开外部编辑器
+    fn command_editor(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let target = words.next();
+        let role = if target == Some("role") {
+            words.next()
+        } else {
+            None
+        };
+        self.request_external_editor(role)?;
+        Ok(None)
+    }
+    /// 处理 `/keymap`：导出当前键位或打开浏览器
+    fn command_keymap(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        if words.next() == Some("export") {
+            let config = serde_json::to_string_pretty(&self.keymaps.config)?;
+            self.keymap_help(config)?;
+        } else {
+            self.open_keymap_browser()?;
+        }
+        Ok(None)
+    }
+    /// 处理 `/which-key` 的开关覆盖并刷新提示
+    fn command_which_key(
+        &mut self,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        self.which_key.enabled_override = Some(match words.next() {
+            Some("on") => true,
+            Some("off") => false,
+            _ => !self.which_key_enabled(),
+        });
+        self.sync_which_key();
+        Ok(None)
+    }
+    /// 处理 `/describe-key`，在不执行动作的前提下展示解析结果
+    fn command_describe_key(
+        &mut self,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let keys = words
+            .map(crate::keymap::parse_key)
+            .collect::<Result<Vec<_>>>()?;
+        if keys.is_empty() || keys.len() > 8 {
+            return Err(Error::InvalidArguments(
+                "/describe-key KEY [KEY...]，最多8键".into(),
+            ));
+        }
+        let saved = self.input_state.clone();
+        let mut explanations = vec![];
+        for key in keys {
+            let sources =
+                self.keymaps.describe(&self.input_state, key).join("\n");
+            let plan = crate::keys::resolve(self, key);
+            explanations.push(format!(
+                "{} → {plan:?}\n{sources}",
+                crate::keymap::key_name(key)
+            ));
+        }
+        self.input_state = saved;
+        self.keymap_help(format!(
+            "模式：{}\n{}\n未执行动作",
+            self.active_mode(),
+            explanations.join("\n")
+        ))?;
+        Ok(None)
+    }
+    /// 展示当前焦点 agent 的内部子域运行树
+    fn command_subagents(&mut self) -> Result<Option<Command>> {
+        let agent = self
+            .agent()
+            .ok_or_else(|| Error::Unknown("agent".into()))?
+            .id;
+        let mut rows =
+            vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
+        for domain in self.snapshot.subagents.values() {
+            let mut root = domain.parent_run;
+            while let Some(parent) = self.snapshot.subagents.get(&root) {
+                root = parent.parent_run;
+            }
+            if self
+                .snapshot
+                .runs
+                .get(&root)
+                .is_none_or(|run| run.agent != agent)
+            {
+                continue;
+            }
+            let Some(run) = self.snapshot.runs.get(&domain.run) else {
+                continue;
+            };
+            rows.push(format!(
+                "{} / {} / {} / {} · {:?} · {} · {}\n{}",
+                domain.parent_run,
+                domain.run,
+                domain.depth,
+                if domain.drained {
+                    "已排空"
+                } else {
+                    "执行中"
+                },
+                run.state,
+                domain.agent.role,
+                domain.agent.model,
+                run.text,
+            ));
+        }
+        self.keymap_help(rows.join("\n\n"))?;
+        Ok(None)
+    }
+    /// 展示待发送输入队列；可选ID限定单条记录
+    fn command_inputs(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let agent = self
+            .agent()
+            .ok_or_else(|| Error::Unknown("agent".into()))?
+            .id;
+        let id = words
+            .next()
+            .map(|id| id.parse::<Id>())
+            .transpose()
+            .map_err(|_| {
+                Error::InvalidArguments("输入 ID 须为正整数".into())
+            })?;
+        let detail = crate::input_queue::describe(&self.snapshot, agent, id);
+        self.keymap_help(detail)?;
+        Ok(None)
+    }
+    /// 解析命令参数中的记录数字ID
+    fn parse_id(value: Option<&str>) -> Result<u64> {
+        value.and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| {
+            Error::InvalidArguments("expected numeric ID".into())
+        })
+    }
+    /// 解析输入队列的查看与编辑命令
+    fn command_queue(
+        &mut self,
+        name: &str,
+        text: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
         let command = match name {
             "/clear" => Command::ClearSession {
                 agent: self
@@ -1004,31 +1115,41 @@ impl Ui {
                     .agent()
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
-                text: raw_after(&text, &tokens, 1),
+                text: raw_after(text, tokens, 1),
             },
             "/btw" => Command::StartBtw {
                 agent: self
                     .agent()
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
-                text: raw_after(&text, &tokens, 1),
+                text: raw_after(text, tokens, 1),
             },
             "/withdraw" => Command::WithdrawInput {
                 agent: self
                     .agent()
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
-                id: words.next().map(|id| parse(Some(id))).transpose()?,
+                id: words
+                    .next()
+                    .map(|id| Self::parse_id(Some(id)))
+                    .transpose()?,
             },
             "/input-edit" => Command::UpdateInput {
                 agent: self
                     .agent()
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
-                id: parse(words.next())?,
-                text: raw_after(&text, &tokens, 2),
+                id: Self::parse_id(words.next())?,
+                text: raw_after(text, tokens, 2),
                 blocks: vec![],
             },
+            _ => return Ok(None),
+        };
+        Ok(Some(command))
+    }
+    /// 解析上下文重建与刷新命令
+    fn command_context(&mut self, name: &str) -> Result<Option<Command>> {
+        let command = match name {
             "/rebuild" => Command::RebuildContext {
                 agent: self
                     .agent()
@@ -1041,47 +1162,100 @@ impl Ui {
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
             },
-            "/worktree" => Command::CreateWorkspace {
-                root: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .workspace
-                    .clone(),
-                destination: std::path::PathBuf::from(
-                    words.next().ok_or_else(|| {
-                        Error::InvalidArguments("/worktree DESTINATION".into())
-                    })?,
-                ),
-            },
-            "/taskdep" => {
-                let dependency = parse(words.next())?;
-                Command::CreateTask {
-                    title: raw_after(&text, &tokens, 2),
-                    acceptance: "User acceptance required".into(),
-                    parent: None,
-                    dependencies: vec![dependency],
-                }
-            }
-            "/role" => {
-                let path = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("/role role.json".into())
-                })?;
-                let mut role: Role =
-                    serde_json::from_str(&std::fs::read_to_string(path)?)?;
-                if let Some(file) = &role.system_prompt_file {
-                    role.system_prompt = std::fs::read_to_string(
-                        std::path::Path::new(path)
-                            .parent()
-                            .unwrap_or(std::path::Path::new("."))
-                            .join(file),
-                    )?;
-                }
-                Command::UpdateRole(role)
-            }
-            "/stop" | "/start" => Command::SetAgentEnabled {
-                agent: parse(words.next())?,
-                enabled: name == "/start",
-            },
+            _ => return Ok(None),
+        };
+        Ok(Some(command))
+    }
+    /// 解析工作区创建命令
+    fn command_workspace(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        if name != "/worktree" {
+            return Ok(None);
+        }
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let root = self
+            .agent()
+            .ok_or_else(|| Error::Unknown("agent".into()))?
+            .workspace
+            .clone();
+        let destination = words.next().ok_or_else(|| {
+            Error::InvalidArguments("/worktree DESTINATION".into())
+        })?;
+        Ok(Some(Command::CreateWorkspace {
+            root,
+            destination: std::path::PathBuf::from(destination),
+        }))
+    }
+    /// 解析带依赖的显式任务创建命令
+    fn command_taskdep(
+        &mut self,
+        name: &str,
+        text: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        if name != "/taskdep" {
+            return Ok(None);
+        }
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let dependency = Self::parse_id(words.next())?;
+        Ok(Some(Command::CreateTask {
+            title: raw_after(text, tokens, 2),
+            acceptance: "User acceptance required".into(),
+            parent: None,
+            dependencies: vec![dependency],
+        }))
+    }
+    /// 读取角色文件并构造角色更新命令
+    fn command_role(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        if name != "/role" {
+            return Ok(None);
+        }
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let path = words
+            .next()
+            .ok_or_else(|| Error::InvalidArguments("/role role.json".into()))?;
+        let mut role: Role =
+            serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        if let Some(file) = &role.system_prompt_file {
+            role.system_prompt = std::fs::read_to_string(
+                std::path::Path::new(path)
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."))
+                    .join(file),
+            )?;
+        }
+        Ok(Some(Command::UpdateRole(role)))
+    }
+    /// 解析指定 agent 的启用与停止命令
+    fn command_agent_enabled(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        if !matches!(name, "/stop" | "/start") {
+            return Ok(None);
+        }
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        Ok(Some(Command::SetAgentEnabled {
+            agent: Self::parse_id(words.next())?,
+            enabled: name == "/start",
+        }))
+    }
+    /// 解析Lua工具装载与卸载命令
+    fn command_lua(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let command = match name {
             "/load" => {
                 let path = words.next().ok_or_else(|| {
                     Error::InvalidArguments("/load definition.json".into())
@@ -1098,57 +1272,74 @@ impl Ui {
                     })?
                     .into(),
             },
-            "/help" => {
-                self.message = self.translation.fields(
-                    "help-command-list",
-                    [(
-                        "commands",
-                        self.commands
-                            .iter()
-                            .map(|command| command.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    )],
-                );
-                return Ok(None);
-            }
-            "/quit" => {
-                crate::actions::execute(
-                    self,
-                    "ui.quit",
-                    &serde_json::Value::Null,
-                )?;
-                return Ok(None);
-            }
-            "/agent" => {
-                let name = words
-                    .next()
-                    .ok_or_else(|| {
-                        Error::InvalidArguments("agent name".into())
-                    })?
-                    .into();
-                let role = words
-                    .next()
-                    .map(str::to_owned)
-                    .or_else(|| self.default_role.clone())
-                    .or_else(|| self.snapshot.roles.keys().next().cloned())
-                    .ok_or_else(|| Error::InvalidArguments("role".into()))?;
-                let model = words.next().map(str::to_owned).unwrap_or_default();
-                let workspace = words
-                    .next()
-                    .map(std::path::PathBuf::from)
-                    .or_else(|| self.agent().map(|a| a.workspace.clone()))
-                    .unwrap_or(std::env::current_dir()?);
-                Command::CreateAgent {
-                    name,
-                    role,
-                    model,
-                    workspace,
-                }
-            }
+            _ => return Ok(None),
+        };
+        Ok(Some(command))
+    }
+    /// 在消息区展示当前可用命令目录
+    fn command_help(&mut self) {
+        self.message = self.translation.fields(
+            "help-command-list",
+            [(
+                "commands",
+                self.commands
+                    .iter()
+                    .map(|command| command.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )],
+        );
+    }
+    /// 通过统一退出动作结束界面，保留运行时关闭链
+    fn command_quit(&mut self) -> Result<()> {
+        crate::actions::execute(self, "ui.quit", &serde_json::Value::Null)?;
+        Ok(())
+    }
+    /// 解析普通 agent 创建参数并采用冻结默认角色
+    fn command_agent(
+        &mut self,
+        name: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        if name != "/agent" {
+            return Ok(None);
+        }
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let agent_name = words
+            .next()
+            .ok_or_else(|| Error::InvalidArguments("agent name".into()))?
+            .into();
+        let role = words
+            .next()
+            .map(str::to_owned)
+            .or_else(|| self.default_role.clone())
+            .or_else(|| self.snapshot.roles.keys().next().cloned())
+            .ok_or_else(|| Error::InvalidArguments("role".into()))?;
+        let model = words.next().map(str::to_owned).unwrap_or_default();
+        let workspace = words
+            .next()
+            .map(std::path::PathBuf::from)
+            .or_else(|| self.agent().map(|a| a.workspace.clone()))
+            .unwrap_or(std::env::current_dir()?);
+        Ok(Some(Command::CreateAgent {
+            name: agent_name,
+            role,
+            model,
+            workspace,
+        }))
+    }
+    /// 解析任务分配、修订流转、交接与返工命令
+    fn command_tasks(
+        &mut self,
+        name: &str,
+        text: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let command = match name {
             "/assign" => {
-                let task = parse(words.next())?;
-                let agent = parse(words.next())?;
+                let task = Self::parse_id(words.next())?;
+                let agent = Self::parse_id(words.next())?;
                 Command::Assign {
                     task,
                     agent,
@@ -1156,7 +1347,7 @@ impl Ui {
                 }
             }
             "/pause" | "/resume" | "/cancel" | "/accept" => {
-                let task = parse(words.next())?;
+                let task = Self::parse_id(words.next())?;
                 let revision = self.task_revision(task)?;
                 match name {
                     "/pause" => Command::Pause { task, revision },
@@ -1170,8 +1361,8 @@ impl Ui {
                 }
             }
             "/handoff" => {
-                let task = parse(words.next())?;
-                let agent = parse(words.next())?;
+                let task = Self::parse_id(words.next())?;
+                let agent = Self::parse_id(words.next())?;
                 Command::Handoff {
                     task,
                     agent,
@@ -1179,95 +1370,106 @@ impl Ui {
                 }
             }
             "/rework" => {
-                let task = parse(words.next())?;
+                let task = Self::parse_id(words.next())?;
                 Command::Rework {
                     task,
                     revision: self.task_revision(task)?,
-                    instruction: raw_after(&text, &tokens, 2),
+                    instruction: raw_after(text, tokens, 2),
                 }
             }
+            _ => return Ok(None),
+        };
+        Ok(Some(command))
+    }
+    /// 解析交互回答与向其他 agent 发送消息的命令
+    fn command_messages(
+        &mut self,
+        name: &str,
+        text: &str,
+        tokens: &[Token],
+    ) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let command = match name {
             "/answer" => Command::Answer {
-                interaction: parse(words.next())?,
-                answer: raw_after(&text, &tokens, 2),
+                interaction: Self::parse_id(words.next())?,
+                answer: raw_after(text, tokens, 2),
             },
             "/send" => Command::Send {
                 from: self
                     .agent()
                     .ok_or_else(|| Error::Unknown("focused agent".into()))?
                     .id,
-                to: parse(words.next())?,
+                to: Self::parse_id(words.next())?,
                 task: None,
                 reply_to: None,
-                text: raw_after(&text, &tokens, 2),
+                text: raw_after(text, tokens, 2),
             },
-            "/model" => {
-                let model = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("model name".into())
-                })?;
-                if model == "default" {
-                    if let Some(model) = words.next() {
-                        Command::SetDefaultModel(model.into())
-                    } else {
-                        self.message = self.translation.fields(
-                            "default-model",
-                            [
-                                (
-                                    "model",
-                                    self.snapshot
-                                        .default_model
-                                        .clone()
-                                        .unwrap_or_else(|| {
-                                            self.translation
-                                                .label("default-model-first")
-                                        }),
-                                ),
-                                (
-                                    "source",
-                                    self.snapshot.default_model_source.clone(),
-                                ),
-                            ],
-                        );
-                        return Ok(None);
-                    }
-                } else {
-                    Command::ChangeModel {
-                        agent: self
-                            .agent()
-                            .ok_or_else(|| Error::Unknown("agent".into()))?
-                            .id,
-                        model: model.into(),
-                    }
-                }
-            }
-            "/thinking" => return self.thinking_command(words.collect()),
-            "/compress" => Command::Compress {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
-            },
-            "/task" => magumu_agent::command_syntax::task::command(
-                &text,
-                self.agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
-                vec![],
-            )?,
-            _ if name.starts_with('/') => {
-                return Err(Error::InvalidArguments(format!(
-                    "unknown command {name}"
-                )));
-            }
-            _ => Command::SendMessage {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
-                text: self.attach_files(text)?,
-                blocks: vec![],
-            },
+            _ => return Ok(None),
         };
-        self.with_user_attachments(command).map(Some)
+        Ok(Some(command))
+    }
+    /// 查询默认模型或构造默认与当前模型切换命令
+    fn command_model(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
+        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
+        let model = words
+            .next()
+            .ok_or_else(|| Error::InvalidArguments("model name".into()))?;
+        if model == "default" {
+            if let Some(model) = words.next() {
+                return Ok(Some(Command::SetDefaultModel(model.into())));
+            }
+            self.message = self.translation.fields(
+                "default-model",
+                [
+                    (
+                        "model",
+                        self.snapshot.default_model.clone().unwrap_or_else(
+                            || self.translation.label("default-model-first"),
+                        ),
+                    ),
+                    ("source", self.snapshot.default_model_source.clone()),
+                ],
+            );
+            return Ok(None);
+        }
+        Ok(Some(Command::ChangeModel {
+            agent: self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id,
+            model: model.into(),
+        }))
+    }
+    /// 解析上下文压缩命令
+    fn command_compress(&mut self, name: &str) -> Result<Option<Command>> {
+        if name != "/compress" {
+            return Ok(None);
+        }
+        Ok(Some(Command::Compress {
+            agent: self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id,
+        }))
+    }
+    /// 通过共享任务语法解析显式任务创建
+    fn command_task_create(
+        &mut self,
+        name: &str,
+        text: &str,
+    ) -> Result<Option<Command>> {
+        if name != "/task" {
+            return Ok(None);
+        }
+        let agent = self
+            .agent()
+            .ok_or_else(|| Error::Unknown("agent".into()))?
+            .id;
+        Ok(Some(magumu_agent::command_syntax::task::command(
+            text,
+            agent,
+            vec![],
+        )?))
     }
     /// 已展开指导资料作为普通用户数据提交，正文中的 @ 不再次解释为文件。
     pub(crate) fn expanded_user_message(

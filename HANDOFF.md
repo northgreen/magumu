@@ -3,6 +3,30 @@
 本文件记录一次跨多个阶段的整改工作的进度与剩余任务。
 整改全部完成后删除本文件。
 
+## 当前状态
+
+已完成并提交：
+
+- 阶段二：生产路径的 snapshot 索引改为显式错误；定向回归通过
+- 阶段三：异步路径的 create_dir/canonicalize/remove_file 已移出阻塞
+  调用；VCS 创建与回收改用 tokio fs
+- 阶段四：终端清理提取为 `cleanup_terminal`，逐视图收集失败
+- 阶段五：`task_budget` 删除空绑定；Provider 审计不再 assume Some
+- 阶段七：新增 `make check`，串起行宽报告、rustfmt、严格 Clippy 和
+  `rust-component-inline-control-flow`
+- 阶段八：所有 `unsafe` 块都有 SAFETY 注释，`pty.rs` 记录 fd 所有权
+  与共享 `O_NONBLOCK` 语义
+- 阶段九：根 README 与 AGENTS 增加入门路径；工作区
+  `RUSTDOCFLAGS='-D missing_docs -D warnings' cargo doc` 通过
+
+仍未完成：
+
+- 阶段六：按 120 行阈值仍有约 80 个长函数，六个最严重的尚未拆分
+- 阶段七：行宽报告仍有约 2980 行，主要在 Markdown、Python 和不可
+  格式化的 Rust 字符串/注释
+- 阶段三：`vcs-provider`、`tui/diagram`、Windows ACP worker 仍各有一处
+  同步忙等，需要结合调用边界改异步或条件变量
+
 ## 背景
 
 对工作区做完整审查后确认：lint 层面欠债很少，问题集中在三处——
@@ -67,7 +91,7 @@ warning 升级而来），全部是既有问题，与本次改动无关：
 新增回归测试 `agent/tests/task_publication.rs`，直接读回日志里的
 每条快照记录断言自洽性。该测试已验证：还原成旧实现后会失败。
 
-### 提交 `mpxqqvps` — fix(agent): replace panicking snapshot lookups with explicit errors（进行中）
+### 提交 `mpxqqvps`
 
 `Snapshot` 的 `runs` / `tasks` / `agents` / `roles` / `sessions` 都
 是 `BTreeMap`，`map[&key]` 在键缺失时 panic。单写者一旦 panic，整个
