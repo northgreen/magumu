@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
+mod interrupted_calls;
 mod runtime_rules;
 pub use runtime_rules::RUNTIME_RULES;
 mod recovery;
@@ -215,6 +216,9 @@ impl ContextBuilder {
                 )
             },
         ));
+        for index in interrupted_calls::complete(&mut messages) {
+            source_indices.insert(index, None);
+        }
         let mut tokens = model.input_tokens(&messages, tools)?;
         let originals = messages.clone();
         // 新读取的结果必须先交给模型消费，不能与旧历史一起压成空引用

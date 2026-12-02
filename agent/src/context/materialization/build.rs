@@ -146,6 +146,7 @@ pub(super) fn assemble(
     messages.push(Message::text("user", &cached.m0));
     messages.push(Message::text("user", &cached.m1));
     messages.extend(history);
+    super::super::interrupted_calls::complete(&mut messages);
     messages.push(runtime_context_message(live));
     messages
 }
