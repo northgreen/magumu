@@ -71,7 +71,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         ),
         (components::adapter::client_contract(), 6),
         (components::catalog::contract(), 2),
-        (components::context::contract(), 5),
+        (components::context::contract(), 6),
         (components::coordinator::contract(), 5),
         (components::journal::contract(), 2),
         (components::policy::contract(), 3),
@@ -214,9 +214,11 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
     ] {
         let expected = serde_json::to_value(&command).unwrap();
         let wire = command.into_value().unwrap();
-        assert!(
-            matches!(&wire, Value::Variant { type_name, .. } if type_name == "agent.command/v8")
-        );
+        assert!(matches!(
+            &wire,
+            Value::Variant { type_name, .. }
+                if type_name == "agent.command/v8"
+        ));
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
     }
@@ -501,7 +503,10 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
                 .await
                 .unwrap();
             let version = components::adapter::ADAPTER_PROTOCOL_MAJOR;
-            let name = components::adapter::interface(components::adapter::OPENAI, version);
+            let name = components::adapter::interface(
+                components::adapter::OPENAI,
+                version,
+            );
             let scope = application
                 .scope("test.adapter-error", vec![name.clone()])
                 .await
@@ -510,17 +515,26 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             let factory = components::adapter::AdapterFactoryClient::new_at(
                 object,
                 scope.context(),
-                components::adapter::contract(components::adapter::OPENAI, version).interface,
+                components::adapter::contract(
+                    components::adapter::OPENAI,
+                    version,
+                )
+                .interface,
             )
             .unwrap();
-            let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-                "name": "invalid", "adapter": "openai-chat-completions",
-                "endpoint": "not a URL", "models": [{
-                    "name": "test", "model": "remote", "context_length": 8192,
-                    "max_output_tokens": 1024
-                }]
-            }))
-            .unwrap();
+            let provider: ProviderConfig =
+                serde_json::from_value(serde_json::json!({
+                    "name": "invalid",
+                    "adapter": "openai-chat-completions",
+                    "endpoint": "not a URL",
+                    "models": [{
+                        "name": "test",
+                        "model": "remote",
+                        "context_length": 8192,
+                        "max_output_tokens": 1024
+                    }]
+                }))
+                .unwrap();
             let request = components::adapter::OpenRequest {
                 model: provider.models[0].clone(),
                 provider,

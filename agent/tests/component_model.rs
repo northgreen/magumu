@@ -17,7 +17,11 @@ async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coord
                 ModelEvent::Call(ToolCall {
                     id: "write".into(),
                     name: "fs.patch".into(),
-                    arguments: serde_json::json!({"path":"not-created","expected":"","replacement":"must not write"}),
+                    arguments: serde_json::json!({
+                        "path": "not-created",
+                        "expected": "",
+                        "replacement": "must not write"
+                    }),
                 }),
                 ModelEvent::Finished,
             ])]),
@@ -90,15 +94,28 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = format!(
             r#"return function(ctx)
+        local saw_request=false
         local service=ctx:object(ctx:describe('{interface}'),{{
             generate=function(args)
+                assert(saw_request,'生成前必须计数冻结请求')
                 local observer=args[2]
-                observer:push(ctx:variant('agent.model_event/v3','Text',{{text='来自Lua模型组件的真实回复'}}))
-                observer:push(ctx:variant('agent.model_event/v3','Finished',{{}}))
+                observer:push(ctx:variant('agent.model_event/v3','Text',{{
+                    text='来自Lua模型组件的真实回复',
+                }}))
+                observer:push(ctx:variant(
+                    'agent.model_event/v3','Finished',{{}}
+                ))
                 return ctx:variant('Result','ok',nil)
             end,
             tokens=function(args)
-                assert(args[1].case=='Messages' or args[1].case=='Tools')
+                local input=args[1]
+                assert(input.case=='Messages' or input.case=='Tools'
+                    or input.case=='Request')
+                if input.case=='Request' then
+                    assert(type(input.value.messages)=='table')
+                    assert(type(input.value.tools)=='table')
+                    saw_request=true
+                end
                 return ctx:integer('1',false)
             end
         }})
