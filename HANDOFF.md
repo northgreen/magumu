@@ -22,12 +22,13 @@
 - 阶段六（进行中）：`tui/src/state.rs::command` 421→109，
   `dispatch.rs::command` 713→102，`runner/engine.rs::worker` 679→44，
   `app/src/main.rs::run` 762→58，
-  `coordinator.rs::start_host_with_knowledge` 591→23
+  `coordinator.rs::start_host_with_knowledge` 591→23，
+  `runner/policy.rs::authorize` 426→96
 
 仍未完成：
 
-- 阶段六：按 120 行阈值仍有约 75 个长函数；六个最严重函数中
-  `runner/policy.rs::authorize`（426 行）尚未拆分
+- 阶段六：HANDOFF 点名的六个最严重函数已全部拆分；按 120 行阈值
+  仍有约 74 个长函数
 - 阶段七：行宽报告仍有约 2980 行，主要在 Markdown、Python 和不可
   格式化的 Rust 字符串/注释
 - 阶段三：`vcs-provider`、`tui/diagram`、Windows ACP worker 仍各有一处

@@ -8,6 +8,22 @@ use crate::*;
 use serde_json::json;
 use tokio::sync::oneshot;
 
+/// 授权分派前冻结的实时主体与结算结果。
+struct AuthorizeState {
+    /// 当前 Run 身份。
+    run: Id,
+    /// 当前 Run 的 Agent。
+    agent: Agent,
+    /// 当前 Run 的执行记录。
+    task: Execution,
+    /// 当前实时角色。
+    role: Role,
+    /// 是否已有有效批准，含策略自动批准。
+    approved: bool,
+    /// 是否仍需等待人工确认。
+    needs_confirmation: bool,
+}
+
 impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(
@@ -144,6 +160,99 @@ impl Engine {
         approved: bool,
         catalog: Option<Vec<ToolSpec>>,
     ) -> Result<Authorization> {
+        Self::normalize_and_validate(&mut spec, &call)?;
+        if spec.name == "btw.parent" {
+            return self.authorize_btw_parent(run, &spec, &call);
+        }
+        self.check_live_authority(run, &spec, &call)?;
+        let (needs_confirmation, approved) =
+            self.settle_approval(run, &spec, &call, approved)?;
+        let (agent, task, role) = self.current_authority(run)?;
+        let state = AuthorizeState {
+            run,
+            agent,
+            task,
+            role,
+            approved,
+            needs_confirmation,
+        };
+        if let Some(result) =
+            self.dispatch_special_tool(&spec, &call, &state, catalog)?
+        {
+            return Ok(result);
+        }
+        if !self.tools.available(&spec) {
+            return Err(Error::ToolUnavailable(spec.name));
+        }
+        let confirm = state.needs_confirmation;
+        if !self
+            .snapshot
+            .tools
+            .iter()
+            .any(|t| t.run == run && t.id == call.id)
+        {
+            self.snapshot.tools.push(ToolExecution {
+                tool_session: Some(
+                    self.client.application().instance_id().into(),
+                ),
+                tool_generation: spec.generation,
+                approval: self
+                    .auto_grants
+                    .get(&(run, call.id.clone()))
+                    .cloned(),
+                id: call.id.clone(),
+                run,
+                agent: state.agent.id,
+                name: call.name.clone(),
+                arguments: call.arguments.clone(),
+                state: "running".into(),
+                output: None,
+                error: None,
+                progress: String::new(),
+                started_ms: crate::now_ms(),
+                finished_ms: None,
+            });
+        }
+        self.snapshot.runs.get_mut(&run).unwrap().state =
+            RunState::ExecutingTools;
+        tracing::debug!(
+            event = "tool_authorized",
+            run,
+            agent = state.agent.id,
+            task = state.task.id,
+            tool = %spec.name,
+            approved = state.approved,
+            "工具权限检查"
+        );
+        if !state.approved && confirm {
+            if let Some(execution) = self
+                .snapshot
+                .tools
+                .iter_mut()
+                .find(|t| t.run == run && t.id == call.id)
+            {
+                execution.state = "awaiting_approval".into();
+            }
+            return self.approval_interaction(run, spec, call);
+        }
+        self.snapshot.execution_mut(state.task.id).unwrap().state =
+            TaskState::Running;
+        if let Some(execution) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|t| t.run == run && t.id == call.id)
+        {
+            execution.state = "running".into();
+        }
+        self.publish(EventKind::Changed);
+        Ok(Authorization::Allowed)
+    }
+    /// 上下文工具按动作收紧写权限，再执行统一参数Schema校验。
+    fn normalize_and_validate(
+        spec: &mut ToolSpec,
+        call: &ToolCall,
+    ) -> Result<()> {
         if matches!(spec.name.as_str(), "ctx_memory" | "ctx_note")
             && !matches!(
                 call.arguments["action"].as_str(),
@@ -152,23 +261,47 @@ impl Engine {
         {
             spec.permission = Permission::Write;
         }
-        crate::schema::validate(&spec.input, &call.arguments)?;
-        if spec.name == "btw.parent" {
-            self.check_btw_tool(run, &spec)?;
-            if spec != crate::btw::feedback_spec() {
-                return Err(Error::PermissionDenied("btw 工具代次无效".into()));
-            }
-            return self.btw_parent(run, &call);
+        crate::schema::validate(&spec.input, &call.arguments)
+    }
+    /// btw.parent 只允许内置反馈代次，旁路范围仍由旁路检查约束。
+    fn authorize_btw_parent(
+        &mut self,
+        run: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.check_btw_tool(run, spec)?;
+        if *spec != crate::btw::feedback_spec() {
+            return Err(Error::PermissionDenied("btw 工具代次无效".into()));
         }
+        self.btw_parent(run, call)
+    }
+    /// 实时角色与归属检查；失败保留原错误并写入脱敏拒绝审计。
+    fn check_live_authority(
+        &mut self,
+        run: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<()> {
         if let Err(error) = self
-            .check_tool_authority(run, &spec)
-            .and_then(|()| self.check_permission_path(run, &spec, &call))
+            .check_tool_authority(run, spec)
+            .and_then(|()| self.check_permission_path(run, spec, call))
         {
-            self.audit_permission_failure(run, &spec, &call, &error);
+            self.audit_permission_failure(run, spec, call, &error);
             return Err(error);
         }
-        let needs_confirmation = self.confirmation_required(run, &spec)?;
-        let decision = self.permission_decision(run, &spec, &call)?;
+        Ok(())
+    }
+    /// 结算字段策略与自动批准，返回是否仍需确认及最终允许位。
+    fn settle_approval(
+        &mut self,
+        run: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+        approved: bool,
+    ) -> Result<(bool, bool)> {
+        let needs_confirmation = self.confirmation_required(run, spec)?;
+        let decision = self.permission_decision(run, spec, call)?;
         if let crate::permission::Decision::Deny(denial) = decision {
             return Err(Error::PermissionRejected(denial));
         }
@@ -193,7 +326,7 @@ impl Engine {
             );
         }
         let source = if needs_confirmation && !policy_allowed {
-            self.automatic_permission_source(run, &spec, &call)?
+            self.automatic_permission_source(run, spec, call)?
         } else {
             None
         };
@@ -226,6 +359,10 @@ impl Engine {
         {
             self.audit_permission_approval(run, &call.id, "human", None);
         }
+        Ok((needs_confirmation, approved))
+    }
+    /// 读取当前 Run 的实时主体；分派与通用执行共用这份冻结副本。
+    fn current_authority(&self, run: Id) -> Result<(Agent, Execution, Role)> {
         let r = self.run_of(run)?.clone();
         let a = self
             .snapshot
@@ -237,330 +374,423 @@ impl Engine {
             .execution(r.task)
             .ok_or(Error::Cancelled)?
             .clone();
-        let role = self.role_of(&a.role)?;
+        let role = self.role_of(&a.role)?.clone();
+        Ok((a, t, role))
+    }
+    /// 按工具名分派特殊分支；未命中时返回 None 继续通用执行。
+    fn dispatch_special_tool(
+        &mut self,
+        spec: &ToolSpec,
+        call: &ToolCall,
+        state: &AuthorizeState,
+        catalog: Option<Vec<ToolSpec>>,
+    ) -> Result<Option<Authorization>> {
         match spec.name.as_str() {
             "task_complete" => {
                 // 公共授权 API 只授权，完成提交由 Worker 私有 Scope 能力执行。
-                return Ok(Authorization::Allowed);
+                return Ok(Some(Authorization::Allowed));
             }
-            "subagent" if !approved => {
-                return self.approval_interaction(run, spec, call);
+            "subagent" if !state.approved => {
+                return self.defer_approval(state, spec, call).map(Some);
             }
-            "subagent" => return self.start_subagent(run, &call),
+            "subagent" => {
+                return self.start_subagent(state.run, call).map(Some);
+            }
             "component.load" | "component.retire" | "agent.create"
             | "agent.delegate" | "agent.handoff"
-                if !approved =>
+                if !state.approved =>
             {
-                return self.approval_interaction(run, spec, call);
+                return self.defer_approval(state, spec, call).map(Some);
             }
             "agent.handoff" => {
-                let target = call.arguments["agent"]
-                    .as_u64()
-                    .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
-                let target_agent = self
-                    .snapshot
-                    .agents
-                    .get(&target)
-                    .ok_or_else(|| Error::Unknown("agent".into()))?;
-                let target_role = self.role_of(&target_agent.role)?;
-                if self.capabilities.resolve(target_role)?.names().iter().any(
-                    |tool| {
-                        !self
-                            .capabilities
-                            .resolve(role)
-                            .is_ok_and(|s| s.contains(tool))
-                    },
-                ) || (target_role.write && !role.write)
-                    || (target_role.execute && !role.execute)
-                    || (target_role.manage && !role.manage)
-                {
-                    return Err(crate::permission::PermissionDenied::error(
-                        crate::permission::DenialKind::HardBoundary,
-                        self.snapshot.approval.revision,
-                    ));
-                }
-                let mut ceiling = role.clone();
-                ceiling.tools = self.capabilities.resolve(role)?.names();
-                ceiling.capabilities.clear();
-                // 在交接发布前冻结来源域；命令的前置校验失败时恢复原值。
-                let previous = self
-                    .snapshot
-                    .tasks
-                    .get_mut(&t.id)
-                    .ok_or(Error::Cancelled)?
-                    .handoff_ceilings
-                    .insert(run, ceiling);
-                let result = self.command_internal(Command::Handoff {
-                    task: t.id,
-                    agent: target,
-                    revision: t.revision,
-                });
-                if result.is_err() {
-                    let ceilings = &mut self
-                        .snapshot
-                        .tasks
-                        .get_mut(&t.id)
-                        .ok_or(Error::Cancelled)?
-                        .handoff_ceilings;
-                    if let Some(previous) = previous {
-                        ceilings.insert(run, previous);
-                    } else {
-                        ceilings.remove(&run);
-                    }
-                }
-                result?;
-                return Ok(Authorization::Special(
-                    json!({"handoff_requested":target}),
-                ));
+                return self.authorize_handoff(state, call).map(Some);
             }
             "component.load" => {
-                let definition: LuaToolDefinition =
-                    serde_json::from_value(call.arguments.clone())?;
-                crate::tools::validate_spec(&definition.spec())?;
-                let client = self.client.clone();
-                let (reply, wait) = oneshot::channel();
-                tokio::task::spawn_local(async move {
-                    let result: Result<crate::components::policy::Answer> =
-                        async {
-                            let compiled = LuaTools::prepare(
-                                &client.application(),
-                                &definition.name,
-                                definition.source.clone(),
-                            )
-                            .await?;
-                            let (reply, response) = oneshot::channel();
-                            let prepared = crate::coordinator::PreparedLua {
-                                definition,
-                                compiled,
-                                reply,
-                                origin: Some((run, spec, call)),
-                            };
-                            client
-                                .tx
-                                .send(crate::coordinator::Input::PreparedLua(
-                                    Box::new(prepared),
-                                ))
-                                .await
-                                .map_err(|_| Error::Interrupted)?;
-                            response
-                                .await
-                                .map_err(|_| Error::Interrupted)??;
-                            Ok(crate::components::policy::Answer::PreparedLua)
-                        }
-                        .await;
-                    let _ = reply.send(result);
-                });
-                return Ok(Authorization::Pending(wait));
+                return self
+                    .authorize_component_load(state, spec, call)
+                    .map(Some);
             }
             "component.retire" => {
-                self.command_internal(Command::UnloadTool {
-                    name: call.arguments["name"].as_str().unwrap_or("").into(),
-                })?;
-                return Ok(Authorization::Special(json!({"retired":true})));
+                return self.authorize_component_retire(call).map(Some);
             }
             "tools.list" => {
-                return self.tool_directory(
-                    &a,
-                    &t,
-                    catalog.unwrap_or_default(),
-                );
+                return self
+                    .authorize_tool_directory(
+                        state,
+                        catalog.unwrap_or_default(),
+                    )
+                    .map(Some);
             }
             "tools.capabilities" => {
-                return self.tool_capabilities(
-                    run,
-                    &a,
-                    &t,
-                    &call.arguments,
-                    catalog.unwrap_or_default(),
-                );
+                return self
+                    .authorize_tool_capabilities(
+                        state,
+                        call,
+                        catalog.unwrap_or_default(),
+                    )
+                    .map(Some);
             }
             "agent.create" => {
-                let name = call.arguments["role"].as_str().unwrap_or("");
-                let target = self
-                    .snapshot
-                    .roles
-                    .get(name)
-                    .ok_or_else(|| Error::Unknown("role".into()))?;
-                if self.capabilities.resolve(target)?.names().iter().any(
-                    |tool| {
-                        !self
-                            .capabilities
-                            .resolve(role)
-                            .is_ok_and(|s| s.contains(tool))
-                    },
-                ) || (target.write && !role.write)
-                    || (target.execute && !role.execute)
-                    || (target.manage && !role.manage)
-                {
-                    return Err(crate::permission::PermissionDenied::error(
-                        crate::permission::DenialKind::HardBoundary,
-                        self.snapshot.approval.revision,
-                    ));
-                }
-                let id = self.command_internal(Command::CreateAgent {
-                    name: call.arguments["name"].as_str().unwrap_or("").into(),
-                    role: name.into(),
-                    model: call.arguments["model"]
-                        .as_str()
-                        .unwrap_or("")
-                        .into(),
-                    workspace: std::path::PathBuf::from(
-                        call.arguments["workspace"].as_str().unwrap_or(""),
-                    ),
-                })?;
-                return Ok(Authorization::Special(json!({"agent":id})));
+                return self.authorize_agent_create(state, call).map(Some);
             }
-            "history.read" => return self.history(&a, &t, call.arguments),
-            "ctx_memory" | "ctx_note" if !approved && needs_confirmation => {
-                return self.approval_interaction(run, spec, call);
+            "history.read" => {
+                return self.authorize_history(state, call).map(Some);
+            }
+            "ctx_memory" | "ctx_note"
+                if !state.approved && state.needs_confirmation =>
+            {
+                return self.defer_approval(state, spec, call).map(Some);
             }
             "ctx_memory" | "ctx_note" => {
-                return self.knowledge_tool(&a, &t, &spec.name, call.arguments);
+                return self
+                    .authorize_knowledge_tool(state, spec, call)
+                    .map(Some);
             }
             "ctx_reduce" | "ctx_expand" | "ctx_search" => {
-                return self.context_tool(
-                    run,
-                    &a,
-                    &t,
-                    &spec.name,
-                    call.arguments,
-                );
+                return self
+                    .authorize_context_tool(state, spec, call)
+                    .map(Some);
             }
             "agent.send" => {
-                let to = call.arguments["to"]
-                    .as_u64()
-                    .ok_or_else(|| Error::InvalidArguments("to".into()))?;
-                let id = self.command_internal(Command::Send {
-                    from: a.id,
-                    to,
-                    task: Some(t.id),
-                    reply_to: None,
-                    text: call.arguments["text"].as_str().unwrap_or("").into(),
-                })?;
-                return Ok(Authorization::Special(json!({"message":id})));
+                return self.authorize_agent_send(state, call).map(Some);
             }
             "agent.delegate" => {
-                let agent = call.arguments["agent"]
-                    .as_u64()
-                    .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
-                if !self.snapshot.agents.contains_key(&agent) {
-                    return Err(Error::Unknown("delegate target".into()));
-                }
-                let id = self.command_internal(Command::CreateTask {
-                    title: call.arguments["title"]
-                        .as_str()
-                        .unwrap_or("")
-                        .into(),
-                    acceptance: call.arguments["acceptance"]
-                        .as_str()
-                        .unwrap_or("")
-                        .into(),
-                    parent: Some(t.id),
-                    dependencies: vec![],
-                })?;
-                if let Err(error) = self.command_internal(Command::Assign {
-                    task: id,
-                    agent,
-                    revision: 0,
-                }) {
-                    let task = self.snapshot.execution_mut(id).unwrap();
-                    task.state = TaskState::Failed;
-                    task.error = Some(error.clone());
-                    task.revision += 1;
-                    self.publish(EventKind::Changed);
-                    return Err(error);
-                }
-                return Ok(Authorization::Special(json!({"task":id})));
+                return self.authorize_agent_delegate(state, call).map(Some);
             }
             "agent.ask" => {
-                return self.interaction(
-                    run,
-                    InteractionKind::Question {
-                        question: call.arguments["question"]
-                            .as_str()
-                            .unwrap_or("")
-                            .into(),
-                        options: vec![],
-                    },
-                );
+                return self.authorize_agent_ask(state, call).map(Some);
             }
             "acp.bridge" => {
-                if a.backend.is_none()
-                    || spec.generation != 0
-                    || spec.permission != Permission::Execute
-                {
-                    return Err(Error::PermissionDenied(
-                        "外部权限桥主体无效".into(),
-                    ));
-                }
-                if !approved && needs_confirmation {
-                    return self.approval_interaction(run, spec, call);
-                }
-                // 这是宿主权限决定，不能制造本地工具执行证明。
-                self.snapshot.execution_mut(t.id).unwrap().state =
-                    TaskState::Running;
-                self.publish(EventKind::Changed);
-                return Ok(Authorization::Allowed);
+                return self.authorize_acp_bridge(state, spec, call).map(Some);
             }
             _ => {}
         }
-        if !self.tools.available(&spec) {
-            return Err(Error::ToolUnavailable(spec.name));
-        }
-        let confirm = needs_confirmation;
-        if !self
-            .snapshot
-            .tools
-            .iter()
-            .any(|t| t.run == run && t.id == call.id)
+        Ok(None)
+    }
+    /// 进入人工批准等待；批准后由原调用重放本分派。
+    fn defer_approval(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.approval_interaction(state.run, spec.clone(), call.clone())
+    }
+    /// 卸载已注册组件并回报退役结果。
+    fn authorize_component_retire(
+        &mut self,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.command_internal(Command::UnloadTool {
+            name: call.arguments["name"].as_str().unwrap_or("").into(),
+        })?;
+        Ok(Authorization::Special(json!({"retired":true})))
+    }
+    /// 发布当前主体的工具目录。
+    fn authorize_tool_directory(
+        &self,
+        state: &AuthorizeState,
+        catalog: Vec<ToolSpec>,
+    ) -> Result<Authorization> {
+        self.tool_directory(&state.agent, &state.task, catalog)
+    }
+    /// 解释当前主体的授权边界与候选参数。
+    fn authorize_tool_capabilities(
+        &self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+        catalog: Vec<ToolSpec>,
+    ) -> Result<Authorization> {
+        self.tool_capabilities(
+            state.run,
+            &state.agent,
+            &state.task,
+            &call.arguments,
+            catalog,
+        )
+    }
+    /// 读取历史前复核实时角色与归属。
+    fn authorize_history(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.history(&state.agent, &state.task, call.arguments.clone())
+    }
+    /// 知识工具沿用当前主体与实时授权。
+    fn authorize_knowledge_tool(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.knowledge_tool(
+            &state.agent,
+            &state.task,
+            &spec.name,
+            call.arguments.clone(),
+        )
+    }
+    /// 上下文工具沿用稳定来源与实时授权。
+    fn authorize_context_tool(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.context_tool(
+            state.run,
+            &state.agent,
+            &state.task,
+            &spec.name,
+            call.arguments.clone(),
+        )
+    }
+    /// 发送代理消息；目标由工具参数显式指定。
+    fn authorize_agent_send(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        let to = call.arguments["to"]
+            .as_u64()
+            .ok_or_else(|| Error::InvalidArguments("to".into()))?;
+        let id = self.command_internal(Command::Send {
+            from: state.agent.id,
+            to,
+            task: Some(state.task.id),
+            reply_to: None,
+            text: call.arguments["text"].as_str().unwrap_or("").into(),
+        })?;
+        Ok(Authorization::Special(json!({"message":id})))
+    }
+    /// 向用户提问；选项由宿主交互层补充。
+    fn authorize_agent_ask(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        self.interaction(
+            state.run,
+            InteractionKind::Question {
+                question: call.arguments["question"]
+                    .as_str()
+                    .unwrap_or("")
+                    .into(),
+                options: vec![],
+            },
+        )
+    }
+    /// 外部权限桥只接受宿主后端主体，并回报任务运行状态。
+    fn authorize_acp_bridge(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        if state.agent.backend.is_none()
+            || spec.generation != 0
+            || spec.permission != Permission::Execute
         {
-            self.snapshot.tools.push(ToolExecution {
-                tool_session: Some(
-                    self.client.application().instance_id().into(),
-                ),
-                tool_generation: spec.generation,
-                approval: self
-                    .auto_grants
-                    .get(&(run, call.id.clone()))
-                    .cloned(),
-                id: call.id.clone(),
-                run,
-                agent: a.id,
-                name: call.name.clone(),
-                arguments: call.arguments.clone(),
-                state: "running".into(),
-                output: None,
-                error: None,
-                progress: String::new(),
-                started_ms: crate::now_ms(),
-                finished_ms: None,
-            });
+            return Err(Error::PermissionDenied("外部权限桥主体无效".into()));
         }
-        self.snapshot.runs.get_mut(&run).unwrap().state =
-            RunState::ExecutingTools;
-        tracing::debug!(event="tool_authorized",run,agent=a.id,task=t.id,tool=%spec.name,approved,"工具权限检查");
-        if !approved && confirm {
-            if let Some(execution) = self
-                .snapshot
-                .tools
-                .iter_mut()
-                .find(|t| t.run == run && t.id == call.id)
-            {
-                execution.state = "awaiting_approval".into();
-            }
-            return self.approval_interaction(run, spec, call);
+        if !state.approved && state.needs_confirmation {
+            return self.defer_approval(state, spec, call);
         }
-        self.snapshot.execution_mut(t.id).unwrap().state = TaskState::Running;
-        if let Some(execution) = self
-            .snapshot
-            .tools
-            .iter_mut()
-            .find(|t| t.run == run && t.id == call.id)
-        {
-            execution.state = "running".into();
-        }
+        // 这是宿主权限决定，不能制造本地工具执行证明。
+        self.snapshot.execution_mut(state.task.id).unwrap().state =
+            TaskState::Running;
         self.publish(EventKind::Changed);
         Ok(Authorization::Allowed)
+    }
+    /// 交接只改变显式Task的执行者；失败时恢复来源域冻结记录。
+    fn authorize_handoff(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        let target = call.arguments["agent"]
+            .as_u64()
+            .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
+        let target_agent = self
+            .snapshot
+            .agents
+            .get(&target)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        let target_role = self.role_of(&target_agent.role)?;
+        if self
+            .capabilities
+            .resolve(target_role)?
+            .names()
+            .iter()
+            .any(|tool| {
+                !self
+                    .capabilities
+                    .resolve(&state.role)
+                    .is_ok_and(|s| s.contains(tool))
+            })
+            || (target_role.write && !state.role.write)
+            || (target_role.execute && !state.role.execute)
+            || (target_role.manage && !state.role.manage)
+        {
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::HardBoundary,
+                self.snapshot.approval.revision,
+            ));
+        }
+        let mut ceiling = state.role.clone();
+        ceiling.tools = self.capabilities.resolve(&state.role)?.names();
+        ceiling.capabilities.clear();
+        // 在交接发布前冻结来源域；命令的前置校验失败时恢复原值。
+        let previous = self
+            .snapshot
+            .tasks
+            .get_mut(&state.task.id)
+            .ok_or(Error::Cancelled)?
+            .handoff_ceilings
+            .insert(state.run, ceiling);
+        let result = self.command_internal(Command::Handoff {
+            task: state.task.id,
+            agent: target,
+            revision: state.task.revision,
+        });
+        if result.is_err() {
+            let ceilings = &mut self
+                .snapshot
+                .tasks
+                .get_mut(&state.task.id)
+                .ok_or(Error::Cancelled)?
+                .handoff_ceilings;
+            if let Some(previous) = previous {
+                ceilings.insert(state.run, previous);
+            } else {
+                ceilings.remove(&state.run);
+            }
+        }
+        result?;
+        Ok(Authorization::Special(json!({"handoff_requested":target})))
+    }
+    /// 异步准备Lua工具，授权只返回待准备的等待句柄。
+    fn authorize_component_load(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        let definition: LuaToolDefinition =
+            serde_json::from_value(call.arguments.clone())?;
+        crate::tools::validate_spec(&definition.spec())?;
+        let client = self.client.clone();
+        let (reply, wait) = oneshot::channel();
+        let spec = spec.clone();
+        let call = call.clone();
+        let run = state.run;
+        tokio::task::spawn_local(async move {
+            let result: Result<crate::components::policy::Answer> = async {
+                let compiled = LuaTools::prepare(
+                    &client.application(),
+                    &definition.name,
+                    definition.source.clone(),
+                )
+                .await?;
+                let (reply, response) = oneshot::channel();
+                let prepared = crate::coordinator::PreparedLua {
+                    definition,
+                    compiled,
+                    reply,
+                    origin: Some((run, spec, call)),
+                };
+                client
+                    .tx
+                    .send(crate::coordinator::Input::PreparedLua(Box::new(
+                        prepared,
+                    )))
+                    .await
+                    .map_err(|_| Error::Interrupted)?;
+                response.await.map_err(|_| Error::Interrupted)??;
+                Ok(crate::components::policy::Answer::PreparedLua)
+            }
+            .await;
+            let _ = reply.send(result);
+        });
+        Ok(Authorization::Pending(wait))
+    }
+    /// 创建代理前复核目标角色的能力与写/执行/管理上限。
+    fn authorize_agent_create(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        let name = call.arguments["role"].as_str().unwrap_or("");
+        let target = self
+            .snapshot
+            .roles
+            .get(name)
+            .ok_or_else(|| Error::Unknown("role".into()))?;
+        if self
+            .capabilities
+            .resolve(target)?
+            .names()
+            .iter()
+            .any(|tool| {
+                !self
+                    .capabilities
+                    .resolve(&state.role)
+                    .is_ok_and(|s| s.contains(tool))
+            })
+            || (target.write && !state.role.write)
+            || (target.execute && !state.role.execute)
+            || (target.manage && !state.role.manage)
+        {
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::HardBoundary,
+                self.snapshot.approval.revision,
+            ));
+        }
+        let id = self.command_internal(Command::CreateAgent {
+            name: call.arguments["name"].as_str().unwrap_or("").into(),
+            role: name.into(),
+            model: call.arguments["model"].as_str().unwrap_or("").into(),
+            workspace: std::path::PathBuf::from(
+                call.arguments["workspace"].as_str().unwrap_or(""),
+            ),
+        })?;
+        Ok(Authorization::Special(json!({"agent":id})))
+    }
+    /// 委派创建子任务；分配失败时标记失败并保留原错误。
+    fn authorize_agent_delegate(
+        &mut self,
+        state: &AuthorizeState,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        let agent = call.arguments["agent"]
+            .as_u64()
+            .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
+        if !self.snapshot.agents.contains_key(&agent) {
+            return Err(Error::Unknown("delegate target".into()));
+        }
+        let id = self.command_internal(Command::CreateTask {
+            title: call.arguments["title"].as_str().unwrap_or("").into(),
+            acceptance: call.arguments["acceptance"]
+                .as_str()
+                .unwrap_or("")
+                .into(),
+            parent: Some(state.task.id),
+            dependencies: vec![],
+        })?;
+        if let Err(error) = self.command_internal(Command::Assign {
+            task: id,
+            agent,
+            revision: 0,
+        }) {
+            let task = self.snapshot.execution_mut(id).unwrap();
+            task.state = TaskState::Failed;
+            task.error = Some(error.clone());
+            task.revision += 1;
+            self.publish(EventKind::Changed);
+            return Err(error);
+        }
+        Ok(Authorization::Special(json!({"task":id})))
     }
     fn approval_interaction(
         &mut self,
