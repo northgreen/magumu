@@ -1,6 +1,6 @@
 //! 同名工具换代后，原始结果和历史展示仍绑定原代次；新展示器不能解释旧结果
 use composition_compat::{Effect, Object, Value};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -105,7 +105,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                 .into_iter()
                 .find(|tool| tool.name == "sample.read")
                 .expect("原工具必须以精确名称登记");
-            let mut config = Config::demo();
+            let mut config = magumu_orchestration::AgentSettings::demo();
             config
                 .roles
                 .iter_mut()

@@ -6,7 +6,9 @@ use composition_native::{
     typed::NativeValue,
 };
 use magumu_tool_presenter::document::Document;
-use magumu_tool_presenter::{Mode, Registration, Request, ToolPresenter};
+use magumu_tui::components::tool_presenters::{
+    Mode, Registration, Request, ToolPresenter,
+};
 use std::collections::BTreeMap;
 
 fn descriptor() -> Contract {

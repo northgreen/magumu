@@ -1,6 +1,6 @@
 //! 账本复用 PathValue 的平台分支，禁止将路径降成 JSON 字符串。
 use composition_compat::Bytes;
-use magumu_agent::protocol::PathValue;
+use composition_compat::path::PathValue;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]

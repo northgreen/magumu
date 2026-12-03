@@ -259,7 +259,12 @@ Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略�
 
 ## Adapter公共契约
 
-API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约构造器见`magumu_agent::components::adapter::contract`。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
+API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约构造器见`magumu_orchestration::components::adapter::contract`。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
+
+Provider/Model 设置的唯一声明位于 `model/src/settings/`，中立模型服务与 HTTP
+实现由 `magumu_model` 拥有。应用 Adapter、Observer 和业务 wire 投影位于
+`orchestration/src/components/`、`orchestration/src/model_bridge/` 和 `src/protocol/`，
+下述既有 `api.*` / `agent.*` 身份保持原合同。
 
 - describe() → 结构化Descriptor，包含capabilities及options/parameters两份标准Schema。
   Schema使用Draft-07，根必须是type=object且additionalProperties=false。
@@ -290,4 +295,9 @@ ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保�
 
 ## 验证
 
-`cargo test -p magumu_agent --test providers --test adapter_lua`实际验证重试边界、配额、参数、模型切换预算、Lua单Adapter多Provider和严格配置。`python3 app/tests/pty_components.py`在固定app启动后才编译未知原生API type，加载Provider、执行任务、替换及拒绝坏Schema，检查宿主哈希不变且无Run重放。所有网络测试只用本地回环服务
+`cargo test -p magumu_model` 用于模型领域测试；
+`cargo test -p magumu_orchestration --test providers --test adapter_lua` 覆盖应用桥的
+重试边界、配额、参数、模型切换预算、Lua 单 Adapter 多 Provider 和严格配置。
+`python3 app/tests/pty_components.py` 在固定 app 启动后编译未知原生 API type，
+覆盖加载 Provider、执行任务、替换及坏 Schema 拒绝，并检查宿主哈希与 Run 重放边界。
+这些命令是验证入口，所有网络测试使用本地回环服务。

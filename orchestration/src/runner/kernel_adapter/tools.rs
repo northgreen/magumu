@@ -1,0 +1,149 @@
+//! 工具提供者只做业务准入和执行；批次调度、排空及配对归内核。
+use super::super::tool_timing::Timing;
+use super::*;
+use crate::{TaskCompletionRejection, ToolCall, ToolSpec};
+
+impl Worker {
+    pub(super) fn call_timing(
+        &self,
+        tools: &[ToolSpec],
+        call: &ToolCall,
+    ) -> Timing {
+        if !super::super::tool_timing::enabled() {
+            return Timing::disabled();
+        }
+        Timing::new(
+            self.agent.id,
+            self.run,
+            &call.id,
+            tools.iter().find(|spec| spec.name == call.name),
+        )
+    }
+}
+impl Adapter {
+    pub(super) fn bindings(
+        self: &Rc<Self>,
+        ctx: &CallContext,
+        prepared: Rc<Prepared>,
+    ) -> Result<Vec<k::ToolBinding>> {
+        let state = self.clone();
+        let frozen = prepared.clone();
+        let executor =
+            k::ToolExecutor(Rc::new(move |ctx, (batch, call, _)| {
+                let state = state.clone();
+                let frozen = frozen.clone();
+                Box::pin(async move {
+                    let invocation = call.id.clone();
+                    let result =
+                        state.prepare_call(&ctx, &frozen, batch, call).await;
+                    Ok(result.map_err(|error| {
+                        state.failures.encode(error, Some(invocation))
+                    }))
+                })
+            }));
+        let executor = ServiceRef::new(
+            ctx.publish(Rc::new(executor)).map_err(convert::bridge)?,
+        )
+        .map_err(convert::bridge)?;
+        prepared
+            .request
+            .tools
+            .iter()
+            .map(|spec| {
+                Ok(k::ToolBinding {
+                    definition: convert::definition(spec)?,
+                    generation: format!(
+                        "{}:{}",
+                        prepared.binding_revision, spec.generation
+                    ),
+                    serial: !spec.parallel,
+                    executor: executor.clone(),
+                })
+            })
+            .collect()
+    }
+    async fn prepare_call(
+        self: &Rc<Self>,
+        ctx: &CallContext,
+        frozen: &Prepared,
+        batch: k::BatchRef,
+        call: k::content::Call,
+    ) -> Result<ServiceRef<k::PreparedCall>> {
+        if batch.execution != identity::execution(self.worker.run)
+            || !batch.calls.contains(&call)
+        {
+            return Err(Error::Protocol("工具批次的执行/调用身份失配".into()));
+        }
+        let spec = frozen
+            .request
+            .tools
+            .iter()
+            .find(|spec| spec.name == call.tool)
+            .ok_or_else(|| Error::ToolUnavailable(call.tool.clone()))?;
+        if batch.generation
+            != format!("{}:{}", frozen.binding_revision, spec.generation)
+        {
+            return Err(Error::ToolUnavailable(call.tool.clone()));
+        }
+        let old_call = convert::old_call(&call)?;
+        let timing = self.worker.call_timing(&frozen.request.tools, &old_call);
+        let ready = timing
+            .measure("prepare_admission", async {
+                timing
+                    .measure("budget_admission", self.worker.admit_tool())
+                    .await?;
+                if batch.calls.len() > 1 && call.tool == "task_complete" {
+                    return Err(Error::TaskCompletionRejected(
+                        TaskCompletionRejection::MixedBatch,
+                    ));
+                }
+                timing
+                    .measure(
+                        "authorization_prepare",
+                        self.worker
+                            .prepare_tool(&frozen.request.tools, &old_call),
+                    )
+                    .await
+            })
+            .await;
+        self.timings.borrow_mut().insert(call.id.clone(), timing);
+        let ready = Rc::new(RefCell::new(Some(ready?)));
+        let state = self.clone();
+        let execute = k::PreparedCall(Rc::new(move |ctx, (events, _)| {
+            let state = state.clone();
+            let ready = ready.borrow_mut().take();
+            let call = call.clone();
+            let old_call = old_call.clone();
+            Box::pin(async move {
+                let result = async {
+                    let ready = ready.ok_or_else(|| {
+                        Error::Protocol("已消费的工具执行能力禁止重放".into())
+                    })?;
+                    let timing = state
+                        .timings
+                        .borrow_mut()
+                        .remove(&call.id)
+                        .unwrap_or_else(Timing::disabled);
+                    let output = timing
+                        .measure(
+                            "execute",
+                            state.worker.execute_prepared_tool(
+                                ready,
+                                old_call,
+                                (ctx, events),
+                            ),
+                        )
+                        .await;
+                    state.timings.borrow_mut().insert(call.id.clone(), timing);
+                    convert::output(output?)
+                }
+                .await;
+                Ok(result.map_err(|error| {
+                    state.failures.encode(error, Some(call.id))
+                }))
+            })
+        }));
+        ServiceRef::new(ctx.publish(Rc::new(execute)).map_err(convert::bridge)?)
+            .map_err(convert::bridge)
+    }
+}

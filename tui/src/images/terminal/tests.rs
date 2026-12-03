@@ -6,7 +6,7 @@ use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 async fn terminal_freezes_disabled_and_custom_image_budget_before_preparing() {
     let (_root, store, mut place) = fixture();
     place.area = Rect::new(0, 0, 40, 10);
-    let mut ui = crate::Ui::empty(magumu_agent::Snapshot::default());
+    let mut ui = crate::Ui::empty(magumu_orchestration::Snapshot::default());
     ui.image_store = Some(store);
     ui.image_settings = ImageSettings {
         protocol: ImageProtocol::Disabled,

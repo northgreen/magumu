@@ -2,7 +2,7 @@
 
 读者：准备接入新供应商、增加模型，或实现新的模型协议 Adapter 的人。
 前置：[Provider 指南](../app/PROVIDERS.md)、[ARCHITECTURE](../overview/ARCHITECTURE.md)、
-`agent/src/components/adapter.rs`。
+`orchestration/src/components/adapter.rs`、`model/AGENTS.md`。
 
 ## 1. 先判断范围
 
@@ -61,6 +61,10 @@
 
 ## 3. 实现 Adapter
 
+应用 Adapter 合同与 wire 投影归 `magumu_orchestration`；中立模型服务和 HTTP
+实现归 `magumu_model`，设置唯一声明位于 `model/src/settings/`。
+下表描述现有应用 Adapter 合同，`api.*` 身份保持原样。
+
 Adapter 是可信组件，接口为 `api.adapter_<UTF-8 hex>/v<major>`；内置 Adapter 使用 v8。需要实现：
 
 | 方法 | 责任 |
@@ -118,9 +122,10 @@ Adapter 是可信组件，接口为 `api.adapter_<UTF-8 hex>/v<major>`；内置 
 ## 6. 测试
 
 ```sh
-cargo test -p magumu_agent --test providers
-cargo test -p magumu_agent --test adapter_lua
-cargo test -p magumu_agent --test discovery_api_types
+cargo test -p magumu_model
+cargo test -p magumu_orchestration --test providers
+cargo test -p magumu_orchestration --test adapter_lua
+cargo test -p magumu_orchestration --test discovery_api_types
 python3 app/tests/pty_components.py
 ```
 

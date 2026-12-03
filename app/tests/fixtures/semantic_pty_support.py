@@ -201,7 +201,7 @@ def tool_result(request):
 
 
 def wire_name(name):
-    """对应agent/src/model.rs：UTF-8字节的小写十六进制传输名。"""
+    """对应orchestration/src/model.rs的UTF-8十六进制传输名。"""
     return "t_" + name.encode("utf-8").hex()
 
 

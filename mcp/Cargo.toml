@@ -3,12 +3,21 @@ name = "magumu_mcp"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib"]
+
+[[example]]
+name = "magumu_mcp_module"
+path = "module.rs"
+crate-type = ["cdylib"]
+test = false
+
 [dependencies]
 magumu_mcp_protocol = { path = "../mcp-protocol" }
 composition_compat.workspace = true
 composition_host.workspace = true
 composition_config.workspace = true
-magumu_agent = { path = "../agent" }
+magumu_orchestration = { path = "../orchestration" }
 base64 = "0.22"
 sha2.workspace = true
 rmcp = { version = "=3.12.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
@@ -26,6 +35,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+composition_native = { path = "../compat-native" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server"] }
 tempfile.workspace = true

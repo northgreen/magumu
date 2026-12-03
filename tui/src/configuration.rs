@@ -3,6 +3,7 @@ use schemars::JsonSchema;
 mod clipboard;
 mod images;
 mod scroll;
+pub mod theme;
 pub use clipboard::ClipboardSettings;
 pub use images::{ImageProtocol, ImageSettings};
 
@@ -16,7 +17,7 @@ pub use scroll::ScrollSettings;
 /// 颜色、链接环和 provider 可用性由 Appearance 的具名运行时检查负责。
 pub fn theme_schema() -> serde_json::Value {
     // 类型化Reader核对完整Schema指纹，说明须由共享DTO声明，不能事后改写。
-    schema_for::<magumu_agent::theme::ThemeConfig>()
+    schema_for::<theme::ThemeConfig>()
 }
 /// 只读导出剪贴板所有者的配置Schema与中文字段说明。
 pub fn clipboard_schema() -> serde_json::Value {

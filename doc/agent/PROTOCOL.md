@@ -3,6 +3,12 @@
 组件内部传递`ComponentValue`，固定结构由显式wire DTO映射导出。
 配置、HTTP/SSE、Journal JSONL及授权正则匹配的原参数JSON保持各自边界。
 
+本文的应用业务 DTO 与接口由 `magumu_orchestration` 持有，声明位于
+`orchestration/src/protocol/` 和 `orchestration/src/components/`。
+现有 `agent.*` / `api.*` wire 身份及版本沿用公开合同。
+最小循环合同由 `magumu_agent` 的 `agent/src/interfaces.rs`、`content.rs`、
+`execution.rs`、`facts.rs` 和 `model.rs` 声明；模型/工具领域实现分别归 model/tools-provider。
+
 普通消息使用`Command::SendMessage { agent, text, blocks }`；空闲时创建会话轮次，
 活动Run期间进入FIFO插话。Run结束后剩余项保留稳定ID按序转普通轮次。
 `agent.command/v8`、`agent.snapshot/v5`、`agent.run/v2` 与
@@ -252,12 +258,13 @@ TokenInput v2区分Text、Messages、Tools及完整Request；Request包含消息
 
 ## 路径
 
-`agent.path/v1`是平台标记枚举：Unix.bytes为原始Bytes，Windows.units为UTF-16列表。
+`composition_compat::path::PathValue` 在 `compat/src/path.rs` 声明，
+沿用 `agent.path/v1` 身份：Unix.bytes为原始Bytes，Windows.units为UTF-16列表。
 只在对应操作系统还原PathBuf；外平台表示返回ValueType错误，禁止有损路径转换。
 公开路径补全仍返回文本，遇非UTF-8项返回InvalidOutput；解析和锁身份保持无损。
 
-protocol::tests穷举Windows载荷u16；Unix验证原始字节及外平台拒绝。
-Windows主机上的`cargo test -p magumu_agent --lib protocol::tests`才验证实际
+`orchestration/src/protocol/tests.rs` 穷举Windows载荷u16；Unix验证原始字节及外平台拒绝。
+Windows主机上的`cargo test -p magumu_orchestration --lib protocol::tests`才验证实际
 from_wide/encode_wide，包括未配对代理项、代理对、NUL和空值。
 
 ## Lua模型与回调
@@ -290,7 +297,7 @@ Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_cli
 `fs.read`的next是含来源版本及字节/行坐标的对象；缺失complete表示完整性未知，
 禁止将旧结果或未知partial视作完整。history.read的offset以Unicode标量计，
 metadata独立于原文text；JSON对象正文只编码一次，禁止再包整条审计记录字符串。
-fixture见`tests/fixtures/tool_page.json`，公开Lua工具往返和原生ComponentValue
+fixture见`orchestration/tests/fixtures/tool_page.json`，公开Lua工具往返和原生ComponentValue
 往返共同核对该结构。FFI动态模块必须同步重编译Error v5，C ABI自身版本保持。
 
 ## 生命周期与验证
@@ -299,6 +306,8 @@ fixture见`tests/fixtures/tool_page.json`，公开Lua工具往返和原生Compon
 再释放Provider配额；仅首事件前可重试错误进入退避。
 实时授权、锁后授权、Run lease、注册代次、caller、代码owner与原签发者保持原约束。
 
-运行`cargo test -p magumu_agent`及严格Clippy。覆盖类型化客户端、Lua往返、本地HTTP/SSE、
+应用桥运行 `cargo test -p magumu_orchestration` 及严格 Clippy；最小内核另跑
+`cargo test -p magumu_agent`，中立传输另跑 `cargo test -p magumu_model`。
+应用测试覆盖类型化客户端、Lua往返、本地HTTP/SSE、
 配额/退避/活跃响应取消、撤权、慢Journal、完整错误、旧协议拒绝与路径转换。
 测试只使用本地回环和显式夹具，零付费请求。

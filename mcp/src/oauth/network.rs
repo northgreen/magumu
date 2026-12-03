@@ -30,7 +30,7 @@ impl OAuthHttpClient for Network {
             let receipt = if let Some(port) = &self.audit {
                 let receipt = port
                     .begin(
-                        magumu_agent::network_audit::Purpose::OAuth,
+                        magumu_orchestration::network_audit::Purpose::OAuth,
                         parts.uri.scheme_str().unwrap_or("").into(),
                         body.len() as u64,
                     )
@@ -38,7 +38,7 @@ impl OAuthHttpClient for Network {
                     .map_err(|error| Box::new(error) as OAuthHttpClientError)?;
                 receipt
                     .json(
-                        magumu_agent::network_audit::Direction::Request,
+                        magumu_orchestration::network_audit::Direction::Request,
                         body.clone(),
                     )
                     .await
@@ -101,15 +101,15 @@ impl OAuthHttpClient for Network {
                 }
                 receipt
                     .json(
-                        magumu_agent::network_audit::Direction::Response,
+                        magumu_orchestration::network_audit::Direction::Response,
                         bytes.clone(),
                     )
                     .await
                     .map_err(|_| failure())?;
                 let outcome = if successful {
-                    magumu_agent::network_audit::Outcome::Completed
+                    magumu_orchestration::network_audit::Outcome::Completed
                 } else {
-                    magumu_agent::network_audit::Outcome::HttpRejected
+                    magumu_orchestration::network_audit::Outcome::HttpRejected
                 };
                 receipt.finish(outcome).await.map_err(|_| failure())?;
             }

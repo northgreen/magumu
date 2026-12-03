@@ -6,7 +6,7 @@ static PARSES: AtomicUsize = AtomicUsize::new(0);
 async fn extracted_fences(
     sources: &[super::super::Source],
     extract: fn(&str, bool) -> Vec<Fence>,
-) -> magumu_agent::Result<Vec<Fences>> {
+) -> magumu_orchestration::Result<Vec<Fences>> {
     let revision = FENCE_CACHE.with(|cache| cache.borrow().release_revision);
     super::extracted_fences(sources, extract, revision).await
 }

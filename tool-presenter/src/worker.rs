@@ -189,7 +189,7 @@ mod tests {
         }))
         .unwrap();
         let request = Request {
-            version: 2,
+            version: 1,
             mode: crate::Mode::Detail,
             content_version: "cache".into(),
             execution,

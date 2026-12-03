@@ -5,7 +5,10 @@ use composition_compat::{
 };
 use composition_host::{ComponentAssembly, InstalledComponent, Scope};
 use composition_native::NativeLibrary;
-use magumu_syntax_engine::presenter::{
+use magumu_tui::components::tool_presenters::wire;
+#[path = "../../../tool-presenter-module/src/presenter.rs"]
+mod full_presenter;
+use full_presenter::{
     ToolPresenter as FullToolPresenter,
     ToolPresenterInputs as FullToolPresenterInputs,
 };
@@ -97,7 +100,10 @@ async fn client(fixture: &Fixture) -> (Scope, ToolPresenterClient) {
     let client = ToolPresenterClient::new(object, scope.context()).unwrap();
     (scope, client)
 }
-fn request(execution: magumu_agent::ToolExecution, mode: Mode) -> Request {
+fn request(
+    execution: magumu_orchestration::ToolExecution,
+    mode: Mode,
+) -> Request {
     Request {
         version: 2,
         mode,

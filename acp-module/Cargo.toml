@@ -8,7 +8,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 magumu_acp_protocol = { path = "../acp-protocol" }
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true
 composition_compat.workspace = true
 composition_native = { path = "../compat-native" }
 agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }

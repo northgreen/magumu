@@ -7,7 +7,7 @@ use crate::scene::text::{Line, Span, Style};
 use blocks::BlockExt;
 pub use blocks::ToolRef;
 pub(crate) use blocks::{NativeBlock, NativeTable};
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 pub use magumu_tool_presenter::document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan,
     DocumentStyle,

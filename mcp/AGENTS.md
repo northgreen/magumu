@@ -2,7 +2,10 @@
 
 `magumu_mcp`拥有协议会话，不拥有agent状态、工具权限或资源预算。
 
-生产实现只经 `mcp-module` 独立 cdylib 发行，普通宿主依赖纯 DTO crate
+业务库以rlib供Rust消费者使用；同包`module.rs`通过独立cdylib example
+`magumu_mcp_module`发行生产实现。构建命令为
+`cargo build -p magumu_mcp --example magumu_mcp_module`，开发库位于共享
+`target/debug/examples/`，安装到发布根`modules/`。普通宿主依赖纯DTO crate
 `mcp-protocol`。`external.rs` 使用可移植组件与生成管理合同，注入原宿主
 tools/candidates/attachments/audit 能力；`remote.rs` 保存持久 session 和精确
 注册 Ticket，禁止创建新的 Application 或复制 Actor/权限/Journal

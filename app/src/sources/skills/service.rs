@@ -18,7 +18,7 @@ impl SkillService {
     /// 跨工作区只发布同信任边界内的技能。
     pub fn snapshot_for(
         &self,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
     ) -> composition_compat::Result<Result<Snapshot, SourceFailure>> {
         let Ok(path) = std::path::PathBuf::try_from(workspace) else {
             return Ok(Err(SourceFailure {
@@ -55,7 +55,7 @@ impl SkillService {
     /// 目标工作区须能看到该项；目录存在本身并非跨工作区授权。
     pub async fn expand_for(
         &self,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         name: String,
         generation: u64,
         args: String,
@@ -82,9 +82,11 @@ impl SkillService {
 pub async fn install(
     app: &composition_host::Application,
     catalog: SkillCatalog,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     app.install::<SkillService>(SkillServiceInputs { catalog })
         .await
-        .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))?;
+        .map_err(|error| {
+            magumu_orchestration::Error::Protocol(error.to_string())
+        })?;
     Ok(())
 }

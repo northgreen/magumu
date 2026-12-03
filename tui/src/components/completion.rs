@@ -4,7 +4,7 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, Value as Wire,
     component_interface,
 };
-use magumu_agent::{Application, Error, Result};
+use magumu_orchestration::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 /// 可替换命令候选策略的稳定接口
 pub const INTERFACE: &str = "ui.completion/v3";

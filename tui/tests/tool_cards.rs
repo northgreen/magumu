@@ -2,7 +2,7 @@
 use crossterm::event::{
     KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -72,7 +72,7 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

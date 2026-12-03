@@ -887,7 +887,7 @@ mod stable_frame_tests {
     #[test]
     fn pending_revision_reuses_successful_cells_without_repainting_old_layout()
     {
-        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
         ui.select_view(crate::View::Tasks).unwrap();
         let area = Rect::new(0, 0, 120, 40);
         prepare(&mut ui, area);

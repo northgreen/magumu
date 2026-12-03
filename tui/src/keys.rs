@@ -8,7 +8,7 @@ use crate::{
     keymap::{Context, Resolution, Target},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{Command, Result};
+use magumu_orchestration::{Command, Result};
 pub(crate) fn resolve(
     ui: &mut Ui,
     key: KeyEvent,
@@ -203,7 +203,7 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         Outcome::Submit(text) => ui.command(text),
         Outcome::Complete => Ok(None),
         Outcome::AcceptCandidate => {
-            Err(magumu_agent::Error::InvalidTransition(
+            Err(magumu_orchestration::Error::InvalidTransition(
                 "异步候选需通过DesktopSession接受".into(),
             ))
         }
@@ -213,7 +213,7 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
 #[cfg(test)]
 mod run_control_tests {
     use super::*;
-    use magumu_agent::*;
+    use magumu_orchestration::*;
 
     fn active() -> Ui {
         let mut snapshot = Snapshot::default();
@@ -253,7 +253,7 @@ mod run_control_tests {
                 acceptance: String::new(),
                 parent: None,
                 dependencies: vec![],
-                execution: magumu_agent::Execution {
+                execution: magumu_orchestration::Execution {
                     id: 3,
                     title: "fixture".into(),
                     assigned: Some(1),

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true
 composition_compat.workspace = true
 schemars.workspace = true
 serde.workspace = true

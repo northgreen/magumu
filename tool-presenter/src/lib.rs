@@ -1,6 +1,8 @@
 //! 真实只读工具展示器的单源实现；内置与 FFI 共用协议和业务方法
 #![deny(missing_docs)]
 mod defaults;
+mod execution;
+pub use execution::{DisplayFailure, ExecutionView};
 pub mod document;
 mod highlight;
 #[cfg(test)]
@@ -9,8 +11,8 @@ pub mod syntax;
 mod text;
 mod worker;
 use composition_compat::{Component, component_interface};
+use composition_compat::{Error, Result};
 use document::{Document, DocumentBlock, DocumentLine};
-use magumu_agent::{Error, Result, ToolExecution};
 use std::{
     cell::RefCell,
     sync::{
@@ -52,7 +54,7 @@ pub fn highlight_stream(source: &str, language: &str) -> Vec<DocumentLine> {
 }
 /// 只读默认展示组件；工厂仅构造空状态，不初始化计算线程
 #[derive(Default, Component)]
-#[component(portable, input_name = "ui.tool_presenter.inputs")]
+#[component(portable, input_name = "ui.execution_presenter.inputs")]
 pub struct ToolPresenter {
     // 组件持有缓存；动态退役时 grammar/query 与结果一起释放
     #[state]
@@ -60,8 +62,8 @@ pub struct ToolPresenter {
 }
 #[component_interface(
     namespace = "ui",
-    name = "tool_presenter",
-    version = 2,
+    name = "execution_presenter",
+    version = 1,
     portable
 )]
 impl ToolPresenter {
@@ -79,7 +81,7 @@ impl ToolPresenter {
 /// 从已接受工具记录构造原生/外部共用的只读文档
 ///
 /// 不在此校验传输预算；接收端仍执行自身的文档校验
-pub fn project_document(source: &ToolExecution, mode: Mode) -> Document {
+pub fn project_document(source: &ExecutionView, mode: Mode) -> Document {
     project_with(source, mode, highlight::code)
 }
 /// 外置展示器复用同一工具投影，只注入拥有型语法结果。
@@ -106,7 +108,7 @@ where
     .await
 }
 fn project_with(
-    source: &ToolExecution,
+    source: &ExecutionView,
     mode: Mode,
     code: impl FnMut(&str, &str) -> Vec<text::Line<'static>>,
 ) -> Document {
@@ -127,18 +129,18 @@ fn project_with(
     composition_compat::ComponentValue,
     composition_compat::PortableValue,
 )]
-#[component_value(name = "ui.tool_presenter.request", version = 2)]
+#[component_value(name = "ui.execution_presentation.request", version = 1)]
 #[serde(deny_unknown_fields)]
 /// 不包含执行能力的工具结果快照
 pub struct Request {
-    /// 必须为 2
+    /// 必须为 1
     pub version: u32,
     /// 紧凑卡片或完整详情
     pub mode: Mode,
     /// 只读快照内容标识，不是授权令牌
     pub content_version: String,
     /// 原 Run/call/session/generation 的已接受执行记录
-    pub execution: ToolExecution,
+    pub execution: ExecutionView,
 }
 #[derive(
     Clone,
@@ -176,13 +178,17 @@ pub struct Registration {
     pub generation: u64,
 }
 impl Request {
-    /// 校验 version=2 及非空、最多 128 字节的标识；失败返回 Protocol
+    /// 校验 version=1 及非空、最多 128 字节的标识。
     pub fn validate(&self) -> Result<()> {
-        if self.version != 2 {
-            return Err(Error::Protocol("工具展示：未知展示请求版本".into()));
+        if self.version != 1 {
+            return Err(Error::InvalidOperation(
+                "工具展示：未知展示请求版本".into(),
+            ));
         }
         if self.content_version.is_empty() || self.content_version.len() > 128 {
-            return Err(Error::Protocol("工具展示：展示内容版本无效".into()));
+            return Err(Error::InvalidOperation(
+                "工具展示：展示内容版本无效".into(),
+            ));
         }
         Ok(())
     }

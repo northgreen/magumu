@@ -170,12 +170,12 @@ fn schema_is_a_structured_recursive_protocol_and_keeps_exact_shapes() {
 }
 #[test]
 fn paged_content_keeps_its_output_budget_without_text_encoding() {
-    let reply = ReadReply::Messages(vec![magumu_agent::Message::text(
+    let reply = ReadReply::Messages(vec![magumu_orchestration::Message::text(
         "assistant",
         "x".repeat(8_388_609),
     )]);
     assert!(reply.into_value().is_err());
-    let reply = ReadReply::Messages(vec![magumu_agent::Message::text(
+    let reply = ReadReply::Messages(vec![magumu_orchestration::Message::text(
         "assistant",
         "small",
     )]);

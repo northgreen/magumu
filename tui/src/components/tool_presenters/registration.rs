@@ -115,7 +115,7 @@ impl PresenterRegistry {
         }
         self.app
             .provider(
-                &magumu_agent::components::tool::contract(&spec)
+                &magumu_orchestration::components::tool::contract(&spec)
                     .interface
                     .key(),
             )

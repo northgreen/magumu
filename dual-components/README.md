@@ -22,17 +22,24 @@ cargo run -p example --bin dual_components -- builtin
 
 ## 原生模块
 
-独立薄包 [`dual-components-module`](../dual-components-module) 只选择 `Module::from_component::<Deployment>()`，不定义第二套接口、分派、依赖或 Tokio runtime
+本包业务库为rlib；同包薄入口[`module.rs`](module.rs)以独立cdylib example
+`composition_dual_components_module`构建，只选择
+`Module::from_component::<Deployment>()`，复用同源接口、分派与依赖。
+原生加载器列在dev-dependencies，ABI符号仅由example导出。
 
 Linux，在工作区根执行：
 
 ```sh
-cargo build -p composition_dual_components_module
+cargo build -p composition_dual_components --example composition_dual_components_module
 cargo run -p example --features native --bin dual_components -- \
-  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so"
+  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so"
 ```
 
 macOS 使用 `libcomposition_dual_components_module.dylib`；Windows 使用 `composition_dual_components_module.dll`。这些是产物命名规则，实机验证平台见项目验收记录
+
+`--profile dev`对应`debug/examples/`，`--profile release`对应
+`release/examples/`；此模块用于示例，官方应用发行目标由
+`app/distribution.json`单独声明。
 
 外置入口通过既有 `NativeLibrary` 加载模块，将其根作为受管代码服务发布，再经 `prepare_component_module` 和 `install_prepared` 安装。模块创建、描述、清单生成与准备阶段不初始化业务，初始化只在宿主激活工厂时发生
 
@@ -44,7 +51,7 @@ macOS 使用 `libcomposition_dual_components_module.dylib`；Windows 使用 `com
 
 ```sh
 cargo run -p example --bin dual_components -- manifest \
-  "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so" \
+  "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so" \
   /tmp/dual-components.json
 ```
 
@@ -77,4 +84,7 @@ RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links' \
 
 `compat-native/tests/shared.rs` 直接引用本 crate，固定测试宿主后再单独编译薄模块。它保留完整基础回归：依赖替换、旧对象与撤权、初始化失败、取消观察、资源清理、Faulted 保留代码和退出归零。测试中的旧角色名用显式别名映射，不维护第二份业务实现
 
-正式产品回归还直接编译 `dual-components-module/src/lib.rs`，验证三层真实所有权树。设置 `DUAL_COMPONENTS_BIN` 时额外调用已固定的示例二进制，实际执行 `ffi` 与 `manifest` 并回读完整名义输入；测试不会重编译该示例宿主
+正式产品回归在独立临时cdylib fixture中编译`dual-components/module.rs`，
+引用同一业务rlib，验证三层真实所有权树。fixture在宿主固定后单独构建。
+设置`DUAL_COMPONENTS_BIN`时额外调用已固定的示例二进制，实际执行`ffi`与
+`manifest`并回读完整名义输入；示例宿主保持固定。

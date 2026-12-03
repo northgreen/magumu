@@ -111,7 +111,7 @@ impl std::fmt::Display for SourceError {
     }
 }
 impl std::error::Error for SourceError {}
-impl From<SourceError> for magumu_agent::Error {
+impl From<SourceError> for magumu_orchestration::Error {
     fn from(error: SourceError) -> Self {
         Self::Configuration(error.to_string())
     }

@@ -144,13 +144,13 @@ const LEGACY_COLORS: &[&str] = &[
 pub fn host_legacy_style(
     color: ratatui::style::Color,
     background: bool,
-) -> magumu_agent::Result<crate::scene::text::Style> {
+) -> magumu_orchestration::Result<crate::scene::text::Style> {
     if !background && color == ratatui::style::Color::Rgb(118, 215, 180) {
         return Ok(crate::scene::text::Style::group("ui.accent"));
     }
     let name = color.to_string().to_lowercase();
     if !LEGACY_COLORS.contains(&name.as_str()) {
-        return Err(magumu_agent::Error::InvalidOutput(
+        return Err(magumu_orchestration::Error::InvalidOutput(
             "Document绝对RGB/Indexed颜色不受支持，请使用groups与独立主题"
                 .into(),
         ));

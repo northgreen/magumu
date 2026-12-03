@@ -1,4 +1,4 @@
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::Ui;
 fn ui() -> Ui {
     let mut s = Snapshot::default();
@@ -21,7 +21,7 @@ fn ui() -> Ui {
     s.sessions.insert(
         1,
         Session {
-            recovery: magumu_agent::RecoveryState::default(),
+            recovery: magumu_orchestration::RecoveryState::default(),
             id: 1,
             messages: vec![],
             summaries: vec![],

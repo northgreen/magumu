@@ -1,0 +1,61 @@
+[package]
+name = "magumu_tools_provider"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+runtime = [
+    "dep:jsonschema",
+    "dep:image",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:nix",
+    "dep:unicode-segmentation",
+    "dep:url",
+]
+
+[dependencies]
+magumu_agent = { path = "../agent" }
+composition_compat.workspace = true
+composition_core.workspace = true
+composition_host.workspace = true
+composition_config.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+unicode-segmentation = { workspace = true, optional = true }
+url = { version = "2", optional = true }
+jsonschema = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+image = { version = "0.25", default-features = false, optional = true, features = [
+    "png", "jpeg", "webp",
+] }
+tokio = { workspace = true, optional = true, features = [
+    "process", "io-util", "fs",
+] }
+tokio-util = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", optional = true, features = [
+    "signal", "process", "fs", "feature",
+] }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+composition_native = { path = "../compat-native" }
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "attachments"
+required-features = ["runtime"]
+
+[[test]]
+name = "directory"
+required-features = ["runtime"]
+
+[[test]]
+name = "workspace"
+required-features = ["runtime"]

@@ -5,7 +5,7 @@ use composition_compat::{
     component_interface,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{Application, Error, Result};
+use magumu_orchestration::{Application, Error, Result};
 pub(crate) mod clipboard;
 #[cfg(test)]
 mod clipboard_tests;
@@ -51,7 +51,8 @@ mod contract_tests {
 #[component(initialize=initialize_editor)]
 struct EditorPolicy {
     #[inject]
-    workspace: magumu_agent::components::workspace::WorkspaceServiceClient,
+    workspace:
+        magumu_orchestration::components::workspace::WorkspaceServiceClient,
     #[input]
     state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
 }

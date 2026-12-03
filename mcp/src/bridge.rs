@@ -1,6 +1,6 @@
 //! 宿主工具适配：目录回执、会话和附件共享原Application权威。
 use crate::{Connection, Session, StdioSettings};
-use magumu_agent::{
+use magumu_orchestration::{
     AttachmentStore, Error, LocalFuture, Permission, Registration, Result,
     Tool, ToolContext, ToolOutput, ToolSpec, Tools,
 };
@@ -47,7 +47,7 @@ pub struct Bridge {
     authorization: RefCell<BTreeMap<String, Arc<crate::oauth::Authorized>>>,
     audit: RefCell<Option<crate::audit::Port>>,
     audit_worker: RefCell<Option<crate::audit::Worker>>,
-    application: RefCell<Option<magumu_agent::Application>>,
+    application: RefCell<Option<magumu_orchestration::Application>>,
     groups: RefCell<BTreeMap<String, composition_host::Scope>>,
 }
 impl Bridge {
@@ -152,7 +152,7 @@ impl Bridge {
     }
 
     /// 原Application持有审计权威，MCP清理回执负责排空Send broker。
-    pub fn install_audit(&self, app: magumu_agent::Application) {
+    pub fn install_audit(&self, app: magumu_orchestration::Application) {
         *self.application.borrow_mut() = Some(app.clone());
         let (port, worker) = crate::audit::Port::install(app);
         *self.audit.borrow_mut() = Some(port);
@@ -161,7 +161,7 @@ impl Bridge {
 
     /// 只登记候选能力组，批准权仍归Coordinator与Journal。
     pub async fn publish_group(&self, server: &str) -> Result<u64> {
-        use magumu_agent::capability::{Definition, Member, service};
+        use magumu_orchestration::capability::{Definition, Member, service};
         if let Some(remote) = &self.remote {
             return remote.publish_group(server, self).await;
         }
@@ -651,7 +651,7 @@ pub(crate) async fn discover(
             }
             input["$schema"] =
                 json!("https://json-schema.org/draft/2020-12/schema");
-            magumu_agent::schema::check_schema(&input)?;
+            magumu_orchestration::schema::check_schema(&input)?;
             let output = match tool.output_schema {
                 Some(schema) => json!({
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -661,7 +661,7 @@ pub(crate) async fn discover(
                 }),
                 None => json!({"type": "object"}),
             };
-            magumu_agent::schema::check_schema(&output)?;
+            magumu_orchestration::schema::check_schema(&output)?;
             let spec = ToolSpec {
                 name: tool_name(server, &tool.name),
                 description: format!(
@@ -742,7 +742,7 @@ impl Tool for RemoteTool {
                 Some(port) => Some(
                     port.correlate(
                         params.name.to_string(),
-                        magumu_agent::network_audit::Correlation {
+                        magumu_orchestration::network_audit::Correlation {
                             agent: Some(context.agent),
                             task: Some(context.task),
                             run: Some(context.run),

@@ -41,7 +41,8 @@ fn image_configuration_schema_and_runtime_agree() {
                 .map_or(true, |settings| settings.validate().is_err())
         );
     }
-    let mut root = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let mut root =
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     root["images"] = json!({"protocol":"disabled"});
     Catalog::builtin()
         .unwrap()
@@ -49,7 +50,7 @@ fn image_configuration_schema_and_runtime_agree() {
         .unwrap()
         .validate(&root)
         .unwrap();
-    magumu_agent::Config::parse(
+    magumu::configuration::Config::parse(
         &discovery::startup_document(&root).to_string(),
     )
     .unwrap();

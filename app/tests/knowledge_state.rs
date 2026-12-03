@@ -69,8 +69,8 @@ fn jj_repository_pointer_shares_one_state_database_without_sharing_workspace_pat
     let second_db = knowledge::open(&dirs, &second, false).unwrap();
     assert_eq!(databases(temporary.path()).len(), 1);
     assert_ne!(
-        magumu_agent::ProjectIdentity::workspace(&first),
-        magumu_agent::ProjectIdentity::workspace(&second)
+        magumu_orchestration::ProjectIdentity::workspace(&first),
+        magumu_orchestration::ProjectIdentity::workspace(&second)
     );
     drop((first_db, second_db));
 }
@@ -124,8 +124,8 @@ fn real_git_linked_worktrees_resolve_one_common_repository_database() {
     let linked_db = knowledge::open(&dirs, &second, false).unwrap();
     assert_eq!(databases(temporary.path()).len(), 1);
     assert_ne!(
-        magumu_agent::ProjectIdentity::workspace(&first),
-        magumu_agent::ProjectIdentity::workspace(&second)
+        magumu_orchestration::ProjectIdentity::workspace(&first),
+        magumu_orchestration::ProjectIdentity::workspace(&second)
     );
     drop((first_db, linked_db));
 }

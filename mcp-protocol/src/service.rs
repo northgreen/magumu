@@ -1,7 +1,7 @@
 //! MCP 管理合同；仅拥有型 DTO 和可移植调用，无网络实现。
 use composition_compat::portable::CallContext;
 use composition_compat::{LocalFuture, component_interface};
-use magumu_agent::{Result, ToolSpec};
+use magumu_orchestration::{Result, ToolSpec};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 官方模块固定输入，DTO 名称和 Shape 由协议拥有。
@@ -112,8 +112,8 @@ impl Management {
 }
 
 /// 客户端解包异常，协议 Shape 校验之后仍明确报告响应类型错误。
-pub fn mismatch() -> magumu_agent::Error {
-    magumu_agent::Error::Protocol("MCP管理响应类型错误".into())
+pub fn mismatch() -> magumu_orchestration::Error {
+    magumu_orchestration::Error::Protocol("MCP管理响应类型错误".into())
 }
 
 /// 普通宿主使用同一份生成合同，避免硬编码接口版本。

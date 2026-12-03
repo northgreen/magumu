@@ -74,8 +74,8 @@ pub(super) fn validate(
         return config.validate();
     }
     for expected in [
-        magumu_agent::vcs::Directory::contract(),
-        magumu_agent::vcs::WritableDirectory::contract(),
+        magumu_tools_provider::vcs::Directory::contract(),
+        magumu_tools_provider::vcs::WritableDirectory::contract(),
     ] {
         check_export(definition, &expected)?;
     }
@@ -115,7 +115,7 @@ impl Manager {
                 "magumu_tool_presenter_module",
                 "official-tool-presenter",
                 "ui.tool_presenter.inputs/v1",
-                magumu_tool_presenter::ToolPresenter::contract(),
+                magumu_tui::components::tool_presenters::ToolPresenter::contract(),
             ),
             (
                 "magumu_syntax_module",

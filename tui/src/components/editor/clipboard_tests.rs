@@ -1,7 +1,7 @@
 //! 延迟剪贴板经真实core租约返回，旧revision必须拒绝；无平台程序依赖。
 use super::clipboard::invoke;
 use composition_compat::component_interface;
-use magumu_agent::Application;
+use magumu_orchestration::Application;
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::Notify;
 
@@ -52,7 +52,7 @@ async fn clipboard_read_and_write_failure_preserve_draft_and_visual_mode() {
                 let before = state.borrow_mut().pane().editor.text.clone();
                 let result = invoke(&app, &root.context(), &state, read).await;
                 assert!(
-                    matches!(result, Err(magumu_agent::Error::InvalidOutput(ref message))
+                    matches!(result, Err(magumu_orchestration::Error::InvalidOutput(ref message))
                 if message.contains("BackendFailed"))
                 );
                 assert_eq!(state.borrow_mut().pane().editor.text, before);
@@ -155,7 +155,7 @@ async fn delayed_platform_paste_rejects_new_draft_revision() {
             let (result, ()) = tokio::join!(operation, edit);
             assert!(matches!(
                 result,
-                Err(magumu_agent::Error::InvalidTransition(_))
+                Err(magumu_orchestration::Error::InvalidTransition(_))
             ));
             assert_eq!(state.borrow_mut().pane().editor.text, "new draft");
             root.close().await.unwrap();

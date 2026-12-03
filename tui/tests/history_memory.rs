@@ -1,5 +1,5 @@
 //! 独立进程的Rust requested-live计数；不把RSS或累计申请当作存活内存
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -68,7 +68,7 @@ async fn append_requested_live_curve() {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
@@ -99,7 +99,7 @@ async fn append_requested_live_curve() {
                     id: 500,
                     agent,
                     task: 501,
-                    subject: magumu_agent::ExecutionSubject::Task(501),
+                    subject: magumu_orchestration::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),

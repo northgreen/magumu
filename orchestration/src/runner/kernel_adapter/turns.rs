@@ -1,0 +1,167 @@
+//! 下一候选、持久预算和显式Task续写属于外围策略。
+use super::*;
+use crate::{ExecutionSubject, Message, TaskBudgetDimension};
+use magumu_agent::facts::Cursor;
+use std::collections::{BTreeSet, VecDeque};
+
+pub(super) struct Route {
+    remaining: Option<usize>,
+    pending: VecDeque<String>,
+    visited: BTreeSet<String>,
+    transfers: usize,
+    thinking: Option<magumu_knowledge::Thinking>,
+    pub parent: Option<usize>,
+}
+impl Route {
+    pub fn new(remaining: Option<usize>) -> Self {
+        Self {
+            remaining,
+            pending: Default::default(),
+            visited: Default::default(),
+            transfers: 0,
+            thinking: None,
+            parent: None,
+        }
+    }
+    fn target(&mut self, prepared: &Prepared, error: &Error) -> Result<String> {
+        use crate::model_selection::failover;
+        if !failover::eligible(error)
+            || self.transfers >= failover::MAX_TRANSFERS
+        {
+            return Err(error.clone());
+        }
+        self.pending.extend(prepared.failover.iter().cloned());
+        while let Some(target) = self.pending.pop_front() {
+            if self.visited.insert(target.clone()) {
+                self.transfers += 1;
+                self.parent = Some(prepared.request_index);
+                return Ok(target);
+            }
+        }
+        Err(error.clone())
+    }
+    fn begin(&mut self, worker: &Worker) -> Result<()> {
+        if self.remaining == Some(0) {
+            return Err(
+                if matches!(worker.subject, ExecutionSubject::Task(_)) {
+                    Error::TaskBudgetExceeded(
+                        TaskBudgetDimension::ModelRequests,
+                    )
+                } else {
+                    Error::InvalidTransition(
+                        "maximum model steps exceeded".into(),
+                    )
+                },
+            );
+        }
+        self.remaining = self.remaining.map(|count| count - 1);
+        self.pending.clear();
+        self.visited.clear();
+        self.transfers = 0;
+        self.parent = None;
+        Ok(())
+    }
+}
+impl Adapter {
+    pub(super) async fn next(
+        self: &Rc<Self>,
+        ctx: &CallContext,
+        cursor: Cursor,
+    ) -> Result<k::NextTurn> {
+        let worker = &self.worker;
+        if cursor.execution != identity::execution(worker.run) {
+            return Err(Error::Protocol("TurnSource执行身份失配".into()));
+        }
+        crate::resources::boundary(worker).await?;
+        if worker.cancel.is_cancelled() || worker.stop.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let failed = cursor
+            .previous_model
+            .as_ref()
+            .and_then(|model| model.failure.as_ref());
+        let prepared = if let Some(failure) = failed {
+            let error = self.model_failure(failure);
+            let previous = self.prepared()?;
+            let (target, thinking) = {
+                let mut route = self.route.borrow_mut();
+                let target = route.target(&previous, &error)?;
+                (target, route.thinking.clone())
+            };
+            let next = worker.prepare_frozen_model(&target, thinking).await?;
+            if next.over_budget {
+                return Err(Error::ContextBudgetExceeded);
+            }
+            next
+        } else {
+            if self.finished(&cursor).await? {
+                return Ok(k::NextTurn::Finish);
+            }
+            self.route.borrow_mut().begin(worker)?;
+            let next = worker.request(worker.prepare().await?).await?;
+            self.route.borrow_mut().thinking = next.request.thinking.clone();
+            next
+        };
+        self.route
+            .borrow_mut()
+            .visited
+            .insert(prepared.model_name.clone());
+        let prepared = Rc::new(prepared);
+        let request = convert::request(
+            format!("run:{}:turn:{}", worker.run, cursor.turn),
+            &prepared.request,
+        )?;
+        let model = self
+            .model(ctx, prepared.clone(), request.clone())
+            .map_err(convert::bridge)?;
+        let tools = self.bindings(ctx, prepared.clone())?;
+        self.prepared.replace(Some(prepared));
+        Ok(k::NextTurn::Request(Box::new(k::PreparedTurn {
+            request,
+            model,
+            tools,
+            serial: worker.tool_execution
+                == crate::config::ToolExecutionMode::Sequential,
+        })))
+    }
+    async fn finished(&self, cursor: &Cursor) -> Result<bool> {
+        if let Some(batch) = &cursor.previous_batch {
+            let mut complete = false;
+            for (call, reply) in batch.calls.iter().zip(&batch.replies) {
+                if let Err(failure) = &reply.output {
+                    let error = self.failures.decode(failure);
+                    if matches!(error, Error::TaskBudgetExceeded(_)) {
+                        return Err(error);
+                    }
+                }
+                complete |=
+                    call.tool == "task_complete" && reply.output.is_ok();
+            }
+            return Ok(complete);
+        }
+        let Some(model) = &cursor.previous_model else {
+            return Ok(false);
+        };
+        if !model.message.calls.is_empty() {
+            return Err(Error::Protocol("模型调用缺少完整批次回执".into()));
+        }
+        if !matches!(self.worker.subject, ExecutionSubject::Task(_)) {
+            return Ok(true);
+        }
+        self.worker
+            .send(WorkerEvent::Messages {
+                run: self.worker.run,
+                messages: vec![Message::text(
+                    "user",
+                    format!(
+                        "当前显式 Task {} 尚未提交执行完成协议。\
+                 请继续处理任务与验收标准；完成后单独调用 task_complete。\
+                 自然语言声明仅为正文。后续模型请求仍受持久预算约束。",
+                        self.worker.task,
+                    ),
+                )],
+            })
+            .await?;
+        Ok(false)
+    }
+}

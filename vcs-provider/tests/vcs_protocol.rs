@@ -1,5 +1,6 @@
 use composition_compat::{ComponentValue, ExportObject, Shape};
-use magumu_agent::{Application, vcs};
+use composition_host::Application;
+use magumu_tools_provider::vcs;
 use std::collections::BTreeMap;
 
 #[test]
@@ -64,7 +65,7 @@ async fn readonly_core_scope_cannot_discover_writer_and_handles_retire_cleanly()
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
-            vcs::install_backend(
+            magumu_vcs_provider::install_backend(
                 &application,
                 std::rc::Rc::new(magumu_vcs_provider::ProcessBackend::default()),
             )

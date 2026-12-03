@@ -1,6 +1,6 @@
 //! 宿主拥有传输与进程责任；DLL 仅能交换有界字节及请求关闭。
 use magumu_acp_protocol::{ByteTransport, Packet};
-use magumu_agent::{Error, LocalFuture, Result};
+use magumu_orchestration::{Error, LocalFuture, Result};
 use std::{pin::Pin, rc::Rc};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +17,7 @@ struct Io {
 }
 struct Child {
     process: tokio::process::Child,
-    lease: magumu_agent::resources::ExternalChild,
+    lease: magumu_orchestration::resources::ExternalChild,
     stderr: tokio::task::JoinHandle<()>,
     pid: u32,
 }
@@ -35,7 +35,7 @@ struct State {
 impl Endpoint {
     /// 注入可信宿主已拥有的管道；用于 stdio 与回环验收。
     pub fn streams(
-        app: &magumu_agent::Application,
+        app: &magumu_orchestration::Application,
         reader: Reader,
         writer: Writer,
     ) -> Rc<Self> {
@@ -51,7 +51,7 @@ impl Endpoint {
     /// Windows IO工作线程与字节端点共享同一受管关闭回执。
     #[cfg(windows)]
     pub(crate) fn streams_owned(
-        app: &magumu_agent::Application,
+        app: &magumu_orchestration::Application,
         reader: Reader,
         writer: Writer,
         owner: Rc<dyn IoOwner>,
@@ -66,9 +66,9 @@ impl Endpoint {
     }
     /// 仅消费受信 argv，登记真实 Run 的子进程责任。
     pub async fn spawn(
-        app: &magumu_agent::Application,
-        config: &magumu_agent::external::ExternalAgent,
-        input: &magumu_agent::components::execution::Input,
+        app: &magumu_orchestration::Application,
+        config: &magumu_orchestration::external::ExternalAgent,
+        input: &magumu_orchestration::components::execution::Input,
     ) -> Result<Rc<Self>> {
         use std::process::Stdio;
         let mut command = tokio::process::Command::new(&config.program);
@@ -95,17 +95,18 @@ impl Endpoint {
         let pid = process
             .id()
             .ok_or_else(|| Error::Protocol("子进程无PID".into()))?;
-        let lease =
-            match magumu_agent::resources::external_child(app, input.run, pid)
-                .await
-            {
-                Ok(lease) => lease,
-                Err(error) => {
-                    let _ = process.start_kill();
-                    process.wait().await?;
-                    return Err(error);
-                }
-            };
+        let lease = match magumu_orchestration::resources::external_child(
+            app, input.run, pid,
+        )
+        .await
+        {
+            Ok(lease) => lease,
+            Err(error) => {
+                let _ = process.start_kill();
+                process.wait().await?;
+                return Err(error);
+            }
+        };
         let reader = Box::pin(
             process
                 .stdout

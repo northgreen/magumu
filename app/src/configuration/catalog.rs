@@ -1,7 +1,8 @@
 //! 应用只认领启动信封；业务字段来自其所有者声明。
 use super::configuration_error;
+use super::{ComponentConfig, ComponentTarget};
 use composition_config::{CompiledDefinition, Definition, JsonSchema};
-use magumu_agent::{ComponentConfig, Result};
+use magumu_orchestration::Result;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -56,7 +57,7 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
-            Definition::typed::<magumu_agent::lsp::Settings>("lsp")
+            Definition::typed::<magumu_orchestration::lsp::Settings>("lsp")
                 .map_err(configuration_error)?,
             Some("lsp"),
         )?;
@@ -105,7 +106,7 @@ impl Catalog {
         catalog.mount(
             Definition::new(
                 "agent",
-                magumu_agent::declarations::agent_schema(),
+                magumu_orchestration::declarations::agent_schema(),
             )
             .map_err(configuration_error)?,
             None,
@@ -132,18 +133,16 @@ impl Catalog {
             Some("knowledge"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_agent::network_audit::Settings>(
+            Definition::typed::<magumu_orchestration::network_audit::Settings>(
                 "network_audit",
             )
             .map_err(configuration_error)?,
             Some("network_audit"),
         )?;
-        catalog.root["properties"]["$schema"] = json!({
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096,
-            "description": "编辑器关联；运行时不访问此 URI。"
-        });
+        catalog.root["properties"]["$schema"] =
+            serde_json::to_value(super::schema_reference::schema(
+                &mut schemars::SchemaGenerator::default(),
+            ))?;
         catalog.standalone(
             Definition::new(
                 "keymap",
@@ -155,7 +154,9 @@ impl Catalog {
             Definition::typed::<super::LaunchSettings>("startup")
                 .map_err(configuration_error)?,
         )?;
-        for builtin in magumu_agent::components::adapter::builtin_registry() {
+        for builtin in
+            magumu_orchestration::components::adapter::builtin_registry()
+        {
             let descriptor = (builtin.descriptor)();
             catalog.adapter(
                 builtin.name,
@@ -206,7 +207,7 @@ impl Catalog {
     /// 独立文件声明只进入目录，与应用字段分开。
     pub fn standalone(&mut self, definition: Definition) -> Result<()> {
         if self.definitions.contains_key(&definition.id) {
-            return Err(magumu_agent::Error::Configuration(
+            return Err(magumu_orchestration::Error::Configuration(
                 "配置声明名称冲突".into(),
             ));
         }
@@ -291,7 +292,9 @@ impl Catalog {
                         "models":{
                             "description":"当前Provider提供的模型。",
                             "type":"array", "items":{"properties":{
-                                "parameters":{"$ref":format!("#/definitions/{parameters}")}
+                                "parameters":{"$ref":format!(
+                                    "#/definitions/{parameters}"
+                                )}
                             }}
                         }
                     }}
@@ -334,7 +337,7 @@ impl Catalog {
             .keys()
             .any(|(name, major)| name == api && *major != version)
         {
-            return Err(magumu_agent::Error::Configuration(format!(
+            return Err(magumu_orchestration::Error::Configuration(format!(
                 "Adapter引用存在多个major，服务名称须唯一：{api}"
             )));
         }
@@ -370,8 +373,7 @@ impl Catalog {
         config: &ComponentConfig,
         definition: &Definition,
     ) -> Result<()> {
-        let magumu_agent::ComponentTarget::Backend { language, version } =
-            &config.target
+        let ComponentTarget::Backend { language, version } = &config.target
         else {
             unreachable!("checked backend declaration");
         };
@@ -426,7 +428,7 @@ impl Catalog {
     pub fn component(&mut self, name: &str, schema: Value) -> Result<()> {
         let id = format!("component.{name}");
         if self.definitions.contains_key(&id) {
-            return Err(magumu_agent::Error::Configuration(
+            return Err(magumu_orchestration::Error::Configuration(
                 "组件配置声明名称冲突".into(),
             ));
         }

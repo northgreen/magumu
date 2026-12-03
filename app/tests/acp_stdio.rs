@@ -200,7 +200,8 @@ async fn scenario() {
     assert!(updates.lock().unwrap().iter().any(|update| matches!(update,
         SessionUpdate::AgentMessageChunk(chunk) if matches!(&chunk.content,
             ContentBlock::Text(text) if text.text.contains("STDIO-ACP-PROOF")))));
-    let (_guard, snapshot) = magumu_agent::Journal::open(&journal).unwrap();
+    let (_guard, snapshot) =
+        magumu_orchestration::Journal::open(&journal).unwrap();
     assert_eq!(snapshot.runs.len(), 1);
     assert_eq!(snapshot.tools.len(), 1);
     assert!(snapshot.sessions.values().any(|session| {

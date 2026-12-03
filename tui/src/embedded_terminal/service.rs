@@ -7,7 +7,7 @@ use crate::{
 use composition_compat::{
     Effect, GuestContext, LocalExecutor, Value, component_interface,
 };
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 type Sessions = Rc<RefCell<BTreeMap<BufferId, Session>>>;
 #[derive(composition_host::Component)]
@@ -310,7 +310,7 @@ async fn activate(
     Ok(instance)
 }
 pub(crate) async fn install(
-    app: &magumu_agent::Application,
+    app: &magumu_orchestration::Application,
     owner: &GuestContext,
     state: Rc<RefCell<Ui>>,
     changes: tokio::sync::watch::Sender<u64>,

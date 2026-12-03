@@ -5,4 +5,4 @@ edition.workspace = true
 
 [dependencies]
 composition_compat.workspace = true
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true

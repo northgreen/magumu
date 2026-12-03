@@ -4,10 +4,10 @@ use composition_compat::{
     Effect, GuestContext, LocalExecutor, Object, Value as Wire,
     component_interface,
 };
-use magumu_agent::components::coordinator::{
+use magumu_orchestration::components::coordinator::{
     CoordinatorServiceClient, EventStreamClient,
 };
-use magumu_agent::{
+use magumu_orchestration::{
     Application, Client, Command, Error, Event, Result, Snapshot,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -42,7 +42,7 @@ impl BridgeService {
         &self,
         context: GuestContext,
         input: Command,
-    ) -> composition_compat::Result<Result<magumu_agent::Id>> {
+    ) -> composition_compat::Result<Result<magumu_orchestration::Id>> {
         self.backend.in_context(context).command(input).await
     }
     pub async fn snapshot(
@@ -70,7 +70,10 @@ impl Subscription {
             .scope_in(
                 owner,
                 "ui.agent.subscription",
-                vec![magumu_agent::components::coordinator::INTERFACE.into()],
+                vec![
+                    magumu_orchestration::components::coordinator::INTERFACE
+                        .into(),
+                ],
             )
             .await?;
         let client = backend.in_context(scope.context());
@@ -121,7 +124,7 @@ async fn pump_events(
                 _ => {
                     let _ = events.send(Event {
                         sequence: u64::MAX,
-                        kind: magumu_agent::EventKind::Changed,
+                        kind: magumu_orchestration::EventKind::Changed,
                     });
                     tokio::task::yield_now().await;
                 }
@@ -129,7 +132,7 @@ async fn pump_events(
             Err(_) => {
                 let _ = events.send(Event {
                     sequence: u64::MAX,
-                    kind: magumu_agent::EventKind::Closed,
+                    kind: magumu_orchestration::EventKind::Closed,
                 });
                 break;
             }
@@ -217,7 +220,10 @@ impl AgentBridge {
         self.client.snapshot().await.map_err(bridge)?
     }
     /// 转交业务命令并等待协调器确认，返回业务身份，不乐观修改UI副本
-    pub async fn command(&self, command: Command) -> Result<magumu_agent::Id> {
+    pub async fn command(
+        &self,
+        command: Command,
+    ) -> Result<magumu_orchestration::Id> {
         self.client.command(command).await.map_err(bridge)?
     }
     /// 先关闭客户端Scope再退役桥接服务，关闭事件泵，不关闭agent运行时
@@ -277,7 +283,7 @@ mod tests {
         previous.methods.get_mut("command").unwrap().arguments =
             vec![Command::shape(&mut previous.types)];
         previous.methods.get_mut("command").unwrap().output =
-            Result::<magumu_agent::Id>::shape(&mut previous.types);
+            Result::<magumu_orchestration::Id>::shape(&mut previous.types);
         previous.methods.get_mut("snapshot").unwrap().output =
             Result::<Snapshot>::shape(&mut previous.types);
         assert_eq!(

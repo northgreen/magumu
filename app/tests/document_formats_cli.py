@@ -4,16 +4,16 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from release_inventory import write_manifest, verify
 import install as installer
+from release_inventory import verify, write_manifest
 
 
 def run(binary, sandbox, args, success=True):
@@ -29,6 +29,7 @@ def run(binary, sandbox, args, success=True):
     }
     result = subprocess.run(
         [str(binary), *args],
+        check=False,
         cwd=sandbox,
         env=environment,
         capture_output=True,
@@ -48,6 +49,7 @@ def run(binary, sandbox, args, success=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--frozen-fixture", action="store_true")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="magumu-formats-cli-") as raw:
         root = Path(raw)
@@ -59,7 +61,10 @@ def main():
         library = "libmagumu_document_formats_module.so"
         for name in ("magumu", "magumu-diagram-worker"):
             shutil.copy2(options.artifacts / name, release / name)
-        shutil.copy2(options.artifacts / library, release / "modules" / library)
+        # 固定宿主验收输入是显式冻结平铺夹具；Cargo产物使用examples目录。
+        module_root = (options.artifacts if options.frozen_fixture
+                       else options.artifacts / "examples")
+        shutil.copy2(module_root / library, release / "modules" / library)
         (release / "runtime.lock").touch()
         modules = [
             {

@@ -4,7 +4,7 @@ mod import;
 mod jsonc;
 pub use discovery::{Discovery, discover};
 pub use import::{ImportReport, import_pi};
-use magumu_agent::{Error, Result, model_catalog::ModelCatalog};
+use magumu_orchestration::{Error, Result, model_catalog::ModelCatalog};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -43,8 +43,9 @@ pub(super) fn read_json_with_digest(
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| Error::Configuration("Pi 输入须为UTF-8".into()))?;
-    let value =
-        magumu_agent::Config::parse_document(&jsonc::strip_comments(text)?)?;
+    let value = crate::configuration::Config::parse_document(
+        &jsonc::strip_comments(text)?,
+    )?;
     use sha2::{Digest, Sha256};
     Ok((value, format!("{:x}", Sha256::digest(&bytes))))
 }
@@ -147,7 +148,9 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             if action == "show" {
                 let reference = reference.ok_or_else(usage)?;
                 let (provider, model) =
-                    magumu_agent::model_catalog::split_reference(&reference)?;
+                    magumu_orchestration::model_catalog::split_reference(
+                        &reference,
+                    )?;
                 let entry = catalog
                     .entries
                     .iter()

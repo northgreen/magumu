@@ -1,5 +1,5 @@
 //! 显式模型发现命令及离线候选列表，不发布生成模型。
-use magumu_agent::{
+use magumu_orchestration::{
     Application, Error, ProviderConfig, Result, discovery::cache,
 };
 use std::path::Path;

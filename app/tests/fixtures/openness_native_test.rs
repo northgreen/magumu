@@ -18,8 +18,8 @@ struct JournalProbe {
 impl JournalProbe {
     pub fn append(
         &self,
-        snapshot: magumu_agent::Snapshot,
-    ) -> Result<magumu_agent::Result<()>> {
+        snapshot: magumu_orchestration::Snapshot,
+    ) -> Result<magumu_orchestration::Result<()>> {
         self.committed.set(snapshot.sequence);
         Ok(Ok(()))
     }
@@ -35,7 +35,7 @@ pub async fn check_native_persistence() {
     .unwrap();
     assert_eq!(
         JournalProbe::contract().fingerprint().unwrap(),
-        magumu_agent::components::journal::contract()
+        magumu_orchestration::components::journal::contract()
             .fingerprint()
             .unwrap()
     );
@@ -99,7 +99,7 @@ pub async fn check_native_persistence() {
     append(&before.context(), 7).await.unwrap();
     assert_eq!(committed.get(), 7);
     before.close().await.unwrap();
-    let protocol = magumu_agent::components::journal::contract();
+    let protocol = magumu_orchestration::components::journal::contract();
     let mut definition = super::openness_support::definition(
         "native-persistence",
         &serde_json::to_string(&protocol).unwrap(),
@@ -160,14 +160,14 @@ pub async fn check_native_persistence() {
 }
 async fn append(context: &GuestContext, sequence: u64) -> Result<()> {
     let journal = context.require_object("agent.journal/v2").await?;
-    let snapshot = magumu_agent::Snapshot {
+    let snapshot = magumu_orchestration::Snapshot {
         sequence,
         ..Default::default()
     };
     let reply = journal
         .invoke(context, "append", vec![snapshot.into_value()?])
         .await?;
-    <magumu_agent::Result<()>>::from_value(reply)?
+    <magumu_orchestration::Result<()>>::from_value(reply)?
         .map_err(|error| composition_compat::Error::Script(error.to_string()))
 }
 fn build_backend(directory: &Path, target: &Path) -> std::path::PathBuf {

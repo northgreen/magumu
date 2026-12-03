@@ -122,9 +122,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             format!(
                 "{} · thinking {} · {}",
                 a.model,
-                magumu_agent::thinking::effective(&ui.snapshot, a.id)
+                magumu_orchestration::thinking::effective(&ui.snapshot, a.id)
                     .as_ref()
-                    .map(magumu_agent::thinking::name)
+                    .map(magumu_orchestration::thinking::name)
                     .unwrap_or("model"),
                 a.workspace
                     .file_name()
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn narrow_over_budget_status_matches_painted_cells() {
         use crate::context_status::{ContextPart, ContextStatus};
-        use magumu_agent::{Agent, Snapshot};
+        use magumu_orchestration::{Agent, Snapshot};
         use ratatui::{Terminal, backend::TestBackend, layout::Rect};
         let mut snapshot = Snapshot::default();
         snapshot.agents.insert(
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn mode_highlight_is_on_the_bottom_status_row() {
-        let ui = Ui::new(magumu_agent::Snapshot::default());
+        let ui = Ui::new(magumu_orchestration::Snapshot::default());
         let lines = status(&ui);
         assert_eq!(lines.len(), 2);
         assert!(lines[1].spans[0].content.contains("[edit]"));

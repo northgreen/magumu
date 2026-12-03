@@ -5,16 +5,18 @@ $Root = Split-Path $PSScriptRoot -Parent
 $Profile = if ($env:MAGUMU_PROFILE) {
     $env:MAGUMU_PROFILE
 } else { 'release' }
-if ($Profile -notin @('dev', 'release')) {
-    throw 'MAGUMU_PROFILE只接受dev或release'
-}
-$Artifact = if ($Profile -eq 'dev') { 'debug' } else { 'release' }
+$Python = if (Get-Command python3 -ErrorAction SilentlyContinue) {
+    'python3'
+} else { 'python' }
+$Inventory = Join-Path $Root 'app/release_inventory.py'
+$Artifact = & $Python $Inventory profile-directory $Profile
+if ($LASTEXITCODE -ne 0) { throw '构建profile无效' }
 $Destination = $ExecutionContext.SessionState.Path.
     GetUnresolvedProviderPathFromPSPath($Destination)
 $Mutex = [Threading.Mutex]::new($false, 'magumu-integration-cargo')
 $Locked = $false
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
-Push-Location $Root
+Push-Location -LiteralPath $Root
 try {
     try { $Locked = $Mutex.WaitOne() }
     catch [Threading.AbandonedMutexException] {
@@ -38,39 +40,22 @@ try {
     }
     $env:CARGO_TARGET_DIR = $Target
     $env:CARGO_BUILD_JOBS = '1'
-    $Specification = Get-Content -LiteralPath `
-        (Join-Path $Root 'app/distribution.json') -Raw | ConvertFrom-Json
-    $PackageArguments = @()
-    foreach ($Package in $Specification.packages) {
-        $PackageArguments += @('-p', $Package)
-    }
-    foreach ($Entry in @('agent/src/lib.rs', 'tui/src/lib.rs',
-        'app/src/lib.rs', 'app/src/main.rs',
-        'diagram-worker/src/lib.rs', 'diagram-worker/src/main.rs',
-        'language-lua/src/lib.rs', 'tool-presenter-module/src/lib.rs',
-        'theme-module/src/lib.rs', 'syntax-engine/src/lib.rs',
-        'syntax-module/src/lib.rs', 'vcs-provider/src/lib.rs',
-        'vcs-module/src/lib.rs', 'document-reader/src/lib.rs',
-        'document-formats/src/lib.rs', 'document-formats-module/src/lib.rs')) {
-        (Get-Item -LiteralPath $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
-    }
-    & cargo build --profile $Profile @PackageArguments
+    & $Python $Inventory build --root $Root --profile $Profile
     if ($LASTEXITCODE -ne 0) { throw '官方发布物构建失败' }
-    & cargo run --profile $Profile -p magumu -- config schema `
+    $Suffix = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
+    $Application = Join-Path (Join-Path $Target $Artifact) "magumu$Suffix"
+    & $Application config schema `
         --out (Join-Path $Stage 'schema/application.schema.json')
     if ($LASTEXITCODE -ne 0) { throw '应用Schema导出失败' }
     foreach ($Section in @('agent', 'theme', 'knowledge', 'keymap', 'startup', 'skills', 'documents')) {
-        & cargo run --profile $Profile -p magumu -- config schema `
+        & $Application config schema `
             --component $Section `
             --out (Join-Path $Stage "schema/$Section.schema.json")
         if ($LASTEXITCODE -ne 0) { throw "配置Schema导出失败：$Section" }
     }
-    & cargo run --profile $Profile -p magumu -- config docs `
+    & $Application config docs `
         --out (Join-Path $Stage 'reference')
     if ($LASTEXITCODE -ne 0) { throw '配置参考导出失败' }
-    $Python = if (Get-Command python3 -ErrorAction SilentlyContinue) {
-        'python3'
-    } else { 'python' }
     & $Python (Join-Path $Root 'app/release_inventory.py') package `
         --root $Root --artifacts (Join-Path $Target $Artifact) `
         --generated $Stage --destination $Destination

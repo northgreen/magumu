@@ -1,8 +1,8 @@
 //! 仅可信用户命令可读取或保存服务器声明；原始JSON止于此边缘。
-use magumu_agent::{Error, Result};
 use magumu_mcp_protocol::{
     Connection, ServerSettings, declaration::Declaration,
 };
+use magumu_orchestration::{Error, Result};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -27,7 +27,7 @@ fn read(path: &Path) -> Result<Declaration> {
     if text.len() > 2 * 1024 * 1024 {
         return Err(invalid());
     }
-    let value = magumu_agent::Config::parse_document(&text)?;
+    let value = crate::configuration::Config::parse_document(&text)?;
     composition_config::Definition::typed::<ServerSettings>("mcp_server")
         .and_then(|definition| definition.compile())
         .and_then(|definition| definition.validate(&value))

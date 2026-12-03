@@ -23,7 +23,7 @@ fn source(state: &str) -> ToolExecution {
 fn language_switch_preserves_the_actual_completed_tool_card() {
     let mut source = source("Completed");
     source.finished_ms = Some(10);
-    let mut ui = Ui::new(magumu_agent::Snapshot::default());
+    let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
     let (changes, _) = tokio::sync::watch::channel(0);
     let locale = crate::localization::Localization::new(changes);
     ui.localization = Some(locale.clone());
@@ -68,9 +68,9 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
         "Completed",
     ] {
         let mut source = source(state);
-        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
         if matches!(state, "Rejected" | "Cancelled" | "Failed") {
-            source.error = Some(magumu_agent::Error::ToolUnavailable(
+            source.error = Some(magumu_orchestration::Error::ToolUnavailable(
                 "unavailable".into(),
             ));
         }
@@ -119,7 +119,7 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
 }
 #[test]
 fn reused_call_ids_are_not_guessed_for_legacy_messages() {
-    let mut ui = Ui::new(magumu_agent::Snapshot::default());
+    let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
     let mut first = source("Completed");
     first.agent = 1;
     let mut second = first.clone();

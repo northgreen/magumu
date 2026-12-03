@@ -1,6 +1,7 @@
 //! 本地 HTTP 捕获真实请求和 Journal RequestRecord，包含在途重载与失败原子性。
+use magumu::configuration::Config;
 use magumu::sources::{self, *};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path, rc::Rc, time::Duration};
 use tokio::{
@@ -200,7 +201,7 @@ async fn default_request() {
     )]);
     let client = start_in_application(
         app.clone(),
-        config,
+        config.agent,
         models,
         tools,
         Journal::memory(),
@@ -403,7 +404,7 @@ async fn actual_requests(file_role: bool) {
     let (journal, initial) = Journal::open(&journal_path).unwrap();
     let client = start_in_application(
         app.clone(),
-        config,
+        config.agent,
         models,
         tools,
         journal,
@@ -857,7 +858,7 @@ async fn actual_requests(file_role: bool) {
     .await;
     let restored_client = start_in_application(
         restored_app.clone(),
-        restored_config,
+        restored_config.agent,
         restored_models,
         Tools::in_application(restored_app.clone()),
         journal,
@@ -935,7 +936,7 @@ async fn verify_skill_revocation(
 
 /// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。
 async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
-    use magumu_agent::components::context::*;
+    use magumu_orchestration::components::context::*;
     let mut session = Session {
         id: 902,
         messages: vec![
@@ -957,7 +958,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
     session.recovery.rebuild(
         &session.messages,
         3,
-        &magumu_agent::ProjectionProtection {
+        &magumu_orchestration::ProjectionProtection {
             recent_tokens: 1,
             ..Default::default()
         },

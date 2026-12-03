@@ -87,9 +87,11 @@ cargo run -p magumu -- --memory
 - 系统全景：`doc/overview/ARCHITECTURE.md`、`doc/overview/CONCEPTS.md`、`doc/overview/REPO_MAP.md`
 - 开发流程：`doc/CONTRIBUTING.md`、`doc/TESTING.md`、`doc/TROUBLESHOOTING.md`、`doc/RELEASE.md`
 - 任务指南：`doc/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
-- 说明文档：`doc/`，按 crate 分目录；各目录 `AGENTS.md` 保留职责与验证入口
+- 说明文档：`doc/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
 - 应用与配置：`app/AGENTS.md`、`doc/app/CONFIGURATION.md`
-- agent 运行时：`agent/AGENTS.md`、`doc/agent/PROTOCOL.md`
+- 最小执行内核：`agent/AGENTS.md`；任务与状态措施：`orchestration/AGENTS.md`
+- 模型与工具领域：`model/AGENTS.md`、`tools-provider/AGENTS.md`
+- 外围业务协议：`doc/agent/PROTOCOL.md`，源码所有者为 `orchestration/`
 - TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.md`
 - 组合内核：`core/AGENTS.md`、`compat/README.md`、`doc/compat/COMPONENTS.md`
 - 动态模块：`compat-native/AGENTS.md`、`doc/compat-native/WIRE.md`
@@ -97,10 +99,24 @@ cargo run -p magumu -- --memory
 - ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
 
 # 项目组成
-Cargo 工作区使用 Rust 2024，resolver 为 3
+Cargo 工作区共有 33 个包，使用 Rust 2024，resolver 为 3。
+完整成员与包名见 `doc/overview/REPO_MAP.md`。
+
+## 执行与领域边界
+
+- `magumu_agent` 只拥有消息、调用、事件、取消、受管 Loop、Facts 和 MemorySession。
+- `magumu_orchestration` 拥有任务、角色、权限求值、审批、上下文、历史、调度和 Actor；Actor 单写业务状态，耗时准备在 Actor 外完成。
+- `magumu_model` 拥有中立受管模型服务、Provider/Model 设置、凭据和 HTTP 传输；业务身份由外围转换为有界 `AuditLink`，每次尝试经显式准入能力。
+- `magumu_tools_provider` 默认提供工具合同；`runtime` feature 提供文件、进程、附件、LSP 与 Lua 运行实现。工具默认规则归该领域声明，实时策略求值归外围。
+- `app` 聚合完整 `Config` 并装配唯一附件存储；主题与平台剪贴板归 TUI。各领域设置、默认值、字段说明及 Schema 使用同一声明源。
+- 调用经 core/host 受管接口，保持 Scope、代次、授权及清理链。内核依赖方向见 `doc/overview/ARCHITECTURE.md`。
+- TODO：模型/工具受管桥和应用 Config 的最终接线须在源码冻结后复核；暂存桥与重导出具有明确清理归属，领域边界以本节为准。
+
+## 目录
 
 - `document-reader/`：文档Reader固定拥有型协议与配置声明
-- `document-formats/`：可选指令、技能及预设元数据解释器；`document-formats-module/`为薄cdylib入口
+- `document-formats/`：可选指令、技能及预设元数据解释器；业务库为rlib，
+  `module.rs`为`magumu_document_formats_module`独立cdylib example
 - `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
@@ -117,19 +133,27 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `language-lua/`：可独立编译的Lua语言支持cdylib，
   包名composition_language_lua；app和agent正常依赖不链接解释器，
   须通过backend目标显式装配
-- `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；
-  包名 `magumu_agent`。权限与恢复约束见 `agent/AGENTS.md`
+- `agent/`：最小模型工具循环、事实屏障及独立内存会话；包名 `magumu_agent`
+- `orchestration/`：任务、角色、权限、上下文、历史与 Actor 调度；包名 `magumu_orchestration`
+- `model/`：中立模型服务、配置目录、凭据与 HTTP 传输；包名 `magumu_model`
+- `tools-provider/`：默认工具合同与可选 runtime 实现；包名 `magumu_tools_provider`
 - `mcp/`：官方SDK协议边缘、受管服务器会话、工具目录与显式
-  资源/prompt选择；包名`magumu_mcp`，所有工具复用agent Tools，
-  不创建独立Application
+  资源/prompt选择；包名`magumu_mcp`，工具接入外围受管目录，
+  在原Application中运行；业务库为rlib，`module.rs`为
+  `magumu_mcp_module`独立cdylib example
+- `vcs-provider/`：Git/Jujutsu进程后端；包名`magumu_vcs_provider`，
+  业务库为rlib，`module.rs`为`magumu_vcs_module`独立cdylib example
+- `dual-components/`：Echo/Greeter共享双部署示例；包名
+  `composition_dual_components`，业务库为rlib，`module.rs`为
+  `composition_dual_components_module`独立cdylib example
 - `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和
   默认关闭的维护任务；包名`magumu_knowledge`，不修改业务Snapshot；
   约束见knowledge/AGENTS.md
 - `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab
   框架；包名 `magumu_tui`。框架契约见 tui/src/framework/AGENTS.md，
   业务适配见 tui/src/workspace/AGENTS.md
-- `diagram-worker/`：不依赖agent/TUI的纯Rust Mermaid协议、布局与
-  平台隔离；包名`magumu_diagram_worker`，二进制
+- `diagram-protocol/`：Mermaid 协议与布局 DTO；包名 `magumu_diagram_protocol`
+- `diagram-worker/`：独立 Mermaid 布局与平台隔离；包名`magumu_diagram_worker`，二进制
   `magumu-diagram-worker`，与app邻接安装
 - `app/`：`magumu` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
@@ -146,6 +170,10 @@ cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p magumu -p magumu_diagram_worker --bins
+cargo build -p magumu_mcp --example magumu_mcp_module
+cargo build -p magumu_vcs_provider --example magumu_vcs_module
+cargo build -p magumu_document_formats --example magumu_document_formats_module
+cargo build -p composition_dual_components --example composition_dual_components_module
 
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
@@ -155,6 +183,13 @@ ast-grep scan \
   --filter '^rust-component-inline-control-flow$' \
   --report-style short
 ```
+
+四个example独立导出C ABI入口，业务rlib供Rust消费者链接；
+`composition_native`列为这些包的dev-dependency。开发产物位于共享
+`target/debug/examples/`，`--profile release`对应`target/release/examples/`。
+官方发行由`app/distribution.json`的format 2及`build_targets`选择真实目标，
+模块仍安装到`modules/`，`release-manifest.json`保持format 1。
+固定宿主fixture保持独立临时cdylib，在宿主固定后单独编译。
 
 注意，全量运行测试代价**极其昂贵**，验收只需要运行关心的测试以及lint即可
 
@@ -191,6 +226,6 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
 交互、角色和工具不变量见doc/app/WORKFLOW.md、doc/app/CONFIGURATION.md、
-agent/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
+orchestration/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去而不是处处设置障碍

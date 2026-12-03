@@ -1,6 +1,6 @@
 //! Send传输到宿主LocalSet的有界审计端口；确认begin后才准许网络发送。
-use magumu_agent::module_capabilities::audit::AuditSessionClient;
-use magumu_agent::{
+use magumu_orchestration::module_capabilities::audit::AuditSessionClient;
+use magumu_orchestration::{
     Application,
     network_audit::{
         self as audit, Correlation, Direction, NetworkAuditClient, Outcome,

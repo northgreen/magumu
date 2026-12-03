@@ -6,7 +6,7 @@ use super::{
     SourceError, SourceErrorKind, SourceResult, configuration::digest,
     files::read_text,
 };
-use magumu_agent::instructions::{
+use magumu_orchestration::instructions::{
     InstructionSection, InstructionSnapshot, InstructionSource,
 };
 use std::{
@@ -303,11 +303,11 @@ struct Published {
 }
 pub(super) struct PromptBatch {
     pub instructions: Rc<InstructionSnapshot>,
-    pub role: Option<Vec<magumu_agent::InstructionSection>>,
+    pub role: Option<Vec<magumu_orchestration::InstructionSection>>,
     pub model: Option<super::model_prompts::Selection>,
 }
 pub(super) type RolePrompts =
-    BTreeMap<String, Vec<magumu_agent::InstructionSection>>;
+    BTreeMap<String, Vec<magumu_orchestration::InstructionSection>>;
 struct ScopedSnapshot {
     loader: InstructionLoader,
     snapshot: Rc<InstructionSnapshot>,
@@ -470,14 +470,14 @@ impl InstructionStore {
 
     fn freeze_roles(
         &self,
-        roles: Option<BTreeMap<String, magumu_agent::Role>>,
+        roles: Option<BTreeMap<String, magumu_orchestration::Role>>,
     ) -> SourceResult<Option<Rc<RolePrompts>>> {
         let Some(roles) = roles else { return Ok(None) };
         let mut bytes = 0_usize;
         let mut prompts = BTreeMap::new();
         for (name, role) in roles {
             let sections =
-                magumu_agent::PromptInstructions::for_role(&role).role;
+                magumu_orchestration::PromptInstructions::for_role(&role).role;
             bytes = bytes.saturating_add(name.len());
             for section in &sections {
                 bytes = bytes
@@ -515,7 +515,7 @@ mod prompt_publication_tests {
         })
         .unwrap();
         let initial = store.snapshot();
-        let mut role = magumu_agent::Config::demo().roles[0].clone();
+        let mut role = crate::configuration::Config::demo().roles[0].clone();
         role.system_prompt = "published role".into();
         let roles = BTreeMap::from([(role.name.clone(), role.clone())]);
         store.reload_with_role_snapshot(Some(roles)).await.unwrap();

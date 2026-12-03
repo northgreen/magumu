@@ -6,52 +6,32 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from distribution_build import (
+    DistributionError,
+    artifact_path,
+    cargo_metadata,
+    load_specification,
+    parse_specification,
+    profile_directory,
+    validate_metadata,
+)
+from distribution_build import (
+    build as build_distribution,
+)
+from distribution_contract import (
+    library_name,
+    parse_interface,
+    read_json,
+    relative_path,
+)
+
 MANIFEST = "release-manifest.json"
 RUNTIME_LOCK = "runtime.lock"
-LIMIT = 16 * 1024 * 1024
-
-
-class DistributionError(Exception):
-    """发布物或受管安装目录违反合同。"""
-
-
-def unique_object(pairs):
-    """在 JSON 边界拒绝重复字段。"""
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise DistributionError(f"清单字段重复：{key}")
-        result[key] = value
-    return result
-
-
-def read_json(path):
-    """只从有界常规文件读取 JSON。"""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    flags |= getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise DistributionError(f"清单须为常规文件：{path}")
-        raw = stream.read(LIMIT + 1)
-    if len(raw) > LIMIT:
-        raise DistributionError(f"清单超过大小限制：{path}")
-    return json.loads(raw, object_pairs_hook=unique_object)
-
-
-def relative_path(value):
-    """将路径解析为位于发布根内的规范相对路径。"""
-    if not isinstance(value, str) or not value or "\\" in value:
-        raise DistributionError(f"清单路径无效：{value!r}")
-    path = PurePosixPath(value)
-    if path.is_absolute() or any(p in (".", "..") for p in value.split("/")):
-        raise DistributionError(f"清单路径越界：{value!r}")
-    if str(path) != value:
-        raise DistributionError(f"清单路径须规范化：{value!r}")
-    return path
 
 
 def regular_file(root, name):
@@ -122,7 +102,11 @@ def parse_file_records(files):
         raise DistributionError("发布清单缺少文件")
     for name, entry in files.items():
         relative_path(name)
-        if not isinstance(entry, dict) or set(entry) != {"sha256", "size", "mode"}:
+        if not isinstance(entry, dict) or set(entry) != {
+            "sha256",
+            "size",
+            "mode",
+        }:
             raise DistributionError(f"文件元数据无效：{name}")
         if type(entry["size"]) is not int or entry["size"] < 0:
             raise DistributionError(f"文件大小无效：{name}")
@@ -147,32 +131,12 @@ def verify_directories(root, files):
             expected_directories.add(parent.as_posix())
             parent = parent.parent
     actual_directories = {
-        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_dir()
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_dir()
     }
     if actual_directories != expected_directories:
         raise DistributionError("发布物包含清单外目录")
-
-
-def parse_interface(interface):
-    """按统一 InterfaceId 规则解析名义接口身份与精确 major。"""
-    if not isinstance(interface, dict) or set(interface) != {
-        "namespace",
-        "name",
-        "major",
-    }:
-        raise DistributionError("模块接口身份无效")
-    if type(interface["major"]) is not int or not 0 < interface["major"] <= 0xFFFFFFFF:
-        raise DistributionError("模块接口版本无效")
-    for key in ("namespace", "name"):
-        text = interface[key]
-        if (
-            not isinstance(text, str)
-            or not text
-            or not text.isascii()
-            or not all(c.isalnum() or c in "._-" for c in text)
-        ):
-            raise DistributionError("模块接口名称无效")
-    return interface
 
 
 def parse_module(module):
@@ -185,7 +149,8 @@ def parse_module(module):
     }:
         raise DistributionError("模块元数据无效")
     if not all(
-        isinstance(module[key], str) and module[key] for key in ("name", "role", "path")
+        isinstance(module[key], str) and module[key]
+        for key in ("name", "role", "path")
     ):
         raise DistributionError("模块元数据须为非空字符串")
     relative_path(module["path"])
@@ -239,28 +204,28 @@ def copy_resource(source, destination):
     shutil.copy2(source, destination)
 
 
-def library_name(name):
-    """按构建宿主平台确定动态模块文件名。"""
-    if sys.platform == "win32":
-        return name + ".dll"
-    if sys.platform == "darwin":
-        return "lib" + name + ".dylib"
-    return "lib" + name + ".so"
-
-
 def assemble(root, artifacts, generated, stage, specification=None):
     """从唯一发布规格装配二进制、模块与资源。"""
     if specification is None:
-        specification = read_json(root / "app/distribution.json")
+        specification = load_specification(root)
+    else:
+        specification = parse_specification(specification)
     suffix = ".exe" if sys.platform == "win32" else ""
     for name in specification["binaries"]:
-        copy_resource(artifacts / (name + suffix), stage / (name + suffix))
+        source = artifact_path(specification, artifacts, name, ("bin",))
+        copy_resource(source, stage / (name + suffix))
     modules = []
     for module in specification["modules"]:
         filename = library_name(module["name"])
         path = "modules/" + filename
-        copy_resource(artifacts / filename, stage / path)
-        modules.append({**module, "path": path})
+        source = artifact_path(
+            specification, artifacts, module["name"], ("lib", "example")
+        )
+        copy_resource(source, stage / path)
+        modules.append(
+            {key: module[key] for key in ("name", "role", "interface")}
+            | {"path": path}
+        )
     for resource in specification["resources"]:
         source = root / relative_path(resource["source"])
         copy_resource(source, stage / relative_path(resource["destination"]))
@@ -295,13 +260,15 @@ def package(root, artifacts, generated, destination):
         and (not destination.is_dir() or any(destination.iterdir()))
     ):
         raise DistributionError(f"发布目录已存在：{destination}")
+    specification = load_specification(root)
+    validate_metadata(specification, cargo_metadata(root))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".magumu-package-", dir=destination.parent
     ) as temporary:
         stage = Path(temporary) / "release"
         stage.mkdir()
-        assemble(root, artifacts, generated, stage)
+        assemble(root, artifacts, generated, stage, specification)
         stage.rename(destination)
 
 
@@ -314,17 +281,43 @@ def main():
         build.add_argument("--" + name, required=True, type=Path)
     check = commands.add_parser("verify")
     check.add_argument("release", type=Path)
+    compile_command = commands.add_parser("build")
+    compile_command.add_argument("--root", required=True, type=Path)
+    compile_command.add_argument("--profile", required=True)
+    compile_command.add_argument("--minimal", action="store_true")
+    compile_command.add_argument("--module", action="append", default=[])
+    profile_command = commands.add_parser("profile-directory")
+    profile_command.add_argument("profile")
     arguments = parser.parse_args()
+    if arguments.command == "profile-directory":
+        print(profile_directory(arguments.profile))
+        return
+    if arguments.command == "build":
+        selected = arguments.module if arguments.minimal else None
+        if arguments.module and not arguments.minimal:
+            raise DistributionError("--module须与--minimal一起使用")
+        build_distribution(
+            arguments.root, arguments.profile, module_names=selected
+        )
+        return
     if arguments.command == "verify":
         verify(arguments.release)
         return
     package(
-        arguments.root, arguments.artifacts, arguments.generated, arguments.destination
+        arguments.root,
+        arguments.artifacts,
+        arguments.generated,
+        arguments.destination,
     )
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (DistributionError, OSError, ValueError) as error:
+    except (
+        DistributionError,
+        OSError,
+        ValueError,
+        subprocess.CalledProcessError,
+    ) as error:
         sys.exit(f"DistributionError: {error}")

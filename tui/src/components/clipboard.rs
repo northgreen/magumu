@@ -45,7 +45,7 @@ pub struct Clipboard {
     #[input]
     settings: crate::configuration::ClipboardSettings,
     #[input]
-    application: magumu_agent::Application,
+    application: magumu_orchestration::Application,
     #[input]
     root: GuestContext,
 }
@@ -81,10 +81,10 @@ pub fn contract() -> Contract {
 }
 /// 在UI的受管根下装配平台后端；后续使用方经core申请该接口。
 pub(crate) async fn install(
-    application: &magumu_agent::Application,
+    application: &magumu_orchestration::Application,
     root: &GuestContext,
     settings: crate::configuration::ClipboardSettings,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     application
         .install_in::<Clipboard>(
             root,
@@ -96,7 +96,9 @@ pub(crate) async fn install(
         )
         .await
         .map_err(|error| {
-            magumu_agent::Error::Protocol(format!("剪贴板装配：{error}"))
+            magumu_orchestration::Error::Protocol(format!(
+                "剪贴板装配：{error}"
+            ))
         })?;
     Ok(())
 }

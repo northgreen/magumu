@@ -24,6 +24,7 @@ pub mod skills;
 /// 绑定项目身份与来源快照的启动信任记录。
 pub mod trust;
 
+pub(crate) use configuration::resolve_paths as resolve_config_paths;
 pub use configuration::{
     ConfigSelection, ConfigSnapshot, ConfigSource, load_config,
 };
@@ -32,4 +33,4 @@ pub use instructions::{InstructionLoader, InstructionStore, ProjectScope};
 pub use paths::{Platform, UserDirectories};
 
 /// 所有用户输入文件统一限制为 2 MiB；指令累计上限另计。
-pub const FILE_LIMIT: usize = magumu_agent::Config::SOURCE_LIMIT;
+pub const FILE_LIMIT: usize = crate::configuration::Config::SOURCE_LIMIT;

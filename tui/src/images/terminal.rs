@@ -1,7 +1,7 @@
 //! 终端唯一持有Kitty协议、传输缓存与删除权；显示故障只保留元数据。
 use super::geometry::Placement;
 use crate::configuration::{ImageProtocol, ImageSettings};
-use magumu_agent::AttachmentStore;
+use magumu_orchestration::AttachmentStore;
 use ratatui::{Frame, layout::Size};
 use ratatui_image::{
     Image,

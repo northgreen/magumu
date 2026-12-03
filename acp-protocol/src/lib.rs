@@ -3,7 +3,7 @@ use composition_compat::{
     component_interface,
     portable::{CallContext, ServiceRef},
 };
-use magumu_agent::{
+use magumu_orchestration::{
     LocalFuture, Result,
     components::{execution, execution_observer::Observer},
     module_capabilities::coordinator::CoordinatorSession,
@@ -57,7 +57,7 @@ pub trait Protocol {
         context: CallContext,
         transport: ServiceRef<Transport>,
         coordinator: ServiceRef<CoordinatorSession>,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         role: String,
         model: String,
     ) -> LocalFuture<Result<()>>;
@@ -81,7 +81,7 @@ impl Acp {
         context: CallContext,
         transport: ServiceRef<Transport>,
         coordinator: ServiceRef<CoordinatorSession>,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         role: String,
         model: String,
     ) -> composition_compat::Result<Result<()>> {

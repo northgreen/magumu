@@ -3,7 +3,7 @@
 //! 此核验阻止顺序路径替换；外部进程仍可在核验后竞态改名，
 //! 这里没有跨进程文件系统隔离或原子 compare-and-delete 保证。
 use super::*;
-use magumu_agent::protocol::PathValue;
+use composition_compat::path::PathValue;
 use serde::{Deserialize, Serialize};
 
 /// 文件系统对象身份；Unix 为设备/inode，Windows 为卷/文件索引。

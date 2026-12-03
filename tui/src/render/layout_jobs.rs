@@ -34,7 +34,7 @@ struct Job {
     block_layout: blocks::BlockLayout,
 }
 impl Job {
-    fn run(mut self) -> magumu_agent::Result<Self> {
+    fn run(mut self) -> magumu_orchestration::Result<Self> {
         let started = std::time::Instant::now();
         let lines = if self.blocks.is_empty() {
             self.source
@@ -120,7 +120,7 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
 pub(crate) async fn prepare(
     state: &Rc<RefCell<Ui>>,
     area: Rect,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
@@ -130,7 +130,9 @@ pub(crate) async fn prepare(
         })
         .await
         .map_err(|error| {
-            magumu_agent::Error::Protocol(format!("排版计算任务失败：{error}"))
+            magumu_orchestration::Error::Protocol(format!(
+                "排版计算任务失败：{error}"
+            ))
         })?;
         let mut ui = state.borrow_mut();
         // 分割/切Tab/另一个宽度准备已改变几何时，连缓存也不能提交，否则会丢掉旧阅读锚点
@@ -210,7 +212,7 @@ pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
         }
     }
 }
-fn run_job(job: Job) -> (Key, u64, magumu_agent::Result<Job>) {
+fn run_job(job: Job) -> (Key, u64, magumu_orchestration::Result<Job>) {
     (job.key, job.revision, job.run())
 }
 /// 已有索引同样需要切换坐标空间；缓存命中仅省排版，不能省阅读锚点恢复。

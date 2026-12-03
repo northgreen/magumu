@@ -50,7 +50,8 @@ impl ScriptedModel {
             }
         });
         let mut config =
-            serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+            serde_json::to_value(magumu::configuration::Config::demo())
+                .unwrap();
         for role in config["roles"].as_array_mut().unwrap() {
             role["tools"] = serde_json::json!(["fs.list"]);
         }

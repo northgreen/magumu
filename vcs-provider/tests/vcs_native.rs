@@ -1,7 +1,10 @@
 #![cfg(target_os = "linux")]
 use composition_compat::{ComponentValue, ExportObject};
+use composition_host::Application;
 use composition_native::NativeLibrary;
-use magumu_agent::{Application, vcs};
+use magumu_tools_provider::vcs;
+#[path = "fixtures/client.rs"]
+mod client;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -99,7 +102,7 @@ async fn same_process_provider_runs_through_real_c_abi_with_repository_objects()
                     .output()
                     .unwrap();
                 assert!(output.status.success());
-                let status = vcs::Client::new(application.clone())
+                let status = client::Client::new(application.clone())
                     .status(root.path())
                     .await
                     .unwrap()
@@ -140,7 +143,7 @@ async fn same_process_provider_runs_through_real_c_abi_with_repository_objects()
                         .unwrap();
                 let cancel = tokio_util::sync::CancellationToken::new();
                 let (control, guard) =
-                    vcs::control::export(&application, writer.context(), &cancel).unwrap();
+                    client::export(&application, writer.context(), &cancel).unwrap();
                 let probe = composition_compat::portable::ServiceRef::new(control.into()).unwrap();
                 let status = repository
                     .commit("native baseline".into(), probe.clone())
@@ -160,7 +163,7 @@ async fn same_process_provider_runs_through_real_c_abi_with_repository_objects()
                 drop(guard);
                 writer.close().await.unwrap();
                 let cancel = tokio_util::sync::CancellationToken::new();
-                let client = vcs::Client::new(application.clone());
+                let client = client::Client::new(application.clone());
                 let destination = root.path().parent().unwrap().join(format!(
                     "native-child-{}",
                     root.path().file_name().unwrap().to_string_lossy()

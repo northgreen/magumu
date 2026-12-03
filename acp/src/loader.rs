@@ -4,7 +4,7 @@ use composition_core::{RealmId, View};
 use composition_host::{Application, Scope};
 use composition_native::NativeLibrary;
 use magumu_acp_protocol::{Acp, AcpClient};
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 
 /// 每条连接独享发布域、代码代次及真实回收所有权。
 pub struct Loaded {

@@ -7,6 +7,8 @@ mod compilation;
 pub use compilation::CompilationScope;
 mod document;
 mod documentation;
+/// Serde 与严格 JSON 的递归重复键边界。
+pub mod strict;
 pub use document::{DocumentError, ParsedDocument, Position};
 /// 跨语言Reader/Binder协议和本地宿主适配端口。
 pub mod protocol;

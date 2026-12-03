@@ -6,7 +6,7 @@ use super::service::SourceServiceClient;
 use composition_compat::{
     ExportObject, GuestContext, ObjectRef, component_interface,
 };
-use magumu_agent::{
+use magumu_orchestration::{
     components::{
         context::{
             Compression, ContextService, HistorianWork, HistorySearch,
@@ -99,10 +99,10 @@ impl InstructionContext {
         &self,
         input: &mut Projection,
     ) -> composition_compat::Result<
-        Result<magumu_agent::instructions::InstructionInventory>,
+        Result<magumu_orchestration::instructions::InstructionInventory>,
     > {
         // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
-        let scope = magumu_agent::instructions::InstructionScope {
+        let scope = magumu_orchestration::instructions::InstructionScope {
             active: input.workspace.clone(),
             workspace: input.workspace.clone(),
         };
@@ -141,11 +141,14 @@ impl InstructionContext {
             };
         snapshot.apply_to(&mut input.system);
         let skill_text = skills.system();
-        input.system.skills.push(magumu_agent::InstructionSection {
-            source: "app.skills:catalog".into(),
-            digest: super::configuration::digest(skill_text.as_bytes()),
-            text: skill_text,
-        });
+        input
+            .system
+            .skills
+            .push(magumu_orchestration::InstructionSection {
+                source: "app.skills:catalog".into(),
+                digest: super::configuration::digest(skill_text.as_bytes()),
+                text: skill_text,
+            });
         if let Some(runtime) = &mut input.system.runtime {
             runtime.language = self.effective_language().await?;
         }
@@ -205,7 +208,7 @@ pub async fn install_with_runtime(
 ) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
     if InstructionContext::contract()
-        != magumu_agent::components::context::contract()
+        != magumu_orchestration::components::context::contract()
     {
         return Err(Error::Configuration("指令上下文适配器契约不一致".into()));
     }
@@ -227,7 +230,7 @@ mod tests {
     fn instruction_adapter_keeps_complete_context_contract() {
         assert_eq!(
             InstructionContext::contract(),
-            magumu_agent::components::context::contract()
+            magumu_orchestration::components::context::contract()
         );
     }
 }

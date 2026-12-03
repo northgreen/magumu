@@ -1,7 +1,7 @@
 //! 外置 MCP 的有限宿主能力；禁止创建宿主资源或复制权限权威。
 use crate::bridge::{Bridge, protocol};
 use composition_compat::portable::{CallContext, ServiceRef};
-use magumu_agent::module_capabilities::{
+use magumu_orchestration::module_capabilities::{
     attachments::AttachmentsClient,
     cancellation::StopSignal,
     capabilities::{CandidateSession, CandidateSessionClient},
@@ -10,7 +10,7 @@ use magumu_agent::module_capabilities::{
         ToolSession, ToolSessionClient,
     },
 };
-use magumu_agent::{Error, Result, ToolOutput, ToolSpec};
+use magumu_orchestration::{Error, Result, ToolOutput, ToolSpec};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -149,7 +149,7 @@ impl Host {
                         let _audit = match audit {
                             Some(port) => {
                                 let correlation =
-                                    magumu_agent::network_audit::Correlation {
+                                    magumu_orchestration::network_audit::Correlation {
                                         agent: Some(input.agent),
                                         task: Some(input.task),
                                         run: Some(input.run),
@@ -210,12 +210,14 @@ impl Host {
             .candidates
             .values()
             .map(|spec| {
-                magumu_agent::capability::Member::Tool(spec.name.clone())
+                magumu_orchestration::capability::Member::Tool(
+                    spec.name.clone(),
+                )
             })
             .collect();
         let revision = self
             .candidates()?
-            .register(magumu_agent::capability::Definition {
+            .register(magumu_orchestration::capability::Definition {
                 name: crate::bridge::group_name(server),
                 description: format!("MCP服务器：{server}"),
                 members,

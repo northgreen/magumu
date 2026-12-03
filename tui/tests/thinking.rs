@@ -1,5 +1,5 @@
 //! 普通推理命令通过原语法和业务命令路径，查询仅改变界面消息。
-use magumu_agent::{Agent, Command, Snapshot, thinking::Thinking};
+use magumu_orchestration::{Agent, Command, Snapshot, thinking::Thinking};
 use magumu_tui::Ui;
 
 #[test]

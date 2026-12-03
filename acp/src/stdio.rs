@@ -138,8 +138,8 @@ mod unix {
 }
 /// 领取一次可唤醒端点；平台缺失明确返回错误。
 pub fn open(
-    app: &magumu_agent::Application,
-) -> magumu_agent::Result<std::rc::Rc<crate::endpoint::Endpoint>> {
+    app: &magumu_orchestration::Application,
+) -> magumu_orchestration::Result<std::rc::Rc<crate::endpoint::Endpoint>> {
     #[cfg(unix)]
     {
         Ok(crate::endpoint::Endpoint::streams(
@@ -155,7 +155,7 @@ pub fn open(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = app;
-        Err(magumu_agent::Error::Configuration(
+        Err(magumu_orchestration::Error::Configuration(
             "此平台尚无可取消ACP stdio传输".into(),
         ))
     }
@@ -178,7 +178,7 @@ mod tests {
                 let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
                 let flags =
                     unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) };
-                let app = magumu_agent::Application::new();
+                let app = magumu_orchestration::Application::new();
                 app.start().await.unwrap();
                 let endpoint = crate::endpoint::Endpoint::streams(
                     &app,

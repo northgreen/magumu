@@ -3,7 +3,7 @@ use acp::v1::schema::StopReason;
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
 mod common;
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -37,7 +37,7 @@ async fn scenario(cancel: bool) {
     let _registrations = tools.builtins().unwrap();
     let model =
         Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-            ModelEvent::Call(magumu_agent::ToolCall {
+            ModelEvent::Call(magumu_orchestration::ToolCall {
                 id: "write".into(),
                 name: "fs.patch".into(),
                 arguments: serde_json::json!({
@@ -48,7 +48,7 @@ async fn scenario(cancel: bool) {
         ])])))) as Rc<dyn Model>;
     let client = start_in_application(
         application.clone(),
-        Config::demo(),
+        AgentSettings::demo(),
         BTreeMap::from([("test".into(), model)]),
         tools,
         Journal::memory(),

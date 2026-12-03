@@ -1,8 +1,10 @@
 //! 真实用户控制面login→手工浏览器回调→授权→open→refresh→logout，逐请求审计。
-use magumu_agent::{Application, AttachmentStore, Tools, network_audit};
 use magumu_mcp::{
     Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
     bridge::Bridge, component::*, oauth,
+};
+use magumu_orchestration::{
+    Application, AttachmentStore, Tools, network_audit,
 };
 use serde_json::Value;
 use std::{
@@ -103,9 +105,9 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
                 loop {
                     match client.authorize("local".into()).await.unwrap() {
                         Ok(()) => break,
-                        Err(magumu_agent::Error::InvalidTransition(_)) => {
-                            tokio::task::yield_now().await
-                        }
+                        Err(
+                            magumu_orchestration::Error::InvalidTransition(_),
+                        ) => tokio::task::yield_now().await,
                         Err(error) => panic!("OAuth授权失败：{error:?}"),
                     }
                 }

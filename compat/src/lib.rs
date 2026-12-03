@@ -23,6 +23,7 @@ mod interface;
 mod json;
 mod kernel;
 pub mod language;
+pub mod path;
 pub mod portable;
 mod portable_value;
 pub use json::{json_decode, json_encode};

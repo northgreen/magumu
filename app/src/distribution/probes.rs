@@ -110,7 +110,7 @@ pub(super) async fn read_syntax(
 }
 
 pub(super) async fn read_vcs(application: &Application) -> Result<(), Error> {
-    use magumu_agent::vcs::{DIRECTORY, DirectoryClient};
+    use magumu_tools_provider::vcs::{DIRECTORY, DirectoryClient};
     let directory = tempfile::tempdir().map_err(|source| {
         super::io_error(std::path::Path::new("<vcs-probe>"), source)
     })?;

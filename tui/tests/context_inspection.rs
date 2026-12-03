@@ -3,7 +3,7 @@ use composition_compat::{
     ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface,
 };
 use crossterm::event::{KeyCode, KeyEvent};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -37,7 +37,9 @@ impl DelayedTokens {
         &self,
         _context: GuestContext,
         _request: ModelRequest,
-        _observer: ObjectRef<magumu_agent::components::model::ModelObserver>,
+        _observer: ObjectRef<
+            magumu_orchestration::components::model::ModelObserver,
+        >,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         self.generated.set(self.generated.get() + 1);
         Ok(TypedEffect::read(Err(Error::Model(
@@ -67,7 +69,8 @@ impl Fixture {
             release: release.clone(),
             generated: generated.clone(),
         });
-        let contract = magumu_agent::components::model::contract("test");
+        let contract =
+            magumu_orchestration::components::model::contract("test");
         let identity = contract.interface.clone();
         app.provide(contract, move |owner, executor| {
             let service = service.clone();
@@ -78,7 +81,7 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let mut config = Config::demo();
+        let mut config = magumu_orchestration::AgentSettings::demo();
         config.context_limit = 300_000;
         let client = start_in_application(
             app.clone(),

@@ -99,7 +99,9 @@ fn check_component_export(
         "magumu_syntax_module" => {
             magumu_tool_presenter::syntax::Syntax::contract()
         }
-        "magumu_vcs_module" => magumu_agent::vcs::Directory::contract(),
+        "magumu_vcs_module" => {
+            magumu_tools_provider::vcs::Directory::contract()
+        }
         "magumu_document_formats_module" => {
             magumu_document_reader::DocumentReader::contract()
         }

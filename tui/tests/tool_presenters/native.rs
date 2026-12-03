@@ -3,7 +3,7 @@ use super::fixture::Fixture;
 use composition_compat::{Object, Value};
 use composition_host::Scope;
 use composition_native::NativeLibrary;
-use magumu_agent::ToolSpec;
+use magumu_orchestration::ToolSpec;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -103,6 +103,10 @@ composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
 magumu_tool_presenter={{path={:?}}}
 magumu_syntax_engine={{path={:?}}}
+magumu_orchestration={{path={:?}}}
+magumu_tui={{path={:?}}}
+serde={{version="1",features=["derive"]}}
+serde_json="1"
 [profile.dev]
 debug=0
 incremental=false
@@ -112,9 +116,20 @@ incremental=false
         root.join("compat"),
         root.join("tool-presenter"),
         root.join("syntax-engine"),
+        root.join("orchestration"),
+        root.join("tui"),
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
     std::fs::write(directory.join("module.rs"), source).unwrap();
+    if shared {
+        for name in ["wire.rs", "presenter.rs"] {
+            std::fs::copy(
+                root.join("tool-presenter-module/src").join(name),
+                directory.join(name),
+            )
+            .unwrap();
+        }
+    }
     if shared {
         let lint = std::process::Command::new("rtk")
             .args(["cargo", "clippy", "--offline", "--manifest-path"])

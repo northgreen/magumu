@@ -62,6 +62,7 @@ impl<T: PortableExport> PortableValue for ServiceRef<T> {}
 impl<T: PortableValue> PortableValue for Vec<T> {}
 impl<T: PortableValue> PortableValue for Option<T> {}
 impl<T: PortableValue> PortableValue for Box<T> {}
+impl PortableValue for Box<str> {}
 impl<T: PortableValue, const N: usize> PortableValue for [T; N] {}
 impl<T: PortableValue + Clone> PortableValue for Rc<T> {}
 impl<T: PortableValue + Clone> PortableValue for Arc<T> {}

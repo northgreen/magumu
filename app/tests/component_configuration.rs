@@ -1,6 +1,6 @@
 //! 独立组件发布物的离线发现、候选身份与本地引用导出。
+use magumu::configuration::Config;
 use magumu::configuration::{Catalog, discovery};
-use magumu_agent::Config;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -59,7 +59,8 @@ fn fixture(root: &Path) -> Value {
 #[test]
 fn adapter_published_schemas_extend_offline_provider_validation_and_documentation()
  {
-    let major = magumu_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR;
+    let major =
+        magumu_orchestration::components::adapter::ADAPTER_PROTOCOL_MAJOR;
     let directory = tempfile::tempdir().unwrap();
     let code = directory.path().join("adapter.module");
     let bytes = b"not executable; offline discovery must never load this file";
@@ -75,7 +76,7 @@ fn adapter_published_schemas_extend_offline_provider_validation_and_documentatio
     });
     std::fs::write(discovery::publication_path(&code), json!({
         "version":1, "backend":"native",
-        "interface":magumu_agent::components::adapter::interface("future", major),
+        "interface":magumu_orchestration::components::adapter::interface("future", major),
         "source_sha256":format!("{:x}", Sha256::digest(bytes)),
         "schema":{"description":"此Adapter不接受实例设置。", "type":"object", "additionalProperties":false},
         "adapter_options_schema":options, "model_parameters_schema":parameters,

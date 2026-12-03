@@ -1,6 +1,6 @@
 //! 真实core组件链的参数补全：只改局部文本，不创建任务或执行handler
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -18,7 +18,7 @@ async fn setup() -> (Application, Client, DesktopSession, tempfile::TempDir) {
     ]);
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         models,
         Tools::in_application(app.clone()),
         Journal::memory(),

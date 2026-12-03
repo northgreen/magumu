@@ -6,10 +6,14 @@
 |---|---|
 | 任意代码 | `make check` |
 | `core/`、`compat/`、`host/` | `cargo test -p core -p composition_compat -p composition_host`，再跑 `cargo run -p example` |
-| `agent/` 业务逻辑 | `cargo test -p magumu_agent` |
-| 模型、Adapter、重试 | `cargo test -p magumu_agent --test providers --test adapter_lua` |
-| 协议 DTO | `cargo test -p magumu_agent --test typed_protocol --test page_wire` |
-| 上下文与压缩 | `cargo test -p magumu_agent --test context_materialization --test context_historian --test compression_timeout` |
+| `agent/` 最小循环、事实与内存会话 | `cargo test -p magumu_agent`；`cargo run -p magumu_agent --example memory` |
+| `orchestration/` 任务与业务状态 | `cargo test -p magumu_orchestration --test task_publication --test task_execution` |
+| 中立模型与传输 | `cargo test -p magumu_model` |
+| 应用模型桥、Adapter、重试 | `cargo test -p magumu_orchestration --test providers --test adapter_lua` |
+| 工具默认合同 | `cargo check -p magumu_tools_provider --lib --no-default-features` |
+| 工具运行实现 | `cargo test -p magumu_tools_provider --features runtime` |
+| 业务协议 DTO | `cargo test -p magumu_orchestration --test typed_protocol --test page_wire` |
+| 上下文与压缩 | `cargo test -p magumu_orchestration --test context_materialization --test context_historian --test compression_timeout` |
 | `tui/` | `cargo test -p magumu_tui`，再跑对应 PTY |
 | `app/`、配置、来源 | `cargo test -p magumu`，`config check`，再跑对应 PTY |
 | `knowledge/` | `cargo test -p magumu_knowledge`，`pty_knowledge.py` |
@@ -39,14 +43,14 @@ make check
 
 ```sh
 cargo test -p magumu_agent
-cargo test -p magumu_agent --test task_publication
+cargo test -p magumu_orchestration --test task_publication
 cargo test -p magumu_tui --test framework
 cargo test -p composition_config
 cargo test -p composition_native --test dynamic
 ```
 
 工作区测试目录包括：`acp`、`agent`、`app`、`compat`、`compat-lua`、`compat-native`、
-`config`、`core`、`diagram-worker`、`host`、`knowledge`、`language-lua`、`mcp`、
+`config`、`core`、`diagram-worker`、`host`、`knowledge`、`language-lua`、`model`、`orchestration`、`tools-provider`、`mcp`、
 `mcp-protocol`、`syntax-engine`、`theme-module`、`tui`、`vcs-provider`。
 
 ## 4. 属性测试
@@ -60,9 +64,10 @@ cargo test -p composition_native --test dynamic
 都在测试内模拟。测试套件不会请求付费模型。
 
 ```sh
-cargo test -p magumu_agent --test providers
-cargo test -p magumu_agent --test adapter_lua
-cargo test -p magumu_agent --test model_timeouts
+cargo test -p magumu_model
+cargo test -p magumu_orchestration --test providers
+cargo test -p magumu_orchestration --test adapter_lua
+cargo test -p magumu_orchestration --test model_timeouts
 ```
 
 真实付费调用需要用户显式配置；提交前不要留下依赖外部网络的测试。
@@ -104,6 +109,7 @@ PTY 脚本依赖 `pyte`，通常使用隔离的 `HOME`、`XDG_*` 和临时工作
 
 ```sh
 python3 app/tests/distribution_inventory.py
+python3 app/tests/distribution_build_contract.py
 python3 app/tests/local_install.py
 bash app/tests/packaged_presentation.sh
 bash app/tests/packaged_diagram.sh
@@ -111,6 +117,18 @@ bash app/tests/packaged_diagram.sh
 
 这些脚本验证发行清单哈希、文件布局、安装候选、`current` 指针、模块邻接安装与
 卸载顺序。需要先准备 release 目录时，按脚本头部说明传入路径。
+
+MCP、VCS、文档格式和双部署示例的动态入口使用同包 cdylib example：
+
+```sh
+cargo build -p magumu_mcp --example magumu_mcp_module
+cargo build -p magumu_vcs_provider --example magumu_vcs_module
+cargo build -p magumu_document_formats --example magumu_document_formats_module
+cargo build -p composition_dual_components --example composition_dual_components_module
+```
+
+业务 lib 为 rlib；example 产物位于对应 profile 的 `examples/`，安装位置为 `modules/`。
+构建目标以 `app/distribution.json` 的 format 2 / `build_targets` 为准，发布 manifest 保持 format 1。
 
 ## 8. 命令行与迁移
 

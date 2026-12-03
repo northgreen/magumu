@@ -1,16 +1,16 @@
 {
-  "format": 1,
-  "packages": [
-    "magumu",
-    "magumu_diagram_worker",
-    "composition_language_lua",
-    "magumu_tool_presenter_module",
-    "magumu_theme_module",
-    "magumu_syntax_module",
-    "magumu_vcs_module",
-    "magumu_mcp_module",
-    "magumu_acp_module",
-    "magumu_document_formats_module"
+  "format": 2,
+  "build_targets": [
+    {"package": "magumu", "kind": "bin", "name": "magumu"},
+    {"package": "magumu_diagram_worker", "kind": "bin", "name": "magumu-diagram-worker"},
+    {"package": "composition_language_lua", "kind": "lib", "name": "composition_language_lua"},
+    {"package": "magumu_tool_presenter_module", "kind": "lib", "name": "magumu_tool_presenter_module"},
+    {"package": "magumu_theme_module", "kind": "lib", "name": "magumu_theme_module"},
+    {"package": "magumu_syntax_module", "kind": "lib", "name": "magumu_syntax_module"},
+    {"package": "magumu_vcs_provider", "kind": "example", "name": "magumu_vcs_module"},
+    {"package": "magumu_mcp", "kind": "example", "name": "magumu_mcp_module"},
+    {"package": "magumu_acp_module", "kind": "lib", "name": "magumu_acp_module"},
+    {"package": "magumu_document_formats", "kind": "example", "name": "magumu_document_formats_module"}
   ],
   "binaries": ["magumu", "magumu-diagram-worker"],
   "modules": [
@@ -56,7 +56,7 @@
   "resources": [
     {"source": "app/config.example.json", "destination": "config.example.json"},
     {"source": "app/roles", "destination": "roles"},
-    {"source": "agent/prompts", "destination": "prompts"},
+    {"source": "orchestration/prompts", "destination": "prompts"},
     {"source": "app/presets", "destination": "presets"},
     {"source": "app/components", "destination": "components"},
     {"source": "app/tools", "destination": "tools"},
@@ -66,6 +66,8 @@
       "destination": "themes/catppuccin/LICENSE"
     },
     {"source": "app/install.py", "destination": "installer/install.py"},
+    {"source": "app/distribution_build.py", "destination": "installer/distribution_build.py"},
+    {"source": "app/distribution_contract.py", "destination": "installer/distribution_contract.py"},
     {
       "source": "app/installation_validation.py",
       "destination": "installer/installation_validation.py"

@@ -1,5 +1,5 @@
 use composition_compat::{ComponentValue, Value};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::components::{
     Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle,
 };
@@ -84,7 +84,7 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),

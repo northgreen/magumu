@@ -6,7 +6,7 @@ fn fixture(root: &Path) -> Entry {
     let source = root.join("next-agents");
     fs::create_dir(&source).unwrap();
     let mut config =
-        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     config["version"] = 2.into();
     fs::write(source.join("config.json"), config.to_string()).unwrap();
     fs::write(source.join("empty.lock"), b"").unwrap();
@@ -14,7 +14,8 @@ fn fixture(root: &Path) -> Entry {
         source.join("history.jsonl"),
         format!(
             "{}\nPARTIAL",
-            serde_json::to_string(&magumu_agent::Snapshot::default()).unwrap()
+            serde_json::to_string(&magumu_orchestration::Snapshot::default())
+                .unwrap()
         ),
     )
     .unwrap();

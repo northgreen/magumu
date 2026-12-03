@@ -4,7 +4,7 @@ use crate::{
     framework::{BufferId, WindowId},
 };
 use composition_compat::GuestContext;
-use magumu_agent::{Application, Error, Result};
+use magumu_orchestration::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) async fn invoke(

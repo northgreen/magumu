@@ -16,7 +16,8 @@ impl PromptService {
     /// 原子重载目录；内层错误保留业务诊断，失败不替换旧快照。
     pub async fn reload(
         &self,
-    ) -> composition_compat::Result<magumu_agent::Result<Snapshot>> {
+    ) -> composition_compat::Result<magumu_orchestration::Result<Snapshot>>
+    {
         Ok(self
             .catalog
             .reload_async()
@@ -26,13 +27,13 @@ impl PromptService {
     /// 为明确工作区展开匹配代次的预设，输出只作为用户消息或草稿。
     pub async fn expand_for(
         &self,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         name: String,
         generation: u64,
         args: String,
-    ) -> composition_compat::Result<magumu_agent::Result<String>> {
+    ) -> composition_compat::Result<magumu_orchestration::Result<String>> {
         let Ok(workspace) = std::path::PathBuf::try_from(workspace) else {
-            return Ok(Err(magumu_agent::Error::InvalidArguments(
+            return Ok(Err(magumu_orchestration::Error::InvalidArguments(
                 "prompt workspace".into(),
             )));
         };
@@ -51,9 +52,9 @@ impl PromptService {
 pub async fn install(
     app: &composition_host::Application,
     catalog: Catalog,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     app.install::<PromptService>(PromptServiceInputs { catalog })
         .await
-        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?;
+        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?;
     Ok(())
 }

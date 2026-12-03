@@ -3,7 +3,7 @@
 //! 克隆保留场景身份并共享不可变节点。局部校验缓存可共享，但每次提交仍复核
 //! 当前高亮声明与整图结构；失败候选不推进可见revision或复用已退役节点身份
 use super::{invalid, valid_name};
-use magumu_agent::Result;
+use magumu_orchestration::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

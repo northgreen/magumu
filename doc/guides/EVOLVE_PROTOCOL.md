@@ -8,7 +8,8 @@
 
 | 层 | 位置 | 版本载体 |
 |---|---|---|
-| Agent wire DTO | `agent/src/protocol/` | `wire_struct!` 的 `version`、`agent.*/vN` 名称 |
+| 应用业务 wire DTO | `orchestration/src/protocol/` | `wire_struct!` 的 `version`、`agent.*/vN` 名称 |
+| 最小内核合同 | `agent/src/interfaces.rs`、`content.rs`、`execution.rs`、`facts.rs`、`model.rs` | `agent.kernel.*` 身份与接口指纹 |
 | 组件接口 | `#[component_interface]` | `version` 与契约指纹 |
 | 原生 ABI | `compat-native/` | MessagePack ABI 版本、模块接口 major |
 | TUI 协议 | `tui/src/components/`、`doc/tui/PROTOCOLS.md` | `ui.*/vN` |
@@ -19,7 +20,8 @@
 
 ## 2. Agent wire DTO
 
-声明位于 `agent/src/protocol/records.rs`、`variants.rs` 和 `fields.rs`：
+应用业务声明位于 `orchestration/src/protocol/records.rs`、`variants.rs` 和 `fields.rs`。
+源码包为 `magumu_orchestration`；现有 `agent.*` 与 `api.*` 身份保持原合同：
 
 ```rust
 wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, {
@@ -39,17 +41,17 @@ wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, 
 - 字段映射集中在 `ProtocolField`；不要用 serde 重命名或默认字段改变名义协议。
 - 增删字段、改字段类型、改身份或改语义都提升主版本。
 - 旧字段保留兼容时，仍要评估解码路径和默认值；缺失字段不能静默补业务默认值。
-- 组件接口名与版本同步写入 `agent/AGENTS.md` 的版本表和
+- 组件接口名与版本同步写入对应所有者的 `AGENTS.md` 和
   `doc/agent/PROTOCOL.md` 的接口表。
 
 测试：
 
 ```sh
-cargo test -p magumu_agent --test typed_protocol
-cargo test -p magumu_agent --test page_wire
-cargo test -p magumu_agent --test model_metadata_protocol
-cargo test -p magumu_agent --test snapshot_reader
-cargo test -p magumu_agent --test evolution
+cargo test -p magumu_orchestration --test typed_protocol
+cargo test -p magumu_orchestration --test page_wire
+cargo test -p magumu_orchestration --test model_metadata_protocol
+cargo test -p magumu_orchestration --test snapshot_reader
+cargo test -p magumu_orchestration --test evolution
 ```
 
 这些测试核对 `agent.command/v8`、`agent.snapshot/v5` 等类型名、字段 Shape、

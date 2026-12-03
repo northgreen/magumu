@@ -1,7 +1,7 @@
 //! 有界提醒投影；消息身份来自业务，导航只打开原会话与确认页。
 mod platform;
 use crate::{Ui, View};
-use magumu_agent::{Error, Id, Snapshot};
+use magumu_orchestration::{Error, Id, Snapshot};
 use std::collections::VecDeque;
 
 const CAPACITY: usize = 32;
@@ -110,12 +110,10 @@ impl Notifications {
             _ => true,
         });
         for run in new.runs.values() {
-            if run.state == magumu_agent::RunState::Failed {
-                if old
-                    .runs
-                    .get(&run.id)
-                    .is_none_or(|r| r.state != magumu_agent::RunState::Failed)
-                {
+            if run.state == magumu_orchestration::RunState::Failed {
+                if old.runs.get(&run.id).is_none_or(|r| {
+                    r.state != magumu_orchestration::RunState::Failed
+                }) {
                     self.push_phase(
                         Target::Message(run.agent, run.id),
                         format!("会话 #{} · 执行失败 #{}", run.agent, run.id),
@@ -216,7 +214,7 @@ impl Ui {
     fn open_notification(
         &mut self,
         target: Target,
-    ) -> magumu_agent::Result<()> {
+    ) -> magumu_orchestration::Result<()> {
         match target {
             Target::Message(agent, _) | Target::Mail(agent, _) => {
                 let index = self

@@ -6,8 +6,8 @@ use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef,
 };
 use composition_host::{Application, Component};
-use magumu_agent::{Error, Result};
 use magumu_i18n::{Argument, Locale, Message};
+use magumu_orchestration::{Error, Result};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Component)]

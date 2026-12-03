@@ -1,0 +1,31 @@
+[package]
+name = "magumu_model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+magumu_agent = { path = "../agent" }
+composition_core.workspace = true
+composition_compat.workspace = true
+composition_host.workspace = true
+composition_config.workspace = true
+serde = { workspace = true, features = ["rc"] }
+schemars.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "net", "io-util"] }
+tokio-util.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+regex = "1"
+httpdate = "1"
+sha2 = "0.10"
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["signal", "process", "fs", "feature"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

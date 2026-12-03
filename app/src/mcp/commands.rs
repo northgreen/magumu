@@ -19,7 +19,7 @@ mod external_tests;
 #[component(initialize = activate)]
 struct Commands {
     #[input]
-    client: magumu_agent::Client,
+    client: magumu_orchestration::Client,
     #[inject]
     mcp: McpServiceClient,
     #[inject]
@@ -33,7 +33,7 @@ impl Commands {
     }
 }
 struct Handler {
-    client: magumu_agent::Client,
+    client: magumu_orchestration::Client,
     mcp: McpServiceClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
@@ -42,13 +42,14 @@ impl Handler {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
-    {
+    ) -> composition_compat::Result<
+        magumu_orchestration::Result<registry::Execution>,
+    > {
         let tokens = magumu_tui::command_syntax::tokenize(&request.text);
         let args: Vec<_> =
             tokens.iter().map(|token| token.value.as_str()).collect();
         let invalid =
-            || magumu_agent::Error::InvalidArguments(syntax().usage());
+            || magumu_orchestration::Error::InvalidArguments(syntax().usage());
         let output = match args.as_slice() {
             ["/mcp", "group", server] => self.mcp.group((*server).into()).await?.map(|revision| {
                 format!(
@@ -60,7 +61,7 @@ impl Handler {
             ["/mcp", "group-approve", server, revision] => match revision.parse::<u64>() {
                 Ok(revision) => self
                     .client
-                    .command(magumu_agent::Command::ApproveCapability {
+                    .command(magumu_orchestration::Command::ApproveCapability {
                         name: magumu_mcp_protocol::identity::group_name(server),
                         revision,
                     })
@@ -70,7 +71,7 @@ impl Handler {
             },
             ["/mcp", "group-revoke", server] => self
                 .client
-                .command(magumu_agent::Command::RevokeCapability {
+                .command(magumu_orchestration::Command::RevokeCapability {
                     name: magumu_mcp_protocol::identity::group_name(server),
                 })
                 .await
@@ -191,7 +192,7 @@ impl Completer {
         &self,
         input: registry::CompleteInput,
     ) -> composition_compat::Result<
-        magumu_agent::Result<Vec<registry::CompleteValue>>,
+        magumu_orchestration::Result<Vec<registry::CompleteValue>>,
     > {
         Ok(Ok(self
             .mcp
@@ -209,7 +210,7 @@ impl Completer {
             .collect()))
     }
 }
-fn tools(specs: Vec<magumu_agent::ToolSpec>) -> String {
+fn tools(specs: Vec<magumu_orchestration::ToolSpec>) -> String {
     specs
         .into_iter()
         .map(|spec| {
@@ -240,16 +241,16 @@ fn entries(page: magumu_mcp_protocol::material::Page) -> String {
 }
 fn prompt_arguments(
     arguments: &[&str],
-) -> magumu_agent::Result<BTreeMap<String, String>> {
+) -> magumu_orchestration::Result<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for argument in arguments {
         let Some((key, value)) = argument.split_once('=') else {
-            return Err(magumu_agent::Error::InvalidArguments(
+            return Err(magumu_orchestration::Error::InvalidArguments(
                 "提示词参数须为NAME=VALUE".into(),
             ));
         };
         if key.is_empty() || values.insert(key.into(), value.into()).is_some() {
-            return Err(magumu_agent::Error::InvalidArguments(
+            return Err(magumu_orchestration::Error::InvalidArguments(
                 "提示词参数名称为空或重复".into(),
             ));
         }
@@ -369,12 +370,14 @@ async fn activate(
 }
 /// 命令归可信UI所有者，模型角色从未得到该管理接口。
 pub async fn install(
-    app: &magumu_agent::Application,
+    app: &magumu_orchestration::Application,
     owner: &GuestContext,
-    client: magumu_agent::Client,
-) -> magumu_agent::Result<()> {
+    client: magumu_orchestration::Client,
+) -> magumu_orchestration::Result<()> {
     app.install_in::<Commands>(owner, CommandsInputs { client })
         .await
-        .map_err(|_| magumu_agent::Error::Protocol("MCP命令安装失败".into()))?;
+        .map_err(|_| {
+            magumu_orchestration::Error::Protocol("MCP命令安装失败".into())
+        })?;
     Ok(())
 }

@@ -1,6 +1,8 @@
 //! 输入查询与 Actor 确认后的恢复；始终定位输入所属 Agent 的 Buffer。
 use crate::Ui;
-use magumu_agent::{ContentBlock, Error, Id, Result, Snapshot, TaskState};
+use magumu_orchestration::{
+    ContentBlock, Error, Id, Result, Snapshot, TaskState,
+};
 #[cfg(test)]
 #[path = "input_queue_tests.rs"]
 mod tests;

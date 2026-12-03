@@ -1,6 +1,6 @@
 use composition_compat::{ComponentValue, Effect, Object};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings, BufferKind,
     components::{DesktopSession, InputAction, content},
@@ -14,7 +14,7 @@ async fn typing_and_resize_reuse_content_but_snapshot_and_provider_changes_inval
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),

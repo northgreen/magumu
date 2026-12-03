@@ -2,8 +2,7 @@ use magumu_tui::components::appearance::ThemeSettings;
 
 #[test]
 fn application_config_binds_all_theme_fields_and_diagram_groups() {
-    let mut raw = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
-    raw["theme"] = serde_json::json!({
+    let raw = serde_json::json!({
         "theme":"latte",
         "color_mode":"16",
         "overrides": {
@@ -14,9 +13,11 @@ fn application_config_binds_all_theme_fields_and_diagram_groups() {
             }}
         }
     });
-    let config = magumu_agent::Config::parse(&raw.to_string()).unwrap();
-    let settings = ThemeSettings::from(config.theme);
-    assert_eq!(serde_json::to_value(&settings).unwrap(), raw["theme"]);
+    let config: magumu_tui::configuration::theme::ThemeConfig =
+        serde_json::from_value(raw.clone()).unwrap();
+    config.validate().unwrap();
+    let settings = ThemeSettings::from(config);
+    assert_eq!(serde_json::to_value(&settings).unwrap(), raw);
     let mut theme = magumu_theme_module::theme(&settings.theme).unwrap();
     theme.palette.extend(settings.overrides.palette);
     theme.groups.extend(settings.overrides.groups);

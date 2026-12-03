@@ -9,7 +9,7 @@ pub(crate) async fn prepare_markdown(
     sources: Vec<Source>,
     source_detail: bool,
     preparation: super::Preparation,
-) -> magumu_agent::Result<markdown::Prepared> {
+) -> magumu_orchestration::Result<markdown::Prepared> {
     let (syntax_identity, syntax) =
         markdown::prepare_syntax(application, parent, &sources).await?;
     let (sources, needs_renderer) = markdown::needs_renderer(sources).await?;
@@ -68,7 +68,7 @@ pub(crate) async fn prepare_markdown(
             != provider
         {
             markdown::invalidate_diagrams();
-            return Err(magumu_agent::Error::Protocol(
+            return Err(magumu_orchestration::Error::Protocol(
                 "拒绝已替换图表后端的迟到结果".into(),
             ));
         }
@@ -81,6 +81,6 @@ pub(crate) async fn prepare_markdown(
         (Err(error), _) | (_, Err(error)) => Err(error),
     }
 }
-fn error(error: composition_compat::Error) -> magumu_agent::Error {
-    magumu_agent::Error::Protocol(format!("图表组件：{error}"))
+fn error(error: composition_compat::Error) -> magumu_orchestration::Error {
+    magumu_orchestration::Error::Protocol(format!("图表组件：{error}"))
 }

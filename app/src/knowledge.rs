@@ -4,7 +4,7 @@
 //! 后台维护由 agent::knowledge 显式启动，本模块只打开存储
 pub mod commands;
 use crate::sources::UserDirectories;
-use magumu_agent::{knowledge::KnowledgeRuntime, *};
+use magumu_orchestration::{knowledge::KnowledgeRuntime, *};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 

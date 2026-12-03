@@ -3,5 +3,17 @@ name = "composition_dual_components"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib"]
+
+[[example]]
+name = "composition_dual_components_module"
+path = "module.rs"
+crate-type = ["cdylib"]
+test = false
+
 [dependencies]
 composition_compat.workspace = true
+
+[dev-dependencies]
+composition_native = { path = "../compat-native" }

@@ -34,6 +34,8 @@ package:
 
 check:
 	python3 "$(ROOT)scripts/check_line_length.py"
+	python3 "$(ROOT)scripts/check_workspace_architecture.py"
+	python3 "$(ROOT)app/tests/workspace_architecture.py"
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	ast-grep scan \

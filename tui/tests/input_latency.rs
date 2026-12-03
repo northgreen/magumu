@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -13,7 +13,7 @@ async fn typing_and_prepare_latency() {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
@@ -100,7 +100,7 @@ async fn streaming_scroll_latency() {
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
                 Tools::in_application(app.clone()),
                 Journal::memory(),
@@ -131,7 +131,7 @@ async fn streaming_scroll_latency() {
                     id: 500,
                     agent,
                     task: 501,
-                    subject: magumu_agent::ExecutionSubject::Task(501),
+                    subject: magumu_orchestration::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),
@@ -186,9 +186,9 @@ async fn streaming_scroll_latency() {
                 snapshot.sequence += 1;
                 let now = Instant::now();
                 desktop
-                    .dispatch(InputAction::TextDeltas(vec![magumu_agent::Event {
+                    .dispatch(InputAction::TextDeltas(vec![magumu_orchestration::Event {
                         sequence: snapshot.sequence,
-                        kind: magumu_agent::EventKind::TextDelta {
+                        kind: magumu_orchestration::EventKind::TextDelta {
                             run: 500,
                             text: "another streamed segment 中文\n".into(),
                         },

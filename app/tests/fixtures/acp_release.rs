@@ -4,6 +4,13 @@ use std::path::{Path, PathBuf};
 
 /// 显式覆盖优先；默认读取主 runner 预编译的工作区 debug 产物。
 fn module_source(variable: &str, name: &str) -> PathBuf {
+    let package = match name {
+        "magumu_acp_module" => None,
+        "magumu_vcs_module" => Some("magumu_vcs_provider"),
+        "magumu_mcp_module" => Some("magumu_mcp"),
+        "magumu_document_formats_module" => Some("magumu_document_formats"),
+        _ => panic!("未知官方测试模块：{name}"),
+    };
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let source = std::env::var_os(variable)
         .map(PathBuf::from)
@@ -11,18 +18,26 @@ fn module_source(variable: &str, name: &str) -> PathBuf {
             let target = std::env::var_os("CARGO_TARGET_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| workspace.join("target"));
-            workspace.join(target).join("debug").join(format!(
+            let mut directory = workspace.join(target).join("debug");
+            if package.is_some() {
+                directory.push("examples");
+            }
+            directory.join(format!(
                 "{}{name}{}",
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_SUFFIX
             ))
         });
+    let build = match package {
+        Some(package) => {
+            format!("cargo build -p {package} --example {name}")
+        }
+        None => format!("cargo build -p {name}"),
+    };
     assert!(
         source.is_file(),
         "官方测试模块 {name} 缺失：{}（覆盖变量 {variable}）；\
-         请在工作区根运行 cargo build -p magumu_acp_module \
-         -p magumu_mcp_module -p magumu_vcs_module \
-         -p magumu_document_formats_module",
+         请在工作区根运行 {build}",
         source.display()
     );
     source

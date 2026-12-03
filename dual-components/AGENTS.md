@@ -1,6 +1,10 @@
 # 共享双部署业务
 
-包名 composition_dual_components，只依赖 composition_compat，不依赖 host/native/agent/TUI
+包名composition_dual_components，业务rlib仅依赖composition_compat。
+同包module.rs是独立cdylib example，名为composition_dual_components_module；
+composition_native列在dev-dependencies，仅用于ABI入口和测试。
+构建使用`cargo build -p composition_dual_components --example composition_dual_components_module`，
+开发库位于共享target/debug/examples/。此模块用于双部署示例。
 
 lib.rs 是 Echo/Greeter、Audit、Counter、Child 的唯一业务与接口声明；Echo 通过同源 inject 依赖 Greeter，重复注入用于验证依赖去重，动态身份只在 prepare 求值
 

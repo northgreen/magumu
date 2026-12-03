@@ -53,10 +53,39 @@ sh app/package.sh /path/to/install
 pwsh -File app/package.ps1 -Destination 'C:\Apps\magumu'
 ```
 
-两个入口都构建并安装应用、worker、推荐配置、Schema和配置参考文档。
+两个入口都构建并安装应用、worker、官方模块、推荐配置、Schema和配置参考文档。
 默认使用release；设置`MAGUMU_PROFILE=dev`选择开发构建，产物位于
 根`target/debug/`。worker缺失会明确错误并显示图表原文；更新时须同时
 替换应用与worker，协议和可信路径要求见[图表指南](../doc/tui/MERMAID.md#构建与使用)
+
+### 发行构建目标
+
+源码发行规格[`distribution.json`](distribution.json)使用严格JSON，`format`为2。
+顶层`build_targets`逐项声明`package`、`kind`和`name`，`kind`接受
+`bin`、`lib`或`example`。[构建解析器](distribution_build.py)核对真实Cargo
+metadata中的包、目标种类与crate-type；未知字段、重复、缺失、歧义及种类错配
+均返回显式错误。
+
+MCP、VCS和文档格式的业务库为rlib，ABI入口位于各包`module.rs`，作为独立
+cdylib example构建。在工作区根单独构建模块：
+
+```sh
+cargo build -p magumu_mcp --example magumu_mcp_module
+cargo build -p magumu_vcs_provider --example magumu_vcs_module
+cargo build -p magumu_document_formats --example magumu_document_formats_module
+```
+
+开发模块从共享`target/debug/examples/`读取；`--profile release`从
+`target/release/examples/`读取。普通lib和二进制位于对应profile目录，
+自定义profile使用同名目录。打包器按目标逐项构建，并将动态库复制到安装根
+`modules/`；模块名与平台库名保持原约定。安装用`release-manifest.json`
+保持format 1，模块记录仅含`name`、`role`、`interface`及`path`。
+
+Echo/Greeter采用相同rlib/example布局，构建与运行见
+[双部署示例](../dual-components/README.md)。固定宿主回归的模块仍在宿主固定后
+通过独立临时cdylib fixture编译，保留宿主摘要验证。
+
+### 启动应用
 
 ```sh
 cargo run -p magumu -- --memory
@@ -238,7 +267,9 @@ PATH 表示路径，TEXT 表示任务文本。`keys.example.json` 演示语义�
 ## 验证
 
 ```sh
-cargo test --workspace
+cargo test -p magumu --test distribution
+python3 app/tests/distribution_build_contract.py
+python3 app/tests/distribution_inventory.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p magumu -p magumu_diagram_worker --bins
 python3 app/tests/pty_smoke.py
@@ -264,4 +295,4 @@ rtk proxy flock /tmp/magumu-integration-cargo.lock \
 
 来源 PTY 使用隔离 HOME/XDG，验证真实来源 Buffer、指令重载、失败保旧、正文不显示和终端恢复，不创建模型任务；instruction_requests.rs 另用本地 HTTP 捕获新旧请求及不变的 RequestRecord
 
-参阅[运行时契约](../agent/README.md)和 [TUI 操作](../tui/README.md)
+参阅[运行时契约](../orchestration/README.md)和 [TUI 操作](../tui/README.md)

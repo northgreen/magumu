@@ -54,10 +54,10 @@ async fn external_highlight_projection_retains_file_numbers_and_syntax_styles()
     let highlighter = magumu_syntax_engine::Highlighter::default();
     let document = magumu_tool_presenter::project_highlighted(
         magumu_tool_presenter::Request {
-            version: 2,
+            version: 1,
             mode: Mode::Compact,
             content_version: "returned-source".into(),
-            execution: source,
+            execution: wire::execution_view(&source).unwrap(),
         },
         move |code, language| highlighter.code(code, language),
     )

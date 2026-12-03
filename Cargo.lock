@@ -548,13 +548,6 @@ name = "composition_dual_components"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
-]
-
-[[package]]
-name = "composition_dual_components_module"
-version = "0.1.0"
-dependencies = [
- "composition_dual_components",
  "composition_native",
 ]
 
@@ -2126,11 +2119,14 @@ dependencies = [
  "magumu_knowledge",
  "magumu_mcp",
  "magumu_mcp_protocol",
+ "magumu_orchestration",
  "magumu_tool_presenter",
+ "magumu_tools_provider",
  "magumu_tui",
  "proptest",
  "reqwest 0.12.28",
  "rusqlite",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -2157,7 +2153,7 @@ dependencies = [
  "image",
  "libc",
  "magumu_acp_protocol",
- "magumu_agent",
+ "magumu_orchestration",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2175,7 +2171,7 @@ dependencies = [
  "composition_native",
  "futures-util",
  "magumu_acp_protocol",
- "magumu_agent",
+ "magumu_orchestration",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2187,41 +2183,22 @@ name = "magumu_acp_protocol"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
- "magumu_agent",
+ "magumu_orchestration",
 ]
 
 [[package]]
 name = "magumu_agent"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "composition_compat",
- "composition_config",
  "composition_host",
- "composition_lua",
- "composition_native",
  "core",
  "futures-util",
- "httpdate",
- "image",
- "jsonschema",
- "magumu_knowledge",
- "magumu_vcs_provider",
- "nix 0.30.1",
  "proptest",
- "regex",
- "reqwest 0.12.28",
- "schemars 1.2.3",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tempfile",
  "tokio",
  "tokio-util",
- "tracing",
- "tracing-core",
- "tracing-subscriber 0.3.23",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -2254,17 +2231,10 @@ name = "magumu_document_formats"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_native",
  "magumu_document_reader",
  "proptest",
  "serde_yaml",
-]
-
-[[package]]
-name = "magumu_document_formats_module"
-version = "0.1.0"
-dependencies = [
- "composition_native",
- "magumu_document_formats",
 ]
 
 [[package]]
@@ -2316,12 +2286,13 @@ dependencies = [
  "composition_compat",
  "composition_config",
  "composition_host",
+ "composition_native",
  "futures-util",
  "http",
  "image",
  "libc",
- "magumu_agent",
  "magumu_mcp_protocol",
+ "magumu_orchestration",
  "oauth2",
  "reqwest 0.13.5",
  "rmcp",
@@ -2337,21 +2308,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "magumu_mcp_module"
-version = "0.1.0"
-dependencies = [
- "composition_native",
- "magumu_mcp",
-]
-
-[[package]]
 name = "magumu_mcp_protocol"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
  "composition_host",
  "composition_native",
- "magumu_agent",
+ "magumu_orchestration",
  "reqwest 0.12.28",
  "schemars 1.2.3",
  "serde",
@@ -2360,6 +2323,67 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "magumu_model"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "composition_compat",
+ "composition_config",
+ "composition_host",
+ "core",
+ "futures-util",
+ "httpdate",
+ "magumu_agent",
+ "nix 0.30.1",
+ "proptest",
+ "regex",
+ "reqwest 0.12.28",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "magumu_orchestration"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "composition_compat",
+ "composition_config",
+ "composition_host",
+ "composition_lua",
+ "composition_native",
+ "core",
+ "futures-util",
+ "image",
+ "jsonschema",
+ "magumu_agent",
+ "magumu_knowledge",
+ "magumu_model",
+ "magumu_tools_provider",
+ "magumu_vcs_provider",
+ "nix 0.30.1",
+ "proptest",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber 0.3.23",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2393,7 +2417,7 @@ version = "0.1.0"
 dependencies = [
  "composition_compat",
  "composition_native",
- "magumu_agent",
+ "magumu_orchestration",
  "magumu_tui",
  "ratatui",
  "serde",
@@ -2406,7 +2430,6 @@ version = "0.1.0"
 dependencies = [
  "composition_compat",
  "libc",
- "magumu_agent",
  "serde",
  "serde_json",
  "tokio",
@@ -2418,8 +2441,36 @@ version = "0.1.0"
 dependencies = [
  "composition_compat",
  "composition_native",
+ "magumu_orchestration",
  "magumu_syntax_engine",
  "magumu_tool_presenter",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "magumu_tools_provider"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_config",
+ "composition_host",
+ "composition_native",
+ "core",
+ "image",
+ "jsonschema",
+ "magumu_agent",
+ "nix 0.30.1",
+ "proptest",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "unicode-segmentation",
+ "url",
 ]
 
 [[package]]
@@ -2437,12 +2488,13 @@ dependencies = [
  "futures-util",
  "image",
  "libc",
- "magumu_agent",
  "magumu_diagram_protocol",
  "magumu_i18n",
+ "magumu_orchestration",
  "magumu_syntax_engine",
  "magumu_theme_module",
  "magumu_tool_presenter",
+ "magumu_tools_provider",
  "proptest",
  "pulldown-cmark",
  "ratatui",
@@ -2461,14 +2513,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "magumu_vcs_module"
-version = "0.1.0"
-dependencies = [
- "composition_native",
- "magumu_vcs_provider",
-]
-
-[[package]]
 name = "magumu_vcs_provider"
 version = "0.1.0"
 dependencies = [
@@ -2477,7 +2521,7 @@ dependencies = [
  "composition_native",
  "futures-util",
  "libc",
- "magumu_agent",
+ "magumu_tools_provider",
  "serde",
  "serde_json",
  "tempfile",

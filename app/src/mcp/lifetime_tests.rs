@@ -19,7 +19,8 @@ impl Fake {
     pub async fn request(
         &self,
         request: Request,
-    ) -> composition_compat::Result<magumu_agent::Result<Response>> {
+    ) -> composition_compat::Result<magumu_orchestration::Result<Response>>
+    {
         match request {
             Request::Pump | Request::AuditPump => {
                 self.state.entered.set(self.state.entered.get() + 1);

@@ -1,5 +1,5 @@
 //! 用量显示只消费冻结ContextUsage，禁止界面重新计数或构建请求。
-use magumu_agent::{ContextUsage, ContextUsagePart, Id, Snapshot};
+use magumu_orchestration::{ContextUsage, ContextUsagePart, Id, Snapshot};
 
 /// 冻结用量的来源身份；与显示语言分离。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

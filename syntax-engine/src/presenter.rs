@@ -4,7 +4,7 @@ use composition_compat::{Component, component_interface};
 
 /// 正式只读工具展示器，着色缓存由实例拥有并随退役释放。
 #[derive(Default, Component)]
-#[component(portable, input_name = "ui.tool_presenter.inputs")]
+#[component(portable, input_name = "ui.execution_presenter.inputs")]
 pub struct ToolPresenter {
     #[state]
     highlighter: Highlighter,
@@ -12,8 +12,8 @@ pub struct ToolPresenter {
 
 #[component_interface(
     namespace = "ui",
-    name = "tool_presenter",
-    version = 2,
+    name = "execution_presenter",
+    version = 1,
     portable
 )]
 impl ToolPresenter {

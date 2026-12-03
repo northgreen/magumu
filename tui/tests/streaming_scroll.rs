@@ -1,5 +1,5 @@
 use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -13,7 +13,7 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,
@@ -51,7 +51,7 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                     id: 500,
                     agent,
                     task: 501,
-                    subject: magumu_agent::ExecutionSubject::Task(501),
+                    subject: magumu_orchestration::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),

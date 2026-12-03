@@ -1,5 +1,6 @@
 //! 真正的Coordinator四agent/四Run：本地Model保持生成，取消一项并正常完成其余三项
-use magumu_agent::*;
+use magumu::configuration::Config;
+use magumu_orchestration::*;
 use std::{
     cell::Cell, collections::BTreeMap, path::Path, rc::Rc, time::Duration,
 };
@@ -70,7 +71,7 @@ impl Agents {
         config.max_per_model = 4;
         let client = start_in_application(
             app.clone(),
-            config,
+            config.agent,
             BTreeMap::from([("demo".into(), model)]),
             Tools::in_application(app.clone()),
             Journal::memory(),

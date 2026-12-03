@@ -2,7 +2,7 @@
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
 mod common;
-use magumu_agent::{ModelEvent, ScriptedModel};
+use magumu_orchestration::{ModelEvent, ScriptedModel};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -31,15 +31,15 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let app = magumu_agent::Application::new();
+            let app = magumu_orchestration::Application::new();
             app.start().await.unwrap();
-            let client = magumu_agent::start_in_application(
+            let client = magumu_orchestration::start_in_application(
                 app.clone(),
-                magumu_agent::Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::new(),
-                magumu_agent::Tools::in_application(app.clone()),
-                magumu_agent::Journal::memory(),
-                magumu_agent::Snapshot::default(),
+                magumu_orchestration::Tools::in_application(app.clone()),
+                magumu_orchestration::Journal::memory(),
+                magumu_orchestration::Snapshot::default(),
             )
             .unwrap();
             client.snapshot().await.unwrap();
@@ -90,7 +90,7 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
 #[tokio::test]
 async fn overlapping_modules_keep_connection_local_publications() {
     use magumu_acp_protocol::ByteTransport;
-    use magumu_agent::module_capabilities::coordinator::{
+    use magumu_orchestration::module_capabilities::coordinator::{
         self, CoordinatorClient,
     };
     use tokio_util::compat::{
@@ -99,15 +99,15 @@ async fn overlapping_modules_keep_connection_local_publications() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let app = magumu_agent::Application::new();
+            let app = magumu_orchestration::Application::new();
             app.start().await.unwrap();
-            let client = magumu_agent::start_in_application(
+            let client = magumu_orchestration::start_in_application(
                 app.clone(),
-                magumu_agent::Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::new(),
-                magumu_agent::Tools::in_application(app.clone()),
-                magumu_agent::Journal::memory(),
-                magumu_agent::Snapshot::default(),
+                magumu_orchestration::Tools::in_application(app.clone()),
+                magumu_orchestration::Journal::memory(),
+                magumu_orchestration::Snapshot::default(),
             )
             .unwrap();
             client.snapshot().await.unwrap();
@@ -196,13 +196,14 @@ async fn scenario() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("proof.txt"), "local proof").unwrap();
-    let application = magumu_agent::Application::new();
+    let application = magumu_orchestration::Application::new();
     application.start().await.unwrap();
-    let tools = magumu_agent::Tools::in_application(application.clone());
+    let tools =
+        magumu_orchestration::Tools::in_application(application.clone());
     let _registrations = tools.builtins().unwrap();
     let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
         Ok(vec![
-            ModelEvent::Call(magumu_agent::ToolCall {
+            ModelEvent::Call(magumu_orchestration::ToolCall {
                 id: "read".into(),
                 name: "fs.read".into(),
                 arguments: serde_json::json!({"path":"proof.txt"}),
@@ -213,13 +214,13 @@ async fn scenario() {
             ModelEvent::Text("ACP真实回复".into()),
             ModelEvent::Finished,
         ]),
-    ])))) as Rc<dyn magumu_agent::Model>;
+    ])))) as Rc<dyn magumu_orchestration::Model>;
     let journal_path = root.path().join("journal.jsonl");
     let (journal, snapshot) =
-        magumu_agent::Journal::open(&journal_path).unwrap();
-    let client = magumu_agent::start_in_application(
+        magumu_orchestration::Journal::open(&journal_path).unwrap();
+    let client = magumu_orchestration::start_in_application(
         application.clone(),
-        magumu_agent::Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("test".into(), model)]),
         tools,
         journal,
@@ -342,7 +343,7 @@ async fn scenario() {
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
     let (_journal, recovered) =
-        magumu_agent::Journal::open(&journal_path).unwrap();
+        magumu_orchestration::Journal::open(&journal_path).unwrap();
     assert_eq!(recovered.runs.len(), 1);
     assert!(recovered.sessions.values().any(|session| {
         session

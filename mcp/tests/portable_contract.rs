@@ -59,12 +59,12 @@ fn prompt_request_and_material_response_keep_known_owned_fields() {
 }
 #[test]
 fn unknown_sdk_byte_counters_remain_none_and_real_zero_remains_zero() {
-    let progress = magumu_agent::network_audit::Progress {
+    let progress = magumu_orchestration::network_audit::Progress {
         sent_bytes: None,
         received_bytes: Some(0),
         ..Default::default()
     };
-    let decoded = magumu_agent::network_audit::Progress::from_value(
+    let decoded = magumu_orchestration::network_audit::Progress::from_value(
         progress.into_value().unwrap(),
     )
     .unwrap();

@@ -5,7 +5,7 @@ use composition_native::{
     sdk::{Host, Module, NativeEffect},
     typed::NativeValue,
 };
-use magumu_agent::{ModelEvent, TokenInput};
+use magumu_orchestration::{ModelEvent, TokenInput};
 use magumu_tui::{
     SlashCommand,
     components::{action_registry, command_registry},
@@ -44,7 +44,10 @@ fn action(id: &str, parameters: Shape) -> action_registry::Descriptor {
         types: BTreeMap::new(),
     }
 }
-async fn activate_scene(host: Host, mut args: Vec<Wire>) -> Result<NativeEffect, String> {
+async fn activate_scene(
+    host: Host,
+    mut args: Vec<Wire>,
+) -> Result<NativeEffect, String> {
     let desktop = capability(args.remove(0))?;
     let actions = capability(args.remove(0))?;
     let highlights = capability(args.remove(0))?;
@@ -65,12 +68,14 @@ async fn activate_scene(host: Host, mut args: Vec<Wire>) -> Result<NativeEffect,
         )
         .await?,
     )?;
-    let handler = host.object(action_registry::handler_contract(), |_, _, mut args| {
-        Box::pin(async move {
-            let _invocation = action_registry::Invocation::from_wire(args.remove(0))?;
-            Ok(NativeEffect::read(Wire::String("NativeNodeClicked".into())))
-        })
-    })?;
+    let handler =
+        host.object(action_registry::handler_contract(), |_, _, mut args| {
+            Box::pin(async move {
+                let _invocation =
+                    action_registry::Invocation::from_wire(args.remove(0))?;
+                Ok(NativeEffect::read(Wire::String("NativeNodeClicked".into())))
+            })
+        })?;
     host.call(
         actions,
         "register",
@@ -140,17 +145,21 @@ async fn activate_panel(
     let handler = host.object(contract, move |host, _, mut args| {
         Box::pin(async move {
             if keys {
-                let _invocation = action_registry::Invocation::from_wire(args.remove(0))?;
+                let _invocation =
+                    action_registry::Invocation::from_wire(args.remove(0))?;
             } else {
-                let _invocation = command_registry::Invocation::from_wire(args.remove(0))?;
+                let _invocation =
+                    command_registry::Invocation::from_wire(args.remove(0))?;
             }
             update(&host, buffer, "NATIVE_COMMAND_VERSION").await?;
             let reply = if keys {
                 Wire::String("NativeCommandComplete".into())
             } else {
-                Ok::<_, magumu_agent::Error>(command_registry::Execution::Notice(
-                    "NativeCommandComplete".into(),
-                ))
+                Ok::<_, magumu_orchestration::Error>(
+                    command_registry::Execution::Notice(
+                        "NativeCommandComplete".into(),
+                    ),
+                )
                 .into_wire()?
             };
             Ok(NativeEffect::read(reply))
@@ -178,7 +187,9 @@ async fn activate_panel(
         });
         host.call(buffer, "keymap", vec![config.into_wire()?])
             .await?;
-        let window = capability(host.call(buffer, "window", vec![Wire::Bool(false)]).await?)?;
+        let window = capability(
+            host.call(buffer, "window", vec![Wire::Bool(false)]).await?,
+        )?;
         host.call(window, "focus", vec![]).await?;
     } else {
         let spec = SlashCommand {
@@ -189,36 +200,67 @@ async fn activate_panel(
             shortcut: None,
             generation: 0,
         };
-        host.call(registry, "register", vec![spec.into_wire()?, handler.clone()])
-            .await?;
+        host.call(
+            registry,
+            "register",
+            vec![spec.into_wire()?, handler.clone()],
+        )
+        .await?;
         register_argument(&host, registry, handler).await?;
         host.call(buffer, "open", vec![Wire::Bool(false)]).await?;
     }
     Ok(NativeEffect::read(Wire::Null))
 }
-async fn register_argument(host: &Host, registry: u64, handler: Wire) -> Result<(), String> {
-    use magumu_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity};
+async fn register_argument(
+    host: &Host,
+    registry: u64,
+    handler: Wire,
+) -> Result<(), String> {
+    use magumu_tui::command_syntax::{
+        ArgumentKind, ArgumentSpec, CommandSyntax, Entity,
+    };
     let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required(
-        "原生值", ArgumentKind::Entity(Entity::Custom("late-native".into())),
+        "原生值",
+        ArgumentKind::Entity(Entity::Custom("late-native".into())),
     )]);
-    let spec = SlashCommand { name: "/native-argument".into(), usage: syntax.usage(),
-        syntax, description: "晚编译原生参数候选".into(), shortcut: None, generation: 0 };
-    let completer = host.object(command_registry::ArgumentCompleter::contract(), |_, _, mut args| {
-        Box::pin(async move {
-            let input = command_registry::CompleteInput::from_wire(args.remove(0))?;
-            let values = vec![command_registry::CompleteValue { revision: 1,
-                value: "native value".into(), label: "原生值".into(),
-                description: format!("晚编译 · {}", input.parameter) }];
-            Ok(NativeEffect::read(Ok::<_, magumu_agent::Error>(values).into_wire()?))
-        })
-    })?;
-    host.call(registry, "register_completed", vec![spec.into_wire()?, handler, completer]).await?;
+    let spec = SlashCommand {
+        name: "/native-argument".into(),
+        usage: syntax.usage(),
+        syntax,
+        description: "晚编译原生参数候选".into(),
+        shortcut: None,
+        generation: 0,
+    };
+    let completer = host.object(
+        command_registry::ArgumentCompleter::contract(),
+        |_, _, mut args| {
+            Box::pin(async move {
+                let input =
+                    command_registry::CompleteInput::from_wire(args.remove(0))?;
+                let values = vec![command_registry::CompleteValue {
+                    revision: 1,
+                    value: "native value".into(),
+                    label: "原生值".into(),
+                    description: format!("晚编译 · {}", input.parameter),
+                }];
+                Ok(NativeEffect::read(
+                    Ok::<_, magumu_orchestration::Error>(values).into_wire()?,
+                ))
+            })
+        },
+    )?;
+    host.call(
+        registry,
+        "register_completed",
+        vec![spec.into_wire()?, handler, completer],
+    )
+    .await?;
     Ok(())
 }
 fn module() -> Module {
     let model = std::env::var("FIXTURE_KIND").unwrap_or_default() == "model";
     let descriptor = if model {
-        magumu_agent::components::model::contract("demo")
+        magumu_orchestration::components::model::contract("demo")
     } else {
         Contract {
             interface: id("late", "panel", 1),
@@ -262,7 +304,9 @@ fn module() -> Module {
         Box::pin(async move {
             match name.as_str() {
                 "activate_scene" => activate_scene(host, args).await,
-                "activate" | "activate_keys" => activate_panel(host, name, args).await,
+                "activate" | "activate_keys" => {
+                    activate_panel(host, name, args).await
+                }
                 "tokens" => {
                     let input = TokenInput::from_wire(args.remove(0))?;
                     let size = match input {
@@ -272,7 +316,10 @@ fn module() -> Module {
                     Ok(NativeEffect::read(Wire::Unsigned(size as u64)))
                 }
                 "generate" => {
-                    let _request = magumu_agent::ModelRequest::from_wire(args.remove(0))?;
+                    let _request =
+                        magumu_orchestration::ModelRequest::from_wire(
+                            args.remove(0),
+                        )?;
                     let observer = capability(args.remove(0))?;
                     for event in [
                         ModelEvent::Text("NATIVE_MODEL_VERSION".into()),
@@ -281,11 +328,14 @@ fn module() -> Module {
                         let reply = host
                             .call(observer, "push", vec![event.into_wire()?])
                             .await?;
-                        Result::<(), magumu_agent::Error>::from_wire(reply)?
-                            .map_err(|error| error.to_string())?;
+                        Result::<(), magumu_orchestration::Error>::from_wire(
+                            reply,
+                        )?
+                        .map_err(|error| error.to_string())?;
                     }
                     Ok(NativeEffect::read(
-                        Ok::<(), magumu_agent::Error>(()).into_wire()?,
+                        Ok::<(), magumu_orchestration::Error>(())
+                            .into_wire()?,
                     ))
                 }
                 _ => Err("unknown method".into()),

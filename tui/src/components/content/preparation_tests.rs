@@ -1,6 +1,6 @@
 //! 准备与core投影之间更新正文/提供者时，不得把源码回退缓存成稳定历史。
 use super::*;
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::collections::BTreeMap;
 
 const DIAGRAM: &str =
@@ -15,7 +15,7 @@ async fn verify() {
     let application = Application::new();
     let client = start_in_application(
         application.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(application.clone()),
         Journal::memory(),

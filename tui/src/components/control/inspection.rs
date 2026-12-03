@@ -1,6 +1,6 @@
 //! 只读检视的异步命令路径；等待期间不持有Desktop借用，返回后复核原目标。
 use super::*;
-use magumu_agent::{
+use magumu_orchestration::{
     ContextInspectionRequest, Result,
     components::inspection::InspectionServiceClient,
 };
@@ -77,13 +77,15 @@ pub(super) async fn execute(
         .application
         .scope(
             "ui.inspect_context",
-            vec![magumu_agent::components::inspection::INTERFACE.into()],
+            vec![
+                magumu_orchestration::components::inspection::INTERFACE.into(),
+            ],
         )
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     let result = async {
         let object = scope
-            .require(magumu_agent::components::inspection::INTERFACE)
+            .require(magumu_orchestration::components::inspection::INTERFACE)
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?;
         let inspector = InspectionServiceClient::new(object, scope.context())

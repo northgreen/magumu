@@ -1,5 +1,5 @@
-use magumu_agent::vcs::{Backend, Failure, Kind, RepositoryBackend, Workspace};
-use magumu_vcs_provider::ProcessBackend;
+use magumu_tools_provider::vcs::{Failure, Kind, Workspace};
+use magumu_vcs_provider::{Backend, ProcessBackend, RepositoryBackend};
 use std::{path::Path, process::Command, rc::Rc};
 use tokio_util::sync::CancellationToken;
 

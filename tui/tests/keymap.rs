@@ -1,4 +1,4 @@
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings, Ui, key_action,
     keymap::{

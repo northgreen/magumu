@@ -2,9 +2,15 @@
 //! 注册者必须持有宿主签发的只读工具绑定，不能只凭工具名冒充；不向UI授予execute能力
 pub mod bindings;
 mod defaults;
+mod legacy;
 mod official;
 mod preparation;
 mod registration;
+// 同源外围协议同时编译入本地宿主与正式动态入口，避免第二份领域 Shape。
+#[cfg(test)]
+mod projection_tests;
+#[path = "../../../tool-presenter-module/src/wire.rs"]
+pub mod wire;
 #[cfg(test)]
 use super::document::Document;
 use super::document::{DocumentExt, NativeBlock};
@@ -13,17 +19,15 @@ use composition_compat::{
     ObjectRef, TypedEffect, Value, component_interface,
 };
 use composition_host::Application;
-use magumu_agent::{Error, Result, ToolExecution};
+use magumu_orchestration::{Error, Result, ToolExecution};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
 /// 工具展示器目录接口，不授予工具execute能力
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
-pub use magumu_tool_presenter::{
-    Mode, Registration, Request, ToolPresenter, ToolPresenterClient,
-    ToolPresenterInputs,
-};
+pub use legacy::{ToolPresenter, ToolPresenterClient, ToolPresenterInputs};
+pub use wire::{Mode, Registration, Request};
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -194,8 +198,10 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 fn bridge(error: impl std::fmt::Display) -> Error {
     Error::Protocol(format!("工具展示：{error}"))
 }
-async fn catalog(app: &Application) -> Result<Vec<magumu_agent::ToolSpec>> {
-    let name = magumu_agent::components::catalog::INTERFACE;
+async fn catalog(
+    app: &Application,
+) -> Result<Vec<magumu_orchestration::ToolSpec>> {
+    let name = magumu_orchestration::components::catalog::INTERFACE;
     let scope = app
         .scope_root("ui.presenter-catalog", vec![name.into()])
         .await
@@ -203,7 +209,7 @@ async fn catalog(app: &Application) -> Result<Vec<magumu_agent::ToolSpec>> {
     let result = async {
         let object = scope.require(name).await.map_err(bridge)?;
         let client =
-            magumu_agent::components::catalog::CatalogServiceClient::new(
+            magumu_orchestration::components::catalog::CatalogServiceClient::new(
                 object,
                 scope.context(),
             )

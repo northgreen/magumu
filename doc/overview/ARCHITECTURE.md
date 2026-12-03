@@ -1,163 +1,185 @@
 # 系统架构
 
-读者：已经跑过根 README 的“五分钟”，准备理解代码或做跨目录改动的人。
-读完后应能回答三个问题：系统分成哪几层，一次请求经过哪些组件，改动应该落在哪一层。
+读者：已经运行应用，准备理解执行链或做跨目录改动的人。
+本文说明各层拥有的状态、一次执行的确认边界和扩展位置。架构基准：2026-12-03。
+术语见 [CONCEPTS.md](CONCEPTS.md)，完整 33 包清单见 [REPO_MAP.md](REPO_MAP.md)。
 
-前置阅读：[CONCEPTS.md](CONCEPTS.md) 的术语表、[REPO_MAP.md](REPO_MAP.md) 的目录职责。
+## 1. 分层与所有者
 
-## 1. 系统边界
+Magumu 将最小执行循环与应用策略分开。组件通过同一个
+`composition_host::Application` 装配，调用沿 core 的作用域、所有权和代次管理执行。
 
-Magumu 是一个本地多 agent 编码运行时。它把模型、工具、权限、持久历史和界面放进
-同一个可组合应用，并允许组件以 Rust、Lua 或原生动态库三种方式部署。
-
-运行形态：
-
-- `magumu`：主程序，包含全屏 TUI 与无界面模式。
-- `magumu-diagram-worker`：独立的 Mermaid 布局进程，由 TUI 按需启动。
-- 原生模块：`.so`/`.dylib`/`.dll`，通过稳定 C ABI 加载，享受受管代码租约。
-- Lua 组件：由 `composition_language_lua` 动态库提供解释器，脚本在宿主线程内执行。
-- ACP 外部 agent：由 `acp` 后端按协议启动的子进程，作为完整执行后端接入。
-
-组件按“可信进程内代码”处理。项目来源、组件清单和凭据分别经过宿主信任审查。
-
-## 2. 分层
-
-| 层 | 目录 | 职责 |
+| 层 | 目录 / 包 | 拥有的职责 |
 |---|---|---|
-| 组合内核 | `core/` | Component/Activation、Context、Effect/Undo、Scope、代次、清理与故障状态 |
-| 契约与配置 | `compat/`、`config/` | 语言无关的接口、值、对象、可调用句柄；严格 JSONC、Schema、合并与绑定 |
-| 宿主 | `host/` | `Application` 组合根、服务装配、调用作用域、配置与所有权权威 |
-| 语言与模块 | `compat-native/`、`compat-lua/`、`language-lua/` | 稳定 C ABI、嵌入式 LuaJIT、可独立发行的语言后端 |
-| 业务运行时 | `agent/`、`knowledge/`、`vcs-provider/`、`mcp/`、`acp/`、`document-reader/`、`syntax-engine/`、`tool-presenter/`、`i18n/` | 角色与工具循环、上下文、知识、版本控制、协议边缘、文档读取、语法与展示 |
-| 界面与应用 | `tui/`、`app/` | Buffer/Window/Tab 客户端、CLI、配置目录、来源信任、日志、装配与关闭 |
-| 发行模块 | `*-module/`、`theme-module/` | 薄 cdylib 入口，把业务组件导出为动态模块 |
+| 组合内核 | `core/` / `core` | 组件激活、Context、Effect/Undo、Scope、代次和清理 |
+| 契约与配置基础 | `compat/`、`compat-macros/`、`config/` | 可移植值、接口生成、受管对象、PathValue、严格 JSONC 和 Schema 基础设施 |
+| 宿主 | `host/` / `composition_host` | Application、装配、调用作用域和所有权权威 |
+| 部署后端 | `compat-native/`、`compat-lua/`、`language-lua/` | C ABI、代码租约与 Lua 语言后端 |
+| 最小执行内核 | `agent/` / `magumu_agent` | 消息、调用、模型事件、Loop、Facts、取消与 MemorySession |
+| 外围编排 | `orchestration/` / `magumu_orchestration` | 任务、角色、权限求值、审批、调度、上下文、历史与 Actor |
+| 模型领域 | `model/` / `magumu_model` | 中立受管模型、Provider/Model 设置、目录、凭据、HTTP 编解码和网络审计 |
+| 工具领域 | `tools-provider/` / `magumu_tools_provider` | 默认工具合同；runtime 下的文件、进程、附件、LSP 与 Lua 实现 |
+| 独立业务组件 | `knowledge/`、`mcp/`、`acp/`、`vcs-provider/` 等 | 知识存储、协议边缘与可替换服务 |
+| 界面 | `tui/` / `magumu_tui` | Buffer/Window/Tab、主题、平台剪贴板、按键与渲染 |
+| 应用 | `app/` / `magumu` | CLI、完整 Config、来源信任、日志、最终装配和关闭 |
 
-依赖方向保持单向：`core` 提供内核；`compat` 与 `config` 建立在 `core` 之上；
-`host` 组合两者；`agent`、`tui`、`knowledge` 等业务层使用 `host`；
-`app` 装配全部业务层并拥有进程入口。协议 crate（`*-protocol/`）只放 DTO，
-供宿主与模块共享。
-
-## 3. 进程与执行模型
-
-主程序使用单线程 Tokio 运行时加 `LocalSet`：
-
-- 模型、工具、Lua 和宿主装配都可以持有 `Rc` 等非 `Send` 对象。
-- 模型请求和工具执行在 `LocalSet` 内异步等待，协调器不阻塞在会反向请求授权的服务上。
-- TUI 与 agent 共享同一个 `Application`，界面状态由 `Desktop` 单写者管理，
-  业务状态由 `Coordinator` 单写者管理。
-
-跨出单线程的边界：
-
-- 原生模块通过 C ABI 加载，调用经兼容层串行化，卸载等待代码租约和真实排空。
-- 阻塞文件、进程与资源采样操作进入受管阻塞池，协作式取消后仍等待真实收尾。
-- Mermaid 布局在独立 worker 进程执行，主进程只处理协议和渲染结果。
-- ACP 外部 agent 是独立子进程，stdio 连接由 `acp` 后端管理。
-
-## 4. 一次对话的生命周期
+核心依赖方向：
 
 ```mermaid
-sequenceDiagram
-    participant T as TUI/CLI
-    participant C as Coordinator
-    participant J as Journal
-    participant W as Worker
-    participant X as Context
-    participant M as Adapter
-    participant P as Provider
-    T->>C: Command::SendMessage
-    C->>C: 校验角色、模型、租约与预算
-    C->>J: 提交检查点
-    C->>W: 启动 Run
-    W->>X: project(Projection)
-    X-->>W: 稳定前缀与当前输入
-    W->>M: generate(ModelRequest)
-    M->>P: HTTP/SSE
-    P-->>M: 分片、工具调用、usage
-    M-->>W: ModelEvent
-    W->>W: 工具批次与权限复核
-    W-->>C: 事件、完成事实、请求快照
-    C->>J: 提交检查点
-    C-->>T: Snapshot 与事件
+flowchart TD
+    app --> tui
+    app --> orchestration
+    app --> model
+    app --> tools[tools-provider]
+    tui --> orchestration
+    orchestration --> agent
+    orchestration --> model
+    orchestration --> tools
+    orchestration --> knowledge
+    model --> agent
+    tools --> agent
 ```
 
-展开说明：
+箭头从消费者指向依赖。图中省略各层对 core/compat/host/config 等基础设施的直接依赖。
+`agent` 保持独立于任务、权限、磁盘历史和供应商实现；`model` 保持独立于
+`orchestration`、`tools-provider` 和 `knowledge`。`knowledge` 独立于 `agent`，
+工具展示器以 compat 契约接收展示数据。TUI 的图形进程边界使用 `diagram-protocol`。
+实际依赖清单以各包 `Cargo.toml` 为准。
 
-1. **输入**：TUI 把斜杠命令或普通文本转成 `Command`，经有界通道提交给 `Client`。
-   空闲时普通文本创建 `ConversationTurn`；活动 Run 中进入 FIFO 插话队列。
-2. **裁决**：`Coordinator` 是业务状态唯一写者。它校验角色、模型、任务修订、
-   执行租约和预算，然后写入 Journal 检查点。
-3. **调度**：`Scheduler` 在全局和单模型限额内选择可运行的 agent，
-   在协调器之外启动 `Worker`；不同 agent 可以并行，同一 agent 同时只有一个前台主体。
-4. **上下文**：`Context` 按预算把原始消息物化为稳定前缀与当前输入。
-   自动压缩、Historian 和显式重建都走同一套来源与修订校验。
-5. **模型**：`ModelService` 取得 Provider 并发槽和持久费用准入，`Adapter`
-   打开受管客户端并发送请求。凭据在首次真实 HTTP 前获取，事件经观察者流回 Worker。
-6. **工具**：模型返回工具调用后，Worker 按批次准备，检查实时角色、权限、
-   委派上限、工作区锁和注册代次，再执行。只读且声明可并行的工具最多四个并行。
-7. **提交**：工具结果、助手消息、usage 和终态先形成事实，再由 Coordinator
-   校验身份并写检查点；TUI 收到 Snapshot 和事件后更新界面副本。
-8. **取消与关闭**：暂停、取消、交接和关闭都按合作式排空处理。
-   旧 Run 停止后才转移执行权；关闭等待已接受的工作收尾，再退役组件树。
+## 2. 最小执行循环
 
-## 5. 状态与持久化
+`Loop::run(Input, Services, Control)` 返回 `Outcome`。服务由外围签发，
+调用使用宏生成的受管接口：
 
-| 状态 | 位置 | 说明 |
-|---|---|---|
-| 业务历史 | Journal JSONL | 原始消息、任务、Run、审批、请求快照；32 MiB 后原子压缩冗余旧检查点 |
-| 项目知识 | SQLite | `knowledge` 组件拥有，保存事实、note、primer 与维护记录 |
-| 附件 | 用户状态目录 | 图片与工具输出，按引用和摘要管理 |
-| 配置 | `--config` 或平台配置目录 | 严格 JSONC；`components` 声明动态装配 |
-| 指令与技能 | 全局目录、项目 `.magumu/`、批准根 | 来源快照在启动或重载时冻结 |
-| 网络审计 | `network-audit/` | 默认保存脱敏元数据；内容采集按配置开启 |
-| 诊断日志 | 平台状态目录 `logs/` | 与业务历史分离，按大小轮转 |
+- `TurnSource` 根据 `Cursor` 准备 `PreparedTurn`，或结束执行；候选、预算和重准备策略归外围。
+- `Model` 消费中立请求并产生模型事件；工具定义与内容使用内核数据类型。
+- `ToolExecutor` 准备调用并执行，携带固定工具代次及并行约束。
+- `Facts` 记录事实并返回 `Sequence`，确认操作返回实际确认上界 `Receipt`。
+- `Events` 承载等待、增量和进度反馈；`Control` 区分停止新准入与强取消。
 
-运行 `--memory` 时 Journal 留在内存；知识库仍按配置使用独立 SQLite。
-日志、审计和业务历史是三套独立存储，清理其中一套不影响另外两套。
+循环的四类事实为 `RequestPrepared`、`ModelCompleted`、`ToolBatchCompleted`、`Drained`。
+等待、正文增量和进度属于瞬时事件。事实键相同且内容相同的写入幂等；内容冲突显式失败。
+序号验证覆盖 owner、epoch、execution 和真实签发范围。
 
-## 6. 信任与权限
+执行顺序具有明确屏障：
 
-- **项目来源**：项目配置、指令、技能和预设来自工作区时，装配前需要信任审查。
-  批准可以只对本次、记住当前 worktree，或保持受限。
-- **组件**：动态组件清单在加载前核对目标、接口、哈希和代码租约；
-  “全产品”权限需要显式批准，普通扩展只获得清单声明的能力。
-- **角色与工具**：角色白名单决定模型可见工具，实时权限规则决定实际执行。
-  YOLO 只替代询问，不绕过角色、工作区锁或租约。
-- **凭据**：环境引用、用户直接值和可信 argv 三种来源；值只驻留有界内存，
-  日志与错误出口按最长优先脱敏。
-- **网络审计**：每次真实 HTTP 独立记录，默认只保存路由、状态和字节数；
-  `required` 模式下记录失败会阻止发送。
-- **操作系统边界**：进程工具使用显式程序与参数数组，取消时回收进程树；
-  进程内原生组件按可信代码处理，文件与网络的隔离依赖权限规则和调用方约束。
+1. 请求事实确认后调用模型。
+2. 助手输出及调用确认后准入工具。
+3. 工具全部排空，按原调用顺序形成配对结果并确认后，准备下一轮。
+4. 执行 Scope 排空后记录 `Drained`；外围确认业务终态后对外完成。
 
-## 7. 扩展点
+任一实际调用工具要求串行，整批采用串行模式。异常模型终态保留部分正文与调用，
+工具准入停止并留下拒绝回执。存储失败阻止后续准入，显式错误保留失败序号；
+已开始写入由 owner 排空。恢复依靠已确认事实，工具副作用重放需要显式决策。
 
-| 想扩展 | 入口 | 指南 |
-|---|---|---|
-| 配置字段 | 所属组件的 `Settings` 类型与 `app/src/configuration/catalog.rs` | [ADD_CONFIG_FIELD](../guides/ADD_CONFIG_FIELD.md) |
-| 模型协议 | `agent/src/components/adapter.rs` 的 `api.adapter_*/v8` | [ADD_PROVIDER_ADAPTER](../guides/ADD_PROVIDER_ADAPTER.md) |
-| 工具 | `agent/src/tools.rs` 的 `ToolSpec`、`Tool`、`Tools::register` | [ADD_TOOL](../guides/ADD_TOOL.md) |
-| TUI 命令与界面 | `ui.commands/v3`、`ui.actions/v3`、Buffer/Window 框架 | [ADD_TUI_SURFACE](../guides/ADD_TUI_SURFACE.md) |
-| 组件或语言 | `*_module` cdylib、`distribution.json`、Lua/native 后端 | [doc/compat/COMPONENTS.md](../compat/COMPONENTS.md) |
-| 指令格式 | `document-reader` 协议与 `document-formats` 组件 | [document-formats/README.md](../../document-formats/README.md) |
-| wire 协议 | `agent/src/protocol`、`doc/agent/PROTOCOL.md`、`doc/compat-native/WIRE.md` | [EVOLVE_PROTOCOL](../guides/EVOLVE_PROTOCOL.md) |
-| 主题、语法、工具展示 | `theme-module/`、`syntax-engine/`、`tool-presenter/` | [doc/tui/THEMES.md](../tui/THEMES.md)、[doc/tui/TOOL_PRESENTERS.md](../tui/TOOL_PRESENTERS.md) |
+`MemorySession` 提供独立内存消息与事实确认实现，可直接装配最小循环：
 
-## 8. 代码导航
+```sh
+cargo run -p magumu_agent --example memory
+```
 
-| 任务 | 先看 |
+## 3. 外围 Actor 与一次应用执行
+
+`orchestration` 将应用身份、上下文和持久化接到内核服务。
+Actor 独占 Snapshot、审批、lease/revision、预算及候选提交；上下文构建、摘要和知识工作在 Actor 外执行。
+
+```mermaid
+flowchart TD
+    ui[TUI / CLI] --> client[Client]
+    client --> actor[Actor]
+    actor --> worker[调度与 Worker]
+    worker --> kernel[agent::Loop]
+    kernel --> turns[TurnSource：准备下一轮]
+    kernel --> model[模型受管服务]
+    kernel --> tools[工具受管执行]
+    kernel --> events[Events：瞬时反馈]
+    kernel --> facts[Facts：记录与确认]
+    facts --> actor
+    actor --> journal[Journal 检查点]
+    journal --> receipt[确认 Receipt]
+    receipt --> facts
+    actor --> snapshot[Snapshot]
+```
+
+普通输入在空闲时创建 `ConversationTurn`，忙时进入 FIFO 插话队列。
+显式 Task 另有目标、依赖和人工验收状态。Run 表示一次业务尝试，
+`ExecutionId` 表示内核执行身份，两者由外围映射。
+
+模型准备冻结角色、工具代次、上下文来源和预算。工具在授权等待及工作区锁之后，
+再次核验实时权限、父 ceiling、lease 和注册代次；Lua 准备完成后也执行复核。
+交接等待旧执行排空后转移租约。子回答等待外围终态 Receipt；完成路径避免等待自身。
+Journal 保持单写者，检查点确认构成持久化边界。
+
+## 4. 模型与工具边界
+
+### 模型
+
+`model/src/service.rs` 已声明受管 `Factory`、`Admission` 和 `Bindings`。
+工厂持有共享 HTTP 连接与 Provider 并发槽；首次及重试尝试携带显式准入能力。
+`AuditLink` 使用有界标量与 `TaggedId`，业务 Run/Task/子域身份由外围映射。
+HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存。
+
+旧应用模型接口、Adapter/Observer、业务 `ModelRequest` 和 wire 投影归
+`orchestration` 桥。既有 `agent.*` / `api.*` 协议名称属于公开身份，
+源码所在包与协议命名空间分别管理。
+
+TODO：源码冻结后复核 `orchestration/src/model_bridge/` 到中立模型服务的最终接线、
+每次尝试的费用准入、审计错误映射及 Adapter 合同投影；当前接口声明只证明边界存在。
+
+### 工具
+
+`tools-provider` 默认只提供数据和能力合同。`ToolSpec`、默认 `Rule`、
+文件错误、LSP/VCS 声明由工具领域拥有；策略匹配及审批裁决由外围拥有。
+开启 `runtime` 才装配文件、进程、附件、LSP 与 Lua 运行实现。
+
+`tools-provider/src/hosting.rs` 提供 `Factory`、固定代次 `Binding` 和
+LSP 生命周期合同。app 装配唯一附件存储并授予调用级能力，TUI 负责平台剪贴板读取。
+原生路径采用 `compat::path::PathValue`，保留原生字节或 UTF-16；异平台表达失败明确拒绝。
+
+TODO：源码冻结后复核 app 工厂签发、外围工具目录及 runtime 的完整消费链，
+包含撤权唤醒、锁后复核、进程树取消和 Scope 回收。
+
+## 5. Config 与 Schema
+
+完整 `Config` 位于 `app/src/configuration/application.rs`，聚合各领域设置。
+字段、默认值、中文说明和 Schema 由领域类型唯一声明，app Catalog 挂载同一来源。
+`AgentSettings` 只承载外围执行策略；模型/Provider 声明归 model，工具合同归
+tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-reader。
+
+用户应用与 Keymap 使用无版本 JSONC，支持行块注释和尾随逗号；
+严格拒绝重复键、未知字段、非法 null、根 `version` 和 `Provider.adapter_version`。
+机器发布物、HTTP 与 ABI 保持严格 JSON。配置来源路径在分层和绑定后继续保留。
+
+TODO：冻结后核对 Config、Catalog、Reader 和各所有者 Schema 的逐字段一致性，
+特别是目前仍经外围重导出的 LSP、网络审计及 Provider 设置。
+
+## 6. 部署与关闭
+
+主应用以单线程 Tokio 加 `LocalSet` 承载非 `Send` 对象。
+阻塞工作走受管执行设施，Mermaid 布局在独立 `magumu-diagram-worker` 中运行，
+ACP 外部后端通过独立 stdio 子进程接入。动态原生模块通过稳定 C ABI 加载，卸载等待代码租约排空。
+
+MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包 `module.rs` cdylib example。
+`composition_native` 只列为这些包的 dev-dependency。动态产物名称及 `modules/` 安装位置保持固定。
+内部 `app/distribution.json` 使用 format 2 与 `build_targets` 选择真实目标，
+发布 `release-manifest.json` 使用 format 1，只包含发布所需投影。
+具体命令见 [仓库地图](REPO_MAP.md#动态构建目标)。
+
+ApplicationRoot 拥有应用关闭权；关闭先停止新准入，再排空已接受调用、确认检查点并退役组件。
+业务 Journal、知识 SQLite、附件、网络审计和诊断日志各有自己的所有者与清理规则。
+
+## 7. 改动入口
+
+| 改动 | 所有者与入口 |
 |---|---|
-| 改一次模型请求或响应 | `agent/src/model.rs`、`agent/src/components/adapter.rs`、`doc/app/PROVIDERS.md` |
-| 改上下文或压缩 | `agent/src/context*`、`agent/src/runner/`、`doc/agent/CONTEXT.md` |
-| 改工具执行或权限 | `agent/src/tools/`、`agent/src/permission/`、`doc/agent/PERMISSIONS.md` |
-| 改任务与调度 | `agent/src/coordinator.rs`、`agent/src/scheduler.rs`、`doc/agent/TASKS.md` |
-| 改应用装配或来源 | `app/src/main.rs`、`app/src/sources/`、`app/AGENTS.md` |
-| 改窗口、按键或渲染 | `tui/src/framework/`、`tui/src/workspace/`、`doc/tui/KEYMAP.md` |
-| 改组件语义 | `core/src/`、`compat/src/`、`doc/compat/COMPONENTS.md` |
-| 改原生 ABI | `compat-native/src/`、`doc/compat-native/WIRE.md` |
+| 循环、配对、事实确认 | `agent/src/`、[agent/AGENTS.md](../../agent/AGENTS.md) |
+| 任务、权限、上下文、历史 | `orchestration/src/`、[orchestration/AGENTS.md](../../orchestration/AGENTS.md) |
+| 模型传输与 Provider | `model/src/`、[model/AGENTS.md](../../model/AGENTS.md) |
+| 工具合同与实现 | `tools-provider/src/`、[tools-provider/AGENTS.md](../../tools-provider/AGENTS.md) |
+| 配置聚合和来源 | `app/src/configuration/`、`app/src/sources/` |
+| 主题、剪贴板、窗口与按键 | `tui/src/configuration/`、`tui/src/clipboard.rs`、`tui/src/framework/` |
+| 业务 wire | `orchestration/src/protocol/`、[doc/agent/PROTOCOL.md](../agent/PROTOCOL.md) |
+| C ABI | `compat-native/src/`、[WIRE.md](../compat-native/WIRE.md) |
 
-## 9. 继续阅读
-
-- 目录职责与验证命令：[REPO_MAP.md](REPO_MAP.md)
-- 开发流程与改动对照表：[CONTRIBUTING.md](../CONTRIBUTING.md)
-- 术语细节：[CONCEPTS.md](CONCEPTS.md)
-- 各子系统的完整契约：`doc/app/`、`doc/agent/`、`doc/tui/`、`doc/compat/`
+专题文档继续位于 `doc/agent/`、`doc/app/` 和 `doc/tui/`。
+包名及源码位置按本页与仓库地图定位，公开协议身份以源码宏声明为准。

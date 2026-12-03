@@ -1,6 +1,6 @@
 //! 发布目录发现、真实 ABI 与纯数据组件验收入口。
 use super::Installation;
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use serde::Serialize;
 
 #[derive(Serialize)]

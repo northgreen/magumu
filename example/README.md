@@ -83,11 +83,11 @@ cargo test -p example --bin components
 
 ```sh
 cargo run -p example --bin dual_components -- builtin
-cargo build -p composition_dual_components_module
+cargo build -p composition_dual_components --example composition_dual_components_module
 cargo run -p example --features native --bin dual_components -- \
-  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so"
+  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so"
 cargo run -p example --bin dual_components -- manifest \
-  "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so" \
+  "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so" \
   /tmp/dual-components.json
 ```
 

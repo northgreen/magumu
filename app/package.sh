@@ -13,11 +13,7 @@ if [ "$TARGET" != "$SHARED" ]; then
     printf '%s\n' 'CARGO_TARGET_DIR 必须使用唯一根 target' >&2
     exit 2
 fi
-case "$PROFILE" in
-    dev) ARTIFACT=debug ;;
-    release) ARTIFACT=release ;;
-    *) printf '%s\n' 'MAGUMU_PROFILE 只接受 dev 或 release' >&2; exit 2 ;;
-esac
+ARTIFACT=$(python3 "$ROOT/app/release_inventory.py" profile-directory "$PROFILE")
 export CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=1
 LOCK=${MAGUMU_BUILD_LOCK:-"$(dirname -- "$COMMON")/../.magumu-workspaces/build.lock"}
 cd "$ROOT"
@@ -41,22 +37,7 @@ print(int(sys.stdin.readlines()[-1].split()[3]))
     trap '\''rm -rf "$STAGE"'\'' EXIT
     trap '\''exit 130'\'' HUP INT TERM
     # 同包入口刷新使共享 target 按当前工作区重建，保持源码内容原样。
-    python3 -c "
-import json, subprocess, sys
-from pathlib import Path
-metadata = json.loads(subprocess.check_output([
-    \"cargo\", \"metadata\", \"--format-version\", \"1\", \"--no-deps\"
-]))
-for package in metadata[\"packages\"]:
-    for target in package[\"targets\"]:
-        Path(target[\"src_path\"]).touch()
-with open(\"app/distribution.json\") as stream:
-    packages = json.load(stream)[\"packages\"]
-command = [\"cargo\", \"build\", \"--profile\", sys.argv[1]]
-for package in packages:
-    command.extend([\"-p\", package])
-subprocess.run(command, check=True)
-" "$1"
+    python3 app/release_inventory.py build --root "$4" --profile "$1"
     "$2/magumu" config schema --out "$STAGE/schema/application.schema.json"
     for SECTION in agent theme knowledge keymap startup skills documents; do
         "$2/magumu" config schema --component "$SECTION" \

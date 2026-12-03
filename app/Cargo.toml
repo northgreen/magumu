@@ -8,9 +8,12 @@ magumu_document_reader = { path = "../document-reader" }
 magumu_mcp_protocol = { path = "../mcp-protocol" }
 futures-util.workspace = true
 composition_config.workspace = true
+schemars.workspace = true
 tempfile.workspace = true
 magumu_knowledge = { path = "../knowledge" }
+magumu_orchestration.workspace = true
 magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, features = ["runtime"] }
 magumu_i18n.workspace = true
 magumu_acp = { path = "../acp" }
 magumu_tui.workspace = true

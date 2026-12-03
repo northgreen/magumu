@@ -1,10 +1,10 @@
 //! ApplicationRoot 显式持有的 MCP 生存期；先排空长调用，再冻结组件图。
 use super::edge;
 use composition_compat::ExportObject;
-use magumu_agent::{Application, Result};
 use magumu_mcp_protocol::service::{
     Management, ManagementClient, Request, Response,
 };
+use magumu_orchestration::{Application, Result};
 #[cfg(test)]
 #[path = "lifetime_tests.rs"]
 mod tests;
@@ -52,7 +52,7 @@ impl Pumps {
             let result = task
                 .await
                 .map_err(|error| {
-                    magumu_agent::Error::Protocol(error.to_string())
+                    magumu_orchestration::Error::Protocol(error.to_string())
                 })
                 .and_then(|result| result.map_err(edge))
                 .and_then(|result| result);

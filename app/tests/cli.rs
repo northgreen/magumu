@@ -51,9 +51,12 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_agent::ConversationTurn =
+    let turn: magumu_orchestration::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
+    assert_eq!(
+        turn.execution.state,
+        magumu_orchestration::TaskState::Completed
+    );
     assert!(
         turn.execution
             .result
@@ -138,9 +141,12 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_agent::ConversationTurn =
+    let turn: magumu_orchestration::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
+    assert_eq!(
+        turn.execution.state,
+        magumu_orchestration::TaskState::Completed
+    );
     assert_eq!(
         turn.execution.result.as_deref(),
         Some("Lua组件模型已完成请求")

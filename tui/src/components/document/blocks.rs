@@ -10,7 +10,7 @@ pub(crate) struct NativeBlock {
     /// 图表网格按显示列裁剪；连线不可交给段落折行器重排
     pub clip_grid: bool,
     /// 可信投影提交的原始附件引用；扩展正文不能伪造此字段。
-    pub image: Option<magumu_agent::ImageRef>,
+    pub image: Option<magumu_orchestration::ImageRef>,
     pub lines: std::sync::Arc<Vec<Line<'static>>>,
     pub card: Option<(Style, u16)>,
     pub table: Option<std::sync::Arc<NativeTable>>,

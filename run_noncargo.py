@@ -8,7 +8,6 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -16,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = Path("/tmp/magumu-remediation-results-20261202/fixtures")
@@ -39,7 +39,7 @@ BINARY_ONLY_OVERRIDES = {"pty_smoke", "pty_packaged_diagram"}
 # Parameters refer to different artifacts; a TUI test executable is not a host.
 ENTRY_ARGUMENTS = {
     "pty_document_formats": ["--binary", "{binary}"],
-    "document_formats_cli": ["--artifacts", "{artifacts}"],
+    "document_formats_cli": ["--frozen-fixture", "--artifacts", "{artifacts}"],
     "pty_editor_conflict": ["{tui_test}"],
     "pty_diagram": ["{fixture}"],
 }
@@ -64,6 +64,10 @@ PACKAGING = {
     "dev_run",
     "pty_dev_run",
     "run_external",
+}
+UNIT_STATIC = {
+    "distribution_inventory", "distribution_build_contract", "dev_run_contract",
+    "package_paths", "test_check_line_length", "check_line_length",
 }
 
 
@@ -147,17 +151,12 @@ def inventory():
                 text,
             )
         )
-        if name == "package_paths" or name in BINARY_ONLY_OVERRIDES:
-            build = False  # PowerShell 函数明确替代 Cargo。
+        if name in UNIT_STATIC or name in BINARY_ONLY_OVERRIDES:
+            build = False  # 静态合同使用受控替身；入口脚本在私有目录执行。
         category = "build-package" if build else "frozen-binary"
         if name in PACKAGING:
             category = "build-package"
-        if name in {
-            "distribution_inventory",
-            "package_paths",
-            "test_check_line_length",
-            "check_line_length",
-        }:
+        if name in UNIT_STATIC:
             category = "unit-static"
         if name in DELEGATED:
             category = "delegated-performance"
@@ -208,6 +207,14 @@ def inventory():
                 reason = "构建入口锁策略尚未核验，禁止自动套用外层锁"
         if name in {"packaged_diagram", "packaged_presentation"}:
             for extra in ("app/package.sh", "app/build_lock.py"):
+                hashes[extra] = digest(ROOT / extra)
+        if name in {"packaged_diagram", "packaged_presentation", "dev_run",
+                    "pty_dev_run", "dev_run_contract", "package_paths",
+                    "document_formats_cli", "local_install",
+                    "distribution_inventory", "distribution_build_contract"}:
+            for extra in ("app/distribution.json", "app/distribution_build.py",
+                          "app/distribution_contract.py", "app/release_inventory.py",
+                          "scripts/dev-run"):
                 hashes[extra] = digest(ROOT / extra)
         rows.append(
             dict(
@@ -463,7 +470,7 @@ def command_for(row, args, base):
         if not reader.is_file():
             raise ValueError("缺少冻结 Reader: " + library)
         (artifacts / library).symlink_to(reader)
-        command += ["--artifacts", str(artifacts)]
+        command += ["--frozen-fixture", "--artifacts", str(artifacts)]
     if row["name"] == "pty_diagram":
         if not args.fixture:
             raise ValueError("缺少已冻结 diagram_fixture: --fixture")
@@ -650,7 +657,7 @@ def execute_one(row, args):
                 status=classify(code, text, timed_out),
                 exitcode=code,
                 timeout=timed_out,
-                skips=re.findall(r".*skip.*", text, re.I),
+                skips=re.findall(r".*skip.*", text, re.IGNORECASE),
             )
             result["business_status"] = result["status"]
             if result["status"] == "blocked":

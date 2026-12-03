@@ -82,7 +82,7 @@ struct Swatch {
 }
 
 /// 读取官方 v1.8.0 主题；frappe 由宿主内置定义提供
-pub fn theme(name: &str) -> magumu_agent::Result<Theme> {
+pub fn theme(name: &str) -> magumu_orchestration::Result<Theme> {
     if name == "legacy" {
         return Ok(legacy::theme());
     }
@@ -92,12 +92,14 @@ pub fn theme(name: &str) -> magumu_agent::Result<Theme> {
     let palette: Palette =
         serde_json::from_str(include_str!("../resources/palette.json"))?;
     if palette.version != "1.8.0" {
-        return Err(magumu_agent::Error::Configuration(
+        return Err(magumu_orchestration::Error::Configuration(
             "官方主题色表版本应为 1.8.0".into(),
         ));
     }
     let flavor = palette.flavors.get(name).ok_or_else(|| {
-        magumu_agent::Error::Configuration(format!("未知官方主题：{name}"))
+        magumu_orchestration::Error::Configuration(format!(
+            "未知官方主题：{name}"
+        ))
     })?;
     let colors = flavor
         .colors

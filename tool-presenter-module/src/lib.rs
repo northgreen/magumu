@@ -2,7 +2,13 @@
 #![deny(missing_docs)]
 
 /// 本地与 FFI 共用的完整着色展示器。
-pub use magumu_syntax_engine::presenter::ToolPresenter;
+pub use presenter::ToolPresenter;
+#[cfg(test)]
+mod baseline_tests;
+mod presenter;
+#[cfg(test)]
+mod protocol_tests;
+pub mod wire;
 
 fn module() -> composition_native::sdk::Module {
     composition_native::sdk::Module::from_component::<ToolPresenter>()

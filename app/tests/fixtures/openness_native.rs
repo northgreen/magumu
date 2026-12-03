@@ -25,15 +25,22 @@ impl Backend {
             options: language::OptionsSchema::Record(BTreeMap::new()),
         })
     }
-    pub fn prepare(&self, host: Host, request: language::Prepare) -> NativeResult<Factory> {
+    pub fn prepare(
+        &self,
+        host: Host,
+        request: language::Prepare,
+    ) -> NativeResult<Factory> {
         request.validate().map_err(|error| error.to_string())?;
-        let contract: Contract =
-            serde_json::from_str(&request.source).map_err(|error| error.to_string())?;
+        let contract: Contract = serde_json::from_str(&request.source)
+            .map_err(|error| error.to_string())?;
         contract.validate().map_err(|error| error.to_string())?;
-        let factory = host.object(language::factory_contract(), move |host, _, arguments| {
-            let contract = contract.clone();
-            Box::pin(instantiate(host, contract, arguments))
-        })?;
+        let factory = host.object(
+            language::factory_contract(),
+            move |host, _, arguments| {
+                let contract = contract.clone();
+                Box::pin(instantiate(host, contract, arguments))
+            },
+        )?;
         Ok(Factory(factory))
     }
 }
@@ -54,7 +61,11 @@ async fn instantiate(
     })?;
     Ok(NativeEffect::read(object))
 }
-async fn append(path: String, method: String, mut args: Vec<Wire>) -> NativeResult<NativeEffect> {
+async fn append(
+    path: String,
+    method: String,
+    mut args: Vec<Wire>,
+) -> NativeResult<NativeEffect> {
     if method != "append" {
         return Err("未知Journal方法".into());
     }

@@ -1,7 +1,7 @@
 //! Send SDK 回调与原协调器的有界桥；所有 ABI 请求共用短时通道。
 use agent_client_protocol::{Error, Result};
 use composition_compat::portable::CallContext;
-use magumu_agent::{
+use magumu_orchestration::{
     Command, Id, ImageRef, Snapshot,
     module_capabilities::{
         attachments::AttachmentsClient, coordinator::CoordinatorSessionClient,
@@ -103,11 +103,11 @@ impl Bridge {
     }
 }
 fn flatten<T>(
-    result: composition_compat::Result<magumu_agent::Result<T>>,
+    result: composition_compat::Result<magumu_orchestration::Result<T>>,
 ) -> Result<T> {
     result.map_err(closed)?.map_err(business)
 }
-pub(crate) fn business(error: magumu_agent::Error) -> Error {
+pub(crate) fn business(error: magumu_orchestration::Error) -> Error {
     Error::internal_error().data(serde_json::json!({"kind": error.kind()}))
 }
 fn closed(_: impl std::fmt::Display) -> Error {

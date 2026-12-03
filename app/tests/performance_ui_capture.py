@@ -53,7 +53,7 @@ class JournalObserver:
     Each record replaces the snapshot, preserving deletions and old runs.
     Pending bytes are decoded only once a complete UTF-8 line arrives.
 
-    agent/src/journal.rs appends, trims torn tails during recovery, and
+orchestration/src/journal.rs appends, trims torn tails during recovery, and
     atomically replaces checkpoints. Head/tail anchors also detect known
     edge rewrites. Arbitrary same-inode middle rewrites with unchanged
     anchors exceed this contract and cannot be fully detected in O(delta).

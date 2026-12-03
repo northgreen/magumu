@@ -4,7 +4,7 @@
 //! 完整绑定不能同时作为前缀，避免靠延时猜测用户是执行还是继续输入
 use super::{Binding, Config, Target, key_name};
 use crossterm::event::KeyEvent;
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::{collections::BTreeMap, time::Instant};
 mod inspection;
 pub use inspection::{BindingEntry, BindingStatus, Continuation};

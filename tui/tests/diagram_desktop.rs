@@ -2,7 +2,7 @@
 use composition_compat::ComponentValue;
 use composition_compat::component_interface;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
@@ -90,7 +90,7 @@ async fn verify_desktop() {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

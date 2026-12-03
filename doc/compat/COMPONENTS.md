@@ -229,8 +229,8 @@ Journal策略保留稳定单写者；未知领域自行提供版本化状态合�
 | 派生字段、输入及初始化生成 | `compat-macros/src/assembly.rs` |
 | 装配准备、安装及动态桥接 | `host/src/assembly.rs` |
 | 两个互相调用的最小组件 | `example/src/bin/components.rs` |
-| 基础服务 | `agent/src/components/journal.rs`、`catalog.rs`、`workspace.rs` |
-| 动态模型、工具与 Provider | `agent/src/components/model.rs`、`tool.rs`、`providers.rs` |
+| 基础服务 | `orchestration/src/components/journal.rs`、`catalog.rs`、`workspace.rs` |
+| 动态模型、工具与 Provider | `orchestration/src/components/model.rs`、`tool.rs`、`providers.rs` |
 | 管理命令依赖注入 | `app/src/components/commands.rs` |
 | Desktop 多接口共享权威 | `tui/src/components/desktop_service.rs` |
 | 默认工作区及初始化 | `tui/src/components/workspace.rs` |

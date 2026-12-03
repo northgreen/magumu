@@ -3,10 +3,20 @@ name = "magumu_document_formats"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib"]
+
+[[example]]
+name = "magumu_document_formats_module"
+path = "module.rs"
+crate-type = ["cdylib"]
+test = false
+
 [dependencies]
 magumu_document_reader = { path = "../document-reader" }
 composition_compat.workspace = true
 serde_yaml = "0.9"
 
 [dev-dependencies]
+composition_native = { path = "../compat-native" }
 proptest.workspace = true

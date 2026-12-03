@@ -18,7 +18,7 @@ fn formal_native_subtree_releases_replaced_code_without_shutdown() {
         "composition_dual_components={{path={:?}}}",
         root.join("dual-components"),
     );
-    let source = include_str!("../../../dual-components-module/src/lib.rs");
+    let source = include_str!("../../../dual-components/module.rs");
     let (library, _) =
         fixture.build_with_dependencies("formal", source, &dependency);
     let source = format!(

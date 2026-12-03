@@ -23,7 +23,8 @@ fn check(root: &Path, document: &Value) -> std::process::Output {
 fn resources_are_strict_in_the_actual_isolated_config_command() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
-    let valid = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    let valid =
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     let result = check(root, &valid);
     assert!(
         result.status.success(),

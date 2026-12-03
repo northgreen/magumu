@@ -43,17 +43,18 @@ cargo run -p example --bin lua
 
 | 改动 | 先看 | 同步更新 | 验证 |
 |---|---|---|---|
-| 配置字段 | `agent/src/config/declarations.rs`、所属组件的 `Settings` | `app/src/configuration/catalog.rs`、示例配置、`doc/app/CONFIGURATION.md` | `cargo test -p magumu_agent`、`config check`、`config schema/docs` |
-| 工具 | `agent/src/tools.rs`、`agent/src/tools/builtin.rs` | `doc/app/TOOLS.md`、角色白名单示例、权限规则 | `cargo test -p magumu_agent`，涉及界面时加 PTY |
-| Adapter / API type | `agent/src/components/adapter.rs` | `doc/app/PROVIDERS.md`、Adapter 清单示例 | `cargo test -p magumu_agent --test providers --test adapter_lua` |
-| wire DTO | `agent/src/protocol/` | `doc/agent/PROTOCOL.md`、`agent/AGENTS.md` 的版本表 | `cargo test -p magumu_agent --test typed_protocol --test page_wire` |
+| 配置字段 | 各领域 `Settings`；外围策略为 `orchestration/src/config/declarations.rs`，模型为 `model/src/settings/` | `app/src/configuration/application.rs`、`catalog.rs`、示例配置、`doc/app/CONFIGURATION.md` | 所属领域测试、`cargo test -p magumu`、`config check`、`config schema/docs` |
+| 工具 | `tools-provider/src/spec.rs`、`src/runtime/`；外围策略适配为 `orchestration/src/tools.rs` | `doc/app/TOOLS.md`、角色白名单示例、权限规则 | `cargo test -p magumu_tools_provider --features runtime`、`cargo test -p magumu_orchestration --test component_tools`，涉及界面时加 PTY |
+| Adapter / API type | `orchestration/src/components/adapter.rs`；中立模型服务为 `model/src/service.rs` | `doc/app/PROVIDERS.md`、Adapter 清单示例 | `cargo test -p magumu_model`、`cargo test -p magumu_orchestration --test providers --test adapter_lua` |
+| 业务 wire DTO | `orchestration/src/protocol/` | `doc/agent/PROTOCOL.md`、`orchestration/AGENTS.md` | `cargo test -p magumu_orchestration --test typed_protocol --test page_wire` |
+| 最小循环与事实 | `agent/src/engine.rs`、`src/facts.rs`、`src/interfaces.rs` | `agent/AGENTS.md`、外围内核适配 | `cargo test -p magumu_agent` |
 | 组件接口 | `compat/src/contract.rs`、`compat-macros/` | `doc/compat/COMPONENTS.md`、`doc/compat/PORTABLE.md` | `cargo test -p composition_compat`、双部署测试 |
 | 原生 ABI | `compat-native/src/` | `doc/compat-native/WIRE.md`、模块清单 | `cargo test -p composition_native`、`pty_components.py` |
 | TUI 命令或 Action | `tui/src/components/command_registry.rs`、`tui/src/actions.rs` | `doc/tui/COMPLETION.md`、`doc/tui/KEYMAP.md` | `cargo test -p magumu_tui`、`pty_keymap.py` |
 | TUI 窗口或内容 | `tui/src/framework/`、`tui/src/workspace/` | `doc/tui/SCENE.md`、`doc/tui/DOCUMENT.md` | `cargo test -p magumu_tui`、对应 PTY |
-| 动态模块 | 父 crate、`app/distribution.json` | 模块清单、`doc/app/components/OPENNESS.md` | `pty_components.py`、打包验收 |
+| 动态模块 | 业务包 lib 或同包 `module.rs` example、`app/distribution.json` 的 `build_targets` | 模块清单、`doc/app/components/OPENNESS.md` | `pty_components.py`、打包验收 |
 | 文档格式 | `document-reader/`、`document-formats/` | `document-formats/README.md`、`app/distribution.json` | `document_formats_cli.py`、`pty_document_formats.py` |
-| 知识库 | `knowledge/`、`agent/src/knowledge/` | `doc/app/KNOWLEDGE.md` | `cargo test -p magumu_knowledge`、`pty_knowledge.py` |
+| 知识库 | `knowledge/`、`orchestration/src/knowledge/` | `doc/app/KNOWLEDGE.md` | `cargo test -p magumu_knowledge`、`pty_knowledge.py` |
 | 文档 | `doc/README.md` 与根 `AGENTS.md` 文档地图 | 相关深度文档、索引、链接 | 链接检查、`make check` |
 
 新增配置字段时，字段说明、默认值、示例和 Schema 来自同一份类型声明。
@@ -61,7 +62,7 @@ cargo run -p example --bin lua
 
 ## 5. 文档规范
 
-- 说明文档放在 `doc/`，按 crate 分目录；各目录的 `AGENTS.md` 留在原位置。
+- 说明文档放在 `doc/` 的领域专题目录；`doc/agent/` 保留现有路径，源码所有者按仓库地图定位，各目录的 `AGENTS.md` 留在原位置。
 - 用户文档和角色提示词使用中文，保留代码标识符、命令、配置字段名和协议原文。
 - 每篇开头说明读者、前置知识和读完后能做什么；介绍性文档由浅入深。
 - 描述当前实现，保留结论背后的源码、测试或协议依据。

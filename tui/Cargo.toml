@@ -7,7 +7,8 @@ edition.workspace = true
 composition_config.workspace = true
 schemars.workspace = true
 magumu_tool_presenter = { path = "../tool-presenter" }
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false }
 magumu_i18n.workspace = true
 composition_host.workspace = true
 composition_core.workspace = true

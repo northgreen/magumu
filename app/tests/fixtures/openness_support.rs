@@ -7,7 +7,7 @@ use composition_host::{
     Application, Component,
     graph::{GraphAuthority, GraphControlClient},
 };
-use magumu_agent::{Command, Config, Journal, Snapshot, Tools};
+use magumu_orchestration::{Command, Journal, Snapshot, Tools};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 pub fn definition(
@@ -99,12 +99,13 @@ pub async fn check_product_contracts() {
     let app = Application::new();
     super::test_language::install(&app).await;
     let tools = Tools::in_application(app.clone());
-    let client = magumu_agent::start_in_application(
+    let client = magumu_orchestration::start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([(
             "demo".into(),
-            Rc::new(magumu_agent::DemoModel) as Rc<dyn magumu_agent::Model>,
+            Rc::new(magumu_orchestration::DemoModel)
+                as Rc<dyn magumu_orchestration::Model>,
         )]),
         tools,
         Journal::memory(),
@@ -133,7 +134,7 @@ pub async fn check_product_contracts() {
         .unwrap();
     // 完整原生ContextService在稳定owner上提供基线；Lua只装饰，不复制恢复实现
     let baseline =
-        magumu_agent::components::context::ContextService::contract_at(
+        magumu_orchestration::components::context::ContextService::contract_at(
             composition_compat::InterfaceId {
                 namespace: "test".into(),
                 name: "context_baseline".into(),
@@ -143,10 +144,11 @@ pub async fn check_product_contracts() {
     let baseline_id = baseline.interface.clone();
     let baseline_app = app.clone();
     app.provide(baseline.clone(), move |owner, executor| {
-        let source =
-            Rc::new(magumu_agent::components::context::ContextService::new(
+        let source = Rc::new(
+            magumu_orchestration::components::context::ContextService::new(
                 baseline_app.clone(),
-            ));
+            ),
+        );
         let identity = baseline_id.clone();
         Box::pin(async move {
             source.export_owned(&executor, owner.core_owner(), identity)
@@ -159,14 +161,14 @@ pub async fn check_product_contracts() {
     let graph =
         GraphControlClient::new(grant.control.object, owner.context()).unwrap();
     let provides = vec![
-        magumu_agent::components::policy::contract(),
-        magumu_agent::components::context::contract(),
+        magumu_orchestration::components::policy::contract(),
+        magumu_orchestration::components::context::contract(),
         magumu_tui::components::theme_provider::contract(),
         CallbackProbe::contract(),
     ];
     let mut old = BTreeMap::new();
     let control_name =
-        magumu_agent::components::policy::PermissionControl::contract()
+        magumu_orchestration::components::policy::PermissionControl::contract()
             .interface
             .key();
     let original_control = app.provider(&control_name).await.unwrap();
@@ -205,13 +207,13 @@ pub async fn check_product_contracts() {
     let context = caller.context();
     let source = context.require_object("agent.context/v6").await.unwrap();
     let context_client =
-        magumu_agent::components::context::ContextServiceClient::new(
+        magumu_orchestration::components::context::ContextServiceClient::new(
             source,
             context.clone(),
         )
         .unwrap();
     let found = context_client
-        .search(magumu_agent::components::context::HistorySearch {
+        .search(magumu_orchestration::components::context::HistorySearch {
             session,
             query: "no-hidden-network".into(),
             limit: 5,
@@ -220,16 +222,16 @@ pub async fn check_product_contracts() {
         .unwrap();
     assert!(found.is_empty());
     let projected = context_client
-        .project(magumu_agent::components::context::Projection {
+        .project(magumu_orchestration::components::context::Projection {
             role: None,
             workspace: workspace.path().to_path_buf().into(),
             session: before.sessions[&before.agents[&agent].session].clone(),
-            builder: magumu_agent::ContextBuilder {
+            builder: magumu_orchestration::ContextBuilder {
                 limit: 32000,
                 output_reserve: 1000,
                 margin: 512,
             },
-            system: magumu_agent::PromptInstructions::for_role(
+            system: magumu_orchestration::PromptInstructions::for_role(
                 &before.roles["reviewer"],
             ),
             live: "LUA_RUNTIME_DATA".into(),
@@ -257,19 +259,19 @@ pub async fn check_product_contracts() {
             .contains("LUA_RUNTIME_DATA")
     );
     let policy = context.require_object("agent.policy/v3").await.unwrap();
-    let request = magumu_agent::components::policy::Request {
+    let request = magumu_orchestration::components::policy::Request {
         run: 0,
-        spec: magumu_agent::ToolSpec {
+        spec: magumu_orchestration::ToolSpec {
             default_policy: None,
             name: "local-read".into(),
             description: "本地协议探针".into(),
             input: serde_json::json!({}),
             output: serde_json::json!({}),
             generation: 1,
-            permission: magumu_agent::Permission::Read,
+            permission: magumu_orchestration::Permission::Read,
             parallel: false,
         },
-        call: magumu_agent::ToolCall {
+        call: magumu_orchestration::ToolCall {
             id: "openness".into(),
             name: "local-read".into(),
             arguments: serde_json::json!({}),
@@ -280,14 +282,14 @@ pub async fn check_product_contracts() {
         .invoke(&context, "authorize", vec![request.into_value().unwrap()])
         .await
         .unwrap();
-    let result = <magumu_agent::Result<
-        magumu_agent::components::policy::AuthorizationReply,
+    let result = <magumu_orchestration::Result<
+        magumu_orchestration::components::policy::AuthorizationReply,
     >>::from_value(result)
     .unwrap()
     .unwrap();
     assert!(matches!(
         result,
-        magumu_agent::components::policy::AuthorizationReply::Allowed
+        magumu_orchestration::components::policy::AuthorizationReply::Allowed
     ));
     let theme = context
         .require_object("ui.theme_provider/v2")

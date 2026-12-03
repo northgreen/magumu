@@ -43,12 +43,12 @@ impl Default for ImageSettings {
 }
 impl ImageSettings {
     /// 与Schema相同的预算约束，供直接宿主装配验证。
-    pub fn validate(&self) -> magumu_agent::Result<()> {
+    pub fn validate(&self) -> magumu_orchestration::Result<()> {
         if !(1048576..=67108864).contains(&self.cache_bytes)
             || !(4096..=1048576).contains(&self.preview_pixels)
             || !(1..=150).contains(&self.probe_timeout_ms)
         {
-            return Err(magumu_agent::Error::Configuration(
+            return Err(magumu_orchestration::Error::Configuration(
                 "图片显示预算超出允许范围".into(),
             ));
         }

@@ -224,7 +224,7 @@ fn skills_settings_are_owned_strict_and_resolve_against_their_source() {
     use serde_json::json;
     let definition = magumu::configuration::builtin_definition().unwrap();
     let mut document =
-        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     for settings in [
         json!({"paths":[""]}),
         json!({"paths":42}),

@@ -200,11 +200,11 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let fixture = Fixture::start(Lifecycle::Initialize).await;
-            let app = magumu_agent::Application::new();
+            let app = magumu_orchestration::Application::new();
             app.start().await.unwrap();
-            magumu_agent::network_audit::install(
+            magumu_orchestration::network_audit::install(
                 &app,
-                magumu_agent::network_audit::Settings::default(),
+                magumu_orchestration::network_audit::Settings::default(),
                 None,
             )
             .await
@@ -230,10 +230,11 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
                 .unwrap();
             session.close().await.unwrap();
             worker.close().await.unwrap();
-            let audit = magumu_agent::network_audit::Client::new(app.clone())
-                .page(0, 100)
-                .await
-                .unwrap();
+            let audit =
+                magumu_orchestration::network_audit::Client::new(app.clone())
+                    .page(0, 100)
+                    .await
+                    .unwrap();
             assert_eq!(audit.records.len(), fixture.records().len());
             assert!(
                 audit
@@ -242,7 +243,7 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
                     .all(|record| record.finished_ms.is_some())
             );
             assert!(audit.records.iter().all(|record| record.start.purpose
-                == magumu_agent::network_audit::Purpose::Mcp));
+                == magumu_orchestration::network_audit::Purpose::Mcp));
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
             fixture.stop().await;
@@ -251,9 +252,9 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
 }
 
 async fn audited_sse_case(mode: &str) {
-    use magumu_agent::network_audit::{self, Outcome};
+    use magumu_orchestration::network_audit::{self, Outcome};
     let fixture = Fixture::start(Lifecycle::Initialize).await;
-    let app = magumu_agent::Application::new();
+    let app = magumu_orchestration::Application::new();
     app.start().await.unwrap();
     network_audit::install(&app, network_audit::Settings::default(), None)
         .await

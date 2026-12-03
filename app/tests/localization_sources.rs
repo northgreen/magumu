@@ -65,9 +65,11 @@ fn resource_paths_follow_the_layer_that_declared_the_array() {
     // 只有显示配置改变；agent的角色、模型与提示词DTO保持原样。
     write(&project, r#"{"localization":{"language":"en-US"}}"#);
     let changed = sources::load_config(&selection).unwrap();
+    assert_eq!(loaded.config.localization.language, Locale::Chinese);
+    assert_eq!(changed.config.localization.language, Locale::English);
     assert_eq!(
-        serde_json::to_value(loaded.config).unwrap(),
-        serde_json::to_value(changed.config).unwrap()
+        serde_json::to_value(&loaded.config.agent).unwrap(),
+        serde_json::to_value(&changed.config.agent).unwrap()
     );
 }
 

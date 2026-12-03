@@ -1,5 +1,5 @@
 //! 所选离线目录的引用候选；描述仍来自Agent所有者Schema。
-use magumu_agent::{
+use magumu_orchestration::{
     Error, Result,
     model_catalog::{CatalogReference, ModelCatalog},
 };

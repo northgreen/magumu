@@ -1,6 +1,6 @@
 //! ACP 接线复用共享附件 owner，并保留完整契约校验。
 use composition_compat::{ExportObject, Shape};
-use magumu_agent::{
+use magumu_orchestration::{
     Application, AttachmentStore, module_capabilities::attachments,
 };
 use std::collections::BTreeMap;
@@ -61,11 +61,14 @@ async fn managed_read_preserves_authority_and_store_validation() {
                 .write(true)
                 .open(&path)
                 .unwrap()
-                .set_len(magumu_agent::attachments::MAX_IMAGE_BYTES as u64 + 1)
+                .set_len(
+                    magumu_orchestration::attachments::MAX_IMAGE_BYTES as u64
+                        + 1,
+                )
                 .unwrap();
             let mut oversized = image.clone();
             oversized.bytes =
-                magumu_agent::attachments::MAX_IMAGE_BYTES as u64 + 1;
+                magumu_orchestration::attachments::MAX_IMAGE_BYTES as u64 + 1;
             assert_invalid(client.read(oversized).await.unwrap(), "大小");
             std::fs::remove_file(path).unwrap();
             assert_invalid(client.read(image).await.unwrap(), "缺失");
@@ -78,12 +81,12 @@ async fn managed_read_preserves_authority_and_store_validation() {
 }
 
 fn assert_invalid(
-    result: magumu_agent::Result<composition_compat::Bytes>,
+    result: magumu_orchestration::Result<composition_compat::Bytes>,
     reason: &str,
 ) {
     assert!(matches!(
         result,
-        Err(magumu_agent::Error::InvalidArguments(message))
+        Err(magumu_orchestration::Error::InvalidArguments(message))
             if message.contains(reason)
     ));
 }
@@ -142,7 +145,7 @@ async fn backend_rejects_attachment_contract_mismatch() {
 
             assert!(matches!(
                 error,
-                magumu_agent::Error::Protocol(message)
+                magumu_orchestration::Error::Protocol(message)
                     if message.contains("ContractMismatch")
                         && message.contains("agent.module_attachments/v2")
             ));

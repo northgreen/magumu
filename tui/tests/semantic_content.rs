@@ -1,6 +1,9 @@
 //! 真正内置会话与工具经Document适配进入scene；主题替换只能增加paint计数
 use composition_compat::{ComponentValue, Value};
-use magumu_agent::*;
+use magumu_orchestration::*;
+use magumu_tui::components::tool_presenters::wire;
+#[path = "../../tool-presenter-module/src/presenter.rs"]
+mod full_presenter;
 use magumu_tui::scene::highlight::{Assignment, Theme};
 use magumu_tui::{
     Bindings,
@@ -79,7 +82,7 @@ async fn scenario() {
         .unwrap();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         tools,
         Journal::memory(),
@@ -100,8 +103,8 @@ async fn scenario() {
     )
     .await
     .unwrap();
-    app.install::<magumu_syntax_engine::presenter::ToolPresenter>(
-        magumu_syntax_engine::presenter::ToolPresenterInputs {},
+    app.install::<full_presenter::ToolPresenter>(
+        full_presenter::ToolPresenterInputs {},
     )
     .await
     .unwrap();

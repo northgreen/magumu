@@ -2,7 +2,7 @@
 use composition_compat::{Definition, Loader};
 use composition_core::{FiberId, View};
 use composition_host::Scope;
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{

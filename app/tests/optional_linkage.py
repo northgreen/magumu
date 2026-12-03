@@ -11,7 +11,7 @@ LOCK = Path("/home/ictye/Projects/.magumu-workspaces/build.lock")
 FAMILIES = {
     "diagram": {"figurehead", "magumu_diagram_worker"},
     "themes": {"magumu_theme_module"},
-    "vcs": {"magumu_vcs_provider", "magumu_vcs_module"},
+    "vcs": {"magumu_vcs_provider"},
     "mcp": {"magumu_mcp", "rmcp"},
     # magumu_acp 仅保留宿主传输及子进程责任；SDK 实现须只存在于模块。
     "acp": {"magumu_acp_module", "agent-client-protocol"},

@@ -1,5 +1,5 @@
 //! 配置工具必须在业务启动前退出，不创建历史、状态目录或远程Schema请求。
-use magumu_agent::Config;
+use magumu::configuration::Config;
 use serde_json::{Value, json};
 use std::{
     net::TcpListener,

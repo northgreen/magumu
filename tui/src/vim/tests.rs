@@ -1,7 +1,7 @@
 //! 常用子集、真实 Ui 动作路由与字素参考模型回归。
 use super::*;
 use crate::{AppBuffer, BufferKind, Ui, key_action, keymap};
-use magumu_agent::Snapshot;
+use magumu_orchestration::Snapshot;
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
 

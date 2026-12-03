@@ -3,8 +3,17 @@ name = "magumu_vcs_provider"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib"]
+
+[[example]]
+name = "magumu_vcs_module"
+path = "module.rs"
+crate-type = ["cdylib"]
+test = false
+
 [dependencies]
-magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false }
 composition_compat.workspace = true
 composition_host.workspace = true
 futures-util.workspace = true

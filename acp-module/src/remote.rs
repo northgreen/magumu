@@ -5,7 +5,7 @@ use composition_compat::{
     Data,
     portable::{CallContext, ServiceRef},
 };
-use magumu_agent::{
+use magumu_orchestration::{
     Error, Result,
     components::{
         execution,
@@ -34,7 +34,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
     let stopped = cancellation.clone();
     let signal = context
         .publish(std::rc::Rc::new(
-            magumu_agent::module_capabilities::cancellation::StopSignal::new(
+            magumu_orchestration::module_capabilities::cancellation::StopSignal::new(
                 move || stopped.cancel(),
             ),
         ))
@@ -162,10 +162,10 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                 let mut images = images.into_iter();
                 for block in input.blocks {
                     match block {
-                        magumu_agent::ContentBlock::Text { text } => {
+                        magumu_orchestration::ContentBlock::Text { text } => {
                             prompt.push(ContentBlock::Text(TextContent::new(text)));
                         }
-                        magumu_agent::ContentBlock::Image { image } => {
+                        magumu_orchestration::ContentBlock::Image { image } => {
                             if !initialized.agent_capabilities.prompt_capabilities.image {
                                 return Err(acp::Error::invalid_params());
                             }
@@ -204,7 +204,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                 Ok(())
             });
     let pump = async {
-        let mut pending = Vec::<magumu_agent::LocalFuture<()>>::new();
+        let mut pending = Vec::<magumu_orchestration::LocalFuture<()>>::new();
         while let Some(event) = std::future::poll_fn(|cx| {
             poll_permissions(&mut pending, cx);
             rx.poll_recv(cx)
@@ -356,7 +356,7 @@ struct Observed {
 }
 // ABI Resume 本身推动轮询，不把宿主 future 放入依赖 Tokio waker 的任务表。
 fn poll_permissions(
-    pending: &mut Vec<magumu_agent::LocalFuture<()>>,
+    pending: &mut Vec<magumu_orchestration::LocalFuture<()>>,
     cx: &mut std::task::Context<'_>,
 ) {
     let mut index = 0;

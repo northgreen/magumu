@@ -4,11 +4,12 @@
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
 use composition_compat::ExportObject;
 use magumu::configuration;
+use magumu::configuration::{ComponentConfig, Config};
 use magumu::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope,
     UserDirectories,
 };
-use magumu_agent::*;
+use magumu_orchestration::*;
 mod components;
 mod logging;
 mod presentation;
@@ -278,7 +279,7 @@ impl Parser {
             "--model" => {
                 let value =
                     option_value(&mut self.args, "--model PROVIDER/MODEL")?;
-                magumu_agent::model_catalog::split_reference(&value)?;
+                magumu_orchestration::model_catalog::split_reference(&value)?;
                 self.cli.requested_model = Some(value);
             }
             "--config-sources" => self.cli.config_sources = true,
@@ -553,7 +554,7 @@ struct ToolRuntime {
     models: Models,
     manager: Rc<components::Manager>,
     tools: Tools,
-    theme: magumu_agent::theme::ThemeConfig,
+    theme: magumu_tui::configuration::theme::ThemeConfig,
     images: magumu_tui::configuration::ImageSettings,
     terminal: magumu_tui::embedded_terminal::Settings,
     bindings: magumu_tui::Bindings,
@@ -567,10 +568,10 @@ struct ToolRuntime {
 /// 前台分支需要的已装配状态；工具注册守卫保持到前台结束
 struct Running {
     client: Client,
-    background: magumu_agent::knowledge::KnowledgeBackground,
+    background: magumu_orchestration::knowledge::KnowledgeBackground,
     snapshot: Snapshot,
     manager: Rc<components::Manager>,
-    theme: magumu_agent::theme::ThemeConfig,
+    theme: magumu_tui::configuration::theme::ThemeConfig,
     images: magumu_tui::configuration::ImageSettings,
     terminal: magumu_tui::embedded_terminal::Settings,
     bindings: magumu_tui::Bindings,
@@ -579,7 +580,7 @@ struct Running {
     manifests: Vec<ComponentConfig>,
     discovery_providers: Vec<ProviderConfig>,
     discovery_directory: PathBuf,
-    knowledge: magumu_agent::knowledge::KnowledgeRuntime,
+    knowledge: magumu_orchestration::knowledge::KnowledgeRuntime,
     mcp_available: bool,
     acp_module: Option<magumu_acp::ModuleLocation>,
     launch_agent: Option<Id>,
@@ -813,13 +814,19 @@ async fn install_tooling(
     config: &Config,
 ) -> Result<Option<Tooling>> {
     let mut models: Models = BTreeMap::new();
-    let capabilities = magumu_agent::capability::Directory::with_external(
-        &config.capabilities,
-        &config.external_capabilities,
-    )?;
-    magumu_agent::capability::service::install(
+    let capabilities =
+        magumu_orchestration::capability::Directory::with_external(
+            &config.capabilities,
+            &config.external_capabilities,
+        )?;
+    magumu_orchestration::capability::service::install(
         application,
         capabilities.clone(),
+    )
+    .await?;
+    let attachments = magumu::tool_runtime::install_attachments(
+        application,
+        magumu_orchestration::AttachmentStore::user()?,
     )
     .await?;
     let tools = Tools::in_application(application.clone())
@@ -835,7 +842,7 @@ async fn install_tooling(
                 type_name: "vcs.process_provider.inputs/v1".into(),
                 fields: Default::default(),
             },
-            magumu_agent::vcs::Directory::contract(),
+            magumu_tools_provider::vcs::Directory::contract(),
             false,
         )
         .await?;
@@ -847,17 +854,18 @@ async fn install_tooling(
         manager.approve_full_product(path).await?;
     }
     manager.protect_credentials_with(diagnostics.credential_protector());
-    magumu_agent::network_audit::install_with_secrets(
+    magumu_orchestration::network_audit::install_with_secrets(
         application,
         config.network_audit.clone(),
         Some(startup.directories.state.join("network-audit")),
         diagnostics.secret_registry(),
     )
     .await?;
-    magumu_agent::components::adapter::install_builtin(application).await?;
+    magumu_orchestration::components::adapter::install_builtin_with_attachments(application, attachments)
+        .await?;
     manager.install_prerequisites(&config.components).await?;
     models.extend(
-        magumu_agent::components::providers::install(
+        magumu_orchestration::components::providers::install(
             application,
             &config.providers,
         )
@@ -901,7 +909,7 @@ async fn open_agent_services(
     cli: &Cli,
     startup: &Startup,
     tool: &ToolRuntime,
-    lsp_runtime: &mut Option<magumu_agent::lsp::Runtime>,
+    lsp_runtime: &mut Option<magumu_orchestration::lsp::Runtime>,
     mcp_runtime: &mut Option<magumu::mcp::Runtime>,
 ) -> Result<AgentServices> {
     let config = &tool.config;
@@ -926,7 +934,7 @@ async fn open_agent_services(
     };
     let tool_registrations = tools.builtins()?;
     if startup.trust_project {
-        *lsp_runtime = Some(magumu_agent::lsp::install(
+        *lsp_runtime = Some(magumu_orchestration::lsp::install(
             application,
             tools,
             config.lsp.clone(),
@@ -978,7 +986,7 @@ async fn install_agent_runtime(
     cli: &Cli,
     startup: &Startup,
     tool: ToolRuntime,
-    lsp_runtime: &mut Option<magumu_agent::lsp::Runtime>,
+    lsp_runtime: &mut Option<magumu_orchestration::lsp::Runtime>,
     mcp_runtime: &mut Option<magumu::mcp::Runtime>,
 ) -> Result<Running> {
     let services = open_agent_services(
@@ -1038,13 +1046,14 @@ async fn start_agent_runtime(
         knowledge.clone(),
     )?;
     // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
-    let background = magumu_agent::knowledge::KnowledgeBackground::start(
-        knowledge.clone(),
-        client.clone(),
-        background_config,
-        cli.workspace.clone(),
-    )
-    .await?;
+    let background =
+        magumu_orchestration::knowledge::KnowledgeBackground::start(
+            knowledge.clone(),
+            client.clone(),
+            background_config,
+            cli.workspace.clone(),
+        )
+        .await?;
     let mut snapshot = client.snapshot().await?;
     let acp_module = if cli.acp_stdio || !external_configurations.is_empty() {
         Some(magumu::acp_module::official()?)
@@ -1175,7 +1184,7 @@ async fn create_agents(
 struct TuiSetup {
     manager: Rc<components::Manager>,
     default_role: String,
-    theme: magumu_agent::theme::ThemeConfig,
+    theme: magumu_tui::configuration::theme::ThemeConfig,
     images: magumu_tui::configuration::ImageSettings,
     terminal: magumu_tui::embedded_terminal::Settings,
     bindings: magumu_tui::Bindings,
@@ -1184,7 +1193,7 @@ struct TuiSetup {
     manifests: Vec<ComponentConfig>,
     discovery_providers: Vec<ProviderConfig>,
     discovery_directory: PathBuf,
-    knowledge: magumu_agent::knowledge::KnowledgeRuntime,
+    knowledge: magumu_orchestration::knowledge::KnowledgeRuntime,
     mcp_available: bool,
 }
 
@@ -1420,7 +1429,7 @@ async fn run_tui(
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行
 async fn shutdown_application(
     application: Application,
-    lsp_runtime: Option<magumu_agent::lsp::Runtime>,
+    lsp_runtime: Option<magumu_orchestration::lsp::Runtime>,
     mcp_runtime: Option<magumu::mcp::Runtime>,
     diagnostics: Rc<logging::Logging>,
     result: Result<()>,

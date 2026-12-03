@@ -19,6 +19,21 @@ impl<T: ComponentValue + Clone> ComponentValue for Rc<T> {
     }
 }
 
+// 拥有型文本沿用 String 的协议形状，容量元数据留在 Rust 表示内部。
+impl ComponentValue for Box<str> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        String::shape(types)
+    }
+
+    fn into_value(self) -> Result<Value> {
+        self.into_string().into_value()
+    }
+
+    fn from_value(value: Value) -> Result<Self> {
+        Ok(String::from_value(value)?.into_boxed_str())
+    }
+}
+
 impl<T: ComponentValue + Clone> ComponentValue for Arc<T> {
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
         T::shape(types)

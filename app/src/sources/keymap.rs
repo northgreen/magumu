@@ -1,6 +1,6 @@
 //! Keymap 只从显式路径或平台用户配置目录读取，项目目录无隐式入口。
 use super::{SourceErrorKind, UserDirectories, files, selection};
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::path::Path;
 
 /// 显式选择优先；标准目录缺失时使用内置默认，现存坏文件保留错误。

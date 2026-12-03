@@ -1,6 +1,6 @@
 //! 本地HTTP模型→真实Worker→MCP进程→模型续写及字段deny的可观察闭环。
-use magumu_agent::{permission::*, *};
 use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge, component::*};
+use magumu_orchestration::{permission::*, *};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 use tokio::{
@@ -210,7 +210,7 @@ async fn run(deny: bool) {
         components::providers::install(&app, std::slice::from_ref(&provider))
             .await
             .unwrap();
-    let mut config = Config::demo();
+    let mut config = AgentSettings::demo();
     config.providers = vec![provider];
     config.capabilities = groups;
     config.external_capabilities = external;

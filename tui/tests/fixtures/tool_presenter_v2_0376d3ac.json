@@ -1,0 +1,3800 @@
+{
+  "inputs": {
+    "contract": {
+      "interface": {
+        "major": 1,
+        "name": "assembly_input",
+        "namespace": "composition"
+      },
+      "methods": {
+        "inputs": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.inputs/v1"
+            }
+          ],
+          "output": {
+            "kind": "Null"
+          }
+        }
+      },
+      "types": {
+        "ui.tool_presenter.inputs/v1": {
+          "kind": "Record",
+          "value": {}
+        }
+      }
+    },
+    "fingerprint": "48b49531ad0a7ed88a75d9794b359ad52170eb99512c0a181e448d3351ddabce"
+  },
+  "module": {
+    "contract": {
+      "interface": {
+        "major": 2,
+        "name": "tool_presenter",
+        "namespace": "ui"
+      },
+      "methods": {
+        "project": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.request/v2"
+            }
+          ],
+          "output": {
+            "kind": "Ref",
+            "value": "ui.document/v2"
+          }
+        }
+      },
+      "types": {
+        "agent.approval_scope/v1": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {
+                "agent": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.approval_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Policy": {
+              "kind": "Record",
+              "value": {
+                "revision": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "rule": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "source": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Rule": {
+              "kind": "Record",
+              "value": {
+                "id": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            },
+            "Yolo": {
+              "kind": "Record",
+              "value": {
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            }
+          }
+        },
+        "agent.credential_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Exit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidValue": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MissingEnvironment": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Read": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RegistryFull": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.error/v8": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "CommandFailed": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 32,
+                        "signed": true
+                      }
+                    }
+                  }
+                },
+                "stderr": {
+                  "kind": "String"
+                },
+                "stdout": {
+                  "kind": "String"
+                },
+                "truncated": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Configuration": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "expected": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ContextBudgetExceeded": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Credential": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.credential_failure/v1"
+                }
+              }
+            },
+            "FileAccess": {
+              "kind": "Record",
+              "value": {
+                "path": {
+                  "kind": "String"
+                },
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.file_failure/v1"
+                }
+              }
+            },
+            "Interrupted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidArguments": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidOutput": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidTransition": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Io": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Knowledge": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "knowledge.error/v1"
+                }
+              }
+            },
+            "Language": {
+              "kind": "Record",
+              "value": {
+                "backend": {
+                  "kind": "String"
+                },
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Lsp": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.lsp_failure/v1"
+                }
+              }
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelHttp": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "message": {
+                  "kind": "String"
+                },
+                "retry_after_ms": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 64,
+                        "signed": false
+                      }
+                    }
+                  }
+                },
+                "status": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelIncomplete": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelTimeout": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                },
+                "timeout_ms": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelTransport": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "NetworkAuditAfterSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NetworkAuditBeforeSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NoAvailableModel": {
+              "kind": "Record",
+              "value": {}
+            },
+            "PartialEffects": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionDenied": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionRejected": {
+              "kind": "Record",
+              "value": {
+                "denial": {
+                  "kind": "Ref",
+                  "value": "agent.permission_denied/v1"
+                }
+              }
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ProviderExhausted": {
+              "kind": "Record",
+              "value": {
+                "failures": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "agent.provider_attempt_failure/v1"
+                  }
+                },
+                "published": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Resource": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "agent.resource_error/v1"
+                }
+              }
+            },
+            "SourceChanged": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "String"
+                },
+                "expected": {
+                  "kind": "String"
+                }
+              }
+            },
+            "TaskBudgetExceeded": {
+              "kind": "Record",
+              "value": {
+                "dimension": {
+                  "kind": "Ref",
+                  "value": "agent.task_budget_dimension/v1"
+                }
+              }
+            },
+            "TaskCompletionRejected": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.task_completion_rejection/v1"
+                }
+              }
+            },
+            "TaskCompletionUnavailable": {
+              "kind": "Record",
+              "value": {
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ThinkingUnsupported": {
+              "kind": "Record",
+              "value": {
+                "level": {
+                  "kind": "Ref",
+                  "value": "knowledge.thinking/v1"
+                },
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ToolUnavailable": {
+              "kind": "Record",
+              "value": {
+                "name": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Unknown": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "agent.file_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "InvalidPath": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Missing": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotRegular": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutsideWorkspace": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Permission": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.lsp_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Crashed": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Document": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Encoding": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Limit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Remote": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Retired": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Shutdown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Uri": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.model_timeout_phase/v1": {
+          "kind": "Variant",
+          "value": {
+            "Connect": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseBody": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseHeaders": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_kind/v1": {
+          "kind": "Variant",
+          "value": {
+            "FieldRule": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "HardBoundary": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Hard": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Role": {
+              "kind": "Record",
+              "value": {}
+            },
+            "State": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Tool": {
+              "kind": "Record",
+              "value": {}
+            },
+            "User": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denied/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_kind/v1"
+            },
+            "revision": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "rule": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "source": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_source/v2"
+            }
+          }
+        },
+        "agent.provider_attempt_failure/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "String"
+            },
+            "phase": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "status": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "timeout_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "agent.resource_error/v1": {
+          "kind": "Variant",
+          "value": {
+            "DiskLow": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ObservationUnknown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Overbooked": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Released": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RequestLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "WorkspaceLimit": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_budget_dimension/v1": {
+          "kind": "Variant",
+          "value": {
+            "InputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ModelRequests": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ToolCalls": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_completion_rejection/v1": {
+          "kind": "Variant",
+          "value": {
+            "AlreadyCompleted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MixedBatch": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotExplicitTask": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.tool_execution/v1": {
+          "kind": "Record",
+          "value": {
+            "agent": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "approval": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.approval_source/v2"
+                }
+              }
+            },
+            "arguments": {
+              "kind": "Dynamic"
+            },
+            "error": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.error/v8"
+                }
+              }
+            },
+            "finished_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "id": {
+              "kind": "String"
+            },
+            "name": {
+              "kind": "String"
+            },
+            "output": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Dynamic"
+                }
+              }
+            },
+            "progress": {
+              "kind": "String"
+            },
+            "run": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "started_ms": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "state": {
+              "kind": "String"
+            },
+            "tool_generation": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "tool_session": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.error/v1": {
+          "kind": "Variant",
+          "value": {
+            "Budget": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {}
+            },
+            "DeletedSource": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Denied": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Disabled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "LeaseLost": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "NotFound": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Storage": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {
+                "millis": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "operation": {
+                  "kind": "String"
+                }
+              }
+            },
+            "UnknownPrice": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.thinking/v1": {
+          "kind": "Variant",
+          "value": {
+            "High": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Low": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Medium": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Minimal": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Off": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.document.block/v2": {
+          "kind": "Variant",
+          "value": {
+            "Card": {
+              "kind": "Record",
+              "value": {
+                "blocks": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.block/v2"
+                  }
+                },
+                "lines": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                },
+                "padding": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                },
+                "style": {
+                  "kind": "Ref",
+                  "value": "ui.document.style/v2"
+                }
+              }
+            },
+            "Table": {
+              "kind": "Record",
+              "value": {
+                "headings": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                },
+                "rows": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "List",
+                    "value": {
+                      "kind": "Ref",
+                      "value": "ui.document.line/v2"
+                    }
+                  }
+                }
+              }
+            },
+            "Text": {
+              "kind": "Record",
+              "value": {
+                "lines": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ui.document.item/v2": {
+          "kind": "Record",
+          "value": {
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            },
+            "text": {
+              "kind": "String"
+            }
+          }
+        },
+        "ui.document.line/v2": {
+          "kind": "Record",
+          "value": {
+            "alignment": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "spans": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.span/v2"
+              }
+            },
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            }
+          }
+        },
+        "ui.document.span/v2": {
+          "kind": "Record",
+          "value": {
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            },
+            "text": {
+              "kind": "String"
+            }
+          }
+        },
+        "ui.document.style/v2": {
+          "kind": "Record",
+          "value": {
+            "add": {
+              "kind": "Integer",
+              "value": {
+                "bits": 16,
+                "signed": false
+              }
+            },
+            "background": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "foreground": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "groups": {
+              "kind": "List",
+              "value": {
+                "kind": "String"
+              }
+            },
+            "remove": {
+              "kind": "Integer",
+              "value": {
+                "bits": 16,
+                "signed": false
+              }
+            }
+          }
+        },
+        "ui.document/v2": {
+          "kind": "Record",
+          "value": {
+            "blocks": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.block/v2"
+              }
+            },
+            "items": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.item/v2"
+              }
+            },
+            "lines": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.line/v2"
+              }
+            },
+            "pages": {
+              "kind": "List",
+              "value": {
+                "kind": "List",
+                "value": {
+                  "kind": "Ref",
+                  "value": "ui.document.line/v2"
+                }
+              }
+            }
+          }
+        },
+        "ui.tool_presenter.mode/v2": {
+          "kind": "Variant",
+          "value": {
+            "Compact": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Detail": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.tool_presenter.request/v2": {
+          "kind": "Record",
+          "value": {
+            "content_version": {
+              "kind": "String"
+            },
+            "execution": {
+              "kind": "Ref",
+              "value": "agent.tool_execution/v1"
+            },
+            "mode": {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.mode/v2"
+            },
+            "version": {
+              "kind": "Integer",
+              "value": {
+                "bits": 32,
+                "signed": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "fingerprint": "c8df7f9a77b2c47445fff06a4d5812069a9ffcff23c0252e7b50a053fbb7cf8c"
+  },
+  "module_inputs": {
+    "contract": {
+      "interface": {
+        "major": 1,
+        "name": "assembly_input",
+        "namespace": "composition"
+      },
+      "methods": {
+        "inputs": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.inputs/v1"
+            }
+          ],
+          "output": {
+            "kind": "Null"
+          }
+        }
+      },
+      "types": {
+        "ui.tool_presenter.inputs/v1": {
+          "kind": "Record",
+          "value": {}
+        }
+      }
+    },
+    "fingerprint": "48b49531ad0a7ed88a75d9794b359ad52170eb99512c0a181e448d3351ddabce"
+  },
+  "presenter": {
+    "contract": {
+      "interface": {
+        "major": 2,
+        "name": "tool_presenter",
+        "namespace": "ui"
+      },
+      "methods": {
+        "project": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.request/v2"
+            }
+          ],
+          "output": {
+            "kind": "Ref",
+            "value": "ui.document/v2"
+          }
+        }
+      },
+      "types": {
+        "agent.approval_scope/v1": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {
+                "agent": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.approval_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Policy": {
+              "kind": "Record",
+              "value": {
+                "revision": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "rule": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "source": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Rule": {
+              "kind": "Record",
+              "value": {
+                "id": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            },
+            "Yolo": {
+              "kind": "Record",
+              "value": {
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            }
+          }
+        },
+        "agent.credential_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Exit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidValue": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MissingEnvironment": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Read": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RegistryFull": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.error/v8": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "CommandFailed": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 32,
+                        "signed": true
+                      }
+                    }
+                  }
+                },
+                "stderr": {
+                  "kind": "String"
+                },
+                "stdout": {
+                  "kind": "String"
+                },
+                "truncated": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Configuration": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "expected": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ContextBudgetExceeded": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Credential": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.credential_failure/v1"
+                }
+              }
+            },
+            "FileAccess": {
+              "kind": "Record",
+              "value": {
+                "path": {
+                  "kind": "String"
+                },
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.file_failure/v1"
+                }
+              }
+            },
+            "Interrupted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidArguments": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidOutput": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidTransition": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Io": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Knowledge": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "knowledge.error/v1"
+                }
+              }
+            },
+            "Language": {
+              "kind": "Record",
+              "value": {
+                "backend": {
+                  "kind": "String"
+                },
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Lsp": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.lsp_failure/v1"
+                }
+              }
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelHttp": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "message": {
+                  "kind": "String"
+                },
+                "retry_after_ms": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 64,
+                        "signed": false
+                      }
+                    }
+                  }
+                },
+                "status": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelIncomplete": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelTimeout": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                },
+                "timeout_ms": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelTransport": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "NetworkAuditAfterSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NetworkAuditBeforeSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NoAvailableModel": {
+              "kind": "Record",
+              "value": {}
+            },
+            "PartialEffects": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionDenied": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionRejected": {
+              "kind": "Record",
+              "value": {
+                "denial": {
+                  "kind": "Ref",
+                  "value": "agent.permission_denied/v1"
+                }
+              }
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ProviderExhausted": {
+              "kind": "Record",
+              "value": {
+                "failures": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "agent.provider_attempt_failure/v1"
+                  }
+                },
+                "published": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Resource": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "agent.resource_error/v1"
+                }
+              }
+            },
+            "SourceChanged": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "String"
+                },
+                "expected": {
+                  "kind": "String"
+                }
+              }
+            },
+            "TaskBudgetExceeded": {
+              "kind": "Record",
+              "value": {
+                "dimension": {
+                  "kind": "Ref",
+                  "value": "agent.task_budget_dimension/v1"
+                }
+              }
+            },
+            "TaskCompletionRejected": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.task_completion_rejection/v1"
+                }
+              }
+            },
+            "TaskCompletionUnavailable": {
+              "kind": "Record",
+              "value": {
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ThinkingUnsupported": {
+              "kind": "Record",
+              "value": {
+                "level": {
+                  "kind": "Ref",
+                  "value": "knowledge.thinking/v1"
+                },
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ToolUnavailable": {
+              "kind": "Record",
+              "value": {
+                "name": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Unknown": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "agent.file_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "InvalidPath": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Missing": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotRegular": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutsideWorkspace": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Permission": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.lsp_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Crashed": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Document": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Encoding": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Limit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Remote": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Retired": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Shutdown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Uri": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.model_timeout_phase/v1": {
+          "kind": "Variant",
+          "value": {
+            "Connect": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseBody": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseHeaders": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_kind/v1": {
+          "kind": "Variant",
+          "value": {
+            "FieldRule": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "HardBoundary": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Hard": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Role": {
+              "kind": "Record",
+              "value": {}
+            },
+            "State": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Tool": {
+              "kind": "Record",
+              "value": {}
+            },
+            "User": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denied/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_kind/v1"
+            },
+            "revision": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "rule": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "source": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_source/v2"
+            }
+          }
+        },
+        "agent.provider_attempt_failure/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "String"
+            },
+            "phase": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "status": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "timeout_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "agent.resource_error/v1": {
+          "kind": "Variant",
+          "value": {
+            "DiskLow": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ObservationUnknown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Overbooked": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Released": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RequestLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "WorkspaceLimit": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_budget_dimension/v1": {
+          "kind": "Variant",
+          "value": {
+            "InputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ModelRequests": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ToolCalls": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_completion_rejection/v1": {
+          "kind": "Variant",
+          "value": {
+            "AlreadyCompleted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MixedBatch": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotExplicitTask": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.tool_execution/v1": {
+          "kind": "Record",
+          "value": {
+            "agent": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "approval": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.approval_source/v2"
+                }
+              }
+            },
+            "arguments": {
+              "kind": "Dynamic"
+            },
+            "error": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.error/v8"
+                }
+              }
+            },
+            "finished_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "id": {
+              "kind": "String"
+            },
+            "name": {
+              "kind": "String"
+            },
+            "output": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Dynamic"
+                }
+              }
+            },
+            "progress": {
+              "kind": "String"
+            },
+            "run": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "started_ms": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "state": {
+              "kind": "String"
+            },
+            "tool_generation": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "tool_session": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.error/v1": {
+          "kind": "Variant",
+          "value": {
+            "Budget": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {}
+            },
+            "DeletedSource": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Denied": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Disabled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "LeaseLost": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "NotFound": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Storage": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {
+                "millis": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "operation": {
+                  "kind": "String"
+                }
+              }
+            },
+            "UnknownPrice": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.thinking/v1": {
+          "kind": "Variant",
+          "value": {
+            "High": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Low": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Medium": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Minimal": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Off": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.document.block/v2": {
+          "kind": "Variant",
+          "value": {
+            "Card": {
+              "kind": "Record",
+              "value": {
+                "blocks": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.block/v2"
+                  }
+                },
+                "lines": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                },
+                "padding": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                },
+                "style": {
+                  "kind": "Ref",
+                  "value": "ui.document.style/v2"
+                }
+              }
+            },
+            "Table": {
+              "kind": "Record",
+              "value": {
+                "headings": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                },
+                "rows": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "List",
+                    "value": {
+                      "kind": "Ref",
+                      "value": "ui.document.line/v2"
+                    }
+                  }
+                }
+              }
+            },
+            "Text": {
+              "kind": "Record",
+              "value": {
+                "lines": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "ui.document.line/v2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ui.document.item/v2": {
+          "kind": "Record",
+          "value": {
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            },
+            "text": {
+              "kind": "String"
+            }
+          }
+        },
+        "ui.document.line/v2": {
+          "kind": "Record",
+          "value": {
+            "alignment": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "spans": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.span/v2"
+              }
+            },
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            }
+          }
+        },
+        "ui.document.span/v2": {
+          "kind": "Record",
+          "value": {
+            "style": {
+              "kind": "Ref",
+              "value": "ui.document.style/v2"
+            },
+            "text": {
+              "kind": "String"
+            }
+          }
+        },
+        "ui.document.style/v2": {
+          "kind": "Record",
+          "value": {
+            "add": {
+              "kind": "Integer",
+              "value": {
+                "bits": 16,
+                "signed": false
+              }
+            },
+            "background": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "foreground": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "groups": {
+              "kind": "List",
+              "value": {
+                "kind": "String"
+              }
+            },
+            "remove": {
+              "kind": "Integer",
+              "value": {
+                "bits": 16,
+                "signed": false
+              }
+            }
+          }
+        },
+        "ui.document/v2": {
+          "kind": "Record",
+          "value": {
+            "blocks": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.block/v2"
+              }
+            },
+            "items": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.item/v2"
+              }
+            },
+            "lines": {
+              "kind": "List",
+              "value": {
+                "kind": "Ref",
+                "value": "ui.document.line/v2"
+              }
+            },
+            "pages": {
+              "kind": "List",
+              "value": {
+                "kind": "List",
+                "value": {
+                  "kind": "Ref",
+                  "value": "ui.document.line/v2"
+                }
+              }
+            }
+          }
+        },
+        "ui.tool_presenter.mode/v2": {
+          "kind": "Variant",
+          "value": {
+            "Compact": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Detail": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.tool_presenter.request/v2": {
+          "kind": "Record",
+          "value": {
+            "content_version": {
+              "kind": "String"
+            },
+            "execution": {
+              "kind": "Ref",
+              "value": "agent.tool_execution/v1"
+            },
+            "mode": {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.mode/v2"
+            },
+            "version": {
+              "kind": "Integer",
+              "value": {
+                "bits": 32,
+                "signed": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "fingerprint": "c8df7f9a77b2c47445fff06a4d5812069a9ffcff23c0252e7b50a053fbb7cf8c"
+  },
+  "registration": {
+    "contract": {
+      "interface": {
+        "major": 1,
+        "name": "tool_presenter_registration_snapshot",
+        "namespace": "composition"
+      },
+      "methods": {
+        "inputs": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.registration/v2"
+            }
+          ],
+          "output": {
+            "kind": "Null"
+          }
+        }
+      },
+      "types": {
+        "ui.tool_presenter.registration/v2": {
+          "kind": "Record",
+          "value": {
+            "generation": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "tool": {
+              "kind": "String"
+            }
+          }
+        }
+      }
+    },
+    "fingerprint": "8eb40ad8c3455f6d0e5752ef33feca78f4640d3e67c26c68ef8595796ccb930d"
+  },
+  "request": {
+    "contract": {
+      "interface": {
+        "major": 1,
+        "name": "tool_presenter_request_snapshot",
+        "namespace": "composition"
+      },
+      "methods": {
+        "inputs": {
+          "arguments": [
+            {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.request/v2"
+            }
+          ],
+          "output": {
+            "kind": "Null"
+          }
+        }
+      },
+      "types": {
+        "agent.approval_scope/v1": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {
+                "agent": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.approval_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Policy": {
+              "kind": "Record",
+              "value": {
+                "revision": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "rule": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "source": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Rule": {
+              "kind": "Record",
+              "value": {
+                "id": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            },
+            "Yolo": {
+              "kind": "Record",
+              "value": {
+                "scope": {
+                  "kind": "Ref",
+                  "value": "agent.approval_scope/v1"
+                }
+              }
+            }
+          }
+        },
+        "agent.credential_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Exit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidValue": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MissingEnvironment": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Read": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RegistryFull": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.error/v8": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "CommandFailed": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 32,
+                        "signed": true
+                      }
+                    }
+                  }
+                },
+                "stderr": {
+                  "kind": "String"
+                },
+                "stdout": {
+                  "kind": "String"
+                },
+                "truncated": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Configuration": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "expected": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ContextBudgetExceeded": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Credential": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.credential_failure/v1"
+                }
+              }
+            },
+            "FileAccess": {
+              "kind": "Record",
+              "value": {
+                "path": {
+                  "kind": "String"
+                },
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.file_failure/v1"
+                }
+              }
+            },
+            "Interrupted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "InvalidArguments": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidOutput": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "InvalidTransition": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Io": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Knowledge": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "knowledge.error/v1"
+                }
+              }
+            },
+            "Language": {
+              "kind": "Record",
+              "value": {
+                "backend": {
+                  "kind": "String"
+                },
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Lsp": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.lsp_failure/v1"
+                }
+              }
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelHttp": {
+              "kind": "Record",
+              "value": {
+                "code": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "String"
+                    }
+                  }
+                },
+                "message": {
+                  "kind": "String"
+                },
+                "retry_after_ms": {
+                  "kind": "Variant",
+                  "value": {
+                    "none": {
+                      "kind": "Null"
+                    },
+                    "some": {
+                      "kind": "Integer",
+                      "value": {
+                        "bits": 64,
+                        "signed": false
+                      }
+                    }
+                  }
+                },
+                "status": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelIncomplete": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ModelTimeout": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                },
+                "timeout_ms": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "ModelTransport": {
+              "kind": "Record",
+              "value": {
+                "phase": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "NetworkAuditAfterSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NetworkAuditBeforeSend": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NoAvailableModel": {
+              "kind": "Record",
+              "value": {}
+            },
+            "PartialEffects": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionDenied": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "PermissionRejected": {
+              "kind": "Record",
+              "value": {
+                "denial": {
+                  "kind": "Ref",
+                  "value": "agent.permission_denied/v1"
+                }
+              }
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ProviderExhausted": {
+              "kind": "Record",
+              "value": {
+                "failures": {
+                  "kind": "List",
+                  "value": {
+                    "kind": "Ref",
+                    "value": "agent.provider_attempt_failure/v1"
+                  }
+                },
+                "published": {
+                  "kind": "Bool"
+                }
+              }
+            },
+            "Resource": {
+              "kind": "Record",
+              "value": {
+                "error": {
+                  "kind": "Ref",
+                  "value": "agent.resource_error/v1"
+                }
+              }
+            },
+            "SourceChanged": {
+              "kind": "Record",
+              "value": {
+                "actual": {
+                  "kind": "String"
+                },
+                "expected": {
+                  "kind": "String"
+                }
+              }
+            },
+            "TaskBudgetExceeded": {
+              "kind": "Record",
+              "value": {
+                "dimension": {
+                  "kind": "Ref",
+                  "value": "agent.task_budget_dimension/v1"
+                }
+              }
+            },
+            "TaskCompletionRejected": {
+              "kind": "Record",
+              "value": {
+                "reason": {
+                  "kind": "Ref",
+                  "value": "agent.task_completion_rejection/v1"
+                }
+              }
+            },
+            "TaskCompletionUnavailable": {
+              "kind": "Record",
+              "value": {
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ThinkingUnsupported": {
+              "kind": "Record",
+              "value": {
+                "level": {
+                  "kind": "Ref",
+                  "value": "knowledge.thinking/v1"
+                },
+                "model": {
+                  "kind": "String"
+                }
+              }
+            },
+            "ToolUnavailable": {
+              "kind": "Record",
+              "value": {
+                "name": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Unknown": {
+              "kind": "Record",
+              "value": {
+                "message": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "agent.file_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "InvalidPath": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Missing": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotRegular": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutsideWorkspace": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Permission": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.lsp_failure/v1": {
+          "kind": "Variant",
+          "value": {
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Crashed": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Document": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Encoding": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Limit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Protocol": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Remote": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Retired": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Shutdown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Spawn": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Uri": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.model_timeout_phase/v1": {
+          "kind": "Variant",
+          "value": {
+            "Connect": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseBody": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ResponseHeaders": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_kind/v1": {
+          "kind": "Variant",
+          "value": {
+            "FieldRule": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "HardBoundary": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denial_source/v2": {
+          "kind": "Variant",
+          "value": {
+            "Agent": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Generation": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Hard": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Human": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Role": {
+              "kind": "Record",
+              "value": {}
+            },
+            "State": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Tool": {
+              "kind": "Record",
+              "value": {}
+            },
+            "User": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Workspace": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.permission_denied/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_kind/v1"
+            },
+            "revision": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "rule": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            },
+            "source": {
+              "kind": "Ref",
+              "value": "agent.permission_denial_source/v2"
+            }
+          }
+        },
+        "agent.provider_attempt_failure/v1": {
+          "kind": "Record",
+          "value": {
+            "kind": {
+              "kind": "String"
+            },
+            "phase": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.model_timeout_phase/v1"
+                }
+              }
+            },
+            "status": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 16,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "timeout_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "agent.resource_error/v1": {
+          "kind": "Variant",
+          "value": {
+            "DiskLow": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ObservationUnknown": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Overbooked": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Released": {
+              "kind": "Record",
+              "value": {}
+            },
+            "RequestLimit": {
+              "kind": "Record",
+              "value": {}
+            },
+            "WorkspaceLimit": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_budget_dimension/v1": {
+          "kind": "Variant",
+          "value": {
+            "InputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ModelRequests": {
+              "kind": "Record",
+              "value": {}
+            },
+            "OutputTokens": {
+              "kind": "Record",
+              "value": {}
+            },
+            "ToolCalls": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.task_completion_rejection/v1": {
+          "kind": "Variant",
+          "value": {
+            "AlreadyCompleted": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "MixedBatch": {
+              "kind": "Record",
+              "value": {}
+            },
+            "NotExplicitTask": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Stale": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "agent.tool_execution/v1": {
+          "kind": "Record",
+          "value": {
+            "agent": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "approval": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.approval_source/v2"
+                }
+              }
+            },
+            "arguments": {
+              "kind": "Dynamic"
+            },
+            "error": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Ref",
+                  "value": "agent.error/v8"
+                }
+              }
+            },
+            "finished_ms": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                }
+              }
+            },
+            "id": {
+              "kind": "String"
+            },
+            "name": {
+              "kind": "String"
+            },
+            "output": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "Dynamic"
+                }
+              }
+            },
+            "progress": {
+              "kind": "String"
+            },
+            "run": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "started_ms": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "state": {
+              "kind": "String"
+            },
+            "tool_generation": {
+              "kind": "Integer",
+              "value": {
+                "bits": 64,
+                "signed": false
+              }
+            },
+            "tool_session": {
+              "kind": "Variant",
+              "value": {
+                "none": {
+                  "kind": "Null"
+                },
+                "some": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.error/v1": {
+          "kind": "Variant",
+          "value": {
+            "Budget": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Cancelled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Conflict": {
+              "kind": "Record",
+              "value": {}
+            },
+            "DeletedSource": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Denied": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Disabled": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Invalid": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "LeaseLost": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Model": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "NotFound": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Storage": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            },
+            "Timeout": {
+              "kind": "Record",
+              "value": {
+                "millis": {
+                  "kind": "Integer",
+                  "value": {
+                    "bits": 64,
+                    "signed": false
+                  }
+                },
+                "operation": {
+                  "kind": "String"
+                }
+              }
+            },
+            "UnknownPrice": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Unsupported": {
+              "kind": "Record",
+              "value": {
+                "_0": {
+                  "kind": "String"
+                }
+              }
+            }
+          }
+        },
+        "knowledge.thinking/v1": {
+          "kind": "Variant",
+          "value": {
+            "High": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Low": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Medium": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Minimal": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Off": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.tool_presenter.mode/v2": {
+          "kind": "Variant",
+          "value": {
+            "Compact": {
+              "kind": "Record",
+              "value": {}
+            },
+            "Detail": {
+              "kind": "Record",
+              "value": {}
+            }
+          }
+        },
+        "ui.tool_presenter.request/v2": {
+          "kind": "Record",
+          "value": {
+            "content_version": {
+              "kind": "String"
+            },
+            "execution": {
+              "kind": "Ref",
+              "value": "agent.tool_execution/v1"
+            },
+            "mode": {
+              "kind": "Ref",
+              "value": "ui.tool_presenter.mode/v2"
+            },
+            "version": {
+              "kind": "Integer",
+              "value": {
+                "bits": 32,
+                "signed": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "fingerprint": "cc225a2d2786b035fca34680bb87796b3eb40ecd1c960426f205d48edde85788"
+  },
+  "source_revision": "0376d3aca51a0c446d4c21e64e293460d5b9131c"
+}

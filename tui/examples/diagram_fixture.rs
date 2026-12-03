@@ -1,5 +1,5 @@
 //! 隔离PTY夹具：内存Journal、临时工作目录、合成模型；不读取真实配置
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -18,7 +18,7 @@ async fn run() -> Result<()> {
     ])])));
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

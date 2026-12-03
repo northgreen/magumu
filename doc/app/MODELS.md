@@ -25,6 +25,9 @@ JavaScript、扩展或鉴权命令，也不会把连接地址、头值或凭据�
 
 字段说明和约束统一来自所属 Schema，可直接导出中文参考与编辑器文件：
 
+Model/Provider 设置与目录字段归 `magumu_model`，应用配置由 app 聚合，
+角色默认选择和业务命令由 `magumu_orchestration` 承接。当前聚合导出的配置定义名仍为 `agent`。
+
 ```sh
 magumu config docs --component agent --out ./reference
 magumu config schema --config ./config.json --out ./config.schema.json
@@ -56,7 +59,8 @@ magumu --config ./config.json --model proxy/org/model-id
 ## 验证
 
 ```sh
-cargo test -p magumu_agent --test model_catalog
+cargo test -p magumu_model
+cargo test -p magumu_orchestration --test model_catalog_properties
 cargo test -p magumu --test model_catalog
 node app/tests/model_catalog_jsonls.mjs
 ```

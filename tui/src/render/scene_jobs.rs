@@ -9,7 +9,7 @@ use crate::{
         paint,
     },
 };
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 #[derive(Clone, PartialEq, Eq)]

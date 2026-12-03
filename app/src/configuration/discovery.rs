@@ -1,7 +1,11 @@
 //! 固定的离线发布物协议：<代码路径>.config.json，不加载或执行候选代码。
 use super::{Catalog, configuration_error};
+use super::{
+    ComponentBackend, ComponentConfig, ComponentTarget, Config,
+    resolve_component_versions,
+};
 use composition_config::Definition;
-use magumu_agent::{ComponentConfig, ComponentTarget, Config, Error, Result};
+use magumu_orchestration::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -148,7 +152,7 @@ pub fn discover(
 /// 从正文发现完整集合；这里不解析全局业务 Config，也不执行任何工厂。
 pub fn catalog(document: &Value) -> Result<Catalog> {
     let mut document = document.clone();
-    magumu_agent::resolve_component_versions(&mut document)?;
+    resolve_component_versions(&mut document)?;
     let document = &document;
     let mut catalog = Catalog::builtin()?;
     catalog.model_candidates(document)?;
@@ -204,9 +208,7 @@ fn backend_definition(
     let Some(schema) = schema else {
         return Ok(None);
     };
-    let magumu_agent::ComponentTarget::Backend { language, version } =
-        &config.target
-    else {
+    let ComponentTarget::Backend { language, version } = &config.target else {
         return Err(invalid("只有 Backend 可以发布解释器选项声明"));
     };
     let definition = Definition::new(backend_id(language, *version), schema)
@@ -223,7 +225,7 @@ pub fn check_backend_options(
     config: &ComponentConfig,
     definition: Option<&Definition>,
 ) -> Result<()> {
-    if config.backend == magumu_agent::ComponentBackend::Native {
+    if config.backend == ComponentBackend::Native {
         return Ok(());
     }
     if let Some(definition) = definition {
@@ -255,16 +257,6 @@ pub fn component_envelope(
 /// Config 仅作为既有启动便利 DTO，不再拥有第三方 settings 的字段权威。
 pub fn startup_document(document: &Value) -> Value {
     let mut document = document.clone();
-    if let Some(object) = document.as_object_mut() {
-        object.remove("skills");
-        object.remove("documents");
-        object.remove("external_editor");
-        object.remove("clipboard");
-        object.remove("images");
-        object.remove("terminal");
-        object.remove("localization");
-        object.remove("mcp");
-    }
     if let Some(components) =
         document.get_mut("components").and_then(Value::as_array_mut)
     {

@@ -1,9 +1,9 @@
 //! 显式资源和提示词选取；服务器文本始终是外部数据，绝无system注入。
 use crate::bridge::{Bridge, protocol};
-use magumu_agent::{Error, Result};
 pub use magumu_mcp_protocol::material::{
     Entry, Page, PromptMessage, ResourceContent,
 };
+use magumu_orchestration::{Error, Result};
 use rmcp::model::{
     ContentBlock, GetPromptRequestParams, PaginatedRequestParams,
     ReadResourceRequestParams, ResourceContents,

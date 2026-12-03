@@ -69,7 +69,7 @@ fn cli_config_wins_environment_and_explicit_files_skip_bad_implicit_files() {
     let valid = root.path().join("valid.json");
     fs::write(
         &valid,
-        serde_json::to_string(&magumu_agent::Config::demo()).unwrap(),
+        serde_json::to_string(&magumu::configuration::Config::demo()).unwrap(),
     )
     .unwrap();
     let output = command(root.path())
@@ -117,7 +117,7 @@ fn bare_relative_explicit_config_uses_launch_directory() {
     let root = fixture();
     fs::write(
         root.path().join("project/standalone.json"),
-        serde_json::to_string(&magumu_agent::Config::demo()).unwrap(),
+        serde_json::to_string(&magumu::configuration::Config::demo()).unwrap(),
     )
     .unwrap();
     let output = command(root.path())

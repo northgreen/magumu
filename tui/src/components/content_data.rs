@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 #[derive(ComponentValue)]
 #[component_value(name = "ui.content.read_reply", version = 2)]
 enum Reply {
-    Agents(Vec<magumu_agent::Agent>),
-    Tasks(Vec<magumu_agent::Task>),
-    Inbox(Vec<magumu_agent::Interaction>),
-    Messages(Vec<magumu_agent::Message>),
-    Run(Box<magumu_agent::Run>),
+    Agents(Vec<magumu_orchestration::Agent>),
+    Tasks(Vec<magumu_orchestration::Task>),
+    Inbox(Vec<magumu_orchestration::Interaction>),
+    Messages(Vec<magumu_orchestration::Message>),
+    Run(Box<magumu_orchestration::Run>),
 }
 impl ComponentValue for ReadReply {
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {

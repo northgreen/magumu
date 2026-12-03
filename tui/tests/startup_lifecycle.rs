@@ -1,7 +1,7 @@
 //! 真实 PTY 验证完整装配首屏、初始化取消、错误回收及旧入口顺序。
-use magumu_agent::{
-    Application, Command, Config, DemoModel, Error, Journal, Model, Snapshot,
-    Tools, start_in_application,
+use magumu_orchestration::{
+    Application, Command, DemoModel, Error, Journal, Model, Snapshot, Tools,
+    start_in_application,
 };
 use magumu_tui::{Bindings, components::DesktopSession};
 use std::{
@@ -57,7 +57,7 @@ async fn setup(
     case: String,
     dropped: Rc<Cell<bool>>,
     completed: Rc<Cell<bool>>,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     let _pending = PendingSetup(dropped);
     let mut settings = magumu_tui::configuration::ImageSettings {
         protocol: magumu_tui::configuration::ImageProtocol::Disabled,
@@ -90,7 +90,7 @@ async fn scenario(case: String) {
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
     let client = start_in_application(
         application.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         models,
         Tools::in_application(application.clone()),
         Journal::memory(),

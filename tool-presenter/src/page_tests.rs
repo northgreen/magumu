@@ -2,8 +2,8 @@
 use super::*;
 use serde_json::{Value, json};
 
-fn execution(output: Value) -> ToolExecution {
-    ToolExecution {
+fn execution(output: Value) -> ExecutionView {
+    ExecutionView {
         tool_session: None,
         tool_generation: 1,
         approval: None,

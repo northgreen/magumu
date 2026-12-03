@@ -7,13 +7,42 @@
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
 透传参数位于--后，使用共享target与构建锁，退出回收装配目录。
 
-Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原样传递；Unix入口`package.sh`在有flock时使用共享文件锁，macOS缺flock时使用有界等待目录锁。两入口均须复制同版应用/worker/示例配置，不下载浏览器。worker平台实现及实测边界见`doc/tui/MERMAID.md`
+Windows打包入口`package.ps1`使用命名Mutex，路径按参数原样传递；Unix入口
+`package.sh`使用共享文件锁，缺少flock命令时由`build_lock.py`取得同一POSIX
+文件锁。两入口按发行规格构建同版应用、worker、官方模块及完整资源，锁覆盖
+构建、Schema导出与装配。worker平台实现及实测边界见`doc/tui/MERMAID.md`。
+
+`distribution.json`是严格JSON构建规格，format为2，顶层`build_targets`的
+每项仅含`package/kind/name`，kind为bin/lib/example。`distribution_build.py`
+按真实Cargo metadata校验包、目标及crate-type，拒绝未知字段、重复目标、
+缺失、歧义和种类错配；二进制唯一绑定bin，模块唯一绑定lib或example。
+每个目标单独调用Cargo构建，入口mtime刷新覆盖当前工作区全部target根。
+
+MCP、VCS和文档格式业务库为rlib，同包module.rs通过独立cdylib example
+导出magumu_mcp_module、magumu_vcs_module和magumu_document_formats_module。
+双部署示例同样导出composition_dual_components_module，其发行范围由示例
+指南维护。dev映射debug，release映射release，自定义profile使用同名目录；
+example库从产物根examples/读取，普通lib与bin从产物根读取。
+装配保留原模块名与modules/安装位置；`release-manifest.json`保持format 1，
+模块记录仅投影name/role/interface/path，构建字段留在源码规格。
+
+规格回归：`python3 app/tests/distribution_build_contract.py`，覆盖严格解析、
+Cargo绑定、跨平台产物路径、profile映射与发布投影；发布清单和共享锁回归：
+`python3 app/tests/distribution_inventory.py`。固定宿主fixture继续使用独立临时
+cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 
 `package.ps1`的相对Destination按调用目录解析，CARGO_TARGET_DIR按Cargo仓库根解析；两个exe和config.example.json直接写入安装根。`python3 app/tests/package_paths.py`以实际PowerShell和假cargo验证dev/release、相对/绝对路径、空格及元字符，不冒充Windows可执行程序运行验收
 
 `tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
-`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录magumu-diagram-worker（由magumu_diagram_worker包提供），package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app/worker入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
+`presentation.rs`将严格Config.theme转交Desktop唯一Appearance。根ThemeConfig与
+ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录来源。
+构建及安装须同时包含同目录magumu-diagram-worker，由magumu_diagram_worker
+包提供。package.sh按发行规格装配完整发布物，锁覆盖构建和复制，并刷新当前
+工作区全部target根的mtime，使共享target选择本工作区同包产物；源码内容与
+共享依赖缓存保持原样。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer
+见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际
+运行安装后的宿主与worker。
 
 包名和二进制名 `magumu`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 

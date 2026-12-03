@@ -1,6 +1,6 @@
 //! 将准备好的附件框裁剪到窗口；遮罩层下保持文字描述，绝不穿透浮窗。
 use crate::{framework::Backdrop, state::Ui};
-use magumu_agent::ImageRef;
+use magumu_orchestration::ImageRef;
 use ratatui::layout::Rect;
 
 #[derive(Clone, Debug, PartialEq)]

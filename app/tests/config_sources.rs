@@ -58,10 +58,10 @@ fn default_role_resolves_after_layered_role_replacement_and_null_reset() {
 
 #[test]
 fn reviewer_example_preserves_read_only_knowledge_access() {
-    let role: magumu_agent::Role =
+    let role: magumu_orchestration::Role =
         serde_json::from_str(include_str!("../roles/reviewer.json")).unwrap();
     // 文件示例与内置角色共享只读边界，不通过写权限开放读取。
-    let defaults = magumu_agent::Config::demo();
+    let defaults = magumu::configuration::Config::demo();
     let builtin = defaults
         .roles
         .iter()
@@ -203,7 +203,7 @@ fn explicit_cli_then_environment_each_select_one_file() {
     );
     write(&selection.project.join(".magumu/config.json"), "not json");
     let mut config =
-        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     config["max_steps"] = json!(13);
     let explicit = temp.path().join("explicit/config.json");
     write(&explicit, &config.to_string());
@@ -276,14 +276,16 @@ fn strict_layers_reject_null_unknown_duplicate_and_bad_version() {
         SourceErrorKind::InvalidJson
     );
     assert!(
-        magumu_agent::Config::parse_document(
+        magumu::configuration::Config::parse_document(
             r#"{"options":{"token":1,"token":2}}"#
         )
         .is_err()
     );
     assert!(
-        magumu_agent::Config::parse_document(r#"{"a":[{"k":1,"k":2}]}"#)
-            .is_err()
+        magumu::configuration::Config::parse_document(
+            r#"{"a":[{"k":1,"k":2}]}"#
+        )
+        .is_err()
     );
 }
 #[test]

@@ -1,7 +1,7 @@
 //! 自定义附件 owner 的图片必须经真实 Run 到达独立官方 SDK Agent。
 #![cfg(unix)]
 mod common;
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]
@@ -47,7 +47,7 @@ async fn scenario(invalid: Option<&str>) {
         .unwrap();
     let client = start_in_application(
         application.clone(),
-        Config::demo(),
+        AgentSettings::demo(),
         BTreeMap::new(),
         Tools::in_application(application.clone()),
         Journal::memory(),

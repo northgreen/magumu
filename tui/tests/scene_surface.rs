@@ -1,6 +1,6 @@
 //! 走真实Buffer/Surface对象更新并检查实际终端单元格，不能只验证纯布局器
 use composition_compat::{ComponentValue, Value};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::scene::highlight::{Assignment, Declaration, Theme};
 use magumu_tui::scene::{
     Batch, Content, Edit, Geometry, Node, Overflow, Run, Size,
@@ -44,7 +44,7 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,
@@ -326,7 +326,7 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
             let app = Application::new();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

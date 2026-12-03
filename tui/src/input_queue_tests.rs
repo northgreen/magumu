@@ -1,6 +1,6 @@
 //! 撤回确认前保持草稿，确认后恢复所属 Buffer 的正文和图片。
 use super::*;
-use magumu_agent::{Agent, Command, ImageRef, Interjection};
+use magumu_orchestration::{Agent, Command, ImageRef, Interjection};
 use proptest::prelude::*;
 
 proptest! {

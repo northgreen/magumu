@@ -1,6 +1,6 @@
 //! 同一Actor冻结上下文在语言切换前后，经受管模型组件发送到真实回环HTTP。
-use magumu_agent::*;
 use magumu_i18n::Locale;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -63,7 +63,7 @@ async fn check_requests() {
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();
-    let mut config = Config::demo();
+    let mut config = magumu_orchestration::AgentSettings::demo();
     config.agent.runtime_time = Some(std::time::UNIX_EPOCH);
     let client = start_in_application(
         app.clone(),

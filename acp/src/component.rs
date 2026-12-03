@@ -2,7 +2,7 @@
 use composition_compat::component_interface;
 use composition_host::Application;
 use magumu_acp_protocol::ByteTransport;
-use magumu_agent::{
+use magumu_orchestration::{
     Client, module_capabilities::coordinator::CoordinatorClient,
 };
 use std::cell::Cell;
@@ -27,12 +27,12 @@ impl Provider {
     pub async fn stdio(
         &self,
         context: composition_compat::GuestContext,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         role: String,
         model: String,
-    ) -> composition_compat::Result<magumu_agent::Result<()>> {
+    ) -> composition_compat::Result<magumu_orchestration::Result<()>> {
         if self.taken.replace(true) {
-            return Ok(Err(magumu_agent::Error::Protocol(
+            return Ok(Err(magumu_orchestration::Error::Protocol(
                 "ACP stdio入口已领取".into(),
             )));
         }
@@ -83,7 +83,7 @@ pub async fn install(
     client: Client,
     module: crate::ModuleLocation,
 ) -> composition_compat::Result<()> {
-    magumu_agent::module_capabilities::coordinator::install(
+    magumu_orchestration::module_capabilities::coordinator::install(
         app,
         client.clone(),
     )
@@ -103,7 +103,7 @@ pub async fn run_with_module(
     role: String,
     model: String,
     module: crate::ModuleLocation,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     let app = client.application();
     install(&app, client, module).await.map_err(foreign)?;
     let scope = app
@@ -124,6 +124,6 @@ pub async fn run_with_module(
     .await;
     result.and(scope.close().await.map_err(foreign))
 }
-fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error {
-    magumu_agent::Error::Protocol(error.to_string())
+fn foreign(error: impl std::fmt::Display) -> magumu_orchestration::Error {
+    magumu_orchestration::Error::Protocol(error.to_string())
 }

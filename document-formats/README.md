@@ -33,8 +33,17 @@ Reader解释文件身份、文档头及原文边界，指令正文完整保留�
 
 ## 生命周期与发布
 
-同源`Formats`组件由`document-formats-module`薄cdylib入口导出，复用
-`ComponentModule`和唯一Application。发布规格`app/distribution.json`包含该库；
+同源`Formats`组件的业务库为rlib；同包[`module.rs`](module.rs)作为独立
+cdylib example导出`magumu_document_formats_module`，复用`ComponentModule`
+和唯一Application。在工作区根构建：
+
+```sh
+cargo build -p magumu_document_formats --example magumu_document_formats_module
+```
+
+开发库位于共享`target/debug/examples/`，release库位于`target/release/examples/`。
+发布规格`app/distribution.json`以format 2的`build_targets`绑定此example，
+装配后仍位于`modules/`，发布清单保持format 1。
 官方清单核对常规文件、大小、权限和SHA-256，加载器在冻结映像上再次验证摘要
 
 实现仅依赖协议、组件兼容层和静态链接的YAML字段解析库；完整离线依赖随库链接。

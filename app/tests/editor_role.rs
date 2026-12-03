@@ -1,4 +1,4 @@
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test(flavor = "current_thread")]
 async fn role_prompt_compare_and_swap_keeps_permissions_and_rejects_empty() {
@@ -8,7 +8,7 @@ async fn role_prompt_compare_and_swap_keeps_permissions_and_rejects_empty() {
             app.start().await.unwrap();
             let client = start_in_application(
                 app.clone(),
-                Config::demo(),
+                magumu_orchestration::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

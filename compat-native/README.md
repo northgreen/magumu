@@ -43,7 +43,10 @@ composition_native::export_module!(module);
 `cargo test -p composition_native --test shared`。
 正式业务源码在`../dual-components/src/lib.rs`，两条路径使用同一个生成Client。
 `tests/fixtures/shared_component.rs`仅提供旧测试角色名的别名，
-`../dual-components-module/src/lib.rs`仅提供cdylib薄入口。
+`../dual-components/module.rs`提供同包独立cdylib example薄入口，业务库保持rlib。
+正式example使用`cargo build -p composition_dual_components --example composition_dual_components_module`
+构建，开发产物位于共享`target/debug/examples/`。固定宿主回归仍创建独立临时
+cdylib fixture，待宿主固定后编译同源入口并引用业务rlib。
 `shared`测试包含内置对照，不能作为宿主未知实现的证明。
 `tests/fixed_product.rs`固定未知宿主后晚编译正式工具展示器薄入口，
 检查宿主SHA-256、最终符号及Linux物理映像释放；两个测试入口共享进程级锁，

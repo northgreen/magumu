@@ -4,7 +4,7 @@ use super::{
     flow::{self, TextRow},
     invalid,
 };
-use magumu_agent::Result;
+use magumu_orchestration::Result;
 use ratatui::layout::Rect;
 use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! 独立stdio假Agent经真实执行后端进入会话Turn/Run；模型目录为空。
 #![cfg(unix)]
 mod common;
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn explicit_external_task_is_rejected_before_process_starts() {
                 application.start().await.unwrap();
                 let client = start_in_application(
                     application.clone(),
-                    Config::demo(),
+                    AgentSettings::demo(),
                     BTreeMap::new(),
                     Tools::in_application(application.clone()),
                     Journal::memory(),
@@ -104,7 +104,7 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
             application.start().await.unwrap();
             let client = start_in_application(
                 application.clone(),
-                Config::demo(),
+                AgentSettings::demo(),
                 BTreeMap::new(),
                 Tools::in_application(application.clone()),
                 Journal::memory(),
@@ -344,9 +344,9 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     .await
     .unwrap();
     let tools = Tools::in_application(application.clone());
-    let mut config = Config::demo();
+    let mut config = AgentSettings::demo();
     if cancel {
-        config.agent.capabilities.push(capability::Definition {
+        config.capabilities.push(capability::Definition {
             name: "user.acp-test".into(),
             description: "显式ACP权限桥测试".into(),
             members: vec![capability::Member::Tool("acp.bridge".into())],
@@ -354,7 +354,6 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     }
     if cancel {
         let role = config
-            .agent
             .roles
             .iter_mut()
             .find(|role| role.name == "implementer")

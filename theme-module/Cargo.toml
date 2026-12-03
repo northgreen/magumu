@@ -13,7 +13,7 @@ module-abi = []
 [dependencies]
 composition_compat.workspace = true
 composition_native = { path = "../compat-native" }
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true
 magumu_tui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

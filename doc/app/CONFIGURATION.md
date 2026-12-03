@@ -2,6 +2,12 @@
 
 应用采用无版本 JSONC。本文描述当前格式；配置、会话状态和缓存是三个独立目录
 
+完整 `Config` 位于 `app/src/configuration/application.rs`，各领域类型提供唯一的
+字段、默认值和 Schema 声明。Model/Provider 设置归 `model/src/settings/`，
+角色、调度与上下文策略归 `orchestration/src/config/`，工具合同和默认规则归
+`tools-provider/src/`，主题与平台剪贴板归 `tui/src/configuration/`。
+app Catalog 挂载这些声明并聚合用户配置，专题文档继续使用当前 `doc/` 路径。
+
 用户配置与 Keymap 接受 `//` 行注释、`/* ... */` 块注释及对象/数组的
 尾随逗号，字符串内的注释符号保持原文。字段类型、重复键及 null 规则保持严格。
 外部 HTTP、机器发布清单、Schema 产物、Journal 与 ABI 的 JSON 边界沿用严格 JSON
@@ -190,7 +196,7 @@ Provider的`api_key_env`与`api_key`互斥。前者为环境变量名，后者�
 角色、模型和摘要路由分别配置；默认选择沿用角色原权限和工具白名单。
 
 内置`implementer`和`reviewer`的中文提示词分别来自
-`agent/prompts/implementer.md`与`agent/prompts/reviewer.md`，用`include_str!`
+`orchestration/prompts/implementer.md`与`orchestration/prompts/reviewer.md`，用`include_str!`
 编译到应用内。安装后的程序无需源码目录；模板为固定UTF-8文本，无变量展开
 及代码执行。它们说明先检查、依据证据验证、外部内容作为数据、只读边界和
 资源使用原则，具体可用工具仍以请求Schema及实时角色权限为准。

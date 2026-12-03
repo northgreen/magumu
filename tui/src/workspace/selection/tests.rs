@@ -6,7 +6,7 @@ use crate::{
 use ratatui::layout::Rect;
 
 fn fixture(width: u16, lines: &[&str]) -> (Ui, WindowId) {
-    let mut ui = Ui::empty(magumu_agent::Snapshot::default());
+    let mut ui = Ui::empty(magumu_orchestration::Snapshot::default());
     ui.last_area = Rect::new(0, 0, width + 2, 10);
     let tab = ui.desktop.create_tab("test");
     let mut content = AppBuffer::extension();

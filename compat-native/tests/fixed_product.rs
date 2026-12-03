@@ -31,16 +31,18 @@ fn consume_official_presenter() {
         .unwrap();
     assert!(symbols.status.success());
     let symbols = String::from_utf8(symbols.stdout).unwrap();
-    for forbidden in
-        ["magumu_tool_presenter::", "magumu_tui::", "magumu_agent::"]
-    {
+    for forbidden in [
+        "magumu_tool_presenter::",
+        "magumu_tui::",
+        "magumu_orchestration::",
+    ] {
         assert!(
             !symbols.contains(forbidden),
             "静态链接业务实现: {forbidden}"
         );
     }
     println!(
-        "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_agent symbols"
+        "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_orchestration symbols"
     );
     let source = include_str!("../../tool-presenter-module/src/lib.rs");
     let path = fixture.build("official_presenter", source, true);

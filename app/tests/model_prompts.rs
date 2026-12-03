@@ -1,8 +1,8 @@
 //! 模型层路径、优先级与信任边界；所有文件均位于临时目录。
 use composition_compat::ComponentValue;
 use magumu::sources::{model_prompts::ModelPrompts, *};
-use magumu_agent::RUNTIME_RULES;
-use magumu_agent::runtime_prompt::model_filename;
+use magumu_orchestration::RUNTIME_RULES;
+use magumu_orchestration::runtime_prompt::model_filename;
 use proptest::prelude::*;
 use std::{fs, path::Path};
 
@@ -54,7 +54,7 @@ fn override_is_relative_to_its_source_and_only_replaces_model_layer() {
     fs::create_dir_all(project.join(".git")).unwrap();
     let file = global.join("nested/config.json");
     write(&global.join("nested/model.md"), "explicit model layer");
-    let mut config = magumu_agent::Config::demo();
+    let mut config = magumu::configuration::Config::demo();
     config.providers = serde_json::from_value(serde_json::json!([{
         "name": "p",
         "adapter": "openai-chat-completions",
@@ -92,11 +92,11 @@ fn override_is_relative_to_its_source_and_only_replaces_model_layer() {
         matches!(&wire, composition_compat::Value::Record { type_name, .. }
         if type_name == "agent.model_config/v4")
     );
-    let decoded = magumu_agent::ModelConfig::from_value(wire).unwrap();
+    let decoded = magumu_orchestration::ModelConfig::from_value(wire).unwrap();
     assert_eq!(decoded.prompt_file, model.prompt_file);
     let selection = catalog.select(&project, "p/alias", "gpt-4.1").unwrap();
     let mut prompt =
-        magumu_agent::PromptInstructions::interactive("role layer");
+        magumu_orchestration::PromptInstructions::interactive("role layer");
     prompt.model = selection.section.into_iter().collect();
     let body = prompt.assemble();
     assert!(body.contains("explicit model layer"));
@@ -125,7 +125,7 @@ fn unknown_model_and_null_use_automatic_selection() {
             .iter()
             .all(|source| source.status == "missing")
     );
-    let declared: magumu_agent::ProviderConfig =
+    let declared: magumu_orchestration::ProviderConfig =
         serde_json::from_value(serde_json::json!({
             "name": "p",
             "adapter": "openai-chat-completions",
@@ -149,7 +149,7 @@ fn prompt_file_schema_and_parser_share_strict_nullable_string_boundary() {
     use magumu::configuration::discovery;
     use serde_json::json;
     let mut document =
-        serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+        serde_json::to_value(magumu::configuration::Config::demo()).unwrap();
     document["providers"] = json!([{
         "name": "p",
         "adapter": "openai-chat-completions",
@@ -161,12 +161,15 @@ fn prompt_file_schema_and_parser_share_strict_nullable_string_boundary() {
     for value in [json!(null), json!("model-prompts/model.md")] {
         document["providers"][0]["models"][0]["prompt_file"] = value;
         catalog.validate(&document).unwrap();
-        magumu_agent::Config::parse(&document.to_string()).unwrap();
+        magumu::configuration::Config::parse(&document.to_string()).unwrap();
     }
     for value in [json!(""), json!(42), json!([]), json!({}), json!(true)] {
         document["providers"][0]["models"][0]["prompt_file"] = value;
         assert!(catalog.validate(&document).is_err());
-        assert!(magumu_agent::Config::parse(&document.to_string()).is_err());
+        assert!(
+            magumu::configuration::Config::parse(&document.to_string())
+                .is_err()
+        );
     }
 }
 

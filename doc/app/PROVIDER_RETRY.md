@@ -103,6 +103,7 @@ HTTP 401/403、本地配置/参数、权限、取消、协议、超时和清理�
 ## Schema 与协议
 
 `magumu config schema` 从同一 RetryRule/RetryPolicy 类型生成说明、默认值与示例。
+领域声明位于 `model/src/settings/`，应用合同投影由 `orchestration` 桥承接。
 JSONLS 提供规则字段补全、中文悬浮、类型与范围诊断。
 Rust 正则有效性和跨字段退避关系由 `magumu config check --config 文件.json`
 及实际装配校验，编辑器的静态范围检查仅覆盖可表达的 Schema 约束。
@@ -116,8 +117,9 @@ Rust 正则有效性和跨字段退避关系由 `magumu config check --config �
 ## 本地验收
 
 ```sh
-cargo test -p magumu_agent --test providers --test knowledge_background
-cargo test -p magumu_agent --test http_errors --test summary_routing
+cargo test -p magumu_model
+cargo test -p magumu_orchestration --test providers --test knowledge_wiring
+cargo test -p magumu_orchestration --test http_errors --test summary_routing
 node app/tests/provider_retry_jsonls.mjs target/debug/magumu
 python3 app/tests/pty_model_error.py
 ```

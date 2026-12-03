@@ -1,6 +1,6 @@
 //! 本地模型通过唯一 Actor、Journal 和权限链调用晚加载 MCP 工具。
-use magumu_agent::{permission::*, *};
 use magumu_mcp_protocol::service::ManagementClient;
+use magumu_orchestration::{permission::*, *};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::{
@@ -168,7 +168,7 @@ pub async fn exercise_with_setup<F, Fut>(
         components::providers::install(app, std::slice::from_ref(&provider))
             .await
             .unwrap();
-    let mut config = Config::demo();
+    let mut config = AgentSettings::demo();
     config.providers = vec![provider];
     config.capabilities = groups();
     config.external_capabilities = vec!["mcp.model".into()];

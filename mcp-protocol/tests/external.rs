@@ -1,13 +1,13 @@
 //! 固定宿主只链接纯协议，晚加载真实 MCP DLL，经原 Tools 执行。
 use composition_compat::{ComponentValue, Data, ExportObject};
 use composition_native::NativeLibrary;
-use magumu_agent::module_capabilities::{
-    attachments, audit, capabilities, tools,
-};
-use magumu_agent::{Application, AttachmentStore, ToolContext, Tools};
 use magumu_mcp_protocol::service::{
     Inputs, Management, ManagementClient, Request, Response,
 };
+use magumu_orchestration::module_capabilities::{
+    attachments, audit, capabilities, tools,
+};
+use magumu_orchestration::{Application, AttachmentStore, ToolContext, Tools};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 #[path = "external/model.rs"]
@@ -88,12 +88,12 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     let oauth = oauth::Peer::start().await;
     let app = Application::new();
     app.start().await.unwrap();
-    let directory = magumu_agent::capability::Directory::with_external(
+    let directory = magumu_orchestration::capability::Directory::with_external(
         &model::groups(),
         &["mcp.model".into()],
     )
     .unwrap();
-    magumu_agent::capability::service::install(&app, directory.clone())
+    magumu_orchestration::capability::service::install(&app, directory.clone())
         .await
         .unwrap();
     let registry =
@@ -101,10 +101,10 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     tools::install(&app, registry.clone()).await.unwrap();
     let store = AttachmentStore::new(root.path().join("attachments"));
     attachments::install(&app, store.clone()).await.unwrap();
-    magumu_agent::network_audit::install(
+    magumu_orchestration::network_audit::install(
         &app,
-        magumu_agent::network_audit::Settings {
-            mode: magumu_agent::network_audit::Mode::Required,
+        magumu_orchestration::network_audit::Settings {
+            mode: magumu_orchestration::network_audit::Mode::Required,
             ..Default::default()
         },
         Some(root.path().join("audit")),
@@ -160,7 +160,7 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     let approved = client.approve("local".into()).await.unwrap().unwrap();
     let spec = &approved[0];
     let context = || ToolContext {
-        subject: magumu_agent::ExecutionSubject::Task(22),
+        subject: magumu_orchestration::ExecutionSubject::Task(22),
         agent: 11,
         task: 22,
         run: 33,
@@ -171,13 +171,15 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     let denied = registry
         .execute_checked(spec, context(), serde_json::json!({}), || {
             Box::pin(async {
-                Err(magumu_agent::Error::PermissionDenied("字段拒绝".into()))
+                Err(magumu_orchestration::Error::PermissionDenied(
+                    "字段拒绝".into(),
+                ))
             })
         })
         .await;
     assert!(matches!(
         denied,
-        Err(magumu_agent::Error::PermissionDenied(_))
+        Err(magumu_orchestration::Error::PermissionDenied(_))
     ));
     assert!(!root.path().join("marker.calls").exists());
     let output = registry
@@ -230,7 +232,9 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         )
         .await
         .unwrap();
-    let magumu_agent::ContentBlock::Image { image } = &output.content[0] else {
+    let magumu_orchestration::ContentBlock::Image { image } =
+        &output.content[0]
+    else {
         panic!("DLL返回的图片必须经过宿主AttachmentStore");
     };
     assert_eq!(
@@ -257,24 +261,25 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     let inspect = app
         .scope_root(
             "audit.inspect",
-            vec![magumu_agent::network_audit::INTERFACE.into()],
+            vec![magumu_orchestration::network_audit::INTERFACE.into()],
         )
         .await
         .unwrap();
-    let audit_client = magumu_agent::network_audit::NetworkAuditClient::new(
-        inspect
-            .require(magumu_agent::network_audit::INTERFACE)
-            .await
-            .unwrap(),
-        inspect.context(),
-    )
-    .unwrap();
+    let audit_client =
+        magumu_orchestration::network_audit::NetworkAuditClient::new(
+            inspect
+                .require(magumu_orchestration::network_audit::INTERFACE)
+                .await
+                .unwrap(),
+            inspect.context(),
+        )
+        .unwrap();
     let page = audit_client.page(0, 100).await.unwrap().unwrap();
     assert!(!page.records.is_empty());
     assert_eq!(page.gaps, 0);
     assert!(page.records.iter().all(|record| record.outcome.is_some()));
     assert!(page.records.iter().all(|record| record.outcome
-        != Some(magumu_agent::network_audit::Outcome::Interrupted)));
+        != Some(magumu_orchestration::network_audit::Outcome::Interrupted)));
     assert!(
         page.records
             .iter()
@@ -283,9 +288,10 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
                 && record.start.correlation.run == Some(33))
     );
     assert!(page.records.iter().any(|record| record.outcome
-        == Some(magumu_agent::network_audit::Outcome::Completed)));
+        == Some(magumu_orchestration::network_audit::Outcome::Completed)));
     for record in page.records.iter().filter(|record| {
-        record.start.purpose == magumu_agent::network_audit::Purpose::Mcp
+        record.start.purpose
+            == magumu_orchestration::network_audit::Purpose::Mcp
     }) {
         assert_eq!(record.start.sent_bytes, None);
         assert_eq!(record.progress.sent_bytes, None);

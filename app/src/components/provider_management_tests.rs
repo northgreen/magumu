@@ -47,7 +47,7 @@ async fn reload_scenario() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = Application::new();
     app.start().await.unwrap();
-    magumu_agent::components::adapter::install_builtin(&app)
+    magumu_orchestration::components::adapter::install_builtin(&app)
         .await
         .unwrap();
     let tools = Tools::in_application(app.clone());
@@ -58,7 +58,7 @@ async fn reload_scenario() {
         format!("http://{}/chat", listener.local_addr().unwrap());
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         Models::new(),
         tools,
         Journal::memory(),
@@ -82,7 +82,8 @@ async fn reload_scenario() {
         inventory.providers[0].state,
         inventory::ProviderState::Available
     );
-    let interface = magumu_agent::components::model::interface("reload/model");
+    let interface =
+        magumu_orchestration::components::model::interface("reload/model");
     let original = app.provider(&interface).await.unwrap().unwrap();
     assert_missing_credential(&app, &listener).await;
     assert!(
@@ -242,7 +243,7 @@ async fn assert_missing_credential(
     assert!(matches!(
         generate(app).await,
         Err(Error::Credential(
-            magumu_agent::credentials::CredentialFailure::MissingEnvironment
+            magumu_orchestration::credentials::CredentialFailure::MissingEnvironment
         ))
     ));
     assert!(
@@ -258,8 +259,10 @@ async fn assert_missing_credential(
 async fn generate(
     app: &Application,
 ) -> Result<tokio::sync::mpsc::Receiver<ModelEvent>> {
-    let model =
-        magumu_agent::components::model::client(app.clone(), "reload/model");
+    let model = magumu_orchestration::components::model::client(
+        app.clone(),
+        "reload/model",
+    );
     let (sender, receiver) = tokio::sync::mpsc::channel(16);
     model
         .generate(

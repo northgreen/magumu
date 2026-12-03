@@ -81,7 +81,7 @@ impl WrappedLines {
         revision: u64,
         width: u16,
         lines: &[Line<'static>],
-    ) -> magumu_agent::Result<()> {
+    ) -> magumu_orchestration::Result<()> {
         let lines = lines.iter().cloned().map(Arc::new).collect::<Vec<_>>();
         self.update_shared(revision, width, &lines)
     }
@@ -91,7 +91,7 @@ impl WrappedLines {
         revision: u64,
         width: u16,
         lines: &[Arc<Line<'static>>],
-    ) -> magumu_agent::Result<()> {
+    ) -> magumu_orchestration::Result<()> {
         if self.revision == Some(revision) {
             return Ok(());
         }
@@ -138,7 +138,7 @@ impl WrappedLines {
         &self,
         lines: &[Arc<Line<'static>>],
         common_lines: usize,
-    ) -> magumu_agent::Result<NodeBatch> {
+    ) -> magumu_orchestration::Result<NodeBatch> {
         let common_chunks = self
             .chunks
             .partition_point(|range| range.end <= common_lines);
@@ -156,7 +156,9 @@ impl WrappedLines {
         while start < lines.len() {
             let end = chunk_end(lines, start);
             next_id = next_id.checked_add(1).ok_or_else(|| {
-                magumu_agent::Error::InvalidOutput("Document节点ID耗尽".into())
+                magumu_orchestration::Error::InvalidOutput(
+                    "Document节点ID耗尽".into(),
+                )
             })?;
             ids.push(next_id);
             edits.push(Edit::Put {
@@ -350,7 +352,7 @@ fn source_row_counts(
     lines: &[Arc<Line<'static>>],
     layout: &scene::layout::Layout,
     candidate: &NodeBatch,
-) -> magumu_agent::Result<Vec<usize>> {
+) -> magumu_orchestration::Result<Vec<usize>> {
     let mut counts = vec![0usize; lines.len() - candidate.common_lines];
     for (range, id) in candidate.chunks[candidate.common_chunks..]
         .iter()
@@ -377,7 +379,7 @@ fn source_row_counts(
             let local =
                 boundaries.partition_point(|end| *end <= row.source_line);
             if local >= range.len() {
-                return Err(magumu_agent::Error::InvalidOutput(
+                return Err(magumu_orchestration::Error::InvalidOutput(
                     "Document物理行来源索引越界".into(),
                 ));
             }

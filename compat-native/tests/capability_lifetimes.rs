@@ -294,7 +294,7 @@ fn same_instance_roundtrip_releases_while_application_runs() {
     );
     let (path, _) = fixture.build_with_dependencies(
         "lifetimes",
-        include_str!("../../dual-components-module/src/lib.rs"),
+        include_str!("../../dual-components/module.rs"),
         &dependencies,
     );
     tokio::runtime::Builder::new_current_thread()

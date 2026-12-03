@@ -6,7 +6,7 @@ use crate::{
     framework::{BufferId, WindowId},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 
 pub(crate) fn enabled(ui: &Ui) -> bool {
     ui.focused_editable()

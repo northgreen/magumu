@@ -1,6 +1,6 @@
 //! 独立本地 OAuth 服务经 DLL 执行 PKCE、刷新和撤销。
-use magumu_agent::{ToolContext, Tools};
 use magumu_mcp_protocol::service::ManagementClient;
+use magumu_orchestration::{ToolContext, Tools};
 use std::{path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 pub struct Peer {
@@ -64,7 +64,7 @@ impl Peer {
             loop {
                 match client.authorize("oauth".into()).await.unwrap() {
                     Ok(()) => break,
-                    Err(magumu_agent::Error::InvalidTransition(_)) => {
+                    Err(magumu_orchestration::Error::InvalidTransition(_)) => {
                         tokio::task::yield_now().await;
                     }
                     Err(error) => panic!("OAuth授权失败: {error:?}"),
@@ -81,7 +81,7 @@ impl Peer {
         let specs = client.approve("oauth".into()).await.unwrap().unwrap();
         assert_eq!(specs.len(), 1);
         let context = ToolContext {
-            subject: magumu_agent::ExecutionSubject::Task(22),
+            subject: magumu_orchestration::ExecutionSubject::Task(22),
             agent: 11,
             task: 22,
             run: 33,

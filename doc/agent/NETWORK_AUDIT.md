@@ -1,7 +1,12 @@
 # 网络请求审计
 
-`magumu_agent::network_audit`提供独立于tracing的`network.audit/v1`
+`magumu_orchestration::network_audit` 提供应用 `network.audit/v1` 合同门面；
+审计设置、存储与脱敏由 `magumu_model::network_audit` 拥有。
 所有调用复用宿主`composition_host::Application`和core作用域
+
+中立服务使用 `model.network.audit/v1`，应用门面保持已有 `network.audit/v1`
+及相关 DTO 身份。中立关联为 `AuditLink` / `TaggedId`，业务 Correlation
+由外围映射。本文保留当前 `doc/agent/` 路径。
 
 ## 计数的已知性与组件契约
 
@@ -14,7 +19,7 @@ SDK只交付解析后协议消息时为`None`。持久JSON分别编码为数字�
 旧记录中曾被写成零的SDK未知量无法可靠反推，读取时没有猜测性重写。
 嵌套组件类型由v1升至v2，引用该类型的契约指纹随之变化，组件客户端与宿主
 须一起编译；`network.audit/v1`服务方法名保持原样，旧指纹由绑定边缘拒绝。
-`agent/tests/audit_unknown.rs`实际核对null往返和历史数字记录往返
+`orchestration/tests/audit_unknown.rs` 覆盖 null 往返和历史数字记录往返
 
 ## 配置
 
@@ -93,7 +98,10 @@ Esc关闭，窗口滚动继续使用全局快捷键与现有窗口视口
 
 ## SDK复用API
 
-依赖crate为`magumu_agent`（`agent/`），完整签名在`src/network_audit/`
+应用 SDK 门面依赖 `magumu_orchestration`，完整签名位于
+`orchestration/src/network_audit/`；中立审计 API 位于
+`model/src/network_audit/`，使用 `magumu_model::Result` 和 `AuditLink`。
+下例使用应用门面的业务类型；`perform_request` 代表集成方的受管传输操作。
 
 ```rust,ignore
 pub type SecretRegistry = Arc<RwLock<Vec<String>>>;
@@ -103,7 +111,7 @@ async fn install_with_secrets(
     settings: Settings,
     root: Option<PathBuf>,
     secrets: SecretRegistry,
-) -> magumu_agent::Result<()>;
+) -> magumu_orchestration::Result<()>;
 
 let audit = Client::new(application.clone());
 audit.register_secret(new_token).await?;
@@ -111,20 +119,17 @@ let result = correlate(source, audit.observe(
     Purpose::OAuth,
     endpoint,
     |meter| async move {
-        meter.sending(&http_request);
-        let mut response = http_request.send().await.map_err(map_transport)?;
-        meter.headers(response.status().as_u16());
-        // JSON应有界读取完整文档再json；SSE须拆出完整data JSON后frame。
-        // 取消和超时select放在本闭包内部，确保observe保存明确终态。
-        consume_response(&mut response, meter).await
+        // 在受管传输边缘记录真实响应状态、字节及完整 JSON/SSE 帧。
+        // 取消和超时在操作内部收尾，observe 随后保存终态。
+        perform_request(meter).await
     },
 )).await;
 ```
 
 - `Client::observe<T,F>(&self, Purpose, &str, impl FnOnce(Meter)->F)`异步返回
-  `magumu_agent::Result<T>`，F的输出为相同业务Result
-- `Meter::sending(&RequestBuilder)`登记真实发送入口及编码请求体字节数；
-  `headers(u16)`、`chunk(usize)`累计状态和应用响应字节/块
+   `magumu_orchestration::Result<T>`，F的输出为相同业务Result
+- 应用门面的 `Meter::headers(u16)`、`chunk(usize)` 累计真实响应状态和应用响应字节/块；
+  发送入口及编码体计数由模型领域传输边缘登记，HTTP 客户端类型留在模型领域
 - `Meter::json(Direction, &[u8]).await`仅接受完整JSON文档
 - `Meter::value(Direction, &serde_json::Value).await`有界序列化请求对象
 - `Meter::frame(&[u8]).await`仅接受完整SSE data JSON，body模式重组后才保存
@@ -157,7 +162,8 @@ Provider为逻辑request分配身份并递增attempt，失败后记录首事件�
 与延迟；费用准入、timeouts和首事件禁止重试继续由原执行路径决定
 发现和语义协议缺少业务身份时保持None，不伪造Run；其HTTP仍有独立request身份
 
-独立HttpModel构造须显式with_network_audit(Client)，底层独立codec测试可省略
+中立模型通过 `magumu_model::Factory` 的显式审计客户端参数接入；
+传输实现留在 `model/src/transport/`，应用业务关联由外围桥转换
 第三方Adapter、扩展或独立SDK自发IO无法由此组件强制拦截；TUI明确提示该边界
 MCP/OAuth提供公开接入API及内容策略，实际协议产品须在自身HTTP边缘调用
 本组件不提供OS级网络封锁，也不声称任意第三方网络均受强制审计

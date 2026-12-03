@@ -1,6 +1,6 @@
 //! 可信用户加载→类型化组件准备→显式批准→撤销；持久声明仅含凭据引用。
-use magumu_agent::{Application, AttachmentStore, Tools};
 use magumu_mcp::{bridge::Bridge, component::*};
+use magumu_orchestration::{Application, AttachmentStore, Tools};
 use serde_json::json;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
@@ -22,10 +22,8 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
                 .unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            use magumu_agent::{
-                Command, Config, Journal, Snapshot,
-                capability::{self, Definition, Member},
-            };
+            use magumu_orchestration::{Command, Journal, Snapshot,
+            capability::{self, Definition, Member},}; use magumu::configuration::Config;
             let mut config = Config::demo();
             config.external_capabilities = vec!["mcp.dynamic".into()];
             config.capabilities = vec![Definition {
@@ -41,7 +39,7 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
             capability::service::install(&app, directory.clone())
                 .await
                 .unwrap();
-            magumu_agent::network_audit::ensure(&app).await.unwrap();
+            magumu_orchestration::network_audit::ensure(&app).await.unwrap();
             let tools = Tools::in_application(app.clone()).with_capabilities(directory);
             let bridge = Rc::new(Bridge::new(
                 tools.clone(),
@@ -78,14 +76,10 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
                     .any(|candidate| candidate.definition.name == "mcp.dynamic"
                         && !candidate.approved)
             );
-            let coordinator = magumu_agent::start_in_application(
-                app.clone(),
-                config,
-                Default::default(),
-                tools.clone(),
-                Journal::memory(),
-                Snapshot::default(),
-            )
+            let coordinator = magumu_orchestration::start_in_application(app.clone(), config.agent, Default::default(),
+            tools.clone(),
+            Journal::memory(),
+            Snapshot::default(),)
             .unwrap();
             coordinator
                 .command(Command::ApproveCapability {
@@ -109,7 +103,7 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
                 .await
                 .unwrap();
             assert!(
-                magumu_agent::Config::demo()
+                magumu::configuration::Config::demo()
                     .roles
                     .iter()
                     .all(|role| !role.tools.contains(&approved[0].name))

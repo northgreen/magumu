@@ -1,6 +1,8 @@
 //! 模型专属层来源；Provider 只用于找到显式配置，自动文件名仅取远端 ID。
 use super::{files::read_text, *};
-use magumu_agent::{InstructionSection, instructions::InstructionSource};
+use magumu_orchestration::{
+    InstructionSection, instructions::InstructionSource,
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -81,7 +83,8 @@ impl ModelPrompts {
                 sources,
             });
         }
-        let filename = magumu_agent::runtime_prompt::model_filename(model);
+        let filename =
+            magumu_orchestration::runtime_prompt::model_filename(model);
         let scope = ProjectScope::discover(workspace, workspace, false)?;
         let project_path =
             scope.root.join(".magumu/model-prompts").join(&filename);
@@ -111,7 +114,7 @@ impl ModelPrompts {
             sources.push(source);
         }
         if let Some(section) =
-            magumu_agent::runtime_prompt::model_section(model)
+            magumu_orchestration::runtime_prompt::model_section(model)
         {
             let mut source = candidate(Path::new(&section.source), "builtin");
             source.digest = section.digest.clone();
@@ -204,7 +207,7 @@ mod publication_tests {
             )
             .await
             .unwrap();
-        let mut role = magumu_agent::Config::demo().roles[0].clone();
+        let mut role = crate::configuration::Config::demo().roles[0].clone();
         role.system_prompt = "initial role".into();
         store
             .reload_with_role_snapshot(Some(BTreeMap::from([(

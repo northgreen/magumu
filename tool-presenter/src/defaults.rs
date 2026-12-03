@@ -2,8 +2,14 @@
 use super::*;
 use crate::text::{Line, Span, Style};
 
+fn sorted(value: &serde_json::Value) -> serde_json::Value {
+    let mut output = value.clone();
+    output.sort_all_objects();
+    output
+}
+
 pub(super) fn project(
-    source: &ToolExecution,
+    source: &ExecutionView,
     detail: bool,
     mut code: impl FnMut(&str, &str) -> Vec<Line<'static>>,
 ) -> Vec<Line<'static>> {
@@ -124,9 +130,7 @@ pub(super) fn project(
             if let Some(args) = source.arguments.get("args") {
                 lines.push(Line::raw(format!(
                     "参数数组 {}",
-                    crate::safe(
-                        &magumu_agent::json_order::sorted(args).to_string()
-                    )
+                    crate::safe(&sorted(args).to_string())
                 )));
             }
             if let Some(output) = output {
@@ -166,10 +170,8 @@ pub(super) fn project(
         }
         _ => {
             if let Some(output) = output {
-                let json = serde_json::to_string_pretty(
-                    &magumu_agent::json_order::sorted(output),
-                )
-                .unwrap_or_else(|_| "结果无法格式化".into());
+                let json = serde_json::to_string_pretty(&sorted(output))
+                    .unwrap_or_else(|_| "结果无法格式化".into());
                 lines.extend(
                     json.lines()
                         .take(limit)

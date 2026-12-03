@@ -1,4 +1,4 @@
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -25,7 +25,7 @@ impl Fixture {
         )]);
         let client = start_in_application(
             app.clone(),
-            Config::demo(),
+            magumu_orchestration::AgentSettings::demo(),
             models,
             Tools::in_application(app.clone()),
             Journal::memory(),

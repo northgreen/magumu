@@ -1,5 +1,10 @@
 //! 启动前发现、检查和导出配置声明；不创建业务任务或读取凭据环境变量。
+mod application;
 mod catalog;
+pub use application::{
+    ComponentBackend, ComponentConfig, ComponentTarget, Config,
+    resolve_component_versions,
+};
 mod launch;
 mod model_schema;
 mod role_schema;
@@ -10,10 +15,11 @@ pub mod discovery;
 mod network_audit_tests;
 mod reference;
 mod registration;
+pub(crate) mod schema_reference;
 use crate::sources::{self, ConfigSelection, UserDirectories};
 pub use catalog::Catalog;
 use composition_config::CompiledDefinition;
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 pub use registration::{grant, install};
 use std::{
     io::Write,

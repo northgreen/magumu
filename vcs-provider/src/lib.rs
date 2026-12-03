@@ -1,4 +1,8 @@
 //! argv 提供者；状态与写操作共享仓库锁，输出和等待均有界。
+mod backend;
+mod services;
+pub use backend::{Backend, RepositoryBackend};
+pub use services::{install_backend, publish_directories};
 mod command;
 mod identity;
 mod mutations;
@@ -11,7 +15,7 @@ use composition_compat::{
     portable::{CallContext, ServiceObject},
 };
 use futures_util::future::LocalBoxFuture;
-use magumu_agent::vcs::*;
+use magumu_tools_provider::vcs::*;
 use registry::Registry;
 use std::{cell::RefCell, collections::BTreeMap, path::Path};
 use std::{path::PathBuf, rc::Rc};

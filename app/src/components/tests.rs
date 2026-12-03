@@ -77,9 +77,10 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract()
                 permission: Permission::Read,
                 parallel: true,
             };
-            let interface = magumu_agent::components::tool::contract(&spec)
-                .interface
-                .key();
+            let interface =
+                magumu_orchestration::components::tool::contract(&spec)
+                    .interface
+                    .key();
             let source = format!(
                 r#"return function(ctx)
                     return ctx:object(ctx:describe('{interface}'), {{
@@ -170,9 +171,10 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
                 permission: Permission::Read,
                 parallel: true,
             };
-            let interface = magumu_agent::components::tool::contract(&spec)
-                .interface
-                .key();
+            let interface =
+                magumu_orchestration::components::tool::contract(&spec)
+                    .interface
+                    .key();
             let source = format!(
                 r#"
                 return function(ctx)
@@ -312,7 +314,7 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
     let tools = Tools::in_application(application.clone());
     let client = start_in_application(
         application.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         tools.clone(),
         Journal::memory(),
@@ -364,7 +366,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                         assert!(snapshot.tasks.is_empty());
                         assert_eq!(
                             snapshot.execution_subject(turn),
-                            Some(magumu_agent::ExecutionSubject::ConversationTurn(turn))
+                            Some(magumu_orchestration::ExecutionSubject::ConversationTurn(turn))
                         );
                         assert!(
                             snapshot

@@ -7,7 +7,7 @@ use crate::{
 };
 use composition_compat::ComponentValue;
 use composition_core::BindingId;
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::{collections::BTreeMap, sync::Arc};
 pub(super) type Actions = BTreeMap<String, (Descriptor, u64)>;
 pub(super) fn snapshot(

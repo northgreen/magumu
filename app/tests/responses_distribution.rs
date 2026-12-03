@@ -1,8 +1,8 @@
 //! 同一交付样例与最终二进制Schema经正式来源加载后执行Responses综合回环。
-#[path = "../../agent/tests/responses_images.rs"]
+#[path = "../../orchestration/tests/responses_images.rs"]
 mod roundtrip;
 use magumu::sources::{ConfigSelection, UserDirectories, load_config};
-use magumu_agent::{Config, ProviderConfig};
+use magumu_orchestration::{AgentSettings, ProviderConfig};
 use std::{fs, path::Path, process::Command};
 
 #[tokio::test(flavor = "current_thread")]
@@ -12,7 +12,7 @@ async fn distribution_sources_schema_tools_images_reasoning_and_restore() {
         .await;
 }
 
-fn load_distribution(root: &Path, provider: ProviderConfig) -> Config {
+fn load_distribution(root: &Path, provider: ProviderConfig) -> AgentSettings {
     let dist = root.join("dist");
     fs::create_dir_all(dist.join("schema")).unwrap();
     let schema_path = dist.join("schema/application.schema.json");
@@ -63,5 +63,5 @@ fn load_distribution(root: &Path, provider: ProviderConfig) -> Config {
             .iter()
             .any(|source| source.status == "loaded")
     );
-    loaded.config
+    loaded.config.agent
 }

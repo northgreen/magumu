@@ -1,7 +1,7 @@
 //! Lua使用公开v3能力读写视觉选项，并验证旧v2名称不能取得新契约
 mod support;
 use composition_compat::{Definition, Loader};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{Bindings, components::DesktopSession};
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -14,7 +14,7 @@ async fn scenario() {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

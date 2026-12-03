@@ -8,7 +8,7 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, InterfaceId, ObjectRef,
     Value as Wire, component_interface,
 };
-use magumu_agent::{Application, Error, Result};
+use magumu_orchestration::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -272,7 +272,10 @@ pub fn interface(kind: BufferKind) -> String {
     format!("ui.content_{}/v2", format!("{kind:?}").to_ascii_lowercase())
 }
 /// 构造内置Buffer语义键；无agent使用0，不代表授权身份
-pub fn buffer_key(kind: BufferKind, agent: Option<magumu_agent::Id>) -> String {
+pub fn buffer_key(
+    kind: BufferKind,
+    agent: Option<magumu_orchestration::Id>,
+) -> String {
     format!(
         "builtin.{}.{}",
         format!("{kind:?}").to_ascii_lowercase(),
@@ -302,7 +305,7 @@ pub struct ContentRequest {
     /// 原内容数值身份
     pub buffer: u64,
     /// 关联agent，None为共享内容
-    pub agent: Option<magumu_agent::Id>,
+    pub agent: Option<magumu_orchestration::Id>,
     /// 请求起点的Buffer版本
     pub revision: u64,
     /// 内置内容类型
@@ -320,7 +323,7 @@ pub struct Read {
     /// 读取的数据集合
     pub section: Section,
     /// 集合所需的agent或Run身份
-    pub id: Option<magumu_agent::Id>,
+    pub id: Option<magumu_orchestration::Id>,
     /// 零起点记录偏移，不是字节偏移
     pub offset: usize,
     /// 最大记录数，实际读取受该section上限约束
@@ -346,15 +349,15 @@ pub enum Section {
 /// 与Read.section对应的拥有型结果；不携带可变运行时能力
 pub enum ReadReply {
     /// 有限agent记录
-    Agents(Vec<magumu_agent::Agent>),
+    Agents(Vec<magumu_orchestration::Agent>),
     /// 有限任务记录
-    Tasks(Vec<magumu_agent::Task>),
+    Tasks(Vec<magumu_orchestration::Task>),
     /// 有限交互记录
-    Inbox(Vec<magumu_agent::Interaction>),
+    Inbox(Vec<magumu_orchestration::Interaction>),
     /// 有限消息原文
-    Messages(Vec<magumu_agent::Message>),
+    Messages(Vec<magumu_orchestration::Message>),
     /// 单个Run快照
-    Run(Box<magumu_agent::Run>),
+    Run(Box<magumu_orchestration::Run>),
 }
 impl Default for Read {
     fn default() -> Self {

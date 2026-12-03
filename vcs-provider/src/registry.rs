@@ -1,7 +1,7 @@
 //! 仓库元数据内的持久所有权账本；严格拒绝旧开发路径格式。
 use super::identity::{FileIdentity, Identity};
 use super::*;
-use magumu_agent::protocol::PathValue;
+use composition_compat::path::PathValue;
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},

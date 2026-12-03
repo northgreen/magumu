@@ -7,7 +7,7 @@ use super::{
     desktop::InputReply,
 };
 use composition_compat::{ComponentValue, GuestContext};
-use magumu_agent::{Application, Error, Result};
+use magumu_orchestration::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
 
 /// 排队时固定身份，不能在await后重新从当前焦点推导原目标。
@@ -490,16 +490,19 @@ async fn paste_image(
         if !ui.focused_editable() {
             return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
         }
-        if ui.pane().attachments.len() >= magumu_agent::attachments::MAX_IMAGES
+        if ui.pane().attachments.len()
+            >= magumu_orchestration::attachments::MAX_IMAGES
         {
             return Err(Error::InvalidArguments("附件草稿最多8张".into()));
         }
         let cancel = ui.pane().attachment_cancel.child_token();
         (DispatchTarget::capture(&ui, "edit.paste_image"), cancel)
     };
-    let backend = magumu_agent::clipboard::ClipboardBackend::detect()?;
-    let paste =
-        backend.paste(magumu_agent::AttachmentStore::user()?, cancel.clone());
+    let backend = crate::clipboard::ClipboardBackend::detect()?;
+    let paste = backend.paste(
+        magumu_orchestration::AttachmentStore::user()?,
+        cancel.clone(),
+    );
     tokio::pin!(paste);
     let root_cancel = app.cancellation();
     let image = tokio::select! {

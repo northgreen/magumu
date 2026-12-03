@@ -1,7 +1,7 @@
 //! 2026：已激活候选的发现槽发布必须刷新画面，不依赖fiber生命周期变化
 use composition_compat::component_interface;
 use composition_core::{DiscoveryChange, RealmId, View};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -63,7 +63,7 @@ async fn verify() {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

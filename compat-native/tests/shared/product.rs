@@ -39,7 +39,7 @@ fn formal_product_runs_with_the_actual_thin_module_source() {
     );
     let (path, _) = fixture.build_with_dependencies(
         "formal_product",
-        include_str!("../../../dual-components-module/src/lib.rs"),
+        include_str!("../../../dual-components/module.rs"),
         &dependencies,
     );
     if let Some(program) = program {

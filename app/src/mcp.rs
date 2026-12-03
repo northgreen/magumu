@@ -4,8 +4,10 @@ pub mod declarations;
 mod lifetime;
 use composition_compat::{ComponentValue, Data};
 pub use lifetime::Runtime;
-use magumu_agent::{Application, AttachmentStore, Error, Result, Tools};
 use magumu_mcp_protocol::{Settings, service::Inputs};
+use magumu_orchestration::{
+    Application, AttachmentStore, Error, Result, Tools,
+};
 
 /// 从真实可执行文件邻接发布清单加载 MCP，拒绝项目同名模块后备。
 pub async fn install(
@@ -13,10 +15,10 @@ pub async fn install(
     tools: Tools,
     settings: Settings,
 ) -> Result<Runtime> {
-    use magumu_agent::module_capabilities::{
+    use magumu_orchestration::module_capabilities::{
         attachments, audit, capabilities, tools as registry,
     };
-    magumu_agent::network_audit::ensure(app).await?;
+    magumu_orchestration::network_audit::ensure(app).await?;
     registry::install(app, tools).await.map_err(edge)?;
     attachments::install(app, AttachmentStore::user()?)
         .await

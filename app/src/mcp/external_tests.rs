@@ -2,9 +2,11 @@
 use super::*;
 use crate::mcp;
 use composition_compat::ExportObject;
-use magumu_agent::{Application, Error, Tools, capability, network_audit};
 use magumu_mcp_protocol::{
     Connection, Lifecycle, ServerSettings, Settings, StdioSettings,
+};
+use magumu_orchestration::{
+    Application, Error, Tools, capability, network_audit,
 };
 use std::{path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -77,7 +79,7 @@ async fn application(root: &Path) -> (Application, Tools) {
 async fn commands(
     app: &Application,
     mcp: &McpServiceClient,
-    client: magumu_agent::Client,
+    client: magumu_orchestration::Client,
 ) {
     let scope = app
         .scope_root("trusted.mcp.commands", vec![])
@@ -130,8 +132,8 @@ async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
         let result = tools
             .execute_content_checked(
                 &specs[0],
-                magumu_agent::ToolContext {
-                    subject: magumu_agent::ExecutionSubject::Task(22),
+                magumu_orchestration::ToolContext {
+                    subject: magumu_orchestration::ExecutionSubject::Task(22),
                     agent: 11,
                     task: 22,
                     run: 33,
@@ -145,14 +147,14 @@ async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
             .await;
         if mode == "image" {
             let output = result.unwrap();
-            let magumu_agent::ContentBlock::Image { image } =
+            let magumu_orchestration::ContentBlock::Image { image } =
                 &output.content[0]
             else {
                 panic!("图片必须通过唯一宿主附件库");
             };
             assert_eq!((image.width, image.height), (2, 1));
             assert_eq!(
-                magumu_agent::AttachmentStore::user()
+                magumu_orchestration::AttachmentStore::user()
                     .unwrap()
                     .read(image)
                     .unwrap(),

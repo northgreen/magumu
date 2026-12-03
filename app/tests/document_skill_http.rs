@@ -1,9 +1,10 @@
 //! 每种格式通过真实slash入口产生用户数据，再由本地HTTP捕获最终请求。
+use magumu::configuration::Config;
 use magumu::sources::{
     self, InstructionLoader, InstructionStore, ProjectScope,
 };
-use magumu_agent::*;
 use magumu_document_formats::{Formats, FormatsInputs};
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, command_registry as registry},
@@ -208,7 +209,7 @@ async fn exercise() {
     .unwrap();
     let client = start_in_application(
         app.clone(),
-        config,
+        config.agent,
         BTreeMap::from([("loopback".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

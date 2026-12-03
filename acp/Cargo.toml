@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-magumu_agent.workspace = true
+magumu_orchestration.workspace = true
 magumu_acp_protocol = { path = "../acp-protocol" }
 composition_host.workspace = true
 composition_core.workspace = true

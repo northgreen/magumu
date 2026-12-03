@@ -15,7 +15,7 @@ async fn explicit_replace_survives_first_prepare_and_reload_reads_provider() {
 }
 
 async fn verify_first_prepare() {
-    use magumu_agent::*;
+    use magumu_orchestration::*;
     use magumu_tui::{
         Bindings,
         components::{DesktopSession, InputAction, theme_provider},
@@ -27,7 +27,7 @@ async fn verify_first_prepare() {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

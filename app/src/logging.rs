@@ -5,7 +5,7 @@
 #[cfg(test)]
 use composition_compat::ExportObject;
 use composition_compat::component_interface;
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -54,15 +54,15 @@ impl Logging {
     /// 装配失败返回 Protocol；守卫继续由调用方持有直到运行时关闭
     pub async fn install(
         self: &std::rc::Rc<Self>,
-        application: &magumu_agent::Application,
-    ) -> magumu_agent::Result<()> {
+        application: &magumu_orchestration::Application,
+    ) -> magumu_orchestration::Result<()> {
         application
             .install::<Diagnostics>(DiagnosticsInputs {
                 logging: self.clone(),
             })
             .await
             .map_err(|error| {
-                magumu_agent::Error::Protocol(error.to_string())
+                magumu_orchestration::Error::Protocol(error.to_string())
             })?;
         Ok(())
     }
@@ -105,7 +105,7 @@ impl Logging {
         // 仅启用本项目目标，debug/trace 也不打开 HTTP 依赖的请求正文日志
         let targets = Targets::new()
             .with_default(LevelFilter::OFF)
-            .with_target("magumu_agent", level)
+            .with_target("magumu_orchestration", level)
             .with_target("magumu", level)
             .with_target("magumu_tui", level)
             .with_target("magumu_perf", level);
@@ -139,16 +139,18 @@ impl Logging {
     /// 返回共享的运行期脱敏表。
     pub fn secret_registry(
         &self,
-    ) -> magumu_agent::network_audit::SecretRegistry {
+    ) -> magumu_orchestration::network_audit::SecretRegistry {
         self.secrets.clone()
     }
     /// 将配置直接值登记到最终写入器；动态来源在真实发送时登记。
     pub fn protect_model_credentials(
         &self,
-        config: &magumu_agent::Config,
+        config: &magumu::configuration::Config,
     ) -> Result<()> {
         for model in &config.providers {
-            magumu_agent::credentials::protect_source(model.api_key.as_ref())?;
+            magumu_orchestration::credentials::protect_source(
+                model.api_key.as_ref(),
+            )?;
         }
         Ok(())
     }
@@ -158,7 +160,9 @@ impl Logging {
         &self,
     ) -> crate::components::CredentialProtector {
         std::rc::Rc::new(move |provider| {
-            magumu_agent::credentials::protect_source(provider.api_key.as_ref())
+            magumu_orchestration::credentials::protect_source(
+                provider.api_key.as_ref(),
+            )
         })
     }
 }
@@ -298,7 +302,7 @@ fn repair_tail(file: &mut File) -> io::Result<u64> {
 fn redact(value: &mut serde_json::Value, secrets: &[String]) {
     match value {
         serde_json::Value::String(text) => {
-            *text = magumu_agent::credentials::redact(text);
+            *text = magumu_orchestration::credentials::redact(text);
             for secret in secrets {
                 *text = text.replace(secret, "[REDACTED]");
             }
@@ -380,7 +384,7 @@ mod tests {
         );
         tokio::task::LocalSet::new()
             .run_until(async {
-                let application = magumu_agent::Application::new();
+                let application = magumu_orchestration::Application::new();
                 application.start().await.unwrap();
                 let logging = Rc::new(Logging::init(None, "off").unwrap());
                 logging.install(&application).await.unwrap();

@@ -1,5 +1,5 @@
 //! 指令清单的结构化展示；路径和摘要始终为普通数据，不解释Markdown
-use magumu_agent::instructions::InstructionInventory;
+use magumu_orchestration::instructions::InstructionInventory;
 use magumu_tui::components::{
     Document, DocumentLine, DocumentSpan, DocumentStyle,
 };

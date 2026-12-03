@@ -1,12 +1,13 @@
 //! 原生UI的权限命令显示适配；解析和业务含义归权限组件。
 use crate::Ui;
-use magumu_agent::{ApprovalScope, Command, Error, Result};
+use magumu_orchestration::{ApprovalScope, Command, Error, Result};
 
 pub(crate) fn command(ui: &mut Ui, input: &str) -> Result<Option<Command>> {
-    let (scope, mutation) = magumu_agent::permission::commands::prepare(
-        input,
-        ui.agent().map(|agent| agent.id),
-    )?;
+    let (scope, mutation) =
+        magumu_orchestration::permission::commands::prepare(
+            input,
+            ui.agent().map(|agent| agent.id),
+        )?;
     if let ApprovalScope::Agent(id) = scope
         && !ui.snapshot.agents.contains_key(&id)
     {

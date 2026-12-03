@@ -6,8 +6,8 @@ use super::{
     SourceError, SourceErrorKind, SourceResult, UserDirectories,
     files::{read_raw_text, read_text},
 };
+use crate::configuration::Config;
 use crate::configuration::discovery;
-use magumu_agent::Config;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -224,23 +224,16 @@ fn load_layer(
             ),
         ));
     }
-    // 仅供编辑器关联：运行时既不下载URI，也不把它解释成加载指令。
-    let reference = layer
-        .as_object_mut()
-        .expect("object checked")
-        .remove("$schema");
-    if let Some(reference) = reference
-        && !reference.as_str().is_some_and(|reference| {
-            !reference.is_empty()
-                && reference.len() <= 4096
-                && !reference.chars().any(char::is_control)
-        })
-    {
-        return Err(SourceError::document(
-            SourceErrorKind::InvalidConfig,
-            path,
-            parsed.error("/$schema", "schema reference must be a nonempty URI"),
-        ));
+    if let Some(reference) = layer.get("$schema") {
+        crate::configuration::schema_reference::parse(reference).map_err(
+            |error| {
+                SourceError::document(
+                    SourceErrorKind::InvalidConfig,
+                    path,
+                    parsed.error("/$schema", error),
+                )
+            },
+        )?;
     }
     let base = canonical.parent().expect("file has parent");
     resolve_paths(&mut layer, base)?;
@@ -315,7 +308,19 @@ fn validate_document(
     })
 }
 
-fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
+pub(crate) fn resolve_paths(
+    layer: &mut Value,
+    base: &Path,
+) -> SourceResult<()> {
+    // 原始资源路径须先满足所有者声明，禁止展开将空串伪装成父目录。
+    if let Some(localization) = layer.get("localization") {
+        composition_config::Definition::typed::<magumu_i18n::Settings>(
+            "localization",
+        )
+        .and_then(|definition| definition.compile())
+        .and_then(|definition| definition.validate(localization))
+        .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, base))?;
+    }
     if let Some(providers) =
         layer.get_mut("providers").and_then(Value::as_array_mut)
     {

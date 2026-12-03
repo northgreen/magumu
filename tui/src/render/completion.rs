@@ -115,7 +115,7 @@ use ratatui::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use magumu_agent::{Agent, Snapshot};
+    use magumu_orchestration::{Agent, Snapshot};
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]

@@ -39,6 +39,8 @@ class LocalInstall(unittest.TestCase):
             "install.py",
             "installation_validation.py",
             "release_inventory.py",
+            "distribution_build.py",
+            "distribution_contract.py",
         ):
             self.assertEqual(
                 (self.release / "installer" / name).read_bytes(),

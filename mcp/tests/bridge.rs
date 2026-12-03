@@ -1,8 +1,10 @@
 //! 真实stdio经宿主Tools组件调用；复核Schema、授权、撤销和资源归零。
-use magumu_agent::{Application, AttachmentStore, Error, ToolContext, Tools};
 use magumu_mcp::{
     Lifecycle, StdioSettings,
     bridge::{Bridge, tool_name},
+};
+use magumu_orchestration::{
+    Application, AttachmentStore, Error, ToolContext, Tools,
 };
 use std::{collections::BTreeMap, path::Path, rc::Rc};
 use tokio::sync::mpsc;
@@ -27,7 +29,7 @@ fn settings(root: &Path) -> StdioSettings {
 }
 fn context(root: &Path) -> ToolContext {
     ToolContext {
-        subject: magumu_agent::ExecutionSubject::Task(2),
+        subject: magumu_orchestration::ExecutionSubject::Task(2),
         agent: 1,
         task: 2,
         run: 3,

@@ -6,7 +6,9 @@ pub(super) fn project(
     detail: bool,
 ) -> Vec<NativeBlock> {
     let mode = if detail { Mode::Detail } else { Mode::Compact };
-    let document = magumu_tool_presenter::project_document(source, mode);
+    let execution =
+        wire::execution_view(source).expect("批准来源序列化为 JSON 展示元数据");
+    let document = magumu_tool_presenter::project_document(&execution, mode);
     // 内置历史仍走原生预算路径，不把整个历史限成一个 RPC 载荷
     let Some(DocumentBlock::Text { lines }) =
         document.blocks.into_iter().next()

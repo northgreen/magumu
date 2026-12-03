@@ -122,7 +122,7 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
             generation: 0,
         })
         .chain(
-            magumu_agent::permission::commands::descriptors()
+            magumu_orchestration::permission::commands::descriptors()
                 .into_iter()
                 .map(|d| SlashCommand {
                     name: d.name,
@@ -138,7 +138,7 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
 pub(crate) fn builtin_syntax(
     name: &str,
 ) -> Option<crate::command_syntax::CommandSyntax> {
-    if let Some(d) = magumu_agent::permission::commands::descriptors()
+    if let Some(d) = magumu_orchestration::permission::commands::descriptors()
         .into_iter()
         .find(|d| d.name == name)
     {
@@ -168,7 +168,8 @@ pub(crate) struct Completion {
     /// 已接受的参数值，按实体、值、显示文本保存。
     pub values: Vec<(crate::command_syntax::Entity, String, String)>,
     /// 动态候选来源键，包含代次与 owner。
-    pub source_key: Option<(u64, Option<magumu_agent::Id>, String, u64)>,
+    pub source_key:
+        Option<(u64, Option<magumu_orchestration::Id>, String, u64)>,
     /// 当前参数路径的投影。
     pub path: Option<crate::components::argument_completion::Projection>,
     /// 当前草稿是否已按 Esc 关闭菜单。

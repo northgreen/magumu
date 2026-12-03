@@ -132,7 +132,7 @@ impl Catalog {
         name: &str,
         generation: u64,
         args: &str,
-    ) -> magumu_agent::Result<String> {
+    ) -> magumu_orchestration::Result<String> {
         let Some(reader) = &self.reader else {
             return self.expand_for(workspace, name, generation, args);
         };
@@ -143,10 +143,13 @@ impl Catalog {
                 Path::new(name),
             )));
         }
-        let metadata =
-            visible.prompts.iter().find(|p| p.name == name).ok_or_else(
-                || magumu_agent::Error::Unknown(format!("prompt:{name}")),
-            )?;
+        let metadata = visible
+            .prompts
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| {
+                magumu_orchestration::Error::Unknown(format!("prompt:{name}"))
+            })?;
         let path = Path::new(&metadata.location);
         if super::super::formats::supported(path) {
             return self.expand_for(workspace, name, generation, args);

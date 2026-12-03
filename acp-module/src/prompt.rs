@@ -2,7 +2,7 @@
 use crate::provider::{Peer, State};
 use agent_client_protocol::{Error, Result, v1::schema::*};
 use base64::Engine;
-use magumu_agent::{Command, Id, InteractionKind, Snapshot, TaskState};
+use magumu_orchestration::{Command, Id, InteractionKind, Snapshot, TaskState};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 
@@ -17,7 +17,8 @@ pub(crate) async fn prompt(
         match block {
             ContentBlock::Text(block) => text.push_str(&block.text),
             ContentBlock::Image(image) => {
-                if blocks.len() >= magumu_agent::attachments::MAX_IMAGES {
+                if blocks.len() >= magumu_orchestration::attachments::MAX_IMAGES
+                {
                     return Err(Error::invalid_params());
                 }
                 let bytes = base64::engine::general_purpose::STANDARD
@@ -27,7 +28,7 @@ pub(crate) async fn prompt(
                 if reference.mime != image.mime_type {
                     return Err(Error::invalid_params());
                 }
-                blocks.push(magumu_agent::ContentBlock::Image {
+                blocks.push(magumu_orchestration::ContentBlock::Image {
                     image: reference,
                 });
             }
@@ -87,7 +88,7 @@ async fn execute(
     session: &SessionId,
     agent: Id,
     text: String,
-    blocks: Vec<magumu_agent::ContentBlock>,
+    blocks: Vec<magumu_orchestration::ContentBlock>,
     cancel: CancellationToken,
     peer: Peer,
 ) -> Result<PromptResponse> {
@@ -173,7 +174,7 @@ async fn execute(
 #[derive(Default)]
 struct Projection {
     text: usize,
-    tools: BTreeMap<String, magumu_agent::ToolExecution>,
+    tools: BTreeMap<String, magumu_orchestration::ToolExecution>,
     answered: BTreeSet<Id>,
 }
 

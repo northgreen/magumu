@@ -65,7 +65,7 @@ pub(super) struct Draft {
     baseline: Topology,
     saved_views: RefCell<BTreeMap<(WindowId, BufferId), Viewport>>,
     completion_views: RefCell<BTreeMap<(WindowId, BufferId), Completion>>,
-    window_agents: RefCell<BTreeMap<WindowId, magumu_agent::Id>>,
+    window_agents: RefCell<BTreeMap<WindowId, magumu_orchestration::Id>>,
     keymap_generation: u64,
     source_buffers: BTreeMap<BufferId, ExpectedBuffer>,
     buffers: RefCell<BTreeMap<BufferId, Option<ExpectedBuffer>>>,
@@ -114,7 +114,7 @@ impl Draft {
     ) -> Result<Rc<Self>> {
         let ui = live.borrow();
         // 候选不持业务Snapshot；只能访问获授的扩展Buffer和自己的附属能力。
-        let mut staged = Ui::empty(magumu_agent::Snapshot::default());
+        let mut staged = Ui::empty(magumu_orchestration::Snapshot::default());
         staged.desktop = ui.desktop.clone();
         staged.appearance = ui.appearance.clone();
         staged.translation = ui.translation.clone();
@@ -290,7 +290,7 @@ impl Draft {
         live.commands_dirty = true;
         live.reconcile_input();
         // 发布后句柄改用live，立即释放候选复制的历史正文和布局，不延长缓存寿命。
-        *staged = Ui::empty(magumu_agent::Snapshot::default());
+        *staged = Ui::empty(magumu_orchestration::Snapshot::default());
         self.saved_views.borrow_mut().clear();
         self.completion_views.borrow_mut().clear();
         self.window_agents.borrow_mut().clear();
@@ -343,8 +343,8 @@ mod tests {
     #[tokio::test]
     async fn staged_terminal_close_import_is_reaped_through_core() {
         use crate::components::{DesktopSession, desktop::InputAction};
-        use magumu_agent::{
-            Application, Config, DemoModel, Journal, Model, Snapshot, Tools,
+        use magumu_orchestration::{
+            Application, DemoModel, Journal, Model, Snapshot, Tools,
             start_in_application,
         };
         tokio::task::LocalSet::new()
@@ -355,7 +355,7 @@ mod tests {
                         let app = Application::new();
                         let client = start_in_application(
                             app.clone(),
-                            Config::demo(),
+                            magumu_orchestration::AgentSettings::demo(),
                             BTreeMap::from([(
                                 "demo".into(),
                                 Rc::new(DemoModel) as Rc<dyn Model>,

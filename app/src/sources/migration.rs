@@ -1,7 +1,7 @@
 //! 显式旧产品目录迁移；原件始终保留，发布前完成锁定、备份和校验。
 mod inventory;
 use inventory::{Inventory, Locks};
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use std::path::{Path, PathBuf};
 
 /// 一个来源目录及其新的、尚未存在的目标目录。
@@ -120,7 +120,7 @@ fn migrate_config(directory: &Path) -> Result<()> {
         return Ok(());
     }
     let (text, _) = super::files::read_text(&path, directory)?;
-    let mut document = magumu_agent::Config::parse_document(&text)
+    let mut document = crate::configuration::Config::parse_document(&text)
         .map_err(|_| invalid("配置 JSON 或重复键无效"))?;
     let root = document
         .as_object_mut()

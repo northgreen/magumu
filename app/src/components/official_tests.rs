@@ -14,7 +14,7 @@ fn one_frozen_open_reuses_code_and_rejects_changed_source_and_candidate() {
         "composition_dual_components={{path={:?}}}",
         root.join("dual-components"),
     );
-    let source = include_str!("../../../dual-components-module/src/lib.rs");
+    let source = include_str!("../../../dual-components/module.rs");
     let (library, _) =
         fixture.build_with_dependencies("official_reuse", source, &dependency);
     let artifact = artifact(&library);

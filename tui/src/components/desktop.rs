@@ -3,7 +3,7 @@ use crate::{Bindings, Ui, key_action};
 use composition_compat::Contract;
 use composition_host::Scope;
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
-use magumu_agent::{Client, Command, Error, Result, Snapshot};
+use magumu_orchestration::{Client, Command, Error, Result, Snapshot};
 use ratatui::{Frame, layout::Rect};
 use std::{cell::RefCell, rc::Rc};
 
@@ -39,7 +39,7 @@ pub enum InputAction {
     /// 用权威快照重新同步本地业务副本
     Snapshot(Box<Snapshot>),
     /// 连续sequence正文增量；整批预检后才修改副本
-    TextDeltas(Vec<magumu_agent::Event>),
+    TextDeltas(Vec<magumu_orchestration::Event>),
     /// 准备指定终端尺寸的可见内容，不直接paint
     Prepare {
         /// 终端列数
@@ -61,7 +61,7 @@ pub struct InputReply {
     /// 待转交agent协调器的命令
     pub command: Option<Command>,
     /// 可自动分配的目标agent身份
-    pub auto_assign: Option<magumu_agent::Id>,
+    pub auto_assign: Option<magumu_orchestration::Id>,
     /// UI请求退出；是否关闭agent由外层宿主决定
     pub quitting: bool,
 }
@@ -178,7 +178,7 @@ impl DesktopSession {
     /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
     pub fn configure_attachment_store(
         &self,
-        store: magumu_agent::AttachmentStore,
+        store: magumu_orchestration::AttachmentStore,
     ) {
         self.state.borrow_mut().image_store = Some(store);
     }
@@ -231,7 +231,7 @@ impl DesktopSession {
     pub fn owner_context(&self) -> composition_compat::GuestContext {
         self.root.context()
     }
-    pub(crate) fn application(&self) -> magumu_agent::Application {
+    pub(crate) fn application(&self) -> magumu_orchestration::Application {
         self.root.application()
     }
     /// 在Client的Application内装配UI及子作用域，等待agent初始快照后才安装
@@ -526,7 +526,7 @@ impl DesktopSession {
     pub fn notify_action_failure(
         &self,
         action: &str,
-        error: &magumu_agent::Error,
+        error: &magumu_orchestration::Error,
     ) {
         self.state.borrow_mut().notify_action_failure(action, error);
         self.state
@@ -675,9 +675,11 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
                 }
                 crate::actions::Outcome::Complete => {}
                 crate::actions::Outcome::AcceptCandidate => {
-                    return Err(magumu_agent::Error::InvalidTransition(
-                        "异步候选需通过DesktopSession接受".into(),
-                    ));
+                    return Err(
+                        magumu_orchestration::Error::InvalidTransition(
+                            "异步候选需通过DesktopSession接受".into(),
+                        ),
+                    );
                 }
             }
         }

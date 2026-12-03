@@ -1,6 +1,6 @@
 //! 连续业务增量的事务式预检与局部失效，终态始终由权威快照同步。
 use crate::Ui;
-use magumu_agent::{Error, Event, EventKind, Result};
+use magumu_orchestration::{Error, Event, EventKind, Result};
 use std::collections::BTreeSet;
 
 /// 缓存只携带当前帧可能显示的进度前缀；保留每个序号供事务预检。
@@ -121,7 +121,7 @@ pub(super) fn apply(ui: &mut Ui, events: Vec<Event>) -> Result<()> {
     Ok(())
 }
 
-fn invalidate(ui: &mut Ui, affected: &BTreeSet<magumu_agent::Id>) {
+fn invalidate(ui: &mut Ui, affected: &BTreeSet<magumu_orchestration::Id>) {
     let previous = ui.content_generation;
     ui.content_generation = previous.wrapping_add(1);
     for (buffer, (generation, _, _)) in &mut ui.projection_cache {
@@ -145,7 +145,7 @@ fn invalidate(ui: &mut Ui, affected: &BTreeSet<magumu_agent::Id>) {
 mod tests {
     use super::super::desktop::{InputAction, dispatch};
     use crate::Ui;
-    use magumu_agent::{Event, EventKind, Snapshot, ToolExecution};
+    use magumu_orchestration::{Event, EventKind, Snapshot, ToolExecution};
 
     #[test]
     fn progress_frame_keeps_preview_and_every_sequence_with_bounded_payload() {

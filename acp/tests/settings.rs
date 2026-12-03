@@ -1,16 +1,17 @@
 //! 外部Agent配置严格边界和公开ComponentValue契约。
 use composition_compat::ComponentValue;
-use magumu_agent::{Agent, Command, Config, Snapshot};
+use magumu_orchestration::{Agent, AgentSettings, Command, Snapshot};
 use std::collections::BTreeMap;
 
 #[test]
 fn external_settings_are_strict_and_keep_credentials_as_references() {
-    let mut document = serde_json::to_value(Config::demo()).unwrap();
+    let mut document = serde_json::to_value(AgentSettings::demo()).unwrap();
     document["external_agents"] = serde_json::json!({"example": {
         "program": std::env::current_exe().unwrap(), "args": ["--stdio"],
         "env": {"API_TOKEN": "EXAMPLE_API_TOKEN"},
     }});
-    let parse = |value: &serde_json::Value| Config::parse(&value.to_string());
+    let parse =
+        |value: &serde_json::Value| AgentSettings::parse(&value.to_string());
     assert!(parse(&document).is_ok());
     for change in [
         serde_json::json!({"program": "relative"}),
@@ -43,7 +44,7 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
         assert!(types.contains_key(name), "{name}");
     }
     assert_eq!(
-        magumu_agent::components::coordinator::INTERFACE,
+        magumu_orchestration::components::coordinator::INTERFACE,
         "agent.coordinator/v5"
     );
 }

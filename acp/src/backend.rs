@@ -3,13 +3,13 @@ use composition_compat::{
     ExportObject, GuestContext, ObjectRef, portable::ServiceRef,
 };
 use magumu_acp_protocol::ByteTransport;
-use magumu_agent::{
+use magumu_orchestration::{
     Application, Error, LocalFuture, Result,
     components::{execution, execution_observer::Observer},
 };
 use std::{collections::BTreeMap, rc::Rc};
 struct Backend {
-    config: magumu_agent::external::ExternalAgent,
+    config: magumu_orchestration::external::ExternalAgent,
     application: Application,
     module: Option<crate::ModuleLocation>,
 }
@@ -36,7 +36,7 @@ impl execution::AgentProvider for Backend {
 }
 async fn execute(
     app: &Application,
-    config: &magumu_agent::external::ExternalAgent,
+    config: &magumu_orchestration::external::ExternalAgent,
     loaded: &crate::loader::Loaded,
     context: GuestContext,
     input: execution::Input,
@@ -72,9 +72,9 @@ async fn execute(
 async fn read_images(
     app: &Application,
     context: &GuestContext,
-    blocks: &[magumu_agent::ContentBlock],
+    blocks: &[magumu_orchestration::ContentBlock],
 ) -> Result<Vec<composition_compat::Bytes>> {
-    use magumu_agent::module_capabilities::attachments::{
+    use magumu_orchestration::module_capabilities::attachments::{
         Attachments, AttachmentsClient,
     };
     let name = Attachments::contract().interface.key();
@@ -90,7 +90,7 @@ async fn read_images(
         .map_err(foreign)?;
         let mut images = Vec::new();
         for block in blocks {
-            if let magumu_agent::ContentBlock::Image { image } = block {
+            if let magumu_orchestration::ContentBlock::Image { image } = block {
                 images
                     .push(client.read(image.clone()).await.map_err(foreign)??);
             }
@@ -104,34 +104,34 @@ async fn read_images(
 /// 只声明受信配置；外部进程与 SDK 在真实 Run 到达时才装配。
 pub async fn install(
     app: &Application,
-    configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
+    configs: &BTreeMap<String, magumu_orchestration::external::ExternalAgent>,
 ) -> Result<()> {
     install_selected(app, configs, None).await
 }
 /// 生产宿主从官方发布清单传入路径和摘要；本函数不会执行DLL。
 pub async fn install_with_module(
     app: &Application,
-    configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
+    configs: &BTreeMap<String, magumu_orchestration::external::ExternalAgent>,
     module: crate::ModuleLocation,
 ) -> Result<()> {
     install_selected(app, configs, Some(module)).await
 }
 async fn install_selected(
     app: &Application,
-    configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
+    configs: &BTreeMap<String, magumu_orchestration::external::ExternalAgent>,
     module: Option<crate::ModuleLocation>,
 ) -> Result<()> {
     // MCP 与 ACP 共享宿主附件域，已有 owner 保留其配置与生命周期。
     let attachments =
-        magumu_agent::module_capabilities::attachments::Attachments::contract();
+        magumu_orchestration::module_capabilities::attachments::Attachments::contract();
     let name = app
         .interfaces()
         .declare_contract(attachments)
         .map_err(foreign)?;
     if app.provider(&name).await.map_err(foreign)?.is_none() {
-        magumu_agent::module_capabilities::attachments::install(
+        magumu_orchestration::module_capabilities::attachments::install(
             app,
-            magumu_agent::AttachmentStore::user()?,
+            magumu_orchestration::AttachmentStore::user()?,
         )
         .await
         .map_err(foreign)?;

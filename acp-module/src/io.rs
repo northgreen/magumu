@@ -13,7 +13,7 @@ pub(crate) async fn pump(
     mut pipe: tokio::io::DuplexStream,
     lane: Lane,
     stop: CancellationToken,
-) -> magumu_agent::Result<()> {
+) -> magumu_orchestration::Result<()> {
     let transport =
         TransportClient::new(transport.object, context).map_err(foreign)?;
     let mut outgoing = vec![0; 65536];
@@ -49,6 +49,8 @@ pub(crate) async fn pump(
     }
     Ok(())
 }
-pub(crate) fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error {
-    magumu_agent::Error::Protocol(error.to_string())
+pub(crate) fn foreign(
+    error: impl std::fmt::Display,
+) -> magumu_orchestration::Error {
+    magumu_orchestration::Error::Protocol(error.to_string())
 }

@@ -17,7 +17,7 @@ use std::{cell::RefCell, rc::Rc};
 #[component(initialize = activate)]
 struct Commands {
     #[input]
-    client: magumu_agent::Client,
+    client: magumu_orchestration::Client,
     #[inject]
     prompts: PromptServiceClient,
     #[inject]
@@ -37,7 +37,7 @@ struct Handler {
     locale: magumu_tui::localization::LocaleServiceClient,
     desktop: DesktopClient,
     presentation_title: RefCell<String>,
-    client: magumu_agent::Client,
+    client: magumu_orchestration::Client,
     prompts: PromptServiceClient,
     registry: registry::CommandControlClient,
     buffer: BufferClient,
@@ -55,8 +55,9 @@ impl Invocation {
     pub async fn invoke(
         &self,
         request: registry::Invocation,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
-    {
+    ) -> composition_compat::Result<
+        magumu_orchestration::Result<registry::Execution>,
+    > {
         self.handler.invoke(request, self.generation).await
     }
 }
@@ -75,7 +76,7 @@ impl Completer {
         &self,
         input: registry::CompleteInput,
     ) -> composition_compat::Result<
-        magumu_agent::Result<Vec<registry::CompleteValue>>,
+        magumu_orchestration::Result<Vec<registry::CompleteValue>>,
     > {
         let snapshot = self.prompts.snapshot().await?;
         if self.generation.is_some_and(|g| g != snapshot.generation) {
@@ -126,11 +127,12 @@ impl Handler {
         &self,
         request: registry::Invocation,
         generation: Option<u64>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
-    {
+    ) -> composition_compat::Result<
+        magumu_orchestration::Result<registry::Execution>,
+    > {
         let snapshot = self.prompts.snapshot().await?;
         if generation.is_some_and(|g| g != snapshot.generation) {
-            return Ok(Err(magumu_agent::Error::InvalidTransition(
+            return Ok(Err(magumu_orchestration::Error::InvalidTransition(
                 messages::label(&self.locale, messages::DIRECTORY_CHANGED)
                     .await?,
             )));
@@ -183,25 +185,28 @@ impl Handler {
                 )
                 .await
             }
-            _ => Ok(Err(magumu_agent::Error::InvalidArguments(
+            _ => Ok(Err(magumu_orchestration::Error::InvalidArguments(
                 "/prompt list|show NAME|reload|use NAME -- 参数".into(),
             ))),
         }
     }
     async fn expand(
         &self,
-        agent: Option<magumu_agent::Id>,
+        agent: Option<magumu_orchestration::Id>,
         name: &str,
         generation: u64,
         args: String,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
-    {
+    ) -> composition_compat::Result<
+        magumu_orchestration::Result<registry::Execution>,
+    > {
         let state = match self.client.snapshot().await {
             Ok(s) => s,
             Err(e) => return Ok(Err(e)),
         };
         let Some(agent) = agent.and_then(|id| state.agents.get(&id)) else {
-            return Ok(Err(magumu_agent::Error::Unknown("agent".into())));
+            return Ok(Err(magumu_orchestration::Error::Unknown(
+                "agent".into(),
+            )));
         };
         Ok(self
             .prompts
@@ -218,8 +223,9 @@ impl Handler {
         &self,
         snapshot: Snapshot,
         name: Option<&str>,
-    ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>>
-    {
+    ) -> composition_compat::Result<
+        magumu_orchestration::Result<registry::Execution>,
+    > {
         let title =
             messages::label(&self.locale, messages::DIRECTORY_TITLE).await?;
         let changed = *self.presentation_title.borrow() != title;
@@ -255,7 +261,9 @@ impl Handler {
             }
         }
         if name.is_some() && lines.len() == 1 {
-            return Ok(Err(magumu_agent::Error::Unknown("prompt".into())));
+            return Ok(Err(magumu_orchestration::Error::Unknown(
+                "prompt".into(),
+            )));
         }
         lines.extend(snapshot.conflicts);
         let revision = self.buffer.revision().await?;
@@ -424,12 +432,12 @@ async fn activate(
 }
 /// 注册预设目录及展开命令；只接入当前应用，不发送模型请求。
 pub async fn install(
-    app: &magumu_agent::Application,
+    app: &magumu_orchestration::Application,
     owner: &GuestContext,
-    client: magumu_agent::Client,
-) -> magumu_agent::Result<()> {
+    client: magumu_orchestration::Client,
+) -> magumu_orchestration::Result<()> {
     app.install_in::<Commands>(owner, CommandsInputs { client })
         .await
-        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?;
+        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?;
     Ok(())
 }

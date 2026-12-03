@@ -27,7 +27,7 @@ fn nested_command_panel_failure_notifies_once() {
     assert!(ui.message.contains("动作失败"));
 }
 use crate::components::desktop::{InputAction, dispatch};
-use magumu_agent::{
+use magumu_orchestration::{
     Agent, Event, EventKind, ExecutionSubject, Interaction, InteractionKind,
     Run, RunState,
 };

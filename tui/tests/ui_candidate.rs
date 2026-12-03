@@ -2,7 +2,7 @@
 mod support;
 use composition_compat::{Definition, Loader};
 use composition_core::{DiscoveryChange, RealmId, View};
-use magumu_agent::*;
+use magumu_orchestration::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -22,7 +22,7 @@ impl Harness {
         let app = Application::new();
         let client = start_in_application(
             app.clone(),
-            Config::demo(),
+            magumu_orchestration::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 Rc::new(DemoModel) as Rc<dyn Model>,

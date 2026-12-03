@@ -84,7 +84,7 @@ agent Lua工具经同一个Backend准备，强制200万指令、2秒、16MiB，�
 
 ```sh
 cargo test -p composition_language_lua
-cargo test -p magumu_agent --test lua_tools --test evolution --test language_permissions
+cargo test -p magumu_orchestration --test lua_tools --test evolution --test language_permissions
 cargo build -p magumu
 python3 app/tests/pty_components.py
 cargo tree -p magumu --edges normal -i mlua

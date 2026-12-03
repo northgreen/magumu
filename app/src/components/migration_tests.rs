@@ -17,7 +17,7 @@ impl Model for CountModel {
         _: ModelRequest,
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         _: tokio_util::sync::CancellationToken,
-    ) -> magumu_agent::LocalFuture<Result<()>> {
+    ) -> magumu_orchestration::LocalFuture<Result<()>> {
         self.0.set(self.0.get() + 1);
         Box::pin(async move {
             events
@@ -124,7 +124,7 @@ async fn check_migration() {
     let tools = Tools::in_application(app.clone());
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([(
             "demo".into(),
             Rc::new(CountModel(calls.clone())) as Rc<dyn Model>,
@@ -181,7 +181,9 @@ async fn check_migration() {
     assert!(before.tasks.is_empty());
     assert_eq!(
         before.execution_subject(turn),
-        Some(magumu_agent::ExecutionSubject::ConversationTurn(turn))
+        Some(magumu_orchestration::ExecutionSubject::ConversationTurn(
+            turn
+        ))
     );
     let engine = app
         .provider("agent.coordinator_engine/v5")
@@ -215,7 +217,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![magumu_agent::components::coordinator::contract()],
+            vec![magumu_orchestration::components::coordinator::contract()],
             true,
         )
         .to_string(),
@@ -236,7 +238,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![magumu_agent::components::coordinator::contract()],
+            vec![magumu_orchestration::components::coordinator::contract()],
             false,
         )
         .to_string(),

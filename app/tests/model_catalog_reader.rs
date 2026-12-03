@@ -1,6 +1,7 @@
 //! 配置服务Reader冻结目录物化值；后续目录文件变化不改变已有发布。
 use magumu::configuration;
-use magumu_agent::{Application, Config, model_catalog::*};
+use magumu::configuration::Config;
+use magumu_orchestration::{Application, model_catalog::*};
 use serde_json::json;
 #[tokio::test(flavor = "current_thread")]
 async fn published_reader_survives_catalog_removal_and_keeps_capabilities() {

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """按发行清单临时装配本地调试程序，退出时回收全部装配副本。"""
+
 import argparse
 import copy
 import importlib.util
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
 spec = importlib.util.spec_from_file_location(
     "release_inventory", ROOT / "app/release_inventory.py"
 )
@@ -27,14 +29,21 @@ def arguments():
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--component", action="append", default=[])
     parser.add_argument("--no-build", action="store_true")
-    parser.add_argument("--profile", choices=("dev", "release"), default="dev")
-    return parser.parse_args(raw[:split]), raw[split + 1:]
+    parser.add_argument("--profile", default="dev")
+    parser.add_argument("--assemble-to", type=Path, help=argparse.SUPPRESS)
+    return parser.parse_args(raw[:split]), raw[split + 1 :]
 
 
 def selection(options, distribution):
     """名称和角色均由发行清单解析，显式请求缺失项立即报错。"""
     chosen = []
     pending = set(options.component)
+    for name in pending:
+        matches = [
+            m for m in distribution["modules"] if name in {m["name"], m["role"]}
+        ]
+        if len(matches) > 1:
+            raise ValueError("组件名称或角色存在歧义：" + name)
     for module in distribution["modules"]:
         names = {module["name"], module["role"]}
         if options.all or pending & names:
@@ -45,8 +54,14 @@ def selection(options, distribution):
     result = copy.deepcopy(distribution)
     result["modules"] = chosen
     selected = {module["name"] for module in chosen}
+    result["build_targets"] = [
+        target
+        for target in distribution["build_targets"]
+        if target["kind"] == "bin" or target["name"] in selected
+    ]
     result["module_manifests"] = [
-        item for item in distribution["module_manifests"]
+        item
+        for item in distribution["module_manifests"]
         if item["module"] in selected
     ]
     result["generated"] = []
@@ -54,35 +69,81 @@ def selection(options, distribution):
     return result
 
 
-def build(options, distribution, selected, target):
-    """共享根 target；使用统一构建守卫保护跨工作区构件。"""
+def build(options, selected, target):
+    """由已持锁的装配子进程构建，避免重复申请同一锁。"""
     if options.no_build:
         return
-    packages = [p for p in distribution["packages"]
-                if p not in {m["name"] for m in distribution["modules"]}]
-    packages += [m["name"] for m in selected["modules"]]
-    command = ["cargo", "build", "--profile", options.profile]
-    for package in packages:
-        command += ["-p", package]
+    command = [
+        sys.executable,
+        str(ROOT / "app/release_inventory.py"),
+        "build",
+        "--root",
+        str(ROOT),
+        "--profile",
+        options.profile,
+        "--minimal",
+    ]
+    for module in selected["modules"]:
+        command += ["--module", module["name"]]
+    subprocess.run(
+        command,
+        cwd=ROOT,
+        check=True,
+        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+    )
+
+
+def assembly_command(options, stage):
+    """内部子命令保留组件选择与profile，应用argv留在父进程。"""
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--assemble-to",
+        str(stage),
+        "--profile",
+        options.profile,
+    ]
+    if options.no_build:
+        command.append("--no-build")
+    if options.all:
+        command.append("--all")
+    for component in options.component:
+        command += ["--component", component]
+    return command
+
+
+def guarded_assembly(options, target, stage):
+    """守卫包装整个装配子命令；返回后共享构件已成为独立副本。"""
+    command = assembly_command(options, stage)
     guard = os.environ.get("MAGUMU_BUILD_GUARD")
     if guard:
         if not Path(guard).is_file():
             raise ValueError("MAGUMU_BUILD_GUARD 指定文件缺失")
         command = [sys.executable, guard] + command
     else:
-        lock = os.environ.get("MAGUMU_BUILD_LOCK", str(
-            target.parent.parent / ".magumu-workspaces/build.lock"
-        ))
-        command = [sys.executable, str(ROOT / "app/build_lock.py"),
-                   lock, *command]
-    subprocess.run(command, cwd=ROOT, check=True,
-                   env={**os.environ, "CARGO_TARGET_DIR": str(target)})
+        lock = os.environ.get(
+            "MAGUMU_BUILD_LOCK",
+            str(target.parent.parent / ".magumu-workspaces/build.lock"),
+        )
+        command = [
+            sys.executable,
+            str(ROOT / "app/build_lock.py"),
+            lock,
+            *command,
+        ]
+    subprocess.run(
+        command,
+        cwd=ROOT,
+        check=True,
+        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+    )
 
 
 def run(stage, application_args):
     """同一控制会话内移交前台进程组，退出时恢复前台并回收装配。"""
-    child = subprocess.Popen([str(stage / "magumu"), *application_args],
-                             process_group=0)
+    child = subprocess.Popen(
+        [str(stage / "magumu"), *application_args], process_group=0
+    )
     previous = {}
     foreground = None
     if sys.stdin.isatty():
@@ -120,48 +181,93 @@ def run(stage, application_args):
             signal.signal(number, handler)
 
 
-def main():
-    options, application_args = arguments()
-    distribution = inventory.read_json(ROOT / "app/distribution.json")
-    if options.list:
-        for module in distribution["modules"]:
-            print(f'{module["role"]}\t{module["name"]}')
-        return 0
-    selected = selection(options, distribution)
-    common = subprocess.check_output([
-        "git", "-C", str(ROOT), "rev-parse", "--path-format=absolute",
-        "--git-common-dir"
-    ], text=True).strip()
+def shared_target():
+    """工作区仅消费仓库唯一共享target。"""
+    common = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        text=True,
+    ).strip()
     target = Path(common).parent / "target"
     configured = Path(os.environ.get("CARGO_TARGET_DIR", str(target)))
     if configured.resolve() != target.resolve():
         raise ValueError("CARGO_TARGET_DIR 必须使用唯一共享 target")
-    artifact = target / ("debug" if options.profile == "dev" else "release")
-    build(options, distribution, selected, target)
-    required = [artifact / name for name in selected["binaries"]]
-    required += [artifact / inventory.library_name(m["name"])
-                 for m in selected["modules"]]
+    return target
+
+
+def check_artifacts(selected, artifact):
+    """在持锁期间核对全部输入，缺件时终止装配。"""
+    required = [
+        inventory.artifact_path(selected, artifact, name, ("bin",))
+        for name in selected["binaries"]
+    ]
+    required += [
+        inventory.artifact_path(
+            selected, artifact, m["name"], ("lib", "example")
+        )
+        for m in selected["modules"]
+    ]
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ValueError("缺少构件：" + ", ".join(missing))
+
+
+def assemble_stage(options, distribution, selected, target, stage):
+    """完整装配事务在同一守卫进程内执行，最终校验完成后退出。"""
+    if options.no_build:
+        inventory.validate_metadata(
+            distribution, inventory.cargo_metadata(ROOT)
+        )
+    artifact = target / inventory.profile_directory(options.profile)
+    build(options, selected, target)
+    check_artifacts(selected, artifact)
+    inventory.assemble(ROOT, artifact, stage, stage, selected)
+    enabled = {m["name"] for m in selected["modules"]}
+    for manifest in distribution["module_manifests"]:
+        if manifest["module"] not in enabled:
+            (stage / manifest["path"]).unlink(missing_ok=True)
+    inventory.write_manifest(
+        stage,
+        [
+            {**m, "path": "modules/" + inventory.library_name(m["name"])}
+            for m in selected["modules"]
+        ],
+    )
+    inventory.verify(stage)
+
+
+def main():
+    options, application_args = arguments()
+    distribution = inventory.load_specification(ROOT)
+    if options.list:
+        for module in distribution["modules"]:
+            print(f"{module['role']}\t{module['name']}")
+        return 0
+    selected = selection(options, distribution)
+    target = shared_target()
+    if options.assemble_to is not None:
+        assemble_stage(
+            options, distribution, selected, target, options.assemble_to
+        )
+        return 0
     enabled = {m["name"] for m in selected["modules"]}
     for module in distribution["modules"]:
         state = "启用" if module["name"] in enabled else "关闭"
-        print(f'{state}: {module["role"]}', file=sys.stderr)
+        print(f"{state}: {module['role']}", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="magumu-dev-") as temporary:
         stage = Path(temporary)
-        print(f"正在装配所选构件，临时装配：{stage}", file=sys.stderr,
-              flush=True)
-        inventory.assemble(ROOT, artifact, stage, stage, selected)
-        # 未选模块的启动清单从临时副本中移除，随后重建完整性清单。
-        for manifest in distribution["module_manifests"]:
-            if manifest["module"] not in enabled:
-                (stage / manifest["path"]).unlink(missing_ok=True)
-        inventory.write_manifest(stage, [
-            {**m, "path": "modules/" + inventory.library_name(m["name"])}
-            for m in selected["modules"]
-        ])
-        inventory.verify(stage)
+        print(
+            f"正在等待共享构建守卫并装配，临时装配：{stage}",
+            file=sys.stderr,
+            flush=True,
+        )
+        guarded_assembly(options, target, stage)
         print(f"临时装配：{stage}", file=sys.stderr)
         return run(stage, application_args)
 
@@ -169,6 +275,10 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, inventory.DistributionError,
-            subprocess.CalledProcessError) as error:
+    except (
+        OSError,
+        ValueError,
+        inventory.DistributionError,
+        subprocess.CalledProcessError,
+    ) as error:
         sys.exit(f"DevRunError: {error}")

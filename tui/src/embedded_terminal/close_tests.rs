@@ -5,14 +5,14 @@ use crate::{
     components::{DesktopSession, desktop::InputAction},
     framework::*,
 };
-use magumu_agent::*;
+use magumu_orchestration::*;
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 async fn fixture() -> (Application, Client, DesktopSession) {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        magumu_orchestration::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

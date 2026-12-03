@@ -6,21 +6,21 @@ use composition_host::{
     Application, Scope,
     configuration::{self, CONTROL, ConfigurationControlClient},
 };
-use magumu_agent::{Error, Result};
+use magumu_orchestration::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
-    lsp: ConfigRef<magumu_agent::lsp::Settings>,
+    lsp: ConfigRef<magumu_orchestration::lsp::Settings>,
     terminal: ConfigRef<magumu_tui::embedded_terminal::Settings>,
     external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
     _scope: Scope,
-    agent: ConfigRef<magumu_agent::declarations::AgentSettings>,
-    theme: ConfigRef<magumu_agent::theme::ThemeConfig>,
+    agent: ConfigRef<magumu_orchestration::declarations::AgentSettings>,
+    theme: ConfigRef<magumu_tui::configuration::theme::ThemeConfig>,
     knowledge: ConfigRef<magumu_knowledge::MaintenanceConfig>,
-    network_audit: ConfigRef<magumu_agent::network_audit::Settings>,
+    network_audit: ConfigRef<magumu_orchestration::network_audit::Settings>,
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
@@ -74,8 +74,8 @@ impl InstalledConfiguration {
     /// 从真实配置服务读取所属段，投影到既有启动便利 DTO；只在启动调用一次。
     pub async fn bootstrap(
         &self,
-        mut config: magumu_agent::Config,
-    ) -> Result<magumu_agent::Config> {
+        mut config: super::Config,
+    ) -> Result<super::Config> {
         let loaded_roles = config.roles.clone();
         let loaded_catalogs = config.catalogs.clone();
         let loaded_metadata = config.model_metadata.clone();
@@ -84,7 +84,7 @@ impl InstalledConfiguration {
             .await
             .map_err(bridge)?
             .value
-            .apply(&mut config);
+            .apply(&mut config.agent);
         config.agent.catalogs = loaded_catalogs;
         config.agent.model_metadata = loaded_metadata;
         config.theme = self.theme.read().await.map_err(bridge)?.value;
@@ -92,6 +92,14 @@ impl InstalledConfiguration {
         config.network_audit =
             self.network_audit.read().await.map_err(bridge)?.value;
         config.lsp = self.lsp.read().await.map_err(bridge)?.value;
+        config.clipboard = self.clipboard().await?;
+        config.images = self.images().await?;
+        config.terminal = self.terminal().await?;
+        config.documents = self.documents().await?;
+        config.localization = self.localization().await?;
+        config.external_editor = self.external_editor().await?;
+        config.mcp = self.mcp().await?;
+        config.skills = self.skills().await?;
         // 提示词正文由来源加载器按可信根加载，不能被未展开的文件引用覆盖。
         for role in &mut config.roles {
             if role.system_prompt_file.is_some() {
@@ -149,7 +157,7 @@ pub async fn install(
             match document.get(id) {
                 Some(value) => value.clone(),
                 None if id == "theme" => serde_json::to_value(
-                    magumu_agent::theme::ThemeConfig::default(),
+                    magumu_tui::configuration::theme::ThemeConfig::default(),
                 )?,
                 None if id == "external_editor" => serde_json::to_value(
                     magumu_tui::external_editor::Settings::default(),
@@ -169,9 +177,9 @@ pub async fn install(
                 None if id == "terminal" => serde_json::to_value(
                     magumu_tui::embedded_terminal::Settings::default(),
                 )?,
-                None if id == "lsp" => {
-                    serde_json::to_value(magumu_agent::lsp::Settings::default())?
-                }
+                None if id == "lsp" => serde_json::to_value(
+                    magumu_orchestration::lsp::Settings::default(),
+                )?,
                 None if id == "localization" => {
                     serde_json::to_value(magumu_i18n::Settings::default())?
                 }
@@ -179,7 +187,7 @@ pub async fn install(
                     magumu_mcp_protocol::Settings::default(),
                 )?,
                 None if id == "network_audit" => serde_json::to_value(
-                    magumu_agent::network_audit::Settings::default(),
+                    magumu_orchestration::network_audit::Settings::default(),
                 )?,
                 None => serde_json::to_value(
                     magumu_knowledge::MaintenanceConfig::default(),
@@ -304,7 +312,8 @@ fn agent_value(
         }
     }
     let mut value = Json::Object(value);
-    let metadata = magumu_agent::model_catalog::resolve_document(&mut value)?;
+    let metadata =
+        magumu_orchestration::model_catalog::resolve_document(&mut value)?;
     // Reader保存物化能力，不在每次read重新读取外部目录。
     if let Some(providers) =
         value.get_mut("providers").and_then(Json::as_array_mut)

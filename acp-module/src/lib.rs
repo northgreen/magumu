@@ -11,7 +11,7 @@ use composition_compat::{
     portable::{CallContext, ServiceObject, ServiceRef},
 };
 use magumu_acp_protocol::{Acp, Protocol, Transport};
-use magumu_agent::{
+use magumu_orchestration::{
     LocalFuture, Result,
     components::{execution, execution_observer::Observer},
     module_capabilities::{
@@ -54,7 +54,7 @@ impl Protocol for Implementation {
         context: CallContext,
         endpoint: ServiceRef<Transport>,
         session: ServiceRef<CoordinatorSession>,
-        workspace: magumu_agent::protocol::PathValue,
+        workspace: magumu_orchestration::protocol::PathValue,
         role: String,
         model: String,
     ) -> LocalFuture<Result<()>> {
@@ -88,7 +88,9 @@ impl Protocol for Implementation {
                 io::pump(context, endpoint, pipe, lane.clone(), stop.clone());
             let logic = async {
                 let result = connection.await.map_err(|_| {
-                    magumu_agent::Error::Protocol("ACP服务连接结束".into())
+                    magumu_orchestration::Error::Protocol(
+                        "ACP服务连接结束".into(),
+                    )
                 });
                 stop.cancel();
                 let closed = {

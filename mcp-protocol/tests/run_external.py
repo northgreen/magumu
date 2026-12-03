@@ -10,12 +10,12 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,11 +25,12 @@ def digest(path):
 
 
 def run(command, env, cwd, log):
-    if command[0] == "cargo" and command[1] in ("test", "build"):
-        if shutil.disk_usage(ROOT).free < 10 * 1024**3:
-            raise RuntimeError("磁盘空闲低于10GiB，停止构建")
+    if (command[0] == "cargo" and command[1] in ("test", "build")
+            and shutil.disk_usage(ROOT).free < 10 * 1024**3):
+        raise RuntimeError("磁盘空闲低于10GiB，停止构建")
     result = subprocess.run(
         command,
+        check=False,
         env=env,
         cwd=cwd,
         text=True,
@@ -127,16 +128,16 @@ def gates(env, log):
         ["cargo", "test", "-p", "composition_native", "--lib",
          "resume_wakes_localset_worker_awaiting_host_reply"],
         ["cargo", "clippy", "-p", "magumu_mcp", "-p", "magumu_mcp_protocol",
-         "-p", "magumu_mcp_module", "--all-targets", "--", "-D", "warnings"],
+          "--all-targets", "--", "-D", "warnings"],
         ["cargo", "clippy", "-p", "magumu", "--lib", "--tests", "--", "-D", "warnings"],
-        ["cargo", "clippy", "-p", "magumu_agent", "-p", "composition_native",
-         "--lib", "--", "-D", "warnings"],
+        ["cargo", "clippy", "-p", "magumu_orchestration",
+         "-p", "composition_native", "--lib", "--", "-D", "warnings"],
         ["cargo", "fmt", "--all", "--check"],
     ]
     for command in commands:
         run(command, env, ROOT, log)
     docs = ["cargo", "doc", "-p", "magumu_mcp", "-p", "magumu_mcp_protocol",
-            "-p", "magumu_mcp_module", "--no-deps"]
+             "--no-deps"]
     run(docs, dict(env, RUSTDOCFLAGS="-D missing_docs -D rustdoc::broken_intra_doc_links"),
         ROOT, log)
     return commands + [docs]
@@ -223,9 +224,11 @@ def main():
             host("magumu", ["--lib"], install / "mcp-host", env, log)
             run(["cargo", "build", "-p", "magumu", "--bin", "magumu"], env, ROOT, log)
             shutil.copy2(options.target / "debug/magumu", install / "magumu")
-            run(["cargo", "build", "-p", "magumu_mcp_module"], env, ROOT, log)
+            run(["cargo", "build", "-p", "magumu_mcp", "--example",
+                 "magumu_mcp_module"], env, ROOT, log)
             module = install / "modules/libmagumu_mcp_module.so"
-            shutil.copy2(options.target / "debug/libmagumu_mcp_module.so", module)
+            shutil.copy2(options.target / "debug/examples/libmagumu_mcp_module.so",
+                         module)
         normal = run(
             [
                 "cargo",

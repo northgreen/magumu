@@ -8,14 +8,18 @@
 
 | 字段类型 | 声明位置 | 挂载方式 |
 |---|---|---|
-| agent 角色、Provider、模型、预算、权限 | `agent/src/config/declarations.rs` 的 `AgentSettings` | 定义名 `agent`，字段直接位于根对象 |
-| TUI 主题、终端、外部编辑器、图片 | `tui/src/configuration.rs` 等 | 顶层段，例如 `theme`、`terminal` |
+| 角色、调度、上下文预算与权限策略 | `orchestration/src/config/declarations.rs` 的 `AgentSettings` | 定义名 `agent`，字段直接位于根对象 |
+| Model/Provider、目录与传输设置 | `model/src/settings/`、`model/src/model_catalog/` | 由应用聚合及外围桥引用领域声明，保持现有根字段 |
+| 工具声明与默认规则 | `tools-provider/src/spec.rs`、`permission.rs`、对应工具合同 | 领域类型声明，外围策略消费 |
+| TUI 主题、剪贴板、终端、外部编辑器、图片 | `tui/src/configuration/` 等 | 顶层段，例如 `theme`、`clipboard`、`terminal` |
 | 知识维护与检索 | `knowledge/src/configuration.rs` | 顶层段 `knowledge` |
 | MCP | `mcp-protocol/src/settings.rs` | 顶层段 `mcp` |
 | 文档格式与来源 | `document-reader/src/lib.rs` 的 `Settings` | 顶层段 `documents` |
-| Skills、网络审计、Keymap、启动 | 各自 owner | 顶层段 |
+| 网络审计 | `model/src/network_audit/` 的 `Settings`，外围保留应用协议投影 | 顶层段 `network_audit` |
+| Skills、Keymap、启动 | 各自 owner | 顶层段或独立配置 |
 
-中央 `Config` 只组合各 owner 的段。字段权威留在声明它的类型里。
+完整 `Config` 位于 `app/src/configuration/application.rs`，只组合各 owner 的段。
+字段、默认值、说明和 Schema 由同一领域类型声明；外围桥保持应用合同投影。
 
 ## 2. 声明字段
 
@@ -56,7 +60,7 @@ catalog.mount(
 
 ## 4. 读取配置
 
-- agent 内部通过 `Config`/`AgentSettings` 读取。
+- app 持有完整 `Config`；外围执行消费 `AgentSettings`，领域服务只读取自己的设置或获授能力。
 - 独立组件通过宿主签发的 `ConfigRef<Settings>` 或 `ConfigBinding<Settings>` 读取；
   真实组件 owner 建立后才解析 Binder。
 - 修改需要重启的字段在文档里标明；运行期可重载的字段单独说明。
@@ -80,7 +84,9 @@ cargo run -p magumu -- config docs --out dist/reference
 ## 6. 测试
 
 ```sh
-cargo test -p magumu_agent
+cargo test -p magumu
+cargo test -p magumu_orchestration
+cargo test -p magumu_model
 cargo test -p composition_config
 cargo run -p magumu -- config check --config app/config.example.json
 ```

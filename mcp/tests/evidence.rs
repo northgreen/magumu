@@ -1,8 +1,8 @@
 //! 独立对端核对真实图片、领域失败、坏帧及资源安全边界。
-use magumu_agent::{
+use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge};
+use magumu_orchestration::{
     Application, AttachmentStore, ContentBlock, Error, ToolContext, Tools,
 };
-use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, time::Duration};
@@ -28,7 +28,7 @@ fn settings(root: &Path, mode: &str) -> StdioSettings {
 }
 fn context(root: &Path) -> ToolContext {
     ToolContext {
-        subject: magumu_agent::ExecutionSubject::Task(2),
+        subject: magumu_orchestration::ExecutionSubject::Task(2),
         agent: 1,
         task: 2,
         run: 3,
