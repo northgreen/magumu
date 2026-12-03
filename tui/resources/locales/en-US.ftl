@@ -1,10 +1,6 @@
 # English interface resources. User and model content is never translated.
 command-thinking = Inspect or set this agent's thinking level
 command-clear = Start a fresh idle session; preserve archived history, draft and attachments
-command-btw = Run a read-only side query using the current context snapshot
-command-withdraw = Restore last queued input to editor; accept an explicit ID
-command-input-edit = Edit queued input text and attachments by stable ID
-command-inputs = Inspect queued input IDs, content and delivery status
 command-interject = Queue a message for delivery after the current tool group completes
 command-subagents = Inspect child work domains, results and resource draining
 no-tab = No tab

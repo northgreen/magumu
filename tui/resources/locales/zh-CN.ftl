@@ -1,10 +1,6 @@
 # 内置界面基线。ID用于逻辑关联，中文正文只用于显示。
 command-thinking = 查看或设置当前 agent 的思考等级
 command-clear = 空闲时切换新会话，归档原文并保留草稿与附件
-command-btw = 异步运行只读旁路，继承当前主上下文快照
-command-withdraw = 撤回最后待发输入到编辑器，可指定稳定 ID
-command-input-edit = 按稳定 ID 修改待发输入正文和附件
-command-inputs = 查询输入稳定 ID、正文和交付状态
 command-interject = 按序插话，当前工具组收尾后交付一次
 command-subagents = 查看父 Run 内部子域、结果与资源排空状态
 no-tab = 无Tab
