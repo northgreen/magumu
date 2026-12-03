@@ -14,6 +14,30 @@ use tracing::Instrument;
 
 type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
 
+/// 计数与物化仅消费当前连接域的派生快照，原始会话交由 Journal 保留。
+fn projection_session(session: &Session, domain: Option<&str>) -> Session {
+    let mut session = session.clone();
+    let Some(domain) = domain else {
+        return session;
+    };
+    use crate::model_selection::failover::discard_foreign_replay;
+    discard_foreign_replay(&mut session.messages, domain);
+    if let Some(cached) = session.recovery.materialized.as_mut() {
+        discard_foreign_replay(
+            std::slice::from_mut(&mut cached.system),
+            domain,
+        );
+        for message in cached
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.projected.as_mut())
+        {
+            discard_foreign_replay(std::slice::from_mut(message), domain);
+        }
+    }
+    session
+}
+
 #[path = "tool_batch.rs"]
 mod tool_batch;
 
@@ -140,7 +164,10 @@ impl Worker {
         let input = crate::components::context::Projection {
             role: Some(prepared.role.clone()),
             workspace: prepared.workspace.clone(),
-            session: prepared.session.clone(),
+            session: projection_session(
+                &prepared.session,
+                prepared.replay_domain.as_deref(),
+            ),
             builder: prepared.builder.clone(),
             system: prepared.system.clone(),
             live: prepared.live.clone(),
@@ -1035,6 +1062,72 @@ fn require_approval(answer: crate::components::policy::Answer) -> Result<()> {
             ))
         }
         _ => Err(Error::Protocol("expected approval answer".into())),
+    }
+}
+
+#[cfg(test)]
+mod projection_replay_tests {
+    use super::*;
+
+    #[test]
+    fn projection_filters_cached_replay_on_a_clone_only() {
+        let mut foreign = Message::text("assistant", "body_a");
+        foreign.replay = Some(ModelReplay {
+            domain: "a".into(),
+            items: vec![json!({
+                "type": "reasoning",
+                "encrypted_content": "opaque_a",
+            })],
+            summary: vec![],
+        });
+        let mut own = Message::text("assistant", "body_b");
+        own.replay = Some(ModelReplay {
+            domain: "b".into(),
+            items: vec![json!({
+                "type": "reasoning",
+                "encrypted_content": "opaque_b",
+            })],
+            summary: vec![],
+        });
+        let mut session = Session {
+            id: 7,
+            messages: vec![foreign.clone(), own.clone()],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+            recovery: RecoveryState::default(),
+        };
+        let builder = ContextBuilder {
+            limit: 100_000,
+            output_reserve: 4096,
+            margin: 1024,
+        };
+        let mut cached = builder
+            .materialize(&session, "rules", "live", &[], &DemoModel, "b")
+            .unwrap()
+            .materialization;
+        cached.system.replay = foreign.replay.clone();
+        cached.entries[0].projected = Some(foreign);
+        cached.entries[1].projected = Some(own);
+        session.recovery.materialized = Some(cached);
+        let before = serde_json::to_value(&session).unwrap();
+        let mut expected = session.clone();
+        expected.messages[0].replay = None;
+        let cached = expected.recovery.materialized.as_mut().unwrap();
+        cached.system.replay = None;
+        cached.entries[0].projected.as_mut().unwrap().replay = None;
+
+        let projected = projection_session(&session, Some("b"));
+
+        assert_eq!(
+            serde_json::to_value(&projected).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert_eq!(serde_json::to_value(&session).unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(projection_session(&session, None)).unwrap(),
+            before
+        );
     }
 }
 

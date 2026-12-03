@@ -222,6 +222,26 @@ async fn scenario(failover: bool) {
         .iter()
         .find_map(|m| m.replay.clone())
         .unwrap();
+    // 原始 A 历史在 B 的计数边缘仍严格拒绝；Worker 负责派生过滤。
+    let counted = |model| {
+        components::model::client(app.clone(), model).estimate(
+            TokenInput::Request {
+                messages: first.sessions[&session].messages.clone(),
+                tools: vec![],
+            },
+        )
+    };
+    assert!(counted("a/model").await.unwrap() > 0);
+    assert!(matches!(counted("b/model").await, Err(Error::Protocol(_))));
+    assert_eq!(
+        first.sessions[&session]
+            .recovery
+            .materialized
+            .as_ref()
+            .unwrap()
+            .model,
+        "a/model"
+    );
     if !failover {
         client
             .command(Command::ChangeModel {
@@ -243,7 +263,18 @@ async fn scenario(failover: bool) {
             .iter()
             .any(|m| m.replay.as_ref() == Some(&original))
     );
+    let replays = state.sessions[&session]
+        .messages
+        .iter()
+        .filter_map(|message| message.replay.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        replays
+            .iter()
+            .any(|replay| replay.domain != original.domain)
+    );
     let bodies = server.await.unwrap();
+    assert_eq!(bodies.len(), if failover { 4 } else { 2 });
     assert_eq!(bodies[0]["model"], "a");
     if failover {
         let run = state.runs.values().last().unwrap();
@@ -268,6 +299,14 @@ async fn scenario(failover: bool) {
             .iter()
             .any(|m| m.replay.as_ref() == Some(&original))
     );
+    for replay in &replays {
+        assert!(
+            recovered.sessions[&session]
+                .messages
+                .iter()
+                .any(|message| message.replay.as_ref() == Some(replay))
+        );
+    }
     assert_eq!(app.executor().live_endpoints(), 0);
 }
 
