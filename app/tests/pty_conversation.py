@@ -2,6 +2,7 @@
 """真实工具与本地SSE：单卡片、语法颜色、差异、stderr、精确F5与窄表格，不调用外网"""
 
 import fcntl
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -136,19 +137,35 @@ class Model(BaseHTTPRequestHandler):
 
 def main():
     """临时项目运行真实工具，用VT颜色/卡片/详情断言，finally回收PTY。"""
-    runtime_build = subprocess.run(
-        ["cargo", "build", "-p", "composition_language_lua"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert runtime_build.returncode == 0, runtime_build.stderr
+    suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
+    library_name = "libcomposition_language_lua" + suffix
+    release = os.environ.get("MAGUMU_TEST_RELEASE")
+    if release:
+        # 完整冻结发布物按清单校验，测试期间保持构建产物原样。
+        directory = Path(release)
+        relative = "modules/" + library_name
+        lua_library = directory / relative
+        manifest = json.loads((directory / "release-manifest.json").read_text())
+        assert hashlib.sha256(lua_library.read_bytes()).hexdigest() == (
+            manifest["files"][relative]["sha256"]
+        )
+    else:
+        runtime_build = subprocess.run(
+            ["cargo", "build", "-p", "composition_language_lua"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        assert runtime_build.returncode == 0, runtime_build.stderr
+        lua_library = (
+            Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+            / "debug" / library_name
+        )
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix="magumu-conversation-") as temporary:
         root = Path(temporary)
         (root / "source.rs").write_text(OLD)
         config = {
+            "theme": {"theme": "mocha", "color_mode": "truecolor"},
             "roles": [
                 {
                     "name": "implementer",
@@ -193,6 +210,7 @@ def main():
                 os.environ.get(
                     "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                 ),
+                "--restrict-project",
                 "--workspace",
                 temporary,
                 "--journal",
@@ -205,7 +223,16 @@ def main():
             stdout=slave,
             stderr=slave,
             preexec_fn=setup,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={
+                "PATH": os.environ.get("PATH", os.defpath),
+                "TERM": "xterm-256color",
+                "HOME": str(root),
+                "XDG_CONFIG_HOME": str(root / "config"),
+                "XDG_STATE_HOME": str(root / "state"),
+                "XDG_CACHE_HOME": str(root / "cache"),
+                "PI_HOME": str(root / "pi"),
+                "PI_CODING_AGENT_DIR": str(root / "pi"),
+            },
         )
 
         def pump():
@@ -249,7 +276,9 @@ def main():
                     visible(),
                     output[-1500:],
                 )
-            raise AssertionError((label, visible(), output[-1500:]))
+            raise AssertionError((label, visible(),
+                                  snapshot().get("interactions", {}),
+                                  output[-1500:]))
 
         def send(value):
             os.write(master, value.encode())
@@ -262,11 +291,40 @@ def main():
                 "auto approval",
             )
             send("render all display features\r")
+            def tools_finished():
+                tools = snapshot().get("tools", [])
+                return len(tools) == 3 and all(
+                    tool.get("finished_ms") for tool in tools
+                )
+
+            def resource_questions():
+                return [
+                    item for item in snapshot().get("interactions", {}).values()
+                    if not item["expired"] and item["answer"] is None
+                    and "Question" in item["kind"]
+                ]
+
+            # 私有测试所在文件系统可触发空间保底；逐调用实际授权，保持限额。
+            for admission in range(3):
+                until(lambda: tools_finished() or resource_questions(),
+                      "工具终态或显式资源准入")
+                if tools_finished():
+                    break
+                assert admission < 2, "仅两个修改性工具可申请单次资源准入"
+                item = resource_questions()[0]
+                question = item["kind"]["Question"]
+                assert question["question"].startswith("资源准入：")
+                assert question["options"] == ["allow_once", "recheck", "deny"]
+                run = snapshot()["runs"][str(item["run"])]
+                assert item["agent"] == run["agent"]
+                assert item["lease"] == run["lease"]
+                assert run["subject"] == {"ConversationTurn": item["task"]}
+                identifier = item["id"]
+                send(f"/answer {identifier} allow_once\r")
+                until(lambda: snapshot()["interactions"][str(identifier)]
+                      ["answer"] == "allow_once", "资源单次授权已确认")
             until(
-                lambda: (
-                    len(snapshot().get("tools", [])) == 3
-                    and all(tool.get("finished_ms") for tool in snapshot()["tools"])
-                ),
+                tools_finished,
                 "real tools finished",
             )
             until(
@@ -334,17 +392,12 @@ def main():
                 snapshot()["tools"][0]["tool_generation"] == 1
             ), "example binds the original built-in generation"
             runtime = root / "lua-runtime.json"
-            suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
             runtime.write_text(
                 json.dumps(
                     {
                         "name": "lua-runtime",
                         "backend": "native",
-                        "path": str(
-                            Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-                            / "debug"
-                            / ("libcomposition_language_lua" + suffix)
-                        ),
+                        "path": str(lua_library),
                         "target": {
                             "kind": "backend",
                             "language": "lua",

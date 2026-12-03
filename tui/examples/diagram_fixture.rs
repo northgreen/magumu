@@ -33,27 +33,21 @@ async fn run() -> Result<()> {
             workspace: directory.path().into(),
         })
         .await?;
-    let task = client
-        .command(Command::CreateTask {
-            title: "DIAGRAM_FIXTURE".into(),
-            acceptance: "synthetic".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await?;
-    let revision = client.snapshot().await?.tasks[&task].revision;
-    client
-        .command(Command::Assign {
-            task,
+    // 夹具只生成会话正文，使用普通轮次的真实调度入口。
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision,
+            text: "DIAGRAM_FIXTURE".into(),
+            blocks: vec![],
         })
         .await?;
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await?;
-            if !snapshot.runs.is_empty()
-                && snapshot.agents[&agent].current.is_none()
+            if snapshot.runs.values().any(|run| {
+                run.subject == ExecutionSubject::ConversationTurn(turn)
+                    && run.state == RunState::Completed
+            }) && snapshot.agents[&agent].current.is_none()
             {
                 break;
             }

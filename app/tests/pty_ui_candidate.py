@@ -64,6 +64,7 @@ def main():
         process = subprocess.Popen(
             [
                 str(binary),
+                "--restrict-project",
                 "--config",
                 str(config),
                 "--workspace",
