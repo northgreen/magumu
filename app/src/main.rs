@@ -28,7 +28,14 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let result = tokio::task::LocalSet::new().run_until(run()).await;
+    let local = tokio::task::LocalSet::new();
+    let result = local.run_until(run()).await;
+    // 所有权根释放后才收齐退役线程；错误出口保留原始业务错误。
+    drop(local);
+    let retired = composition_native::NativeLibrary::finish_retired()
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()));
+    let result = result.and(retired);
     if let Err(error) = result {
         eprintln!("{error}");
         std::process::exit(1);

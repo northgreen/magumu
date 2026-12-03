@@ -2,11 +2,14 @@
 //! 宿主保留真实能力、caller、owner pin与undo；跨线程只有拥有型ABI封包。
 use super::*;
 use std::{
+    future::Future,
     path::PathBuf,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Poll},
 };
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
@@ -22,6 +25,79 @@ struct UnloadLease {
 }
 thread_local! {
     static UNLOAD: RefCell<Option<Arc<std::sync::Mutex<UnloadLease>>>> = const { RefCell::new(None) };
+    static RETIRED: RefCell<Retired> = const {
+        RefCell::new(Retired { pending: Vec::new(), failed: false })
+    };
+    static RETIRED_DRAIN: Rc<futures_util::lock::Mutex<()>> =
+        Rc::new(futures_util::lock::Mutex::new(()));
+}
+
+struct Retired {
+    pending: Vec<oneshot::Receiver<()>>,
+    failed: bool,
+}
+
+/// 最后宿主租约释放后，记录执行线程及TLS实际回收的完成信号。
+struct Retirement(Option<oneshot::Receiver<()>>);
+
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        if let Some(completion) = self.0.take() {
+            // TLS析构时队列可能已退役；收据只是观察者，代码仍由reaper保活。
+            let _ = RETIRED.try_with(|pending| {
+                let mut queue = pending.borrow_mut();
+                let mut failed = queue.failed;
+                queue.pending.retain_mut(|receiver| {
+                    match receiver.try_recv() {
+                        Ok(()) => false,
+                        Err(oneshot::error::TryRecvError::Empty) => true,
+                        Err(oneshot::error::TryRecvError::Closed) => {
+                            failed = true;
+                            false
+                        }
+                    }
+                });
+                queue.failed = failed;
+                queue.pending.push(completion);
+            });
+        }
+    }
+}
+
+pub(super) async fn finish_retired() -> Result<()> {
+    // Rc固定宿主线程；串行等待使多个观察者不会覆盖oneshot的唤醒者。
+    let serial = RETIRED_DRAIN.with(Rc::clone);
+    let _guard = serial.lock().await;
+    // 收据留在拥有者线程中；取消等待不会丢失尚未完成的退役。
+    std::future::poll_fn(poll_retired).await
+}
+
+#[cfg(test)]
+mod retirement_tests;
+
+fn poll_retired(context: &mut Context<'_>) -> Poll<Result<()>> {
+    RETIRED.with(|pending| {
+        let mut queue = pending.borrow_mut();
+        let mut index = 0;
+        while index < queue.pending.len() {
+            match Pin::new(&mut queue.pending[index]).poll(context) {
+                Poll::Pending => index += 1,
+                Poll::Ready(result) => {
+                    drop(queue.pending.swap_remove(index));
+                    queue.failed |= result.is_err();
+                }
+            }
+        }
+        if !queue.pending.is_empty() {
+            return Poll::Pending;
+        }
+        if std::mem::take(&mut queue.failed) {
+            return Poll::Ready(Err(Error::NativeProtocol(
+                "模块回收线程未确认完成".into(),
+            )));
+        }
+        Poll::Ready(Ok(()))
+    })
 }
 pub(super) fn retain_library(library: &Arc<Library>) {
     UNLOAD.with(|guard| {
@@ -68,6 +144,7 @@ pub(super) struct Client {
     image: PathBuf,
     live: Arc<AtomicUsize>,
     permits: Semaphore,
+    _retirement: Retirement,
 }
 pub(super) struct RemoteSession {
     client: Rc<Client>,
@@ -86,12 +163,16 @@ impl Client {
         let (ready, opened) = oneshot::channel();
         let live = Arc::new(AtomicUsize::new(0));
         let worker_live = live.clone();
+        let (completed, completion) = oneshot::channel();
         std::thread::Builder::new()
             .name("composition-unload".into())
             .spawn(move || {
-                supervise(path, expected, receiver, ready, worker_live)
+                supervise(path, expected, receiver, ready, worker_live);
+                // supervise已join执行线程并释放映像，之后才能确认退役。
+                let _ = completed.send(());
             })
             .map_err(|error| Error::Script(error.to_string()))?;
+        let retirement = Retirement(Some(completion));
         let (bytes, image) = opened
             .await
             .map_err(|_| disconnected())?
@@ -109,6 +190,7 @@ impl Client {
                 image,
                 live,
                 permits: Semaphore::new(64),
+                _retirement: retirement,
             }),
             contract,
         ))

@@ -73,6 +73,12 @@ Capability.contract和Complete.receipt必须显式存在，不能让Option缺字
 
 动态库静态链接的Rust std有独立TLS析构表，跨库析构次序没有保证。专属回收线程join执行线程后才释放Send的OS Library句柄并删除冻结映像；VM、Rc及模块实例始终留在执行线程。可信模块卸载钩子须支持该回收线程。ABI故障、未接收回执及失败undo仍钉住实例和代码；drain只确认已提交队列排空，不把Faulted清零
 
+NativeLibrary::finish_retired等待当前宿主线程已释放最后租约的隔离模块，
+确认执行线程join、模块TLS析构及映像回收全部完成。进程退出前须先关闭core
+作用域、释放Application和LocalSet所有权根，再await此入口。等待future
+固定在宿主线程，并发观察者串行等待；取消后完成收据仍归宿主队列。
+仍被活对象或Faulted钉住的模块继续保留代码租约。
+
 输入字节仅在step中借用，writer恰好一次立即复制完整输出；
 无输出/重复/超长/空指针均为协议故障，不静默截断。
 内存由分配方释放；不跨ABI传Rust容器、Future、trait object、TypeId。

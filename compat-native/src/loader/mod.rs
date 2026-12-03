@@ -488,6 +488,15 @@ impl NativeLibrary {
         Ok(())
     }
 
+    /// 等待本宿主线程已释放最后租约的隔离模块完成TLS析构与映像回收。
+    ///
+    /// 调用方须先排空core作用域并释放宿主所有权根。仍被对象或故障钉住的
+    /// 模块保持原有租约；此入口只等待已经退役的回收线程。
+    /// 返回的等待future固定在当前宿主线程，不能跨执行线程转交。
+    pub async fn finish_retired() -> Result<()> {
+        worker::finish_retired().await
+    }
+
     /// 在代码所属线程创建实例，宿主对象与能力表留在原LocalSet。
     pub async fn object_async(
         &self,
