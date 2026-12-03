@@ -1,7 +1,7 @@
 use magumu_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test(flavor = "current_thread")]
-async fn role_prompt_compare_and_swap_keeps_permissions_and_accepts_empty() {
+async fn role_prompt_compare_and_swap_keeps_permissions_and_rejects_empty() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -44,19 +44,23 @@ async fn role_prompt_compare_and_swap_keeps_permissions_and_accepts_empty() {
                     .await,
                 Err(Error::InvalidTransition(_))
             ));
-            client
+            let before_reject = client.snapshot().await.unwrap();
+            let result = client
                 .command(Command::UpdateRolePrompt {
                     role: updated.name.clone(),
-                    expected: updated,
+                    expected: updated.clone(),
                     prompt: "".into(),
                 })
-                .await
-                .unwrap();
-            assert_eq!(
-                client.snapshot().await.unwrap().roles["reviewer"]
-                    .system_prompt,
-                ""
-            );
+                .await;
+            // Role公开契约要求内联正文和文件来源至少保留一项。
+            assert!(matches!(
+                result,
+                Err(Error::Configuration(message))
+                    if message == "role name/prompt must not be empty"
+            ));
+            let after_reject = client.snapshot().await.unwrap();
+            assert_eq!(after_reject.roles["reviewer"], updated);
+            assert_eq!(after_reject.sequence, before_reject.sequence);
             client.shutdown().await.unwrap();
             app.shutdown().await.unwrap();
         })
