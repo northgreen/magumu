@@ -119,11 +119,22 @@ fn serve(mut socket: TcpStream) {
         })
         .unwrap();
     let delta = if last["role"] == "user" {
+        // 工具目录还包含宿主工具，调用目标必须按发布身份选择。
+        let list = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == "t_66732e6c697374")
+            .expect("夹具必须获得fs.list工具");
+        assert_eq!(
+            list["function"]["parameters"]["properties"]["path"]["type"],
+            "string"
+        );
         serde_json::json!({"tool_calls": [{
             "index": 0,
             "id": "fixture-list",
             "function": {
-                "name": request["tools"][0]["function"]["name"],
+                "name": list["function"]["name"],
                 "arguments": "{\"path\":\".\"}"
             }
         }]})

@@ -32,6 +32,7 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         .args([
             "--memory",
             "--headless",
+            "--restrict-project",
             "--log-level",
             "trace",
             "--prompt",
@@ -50,7 +51,11 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.stderr.is_empty());
+    let feedback = format!(
+        "项目：受限 · {}\n",
+        workspace.canonicalize().unwrap().display()
+    );
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), feedback);
     let turn: magumu_agent::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
