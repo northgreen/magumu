@@ -2,7 +2,7 @@
 use composition_compat::{
     ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use magumu_agent::*;
 use magumu_tui::{
     Bindings,
@@ -205,14 +205,16 @@ async fn late_scenario() {
     tokio::time::timeout(Duration::from_secs(3), fixture.entered.notified())
         .await
         .unwrap();
+    let origin = fixture.desktop.inspect().await.unwrap().focused;
     fixture
         .desktop
-        .dispatch(InputAction::Key(KeyEvent::new(
-            KeyCode::Char('2'),
-            KeyModifiers::ALT,
-        )))
+        .dispatch(InputAction::Invoke {
+            action: "ui.window.next".into(),
+            args: serde_json::json!({}),
+        })
         .await
         .unwrap();
+    assert_ne!(fixture.desktop.inspect().await.unwrap().focused, origin);
     fixture.release.notify_one();
     let state = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -237,8 +239,7 @@ async fn late_scenario() {
 }
 
 #[tokio::test]
-async fn changed_role_during_projection_is_refrozen_before_showing_the_preview()
-{
+async fn changed_role_config_preserves_frozen_prompt_in_the_preview() {
     tokio::task::LocalSet::new()
         .run_until(role_change_scenario())
         .await;
@@ -260,9 +261,14 @@ async fn role_change_scenario() {
         .unwrap();
     let sequence = fixture.client.snapshot().await.unwrap().sequence;
     fixture.release.notify_one();
-    let text = fixture.viewer("UPDATED_INSPECTION_RULE").await;
-    assert!(!text.contains(&previous));
+    // 更新角色配置保留已有指令快照，预览沿用同一已发布正文。
+    let text = fixture.viewer(&previous).await;
+    assert!(!text.contains("UPDATED_INSPECTION_RULE"));
     let after = fixture.client.snapshot().await.unwrap();
+    assert_eq!(
+        after.roles["reviewer"].system_prompt,
+        "UPDATED_INSPECTION_RULE"
+    );
     assert_eq!(after.sequence, sequence);
     assert!(after.runs.is_empty());
     assert!(
