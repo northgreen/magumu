@@ -5,7 +5,146 @@ use crate::{
 };
 #[cfg(test)]
 pub(super) use magumu_syntax_engine::configuration;
-use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
+
+type Fence = (String, String, bool);
+type Fences = Arc<Vec<Fence>>;
+const FENCE_BUDGET: usize = 1_048_576;
+const FENCE_ENTRIES: usize = 32;
+
+struct FenceEntry {
+    owner: u64,
+    text: String,
+    live: bool,
+    fences: Fences,
+    bytes: usize,
+}
+struct FenceCache {
+    entries: VecDeque<FenceEntry>,
+    release_revision: u64,
+}
+impl Default for FenceCache {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::with_capacity(FENCE_ENTRIES),
+            release_revision: 0,
+        }
+    }
+}
+impl FenceCache {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.entries.capacity() * std::mem::size_of::<FenceEntry>()
+            + self.entries.iter().map(|entry| entry.bytes).sum::<usize>()
+    }
+
+    fn get(&self, source: &super::Source) -> Option<Fences> {
+        self.entries
+            .iter()
+            .find(|entry| {
+                entry.owner == source.owner
+                    && entry.text == source.text
+                    && entry.live == source.live
+            })
+            .map(|entry| entry.fences.clone())
+    }
+
+    fn remember(&mut self, entry: FenceEntry) {
+        let storage = std::mem::size_of::<Self>()
+            + self.entries.capacity() * std::mem::size_of::<FenceEntry>();
+        if storage + entry.bytes > FENCE_BUDGET {
+            return;
+        }
+        self.entries.retain(|old| {
+            old.owner != entry.owner
+                || old.text != entry.text
+                || old.live != entry.live
+        });
+        while self.entries.len() >= FENCE_ENTRIES
+            || self.bytes() + entry.bytes > FENCE_BUDGET
+        {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+    }
+
+    fn release_owner(&mut self, owner: u64) {
+        self.entries.retain(|entry| entry.owner != owner);
+        self.release_revision = self.release_revision.wrapping_add(1);
+    }
+}
+impl FenceEntry {
+    fn new(owner: u64, text: String, live: bool, fences: Fences) -> Self {
+        let bytes = text.capacity()
+            + 2 * std::mem::size_of::<usize>()
+            + std::mem::size_of::<Vec<Fence>>()
+            + fences.capacity() * std::mem::size_of::<Fence>()
+            + fences
+                .iter()
+                .map(|(body, language, _)| {
+                    body.capacity() + language.capacity()
+                })
+                .sum::<usize>();
+        Self {
+            owner,
+            text,
+            live,
+            fences,
+            bytes,
+        }
+    }
+}
+
+// 计算池仅提取纯围栏数据，core租约仍在原LocalSet逐次复核。
+async fn extracted_fences(
+    sources: &[super::Source],
+    extract: fn(&str, bool) -> Vec<Fence>,
+    release_revision: u64,
+) -> magumu_agent::Result<Vec<Fences>> {
+    let mut results = Vec::with_capacity(sources.len());
+    let mut missing = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let hit = FENCE_CACHE.with(|cache| cache.borrow().get(source));
+        if hit.is_none() {
+            missing.push((
+                index,
+                source.owner,
+                source.text.clone(),
+                source.live,
+            ));
+        }
+        results.push(hit);
+    }
+    if missing.is_empty() {
+        return Ok(results.into_iter().map(Option::unwrap).collect());
+    }
+    let parsed = tokio::task::spawn_blocking(move || {
+        missing
+            .into_iter()
+            .map(|(index, owner, text, live)| {
+                let fences = Arc::new(extract(&text, live));
+                (index, FenceEntry::new(owner, text, live, fences))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(foreign)?;
+    for (index, entry) in parsed {
+        results[index] = Some(entry.fences.clone());
+        FENCE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            // await期间发生释放时，结果只供本批使用，避免重建已释放的项。
+            if cache.release_revision == release_revision {
+                cache.remember(entry);
+            }
+        });
+    }
+    Ok(results.into_iter().map(Option::unwrap).collect())
+}
 
 pub(crate) type Snapshot =
     Arc<BTreeMap<(String, String, bool), Vec<DocumentLine>>>;
@@ -17,10 +156,15 @@ type Cached = (
     usize,
 );
 thread_local! {
+    static FENCE_CACHE: RefCell<FenceCache> =
+        RefCell::new(FenceCache::default());
     static CURRENT: RefCell<Snapshot> = RefCell::new(Arc::default());
-    static CACHE: RefCell<std::collections::VecDeque<Cached>> = const { RefCell::new(std::collections::VecDeque::new()) };
+    static CACHE: RefCell<VecDeque<Cached>> = const {
+        RefCell::new(VecDeque::new())
+    };
 }
 pub(super) fn release_owner(owner: u64) {
+    FENCE_CACHE.with(|cache| cache.borrow_mut().release_owner(owner));
     CACHE.with(|slot| {
         slot.borrow_mut().retain(|entry| !entry.0.contains(&owner))
     });
@@ -140,6 +284,8 @@ pub(crate) async fn prepare(
     parent: &composition_compat::GuestContext,
     sources: &[super::Source],
 ) -> magumu_agent::Result<(String, Snapshot)> {
+    let release_revision =
+        FENCE_CACHE.with(|cache| cache.borrow().release_revision);
     use magumu_tool_presenter::syntax::{
         INTERFACE, MAX_SOURCE_BYTES, Request, SyntaxClient,
     };
@@ -163,14 +309,12 @@ pub(crate) async fn prepare(
         let client =
             SyntaxClient::new(object, scope.context()).map_err(foreign)?;
         let mut results = BTreeMap::new();
-        let documents = sources
-            .iter()
-            .map(|source| (source.text.clone(), source.live))
-            .collect();
-        let requests = tokio::task::spawn_blocking(move || fences(documents))
-            .await
-            .map_err(foreign)?;
-        for (source, language, live) in requests {
+        let requests =
+            extracted_fences(sources, fences, release_revision).await?;
+        for (source, language, live) in
+            requests.iter().flat_map(|batch| batch.iter())
+        {
+            let live = *live;
             // 解析预算外的单块留给完整纯文本回退，避免跨 ABI 传输超限正文。
             if source.len() > MAX_SOURCE_BYTES {
                 continue;
@@ -213,32 +357,29 @@ pub(crate) async fn prepare(
     closed?;
     Ok((identity, snapshot))
 }
-fn fences(sources: Vec<(String, bool)>) -> Vec<(String, String, bool)> {
+fn fences(text: &str, streaming: bool) -> Vec<Fence> {
     use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
     let mut output = Vec::new();
-    for (text, streaming) in sources {
-        let mut block = None;
-        for (event, range) in Parser::new(&text).into_offset_iter() {
-            match event {
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(name))) => {
-                    block = Some((String::new(), name.into_string()));
-                }
-                Event::Text(text) => {
-                    if let Some((body, _)) = &mut block {
-                        body.push_str(&text);
-                    }
-                }
-                Event::End(TagEnd::CodeBlock) => {
-                    if let Some((body, name)) = block.take()
-                        && name != "mermaid"
-                    {
-                        let live =
-                            streaming && !super::fence_closed(&text[range]);
-                        output.push((body, name, live));
-                    }
-                }
-                _ => {}
+    let mut block = None;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(name))) => {
+                block = Some((String::new(), name.into_string()));
             }
+            Event::Text(text) => {
+                if let Some((body, _)) = &mut block {
+                    body.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((body, name)) = block.take()
+                    && name != "mermaid"
+                {
+                    let live = streaming && !super::fence_closed(&text[range]);
+                    output.push((body, name, live));
+                }
+            }
+            _ => {}
         }
     }
     output
@@ -246,6 +387,10 @@ fn fences(sources: Vec<(String, bool)>) -> Vec<(String, String, bool)> {
 fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error {
     magumu_agent::Error::Protocol(format!("语法组件：{error}"))
 }
+
+#[cfg(test)]
+#[path = "highlight_fence_tests.rs"]
+mod fence_tests;
 
 #[cfg(test)]
 mod tests {
