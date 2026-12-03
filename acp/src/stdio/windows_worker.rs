@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+// SAFETY: 以下函数只接受调用方提供的有效进程与句柄；参数和调用时机由本模块核对。
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> RawHandle;

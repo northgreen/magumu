@@ -14,7 +14,7 @@
   ModelConfig为v4、Provider/OpenRequest为v4，Coordinator/Engine为v5。
   DiscoveryRequest与api.discovery_<hex>为v2，Description/Candidates保持v1。
   事件观察接口agent.events/v2只传序号和事件种类，
-  保持原形。其余契约见PROTOCOL.md。
+  保持原形。其余契约见doc/agent/PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - 公开协议的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   递归传递，包含命令、快照、附件、授权来源、模型超时与知识错误；
@@ -94,7 +94,7 @@
   目录无Coordinator依赖，启动前可装配并经Tools::with_capabilities复用。
   Role.permissions 默认空表，独立约束已选择能力；UpdateRole 提升原权限修订，
   父角色与冻结 ceiling 逐域求交，模型投影发布也复核同一权限修订。
-- `permission/`与`components/policy.rs`：统一字段策略、脱敏审计与实际core权限组件，所有Read/Write/Execute/Manage及特殊管理分支均检查。agent→工作区状态→role→用户配置→工具默认，同范围拒绝优先；YOLO仅替代Ask。父角色与冻结ceiling逐域求交。状态复用Snapshot.approval及Journal；控制门面permission_control只授予可信用户，命令声明/解析归组件，TUI只适配。细节见PERMISSIONS.md
+- `permission/`与`components/policy.rs`：统一字段策略、脱敏审计与实际core权限组件，所有Read/Write/Execute/Manage及特殊管理分支均检查。agent→工作区状态→role→用户配置→工具默认，同范围拒绝优先；YOLO仅替代Ask。父角色与冻结ceiling逐域求交。状态复用Snapshot.approval及Journal；控制门面permission_control只授予可信用户，命令声明/解析归组件，TUI只适配。细节见doc/agent/PERMISSIONS.md
 - `approval.rs`：保留YOLO和Legacy整份参数JSON正则的持久语义；新字段规则的拒绝先于旧自动批准。策略修订后唤醒有效批准等待，锁后与Lua准备后实时复核；Question保持人工回答
 - `command_syntax/`：命令所有者与UI共用的UTF-8词法、解析、用法和补全语法，保留现有ui.command.*协议身份；TUI重导出并保留界面集成测试
 - `model.rs`与`model/`：统一事件、Chat Completions与独立Responses传输；共用HTTP连接/超时，Responses以completed/incomplete/failed判终态，工具只在可信completed发布。ModelReplay有界保存独立summary与opaque项，绑定Adapter/Provider/endpoint/model域，Debug隐藏内容；Journal保留必要续写状态。正文投影不允许opaque项恢复被回收原文
@@ -117,14 +117,14 @@
   非法值忽略，保持现有重试策略。reqwest的decode=true不等同于压缩错误
 - `network_audit/`：独立network.audit/v1与有界元数据存储，公开Client复用宿主Application。
   ModelRequest.audit显式跨core传递身份；Worker绑定真实业务身份，Provider逐attempt追加重试决定。
-  required开始保存失败须在HTTP发送前返回NetworkAuditBeforeSend；契约及覆盖边界见NETWORK_AUDIT.md。
+  required开始保存失败须在HTTP发送前返回NetworkAuditBeforeSend；契约及覆盖边界见doc/agent/NETWORK_AUDIT.md。
 - `prompt_cache.rs`：Provider.options的严格缓存策略、持久会话摘要键及供应商用量。
   默认short；未知代理不自动发送专有键或usage选项。缓存不参与权限和预算，
   不隐式预热。UsageDetails为绝对快照，Coordinator逐请求替换后更新Run总量，
   未报告read/write为None；用途与Provider/远端模型隔离，不记录缓存键。
   routing_headers默认false；仅启用且ModelRequest.cache_key存在时，将同一稳定
   project/session/purpose哈希同时用于session-id/thread-id；用途隔离，跨轮与
-  重试稳定，采用哈希而非Session数字或随机值，缺少scope则省略。
+  重试稳定，采用哈希，避免 Session 数字或随机值；缺少 scope 则省略。
   key_mode独立控制body缓存键，中转透传及cached_tokens才是实际命中核验依据。
   `prompt_cache/responses.rs`的可选responses仅供Responses使用，默认未启用：
   mode为implicit/explicit，ttl为30m/12h，本地断点字段policy为none/stable_prefix。
@@ -133,18 +133,18 @@
   与retention none/long或anthropic_control true冲突提前拒绝；显式null与未知字段拒绝。
   保留store:false与原域encrypted_content重放，维持conversation、previous_response_id、
   service_tier及x-codex-turn-state现有边界。2026官方指南的30m/12h缓存写费分别为
-  普通输入价1.25x/2.5x，实际按模型价格；配置与[官方引用](../app/PROVIDERS.md#prompt-cache)同步。
+  普通输入价1.25x/2.5x，实际按模型价格；配置与[官方引用](../doc/app/PROVIDERS.md#prompt-cache)同步。
 - `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `components/provider_budget.rs`：生产聊天与语义能力共用Provider槽。每次permit的取消观察者归短作用域，先唤醒再close，不能让父调用无限wait阻止子Scope排空
 - `config/retry.rs`与`components/provider_rules.rs`声明和预编译有序重试规则；HTTP状态/code/message按AND、依次首条命中。`retry_failure.rs`只从受限完整JSON提取错误，HTTP Debug隐藏消息及code。额外attempt沿原观察者admit_retry做后台持久费用准入，任何模型事件后冻结重放；401/403及本地硬错误始终禁止
-- `config/retrieval.rs`与`knowledge/`：显式语义Provider协议、持久费用准入、真实HTTP取消、模型/Binding代次隔离；Git提交为限量派生档案而非事实。条件检查只消费结构化外部信号与明确授予的工具，禁止隐式shell/网络/对话判断；用户合同见app/KNOWLEDGE.md
+- `config/retrieval.rs`与`knowledge/`：显式语义Provider协议、持久费用准入、真实HTTP取消、模型/Binding代次隔离；Git 提交只作限量派生档案，项目事实由知识库维护。条件检查只消费结构化外部信号与明确授予的工具，禁止隐式shell/网络/对话判断；用户合同见doc/app/KNOWLEDGE.md
 - `knowledge/visibility.rs`：Worker从实际模型投影的配对知识工具结果读取类型化Entry，ContextBuilt通过revision/绑定校验后由Coordinator冻结；搜索前再次按实时授权与完整Entry版本校验可见ID。授权入口显式传递Run ID查询冻结记录，Agent.current为Task ID，不能当Run键。来源类别、note作用域、可见ID在候选截断和远端embedding/rerank前生效。启用knowledge维护时，其费用窗口/token/微货币硬限额须与embedding/rerank一致；默认停用维护不限制检索配置
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
 - `runner/history.rs`将元数据和Unicode标量正文页分离，每页复核权限、墓碑和版本；
   消息metadata只含block_count，避免正文块绕过分页重复传输。
   `tools.list`只发布当前主体工具目录，`tools.capabilities`解释当前主体的授权边界；
-  两者均不发布宿主组件图。分页使用说明见`../app/TOOLS.md`。
+  两者均不发布宿主组件图。分页使用说明见`doc/app/TOOLS.md`。
 - `schema.rs`：无方言的内置严格子集及显式Draft 2020-12标准校验。标准路径支持本地$defs/$ref、oneOf和条件组合，递归检查未知关键字与外部引用并拒绝；声明128KiB/64层/4096节点，编译缓存最多16项
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `context/interrupted_calls.rs`在普通投影和物化重放中为孤立工具调用补齐
@@ -193,7 +193,7 @@ Provider凭据仅在首次真实HTTP发送前获取；启动、open、计数及�
 秘密表256项/1MiB、来源表256项/2MiB，满额返回RegistryFull并保留旧值，
 已有来源仍可复用；长期运行达到上限须重启。已登记值在错误、诊断和审计出口
 按最长优先脱敏。字段、分类与信任规则见
-[Provider凭据说明](../app/PROVIDERS.md#凭据来源与首次请求)。
+[Provider凭据说明](../doc/app/PROVIDERS.md#凭据来源与首次请求)。
 
 权限域统一从Snapshot::execution读取普通轮次、显式任务和内部子域。
 父级沿Task.parent或子域parent_run解析，冻结ceiling、交接域和实时角色

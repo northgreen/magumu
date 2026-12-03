@@ -2,7 +2,7 @@
 
 本指南说明当前 TUI 已接通的操作、配置入口与执行边界。
 先用一个小型只读任务确认模型、角色和工作区，再开启写入或并行任务。
-安装与 `make install` 入口见[项目说明](../README.org)；
+安装与 `make install` 入口见[项目说明](../../README.org)；
 可选模块的构建与安装以各模块指南为准。
 
 ## 角色、模型与思考等级
@@ -330,6 +330,6 @@ magumu config check --component keymap --config /绝对路径/keys.json
 配置分层、Schema 关联及重载范围见[配置指南](CONFIGURATION.md)。
 
 可选模块的可用性取决于实际安装与装配，扩展工具还须经过角色及权限选择。
-组件加载、替换与退役见[动态组件](components/README.md)，
-Lua 工具的运行支持见[Lua 语言组件](../language-lua/README.md)。
+组件加载、替换与退役见[动态组件](../../app/components/README.md)，
+Lua 工具的运行支持见[Lua 语言组件](../../language-lua/README.md)。
 MCP/ACP 外置模块的安装与配置由其专门指南维护，本页聚焦宿主已接通的交互入口。

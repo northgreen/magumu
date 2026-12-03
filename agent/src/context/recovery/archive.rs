@@ -218,7 +218,7 @@ impl RecoveryState {
             .collect()
     }
 
-    /// 页预算覆盖整个范围而不是每条消息，续页锚点仍是稳定身份。
+    /// 页预算覆盖整个范围；续页锚点仍是稳定身份。
     /// count 为 1..=20，limit 为 1..=8192；offset 只应用于首条
     /// 任一来源/页失败返回明确 RecoveryError，不返回含糊的部分成功
     pub fn expand_range(

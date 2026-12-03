@@ -102,7 +102,7 @@ PTY 测试使用隔离 HOME、合成技能、本地 HTTP 模型及实际 Journal
 共支持 15 种扩展名：内置 `md/markdown/mdown/mkdn/org`；官方发布物的
 可选 Reader 提供 `textile/rdoc/creole/wiki/mediawiki/rst/asciidoc/adoc/asc/pod`。
 文件名为 `SKILL.扩展名`；可选格式由 `documents.optional_formats` 控制，默认开启。
-元数据采用各格式的原生属性、字段或注释写法，见[格式说明](../document-formats/README.md)。
+元数据采用各格式的原生属性、字段或注释写法，见[格式说明](../../document-formats/README.md)。
 
 技能文件名支持`SKILL.md`、`SKILL.markdown`、`SKILL.mdown`、`SKILL.mkdn`
 与`SKILL.org`；Markdown别名共用YAML文档头。Org使用文件顶部元数据：

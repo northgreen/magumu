@@ -162,7 +162,7 @@ pub struct ContextMaterialization {
     pub last_used_ms: u64,
     /// 本代物化后完整请求的保守token数，限制重复压力重建。
     pub folded_tokens: usize,
-    /// 最近一次决策的固定原因标签，供诊断而非权限判断。
+    /// 最近一次决策的固定原因标签，供诊断使用；权限判断读取实时策略。
     pub reason: MaterializationReason,
 }
 impl ContextMaterialization {
@@ -190,7 +190,7 @@ pub fn runtime_context_message(live: &str) -> Message {
 }
 
 fn fingerprint(value: &(impl Serialize + ?Sized)) -> Result<u64> {
-    // 本地指纹计算，不是组件传输编码；必须传播编码失败而非伪造空签名。
+    // 本地指纹计算使用独立编码；编码失败向上传播，不用空签名兜底。
     Ok(serde_json::to_vec(value)?
         .into_iter()
         .fold(0xcbf29ce484222325, |hash, byte| {

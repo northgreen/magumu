@@ -694,7 +694,7 @@ mod tests {
             .collect();
         let _batch = prepare(sources).await.unwrap();
         for text in &texts {
-            // 早期结果可能已经被缓存淘汰，仍须显示完整语义样式而非原文回退
+            // 早期结果可能已经被缓存淘汰；仍显示完整语义样式，原文回退只用于解析失败
             assert_eq!(*ready(text, false, 0), render_mode(text, false));
         }
     }

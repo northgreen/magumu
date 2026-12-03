@@ -139,8 +139,8 @@ let result = correlate(source, audit.observe(
 `Progress.send_invoked`明确是否已经调用真实发送入口；禁止把准备失败记录
 当作已发送请求。sent_bytes只计应用层编码体，不含HTTP framing、头或压缩
 
-审计能力包含跨agent的请求信息，仅由可信宿主授予。普通组件清单既不能
-请求`network.audit/v1`，也不能发布同名服务；全产品批准仍由原信任机制控制。
+审计能力包含跨agent的请求信息，仅由可信宿主授予。普通组件清单不能
+请求`network.audit/v1` 或发布同名服务；全产品批准仍由原信任机制控制。
 
 直接组件消费者使用生成的`NetworkAuditClient`：mode、begin、finish、page、
 record、retry、captures、capture_mode、capture、capture_stream、content_gap、

@@ -1,7 +1,7 @@
 # 项目规范
 每次提交之前必须检查以下项目：
 
-- 单行代码不要超过80字，如果超出则酌情修改
+- 单行代码不要超过80字，如果超出则酌情修改（文档不必强制80字）
 - 要有完善的注释以及文档注释
 - 文档是否符合用语规范
 
@@ -47,7 +47,7 @@
 
 - Rust 1.90 或更新版本
 - C 编译工具链，内置 LuaJIT 需要
-- Python 3，真实 PTY 回归需要
+- Python 3 与 pyte，真实 PTY 回归需要
 
 ### 第一次运行
 
@@ -58,7 +58,7 @@ cargo run -p magumu -- --memory
 ```
 
 `--memory` 不写入磁盘历史。没有配置模型时，应用会打开配置引导。
-模型、Provider 与凭据见 `app/MODELS.md` 和 `app/PROVIDERS.md`。
+模型、Provider 与凭据见 `doc/app/MODELS.md` 和 `doc/app/PROVIDERS.md`。
 
 ### 改一处代码
 
@@ -83,11 +83,16 @@ cargo run -p magumu -- --memory
 ### 文档地图
 
 - 用户入口：根 `README.org`
-- 应用与配置：`app/AGENTS.md`、`app/CONFIGURATION.md`
-- agent 运行时：`agent/AGENTS.md`
-- TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`
-- 组合内核：`core/AGENTS.md`、`compat/README.md`
-- 动态模块：`compat-native/AGENTS.md`
+- 文档索引：`doc/README.md`，按阅读深度组织入口与四条阅读路径
+- 系统全景：`doc/overview/ARCHITECTURE.md`、`doc/overview/CONCEPTS.md`、`doc/overview/REPO_MAP.md`
+- 开发流程：`doc/CONTRIBUTING.md`、`doc/TESTING.md`、`doc/TROUBLESHOOTING.md`、`doc/RELEASE.md`
+- 任务指南：`doc/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
+- 说明文档：`doc/`，按 crate 分目录；各目录 `AGENTS.md` 保留职责与验证入口
+- 应用与配置：`app/AGENTS.md`、`doc/app/CONFIGURATION.md`
+- agent 运行时：`agent/AGENTS.md`、`doc/agent/PROTOCOL.md`
+- TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.md`
+- 组合内核：`core/AGENTS.md`、`compat/README.md`、`doc/compat/COMPONENTS.md`
+- 动态模块：`compat-native/AGENTS.md`、`doc/compat-native/WIRE.md`
 - 项目知识：`knowledge/AGENTS.md`
 - ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
 
@@ -185,7 +190,7 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 项目来源装配前经三选择信任审查，记忆批准绑定worktree身份及来源摘要；
 变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
-交互、角色和工具不变量见app/WORKFLOW.md、app/CONFIGURATION.md、
+交互、角色和工具不变量见doc/app/WORKFLOW.md、doc/app/CONFIGURATION.md、
 agent/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去而不是处处设置障碍

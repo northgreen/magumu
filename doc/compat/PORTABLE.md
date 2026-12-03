@@ -266,6 +266,6 @@ impl Greeter {
 特殊 SDK 模块入口。以上 Rust trait 和 future 都只在各自二进制内部使用，
 C ABI 仍交换二进制消息，不传 Rust ABI
 
-装配入口见 [host](../host/README.md)，动态模块入口见
-[compat-native](../compat-native/README.md)。完整同源运行用例位于
+装配入口见 [host](../../host/README.md)，动态模块入口见
+[compat-native](../../compat-native/README.md)。完整同源运行用例位于
 `compat-native/tests/fixtures/shared_component.rs` 和 `tests/shared.rs`

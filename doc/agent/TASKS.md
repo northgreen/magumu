@@ -50,7 +50,7 @@ Completed，`Rework` 则在新租约下重新执行。自然语言宣布完成�
 错误与用户取消直接结束当前执行。
 
 配置模型 `tools=false` 的显式任务在生成前拒绝，返回
-`TaskCompletionUnavailable`。完整外部 Agent 后端目前拥有普通会话与取消链，
+`TaskCompletionUnavailable`。完整外部 Agent 后端拥有普通会话与取消链，
 其显式任务入口同样拒绝，直到后端提供可绑定宿主完成协议的真实能力。
 
 ## 恢复

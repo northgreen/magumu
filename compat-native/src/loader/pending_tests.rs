@@ -8,7 +8,7 @@ fn consecutive_pending_converges_to_bounded_wait() {
         .map(|_| wait.observe(&Response::Pending {}).as_millis())
         .collect();
     assert_eq!(delays, [1, 2, 4, 8, 16, 32, 32, 32, 32, 32]);
-    // 长请求稳定后，十秒内最多约 313 次轮询，而非每毫秒一次。
+    // 长请求稳定后，十秒内最多约 313 次轮询。
     for _ in 0..313 {
         assert_eq!(wait.observe(&Response::Pending {}).as_millis(), 32);
     }

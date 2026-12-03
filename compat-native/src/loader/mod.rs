@@ -609,6 +609,10 @@ impl NativeLibrary {
             Self::open_versioned_inner(path.as_ref(), Some(expected_sha256))
         }
     }
+    /// 在路径、摘要与映像校验完成后加载模块。
+    ///
+    /// # Safety
+    /// 模块必须可信，并遵守 `NativeApi` 的线程、所有权与卸载合同。
     unsafe fn open_versioned_inner(
         path: &Path,
         expected: Option<&str>,

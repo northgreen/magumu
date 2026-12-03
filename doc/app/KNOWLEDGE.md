@@ -27,7 +27,7 @@ note支持write/update/get/read/list/dismiss。
 
 内置reviewer及`roles/reviewer.json`示例默认允许知识检索、展开和读取事实/note，仍保持`write: false`；这些工具的修改action不会因此获得写权限
 
-`ctx_reduce`只排队投影操作，原文确认持久化后才应用；回收不删除Journal，也不重放工具。刚恢复的证据受保护，不能把排队成功描述成已经节省输入token
+`ctx_reduce`只排队投影操作，原文确认持久化后才应用；回收不删除 Journal 或重放工具。刚恢复的证据受保护，不能把排队成功描述成已经节省输入token
 
 `get`接受单个`id`或1..20个唯一`ids`，批量任一来源越权时不返回部分正文。
 `read/list`接受`offset`和`limit`（1..100），返回`total`与`next_offset`；
@@ -73,7 +73,7 @@ Note条件使用结构化checker，不能把自由正文当作可执行条件
 
 ## 显式开启后台
 
-省略根`knowledge`使用默认关闭。关闭时不创建后台维护任务、不发送后台模型HTTP；`/knowledge-status`显示开关、预留额度、实际usage及最近错误类型，不显示事实或原文正文
+省略根`knowledge`使用默认关闭。关闭时不创建后台维护任务或发送后台模型 HTTP；`/knowledge-status`显示开关、预留额度、实际usage及最近错误类型，不显示事实或原文正文
 
 开启时提供完整严格对象，例如：
 
@@ -114,7 +114,7 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 未知字段、重复JSON键、无效时间窗、零token限额、未知报价配合货币限额均拒绝。
 配置改变后重启生效
 
-调度器启动后即检查任务，再按周期运行。每次请求前持久预留输入加输出的最坏额度，维护请求与前台共用宿主Model/Adapter及并发槽。响应必须包含实际usage；未知usage不发布结果。取消、崩溃不退款，保守预留不是供应商账单，也不表示未知价格免费。没有货币上限时可把两个货币字段设为null，仍受token窗口限制
+调度器启动后即检查任务，再按周期运行。每次请求前持久预留输入加输出的最坏额度，维护请求与前台共用宿主Model/Adapter及并发槽。响应必须包含实际usage；未知usage不发布结果。取消或崩溃时不退款。保守预留是预算控制值，供应商账单以实际 usage 为准；未知价格按实际计费处理。没有货币上限时可把两个货币字段设为null，仍受token窗口限制
 
 后台只读不可变闭合前缀，不获得前台管理工具。Historian生成一至四层摘要，由协调器核对来源revision/digest/generation后提交投影；SQLite发布记录不等于投影已提交。持久publication身份防止重启后重复消费。去重、核实、过期和primer使用有证据的事务发布。关闭应用先撤销维护授权、取消请求并等待回收
 
@@ -126,7 +126,7 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 
 根`retrieval`缺省为`embedding: null`、`rerank: null`、`git: null`、`conditions: []`，不会装配语义HTTP服务或发起任何语义请求。这些开关独立于`knowledge.enabled`；语义模型只在显式搜索时工作，维护默认关闭不等于禁止用户显式检索
 
-完整格式见[本地配置示例](config.semantic.example.json)。每个模型明确填写`provider`、`endpoint`、`model`、`interface`、`dimensions`、`generation`、`timeout_ms`、`max_input_bytes`和窗口token/货币限额、报价。`endpoint`必须与所选Provider同origin；密钥只从该Provider的`api_key_env`读取，不接受内联密钥，不记录值，不跟随重定向。示例仅面向用户自行启动的回环服务，不会自动下载或启动模型
+完整格式见[本地配置示例](../../app/config.semantic.example.json)。每个模型明确填写`provider`、`endpoint`、`model`、`interface`、`dimensions`、`generation`、`timeout_ms`、`max_input_bytes`和窗口token/货币限额、报价。`endpoint`必须与所选Provider同origin；密钥只从该Provider的`api_key_env`读取，内联密钥、值记录和重定向跟随均不接受。示例仅面向用户自行启动的回环服务，不会自动下载或启动模型
 
 内置`knowledge.semantic/v1`的embedding使用OpenAI embeddings HTTP格式：请求`model/input/dimensions/encoding_format`，响应`model/data[index,embedding]/usage.prompt_tokens`。rerank使用Jina式HTTP格式：请求`model/query/documents/return_documents`，响应`results[index]/usage.total_tokens`。不会调用Chat Completions冒充embedding或rerank；协议不匹配会明确报错。其他协议由自定义Lua/native组件提供相同版本化embed/rerank契约，`interface`选择其服务身份
 
@@ -146,7 +146,7 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 {"checker":"file_exists","arguments":{"path":"dist/release.json"}}
 ```
 
-默认仅授予项目根内`file_exists`的`fs.metadata`。其他内置检查器必须在`retrieval.conditions`显式登记：`git_ref`需要`git.read`，arguments为`reference/oid`；`http_status`需要`http.head`，arguments为`url/status`且origin必须列入`http_origins`。HTTP仅发HEAD、不跟随跳转、不带聊天密钥，不存在任意shell检查器
+默认仅授予项目根内`file_exists`的`fs.metadata`。其他内置检查器必须在`retrieval.conditions`显式登记：`git_ref`需要`git.read`，arguments为`reference/oid`；`http_status`需要`http.head`，arguments为`url/status`且origin必须列入`http_origins`。HTTP 仅发 HEAD；跳转、聊天密钥和任意 shell 检查器均不提供
 
 绑定使用`checker/interface/tools/http_origins/timeout_ms/interval_ms`；内置interface为`builtin`。外置interface选择实现`knowledge.condition/v1`同结构契约的Lua/native组件。组件只接收类型化condition及取消观察句柄，实际文件/仓库/网络工具仍须经组件清单显式授予，字符串tools不是权限令牌
 
@@ -156,4 +156,4 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 
 应用默认使用本地FTS。跨项目用户画像与自动改文件未接入，两项能力各自需要明确授权；开启知识维护不授予这两种权限。本地Linux竞争采样不能替代其他操作系统的运行验收
 
-SQLite删除不等于磁盘安全擦除，WAL与备份保留边界见[知识库指南](../knowledge/README.md)。所有自动测试使用临时库和本地回环模型，不访问真实用户知识、密钥或付费服务
+SQLite删除不等于磁盘安全擦除，WAL与备份保留边界见[知识库指南](../../knowledge/README.md)。所有自动测试使用临时库和本地回环模型，不访问真实用户知识、密钥或付费服务

@@ -186,7 +186,7 @@ Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与�
 新任务用户消息绑定真实Run，旧历史省略未知时间以保持原digest。
 
 `agent.context_usage/v1`提供同次投影input/capacity/output_reserve/input_budget、
-estimated_parts及互斥segments。归因沿用预算总量，分项是估算而非独立tokenizer账单。
+estimated_parts及互斥segments。归因沿用预算总量，分项为估算值，独立 tokenizer 账单单独核算。
 `agent.context_inspection/v2`返回同源只读候选用量，不增加生成调用。
 当前输入按Run/草稿坐标，runtime按物化结构识别，禁止扫描正文标签猜来源。
 ContextUsagePart/v2增加Image，先保留与输入预算相同的图片瓦片估算，

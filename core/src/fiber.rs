@@ -104,24 +104,43 @@ pub(crate) type Committed = BTreeMap<ErasedKey, Binding>;
 pub(crate) type Target = Option<BTreeMap<ErasedKey, BindingId>>;
 
 pub(crate) struct Fiber {
+    /// 组件定义与工厂；每次激活从这里创建实例。
     pub component: Component,
+    /// 创建该实例的所有权父节点；根实例为空。
     pub parent: Option<FiberId>,
+    /// 父实例登记本实例时产生的回执序号，用于回收归属。
     pub parent_receipt: Option<u64>,
+    /// 实例在未激活状态被退役时允许直接移除。
     pub discard_when_inactive: bool,
+    /// 解析依赖和提供者时使用的视图。
     pub view: View,
+    /// 当前生命周期状态。
     pub state: FiberState,
+    /// 最近一次开始激活的代次。
     pub epoch: u64,
+    /// 是否已单调请求退役。
     pub retired: bool,
+    /// 下一目标依赖；None 表示尚未解析。
     pub target: Target,
+    /// 已提交并对外发现的服务绑定。
     pub committed: Committed,
+    /// 本次激活按服务槽保存的值。
     pub bindings: BTreeMap<Slot, Value>,
+    /// 按获取顺序记录、待逆序执行的清理回执。
     pub receipts: Vec<Receipt>,
+    /// 是否存在在途激活步骤、调用或逆操作。
     pub busy: bool,
+    /// 在途调用计数，用于排空判定。
     pub calls: usize,
+    /// 在途操作的诊断标签。
     pub operations: Vec<String>,
+    /// 激活步骤已返回 Done，等待在途调用排空。
     pub finished: bool,
+    /// 当前执行步骤的诊断标签。
     pub current: Option<String>,
+    /// 失败逆操作的标签；该回执不会自动重试。
     pub failed_effect: Option<String>,
+    /// 保留的失败原因，用于 Snapshot 与重试判断。
     pub error: Option<Error>,
 }
 impl Fiber {

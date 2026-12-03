@@ -168,7 +168,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             fields.push(span(format!("{cache} · "), "ui.muted"));
         }
         fields.push(span(origin, "ui.muted"));
-        // 总预算包含余量，而不是把已用部分放大成一根始终满格的组成条。
+        // 总预算包含余量；组成条按实际用量绘制。
         // 窄屏的供应商缓存移至下一行，当前行优先保留完整轨道。
         let occupied = fields
             .iter()

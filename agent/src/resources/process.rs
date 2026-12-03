@@ -45,7 +45,7 @@ pub(super) fn sample(roots: &[ProcessRoot]) -> ProcessObservation {
                 .map(|_| root.pid)
         })
         .collect();
-    // 深度有限，迭代发现后代；存在竞争时报告当前采样而非原子快照。
+    // 深度有限，迭代发现后代；存在竞争时报告当前采样，原子快照只来自完整扫描。
     for _ in 0..64 {
         let children: Vec<_> = facts
             .iter()

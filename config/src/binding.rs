@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 /// 宿主授予的单段配置能力；不包含全局目录或字符串查询入口。
 ///
 /// 本地装配Inputs持有此值，直到真实组件激活才调用activate。
-/// portable装配通过requires能力槽授予同一Binder，而非序列化此值。
+/// portable 装配通过 requires 能力槽授予同一 Binder；绑定只经能力槽传递。
 pub struct ConfigBinding<T> {
     binder: ServiceObject,
     marker: PhantomData<fn() -> T>,

@@ -29,7 +29,7 @@ Error/v8携带CredentialFailure与Lsp固定分类，Authorization头标记sensit
 已登记值在错误、诊断与审计出口按最长优先脱敏。
 秘密表256项/1MiB、来源表256项/2MiB；满额返回RegistryFull，保留旧值，
 已有来源及重复秘密继续复用；长期运行达到上限须重启。
-完整字段及信任边界见[Provider说明](../../../app/PROVIDERS.md#凭据来源与首次请求)。
+完整字段及信任边界见[Provider说明](../../../doc/app/PROVIDERS.md#凭据来源与首次请求)。
 
 每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
 - model_budget.rs：配额属于应用，不能在原生Model适配器中单独限流而漏掉外部服务；每次短ModelScope获得配额回执并在请求结束释放，压缩与生成共用；根关闭也唤醒模型观察者和背压发送

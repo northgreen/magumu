@@ -16,7 +16,7 @@ use std::{
 /// 按写入顺序读回日志里的全部快照记录。
 ///
 /// 日志是一行一条完整快照的 JSONL，逐行反序列化即可还原每个检查
-/// 点，用来观察发布时刻而不是仅仅观察最终状态。
+/// 点，用来观察发布时刻；最终状态另行断言。
 fn records(path: &Path) -> Vec<Snapshot> {
     std::fs::read_to_string(path)
         .unwrap()

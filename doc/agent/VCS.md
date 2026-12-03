@@ -17,7 +17,7 @@ VCS 服务通过同一 Application 的 core 能力接口提供仓库探测、状
 - `vcs.writable_directory/v1` → `WritableRepository`：`create`、
   `commit`、`retire`
 
-只读目录无法发现写目录，也无法把只读仓库句柄转换成写句柄。宿主须单独
+只读目录无法发现写目录或把只读仓库句柄转换成写句柄。宿主须单独
 授予写目录能力；句柄、取消探针和调用上下文均由 core 管理，跨语言只传
 拥有型 `PathValue`、状态与受管对象。`commit` 的信息作为单个 argv，
 Git 提交会先暂存全部变化；调用失败后须检查实际仓库状态，再决定后续操作

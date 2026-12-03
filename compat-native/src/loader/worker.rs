@@ -74,7 +74,10 @@ pub(super) struct RemoteSession {
     instance: u64,
 }
 impl Client {
-    /// 入口、probe、create均在新线程中执行，宿主从未创建可迁移的VM实例。
+    /// 入口、probe、create 均在新线程中执行，宿主从未创建可迁移的 VM 实例。
+    ///
+    /// # Safety
+    /// 模块必须可信；调用方负责在返回后排空实例并释放代码租约。
     pub(super) async unsafe fn open(
         path: PathBuf,
         expected: Option<String>,

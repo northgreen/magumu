@@ -1,4 +1,4 @@
-//! 可信宿主的只读受管会话；缓存绑定而非业务快照或授权结论。
+//! 可信宿主的只读受管会话；缓存只保存绑定，业务快照与授权结论仍由原权威提供。
 use super::*;
 use composition_compat::Error as CompatError;
 use composition_core::Error as CoreError;

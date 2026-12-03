@@ -236,7 +236,7 @@ impl RecoveryState {
 }
 
 fn mass(message: &Message) -> usize {
-    // 与 DemoModel 的字节预算一致，统计明确是保守估算而非供应商 usage。
+    // 与 DemoModel 的字节预算一致；统计为保守估算，供应商 usage 单独记录。
     message.content.len()
 }
 

@@ -158,7 +158,7 @@ impl Client {
         crate::components::coordinator::snapshot(self).await
     }
     /// 只读检视下一次统一上下文候选，不创建Run或执行摘要；未来ID明确未知。
-    /// 临时正文最多2MiB，投影失败记录在report.problem而非退回旧请求。
+    /// 临时正文最多2MiB；投影失败记录在 report.problem，旧请求保持原样。
     /// 未知目标或持续变化返回业务错误；报告包含私有提示词，不应写入诊断日志。
     pub async fn inspect_context(
         &self,
@@ -264,60 +264,99 @@ impl Client {
     }
 }
 pub(crate) struct Control {
+    /// Run 结束后的终态结果；运行中为空。
     pub completion: Option<Result<()>>,
     /// Run已见工具身份，只允许同一generation继续出现，首次出现的新工具另行冻结。
     pub generations: BTreeMap<String, u64>,
+    /// 本 Run 冻结的能力选择。
     pub selection: crate::capability::Selection,
+    /// 硬取消信号；等待真实排空。
     pub cancel: CancellationToken,
     /// 温和停止只阻止下一请求，保留已接受工具的取消域。
     pub stop: CancellationToken,
+    /// 暂停请求已接受，等待当前尝试收尾。
     pub pause: bool,
+    /// 交接目标 agent；未请求交接时为空。
     pub handoff: Option<Id>,
     /// 当前请求实际投影中的知识版本；随Run释放，不写入业务Snapshot。
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    /// 启动时冻结的运行时提示词与时间快照。
     pub runtime_prompt: crate::runtime_prompt::RuntimePrompt,
+    /// 角色名到角色提示词指令的映射。
     pub role_prompts: BTreeMap<String, PromptInstructions>,
+    /// 远端模型 ID 到稳定模型指令层的映射。
     pub model_prompts: BTreeMap<String, Vec<InstructionSection>>,
+    /// 子 agent 回答等待者，按 Run ID 索引。
     pub child_answers: BTreeMap<
         Id,
         oneshot::Sender<Result<crate::components::policy::Answer>>,
     >,
+    /// capability 目录与授权选择。
     pub capabilities: crate::capability::Directory,
+    /// 可选的项目知识运行时。
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
     pub historians: BTreeMap<Id, HistorianJob>,
+    /// 已编译的自动批准匹配器。
     pub approval_matcher: crate::approval::ApprovalMatcher,
+    /// 已编译的实时权限策略匹配器。
     pub permission_matcher: crate::permission::PolicyMatcher,
+    /// 已记住的自动批准来源，按 agent 与工具键索引。
     pub auto_grants: BTreeMap<(Id, String), ApprovalSource>,
+    /// 等待用户回答的授权问题，按请求 ID 索引。
     pub waiting_approvals: BTreeMap<Id, (ToolSpec, ToolCall)>,
+    /// Journal 检查点写入通道。
     pub writer: Option<mpsc::UnboundedSender<crate::checkpoint::Write>>,
+    /// 检查点写入任务；关闭时等待其结束。
     pub writer_task: Option<tokio::task::JoinHandle<()>>,
+    /// 已提交但等待 Journal 确认的批次，按 sequence 索引。
     pub commits: BTreeMap<u64, crate::checkpoint::Batch>,
+    /// 等待检查点排空后处理的 Worker 事件。
     pub deferred_workers: Vec<crate::runner::WorkerEvent>,
+    /// 已发布 Closed 事件，等待最终收尾。
     pub finalizing: bool,
+    /// 当前业务状态快照。
     pub snapshot: Snapshot,
+    /// 启动时冻结的 agent 设置。
     pub config: AgentSettings,
+    /// 模型服务注册表。
     pub models: Models,
+    /// 当前可选择的模型名称列表。
     pub available_models: Vec<String>,
+    /// 工具目录。
     pub tools: Tools,
+    /// 业务检查点写入客户端；启动装配后设置。
     pub journal: Option<crate::components::journal::JournalClient>,
+    /// 等待写入 Journal 的快照队列。
     pub checkpoints: Vec<Snapshot>,
+    /// 当前快照对应的待发布事件。
     pub outgoing: Vec<Event>,
+    /// 当前快照对应的持久化确认回调。
     pub confirmations: Vec<Box<dyn FnOnce(Option<Error>)>>,
+    /// 公开客户端句柄。
     pub client: Client,
+    /// 事件广播发送端。
     pub events: broadcast::Sender<Event>,
+    /// 活动 Run 的控制状态，按 agent ID 索引。
     pub controls: BTreeMap<Id, Control>,
+    /// 等待用户回答的请求，按请求 ID 索引。
     pub answers: BTreeMap<
         Id,
         oneshot::Sender<Result<crate::components::policy::Answer>>,
     >,
+    /// 已请求关闭，等待在途工作排空。
     pub stopping: bool,
+    /// 等待关闭完成的应答端。
     pub stop_waiters: Vec<oneshot::Sender<Result<()>>>,
+    /// Lua 工具宿主。
     pub lua: LuaTools,
+    /// 当前动态工具注册回执，按工具名索引。
     pub registrations: BTreeMap<String, Registration>,
+    /// 资源预算工具注册回执；保持存活以维持工具可用。
     pub _resource_registrations: Vec<Registration>,
+    /// 首次持久化失败；设置后停止接受新工作。
     pub storage_error: Option<Error>,
 }
 pub(crate) struct HistorianJob {
@@ -1411,7 +1450,7 @@ impl Engine {
     /// 解析角色定义。
     ///
     /// 角色名来自快照里的 Agent 记录，正常情况下必然已登记。角色缺
-    /// 失说明快照与配置不一致，这里显式报错而不是让索引崩溃：单写
+    /// 失说明快照与配置不一致，这里显式报错以保持索引可用：单写
     /// 者一旦 panic，整个协调器连同所有在跑的 Agent 都会一起终止。
     pub(crate) fn role_of(&self, name: &str) -> Result<&Role> {
         self.snapshot

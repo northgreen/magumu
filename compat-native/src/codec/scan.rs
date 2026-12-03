@@ -100,7 +100,7 @@ impl<'a> Scanner<'a> {
     }
     fn named_tag(&self, key: &str) -> Result<()> {
         // Serde 派生的枚举标识读取器还接受序号整数，原生协议不接受。
-        // 同名业务字段仍合法，其值包装成 Wire/Shape 映射而非裸整数，
+        // 同名业务字段仍合法，其值包装成 Wire/Shape 映射，
         // 因此这里不保留业务字段名
         if !matches!(key, "kind" | "operation" | "state") {
             return Ok(());

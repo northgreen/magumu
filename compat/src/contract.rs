@@ -38,7 +38,7 @@ pub struct InterfaceId {
     /// 与命名空间使用相同字符规则的接口名
     #[schemars(length(min = 1), regex(pattern = r"^[A-Za-z0-9._-]+$"))]
     pub name: String,
-    /// 非零协议主版本，不是实现版本
+    /// 非零协议主版本，独立于实现版本
     #[schemars(range(min = 1))]
     pub major: u32,
 }

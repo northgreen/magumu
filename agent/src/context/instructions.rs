@@ -40,7 +40,7 @@ pub struct PromptInstructions {
     pub role: Vec<InstructionSection>,
     /// 最后追加的可信规则
     pub append: Vec<InstructionSection>,
-    /// 宿主技能目录；位于APPEND之后，仅保存冻结目录而非技能正文。
+    /// 宿主技能目录；位于APPEND之后，只保存冻结目录，技能正文按需读取。
     pub skills: Vec<InstructionSection>,
 }
 
@@ -58,7 +58,7 @@ impl PromptInstructions {
         }
     }
 
-    /// 角色文件只替换角色层，来源保留冻结配置路径而非运行时读取句柄。
+    /// 角色文件只替换角色层；来源保存冻结配置路径，运行时读取句柄由调用方持有。
     pub fn for_role(role: &crate::Role) -> Self {
         let mut prompt = Self::interactive(&role.system_prompt);
         prompt.role[0].source = role.system_prompt_file.as_ref().map_or_else(

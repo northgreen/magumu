@@ -22,7 +22,7 @@ impl Greeter {
 
 生成客户端保留原方法的领域文档，并补充受管调用、严格转换及取消语义。
 构造客户端时检查完整指纹；`in_context`只改变调用记账上下文，
-不重新查目录、不替换对象，也不授予代码owner的依赖权限
+不重新查目录、替换对象或授予代码 owner 的依赖权限
 
 GuestContext参数由运行时注入，不成为公开参数。
 portable_contract和dispatch_portable排除GuestContext及TypedEffect方法，
@@ -50,4 +50,4 @@ ASCII 字母/数字/`._-`，版本是无后缀非零 u32；未知选项、字段
 显式 `portable` 接口的参数和输出必须实现 `PortableValue`。
 业务 DTO 同时派生 `ComponentValue, PortableValue`，逐字段检查别名和容器，
 能力使用 `Callback` / `ServiceRef`。普通本地 `ComponentValue` 不受此约束。
-完整双部署示例见 [Rust 组件双部署](../compat/PORTABLE.md)
+完整双部署示例见 [Rust 组件双部署](../doc/compat/PORTABLE.md)

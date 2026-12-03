@@ -65,7 +65,7 @@ let installed = app.install_prepared(prepared).await?;
 `PreparedAssembly::with_children`使用真实core父子关系；安装等待整树Active，
 失败回收新树，Faulted不强行移除。业务对象增加激活代次保护并保留原origin
 
-接口/输入语法见[双部署指南](../compat/PORTABLE.md)，
+接口/输入语法见[双部署指南](../doc/compat/PORTABLE.md)，
 完整运行测试见`compat-native/tests/shared.rs`。
 原宿主私有`Rc<Ui>`输入继续走非portable装配，不参与跨ABI序列化
 

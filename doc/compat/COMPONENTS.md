@@ -16,7 +16,7 @@
 cargo run -p example --bin components
 ```
 
-源码：[example/src/bin/components.rs](../example/src/bin/components.rs)
+源码：[example/src/bin/components.rs](../../example/src/bin/components.rs)
 
 ## 1. 声明组件与接口
 

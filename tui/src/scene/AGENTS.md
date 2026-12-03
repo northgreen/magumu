@@ -26,4 +26,4 @@ paint每帧仅为有后代的容器建立继承样式索引，空可见区域在
 
 Document/Markdown/工具内容统一进入Tree/Engine/Layout/paint；render/wrapped.rs只维护语义页适配、源行索引和可见Layout裁切。通用Surface仍受4096节点限制；可信Document适配单独允许65536源行展开的内部节点，不能扩大公开协议权限。Engine.document复用稳定页Placement，不重跑通用Flex测量；所有后台错误保留最后画面
 
-workspace/scene.rs保存每个Window/Buffer的活动Scroll和偏移，点击/滚轮使用已展示的Layout命中最内层Scroll；不把这些状态写入共享树。Node.click只是动作数据，组件归属/参数/原目标复核与异步派发归components/scene_actions.rs和ActionRegistry。完整接口与当前边界见tui/SCENE.md
+workspace/scene.rs保存每个Window/Buffer的活动Scroll和偏移，点击/滚轮使用已展示的Layout命中最内层Scroll；不把这些状态写入共享树。Node.click只是动作数据，组件归属/参数/原目标复核与异步派发归components/scene_actions.rs和ActionRegistry。完整接口与当前边界见doc/tui/SCENE.md

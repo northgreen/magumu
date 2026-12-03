@@ -151,6 +151,7 @@ mod windows {
         c: 0x4fcf,
         d: [0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91],
     };
+    // SAFETY: 以下函数只接受调用方提供的有效 GUID、token 与输出指针；folder() 在调用前核对参数。
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn SHGetKnownFolderPath(
@@ -160,6 +161,7 @@ mod windows {
             path: *mut *mut u16,
         ) -> i32;
     }
+    // SAFETY: CoTaskMemFree 只接受 SHGetKnownFolderPath 返回的 COM 分配指针；folder() 在复制后调用一次。
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoTaskMemFree(value: *mut c_void);

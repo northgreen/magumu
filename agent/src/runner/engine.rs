@@ -134,27 +134,47 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    /// 运行角色名。
     pub(super) role: String,
     /// 实际请求的连接域；只过滤副本，原文及同域续写状态保持完整。
     pub(super) replay_domain: Option<String>,
+    /// failover 目标列表。
     pub(super) failover: Vec<String>,
+    /// 当前请求序号。
     pub(super) request_index: usize,
+    /// 冻结的能力选择。
     pub(super) selection: crate::capability::Selection,
+    /// 摘要候选模型及其上下文构建器与输出预算。
     pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
+    /// 摘要推理等级。
     pub(super) summary_thinking: Option<magumu_knowledge::Thinking>,
+    /// 压缩候选的时限。
     pub(super) compression_timeout: Option<std::time::Duration>,
+    /// 最近一次上下文用量。
     pub(super) context_usage: Option<ContextUsage>,
+    /// 当前工作区。
     pub(super) workspace: crate::protocol::PathValue,
+    /// 指令清单快照。
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,
+    /// 能力绑定修订号。
     pub(super) binding_revision: u64,
+    /// 权限策略修订号。
     pub(super) policy_revision: u64,
+    /// 组装好的模型请求。
     pub(super) request: ModelRequest,
+    /// 会话快照。
     pub(super) session: Session,
+    /// 上下文构建器。
     pub(super) builder: ContextBuilder,
+    /// 是否请求压缩。
     pub(super) compress: bool,
+    /// 是否超出硬预算。
     pub(super) over_budget: bool,
+    /// 系统提示词。
     pub(super) system: PromptInstructions,
+    /// 实时运行数据段。
     pub(super) live: String,
+    /// 实际模型名。
     pub(super) model_name: String,
 }
 pub(crate) enum Authorization {
@@ -165,18 +185,31 @@ pub(crate) enum Authorization {
     Special(Value),
 }
 pub(crate) struct Worker {
+    /// 执行租约版本。
     pub lease: u64,
+    /// 执行主体：会话轮次、显式任务或内部子域。
     pub subject: ExecutionSubject,
+    /// 资源项目域。
     pub resource_project: String,
+    /// 资源租约版本。
     pub resource_lease: u64,
+    /// 当前 Run ID。
     pub run: Id,
+    /// 启动时的 agent 快照。
     pub agent: Agent,
+    /// 当前任务 ID。
     pub task: Id,
+    /// 公开客户端句柄。
     pub client: Client,
+    /// 工具目录。
     pub tools: Tools,
+    /// 最大步数；None 表示不设上限。
     pub max_steps: Option<usize>,
+    /// 工具批次的执行策略。
     pub tool_execution: crate::config::ToolExecutionMode,
+    /// 硬取消信号。
     pub cancel: CancellationToken,
+    /// 温和停止信号。
     pub stop: CancellationToken,
 }
 
@@ -861,7 +894,7 @@ impl Engine {
         result: Result<Value>,
     ) {
         // Run 记录随取消或恢复消失时，这条迟到的完成事实已无
-        // 归属可写，直接丢弃而不是让单写者崩溃。
+        // 归属可写；记录错误并丢弃该事件，单写者继续运行。
         let Some(execution) = self.snapshot.runs.get(&run) else {
             return;
         };

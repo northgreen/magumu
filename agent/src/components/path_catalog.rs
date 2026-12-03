@@ -1,4 +1,4 @@
-//! 有预算的只读路径目录；不读取文件正文，不跟随目录项符号链接
+//! 有预算的只读路径目录；只返回路径元数据，正文读取与符号链接跟随由调用方另行处理
 use crate::{Application, Error, Result, protocol::PathValue};
 use composition_compat::component_interface;
 use std::{

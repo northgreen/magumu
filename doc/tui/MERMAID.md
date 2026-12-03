@@ -16,7 +16,7 @@ cargo build -p magumu -p magumu_diagram_worker --bins
 
 独立worker只需`cargo build -p magumu_diagram_worker --bin magumu-diagram-worker`，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；`component` feature仅为宿主生成组件契约描述
 
-分发命令、平台入口和构建模式见[应用打包步骤](../app/README.md#离线启动)。
+分发命令、平台入口和构建模式见[应用打包步骤](../../app/README.md#离线启动)。
 安装时必须同时携带应用与worker，避免只复制magumu而遗漏worker。
 标准安装优先查找宿主邻接的worker；
 特殊部署可用`MAGUMU_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。

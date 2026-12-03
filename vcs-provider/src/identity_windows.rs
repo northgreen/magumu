@@ -24,6 +24,7 @@ struct Information {
     index_low: u32,
 }
 
+// SAFETY: handle 与 information 由调用方提供并在调用期间有效；调用处核对句柄来源。
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetFileInformationByHandle(

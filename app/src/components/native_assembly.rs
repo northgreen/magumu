@@ -120,7 +120,7 @@ fn directory(
     Ok(interfaces)
 }
 
-/// ComponentModule是代码工厂而非注册语言Backend；不虚构rust-component服务。
+/// ComponentModule 是代码工厂；语言 Backend 走独立目标，rust-component 服务不在此虚构。
 pub(super) fn load_dependencies(config: &ComponentConfig) -> Vec<String> {
     if config.backend != ComponentBackend::Native {
         return config.load_dependencies();

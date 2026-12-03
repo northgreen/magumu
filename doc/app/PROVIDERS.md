@@ -56,7 +56,7 @@ Provider名称与模型本地名称只能包含ASCII字母、数字、点、下�
 全部参数均须排除NUL；时限为1..300000整数毫秒，省略默认10000。
 stdout原始输出最多16KiB，末尾CR/LF会移除，再校验Bearer值。
 未知字段、来源冲突、错误类型和非法值均由静态配置校验拒绝。
-三种来源的完整示例见[凭据配置示例](config.credentials.example.json)。
+三种来源的完整示例见[凭据配置示例](../../app/config.credentials.example.json)。
 
 首次真实HTTP发送前才读取环境变量或执行命令；启动、Adapter.open、token计数、
 配置查询、Schema导出及发现describe/cache load/source查询仅检查声明。
@@ -113,7 +113,7 @@ context_length是输入与输出的上下文总预算，必须为正整数。out
 
 output_reserve独立用于上下文输入预算，不控制模型输出。省略或null时使用已声明的max_output_tokens，未声明则预留4096；可显式指定正整数。预留不能超过声明的模型输出能力，输入预算还须容纳安全余量。切换模型后投影和摘要使用新预算，完整原始历史继续保留。内部摘要请求仍有独立的有界输出预算，不影响普通回答
 
-结束原因使用统一ModelFinish，reason为stop、length、tool_use、content_filter、error或aborted；raw_reason保留供应商原始原因（最多128字符，不写入诊断日志）。Adapter通过ModelEvent.End发布，持久化到每次Run请求的finish与助手历史消息的finish。正常stop/tool_use允许继续，length/content_filter/error明确未完整结束，aborted表示取消；部分正文保留，不执行异常结束的工具调用，不自动重放。旧组件仅发Finished时按有无工具归一为tool_use/stop，仅[DONE]的HTTP端点也推断原因，raw_reason为空。截断摘要不能成为检查点
+结束原因使用统一ModelFinish，reason为stop、length、tool_use、content_filter、error或aborted；raw_reason保留供应商原始原因（最多128字符，不写入诊断日志）。Adapter通过ModelEvent.End发布，持久化到每次Run请求的finish与助手历史消息的finish。正常stop/tool_use允许继续，length/content_filter/error明确未完整结束，aborted表示取消；部分正文保留，异常结束的工具调用和自动重放均不执行。旧组件仅发Finished时按有无工具归一为tool_use/stop，仅[DONE]的HTTP端点也推断原因，raw_reason为空。截断摘要不能成为检查点
 
 parameters由Adapter的参数Schema校验。内置Chat Completions支持temperature、top_p、frequency_penalty、presence_penalty、seed、stop；不能在parameters里覆盖messages、tools、stream、model、鉴权或超时。Provider的options由Adapter发布的Schema校验，内置组件接受下述prompt_cache对象
 
@@ -121,7 +121,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 
 ## Prompt Cache
 
-缓存标记由 Adapter 组装，不保存回答、不缓存授权决定，也不减少上下文预算。
+缓存标记由 Adapter 组装，不保存回答或缓存授权决定；上下文预算保持不变。
 用法放在 Provider 的 `options` 中，不放入模型的生成参数：
 
 ```json
@@ -144,7 +144,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 - `routing_headers`：布尔值，默认 `false`。仅启用且 `ModelRequest.cache_key`
   存在时发送 `session-id` 与 `thread-id`，两者本轮使用同一稳定
   project/session/purpose 哈希；用途分别隔离，跨轮与重试保持稳定。
-  头值采用哈希而非直接 Session 数字或随机值；缺少 scope 时省略两头。
+  头值采用哈希，避免直接使用 Session 数字或随机值；缺少 scope 时省略两头。
   Chat Completions 与 Responses 共用此规则，须确认中转实际透传
 - `long_retention`：代理已确认支持长期保留。官方主机自动支持；
   请求 `long` 而未声明能力时退为短期，诊断记录是否实际启用长期
@@ -249,7 +249,7 @@ retry默认max_attempts=1，即重试0次。次数包含首次，最多10次；�
 
 放入配置components后，宿主先装配Adapter，再校验和装配Provider，最后启动agent。无界面运行不依赖TUI。原生模块使用backend=native以及动态库路径，不传递Rust ABI
 
-运行中也可先`/component load Adapter清单.json`，再`/provider load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。
+运行中也可先`/component load Adapter清单.json`，再`/provider load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增 Provider 不会覆盖同名配置或自动切换 agent；随后用`/model Provider/Model`选择。
 运行时直接值登记到共享脱敏表，环境与命令值在真实请求获取成功后登记；
 日志出口使用同一脱敏表，源配置中的直接值由用户自行提供。
 

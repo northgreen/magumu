@@ -7,6 +7,6 @@
 - 删除授权绑定账本、目标目录和管理目录实例，路径名字本身没有删除权限
 - 保留 `PathValue` 原生表示；持久账本与 JJ 输出解析禁止有损转码
 - `tests/vcs.rs` 的路径替换、空目录、非 UTF-8 与 ignored 文件断言须保留
-- 外部进程仍可能竞态改名；文件系统 TOCTOU 边界见 `agent/VCS.md`
+- 外部进程仍可能竞态改名；文件系统 TOCTOU 边界见 `doc/agent/VCS.md`
 
 运行 `cargo test -p magumu_vcs_provider` 验证真实 Git/JJ 和 C ABI。

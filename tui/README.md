@@ -2,8 +2,6 @@
 
 面向多个本地 agent 的 Ratatui/Crossterm 全屏调度台
 
-按键现由独立的ActionRegistry与KeymapService统一处理，支持Mode、Buffer局部映射、多键序列和持续Hydra。用户配置、跨语言注册与解析规则见[Keymap指南](KEYMAP.md)。`Ctrl+W Space`进入持续窗口操作；`/keymap`查看定义，`/describe-key Ctrl+w v`解释按键但不执行
-
 ```sh
 cargo run -p magumu -- --memory
 ```
@@ -61,6 +59,8 @@ Alt+Up/Down 切 agent，另一个视图保留原内容
 当前窗口排列保存在进程内，重启重新装配默认 Tab；业务历史仍由 Journal 独立恢复
 
 ## 按键
+
+按键现由独立的ActionRegistry与KeymapService统一处理，支持Mode、Buffer局部映射、多键序列和持续Hydra。用户配置、跨语言注册与解析规则见[Keymap指南](../doc/tui/KEYMAP.md)。`Ctrl+W Space`进入持续窗口操作；`/keymap`查看定义，`/describe-key Ctrl+w v`解释按键但不执行
 
 | 按键 | 操作 |
 |---|---|
@@ -177,19 +177,19 @@ Schema、角色权限、任务来源和知识权威，例如：
 cargo run -p magumu -- --keys /你的路径/keys.json
 ```
 
-严格无版本配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](KEYMAP.md)。旧扁平键映射和根version均明确拒绝，未知动作与非法按键属于配置错误
+严格无版本配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](../doc/tui/KEYMAP.md)。旧扁平键映射和根version均明确拒绝，未知动作与非法按键属于配置错误
 
 ## 绘制与终端保证
 
 正文、代码和差异使用语义颜色，不依赖颜色也能读懂状态标签。合并模型事件，最多每秒绘制 30 次。命令异步执行，耗时工作区操作不阻塞键盘。终端过窄时显示明确的调整尺寸提示
 
-默认配色是宿主内置Catppuccin Frappe。官方theme-module激活后注册latte/mocha/macchiato/legacy；`/theme list`读取当前注册表，`/theme select latte`选择已注册主题。`/theme reload`重新编译当前定义，provider模式下刷新实时提供者；`/theme snapshot`与`/theme group NAME`查询来源与用途。当前注册主题退役时保留用户覆盖与颜色模式，经编译和版本复核回到frappe。用户覆盖、颜色能力及宿主配置入口见[主题指南](THEMES.md)
+默认配色是宿主内置Catppuccin Frappe。官方theme-module激活后注册latte/mocha/macchiato/legacy；`/theme list`读取当前注册表，`/theme select latte`选择已注册主题。`/theme reload`重新编译当前定义，provider模式下刷新实时提供者；`/theme snapshot`与`/theme group NAME`查询来源与用途。当前注册主题退役时保留用户覆盖与颜色模式，经编译和版本复核回到frappe。用户覆盖、颜色能力及宿主配置入口见[主题指南](../doc/tui/THEMES.md)
 
 对话中的用户消息和工具调用使用背景卡片，助手正文解析标题、强调、列表、引用、链接、代码和表格。围栏代码使用Tree-sitter支持Rust、Lua、Python、JavaScript、TypeScript/TSX、JSON及Bash；未知语言回退为代码文本。未闭合代码块的流式颜色是临时展示，闭合和最终消息重新校验。解析、载荷校验和长文换行在计算池进行，输入与绘制继续读取已准备画面
 
-组件可提交带样式的[块文档](DOCUMENT.md)，工具可提供独立的[结果展示器](TOOL_PRESENTERS.md)。屏幕摘要与交给模型的原始结果分开；展示失败不会改变工具终态，F5保留完整原始记录
+组件可提交带样式的[块文档](../doc/tui/DOCUMENT.md)，工具可提供独立的[结果展示器](../doc/tui/TOOL_PRESENTERS.md)。屏幕摘要与交给模型的原始结果分开；展示失败不会改变工具终态，F5保留完整原始记录
 
-保留式[Surface显示树](SCENE.md)提供Text/Row/Column/Box/Scroll基础节点与原子增量更新。节点只引用组件声明的高亮组，实际配色由独立主题权威提供；内置Document、Markdown、代码高亮、卡片与工具展示通过同一节点布局和单元格绘制底座呈现，换主题不重跑解析或几何计算。组件还可为节点绑定自己注册的Action，点击固定原节点与版本
+保留式[Surface显示树](../doc/tui/SCENE.md)提供Text/Row/Column/Box/Scroll基础节点与原子增量更新。节点只引用组件声明的高亮组，实际配色由独立主题权威提供；内置Document、Markdown、代码高亮、卡片与工具展示通过同一节点布局和单元格绘制底座呈现，换主题不重跑解析或几何计算。组件还可为节点绑定自己注册的Action，点击固定原节点与版本
 
 一次工具调用在对话中只有一张卡片，包含参数、状态、进度与结果。点击卡片再按F5查看原调用的详情和完整JSON；文件内容有行号和高亮，补丁显示差异，进程分开显示stdout/stderr。Markdown表格随窗口分配列宽，窄窗口改为字段列表。非跟随阅读位置按块保存，上方卡片变高时不会强行拉回底部
 
@@ -199,7 +199,7 @@ cargo run -p magumu -- --keys /你的路径/keys.json
 
 明确退出时先恢复终端，随后请求应用根停止并排空已接受操作。界面组件关闭不直接调用agent.shutdown；应用宿主负责最终组件退役和Journal提交。panic hook 与RAII守卫在错误或panic路径恢复raw mode、粘贴模式、备用屏幕和光标，终端恢复不表示业务清理已成功
 
-内容、编辑器、候选策略和命令都通过共享core的[结构化协议](PROTOCOLS.md)调用。
+内容、编辑器、候选策略和命令都通过共享core的[结构化协议](../doc/tui/PROTOCOLS.md)调用。
 `ui.commands/v3`注册的命令进入斜杠候选与快捷键路由；全局面板读取ui.actions/v3。
 命令名Tab/Enter只填词；参数菜单默认没有主动选中项，正常Enter仍提交，
 Tab或方向键主动选择后Enter才填参数。接受只替换当前参数，支持Unicode路径及引号。

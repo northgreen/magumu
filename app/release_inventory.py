@@ -275,7 +275,11 @@ def assemble(root, artifacts, generated, stage, specification=None):
         )
     for pattern in specification["documents"]:
         for source in sorted(root.glob(pattern)):
-            copy_resource(source, stage / "docs" / source.relative_to(root))
+            relative = source.relative_to(root)
+            # doc/ 是仓库内的说明文档根；发布物沿用 docs/ 顶层。
+            if relative.parts and relative.parts[0] == "doc":
+                relative = Path(*relative.parts[1:])
+            copy_resource(source, stage / "docs" / relative)
     for name in specification["generated"]:
         copy_resource(generated / name, stage / name)
     with (stage / RUNTIME_LOCK).open("xb"):

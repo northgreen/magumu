@@ -1,6 +1,6 @@
 //! 目标解析、已提交依赖访问及快照投影；所有数据仅由Driver写入
 //!
-//! 预留决定服务唯一性，Active绑定决定可用性；清理查committed而非重新发现
+//! 预留决定服务唯一性，Active绑定决定可用性；清理查已提交绑定，重新发现只用于目标解析
 use crate::{
     BindingId, Blocker, Error, FiberId, FiberState, Result, Snapshot, Status,
     coeffect::{Policy, Slot, Value},
@@ -14,9 +14,13 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// 服务图发现修订号；导出集合变化时递增。
     pub revision: u64,
+    /// 按 FiberId 保存的实例状态。
     pub fibers: BTreeMap<FiberId, Fiber>,
+    /// 服务槽到唯一提供者实例的预留。
     pub reservations: BTreeMap<Slot, FiberId>,
+    /// 根关闭已开始，新工作被拒绝。
     pub closing: bool,
 }
 impl State {

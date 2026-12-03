@@ -1,4 +1,4 @@
-//! 明确支持的 JSON Schema 2020-12 子集；未知约束在注册时拒绝而非忽略
+//! 明确支持的 JSON Schema 2020-12 子集；注册时对未知约束报错
 use crate::{Error, Result};
 use serde_json::Value;
 mod standard;

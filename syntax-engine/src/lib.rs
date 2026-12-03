@@ -45,7 +45,7 @@ pub fn stream(source: &str, language: &str) -> Vec<document::DocumentLine> {
 #[derive(Clone, Default)]
 pub struct Highlighter(Arc<Mutex<RefCell<highlight::Engine>>>);
 impl Highlighter {
-    /// 完整代码计算；缓存和查询都绑定此对象，而非 DLL 静态存储。
+    /// 完整代码计算；缓存和查询都绑定此对象，DLL 静态存储只保存引擎资源。
     pub fn code(
         &self,
         source: &str,

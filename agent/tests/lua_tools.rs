@@ -21,7 +21,7 @@ fn thread_cpu() -> std::time::Duration {
     )
 }
 
-/// 真实隔离Lua/C执行时，宿主等待应挂起；计量线程CPU而非墙钟或进程总CPU。
+/// 真实隔离 Lua/C 执行时，宿主等待应挂起；计量线程 CPU，墙钟与进程总 CPU 单独观测。
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {

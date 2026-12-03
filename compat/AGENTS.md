@@ -45,7 +45,7 @@ portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值�
   表示实例能力，宿主ABI解码必须恢复Object/Endpoint，数据输入及Lua/缓存拒绝裸标识。
   业务能力接口必须完整生成，不能用portable_contract的纯数据子集冒充。
   客户端只换实际caller，派生代码仍归原owner；无隐藏Runtime或全目录解析。
-  用法见PORTABLE.md，同源运行验收见compat-native/tests/shared.rs
+  用法见doc/compat/PORTABLE.md，同源运行验收见compat-native/tests/shared.rs
 - `data.rs`：公开Data受限动态数据树及Bytes字段包装；逐分支直接转Value，Data拒绝所有能力/名义值、非有限浮点及超过64层嵌套。from_json/into_json仅为显式外部JSON边界，Bytes转JSON报错，不作隐式编码
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
@@ -69,7 +69,7 @@ language::bind_value的普通对象/回调调用先pin_live，旧树异步清理
 language::bind_value增加业务保护时必须保留origin，
 不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。
 核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；
-BindingId数值不是全局唯一，也不是权限令牌。
+BindingId 数值不是全局唯一标识或权限令牌。
 新注册可用pin_live_owner拒绝退役代理；这些API均不授予目录解析或全局Runtime控制权限
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归

@@ -326,7 +326,7 @@ fn ensure_clear(
     Ok(())
 }
 
-/// 独立方向的子图折叠后，跨边端点绑定到子图而非原始成员
+/// 独立方向的子图折叠后，跨边端点绑定到子图
 fn endpoint_matches(
     db: &FlowchartDatabase,
     positioned: &str,

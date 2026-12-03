@@ -40,7 +40,9 @@ pub struct SlashCommand {
 }
 /// 仅供内置提供者注册的静态元数据，不是执行函数表
 pub(crate) struct CommandTemplate {
+    /// 内置命令词，含前导斜杠。
     pub name: &'static str,
+    /// 面向用户的中文用途说明。
     pub description: &'static str,
 }
 macro_rules! commands {
@@ -151,29 +153,46 @@ pub(crate) fn builtin_syntax(
 /// 命令名与参数共享窗口局部选择；参数菜单默认不主动选中
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Completion {
+    /// 当前参数的候选投影；没有参数菜单时为空。
     pub projection: Option<CandidateProjection>,
+    /// 本窗口可见的命令目录快照。
     pub catalogue: Vec<SlashCommand>,
+    /// 触发候选的文本。
     query: String,
+    /// 触发候选时的字节光标。
     query_cursor: usize,
+    /// 当前菜单选中项索引。
     pub selected: usize,
+    /// 菜单是否正在显示。
     pub active: bool,
+    /// 已接受的参数值，按实体、值、显示文本保存。
     pub values: Vec<(crate::command_syntax::Entity, String, String)>,
+    /// 动态候选来源键，包含代次与 owner。
     pub source_key: Option<(u64, Option<magumu_agent::Id>, String, u64)>,
+    /// 当前参数路径的投影。
     pub path: Option<crate::components::argument_completion::Projection>,
+    /// 当前草稿是否已按 Esc 关闭菜单。
     dismissed: bool,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CandidateProjection {
+    /// 触发候选的文本。
     pub text: String,
+    /// 光标字节偏移。
     pub cursor: usize,
+    /// 与文本匹配的命令快照。
     pub commands: Vec<SlashCommand>,
 }
 /// 宿主已核验的展示条目；参数编辑不包含执行入口
 #[derive(Clone)]
 pub(crate) struct MenuItem {
+    /// 候选命令词。
     pub name: String,
+    /// 面向用户的用途说明。
     pub description: String,
+    /// 参数用法摘要。
     pub usage: String,
+    /// 接受该项后写回草稿的编辑。
     pub edit: Option<crate::command_syntax::TextEdit>,
     /// 原名称中的UTF-8字素范围，绘制只读取这些范围。
     pub matches: Vec<std::ops::Range<usize>>,

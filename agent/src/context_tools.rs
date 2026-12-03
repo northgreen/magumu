@@ -1,5 +1,5 @@
 //! 可信用户的ctx入口；与模型工具共用Actor、Schema和知识权威。
-//! 本API不向普通扩展导出，不创建任务/Run，也不授予额外角色权限。
+//! 本 API 只对可信用户开放；任务/Run 创建与角色权限仍由原入口控制。
 use crate::runner::Authorization;
 use crate::*;
 use serde_json::Value;

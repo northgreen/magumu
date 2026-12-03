@@ -25,7 +25,7 @@ Magumu 当前在 Linux 上完成主要验证；其他平台保持兼容，尚未
 
 - Rust 1.90 或更新版本
 - C 编译工具链（内置 LuaJIT 需要）
-- Python 3（真实 PTY 回归测试需要）
+- Python 3 与 pyte（真实 PTY 回归测试需要）
 
 ** 首次启动
 
@@ -42,8 +42,8 @@ cargo run -p magumu -- --memory
 cargo run -p magumu -- --config app/config.example.json
 #+end_src
 
-模型、Provider 和凭据的说明见[[file:app/MODELS.md][模型目录]]
-及[[file:app/PROVIDERS.md][Provider 配置]]。
+模型、Provider 和凭据的说明见[[file:doc/app/MODELS.md][模型目录]]
+及[[file:doc/app/PROVIDERS.md][Provider 配置]]。
 
 ** 无界面运行
 
@@ -76,6 +76,9 @@ cargo build -p magumu
 python3 app/tests/pty_smoke.py
 #+end_src
 
+完整开发流程与改动对照表见 [[file:doc/CONTRIBUTING.md][贡献指南]]，
+测试选择与打包验收见 [[file:doc/TESTING.md][测试指南]]。
+
 * 架构地图
 
 - [[file:app/README.md][app]]：可执行程序、严格配置、示例与真实 PTY 回归
@@ -86,9 +89,11 @@ python3 app/tests/pty_smoke.py
 - [[file:compat/README.md][compat]]：语言无关的组件定义、本地执行和值
 - [[file:compat-native/README.md][compat-native]]：稳定 C ABI 动态模块与安全卸载
 - [[file:knowledge/README.md][knowledge]]：SQLite 项目事实、note 与授权检索
-- [[file:acp/README.md][acp]]：官方 SDK 的 stdio 连接与外部执行后端
+- [[file:doc/app/ACP.md][acp]]：官方 SDK 的 stdio 连接与外部执行后端
 
 每个目录的 ~AGENTS.md~ 说明该目录的边界、约束和验证入口。
+系统全景、术语、完整仓库地图和按目标组织的任务指南见
+[[file:doc/README.md][文档索引]]。
 跨目录改动先读相关文件，再决定是否需要更新文档。
 
 * 日常操作
@@ -104,7 +109,7 @@ python3 app/tests/pty_smoke.py
 窗口使用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，
 窗口支持横纵分割、平铺与浮动转换。按 Ctrl+W 后接 v/s 分割、
 w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、n/p 切换 Tab、
-i 回到输入。完整按键见[[file:tui/KEYMAP.md][按键指南]]。
+i 回到输入。完整按键见[[file:doc/tui/KEYMAP.md][按键指南]]。
 
 可选交互终端以 ~terminal.enabled~ 开启。Alt+t 打开终端，
 Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
@@ -118,7 +123,7 @@ Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
 
 角色默认继承内置 Object 根，可用 extends 与 merge/replace 覆盖。
 LSP、凭据来源和只读 btw 开关见
-[[file:app/CONFIGURATION.md][配置指南]]。
+[[file:doc/app/CONFIGURATION.md][配置指南]]。
 
 运行诊断默认写入平台用户状态目录。Linux 路径为
 =~/.local/state/magumu/logs/diagnostic.jsonl=，可由 XDG 状态目录
@@ -153,10 +158,10 @@ cargo run -p magumu -- config check --config app/config.example.json
 #+end_src
 
 关联 JSONLS 后可获得字段补全、悬浮说明和诊断。第三方配置、离线
-发布物与读取授权见[[file:app/CONFIGURATION.md][配置指南]]。按需
-技能目录与 ~/skill use~ 见[[file:app/SKILLS.md][Skills 使用说明]]；
+发布物与读取授权见[[file:doc/app/CONFIGURATION.md][配置指南]]。按需
+技能目录与 ~/skill use~ 见[[file:doc/app/SKILLS.md][Skills 使用说明]]；
 显式刷新 ~/v1/models~ 待配置候选见
-[[file:app/MODEL_DISCOVERY.md][模型发现]]。
+[[file:doc/app/MODEL_DISCOVERY.md][模型发现]]。
 
 * 动态组件与语言运行时
 

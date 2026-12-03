@@ -96,7 +96,7 @@ fn independent_invalid_samples_fail_schema_and_runtime() {
     ];
     for (pointer, invalid) in cases {
         let mut value = document();
-        // 可选字段起初不存在，直接插入而非要求 pointer 已经存在。
+        // 可选字段起初不存在；直接插入，目标 pointer 可以尚未存在。
         let (parent, key) = pointer.rsplit_once('/').unwrap();
         value.pointer_mut(parent).unwrap()[key] = invalid;
         assert!(schema.validate(&value).is_err(), "schema: {pointer}");

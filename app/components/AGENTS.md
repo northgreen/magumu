@@ -6,7 +6,7 @@
 - `scene.json`/`scene.lua`：通过Buffer.surface创建Scroll/Box/Column/Row/Text节点，内容组件只声明高亮组用途，不定义颜色或链接
 - `theme.json`/`theme.lua`：独立ui.theme_provider/v2服务，返回名义Theme，不持有Desktop或theme_control；需要先加载Lua运行时，替换不重执行内容/模型
 
-固定业务接口使用v2结构化Record/Variant，禁止json_encode/json_decode封包。DTO身份、字段和枚举大小写必须与agent/PROTOCOL.md、tui/PROTOCOLS.md一致；Option显式some/none、空List保留标记，无符号数使用ctx:integer。自定义ready等未改Shape的接口保留v1
+固定业务接口使用v2结构化Record/Variant，禁止json_encode/json_decode封包。DTO身份、字段和枚举大小写必须与doc/agent/PROTOCOL.md、doc/tui/PROTOCOLS.md一致；Option显式some/none、空List保留标记，无符号数使用ctx:integer。自定义ready等未改Shape的接口保留v1
 
 反射契约直接传Value：ctx:describe返回值直接交给ctx:object；自定义契约使用结构table，major使用无符号整数，arguments保留List标记，output等Shape使用composition.shape/v2的Variant，不传JSON字符串
 

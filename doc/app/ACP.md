@@ -1,7 +1,7 @@
 # ACP v1 双向stdio
 
-截至2026年，magumu使用官方Rust SDK `agent-client-protocol=5.6.1`及固定
-schema1.22.0，采用稳定v1。未启用预览v2，未提供HTTP传输
+magumu使用官方Rust SDK `agent-client-protocol=5.6.1`及固定
+schema1.22.0，采用稳定v1。预览 v2 和 HTTP 传输均未提供
 
 官方SDK由独立`magumu_acp_module`动态库提供，须随官方发布清单一起分发。
 Linux为`libmagumu_acp_module.so`，macOS为`libmagumu_acp_module.dylib`，

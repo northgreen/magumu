@@ -23,7 +23,7 @@ pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 pub type LocalUndo = Box<dyn FnOnce(GuestContext) -> LocalFuture<Result<()>>>;
 type Handler = Rc<dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>>;
 tokio::task_local! {static ACTIVE_CONTEXT:GuestContext;}
-/// 当前受管调用者，而不是代码提供者；用于派生资源作用域，不授予额外权限
+/// 当前受管调用者；用于派生资源作用域，代码提供者身份由调用上下文另行校验
 pub fn active_context() -> Option<GuestContext> {
     ACTIVE_CONTEXT.try_with(Clone::clone).ok()
 }

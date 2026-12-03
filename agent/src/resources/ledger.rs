@@ -36,6 +36,7 @@ pub struct Owner {
 mod path_json {
     use crate::protocol::PathValue;
     use serde::{Deserialize, Serialize};
+    /// 将 PathValue 序列化为平台路径。
     pub fn serialize<S: serde::Serializer>(
         value: &PathValue,
         serializer: S,
@@ -46,6 +47,7 @@ mod path_json {
             .map_err(serde::ser::Error::custom)?;
         path.serialize(serializer)
     }
+    /// 从平台路径解码 PathValue。
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<PathValue, D::Error> {
@@ -125,39 +127,66 @@ pub struct Status {
     pub released: bool,
 }
 pub(super) struct Claim {
+    /// 申请的 CPU 秒目标。
     pub cpu_seconds: u64,
+    /// 申请的核心当量目标；当前为合作式提示。
     pub cpu_cores: u64,
+    /// 申请的并发目标；当前为合作式提示。
     pub concurrency: u64,
+    /// 申请的共享 RSS 提醒目标。
     pub memory_bytes: u64,
+    /// 已完成子进程的 CPU 毫秒观测。
     pub completed_cpu_ms: Option<u64>,
+    /// CPU 观测是否完整。
     pub cpu_complete: bool,
+    /// 参与采样的子进程根。
     pub children: Vec<super::process::ProcessRoot>,
+    /// 最近一次进程观测。
     pub process: ProcessObservation,
+    /// 冻结的执行身份。
     pub owner: Owner,
+    /// 申请对应的工作区根。
     pub root: PathBuf,
+    /// 当前预留的磁盘字节数。
     pub reserved: u64,
+    /// 最近批准的磁盘额度，同时作为增量告警阈值。
     pub approved: u64,
+    /// 预留已释放；目录实际占用仍保留。
     pub released: bool,
+    /// 当前磁盘额度告警是否仍存在。
     pub alerted: bool,
+    /// 最近一次告警时间，用于冷却。
     pub last_alert_ms: Option<u64>,
+    /// 额度或告警状态修订号。
     pub revision: u64,
+    /// 保留的状态交付修订号。
     pub delivered_revision: u64,
 }
 #[derive(Default)]
 pub(super) struct RootSample {
+    /// 最近一次采样时间（毫秒）。
     pub updated_at_ms: u64,
+    /// 增量扫描游标。
     pub cursor: Option<super::scan::Cursor>,
+    /// 根建立时的分配字节基线。
     pub baseline: Option<u64>,
+    /// 最近一次磁盘观测。
     pub disk: DiskObservation,
 }
 pub(super) struct Ledger {
+    /// 全局共享根样本。
     pub global: RootSample,
+    /// 非重叠的监测根集合。
     pub roots: Vec<PathBuf>,
+    /// 资源预算配置。
     pub config: ResourceSettings,
+    /// 按 Run 保存的额度与观测。
     pub claims: BTreeMap<crate::Id, Claim>,
+    /// 按根保存的采样状态。
     pub samples: BTreeMap<PathBuf, RootSample>,
 }
 impl Ledger {
+    /// 创建空账本；调用方随后登记根与 Run 额度。
     pub fn new(config: ResourceSettings) -> Self {
         Self {
             global: Default::default(),
@@ -167,6 +196,7 @@ impl Ledger {
             samples: BTreeMap::new(),
         }
     }
+    /// 当前所有 claim 的活动预留总量。
     pub fn total(&self) -> u64 {
         self.claims.values().map(|c| c.reserved).sum()
     }
@@ -184,6 +214,7 @@ impl Ledger {
             self.global = Default::default();
         }
     }
+    /// 设置某 Run 的绝对磁盘额度；提高额度前先核验容量。
     pub fn request(
         &mut self,
         run: crate::Id,
@@ -217,6 +248,7 @@ impl Ledger {
         }
         self.status(run)
     }
+    /// 核验磁盘保底、工作区上限与观测完整性，不改变预留。
     pub fn admit(&self, run: crate::Id) -> Result<(), ResourceError> {
         let claim = self.claims.get(&run).ok_or(ResourceError::Released)?;
         if claim.released {
@@ -269,6 +301,7 @@ impl Ledger {
         }
         Ok(())
     }
+    /// 释放某 Run 的预留，保留已观测的目录事实。
     pub fn release(&mut self, run: crate::Id) -> Result<Status, ResourceError> {
         let claim = self.claims.get_mut(&run).ok_or(ResourceError::Released)?;
         if !claim.released {
@@ -278,6 +311,7 @@ impl Ledger {
         }
         self.status(run)
     }
+    /// 返回某 Run 的可解释资源状态。
     pub fn status(&self, run: crate::Id) -> Result<Status, ResourceError> {
         let claim = self.claims.get(&run).ok_or(ResourceError::Released)?;
         let sample = self

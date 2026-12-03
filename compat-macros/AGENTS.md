@@ -28,7 +28,7 @@ inject(identity=inputs.foo())在prepare求值一次，
 
 quote!内部同样按普通Rust代码分行，重复字段Shape和参数解码生成使用具名片段，不以整行TokenStream隐藏分支和错误路径。调整排版不改变生成的公开契约、字段顺序、方法注入、回执或类型化客户端校验；需通过全工作区宏使用者与动态加载测试
 
-native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host参数注入而非外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定
+native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host 参数由注入提供，不使用外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定
 
 component_interface的portable选项生成完整PortableExport与同语义Client，
 签名使用CallContext/CallEffect/ServiceRef/Callback；宿主私有类型编译拒绝，

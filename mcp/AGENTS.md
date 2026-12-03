@@ -30,7 +30,7 @@ SDK内部使用JSON-RPC，仅限协议边界，宿主组件之间继续传递结
 listChanged先使旧批准失效，再按通知刷新候选；未变化项目保持generation。
 清理先唤醒维护任务的取消等待，撤回注册，再关闭真实会话；端点归零须实测。
 
-用户格式与命令见`../app/MCP.md`；配置Schema由Settings所有者派生。
+用户格式与命令见`doc/app/MCP.md`；配置Schema由Settings所有者派生。
 
 HTTP传输和协议生命周期分别配置，禁止404恢复后重放工具。OAuth采用官方
 PKCE/授权码/refresh，Transport逐发送取token，不使用SDK默认401重放包装。

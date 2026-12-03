@@ -1,4 +1,4 @@
-//! stdio严格帧边缘；协议消息与取消仍交官方SDK，坏帧关闭而非无限等待。
+//! stdio 严格帧边缘；协议消息与取消仍交官方 SDK，坏帧立即关闭连接，等待有明确上限。
 use rmcp::{
     RoleClient,
     service::{RxJsonRpcMessage, TxJsonRpcMessage},

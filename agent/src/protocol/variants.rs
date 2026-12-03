@@ -2,7 +2,7 @@
 // units 是无载荷分支，tuples 将 Rust 单值分支映射为有名字的 wire 字段，
 // records 保留具名多字段分支；三组最终由同一个 wire_enum 生成具名 Dto。
 // 例如 ModelEvent::Text(String) 编码为 agent.model_event/v2 的 Text{text}，
-// 而非由 serde 的外部标签或 JSON 文本推断。未知分支/缺失字段直接拒绝。
+// 身份由显式 DTO 生成；serde 标签与 JSON 文本只在边界解析，未知分支或缺失字段直接拒绝。
 // Error 是普通业务载荷：ModelHttp.status/retry_after_ms 必须无损保留，
 // 才能由 Provider 决定重试；编码失败才是外层 composition_compat::Error。
 use super::*;

@@ -74,7 +74,7 @@ view/isolate/spawn/retire等能力；ctx:kernel()获取通用任务与流等内�
 
 Record/Variant保留名义标签，完整u64不经过double，空列表和null不会混淆。带句柄的数据不能转成普通JSON泄露内部能力编号
 
-组件可通过limits要求instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout。声明不支持相应限制的Backend会在实例化前拒绝，而不是降级执行；宿主对全部脚本强制no_stdout，防止污染终端
+组件可通过limits要求instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout。声明不支持相应限制的Backend会在实例化前拒绝，不会降级执行；宿主对全部脚本强制no_stdout，防止污染终端
 
 agent Lua工具经同一个Backend准备，强制200万指令、2秒、16MiB，关闭JIT、移除危险全局项和print。子脚本继承执行策略；这些是可信代码的合作式限制，不是恶意原生代码隔离沙箱。长寿命状态的指令/时间预算不会自动续期
 

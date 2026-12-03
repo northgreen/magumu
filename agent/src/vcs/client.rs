@@ -110,7 +110,7 @@ impl Client {
     }
 }
 
-/// 在显式应用内创建隔离工作区，复用公开 VCS 接口而非直接调用 Git/JJ。
+/// 在显式应用内创建隔离工作区；通过公开 VCS 接口调用，Git/JJ 由 provider 执行。
 pub async fn create_worktree(
     application: &Application,
     root: &Path,

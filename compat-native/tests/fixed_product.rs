@@ -233,7 +233,7 @@ async fn exercise(path: &std::path::Path, round: usize) {
             Err(Error::InvalidOperation(_))
         ));
     }
-    // 保留同一caller，证明旧业务对象因提供者退役拒绝而非caller关闭
+    // 保留同一 caller，证明旧业务对象因提供者退役拒绝，caller 仍保持打开
     installed.retire().await.unwrap();
     assert!(
         scope

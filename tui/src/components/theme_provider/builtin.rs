@@ -19,7 +19,7 @@ pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
     Ok(theme_from_palette(palette))
 }
 
-/// 将拥有型色表绑定到同一套语义用途；扩展模块复用此映射而非复制业务。
+/// 将拥有型色表绑定到同一套语义用途；扩展模块复用此映射，业务状态仍由扩展持有。
 pub fn theme_from_palette(palette: BTreeMap<String, String>) -> Theme {
     let mut theme = Theme {
         palette,

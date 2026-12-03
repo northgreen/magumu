@@ -197,7 +197,7 @@ pub struct ModelObserver {
 )]
 impl ModelObserver {
     /// Provider 每次额外尝试前调用；用途所有者重新持久预留费用。
-    /// 这属于控制能力，既不发布模型事件，也不清除首事件锁存。
+    /// 这属于控制能力；模型事件与首事件锁存状态保持不变。
     pub async fn admit_retry(&self) -> composition_compat::Result<Result<()>> {
         if self.root_cancel.is_cancelled() || self.cancel.is_cancelled() {
             return Ok(Err(Error::Cancelled));

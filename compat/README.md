@@ -3,7 +3,7 @@
 为 `composition_core` 提供语言无关的组件契约及线程绑定执行适配器
 
 同一Rust组件选择内置或FFI部署的正式接口、能力与装配说明见
-[Rust组件双部署](PORTABLE.md)。这是显式portable边界，不把任意宿主引用跨库传递
+[Rust组件双部署](../doc/compat/PORTABLE.md)。这是显式portable边界，不把任意宿主引用跨库传递
 
 内核继续负责依赖解析、激活代次、资源记账和卸载顺序；兼容层在 Tokio `LocalSet` 上保存语言工厂、可调用句柄和非 Send 逆操作，无需工作线程、子进程或序列化 RPC
 
@@ -105,7 +105,7 @@ usize/isize 固定按 u64/i64 描述，解码时检查本机范围
 保留 undo。运行 `cargo test -p composition_compat -p composition_compat_macros` 可验证
 递归身份、非法派生属性、数值极值、能力拒绝及实际 Runtime 清理
 
-组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](COMPONENTS.md)，可运行 `cargo run -p example --bin components`
+组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](../doc/compat/COMPONENTS.md)，可运行 `cargo run -p example --bin components`
 
 业务装配使用composition_host重导出的derive(Component)：inject字段经ClientBinding生成唯一Dependency描述，install时自动声明并解析；input字段只接收宿主参数。接口宏仍只描述方法，不把依赖/安装/生命周期隐式混进对象调用协议
 

@@ -22,7 +22,7 @@ cargo run -p example --bin dual_components -- builtin
 
 ## 原生模块
 
-独立薄包 [`dual-components-module`](../dual-components-module/) 只选择 `Module::from_component::<Deployment>()`，不定义第二套接口、分派、依赖或 Tokio runtime
+独立薄包 [`dual-components-module`](../dual-components-module) 只选择 `Module::from_component::<Deployment>()`，不定义第二套接口、分派、依赖或 Tokio runtime
 
 Linux，在工作区根执行：
 

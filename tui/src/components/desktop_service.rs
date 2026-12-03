@@ -39,7 +39,7 @@ impl super::registrations::OwnedRegistration for Binding {
         self.owner.identity()
     }
 }
-/// 句柄可能在同一owner再次attach后继续使用，浮窗归当前附着清理，而不是旧句柄快照
+/// 句柄可能在同一 owner 再次 attach 后继续使用；浮窗归当前附着清理，旧句柄快照只用于只读定位
 pub(super) fn temporary_windows(
     registry: &Registry,
     key: &str,

@@ -2,11 +2,11 @@
 
 包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
 
-主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见THEMES.md
+主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见doc/tui/THEMES.md
 
 固定结构化组件接口直接使用具有显式稳定身份的ComponentValue DTO，
 消费拥有型值。Window、Buffer、公开Desktop因视觉选项及返回能力使用v3；
-其余接口以PROTOCOLS.md为准。内部约束见components/AGENTS.md；
+其余接口以doc/tui/PROTOCOLS.md为准。内部约束见components/AGENTS.md；
 终端/监视/默认工作区等接口为v1，Keymap用户文件为严格字段校验的无版本JSONC，
 内部DTO与动作协议仍有版本。Bindings文本入口共用composition_config解析器，
 from_document消费已解析Value；两者均保留默认合成及quit/cancel安全编译检查
@@ -18,7 +18,7 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `../tool-presenter/`：真实只读工具展示、拥有型Document协议与代码着色的共享实现；内置与FFI共用同一生成客户端，TUI保留宿主原生转换与权限目录。`../tool-presenter-module/`只导出完整组件工厂
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
-- `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南MERMAID.md。构建应用时同时构建magumu-diagram-worker并放在可执行文件旁
+- `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南doc/tui/MERMAID.md。构建应用时同时构建magumu-diagram-worker并放在可执行文件旁
 - 协议DTO、校验、figurehead布局及平台限额实现唯一位于`../diagram-worker/`；本crate启用其`component` feature生成稳定ComponentValue描述，独立worker默认不依赖组合内核/agent/TUI
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
 - `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
@@ -50,7 +50,7 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 禁止通过显示文字推断来源。切语言保留正文投影、工具卡、Markdown/高亮/几何缓存，
 只更新含译文的列表与chrome；localization_cache.rs量测12,000行历史的零解析增量。
 外部编辑器Failure保留于DesktopSession::editor_failure，译文外壳包含原始诊断，
-不能转成InvalidTransition字符串。用户说明见../app/LOCALIZATION.md
+不能转成InvalidTransition字符串。用户说明见doc/app/LOCALIZATION.md
 
 Alt+1～Alt+4 将四业务 Buffer 绑定到固定初始会话 Window，保持当前焦点、Tab 和
 布局；目标销毁后提示缺失，detach 保留目标身份。F1～F4
@@ -97,7 +97,7 @@ Ctrl+c捕获时交给内部程序，Alt+x保留全局面板。
 几何完整可见且未被浮窗遮盖才绘制；Dim层下隐藏，文字复制沿附件描述。
 普通扩展须显式取得ui.image_import/v1，向自己已attach的Buffer提交编码字节；
 导入复核owner/revision且没有按任意引用读取Store的接口。公开固定shape未变化。
-图片配置由configuration/images.rs发布，app目录和Reader同源；用户矩阵见app/IMAGES.md
+图片配置由configuration/images.rs发布，app目录和Reader同源；用户矩阵见doc/app/IMAGES.md
 
 滚动上限使用scene保留式文本的实际屏幕行索引；宽字完整折行，不能用字符宽度除以行宽估算。工具正文默认折叠，完整保留结果在工具 Buffer 中。Run 的生成、压缩、工具、等待、完成和失败分别展示，失败不能仅显示为空闲
 

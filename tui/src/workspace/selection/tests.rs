@@ -1,4 +1,4 @@
-//! 真实排版与Window状态回归；复制断言源字节而非终端填充格。
+//! 真实排版与 Window 状态回归；复制断言源字节，终端填充格单独验证。
 use super::*;
 use crate::{
     AppBuffer, framework::*, render::wrapped::WrappedLines, scene::text::Line,

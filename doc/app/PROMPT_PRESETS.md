@@ -9,7 +9,7 @@
 - 项目：已信任项目的 `.magumu/presets/`
 
 角色正文常放在 `prompts/` 并通过 `system_prompt_file` 引用；这两类目录独立。
-应用不会把已有角色文件解析为预设，也不会自动改写用户目录。
+应用不会把已有角色文件解析为预设或自动改写用户目录。
 发布包的 `presets/review.md` 可复制到上述目录作为起点。
 
 ## 文件格式
@@ -28,7 +28,7 @@
 可选 Reader 提供 `textile/rdoc/creole/wiki/mediawiki/rst/asciidoc/adoc/asc/pod`，
 由 `documents.optional_formats` 控制，默认开启。
 Markdown 及其别名使用 YAML 文档头；Org 使用顶部关键字或属性，其他格式使用
-原生属性、字段或注释，详见[格式说明](../document-formats/README.md)。
+原生属性、字段或注释，详见[格式说明](../../document-formats/README.md)。
 各格式均要求 `name`、`description`，可选 `parameters` 声明参数。
 读取时剥离元数据头，保留原格式正文，再按下述规则替换参数。
 

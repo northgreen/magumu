@@ -1,6 +1,6 @@
 # 配置与项目指令
 
-应用采用无版本 JSONC。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
+应用采用无版本 JSONC。本文描述当前格式；配置、会话状态和缓存是三个独立目录
 
 用户配置与 Keymap 接受 `//` 行注释、`/* ... */` 块注释及对象/数组的
 尾随逗号，字符串内的注释符号保持原文。字段类型、重复键及 null 规则保持严格。
@@ -141,7 +141,7 @@ Provider的`api_key_env`与`api_key`互斥。前者为环境变量名，后者�
 秘密表256项/1MiB、来源表256项/2MiB，满额返回`Credential(RegistryFull)`
 并保留旧值以保护迟到日志，已有来源仍可复用；长期运行达到上限须重启。
 完整错误分类、取消回收和脱敏边界见[Provider说明](PROVIDERS.md#凭据来源与首次请求)，
-完整配置见[凭据示例](config.credentials.example.json)。
+完整配置见[凭据示例](../../app/config.credentials.example.json)。
 
 ## 默认角色与内置提示词
 
@@ -481,8 +481,7 @@ magumu config check --config config.json
 Rust和原生FFI还会在加载前核对冻结代码映像摘要，拒绝与发布物不匹配的字节。
 
 文件层合成使用Schema结构：普通对象逐键合成，数组、标量、null和
-oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字段，
-不再由配置加载器硬编码主题组路径。
+oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字段。主题组路径由展示装配决定。
 
 `app/package.sh`及`app/package.ps1`同时导出并安装schema/与reference/。
 打包在复制产物前完成文档生成，失败不安装半份Schema。

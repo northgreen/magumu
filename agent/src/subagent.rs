@@ -44,7 +44,7 @@ impl Settings {
     }
 }
 
-/// 可检视而非全局可调度的内部执行域；恢复只保留事实。
+/// 可检视的内部执行域；全局调度只覆盖显式任务，恢复只保留事实。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Domain {
     /// btw 只读上限由执行层永久收紧。

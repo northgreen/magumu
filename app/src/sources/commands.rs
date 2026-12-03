@@ -1,6 +1,6 @@
 //! 来源命令复用全局命令目录和普通 Buffer；不绕过快捷键/窗口框架。
 //!
-//! 注入 SourceService、命令目录与 Desktop；Buffer 归命令组件而非短调用 Scope
+//! 注入 SourceService、命令目录与 Desktop；Buffer 归命令组件，短调用 Scope 只负责本次调用
 //! 配置状态来自启动清单，指令代次来自 Store；错误时不覆盖旧展示内容
 use super::service::{self, SourceServiceClient};
 use composition_compat::{

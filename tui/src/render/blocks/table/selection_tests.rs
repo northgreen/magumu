@@ -1,4 +1,4 @@
-//! 宽列/窄字段共享源身份，复制读取逻辑row而非排版单元格。
+//! 宽列/窄字段共享源身份，复制读取逻辑 row；排版单元格单独验证。
 use super::*;
 use crate::scene::text::RawSource;
 use crate::workspace::selection as output;

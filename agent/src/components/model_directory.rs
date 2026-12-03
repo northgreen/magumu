@@ -111,7 +111,7 @@ pub async fn ensure(application: &Application) -> Result<()> {
         .map_err(bridge)?;
     Ok(())
 }
-/// 将显式已知别名登记到应用目录；回执归应用根而非临时查询Scope
+/// 将显式已知别名登记到应用目录；回执归应用根，临时查询 Scope 只读目录
 pub async fn declare(application: &Application, alias: &str) -> Result<()> {
     change(application, alias, false).await
 }

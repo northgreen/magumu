@@ -48,7 +48,7 @@ impl ProjectIdentity {
         }
     }
     /// 原始历史的默认worktree域；项目知识的共享范围由宿主显式选择。
-    /// 身份散列不授予权限，也不向模型披露原始路径。
+    /// 身份散列只用于定位；权限校验与原始路径披露由宿主另行控制。
     pub fn workspace(root: &std::path::Path) -> Self {
         let digest = root
             .as_os_str()

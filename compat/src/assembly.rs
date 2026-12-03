@@ -44,7 +44,7 @@ pub struct AssemblyDefinition {
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.factory", version = 1)]
 pub struct AssemblyFactory {
-    /// 后端开放名称，不是语言枚举
+    /// 后端开放名称，独立于语言枚举
     pub backend: String,
     /// 后端协议主版本，必须非零
     #[schemars(range(min = 1))]

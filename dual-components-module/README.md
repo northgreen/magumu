@@ -1,6 +1,6 @@
 # Echo / Greeter 原生模块
 
-共享业务 [`composition_dual_components`](../dual-components/) 的薄 cdylib 封装，只选择完整 `Deployment` 工厂并导出稳定 C ABI v2。没有第二份业务、接口或依赖声明，创建工厂不初始化组件
+共享业务 [`composition_dual_components`](../dual-components) 的薄 cdylib 封装，只选择完整 `Deployment` 工厂并导出稳定 C ABI v2。没有第二份业务、接口或依赖声明，创建工厂不初始化组件
 
 ```sh
 cargo build -p composition_dual_components_module

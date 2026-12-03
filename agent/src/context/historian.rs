@@ -3,7 +3,7 @@
 use super::*;
 use crate::{Compartment, RecoveryError, RecoveryResult, SourcePart};
 
-/// 层预算由宿主给出，最多四层；每层均锚定同一份原文而非摘要的摘要。
+/// 层预算由宿主给出，最多四层；每层均锚定同一份原文。
 #[derive(Clone, composition_compat::ComponentValue)]
 #[component_value(name = "agent.historian_plan", version = 1)]
 pub struct HistorianPlan {

@@ -8,7 +8,7 @@ NativeLibrary::downgrade提供WeakNativeLibrary观察句柄；管理清单保存
 
 - abi.rs：版本2函数表、composition_module_v2入口、临时字节writer及不透明实例；旧v1入口仅用于加载时明确拒绝，不调用
 - wire.rs：严格Serde协议，显式字符串标签、值、能力、请求和响应；Bytes只用MessagePack bin
-- codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见WIRE.md
+- codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见doc/compat-native/WIRE.md
 - codec/strict/：原生边界的map-only读取器。
   ProtocolDecode根及嵌套Capability/Contract/Shape/匿名变体载荷都必须显式走map读取，
   防止Serde缓冲枚举内容后恢复位置数组；共享契约Serde定义变化时同步这里的
@@ -63,7 +63,7 @@ NativeLibrary::downgrade提供WeakNativeLibrary观察句柄；管理清单保存
 
 语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码
 
-无参控制消息使用空结构体变体而非unit，确保Serde的deny_unknown_fields生效；
+无参控制消息使用空结构体变体，不使用 unit 变体，确保Serde的deny_unknown_fields生效；
 Capability.contract和Complete.receipt必须显式存在，不能让Option缺字段静默变成None。
 预扫描须拒绝整数枚举tag，Serde默认identifier会按声明顺序接受整数，不能只依赖rename。
 输入容器在分配键集合前检查剩余节点的最小需求，输出budget逐节点计数且不计map键，

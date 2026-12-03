@@ -17,4 +17,4 @@ revision，再原子提交回退。编译期间的新选择由 CAS 复核保护�
 官方 Catppuccin 色表固定为 v1.8.0，共用宿主 `theme_from_palette` 语义映射；
 `legacy` 定义位于 `src/legacy.rs`。内容组件负责声明高亮组，主题负责赋值。
 新增主题须覆盖注册名称、颜色有效性、实际组件调用及退役清理，验证入口见
-[主题指南](../tui/THEMES.md)。
+[主题指南](../doc/tui/THEMES.md)。

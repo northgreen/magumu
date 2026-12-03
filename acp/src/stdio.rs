@@ -23,6 +23,7 @@ mod unix {
             if raw < 0 {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: raw 是 dup 返回的新描述符，所有权转交 fd。
             let fd = unsafe { OwnedFd::from_raw_fd(raw) };
             // SAFETY: raw is the live duplicate owned by fd; F_GETFL only
             // reads descriptor flags.

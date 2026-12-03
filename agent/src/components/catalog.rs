@@ -1,4 +1,4 @@
-//! 工具目录是独立core服务，注册回执归实际ToolProvider而不是临时查询者
+//! 工具目录是独立core服务；注册回执归实际 ToolProvider，临时查询者只读目录
 use crate::*;
 use composition_compat::{
     Contract, ExportObject, GuestContext, TypedEffect, component_interface,
