@@ -81,13 +81,39 @@ async fn verify_history() {
         .dispatch(InputAction::Snapshot(Box::new(state.clone())))
         .await
         .unwrap();
-    prepare(&desktop).await;
-    let inspect = desktop.inspect().await.unwrap();
+    // 250ms投影预算可在繁忙时取消一次准备；沿原恢复路径等完整正文发布。
+    let inspect =
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                prepare(&desktop).await;
+                let inspect = desktop.inspect().await.unwrap();
+                if inspect.buffers.iter().any(|buffer| {
+                    !buffer.offline && buffer.text.contains("HISTORY_49999")
+                }) {
+                    break inspect;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("长历史必须沿原内容准备路径恢复并完整发布");
     let conversation = inspect
         .buffers
         .iter()
         .find(|buffer| buffer.text.contains("HISTORY_49999"))
-        .unwrap();
+        .unwrap_or_else(|| {
+            panic!(
+                "完整历史未发布：message={:?}，buffers={:?}",
+                inspect.message,
+                inspect
+                    .buffers
+                    .iter()
+                    .map(|buffer| {
+                        (&buffer.title, buffer.text.len(), buffer.offline)
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
     assert!(!conversation.offline, "{}", inspect.message);
     assert!(conversation.text.contains("HISTORY_00000"));
     // 全文读取/搜索不受内部范围边界影响，也没有可见分页插入的空行
