@@ -84,6 +84,15 @@ def run_case(flavor, mode):
             terminal.until(lambda: "/model" in terminal.visible(), "补全候选")
             assert probe(terminal) == before, "Completion不能暗化背景"
             terminal.send("\x1b")
+            terminal.until(
+                lambda: (
+                    "斜杠命令" not in terminal.visible()
+                    and "[edit] Builder" in terminal.visible()
+                ),
+                "候选关闭且编辑焦点恢复后正常退出",
+            )
+            # 提示行可保留旧前缀文案；显式回收按键前缀后退出。
+            terminal.send("\x1b")
             evidence["restored"] = {
                 "probe": probe(terminal),
                 "screen": terminal.visible(),

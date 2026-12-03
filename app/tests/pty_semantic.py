@@ -288,9 +288,18 @@ def semantic_and_git(root, fixture, evidence):
         )
         assert writer["id"] != reader["id"]
         assert writer["session"] != reader["session"]
-        # 明确切换承载会话的Window，然后回到该agent的输入窗口。
-        terminal.send("\x17w\x17w\x1b[1;3B\x17w\x1b[1;3B")
-        terminal.wait_text("SemanticReader · local/chat")
+        # Journal可先于UI发布，先确认新agent已进入可导航的侧栏。
+        terminal.wait_text(f"{reader['id']} {reader['name']}")
+        # navigate_agent仅重绑焦点Window，每次动作均等待真实footer。
+        for keys, mode, agent in (
+            ("\x1b[1;3B", "edit", reader),
+            ("\x17w", "browse", reader),
+            ("\x17w", "browse", writer),
+            ("\x1b[1;3B", "browse", reader),
+            ("\x17w", "edit", reader),
+        ):
+            terminal.send(keys)
+            terminal.wait_text(f"[{mode}] {agent['name']}")
         terminal.submit("retrieve unseen shared project semantic evidence")
         rounds = []
         for index, expected_path in enumerate(

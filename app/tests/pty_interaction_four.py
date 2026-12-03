@@ -165,7 +165,8 @@ else: path.write_text("edited 中文")
                 "-c",
                 "import fcntl,os,sys,termios; fcntl.ioctl(0,termios.TIOCSCTTY,0); os.execv(sys.argv[1],sys.argv[1:])",
                 binary,
-                "--memory",
+                "--journal",
+                str(root / "journal.jsonl"),
                 "--workspace",
                 str(project),
                 "--trust-project",
@@ -405,19 +406,40 @@ else: path.write_text("edited 中文")
                 lambda: not (termios.tcgetattr(slave)[3] & termios.ICANON),
                 "role editor raw restored",
             )
-            # Widen before inspecting the entire quoted slash command and input samples.
+            # 扩宽屏幕，核对完整引用命令及输入样本。
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
             screen.resize(35, 120)
             os.kill(process.pid, signal.SIGWINCH)
             for _ in range(10):
                 pump()
             submit('/prompt:review "门禁 $(touch marker)"')
-            until(
-                lambda: "Confirmed #3" in visible(), "preset creates ordinary user task"
-            )
-            submit("/assign 3 2")
+            until(lambda: len(requests) == 1, "preset actual HTTP received")
             until(lambda: "PRESET_OK" in visible(), "preset actual HTTP model request")
             assert len(requests) == 1, requests
+
+            def preset_completed():
+                path = root / "journal.jsonl"
+                if not path.exists():
+                    return False
+                for line in reversed(path.read_bytes().splitlines()):
+                    try:
+                        snapshot = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    runs = list(snapshot.get("runs", {}).values())
+                    if not runs or runs[0]["state"] != "Completed":
+                        return False
+                    assert len(runs) == 1, snapshot
+                    assert not snapshot["tasks"], snapshot
+                    turns = list(snapshot["turns"].values())
+                    assert len(turns) == 1, snapshot
+                    assert runs[0]["subject"] == {
+                        "ConversationTurn": turns[0]["id"]
+                    }, snapshot
+                    return True
+                return False
+
+            until(preset_completed, "preset ordinary turn completed")
             messages = requests[0]["messages"]
             assert any(
                 m["role"] == "user"
