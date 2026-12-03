@@ -36,6 +36,12 @@ def run(binary, sandbox, args, success=True):
         text=True,
     )
     assert (result.returncode == 0) == success, result.stderr
+    # 每个正常及错误出口分别确认退役，避免后续调用掩盖残留来源。
+    images = sorted(
+        path.name for path in
+        (sandbox / "native-tmp").glob("composition-module-*.so")
+    )
+    assert not images, (args, result.returncode, images, result.stderr)
     return result
 
 
@@ -83,7 +89,15 @@ def main():
         project = sandbox / "project"
         (project / ".git").mkdir(parents=True)
         config = sandbox / "config.json"
-        config.write_text('{"documents":{"optional_formats":true}}', encoding="utf-8")
+        config.write_text(json.dumps({
+            "roles": [{
+                "name": "reader",
+                "system_prompt": "local",
+                "tools": [],
+            }],
+            "providers": [],
+            "documents": {"optional_formats": True},
+        }), encoding="utf-8")
         arguments = [
             "--config",
             str(config),
@@ -125,7 +139,9 @@ def main():
         source.write_bytes(b"\xff")
         run(binary, sandbox, arguments)
         denied = run(binary, sandbox, [*arguments, "--trust-project"], success=False)
-        assert "InvalidEncoding" in denied.stderr, denied.stderr
+        assert "Configuration(" in denied.stderr, denied.stderr
+        assert str(source) + ":1:1 pointer=" in denied.stderr, denied.stderr
+        assert "invalid UTF-8" in denied.stderr, denied.stderr
         source.unlink()
         if hasattr(os, "mkfifo"):
             os.mkfifo(source)
@@ -144,7 +160,8 @@ def main():
             run(binary, sandbox, arguments, success=False)
         finally:
             hidden.rename(module)
-        assert not list((sandbox / "native-tmp").iterdir()), "关闭出口遗留冻结模块映像"
+        remaining = list((sandbox / "native-tmp").iterdir())
+        assert not remaining, [path.name for path in remaining]
         installer.uninstall(prefix)
         assert not binary.exists()
     print("formats CLI + official install/schema/metadata/hash/errors/shutdown: passed")
