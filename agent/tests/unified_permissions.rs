@@ -286,7 +286,9 @@ async fn every_turn_available_entry_is_reviewed_even_with_yolo() {
                             request.tools.iter().all(|tool| tool.name != name)
                         })
                     }));
-                    assert!(snapshot.tools.iter().all(|tool| tool.name != name));
+                    assert!(
+                        snapshot.tools.iter().all(|tool| tool.name != name)
+                    );
                     continue;
                 }
                 assert!(

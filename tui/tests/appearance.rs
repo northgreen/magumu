@@ -28,10 +28,7 @@ async fn verify_first_prepare() {
     let client = start_in_application(
         app.clone(),
         Config::demo(),
-        BTreeMap::from([(
-            "demo".into(),
-            Rc::new(DemoModel) as Rc<dyn Model>,
-        )]),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),
         Snapshot::default(),
@@ -84,7 +81,12 @@ async fn verify_first_prepare() {
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
     let after = statistics::snapshot();
     assert_eq!(
-        (before.content, before.markdown, before.highlight, before.layout),
+        (
+            before.content,
+            before.markdown,
+            before.highlight,
+            before.layout
+        ),
         (after.content, after.markdown, after.highlight, after.layout)
     );
     appearance.reload(&app, &colors.context()).await.unwrap();
