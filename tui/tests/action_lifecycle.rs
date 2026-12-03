@@ -16,6 +16,7 @@ struct Probe {
     calls: Cell<usize>,
     entered: Notify,
     release: Notify,
+    completed: Notify,
 }
 
 async fn setup() -> (Application, Client, DesktopSession, tempfile::TempDir) {
@@ -87,6 +88,7 @@ async fn register_probe(
                                 probe.calls.set(probe.calls.get() + 1);
                                 probe.entered.notify_one();
                                 probe.release.notified().await;
+                                probe.completed.notify_one();
                                 Ok(Effect::read(Value::String(
                                     "外部动作完成".into(),
                                 )))
@@ -166,7 +168,7 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
         .run_until(async {
             let (app, client, desktop, _dir) = setup().await;
             let probe = Rc::new(Probe::default());
-            register_probe(&app, &desktop, probe.clone()).await;
+            let service = register_probe(&app, &desktop, probe.clone()).await;
 
             // 参数与公开版本错误都不能进入真实处理器。
             assert!(
@@ -201,6 +203,7 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
             assert!(key(&desktop, "F2").await.is_err());
             probe.release.notify_one();
             wait_message(&desktop, "外部动作完成").await;
+            probe.completed.notified().await;
             assert_eq!(probe.calls.get(), 1);
             assert!(
                 desktop
@@ -218,16 +221,30 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
             wait_entered(&probe).await;
             key(&desktop, "Ctrl+c").await.unwrap();
             wait_message(&desktop, "已取消动作等待").await;
-            assert!(key(&desktop, "F2").await.is_err());
+            assert!(matches!(
+                key(&desktop, "F2").await,
+                Err(Error::InvalidTransition(message))
+                    if message == "动作仍在收尾"
+            ));
             let retry_message = desktop.inspect().await.unwrap().message;
+            assert!(retry_message.contains("动作仍在收尾"));
             assert_eq!(probe.calls.get(), 2);
             probe.release.notify_one();
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                probe.completed.notified(),
+            )
+            .await
+            .unwrap();
+            // 退役等待真实调用租约完成，再经控制面核验最终反馈。
+            tokio::time::timeout(Duration::from_secs(3), service.retire())
+                .await
+                .unwrap()
+                .unwrap();
             let message = desktop.inspect().await.unwrap().message;
-            assert!(
-                message.contains("已取消动作等待"),
-                "重试后反馈：{retry_message:?}；收尾后反馈：{message:?}"
-            );
+            // 再次按键产生了新的拒重入反馈，迟到结果须保持该最新反馈。
+            assert_eq!(message, retry_message);
+            assert_eq!(probe.calls.get(), 2);
 
             // close等待真实调用收尾；迟到成功提示不能覆盖已取消状态。
             desktop.close().await.unwrap();
