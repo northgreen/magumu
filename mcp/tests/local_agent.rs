@@ -22,6 +22,11 @@ async fn request(socket: &mut TcpStream) -> Value {
             continue;
         };
         let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+        assert_eq!(
+            headers.lines().next(),
+            Some("POST /v1 HTTP/1.1"),
+            "模型请求路径必须与显式endpoint一致"
+        );
         let length: usize = headers
             .lines()
             .find_map(|line| {
@@ -90,10 +95,41 @@ async fn model(listener: TcpListener, deny: bool) {
     } else {
         assert!(text.contains("精确结果😀"));
     }
+    // 从实际发布的完成协议找到wire名称，避免依赖工具目录顺序。
+    let completion: Vec<_> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| {
+            let schema = &tool["function"]["parameters"];
+            schema["required"] == json!(["summary"])
+                && schema["properties"].as_object().is_some_and(|fields| {
+                    fields.len() == 1
+                        && fields["summary"]["type"] == "string"
+                        && fields["summary"]["maxLength"] == 8192
+                })
+        })
+        .collect();
+    assert_eq!(completion.len(), 1, "完成工具必须唯一且保持公开Schema");
+    let completion_name = completion[0]["function"]["name"]
+        .as_str()
+        .expect("实际完成工具必须带wire名称");
+    let arguments = json!({"summary": "本地模型续写完成"}).to_string();
     respond(
         &mut socket,
         json!({"choices": [{
-            "delta": {"content": "本地模型续写完成"}, "finish_reason": "stop"
+            "delta": {
+                "content": "本地模型续写完成",
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "real-mcp-complete",
+                    "function": {
+                        "name": completion_name,
+                        "arguments": arguments
+                    }
+                }]
+            },
+            "finish_reason": "tool_calls"
         }]}),
     )
     .await;
