@@ -139,18 +139,36 @@ proptest! {
         // 失败正文留在原诊断，提醒与桌面仅携带动作身份。
         prop_assert_eq!(&ui.notifications.entries.back().unwrap().label,
             "动作失败：test.action");
-        snapshot.interactions.insert(id, Interaction {
-            id, agent: id, task: id, run: id, lease: 1,
-            kind: InteractionKind::Approval {
-                tool: "fs.read".into(), arguments: serde_json::json!({}),
-            }, answer: None, expired: false,
-        });
+        for request in [id - 1, id] {
+            snapshot.interactions.insert(request, Interaction {
+                id: request, agent: id, task: id, run: id, lease: 1,
+                kind: InteractionKind::Approval {
+                    tool: "fs.read".into(), arguments: serde_json::json!({}),
+                }, answer: None, expired: false,
+            });
+        }
         ui.update(snapshot.clone());
         let count = ui.notifications.entries.len();
         ui.update(snapshot.clone());
         prop_assert_eq!(ui.notifications.entries.len(), count);
+        ui.focus_editor().unwrap();
+        let input = ui.desktop.focused().unwrap();
+        let input_buffer = ui.desktop.window(input).unwrap().buffer;
+        let input_selection = chunks + 2;
+        ui.desktop.viewport_mut(input).unwrap().selection = input_selection;
+        ui.desktop.buffer_mut(input_buffer).unwrap().content.pane
+            .as_mut().unwrap().completion.selected = input_selection;
+        let target = ui.default_view_window.unwrap();
+        prop_assert_ne!(input, target);
         ui.open_notification(Target::Request(id)).unwrap();
-        prop_assert_eq!(ui.view, View::Inbox);
+        let window = ui.desktop.window(target).unwrap();
+        prop_assert_eq!(ui.desktop.buffer(window.buffer).unwrap()
+            .content.kind, crate::workspace::BufferKind::Inbox);
+        prop_assert_eq!(window.viewport.selection, 1);
+        prop_assert_eq!(ui.desktop.focused(), Some(input));
+        prop_assert_eq!(ui.desktop.window(input).unwrap().buffer, input_buffer);
+        prop_assert_eq!(ui.desktop.window(input).unwrap().viewport.selection,
+            input_selection);
         prop_assert!(ui.snapshot.interactions[&id].answer.is_none());
         snapshot.interactions.get_mut(&id).unwrap().expired = true;
         ui.update(snapshot);
@@ -166,6 +184,15 @@ proptest! {
         prop_assert_eq!(ui.desktop.focused(), focus);
         prop_assert!(ui.notification_click(99, 0));
         prop_assert_eq!(ui.desktop.focused(), focus);
+        ui.close_window(target).unwrap();
+        prop_assert!(matches!(
+            ui.open_notification(Target::Request(id - 1)),
+            Err(Error::InvalidTransition(_))
+        ));
+        prop_assert_eq!(ui.desktop.focused(), Some(input));
+        prop_assert_eq!(ui.desktop.window(input).unwrap().buffer, input_buffer);
+        prop_assert_eq!(ui.desktop.window(input).unwrap().viewport.selection,
+            input_selection);
     }
     #[test]
     fn notifications_capacity_is_bounded(count in 33usize..150) {

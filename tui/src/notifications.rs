@@ -246,11 +246,13 @@ impl Ui {
                     })?;
                 self.select_view(View::Inbox)?;
                 self.selected_interaction = index;
-                if let Some(window) = self.desktop.focused()
-                    && let Ok(view) = self.desktop.viewport_mut(window)
-                {
-                    view.selection = index;
-                }
+                let window = self
+                    .default_view_window
+                    .expect("select_view resolved the default window");
+                self.desktop
+                    .viewport_mut(window)
+                    .expect("select_view bound the default window")
+                    .selection = index;
             }
             Target::Action(_) => {}
         }
