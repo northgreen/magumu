@@ -2,6 +2,9 @@
 use super::super::theme_provider;
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 struct Candidate {
     provider: BindingId,
     interface: &'static str,
@@ -44,6 +47,7 @@ impl Appearance {
         {
             return Ok(());
         }
+        let expected_request = self.state.borrow().source_request;
         let modern = app.provider(theme_provider::REVISIONED).await?;
         let (provider, interface) = if modern.is_some() {
             (modern, theme_provider::REVISIONED)
@@ -53,13 +57,23 @@ impl Appearance {
                 theme_provider::INTERFACE,
             )
         };
+        if self.state.borrow().source_request != expected_request {
+            return Ok(());
+        }
         let Some(provider) =
             self.accept_discovery(modern.is_some(), provider, force)
         else {
             return Ok(());
         };
-        self.read_source(app, parent, provider, interface, force)
-            .await
+        self.read_source(
+            app,
+            parent,
+            provider,
+            interface,
+            force,
+            expected_request,
+        )
+        .await
     }
 
     fn accept_discovery(
@@ -98,14 +112,25 @@ impl Appearance {
         provider: BindingId,
         interface: &'static str,
         force: bool,
+        expected_request: u64,
     ) -> Result<()> {
+        let before = self.theme().revision;
         let scope = app
             .scope_in(parent, "ui.theme.read", vec![interface.into()])
             .await?;
-        let before = self.theme().revision;
-        let result = self
-            .read_candidate(app, scope.context(), provider, interface, force)
-            .await;
+        let result = if self.state.borrow().source_request == expected_request {
+            self.read_candidate(
+                app,
+                scope.context(),
+                provider,
+                interface,
+                force,
+                expected_request,
+            )
+            .await
+        } else {
+            Ok(())
+        };
         let cleanup = scope.close().await;
         if let Err(error) = &result {
             // 另一轮已成功发布时，不把旧异步失败写成新主题的故障状态
@@ -123,6 +148,7 @@ impl Appearance {
         provider: BindingId,
         interface: &'static str,
         force: bool,
+        expected_request: u64,
     ) -> Result<()> {
         let object = context.require_object(interface).await?;
         let modern = interface == theme_provider::REVISIONED;
@@ -138,6 +164,9 @@ impl Appearance {
         } else {
             None
         };
+        if self.state.borrow().source_request != expected_request {
+            return Ok(());
+        }
         let Some(request) =
             self.begin_attempt(provider, revision, modern, force)?
         else {

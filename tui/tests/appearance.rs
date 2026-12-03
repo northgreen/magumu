@@ -52,7 +52,7 @@ async fn verify_first_prepare() {
     .unwrap();
     let mut theme = theme_provider::builtin_theme("frappe").unwrap();
     theme.groups.insert(
-        "ui.background".into(),
+        "ui.mode".into(),
         Assignment::Style {
             foreground: None,
             background: Some("red".into()),
@@ -75,9 +75,10 @@ async fn verify_first_prepare() {
     assert!(Arc::ptr_eq(&valid, &appearance.theme()));
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
+    // 状态栏右侧VCS字段叠加ui.mode，验证实际最终使用的语义组。
     assert_eq!(
         terminal.backend().buffer()[(79, 23)].bg,
-        valid.style("ui.background").bg.unwrap()
+        valid.style("ui.mode").bg.unwrap()
     );
     let before = statistics::snapshot();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
