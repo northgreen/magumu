@@ -1,3 +1,6 @@
+#[path = "support/budget_fixture.rs"]
+mod budget_fixture;
+
 use magumu_agent::*;
 use serde_json::json;
 use std::{
@@ -225,35 +228,17 @@ fn in_budget_history(
     tools: &[ToolSpec],
     with_tool: bool,
 ) -> Vec<Message> {
-    let count = if with_tool { 10 } else { 7 };
-    let budget = config.context_limit - config.output_reserve - 512;
-    let mut system = PromptInstructions::for_role(&config.roles[1]);
     let mut runtime =
         runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
-    runtime.workspace = root.display().to_string();
     runtime.provider = "本地组件".into();
-    runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
-    system.bind_runtime(runtime);
-    let mut messages = vec![
-        Message::text("system", system.assemble()),
-        Message::text("user", "<session-history>\n\n</session-history>"),
-        Message::text("user", HISTORY_SINCE_EMPTY),
-        runtime_context_message(&system.render_runtime(
-            "Agent reader role reviewer\nConversationTurn 3 lease 0\n\
-             Current Run ID: 4\nIncoming messages:\n",
-        )),
-    ];
-    messages.extend((0..count).map(|_| Message::text("assistant", "")));
-    let fixed = serde_json::to_vec(&messages).unwrap().len()
-        + serde_json::to_vec(tools).unwrap().len();
-    let history_bytes = (budget * 9 / 10)
-        .checked_sub(fixed)
-        .expect("固定提示词须为完整历史留下空间");
-    let repeats = history_bytes / count / "history ".len();
-    assert!(repeats > 0);
-    (0..count)
-        .map(|_| Message::text("assistant", "history ".repeat(repeats)))
-        .collect()
+    budget_fixture::runtime_history(
+        config,
+        root,
+        &DemoModel,
+        tools,
+        runtime,
+        if with_tool { 10 } else { 7 },
+    )
 }
 
 #[tokio::test]

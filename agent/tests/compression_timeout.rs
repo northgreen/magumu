@@ -1,4 +1,7 @@
 //! 真实 Worker 的候选超时排空、显式回退与摘要检查点发布。
+#[path = "support/budget_fixture.rs"]
+mod budget_fixture;
+
 use magumu_agent::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -110,9 +113,17 @@ async fn scenario() {
             enabled: true,
         },
     );
-    let original = (0..7)
-        .map(|_| Message::text("assistant", "history ".repeat(115)))
-        .collect::<Vec<_>>();
+    let mut runtime =
+        runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+    runtime.provider = "本地组件".into();
+    let original = budget_fixture::runtime_history(
+        &config,
+        root.path(),
+        models["local/foreground"].as_ref(),
+        &[],
+        runtime,
+        7,
+    );
     snapshot.sessions.insert(
         2,
         Session {
@@ -128,6 +139,25 @@ async fn scenario() {
     let (journal, _) = Journal::open(&path).unwrap();
     let client =
         start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let report = client
+        .inspect_context(ContextInspectionRequest {
+            agent: 1,
+            draft: Some("continue\nobserve fallback publication".into()),
+        })
+        .await
+        .unwrap();
+    assert!(report.problem.is_none(), "{:?}", report.problem);
+    let measured = report.tokens.unwrap();
+    assert!(measured > report.input_budget * 4 / 5);
+    assert!(measured <= report.input_budget);
+    let raw = report
+        .request
+        .unwrap()
+        .messages
+        .into_iter()
+        .filter(|message| message.role == "assistant")
+        .collect::<Vec<_>>();
+    assert_eq!(raw, original);
     let turn = client
         .command(Command::SendMessage {
             agent: 1,

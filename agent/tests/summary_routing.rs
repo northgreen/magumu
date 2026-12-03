@@ -1,4 +1,7 @@
 //! 本地HTTP验收独立摘要路由、有限回退和原文持久化。
+#[path = "support/budget_fixture.rs"]
+mod budget_fixture;
+
 use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
@@ -94,34 +97,16 @@ fn seed(root: &std::path::Path, history: Vec<Message>) -> Snapshot {
     snapshot
 }
 
-fn in_budget_history(config: &Config, root: &std::path::Path) -> Vec<Message> {
-    let budget = config.context_limit - config.output_reserve - 512;
-    let mut system = PromptInstructions::for_role(&config.roles[1]);
+fn in_budget_history(
+    config: &Config,
+    root: &std::path::Path,
+    model: &dyn Model,
+) -> Vec<Message> {
     let mut runtime =
         runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
-    runtime.workspace = root.display().to_string();
     runtime.provider = "p".into();
     runtime.model = Some("foreground".into());
-    system.bind_runtime(runtime);
-    let mut messages = vec![
-        Message::text("system", system.assemble()),
-        Message::text("user", "<session-history>\n\n</session-history>"),
-        Message::text("user", HISTORY_SINCE_EMPTY),
-        runtime_context_message(&system.render_runtime(
-            "Agent reader role reviewer\nConversationTurn 3 lease 0\n\
-             Current Run ID: 4\nIncoming messages:\n",
-        )),
-    ];
-    messages.extend((0..7).map(|_| Message::text("assistant", "")));
-    let fixed = serde_json::to_vec(&messages).unwrap().len() + 2;
-    let history_bytes = (budget * 9 / 10)
-        .checked_sub(fixed)
-        .expect("固定提示词须为完整历史留下空间");
-    let repeats = history_bytes / 7 / "history ".len();
-    assert!(repeats > 0);
-    (0..7)
-        .map(|_| Message::text("assistant", "history ".repeat(repeats)))
-        .collect()
+    budget_fixture::runtime_history(config, root, model, &[], runtime, 7)
 }
 
 async fn boot(
@@ -192,7 +177,9 @@ async fn boot(
             (format!("p/{name}"), Rc::new(model) as Rc<dyn Model>)
         })
         .collect::<BTreeMap<_, _>>();
-    let snapshot = seed(root, in_budget_history(&config, root));
+    let history =
+        in_budget_history(&config, root, models["p/foreground"].as_ref());
+    let snapshot = seed(root, history);
     let original = snapshot.sessions[&2].messages.clone();
     let path = root.join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();

@@ -130,13 +130,43 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
         context_tokens: 0,
         context_revision: 0,
     };
-    let original = serde_json::to_string(&session).unwrap();
     let builder = ContextBuilder {
         // 压力针对历史负载；新增固定公共层独立计入硬预算。
         limit: 10000 + RUNTIME_RULES.len(),
         output_reserve: 1000,
         margin: 512,
     };
+    // 旧事故负载保留；按公开 Request 计数补足用户约束，迫使旧工具
+    // 经 2048/512/0 三级回收，最新恢复正文仍拥有硬预算余量。
+    let mut session = session;
+    // 与 ContextBuilder::build 使用同一公开组装入口，计入公共规范
+    // 和角色层；实时尾部及恢复正文也参与完整 Request 基线计数。
+    let mut baseline = vec![
+        Message::text(
+            "system",
+            PromptInstructions::interactive("system").assemble(),
+        ),
+        runtime_context_message("Current Run ID: 4"),
+    ];
+    baseline.extend(session.messages.clone());
+    baseline[4].content.clear();
+    baseline[6].content.clear();
+    let budget = builder.budget().unwrap();
+    let target = budget * 4 / 5 - 64;
+    let fixed = DemoModel.input_tokens(&baseline, &[]).unwrap();
+    let bytes = target
+        .checked_sub(fixed)
+        .expect("恢复正文须为压力约束留下空间")
+        .checked_mul(4)
+        .expect("ASCII 压力负载大小溢出");
+    assert!(bytes <= 1024 * 1024, "压力夹具超过 1MiB 上限");
+    session.messages[0].content.push_str(&"c".repeat(bytes));
+    baseline[2] = session.messages[0].clone();
+    assert!(DemoModel.input_tokens(&baseline, &[]).unwrap() <= target);
+    baseline[4] = session.messages[2].clone();
+    baseline[6] = session.messages[4].clone();
+    assert!(DemoModel.input_tokens(&baseline, &[]).unwrap() > budget);
+    let original = serde_json::to_string(&session).unwrap();
     let (messages, tokens) = builder
         .build(&session, "system", "Current Run ID: 4", &[], &DemoModel)
         .unwrap();

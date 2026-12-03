@@ -1,4 +1,7 @@
 //! 墓碑必须在生成前阻断；捕获真实 Worker 与显式 Historian 的模型请求。
+#[path = "support/budget_fixture.rs"]
+mod budget_fixture;
+
 use magumu_agent::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -107,11 +110,7 @@ async fn exercise(explicit: bool) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("raw.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
-    let snapshot = seed(root.path());
-    let original =
-        serde_json::to_string(&snapshot.sessions[&2].messages).unwrap();
     let (model, requests, server) = http_capture(2).await;
-    let models = BTreeMap::from([("test".into(), model)]);
     let mut config = Config::demo();
     // 固定压缩阈值夹具的规则成本；默认角色模板独立验证。
     config.roles[1].system_prompt = "只读审查，保留来源与原文".into();
@@ -120,8 +119,48 @@ async fn exercise(explicit: bool) {
     config.roles[1].tools = vec!["fs.list".into()];
     config.context_limit = 33000;
     config.output_reserve = 2000;
-    let client =
-        start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let tools = Tools::default();
+    let selected = tools
+        .snapshot()
+        .into_iter()
+        .filter(|tool| config.roles[1].tools.contains(&tool.name))
+        .collect::<Vec<_>>();
+    let mut runtime =
+        runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+    runtime.provider = "本地组件".into();
+    let history = budget_fixture::runtime_history(
+        &config,
+        root.path(),
+        model.as_ref(),
+        &selected,
+        runtime,
+        11,
+    );
+    let mut snapshot = seed(root.path());
+    let session = snapshot.sessions.get_mut(&2).unwrap();
+    session.messages.splice(1.., history);
+    session.recovery = RecoveryState::default();
+    synchronize(session).unwrap();
+    session
+        .recovery
+        .deleted_sources
+        .push(session.recovery.sources[0].reference.message);
+    let original = serde_json::to_string(&session.messages).unwrap();
+    let models = BTreeMap::from([("test".into(), model)]);
+    let client = start(config, models, tools, journal, snapshot).unwrap();
+    if !explicit {
+        let report = client
+            .inspect_context(ContextInspectionRequest {
+                agent: 1,
+                draft: Some("compress\ncapture".into()),
+            })
+            .await
+            .unwrap();
+        assert!(report.problem.is_none(), "{:?}", report.problem);
+        let measured = report.tokens.unwrap();
+        assert!(measured > report.input_budget * 4 / 5);
+        assert!(measured <= report.input_budget);
+    }
     let turn = if explicit {
         client
             .command(Command::Compress { agent: 1 })
@@ -295,6 +334,34 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             let (journal, _) = Journal::open(&path).unwrap();
             let mut snapshot = seed(root.path());
             let session = snapshot.sessions.get_mut(&2).unwrap();
+            let (model, requests, server) = http_capture(3).await;
+            let mut config = Config::demo();
+            config.roles[1].system_prompt = "只读审查，保留来源与原文".into();
+            config.roles[1].tools.clear();
+            let builder = ContextBuilder {
+                // 公共规范计入总预算，保留本例原有的历史负载临界点。
+                limit: 30000 + RUNTIME_RULES.len(),
+                output_reserve: 2000,
+                margin: 512,
+            };
+            // 助手正文自身超过硬预算，旧工具回收后仍触发助手摘录。
+            // 与公共夹具一致按 ASCII/4 生成，再以实际模型计数复核。
+            let mut old_assistant =
+                Message::text("assistant", "OLD_ASSISTANT_BODY ");
+            let fixed = model
+                .input_tokens(std::slice::from_ref(&old_assistant), &[])
+                .unwrap();
+            let target = builder.budget().unwrap() + builder.margin;
+            let bytes = target
+                .checked_sub(fixed)
+                .expect("旧助手压力正文须有正预算")
+                .checked_mul(4)
+                .expect("ASCII 压力正文大小溢出");
+            assert!(
+                old_assistant.content.len() + bytes <= 1024 * 1024,
+                "旧助手压力夹具超过 1MiB 上限"
+            );
+            old_assistant.content.push_str(&"a".repeat(bytes));
             let mut call = Message::text("assistant", "old call");
             call.calls.push(ToolCall {
                 id: "prefix-call".into(),
@@ -310,31 +377,29 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 .to_string(),
             );
             result.call_id = Some("prefix-call".into());
-            session.messages.splice(
-                0..0,
-                [
-                    Message::text(
-                        "assistant",
-                        "OLD_ASSISTANT_BODY ".repeat(5000),
-                    ),
-                    call,
-                    result,
-                ],
+            session.messages.splice(0..0, [old_assistant, call, result]);
+            config.context_limit = builder.limit;
+            config.output_reserve = builder.output_reserve;
+            let mut runtime =
+                runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+            runtime.provider = "本地组件".into();
+            // 前缀助手降级后，后缀仍须达到真实 Worker 的软压缩阈值。
+            // 保持消息数量与绝对来源索引，按实际 Request 生成受限正文。
+            let suffix = budget_fixture::runtime_history(
+                &config,
+                root.path(),
+                model.as_ref(),
+                &[],
+                runtime,
+                11,
             );
+            session.messages.splice(4.., suffix);
             session.recovery = RecoveryState::default();
             synchronize(session).unwrap();
             let deleted = session.recovery.sources[3].reference.message;
             session.recovery.deleted_sources.push(deleted);
             let original = serde_json::to_string(&session.messages).unwrap();
             let original_len = session.messages.len();
-            let (model, requests, server) = http_capture(3).await;
-            let builder = ContextBuilder {
-                // 公共规范计入总预算，保留本例原有的历史负载临界点。
-                limit: 30000 + RUNTIME_RULES.len(),
-                output_reserve: 2000,
-                margin: 512,
-            };
-
             // 触发候选投影；旧实现在此返回 ContextBudgetExceeded。
             let summary = builder
                 .compress(session, model.clone(), CancellationToken::new())
@@ -343,6 +408,10 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 .unwrap();
             assert_eq!((summary.start, summary.end), (4, 11));
             session.summaries.push(summary);
+            let assistant_tokens =
+                model.input_tokens(&session.messages[..1], &[]).unwrap();
+            assert!(assistant_tokens >= target);
+            assert!(assistant_tokens > builder.budget().unwrap());
             let (projected, tokens) = builder
                 .build(session, "system", "", &[], model.as_ref())
                 .unwrap();
@@ -366,17 +435,6 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
 
             // 从无摘要状态启动真实 Worker，验证自动压缩发布与落盘原文。
             session.summaries.clear();
-            let mut config = Config::demo();
-            config.roles[1].system_prompt = "只读审查，保留来源与原文".into();
-            config.context_limit = builder.limit;
-            config.output_reserve = builder.output_reserve;
-            config
-                .roles
-                .iter_mut()
-                .find(|role| role.name == "reviewer")
-                .unwrap()
-                .tools
-                .clear();
             let client = start(
                 config,
                 BTreeMap::from([("test".into(), model)]),
