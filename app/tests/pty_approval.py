@@ -121,6 +121,7 @@ def main(mode="manual"):
                 os.environ.get(
                     "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                 ),
+                "--restrict-project",
                 "--workspace",
                 directory,
                 "--journal",
@@ -132,7 +133,13 @@ def main(mode="manual"):
             stdout=slave,
             stderr=slave,
             preexec_fn=setup,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                "XDG_CONFIG_HOME": str(root / "config-home"),
+                "XDG_STATE_HOME": str(root / "state"),
+                "XDG_CACHE_HOME": str(root / "cache"),
+            },
         )
         output = bytearray()
 
@@ -216,7 +223,14 @@ def main(mode="manual"):
                 else:
                     os.write(master, b"\x1b3")  # Alt+3：收件箱
                     until(lambda: b"INBOX" in output and b"proof.txt" in output)
-                    os.write(master, b"y")
+                    # 固定业务窗口切换保持输入焦点；显式回答精确请求身份。
+                    pending = [
+                        request for request in snapshot()["interactions"].values()
+                        if request["answer"] is None and not request["expired"]
+                    ]
+                    assert len(pending) == 1
+                    command = f'/answer {pending[0]["id"]} allow\r'
+                    os.write(master, command.encode())
             until(
                 lambda: any(
                     t["state"] == "Completed"
