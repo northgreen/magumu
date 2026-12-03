@@ -33,9 +33,16 @@ class Model(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         REQUESTS.append(request)
         messages = request["messages"]
-        last = messages[-1]
-        if len(REQUESTS) == 2 and "READ_SKILL" in last["content"]:
-            tool = next(t["function"]["name"] for t in request["tools"])
+        # 请求可追加运行时数据尾部；按真实用户正文识别这一步。
+        read_requested = any(message["role"] == "user"
+                             and "READ_SKILL" in message["content"]
+                             for message in messages)
+        if len(REQUESTS) == 2 and read_requested:
+            tool = next(
+                t["function"]["name"] for t in request["tools"]
+                if "start_line" in
+                t["function"]["parameters"].get("properties", {})
+            )
             delta = {
                 "tool_calls": [
                     {
@@ -99,6 +106,7 @@ def main():
             "roles": [
                 {
                     "name": "builder",
+                    "mode": "replace",
                     "system_prompt": "ROLE_SKILLS_TEST",
                     "tools": ["fs.read"],
                     "write": False,
@@ -270,16 +278,26 @@ def main():
             assert "PROJECT_BODY_ONLY_ON_READ" not in system
             assert "Hidden metadata" not in system
             task("READ_SKILL", 3)
-            assert "PROJECT_BODY_ONLY_ON_READ" in json.dumps(REQUESTS[2]["messages"])
+            encoded = json.dumps(REQUESTS[2]["messages"])
+            assert "PROJECT_BODY_ONLY_ON_READ" in encoded, [
+                message for message in REQUESTS[2]["messages"]
+                if message["role"] == "tool"
+            ]
             args = " --flag='two words'  trailing  "
             task("/skill use alpha -- " + args, 4)
-            user = REQUESTS[3]["messages"][-2]["content"]
+            user = next(message["content"]
+                        for message in REQUESTS[3]["messages"]
+                        if message["role"] == "user"
+                        and "GLOBAL_BODY_ONLY_ON_USE" in message["content"])
             assert "GLOBAL_BODY_ONLY_ON_USE" in user
             assert args in user and str(skill) in user
             assert "相对路径基准" in user
             task("/skill:alpha pi-args", 5)
-            assert "pi-args" in REQUESTS[4]["messages"][-2]["content"]
-            assert "GLOBAL_BODY_ONLY_ON_USE" in REQUESTS[4]["messages"][-2]["content"]
+            pi_user = next(message["content"]
+                           for message in reversed(REQUESTS[4]["messages"])
+                           if message["role"] == "user"
+                           and "pi-args" in message["content"])
+            assert "GLOBAL_BODY_ONLY_ON_USE" in pi_user
             save(body="BODY_CHANGED_WITHOUT_METADATA")
             command("/skill reload", "generation=2")
             task("AFTER_BODY_RELOAD", 6)
@@ -297,7 +315,9 @@ def main():
             assert REQUESTS[6]["messages"][0]["content"] != system
             assert materialization_epoch() > initial_epoch
             task("/skill:alpha after-reload-args", 8)
-            assert "BODY_CHANGED_WITHOUT_METADATA" in REQUESTS[7]["messages"][-2]["content"]
+            assert any(message["role"] == "user"
+                       and "BODY_CHANGED_WITHOUT_METADATA" in message["content"]
+                       for message in REQUESTS[7]["messages"])
             hidden.unlink()
             command("/skill reload", "generation=4")
             command("/skill:hidden rejected", "命令不存在或已卸载")

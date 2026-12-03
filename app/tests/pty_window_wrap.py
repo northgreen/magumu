@@ -105,6 +105,7 @@ def main():
             process = subprocess.Popen(
                 [
                     os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+                    "--restrict-project",
                     "--config",
                     str(path),
                     "--workspace",
@@ -201,6 +202,8 @@ def main():
 
             try:
                 until(lambda: "MAGUMU" in visible(), "initial")
+                # 普通启动反馈允许终端换行，正文边界检查从首个TUI帧开始。
+                screen.overflows.clear()
                 os.write(master, b"wrap test\r")
                 until(lambda: "WRAP_END" in visible(), "streamed body")
                 # 真实鼠标聚焦会话，再通过框架全局窗口前缀分割同一Buffer。
@@ -210,7 +213,7 @@ def main():
                 release.set()
                 # 模型收尾会重绘状态行；先观察真实终态，再切换VT的列数。
                 until(
-                    lambda: visible().count("本轮执行已完成") == 2,
+                    lambda: visible().count("本轮会话已完成") == 2,
                     "completed before resize",
                 )
                 for columns in [80, 81, 120, 121]:

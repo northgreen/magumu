@@ -81,6 +81,9 @@ def prepare_repository(root):
         "syntax-module/src/lib.rs",
         "vcs-provider/src/lib.rs",
         "vcs-module/src/lib.rs",
+        "document-reader/src/lib.rs",
+        "document-formats/src/lib.rs",
+        "document-formats-module/src/lib.rs",
     ):
         path = root / entry
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +168,7 @@ class PackagePaths(unittest.TestCase):
                 for section in (
                     "agent",
                     "application",
+                    "documents",
                     "keymap",
                     "knowledge",
                     "skills",

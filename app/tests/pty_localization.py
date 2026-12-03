@@ -98,6 +98,7 @@ class Terminal:
         return subprocess.Popen(
             [
                 str(BINARY),
+                "--restrict-project",
                 "--config",
                 str(self.configuration),
                 "--workspace",

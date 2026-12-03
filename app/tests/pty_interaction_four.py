@@ -425,9 +425,17 @@ else: path.write_text("edited 中文")
                 for m in messages
             ), messages
             assert any(
-                m["role"] == "system" and "edited 中文" in m["content"]
+                m["role"] == "system" and "只读规则" in m["content"]
                 for m in messages
             ), messages
+            # 编辑更新角色配置；已发布指令正文保持至显式重载。
+            assert all("edited 中文" not in m["content"]
+                       for m in messages if m["role"] == "system")
+            submit("/editor role reviewer")
+            until(lambda: len(records()) == 7, "role configuration read-back")
+            assert records()[-1]["original"] == "edited 中文"
+            until(lambda: not (termios.tcgetattr(slave)[3] & termios.ICANON),
+                  "role read-back restores raw mode")
             assert all(
                 "审阅 门禁" not in m["content"]
                 for m in messages

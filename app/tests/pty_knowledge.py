@@ -176,6 +176,7 @@ def main():
             journal = root / "history.jsonl"
             command = [
                 str(BINARY),
+                "--restrict-project",
                 "--config",
                 str(path),
                 "--workspace",
@@ -280,7 +281,8 @@ def main():
                     raise AssertionError(("独立reader未创建", visible()))
                 # 磁盘确认可能早于UI Snapshot；先等新agent行，再等切换后的输入标题。
                 until(f"{reader_id} KnowledgeReader")
-                os.write(master, b"\x1b[1;3B")
+                # 会话Window与输入Window独立；先切换实际展示会话，再聚焦编辑器。
+                os.write(master, b"\x17w\x17w\x1b[1;3B\x17w\x1b[1;3B")
                 until("KnowledgeReader · local/fixture")
                 os.write(
                     master,
@@ -297,7 +299,7 @@ def main():
                     "kind": "Knowledge",
                     "detail": "Denied",
                 }, denied
-                os.write(master, b"\x1b[1;3A")
+                os.write(master, b"\x17w\x17w\x1b[1;3A\x17w\x1b[1;3A")
                 until("Builder · local/fixture")
                 os.write(master, b"\x1b[200~expand my persisted original\x1b[201~\r")
                 until("PTY_KNOWLEDGE_RESTORED")

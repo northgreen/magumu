@@ -93,6 +93,8 @@ def run():
                     terminal.until(description)
                     terminal.dismiss()
                     terminal.send("\x03")
+                    terminal.command("/which-key off")
+                    terminal.absent("/which-key off")
                     terminal.send("\x1b[20~")
                     terminal.until("Command palette" if locale == "en-US"
                                    else "命令面板")
@@ -100,11 +102,12 @@ def run():
                     # 同一Buffer按契约保留搜索；开始本轮查询前明确清空旧语言查询。
                     terminal.send("\x7f" * 64)
                     terminal.until(f"{palette} ·  ·")
-                    terminal.send(description)
-                    terminal.until(f"{palette} · {description}")
+                    # F9执行全局动作；斜杠译文已由上面的补全断言覆盖。
+                    action = "ui.which_key.toggle"
+                    terminal.send(action)
+                    terminal.until(f"{palette} · {action}")
                     terminal.send("\r")
                     terminal.absent(palette)
-                    terminal.until("/which-key ")
                     terminal.send("\x03")
                     terminal.send("\x17")
                     terminal.until(hint)

@@ -360,8 +360,29 @@ class Loopback:
         else:
             # /agent创建独立会话；writer的调用不能混入reader的HTTP历史。
             if model == "frontend-semantic" and self.chats[model] == 2:
+                writer_calls = {call["id"] for call in self.calls[model]}
                 self.calls[model] = []
-                assert FACT not in json.dumps(request["messages"]), request
+                # 共享项目事实可由实时知识层注入；writer的原始调用及用户历史隔离。
+                for message in request["messages"]:
+                    assert message.get("tool_call_id") not in writer_calls, (
+                        "reader收到writer工具结果"
+                    )
+                    assert all(
+                        call["id"] not in writer_calls
+                        for call in message.get("tool_calls", [])
+                    ), "reader收到writer工具调用"
+                    if message["role"] == "user":
+                        original = "record a shared project fact and finish"
+                        assert original not in message["content"], (
+                            "reader收到writer原始用户正文",
+                            [
+                                line for value in request["messages"]
+                                for line in
+                                value.get("content", "").splitlines()
+                                if line.startswith("Agent ")
+                                or "Current Run ID:" in line
+                            ],
+                        )
             validate_tool_history(request, self.calls[model])
             index = self.chats[model]
             self.chats[model] += 1

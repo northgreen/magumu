@@ -63,7 +63,7 @@ def run_case(flavor, mode):
             terminal.until(lambda: probe(terminal) != before, "浮窗暗化底层")
             shaded = probe(terminal)
             assert shaded[0] == before[0] and shaded[2] == before[2]
-            assert "┌" in terminal.visible(), "浮窗边框应独立保留"
+            assert "┌" not in terminal.visible(), "命令面板显式使用无外框窗口"
             evidence["dim"] = {
                 "before": before,
                 "shaded": shaded,
@@ -71,6 +71,7 @@ def run_case(flavor, mode):
             }
             terminal.send("\x1b[19~")  # F8：嵌套详情
             terminal.until(lambda: "提示词与工具快照" in terminal.visible(), "嵌套浮窗")
+            assert "┌" in terminal.visible(), "其他浮窗的独立边框保持"
             assert probe(terminal) == shaded, "嵌套浮窗重复暗化"
             terminal.send("\x1b")
             terminal.until(

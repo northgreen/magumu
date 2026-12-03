@@ -125,6 +125,7 @@ def main():
                     os.environ.get(
                         "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                     ),
+                    "--restrict-project",
                     "--config",
                     str(path),
                     "--journal",
@@ -176,8 +177,9 @@ def main():
                 )
                 s = snapshot()
                 assert (
-                    next(iter(s["tasks"].values()))["state"] == "Completed"
+                    next(iter(s["turns"].values()))["state"] == "Completed"
                 ), s.get("notices")
+                assert not s["tasks"], "普通会话不能产生显式Task"
                 assert OBSERVED["projected"], "长工具结果未执行预算投影"
                 assert len(s["tools"]) == 4 and all(
                     t["state"] == "completed" for t in s["tools"]
@@ -185,7 +187,7 @@ def main():
                 until(
                     lambda: (
                         b"FINAL_RESULT_VISIBLE" in visible()
-                        and "本轮执行已完成".encode() in visible()
+                        and "本轮会话已完成".encode() in visible()
                     )
                 )
                 os.write(master, b"\x04")

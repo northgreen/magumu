@@ -91,6 +91,7 @@ def environment(root):
 def headless(binary, root, config, journal=None):
     args = [
         str(binary),
+        "--restrict-project",
         "--workspace",
         str(root),
         "--headless",
@@ -120,6 +121,7 @@ def pty_creation(binary, root, config, journal):
     process = subprocess.Popen(
         [
             str(binary),
+            "--restrict-project",
             "--workspace",
             str(root),
             "--journal",
@@ -265,7 +267,9 @@ def main():
             assert "# 实现者" in REQUESTS[-1]["messages"][0]["content"]
             assert all(request["model"] == "main" for request in REQUESTS)
             # 角色数组整体替换：明确自定义角色与默认reviewer并存。
-            builtin = first["roles"]["reviewer"]
+            builtin = dict(first["roles"]["reviewer"])
+            # Snapshot的可空来源字段须转换为严格配置中的省略字段。
+            assert builtin.pop("system_prompt_file", None) is None
             document["roles"] = [
                 builtin,
                 {

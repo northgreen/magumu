@@ -116,7 +116,12 @@ def main():
                 run_id, run = next(iter(snapshot["runs"].items()))
                 assert source["run"] == int(run_id)
                 assert source["agent"] in [a["id"] for a in snapshot["agents"].values()]
-                assert source["task"] in [t["id"] for t in snapshot["tasks"].values()]
+                # 普通输入关联ConversationTurn，显式任务目录保持空。
+                assert source["subject"] == run["subject"]
+                turn_id = source["subject"]["ConversationTurn"]
+                assert turn_id in [t["id"] for t in snapshot["turns"].values()]
+                assert source["task"] is None
+                assert not snapshot["tasks"]
                 assert source["session"] in [
                     s["id"] for s in snapshot["sessions"].values()
                 ]

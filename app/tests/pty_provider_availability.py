@@ -60,6 +60,7 @@ def run_case(value):
         process = subprocess.Popen(
             [
                 os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+                "--restrict-project",
                 "--config",
                 str(config),
                 "--journal",
@@ -103,19 +104,26 @@ def run_case(value):
         try:
             until(lambda: b"MAGUMU" in output)
             paste("/provider reload disabled")
-            until(lambda: "候选缺少凭据变量" in visible())
+            until(lambda: "当前实例仍可用" in visible())
             paste("/provider list")
-            until(lambda: VARIABLE in visible() and "MissingCredential" in visible())
+            until(lambda: "disabled/model" in visible())
             assert "disabled/model" in visible()
-            # 关闭清单后提交任务，确认调度错误明确且没有创建 Run。
+            # 装配保留惰性来源；首次发送明确报告Credential，保持可交互。
             os.write(master, b"\x1b")
             paste("无模型任务验证")
-            until(lambda: "NoAvailableModel" in visible())
+            failure = "MissingEnvironment" if value is None else "InvalidValue"
+            until(lambda: failure in visible())
             os.write(master, b"\x04")
             until(lambda: process.poll() is not None)
             assert process.wait(timeout=5) == 0
             snapshot = json.loads(journal.read_text().splitlines()[-1])
-            assert not snapshot.get("runs"), snapshot.get("runs")
+            assert snapshot["turns"]
+            assert not snapshot["tasks"]
+            for turn in snapshot["turns"].values():
+                assert turn["state"] == "Failed", turn
+                assert turn["error"] == {
+                    "kind": "Credential", "detail": failure
+                }, turn["error"]
             assert termios.tcgetattr(slave) == original
         finally:
             if process.poll() is None:
@@ -128,9 +136,9 @@ def run_case(value):
 def main():
     for value in [None, "", " \t "]:
         run_case(value)
-    secret_fallback_case()
-    print("provider PTY: missing/empty/blank interactive; zero Runs; terminal restored")
-    print("provider headless: actual fallback HTTP; secret absent from logs and journal")
+    secret_selection_case()
+    print("provider PTY: typed lazy credentials; terminal restored")
+    print("provider headless: missing source; explicit HTTP; secret absent")
 
 
 def isolated_environment(root):
@@ -144,7 +152,7 @@ def isolated_environment(root):
     )
 
 
-def secret_fallback_case():
+def secret_selection_case():
     secret = "provider-headless-secret-sentinel-2026"
     requests = []
 
@@ -198,6 +206,21 @@ def secret_fallback_case():
                 "--config", str(path), "--journal", str(root / "journal.jsonl"),
                 "--workspace", str(root), "--log-dir", str(root / "logs"),
                 "--headless", "--prompt", "probe",
+            ], env=environment, capture_output=True, timeout=20)
+            assert secret.encode() not in result.stdout + result.stderr
+            assert result.returncode != 0
+            failure = json.loads(result.stdout)
+            assert failure["error"] == {
+                "kind": "Credential", "detail": "MissingEnvironment"
+            }, failure
+            assert requests == [], "缺凭据不得隐式改投其他Provider"
+            result = subprocess.run([
+                os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+                "--config", str(path),
+                "--journal", str(root / "selected.jsonl"),
+                "--workspace", str(root),
+                "--log-dir", str(root / "logs-selected"),
+                "--headless", "--model", "available/model", "--prompt", "probe",
             ], env=environment, capture_output=True, timeout=20)
             assert secret.encode() not in result.stdout + result.stderr
             assert result.returncode == 0, (result.stdout, result.stderr)

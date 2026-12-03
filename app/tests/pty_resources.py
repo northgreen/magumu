@@ -162,6 +162,7 @@ def main():
         process = subprocess.Popen(
             [
                 os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+                "--restrict-project",
                 "--workspace",
                 str(workspace),
                 "--journal",
@@ -208,7 +209,14 @@ def main():
             )
             os.write(master, b"\x1b3")
             until(lambda: "INBOX" in vt_text() and tool in vt_text())
-            os.write(master, b"y")
+            pending = [
+                request for request in snapshot()["interactions"].values()
+                if request["kind"].get("Approval", {}).get("tool") == tool
+                and request["answer"] is None and not request["expired"]
+            ]
+            assert len(pending) == 1
+            # 固定Inbox窗口切换保留输入焦点，显式回答当前工具请求。
+            os.write(master, f'/answer {pending[0]["id"]} allow\r'.encode())
             until(lambda: any(i["kind"].get("Approval", {}).get("tool") == tool
                               and i["answer"] == "allow"
                               for i in snapshot().get("interactions", {}).values()))

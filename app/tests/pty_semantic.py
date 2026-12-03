@@ -288,7 +288,9 @@ def semantic_and_git(root, fixture, evidence):
         )
         assert writer["id"] != reader["id"]
         assert writer["session"] != reader["session"]
-        terminal.send("\x1b[1;3B")
+        # 明确切换承载会话的Window，然后回到该agent的输入窗口。
+        terminal.send("\x17w\x17w\x1b[1;3B\x17w\x1b[1;3B")
+        terminal.wait_text("SemanticReader · local/chat")
         terminal.submit("retrieve unseen shared project semantic evidence")
         rounds = []
         for index, expected_path in enumerate(
@@ -315,7 +317,10 @@ def semantic_and_git(root, fixture, evidence):
             "reader_agent": reader["id"],
             "reader_session": reader["session"],
             "writer_completed_before_reader_creation": True,
-            "reader_first_http_contains_fact": False,
+            "reader_first_http_contains_fact": FACT in json.dumps(
+                [body for path, body in fixture.requests if path == "/chat"][2]
+                ["messages"], ensure_ascii=False
+            ),
             "reader_tool_result": FACT,
         }
         evidence["screens"]["cross_agent_search"] = terminal.visible()

@@ -99,12 +99,13 @@ def main():
             terminal.until(
                 lambda: terminal.snapshot()
                 and any(
-                    task["state"] == "Failed"
-                    for task in terminal.snapshot()["tasks"].values()
+                    turn["state"] == "Failed"
+                    for turn in terminal.snapshot()["turns"].values()
                 ),
                 "无模型生成明确失败",
             )
             assert not terminal.snapshot()["runs"]
+            assert not terminal.snapshot()["tasks"]
             terminal.wait_text("NoAvailableModel")
             terminal.close()
             print("PTY无模型配置引导/显式失败/零Run通过")

@@ -115,6 +115,8 @@ def scenario(root, include_missing=True):
     }
     if not include_missing:
         config["providers"] = [config["providers"][1]]
+    # 可用性由发送时验证；联合场景明确选择实际执行的模型。
+    config["default_model"] = "available/model"
     terminal = Terminal(root, project, BINARY, config)
     try:
         terminal.until(
@@ -147,7 +149,7 @@ def scenario(root, include_missing=True):
         assert len(terminal.snapshot()["tools"]) == 1
         terminal.close()
         print(
-            "PTY PASS: missing-provider fallback, role, "
+            "PTY PASS: explicit model selection, role, "
             "absolute paged read, raw history"
         )
     finally:

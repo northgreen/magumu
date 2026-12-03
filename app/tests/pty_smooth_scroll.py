@@ -86,6 +86,7 @@ def run_case(binary, reduced, parent):
         process = subprocess.Popen(
             [
                 binary,
+                "--restrict-project",
                 "--config",
                 str(path),
                 "--keys",
@@ -155,6 +156,7 @@ def run_case(binary, reduced, parent):
 
         try:
             until(lambda: "MAGUMU" in visible(), "initial")
+            screen.overflows.clear()
             os.write(master, b"scroll trajectory\r")
             until(lambda: "SCROLL_END" in visible(), "local model body")
             wait(0.3)
@@ -217,8 +219,8 @@ def run_case(binary, reduced, parent):
                 fcntl.ioctl(slave, termios.TIOCSWINSZ,
                             struct.pack("HHHH", 35, columns, 0, 0))
                 os.kill(process.pid, signal.SIGWINCH)
-                until(lambda: rows()[0].rfind("requests") >= columns - 12,
-                      "resize geometry")
+                until(lambda: screen.buffer[27][columns - 1].data == "─",
+                       "resize geometry")
                 until(lambda: top() == baseline - 30, "resize target")
             wheel(False, 10)
             until(lambda: top() == baseline, "tail after resize")

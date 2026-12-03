@@ -19,6 +19,7 @@ import threading
 import time
 
 import pyte
+from wcwidth import wcswidth
 from fixtures.semantic_pty_support import environment as isolated_environment
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,6 +78,7 @@ class Session:
         self.process = subprocess.Popen(
             [
                 str(BINARY),
+                "--restrict-project",
                 "--config",
                 str(path),
                 "--workspace",
@@ -114,7 +116,12 @@ class Session:
                 pass
 
     def visible(self):
-        return "\n".join(self.screen.display)
+        # 宽字续格的数据为空；直接读取真实单元格，保留原VT坐标。
+        return "\n".join(
+            "".join(self.screen.buffer[y][x].data
+                    for x in range(self.screen.columns))
+            for y in range(self.screen.lines)
+        )
 
     def until(self, check, label):
         deadline = time.monotonic() + 15
@@ -135,6 +142,8 @@ class Session:
     def location(self, token):
         for y, row in self.screen.buffer.items():
             for x in range(self.screen.columns):
+                if not row[x].data:
+                    continue
                 text = "".join(
                     row[column].data for column in range(x, self.screen.columns)
                 )
@@ -144,9 +153,11 @@ class Session:
 
     def drag(self, token, length):
         x, y = self.location(token)
+        width = wcswidth(token[:length])
+        assert width > 0
         self.send(f"\x1b[<0;{x + 1};{y + 1}M")
-        self.send(f"\x1b[<32;{x + length};{y + 1}M")
-        self.send(f"\x1b[<0;{x + length};{y + 1}m")
+        self.send(f"\x1b[<32;{x + width};{y + 1}M")
+        self.send(f"\x1b[<0;{x + width};{y + 1}m")
         return x, y
 
     def copies(self):
@@ -177,7 +188,7 @@ def scenario(root, endpoint, enabled):
         session.until(lambda: "MAGUMU" in session.visible(), "初始画面")
         session.send("生成固定输出\r")
         session.until(lambda: "COPY_ANCHOR" in session.visible(), "本地模型固定输出")
-        session.until(lambda: "本轮执行已完成" in session.visible(), "模型终态")
+        session.until(lambda: "本轮会话已完成" in session.visible(), "模型终态")
         x, y = session.drag("COPY_ANCHOR", len("COPY_ANCHOR"))
         session.until(
             lambda: all(
@@ -225,7 +236,13 @@ def scenario(root, endpoint, enabled):
         session.send("\x1bm")
         session.until(lambda: "应用鼠标选择已启用" in session.visible(), "恢复应用鼠标")
         # 观测一批真实按键的端到端可见响应，不把机器速度设为功能门槛。
-        session.drag("COPY_ANCHOR", 1)
+        x, y = session.drag("COPY_ANCHOR", 2)
+        session.until(lambda: session.screen.buffer[y][x + 1].reverse,
+                      "批量按键前选区已建立")
+        session.send("h")
+        session.until(lambda: session.screen.buffer[y][x].reverse
+                      and not session.screen.buffer[y][x + 1].reverse,
+                      "键盘收缩为单字素选区")
         started = time.monotonic()
         session.send("l" * 8 + "h" * 8 + "y")
         session.until(lambda: len(session.copies()) == 4, "批量选择按键可见完成")
