@@ -324,12 +324,13 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
                 .iter()
                 .any(|command| command.name == "/probe")
         );
-        let before = removed
-            .buffers
-            .iter()
-            .find(|buffer| buffer.title == "命令回调面板")
-            .unwrap()
-            .revision;
+        // 退役释放提供者的唯一窗口租约，零引用面板应随之回收。
+        assert!(
+            removed
+                .buffers
+                .iter()
+                .all(|buffer| { buffer.title != "命令回调面板" })
+        );
         desktop
             .dispatch(InputAction::Key(KeyEvent::new(
                 KeyCode::Char('q'),
@@ -337,18 +338,32 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
             )))
             .await
             .unwrap();
+        let after = desktop.inspect().await.unwrap();
         assert_eq!(
-            desktop
-                .inspect()
-                .await
-                .unwrap()
+            after
                 .buffers
                 .iter()
-                .find(|buffer| buffer.title == "命令回调面板")
-                .unwrap()
-                .revision,
-            before
+                .map(|buffer| (buffer.id, buffer.revision))
+                .collect::<Vec<_>>(),
+            removed
+                .buffers
+                .iter()
+                .map(|buffer| (buffer.id, buffer.revision))
+                .collect::<Vec<_>>()
         );
+        assert!(
+            after
+                .buffers
+                .iter()
+                .all(|buffer| { buffer.title != "命令回调面板" })
+        );
+        assert!(
+            after
+                .commands
+                .iter()
+                .all(|command| command.name != "/probe")
+        );
+        assert!(client.snapshot().await.unwrap().tasks.is_empty());
         desktop.close().await.unwrap();
         client.shutdown().await.unwrap();
         application.shutdown().await.unwrap();
