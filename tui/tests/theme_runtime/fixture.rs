@@ -13,6 +13,8 @@ pub struct Fixture {
     pub app: Application,
     pub client: Client,
     pub desktop: DesktopSession,
+    agent: Id,
+    _workspace: tempfile::TempDir,
 }
 impl Fixture {
     pub async fn mount() -> Self {
@@ -30,6 +32,17 @@ impl Fixture {
             Snapshot::default(),
         )
         .unwrap();
+        // 默认会话窗口在挂载时绑定已有agent，夹具先建立真实会话身份。
+        let workspace = tempfile::tempdir().unwrap();
+        let agent = client
+            .command(Command::CreateAgent {
+                name: "theme".into(),
+                role: "reviewer".into(),
+                model: "demo".into(),
+                workspace: workspace.path().into(),
+            })
+            .await
+            .unwrap();
         let desktop = DesktopSession::mount(&client, Bindings::default())
             .await
             .unwrap();
@@ -49,22 +62,13 @@ impl Fixture {
             app,
             client,
             desktop,
+            agent,
+            _workspace: workspace,
         }
     }
     pub async fn history(&self) {
-        let dir = tempfile::tempdir().unwrap();
-        let id = self
-            .client
-            .command(Command::CreateAgent {
-                name: "theme".into(),
-                role: "reviewer".into(),
-                model: "demo".into(),
-                workspace: dir.path().into(),
-            })
-            .await
-            .unwrap();
         let mut snapshot = self.client.snapshot().await.unwrap();
-        let session = snapshot.agents[&id].session;
+        let session = snapshot.agents[&self.agent].session;
         snapshot.sessions.get_mut(&session).unwrap().messages = vec![
             Message::text(
                 "assistant",

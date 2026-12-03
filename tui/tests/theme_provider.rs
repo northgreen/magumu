@@ -52,6 +52,10 @@ async fn replacing_theme_data_changes_style_without_reexecuting_content_and_bad_
                 .select(appearance.theme().revision, "provider")
                 .await
                 .unwrap();
+            appearance
+                .reload(&app, &desktop.owner_context())
+                .await
+                .unwrap();
             let before = appearance.theme();
             assert!(before.assigned("tool.title"));
             let provider = app
