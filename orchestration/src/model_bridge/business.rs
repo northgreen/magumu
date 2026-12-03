@@ -251,12 +251,5 @@ impl Model for ScriptedModel {
         })
     }
 }
-pub(super) fn wire_name(name: &str) -> String {
-    // Hex encoding is collision-free and conforms to provider function names.
-    format!(
-        "t_{}",
-        name.bytes().map(|b| format!("{b:02x}")).collect::<String>()
-    )
-}
 /// 模型别名到本地能力句柄的集合；生产句柄应复用应用组件配额
 pub type Models = BTreeMap<String, Rc<dyn Model>>;

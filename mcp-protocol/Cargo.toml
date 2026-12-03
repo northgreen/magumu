@@ -12,6 +12,8 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, features = ["runtime"] }
 composition_host.workspace = true
 composition_native = { path = "../compat-native" }
 tokio.workspace = true

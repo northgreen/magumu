@@ -47,13 +47,8 @@ impl ImageImport {
             Some(store) => store,
             None => AttachmentStore::user().map_err(foreign)?,
         };
-        let image = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            store.import(&bytes, source)
-        })
-        .await
-        .map_err(foreign)?
-        .map_err(foreign)?;
+        let image = store.import(&bytes, source).await.map_err(foreign)?;
+        drop(permit);
         let _commit = authority.pin(&caller).await?;
         let document = super::super::document::NativeDocument {
             blocks: crate::images::content_blocks(&[ContentBlock::Image {

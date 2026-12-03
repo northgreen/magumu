@@ -1,4 +1,7 @@
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
+use magumu_tools_provider::FileFailure;
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -129,7 +132,9 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
     async fn scenario() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), "before").unwrap();
-        let tools = Tools::default();
+        let app = Application::new();
+        tool_provider::install(&app, dir.path()).await;
+        let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();
         let scripted = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
             Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
@@ -139,7 +144,8 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
         ]))));
         let journal = dir.path().join("journal.jsonl");
         let (journal_file, snapshot) = Journal::open(&journal).unwrap();
-        let client = start(
+        let client = start_in_application(
+            app.clone(),
             AgentSettings::demo(),
             BTreeMap::from([("test".into(), scripted as Rc<dyn Model>)]),
             tools,
@@ -217,6 +223,7 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
             .await
             .unwrap();
         client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
         let (_, state) = Journal::open(&journal).unwrap();
         assert!(!state.approval.yolo(agent));
         assert_eq!(state.approval.rule_count(agent), 1);
@@ -237,9 +244,12 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
     async fn scenario() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), "before").unwrap();
-        let tools = Tools::default();
+        let app = Application::new();
+        tool_provider::install(&app, dir.path()).await;
+        let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();
-        let client = start(
+        let client = start_in_application(
+            app.clone(),
             AgentSettings::demo(),
             BTreeMap::from([("test".into(), model(patch("a")))]),
             tools,
@@ -318,6 +328,7 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
             0
         );
         client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
     }
 }
 
@@ -328,9 +339,12 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
 
     async fn scenario() {
         let dir = tempfile::tempdir().unwrap();
-        let tools = Tools::default();
+        let app = Application::new();
+        tool_provider::install(&app, dir.path()).await;
+        let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();
-        let client = start(
+        let client = start_in_application(
+            app.clone(),
             AgentSettings::demo(),
             BTreeMap::from([("test".into(), model(patch("../escape")))]),
             tools,
@@ -401,6 +415,7 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
         )));
         assert!(!waiting(&state));
         client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
         let tools = Tools::default();
         let _registrations = tools.builtins().unwrap();
         let client = start(

@@ -1,6 +1,8 @@
 //! 真实组件入口验收：字段拒绝覆盖全部工具及特殊管理分支。
 #[path = "unified_permissions/role_recovery.rs"]
 mod role_recovery;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::{permission::*, *};
 use serde_json::{Value, json};
 use std::{
@@ -408,11 +410,14 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("a"), "before").unwrap();
-            let tools = Tools::default();
+            let app = Application::new();
+            tool_provider::install(&app, dir.path()).await;
+            let tools = Tools::in_application(app.clone());
             let _registrations = tools.builtins().unwrap();
             let mut config = AgentSettings::demo();
             config.permissions = vec![deny("fs.read")];
-            let client = start(
+            let client = start_in_application(
+                app.clone(),
                 config,
                 BTreeMap::from([(
                     "test".into(),
@@ -480,6 +485,7 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
                 }))
             ));
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }

@@ -1,6 +1,8 @@
 //! 独立stdio假Agent经真实执行后端进入会话Turn/Run；模型目录为空。
 #![cfg(unix)]
 mod common;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -335,8 +337,10 @@ async fn official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds() {
 async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let root = tempfile::tempdir().unwrap();
     let application = Application::new();
+    tool_provider::install(&application, root.path()).await;
     application.start().await.unwrap();
     let attachments = AttachmentStore::new(root.path().join("attachments"));
+    attachments.attach(&application).unwrap();
     module_capabilities::attachments::install(
         &application,
         attachments.clone(),
@@ -423,6 +427,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
             .unwrap();
         let image = attachments
             .import(&png.into_inner(), "官方SDK验收".into())
+            .await
             .unwrap();
         vec![ContentBlock::Image { image }]
     } else {

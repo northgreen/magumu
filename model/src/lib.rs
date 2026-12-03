@@ -2,6 +2,7 @@
 #[cfg(test)]
 extern crate self as magumu_model;
 mod attachments;
+pub mod calculation;
 pub mod credentials;
 pub mod discovery;
 pub mod edge;

@@ -35,6 +35,7 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
 [dev-dependencies]
+magumu_model.workspace = true
 magumu_document_formats = { path = "../document-formats" }
 composition_lua.workspace = true
 proptest.workspace = true

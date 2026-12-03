@@ -553,3 +553,6 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
         })
         .await;
 }
+#[path = "../../orchestration/tests/support/managed_http.rs"]
+mod managed_http;
+use managed_http::HttpModel;

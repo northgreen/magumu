@@ -38,7 +38,7 @@ pub struct TokenWeights {
     pub messages: Vec<u64>,
     pub tools: Vec<u64>,
 }
-pub(super) fn weights(request: &Request) -> Result<TokenWeights> {
+pub(crate) fn weights(request: &Request) -> Result<TokenWeights> {
     let input = PreparedInput::from_core(request)?;
     Ok(TokenWeights {
         messages: input

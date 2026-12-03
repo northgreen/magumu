@@ -1,7 +1,10 @@
 //! 真实core工具调用：逐字重建、版本、路径、图片和有界literal检索。
 use magumu_orchestration::*;
+use magumu_tools_provider::FileFailure;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[path = "file_pages/cache.rs"]
 mod cache;
@@ -13,9 +16,10 @@ struct Harness {
     _registrations: Vec<Registration>,
 }
 impl Harness {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Application::new();
+        tool_provider::install(&app, root.path()).await;
         let tools = Tools::in_application(app.clone());
         let store = AttachmentStore::new(root.path().join("attachments"));
         let registrations = tools.builtins_with_attachments(store).unwrap();
@@ -57,7 +61,7 @@ impl Harness {
 async fn pages_reconstruct_unicode_crlf_long_lines_and_exact_line_ranges() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let harness = Harness::new();
+            let harness = Harness::new().await;
             let original = format!("首行\r\n{}\r\n末尾无换行", "  中👨‍👩‍👧‍👦e\u{301}".repeat(4000));
             std::fs::write(harness.root.path().join("text"), &original).unwrap();
             let mut args = json!({"path":"text", "max_bytes":1024, "max_chars":512, "limit":2});
@@ -111,7 +115,7 @@ async fn absolute_paths_versions_invalid_ranges_and_image_conflicts_are_explicit
  {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let harness = Harness::new();
+            let harness = Harness::new().await;
             let path = harness.root.path().join("text");
             std::fs::write(&path, "一\r\n二\n").unwrap();
             let relative = harness.read(json!({"path":"text", "limit":1})).await;
@@ -230,7 +234,7 @@ fn path_normalization_preserves_symlink_semantics_and_classifies_failures() {
 async fn literal_search_pages_are_locatable_and_skip_special_files() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let harness = Harness::new();
+            let harness = Harness::new().await;
             std::fs::create_dir(harness.root.path().join("src")).unwrap();
             let text = "开始\r\nneedle.*\r\n中间\r\nneedle.*\r\n结束\r\n";
             std::fs::write(harness.root.path().join("src/a"), text).unwrap();

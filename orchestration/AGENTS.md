@@ -2,7 +2,7 @@
 
 包名 `magumu_orchestration`，Rust 2024。模型、工具与回调在同一
 Tokio `LocalSet` 和 `composition_host::Application` 中受管执行。
-职责基准：2026-12-03。最小执行内核见 `../agent/AGENTS.md`。
+最小执行内核见 `../agent/AGENTS.md`。
 
 ## 所有权
 
@@ -12,6 +12,8 @@ Tokio `LocalSet` 和 `composition_host::Application` 中受管执行。
 - `context/`、`instructions`、`runtime_prompt`、`prompts/`：投影、物化、压缩、恢复与提示词资源。
 - `journal`、`checkpoint/`：原始业务历史、检查点确认和单写者持久化。
 - `model_bridge/`、`components/`、`protocol/`：旧应用接口与中立模型/工具服务的受管桥及 wire 投影。
+- `lsp/state.rs`：跨 Run 的 LSP 会话、应用级 root Scope 与长期记账能力。
+- `resources/session_ledger`、`session_sampling`、`session_processes`、`session_bridge`：共享进程出生身份、Run 观测关联与受管资源接口。
 - `config/`：角色、调度与上下文策略等外围字段；完整应用 Config 由 app 聚合。
 
 依赖方向为 agent/model/tools-provider/knowledge/host/config。
@@ -49,14 +51,31 @@ YOLO 只替代 Ask。公开 Client 是可信管理 API，模型通过获授工�
 
 模型桥将 ConversationTurn/Task/Subagent 穷尽转换为 model::AuditLink。
 每次首次和重试发送由显式能力执行费用准入；required 审计失败保留发送前/发送后区别及重放限制。
+`model_bridge/service` 调用中立 Factory，适配请求、Observer、取消与错误。
+同步计数通过 `magumu_model::calculation`；`model_bridge/token_estimate` 只适配旧 DTO，
+`components/model_calibration` 只适配 Usage 与终态。算法和快照结构由 model 唯一维护。
 既有 agent.model_request/v3、api.model_client/v6、Adapter/v8、agent.error/v8 等协议身份和指纹保持原合同。
 协议使用类型化 DTO，开放 JSON 仅在明确 Data 字段传递。路径使用 compat::path::PathValue。
+
+## LSP 共享进程与 Run 关联
+
+`lsp/state` 在 `scope_root("lsp.owner", ...)` 中发布长期记账能力并持有会话；
+工具领域的生命周期接口完成进程终止、真实 reap 和核销后，外围关闭 root Scope。
+`tools/provider/capabilities::session_accounting` 经 `session_bridge` 调用同一应用的 core 接口，
+应用级 owner 持续拥有进程，Run 只拥有资源观测关联。
+
+`session_ledger` 以 PID 和出生身份登记进程；关联 Run 时记录累计 CPU 基线，
+观测投影为关联后的 CPU 增量，RSS 只投影给活动关联。release 冻结 CPU 与完整性标记，保留审计事实。
+`session_sampling` 的同一 gate 覆盖采样读取、成功提交及 associate/release 边界；
+提交复核 revision 与出生身份，冲突有界重采样，耗尽返回 `InvalidOperation`，退役返回 `Closed`。
+核销使用登记时捕获的出生身份；await 返回后的本地删除也复核该身份，避免旧 finish 删除复用 PID 的新登记。
 
 ## 配置与文档
 
 app 聚合 Config，各领域 Settings/Schema 唯一声明。外围只持有所需策略设置与能力。
 用户 JSONC 拒绝重复键、未知字段、非法 null、根 version 与 Provider.adapter_version；
 机器 JSON 使用严格入口。Schema、Reader、Catalog 和默认值保持行为一致。
+旧配置类型仅作 wire 投影，Schema 与默认值委托领域所有者。
 
 业务深度文档继续位于 `doc/agent/`；用户入口为 `doc/app/`。
 公开协议命名空间沿用现有身份，源码与测试包使用 `magumu_orchestration`。
@@ -68,10 +87,13 @@ app 聚合 Config，各领域 Settings/Schema 唯一声明。外围只持有所�
 cargo test -p magumu_orchestration --test task_publication
 cargo test -p magumu_orchestration --test task_execution
 cargo test -p magumu_orchestration --test typed_protocol --test page_wire
+cargo test -p magumu_orchestration --lib model_bridge
+cargo test -p magumu_orchestration --lib components::model::calibration
+cargo test -p magumu_orchestration --lib resources::session
+cargo test -p magumu_orchestration --lib tools::provider::capabilities
 ```
 
-按改动选择权限、预算、历史、上下文、模型桥与工具桥回归；
-使用本地回环服务、临时凭据及隔离 Journal。构建由主线程按统一锁协调。
-
-TODO：源码冻结后逐项复核模型/工具桥消费链、旧实现清理、终态 Receipt 屏障、
-Config 字段归属及完整 wire 冻结对照。目录中的临时重导出以领域所有者为最终归属。
+模型桥测试入口包含 DTO 投影与 AfterSend 组合；session 测试入口包含 CPU 基线、release 冻结、
+采样 gate、冲突重试、退役及出生身份；capabilities 测试核验核销期间 PID 重登记的身份保护。
+Linux 专属进程测试须在 Linux 执行。再按改动选择权限、预算、历史、上下文及真实 LSP 跨 Run 回归，
+使用本地回环服务、临时凭据及隔离 Journal。命令是验证入口，结果以实际执行为准；构建由主线程按统一锁协调。

@@ -137,14 +137,16 @@ async fn execute(
                     &endpoint,
                     |meter| async move {
                         send(
-                            &factory.0.http,
-                            &target,
-                            None,
-                            0,
-                            None,
+                            PreparedHttpRequest {
+                                client: &factory.0.http,
+                                endpoint: &target,
+                                body: None,
+                                max_bytes: 0,
+                                key: None,
+                                timeouts: &crate::ModelTimeouts::default(),
+                            },
                             &meter,
                             cancel,
-                            &crate::ModelTimeouts::default(),
                         )
                         .await
                     },
@@ -193,18 +195,20 @@ async fn execute(
                             )?;
                         let key = credentials.get(cancel).await?;
                         let reply = send(
-                            factory
-                                .0
-                                .http_clients
-                                .get(&provider.name)
-                                .expect("Provider连接已冻结"),
-                            &target,
-                            Some(body),
-                            max_bytes,
-                            key.as_deref(),
+                            PreparedHttpRequest {
+                                client: factory
+                                    .0
+                                    .http_clients
+                                    .get(&provider.name)
+                                    .expect("Provider连接已冻结"),
+                                endpoint: &target,
+                                body: Some(body),
+                                max_bytes,
+                                key: key.as_deref(),
+                                timeouts: &provider.timeouts,
+                            },
                             &meter,
                             cancel,
-                            &provider.timeouts,
                         )
                         .await?;
                         if let Some(validator) = validator {
@@ -236,23 +240,34 @@ async fn execute(
     if !matches!(
         &result,
         Err(Error::NetworkAuditBeforeSend | Error::NetworkAuditAfterSend)
-    ) {
-        if let Some(failure) = rejected.borrow_mut().take() {
-            return Err(failure);
-        }
+    ) && let Some(failure) = rejected.borrow_mut().take()
+    {
+        return Err(failure);
     }
     result.map_err(Error::into_call_failure)
 }
-async fn send(
-    client: &reqwest::Client,
-    endpoint: &str,
+struct PreparedHttpRequest<'a> {
+    client: &'a reqwest::Client,
+    endpoint: &'a str,
     body: Option<serde_json::Value>,
     max_bytes: u32,
-    key: Option<&str>,
+    key: Option<&'a str>,
+    timeouts: &'a crate::ModelTimeouts,
+}
+
+async fn send(
+    request: PreparedHttpRequest<'_>,
     meter: &Meter,
     cancel: &CancellationToken,
-    timeouts: &crate::ModelTimeouts,
 ) -> Result<HttpReply> {
+    let PreparedHttpRequest {
+        client,
+        endpoint,
+        body,
+        max_bytes,
+        key,
+        timeouts,
+    } = request;
     let head = body.is_none();
     let request = if let Some(body) = body {
         meter.value(Direction::Request, &body).await;

@@ -68,7 +68,7 @@ impl HttpModel {
         cancel: CancellationToken,
     ) -> Result<()> {
         let owned = self.application.is_none();
-        let app = self.application.unwrap_or_else(Application::new);
+        let app = self.application.unwrap_or_default();
         if owned {
             app.start().await.map_err(bridge)?;
         }

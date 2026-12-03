@@ -3,6 +3,7 @@ mod capabilities;
 use crate::{Application, Error, LocalFuture, Result};
 use crate::{Tool, ToolContext, ToolOutput, ToolSpec};
 pub(crate) use capabilities::{AccountingErrors, session_accounting};
+use composition_compat::ExportObject;
 use composition_compat::portable::CallContext;
 use magumu_tools_provider::capabilities::{ExecutorClient, Invocation};
 use magumu_tools_provider::hosting::{Binding, Factory, FactoryClient};
@@ -29,7 +30,7 @@ pub(crate) async fn factory(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(&interface).await.map_err(bridge)?;
-        FactoryClient::new(object.into(), managed(application, scope.context()))
+        FactoryClient::new(object, managed(application, scope.context()))
             .map_err(bridge)
     }
     .await;
@@ -167,15 +168,19 @@ pub(crate) async fn execute(
         .into_iter()
         .map(|block| match block {
             magumu_agent::content::ContentBlock::Text(text) => {
-                crate::ContentBlock::Text { text }
+                Ok(crate::ContentBlock::Text { text })
             }
             magumu_agent::content::ContentBlock::Image(image) => {
-                crate::ContentBlock::Image {
+                Ok(crate::ContentBlock::Image {
                     image: image.into(),
-                }
+                })
+            }
+            magumu_agent::content::ContentBlock::Reasoning(_)
+            | magumu_agent::content::ContentBlock::Data(_) => {
+                Err(Error::Protocol("工具内容包含旧接口无法表达的块".into()))
             }
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     Ok(ToolOutput { value, content })
 }
 fn invocation(

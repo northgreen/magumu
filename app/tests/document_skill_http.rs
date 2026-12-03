@@ -351,3 +351,6 @@ async fn exercise() {
     server.await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
 }
+#[path = "../../orchestration/tests/support/managed_http.rs"]
+mod managed_http;
+use managed_http::HttpModel;

@@ -105,6 +105,7 @@ pub(super) fn replay(value: &ModelReplay) -> Result<m::Replay> {
     Ok(m::Replay {
         domain: value.domain.clone(),
         value: data(serde_json::json!({
+            "domain": value.domain,
             "items": value.items,
             "summary": value.summary,
         }))?,
@@ -114,23 +115,32 @@ pub(super) fn old_replay(value: &m::Replay) -> Result<ModelReplay> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Body {
+        domain: String,
         items: Vec<serde_json::Value>,
         summary: Vec<String>,
     }
     let body: Body = serde_json::from_value(json(value.value.clone())?)?;
     let replay = ModelReplay {
-        domain: value.domain.clone(),
+        domain: body.domain,
         items: body.items,
         summary: body.summary,
     };
-    replay.validate(&replay.domain)?;
+    replay.validate(&value.domain)?;
     Ok(replay)
 }
 pub(super) fn message(value: &Message) -> Result<k::Message> {
     Ok(k::Message {
         role: value.role.clone(),
-        text: value.content.clone(),
-        content: value.blocks.iter().map(block).collect(),
+        text: if value.call_id.is_some() {
+            String::new()
+        } else {
+            value.content.clone()
+        },
+        content: if value.call_id.is_some() {
+            Vec::new()
+        } else {
+            value.blocks.iter().map(block).collect()
+        },
         calls: value.calls.iter().map(call).collect::<Result<_>>()?,
         // 旧tool正文已含完整可移植回执；call_id显式保存在reply身份。
         replies: value

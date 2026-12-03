@@ -1,6 +1,8 @@
 //! 子角色免确认时，祖先仍须逐层满足确认策略。
 use super::*;
 use std::collections::VecDeque;
+#[path = "../../../test-support/tool_provider.rs"]
+pub(super) mod tool_provider;
 
 pub(super) async fn wait_for(
     client: &Client,
@@ -49,9 +51,14 @@ async fn parent_confirmation_survives_child_opt_out() {
             child_role.name = "writer".into();
             child_role.confirm_write = false;
             config.roles.push(child_role);
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
-            let client = start(
+            let app = Application::new();
+            tool_provider::install(&app, root.path()).await;
+            let tools = Tools::in_application(app.clone());
+            let store = AttachmentStore::new(root.path().join("attachments"));
+            let _registrations =
+                tools.builtins_with_attachments(store).unwrap();
+            let client = start_in_application(
+                app.clone(),
                 config,
                 BTreeMap::from([
                     (
@@ -123,6 +130,7 @@ async fn parent_confirmation_survives_child_opt_out() {
             wait_for(&client, |s| s.agents[&agent].current.is_none()).await;
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }

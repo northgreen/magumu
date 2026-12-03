@@ -86,18 +86,65 @@ fn block(value: &ContentBlock) -> c::ContentBlock {
 }
 fn message(value: &Message) -> Result<c::Message> {
     Ok(c::Message {
-        role: value.role.clone(), text: value.content.clone(), content: value.blocks.iter().map(block).collect(),
-        calls: value.calls.iter().map(|call| Ok(c::Call { id: magumu_agent::InvocationId(call.id.clone()), tool: call.name.clone(), arguments: data(call.arguments.clone())? })).collect::<Result<_>>()?,
-        replies: value.call_id.as_ref().map(|id| c::ToolReply {
-            invocation: magumu_agent::InvocationId(id.clone()),
-            output: Ok(c::ToolOutput { value: Data::String(value.content.clone()), content: value.blocks.iter().map(block).collect() }),
-        }).into_iter().collect(),
-        finish: value.finish.as_ref().map(|finish| m::Finish { reason: match finish.reason {
-            StopReason::Stop => m::StopReason::Stop, StopReason::ToolUse => m::StopReason::ToolUse,
-            StopReason::Length => m::StopReason::Length, StopReason::ContentFilter => m::StopReason::ContentFilter,
-            StopReason::Error => m::StopReason::Error, StopReason::Aborted => m::StopReason::Aborted,
-        }, raw_reason: finish.raw_reason.clone() }),
-        replay: value.replay.as_ref().map(|replay| Ok(m::Replay { domain: replay.domain.clone(), value: data(serde_json::json!({"items": replay.items, "summary": replay.summary}))? })).transpose()?,
+        role: value.role.clone(),
+        text: if value.call_id.is_some() {
+            String::new()
+        } else {
+            value.content.clone()
+        },
+        content: if value.call_id.is_some() {
+            Vec::new()
+        } else {
+            value.blocks.iter().map(block).collect()
+        },
+        calls: value
+            .calls
+            .iter()
+            .map(|call| {
+                Ok(c::Call {
+                    id: magumu_agent::InvocationId(call.id.clone()),
+                    tool: call.name.clone(),
+                    arguments: data(call.arguments.clone())?,
+                })
+            })
+            .collect::<Result<_>>()?,
+        replies: value
+            .call_id
+            .as_ref()
+            .map(|id| c::ToolReply {
+                invocation: magumu_agent::InvocationId(id.clone()),
+                output: Ok(c::ToolOutput {
+                    value: Data::String(value.content.clone()),
+                    content: value.blocks.iter().map(block).collect(),
+                }),
+            })
+            .into_iter()
+            .collect(),
+        finish: value.finish.as_ref().map(|finish| m::Finish {
+            reason: match finish.reason {
+                StopReason::Stop => m::StopReason::Stop,
+                StopReason::ToolUse => m::StopReason::ToolUse,
+                StopReason::Length => m::StopReason::Length,
+                StopReason::ContentFilter => m::StopReason::ContentFilter,
+                StopReason::Error => m::StopReason::Error,
+                StopReason::Aborted => m::StopReason::Aborted,
+            },
+            raw_reason: finish.raw_reason.clone(),
+        }),
+        replay: value
+            .replay
+            .as_ref()
+            .map(|replay| -> Result<m::Replay> {
+                Ok(m::Replay {
+                    domain: replay.domain.clone(),
+                    value: data(serde_json::json!({
+                        "domain": replay.domain,
+                        "items": replay.items,
+                        "summary": replay.summary,
+                    }))?,
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -139,9 +186,11 @@ pub(crate) fn event(value: m::ModelEvent) -> Result<ModelEvent> {
             raw_reason: finish.raw_reason,
         }),
         m::ModelEvent::Replay(replay) => {
+            let replay_domain = replay.domain.clone();
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Body {
+                domain: String,
                 items: Vec<serde_json::Value>,
                 summary: Vec<String>,
             }
@@ -152,11 +201,11 @@ pub(crate) fn event(value: m::ModelEvent) -> Result<ModelEvent> {
                     .map_err(|error| Error::Protocol(error.to_string()))?,
             )?;
             let replay = ModelReplay {
-                domain: replay.domain,
+                domain: body.domain,
                 items: body.items,
                 summary: body.summary,
             };
-            replay.validate(&replay.domain)?;
+            replay.validate(&replay_domain)?;
             ModelEvent::Replay(replay)
         }
     })
@@ -215,10 +264,9 @@ pub(crate) fn neutral_event(
             reasoning: value.reasoning,
         }),
         ModelEvent::Replay(value) => m::ModelEvent::Replay(m::Replay {
-            domain: value.domain,
-            value: data(
-                serde_json::json!({ "items": value.items, "summary": value.summary }),
-            )?,
+            domain: value.domain.clone(),
+            value: data(serde_json::json!({ "domain": value.domain,
+                    "items": value.items, "summary": value.summary }))?,
         }),
         ModelEvent::Finished => m::ModelEvent::Finish(if calls.get() {
             m::Finish::tool_use()

@@ -72,12 +72,8 @@ impl ClipboardBackend {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        // 解码不阻塞LocalSet；返回前等待有界CPU工作完成
-        let image = tokio::task::spawn_blocking(move || {
-            store.import(&bytes, "clipboard".into())
-        })
-        .await
-        .map_err(|_| unavailable("剪贴板图片导入任务失败"))??;
+        // 受管调用留在LocalSet；提供者卸载解码并等待真实工作完成。
+        let image = store.import(&bytes, "clipboard".into()).await?;
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }

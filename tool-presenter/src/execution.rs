@@ -2,6 +2,10 @@
 use composition_compat::{ComponentValue, PortableValue};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+mod wire;
+
 /// 已在业务边界格式化的展示错误；类型分类与用户提示分别保留。
 #[derive(
     Clone,
@@ -22,16 +26,7 @@ pub struct DisplayFailure {
 }
 
 /// 独立于执行领域的只读展示输入，使用独立名义身份。
-#[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    ComponentValue,
-    PortableValue,
-)]
-#[component_value(name = "ui.execution_view", version = 1)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionView {
     /// 原工具注册宿主，缺失时仅允许默认展示。

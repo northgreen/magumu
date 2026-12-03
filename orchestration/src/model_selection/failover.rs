@@ -34,21 +34,6 @@ pub struct AttemptFailure {
     pub timeout_ms: Option<u64>,
 }
 
-impl AttemptFailure {
-    pub(crate) fn from_error(error: &Error) -> Self {
-        let failure = crate::RetryFailure::new(error, false);
-        Self {
-            kind: error.kind().into(),
-            status: failure.http_status,
-            phase: failure.phase,
-            timeout_ms: match error {
-                Error::ModelTimeout { timeout_ms, .. } => Some(*timeout_ms),
-                _ => None,
-            },
-        }
-    }
-}
-
 /// 仅全部实际尝试都是阶段超时、且尚未发布消费者事件时允许转移。
 pub fn eligible(error: &Error) -> bool {
     matches!(error, Error::ProviderExhausted { failures, published: false }
@@ -163,6 +148,19 @@ mod tests {
     use super::*;
     use crate::ModelTimeoutPhase;
 
+    fn attempt_failure(error: &Error) -> AttemptFailure {
+        let failure = crate::RetryFailure::new(error, false);
+        AttemptFailure {
+            kind: error.kind().into(),
+            status: failure.http_status,
+            phase: failure.phase,
+            timeout_ms: match error {
+                Error::ModelTimeout { timeout_ms, .. } => Some(*timeout_ms),
+                _ => None,
+            },
+        }
+    }
+
     #[test]
     fn transferring_projects_portable_history_without_mutating_source_or_tool_links()
      {
@@ -198,7 +196,7 @@ mod tests {
         ]
         .into_iter()
         .map(|phase| {
-            AttemptFailure::from_error(&Error::ModelTimeout {
+            attempt_failure(&Error::ModelTimeout {
                 phase,
                 timeout_ms: 30,
             })
@@ -234,7 +232,7 @@ mod tests {
         ] {
             assert!(!eligible(&error));
             let mut mixed = failures.clone();
-            mixed.push(AttemptFailure::from_error(&error));
+            mixed.push(attempt_failure(&error));
             assert!(!eligible(&Error::ProviderExhausted {
                 failures: mixed,
                 published: false,

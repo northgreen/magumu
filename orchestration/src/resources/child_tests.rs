@@ -1,9 +1,8 @@
 //! 真实短进程跨采样间隙的CPU终态累计与取消回收。
 use super::*;
+use crate::test_tool_provider as tool_provider;
 use crate::*;
 use serde_json::json;
-#[path = "../../../test-support/tool_provider.rs"]
-mod tool_provider;
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "current_thread")]

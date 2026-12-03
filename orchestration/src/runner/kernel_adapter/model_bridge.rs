@@ -110,10 +110,8 @@ impl Adapter {
         }
         // 已接受的Control等待也由其拥有者release并排空。
         let released = subscription.release().await.map_err(convert::bridge);
-        if !control_done {
-            if let Err(error) = waiting.await {
-                failure.get_or_insert(convert::bridge(error));
-            }
+        if !control_done && let Err(error) = waiting.await {
+            failure.get_or_insert(convert::bridge(error));
         }
         if let Err(error) = released {
             failure.get_or_insert(error);

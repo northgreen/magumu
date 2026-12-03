@@ -191,7 +191,7 @@ async fn exercise(
         panic!("模块工具图片必须保留类型化内容");
     };
     assert_eq!((image.width, image.height), (1, 1));
-    assert!(!store.read(image).unwrap().is_empty());
+    assert!(!store.read(image).await.unwrap().is_empty());
     let records = network_audit::Client::new(app.clone())
         .page(0, 100)
         .await

@@ -1,12 +1,13 @@
 # 中立模型领域
 
-包名 `magumu_model`，Rust 2024。职责基准：2026-12-03。
+包名 `magumu_model`，Rust 2024。
 
 ## 职责与依赖
 
 - `settings/`、`model_catalog/`：Model/Provider 字段、默认值、Schema、目录与来源声明的唯一所有者。
 - `service.rs`、`service/`：宏生成的受管模型工厂、计数、Provider 绑定、尝试准入和 HTTP 能力。
 - `transport/`、`edge.rs`：供应商协议编解码与传输边缘。
+- `calculation.rs`、`calculation/calibration.rs`：同步纯计算入口与校准算法；快照、文本计数和权重计算复用本领域实现。
 - `credentials/`、`network_audit/`：有界凭据生命周期及中立网络审计关联。
 - 依赖 agent 中立消息和模型合同、core/compat/host/config；禁止引入 orchestration、tools-provider 或 knowledge 实现依赖。
 
@@ -23,6 +24,11 @@
 日志与错误出口使用脱敏分类。连接、响应头、流空闲超时保留明确阶段和错误类型。
 用量是绝对快照，未知值与零分开；结束原因、部分正文和 replay 保持无损。
 
+`calculation::input/weights/text_tokens` 在同步路径完成计算；`Snapshot`、`Calibration`、`Sample`
+由本领域唯一提供。校准使用实际输入用量，状态随模型服务代次释放。
+外围 `model_bridge/token_estimate` 只转换旧 DTO，`components/model_calibration` 只适配
+Usage 和终态事件；禁止复制算法或快照结构。
+
 配置校验、离线 describe、计数与工厂构造保持离线。
 配置说明从唯一 Schema 导出；字段变更同步 app Catalog、Reader 与配置示例。
 
@@ -30,9 +36,11 @@
 
 ```sh
 cargo test -p magumu_model
+cargo test -p magumu_orchestration --lib model_bridge::dto_tests
+cargo test -p magumu_orchestration --lib components::model::calibration
 ```
 
-测试使用临时凭据和本地回环 HTTP，覆盖取消、超时、协议终态、重试准入、Provider 槽和审计失败。
-构建由主线程按根共享 target 与统一锁协调。
-
-TODO：源码冻结后复核外围桥对 Factory/Admission 的实际消费、Adapter wire 完整投影及重试前后的费用与审计屏障。
+领域测试入口覆盖计算与校准；外围 DTO 和 Usage 适配分别核验快照一致性与事件转换。
+`managed_provider`、`audit_retry`、`http_guards`、`retry_rules`、`cancellation` 集成测试
+使用临时凭据和本地回环 HTTP，核验受管调用、准入、审计、重试与取消。
+验证须以实际执行结果为准；构建由主线程按根共享 target 与统一锁协调。

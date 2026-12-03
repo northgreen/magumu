@@ -143,7 +143,7 @@ pub(crate) fn fixture(
         deferred_workers: vec![],
         finalizing: false,
         snapshot,
-        config: config.agent,
+        config,
         models: BTreeMap::new(),
         available_models: vec![],
         tools,

@@ -13,10 +13,10 @@ mod chat;
 mod chat_parser;
 mod images;
 use chat_parser::SseParser;
+mod http;
 mod replay;
 mod responses;
 pub(crate) mod token_estimate;
-mod transport;
 pub(crate) use replay::ReplayState;
 pub(crate) use responses::ResponsesModel;
 

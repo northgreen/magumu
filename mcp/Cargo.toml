@@ -35,6 +35,8 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, features = ["runtime"] }
 composition_native = { path = "../compat-native" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server"] }

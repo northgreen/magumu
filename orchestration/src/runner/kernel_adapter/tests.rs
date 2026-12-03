@@ -1,4 +1,5 @@
 //! 原生应用行为与内核事实屏障的同一路径验收。
+use super::failure;
 use super::*;
 use crate::*;
 use proptest::prelude::*;

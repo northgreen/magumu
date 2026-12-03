@@ -1,4 +1,4 @@
-use super::service::provider_generate;
+use super::service::{ProviderBindings, provider_generate};
 use crate::*;
 use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{
@@ -273,13 +273,15 @@ impl Fixture {
         .export(&self.app.executor(), self.owner.context())
         .unwrap();
         tokio::task::spawn_local(provider_generate(
-            self.context.clone(),
-            self.owner.context(),
-            self.app.clone(),
-            "audit".into(),
+            ProviderBindings {
+                context: self.context.clone(),
+                caller: self.owner.context(),
+                application: self.app.clone(),
+                provider: "audit".into(),
+                backend: self.backend.clone(),
+            },
             self.factory.clone(),
             "selected".into(),
-            self.backend.clone(),
             request(),
             ObjectRef::new(observer).unwrap(),
         ))

@@ -2,7 +2,7 @@
 mod attempt;
 mod calibration;
 mod control;
-mod counting;
+pub(crate) mod counting;
 pub use counting::{CountingInput, TokenWeights};
 mod discovery;
 mod generate;

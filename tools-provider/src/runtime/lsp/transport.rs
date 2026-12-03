@@ -185,7 +185,7 @@ impl Transport {
             .await
             .map_err(|_| fail(Failure::Shutdown))?;
         self.closed = true;
-        let recorded = match pid {
+        match pid {
             Some(pid) => {
                 AccountingClient::new(
                     self.accounting.object.clone(),
@@ -195,8 +195,7 @@ impl Transport {
                 .await?
             }
             None => Ok(()),
-        };
-        recorded
+        }
     }
 }
 impl Drop for Transport {

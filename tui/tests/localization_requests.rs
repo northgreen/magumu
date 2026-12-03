@@ -1,11 +1,14 @@
 //! 同一Actor冻结上下文在语言切换前后，经受管模型组件发送到真实回环HTTP。
 use magumu_i18n::Locale;
 use magumu_orchestration::*;
+#[path = "../../orchestration/tests/support/managed_http.rs"]
+mod managed_http;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
     localization::{CONTROL, LocaleControlClient},
 };
+use managed_http::HttpModel;
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::{
@@ -64,7 +67,7 @@ async fn check_requests() {
     })
     .unwrap();
     let mut config = magumu_orchestration::AgentSettings::demo();
-    config.agent.runtime_time = Some(std::time::UNIX_EPOCH);
+    config.runtime_time = Some(std::time::UNIX_EPOCH);
     let client = start_in_application(
         app.clone(),
         config,

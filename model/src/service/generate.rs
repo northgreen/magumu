@@ -114,6 +114,10 @@ impl Bound {
             if matches!(&result.result, Err(Error::NetworkAuditAfterSend)) {
                 return Err(Error::NetworkAuditAfterSend.into_call_failure());
             }
+            // begin 失败没有可追加重试决定的审计记录，保留发送前错误。
+            if matches!(&result.result, Err(Error::NetworkAuditBeforeSend)) {
+                return Err(Error::NetworkAuditBeforeSend.into_call_failure());
+            }
             if let Some(error) = result.observer_failure {
                 return Err(error);
             }

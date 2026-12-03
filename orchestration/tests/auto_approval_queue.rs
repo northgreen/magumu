@@ -1,3 +1,5 @@
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use composition_compat::{
     ComponentValue, Contract, Effect, InterfaceId, Method, Object, Shape,
     Value as Wire,
@@ -103,6 +105,7 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 let dir = tempfile::tempdir().unwrap();
                 std::fs::write(dir.path().join("a"), "before").unwrap();
                 let app = Application::new();
+                tool_provider::install(&app, dir.path()).await;
                 let mut config = AgentSettings::demo();
                 if mode == "capability" || mode == "owner" {
                     config.roles[0].tools.retain(|tool| tool != "fs.patch");

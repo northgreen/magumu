@@ -3,6 +3,8 @@ use magumu_orchestration::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 fn png() -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255]));
@@ -168,13 +170,15 @@ pub(crate) async fn scenario_with_config(
     let bytes = png();
     std::fs::write(root.join("image.dat"), &bytes).unwrap();
     let store = AttachmentStore::new(directory.path().join("attachments"));
-    let image = store.import(&bytes, "clipboard".into()).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint =
         format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let server = tokio::task::spawn_local(server(listener, bytes.clone()));
     let app = Application::new();
+    tool_provider::install(&app, directory.path()).await;
+    store.attach(&app).unwrap();
     app.start().await.unwrap();
+    let image = store.import(&bytes, "clipboard".into()).await.unwrap();
     components::adapter::install_builtin_with_attachments(&app, store.clone())
         .await
         .unwrap();
@@ -239,6 +243,7 @@ pub(crate) async fn scenario_with_config(
     assert_eq!(run.output_tokens, 24);
     assert_eq!(run.requests[0].usage.as_ref().unwrap().reasoning, Some(5));
     server.await.unwrap();
+    assert_eq!(store.read(&image).await.unwrap(), bytes);
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();
     drop(client);
@@ -254,7 +259,6 @@ pub(crate) async fn scenario_with_config(
                 .as_ref()
                 .is_some_and(|r| r.summary == ["读取后分析"]))
     );
-    assert_eq!(store.read(&image).unwrap(), bytes);
     assert!(!std::fs::read_to_string(history).unwrap().contains("base64"));
     drop(journal);
 }

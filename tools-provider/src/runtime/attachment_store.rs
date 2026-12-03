@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc, time::Duration};
 
 pub(super) mod decoding;
+#[cfg(test)]
+mod tests;
 
 /// 构造只保存根；磁盘操作在受管服务调用内完成。
 #[derive(Clone, Debug)]
@@ -40,7 +42,16 @@ impl AttachmentStore {
         let store = self.clone();
         TrustedImport(Rc::new(move |_, (bytes, source)| {
             let store = store.clone();
-            Box::pin(async move { Ok(store.import(&bytes.0, source)) })
+            Box::pin(async move {
+                // 仅存储根与拥有型字节跨线程；受管调用等待真实导入完成。
+                Ok(tokio::task::spawn_blocking(move || {
+                    store.import(&bytes.0, source)
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    Err(crate::Error::Io(format!("图片导入任务失败：{error}")))
+                }))
+            })
         }))
     }
     pub fn collector(&self) -> Collector {

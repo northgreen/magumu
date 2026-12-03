@@ -36,13 +36,16 @@ async fn chat_retry_preserves_frozen_request_and_admits_every_send() {
             let requests = server.await.unwrap();
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[0], requests[1]);
-            let events = harness.events.borrow();
-            assert!(events.iter().any(|event| {
-                matches!(event, ModelEvent::Delta(value) if value == &*text)
-            }));
-            assert!(matches!(events.last(), Some(ModelEvent::Finish(finish))
-            if finish.reason == StopReason::Stop));
-            drop(events);
+            {
+                let events = harness.events.borrow();
+                assert!(events.iter().any(|event| {
+                    matches!(event, ModelEvent::Delta(value) if value == &*text)
+                }));
+                assert!(
+                    matches!(events.last(), Some(ModelEvent::Finish(finish))
+                if finish.reason == StopReason::Stop)
+                );
+            }
             harness.close().await;
         })
         .await;
@@ -76,15 +79,18 @@ async fn usage_snapshot_latches_replay_boundary_before_transport_failure() {
             assert_eq!(error.domain, "model");
             assert_eq!(error.code, "ModelTransport");
             assert_eq!(*harness.attempts.borrow(), [1]);
-            let events = harness.events.borrow();
-            assert!(matches!(events.first(), Some(ModelEvent::Usage(usage))
-            if usage.cache_read == Some(0) && usage.cache_write.is_none()));
-            assert!(
-                !events
-                    .iter()
-                    .any(|event| { matches!(event, ModelEvent::Finish(_)) })
-            );
-            drop(events);
+            {
+                let events = harness.events.borrow();
+                assert!(
+                    matches!(events.first(), Some(ModelEvent::Usage(usage))
+                if usage.cache_read == Some(0) && usage.cache_write.is_none())
+                );
+                assert!(
+                    !events.iter().any(|event| {
+                        matches!(event, ModelEvent::Finish(_))
+                    })
+                );
+            }
             server.await.unwrap();
             harness.close().await;
         })
@@ -126,21 +132,24 @@ async fn responses_replay_keeps_items_summary_and_finish_last() {
             ));
             let harness = Harness::new(provider(endpoint, true)).await;
             harness.generate(request(text.to_string())).await.unwrap();
-            let events = harness.events.borrow();
-            let replay = events
-                .iter()
-                .find_map(|event| match event {
-                    ModelEvent::Replay(replay) => Some(replay),
-                    _ => None,
-                })
-                .unwrap();
-            let value = replay.value.clone().into_json().unwrap();
-            assert_eq!(value["items"], items);
-            assert_eq!(value["summary"], serde_json::json!([text]));
-            assert!(!format!("{replay:?}").contains(text.as_ref()));
-            assert!(matches!(events.last(), Some(ModelEvent::Finish(finish))
-            if finish.raw_reason.as_deref() == Some("completed")));
-            drop(events);
+            {
+                let events = harness.events.borrow();
+                let replay = events
+                    .iter()
+                    .find_map(|event| match event {
+                        ModelEvent::Replay(replay) => Some(replay),
+                        _ => None,
+                    })
+                    .unwrap();
+                let value = replay.value.clone().into_json().unwrap();
+                assert_eq!(value["items"], items);
+                assert_eq!(value["summary"], serde_json::json!([text]));
+                assert!(!format!("{replay:?}").contains(text.as_ref()));
+                assert!(
+                    matches!(events.last(), Some(ModelEvent::Finish(finish))
+                if finish.raw_reason.as_deref() == Some("completed"))
+                );
+            }
             server.await.unwrap();
             harness.close().await;
         })

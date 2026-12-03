@@ -124,7 +124,10 @@ fn reply(reply: &content::ToolReply) -> Result<InputMessage> {
     };
     Ok(InputMessage {
         role: "tool".into(),
-        content: value.to_string(),
+        content: match value {
+            Value::String(text) => text,
+            value => value.to_string(),
+        },
         blocks,
         calls: Vec::new(),
         call_id: Some(reply.invocation.0.clone()),

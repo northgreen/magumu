@@ -1,6 +1,8 @@
 //! 自定义附件 owner 的图片必须经真实 Run 到达独立官方 SDK Agent。
 #![cfg(unix)]
 mod common;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -33,15 +35,22 @@ async fn invalid_managed_images_fail_before_external_process_starts() {
 
 async fn scenario(invalid: Option<&str>) {
     let root = tempfile::tempdir().unwrap();
-    let store = AttachmentStore::new(root.path().join("private-attachments"));
+    let attachment_root = root.path().join("private-attachments");
+    let application = Application::new();
+    tool_provider::install(&application, &attachment_root).await;
+    application.start().await.unwrap();
+    let store = AttachmentStore::new(attachment_root.join("attachments"));
+    store.attach(&application).unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(3, 2)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let bytes = png.into_inner();
-    let image = store.import(&bytes, "自定义附件 owner".into()).unwrap();
-    let application = Application::new();
-    application.start().await.unwrap();
+    let image = store
+        .import(&bytes, "自定义附件 owner".into())
+        .await
+        .unwrap();
+    let path = store.root().join(&image.digest);
     module_capabilities::attachments::install(&application, store)
         .await
         .unwrap();
@@ -89,7 +98,6 @@ async fn scenario(invalid: Option<&str>) {
         .await
         .unwrap();
     // 保留有效引用描述，模拟存储损坏；Run 读取字节须保留业务错误。
-    let path = root.path().join("private-attachments").join(&image.digest);
     match invalid {
         Some("缺失") => std::fs::remove_file(&path).unwrap(),
         Some("摘要") => {

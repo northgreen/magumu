@@ -191,20 +191,23 @@ impl Graphics {
         let cell = self.cell;
         let limit = self.settings.preview_pixels;
         let store = self.store.clone();
-        self.worker = Some(tokio::task::spawn_blocking(move || {
-            let results = jobs
-                .into_iter()
-                .map(|(key, (place, id, charge))| {
-                    let entry = match &store {
-                        Some(store) => prepare_from_store(
+        self.worker = Some(tokio::task::spawn_local(async move {
+            let mut results = Vec::with_capacity(jobs.len());
+            for (key, (place, id, charge)) in jobs {
+                let entry = match &store {
+                    Some(store) => {
+                        prepare_from_store(
                             store, &place, id, charge, cell, limit,
-                        ),
-                        None => prepare_image(&place, id, charge, cell, limit),
-                    };
-                    (key, entry)
-                })
-                .collect();
-            if tx.blocking_send(results).is_ok() {
+                        )
+                        .await
+                    }
+                    None => {
+                        prepare_image(&place, id, charge, cell, limit).await
+                    }
+                };
+                results.push((key, entry));
+            }
+            if tx.send(results).await.is_ok() {
                 changed.send_modify(|revision| {
                     *revision = revision.wrapping_add(1)
                 });
@@ -328,7 +331,7 @@ fn estimate(place: &Placement, cell: (u16, u16)) -> usize {
         .saturating_mul(24)
         .saturating_add(4096)
 }
-fn prepare_image(
+async fn prepare_image(
     place: &Placement,
     id: u32,
     charge: usize,
@@ -336,9 +339,9 @@ fn prepare_image(
     limit: u32,
 ) -> Result<Entry, String> {
     let store = AttachmentStore::user().map_err(|error| error.to_string())?;
-    prepare_from_store(&store, place, id, charge, cell, limit)
+    prepare_from_store(&store, place, id, charge, cell, limit).await
 }
-fn prepare_from_store(
+async fn prepare_from_store(
     store: &AttachmentStore,
     place: &Placement,
     id: u32,
@@ -348,7 +351,24 @@ fn prepare_from_store(
 ) -> Result<Entry, String> {
     let bytes = store
         .read(&place.image)
+        .await
         .map_err(|error| error.to_string())?;
+    let area = (place.area.width, place.area.height);
+    // core租约留在LocalSet；单名额工作链等待解码线程退出后再推进。
+    tokio::task::spawn_blocking(move || {
+        prepare_bytes(bytes, area, id, charge, cell, limit)
+    })
+    .await
+    .map_err(|error| format!("图片预览任务失败：{error}"))?
+}
+fn prepare_bytes(
+    bytes: Vec<u8>,
+    area: (u16, u16),
+    id: u32,
+    charge: usize,
+    cell: (u16, u16),
+    limit: u32,
+) -> Result<Entry, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
@@ -358,10 +378,8 @@ fn prepare_from_store(
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|error| error.to_string())?;
-    let width =
-        (u32::from(place.area.width) * u32::from(cell.0)).min(image.width());
-    let height =
-        (u32::from(place.area.height) * u32::from(cell.1)).min(image.height());
+    let width = (u32::from(area.0) * u32::from(cell.0)).min(image.width());
+    let height = (u32::from(area.1) * u32::from(cell.1)).min(image.height());
     let scale = (f64::from(limit) / (f64::from(width) * f64::from(height)))
         .sqrt()
         .min(1.0);

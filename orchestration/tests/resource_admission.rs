@@ -1,6 +1,8 @@
 //! 真实statvfs低于配置保底时的人工确认、YOLO边界与取消。
 use magumu_orchestration::*;
 use serde_json::json;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -41,8 +43,10 @@ async fn scenario(answer: &str) {
     let (journal, recovered) =
         Journal::open(&state.path().join("journal")).unwrap();
     let application = Application::new();
+    tool_provider::install(&application, root.path()).await;
     let tools = Tools::in_application(application.clone());
-    let _registered = tools.builtins().unwrap();
+    let store = AttachmentStore::new(root.path().join("attachments"));
+    let _registered = tools.builtins_with_attachments(store).unwrap();
     let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(
         VecDeque::from([
             Ok(vec![

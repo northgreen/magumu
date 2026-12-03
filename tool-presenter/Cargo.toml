@@ -9,5 +9,8 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
+[dev-dependencies]
+proptest.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

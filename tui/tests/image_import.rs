@@ -5,6 +5,8 @@ use magumu_tui::{
     components::{DesktopClient, DesktopSession, ImageImportClient},
 };
 use std::{collections::BTreeMap, rc::Rc};
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[tokio::test]
 async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
@@ -13,6 +15,7 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
             let root = tempfile::tempdir().unwrap();
             let application = Application::new();
             application.start().await.unwrap();
+            tool_provider::install(&application, root.path()).await;
             let client = start_in_application(
                 application.clone(),
                 magumu_orchestration::AgentSettings::demo(),
@@ -28,7 +31,8 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
             let desktop = DesktopSession::mount(&client, Bindings::default())
                 .await
                 .unwrap();
-            let store = AttachmentStore::new(root.path().join("images"));
+            let store = AttachmentStore::new(root.path().join("attachments"));
+            store.attach(&application).unwrap();
             desktop.configure_attachment_store(store.clone());
             let scope = application
                 .scope(
@@ -72,7 +76,7 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
                 .await
                 .unwrap();
             assert!(new_revision > revision);
-            assert_eq!(store.read(&image).unwrap(), *bytes.get_ref());
+            assert_eq!(store.read(&image).await.unwrap(), *bytes.get_ref());
             assert!(buffer.text().await.unwrap().contains("16×16"));
             assert!(
                 importer

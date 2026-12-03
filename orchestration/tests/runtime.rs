@@ -1,7 +1,10 @@
 #[path = "support/budget_fixture.rs"]
 mod budget_fixture;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 use magumu_orchestration::*;
+use magumu_tools_provider::FileFailure;
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -540,9 +543,12 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
     async fn scenario() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), "hello").unwrap();
-        let tools = Tools::default();
+        let app = Application::new();
+        tool_provider::install(&app, dir.path()).await;
+        let tools = Tools::in_application(app.clone());
         let _regs = tools.builtins().unwrap();
-        let client = start(
+        let client = start_in_application(
+            app.clone(),
             AgentSettings::demo(),
             models(vec![
                 Ok(vec![
@@ -599,6 +605,7 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
             .await
             .unwrap();
         client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
     }
 }
 #[tokio::test]

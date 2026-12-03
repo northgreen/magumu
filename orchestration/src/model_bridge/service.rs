@@ -23,12 +23,11 @@ pub(super) fn failure(value: CallFailure) -> Error {
     if let Some(error) = magumu_model::Failure::from_call_failure(&value) {
         return error.into();
     }
-    if value.domain == "orchestration" {
-        if let Ok(json) = value.payload.as_ref().clone().into_json() {
-            if let Ok(error) = serde_json::from_value(json) {
-                return error;
-            }
-        }
+    if value.domain == "orchestration"
+        && let Ok(json) = value.payload.as_ref().clone().into_json()
+        && let Ok(error) = serde_json::from_value(json)
+    {
+        return error;
     }
     if value.kind == magumu_agent::execution::FailureKind::Cancelled {
         return Error::Cancelled;
@@ -166,6 +165,7 @@ pub(crate) fn attachment_reader(
                 };
                 let result = store
                     .read(&image)
+                    .await
                     .map(composition_compat::Bytes)
                     .map_err(encode_failure);
                 Ok(result)
@@ -200,17 +200,23 @@ pub(super) fn encode_failure(error: Error) -> CallFailure {
     )
 }
 
+#[derive(Clone)]
+pub(crate) struct ProviderBindings {
+    pub context: CallContext,
+    pub caller: GuestContext,
+    pub application: Application,
+    pub provider: String,
+    pub backend: composition_compat::Object,
+}
+
 pub(crate) async fn provider_generate(
-    context: CallContext,
-    caller: GuestContext,
-    application: Application,
-    provider: String,
+    bindings: ProviderBindings,
     factory: ServiceRef<magumu_model::service::ProviderFactory>,
     model: String,
-    backend: composition_compat::Object,
     input: ModelRequest,
     observer: ObjectRef<crate::components::model::ModelObserver>,
 ) -> Result<()> {
+    let context = bindings.context.clone();
     let request = super::dto::request(&input)?;
     let expected = request.clone();
     let mut source = input.audit.clone().unwrap_or_default();
@@ -223,7 +229,7 @@ pub(crate) async fn provider_generate(
     let admitted_audit = attempt_audit.clone();
     let observer = crate::components::model::ModelObserverClient::new(
         observer.object,
-        caller.clone(),
+        bindings.caller.clone(),
     )
     .map_err(bridge)?;
     let admission_observer = observer.clone();
@@ -233,10 +239,10 @@ pub(crate) async fn provider_generate(
                 let observer = admission_observer.clone();
                 let admitted_audit = admitted_audit.clone();
                 Box::pin(async move {
-                    if attempt.ordinal > 1 {
-                        if let Err(error) = observer.admit_retry().await? {
-                            return Ok(Err(encode_failure(error)));
-                        }
+                    if attempt.ordinal > 1
+                        && let Err(error) = observer.admit_retry().await?
+                    {
+                        return Ok(Err(encode_failure(error)));
                     }
                     let mut audit = admitted_audit.borrow_mut();
                     audit.attempt = attempt.ordinal;
@@ -277,9 +283,6 @@ pub(crate) async fn provider_generate(
     )
     .map_err(bridge)?;
     let old_input = input.clone();
-    let old_backend = backend.clone();
-    let old_caller = caller.clone();
-    let local_context = context.clone();
     let delegate = ServiceRef::new(
         context
             .publish(Rc::new(k::Model(Rc::new(
@@ -287,11 +290,7 @@ pub(crate) async fn provider_generate(
                     let expected = expected.clone();
                     let mut input = old_input.clone();
                     input.audit = Some(attempt_audit.borrow().clone());
-                    let backend = old_backend.clone();
-                    let caller = old_caller.clone();
-                    let context = local_context.clone();
-                    let application = application.clone();
-                    let provider = provider.clone();
+                    let bindings = bindings.clone();
                     let wire_events = wire_events.clone();
                     Box::pin(async move {
                         if request != expected {
@@ -302,11 +301,7 @@ pub(crate) async fn provider_generate(
                             )));
                         }
                         invoke_backend(
-                            context,
-                            caller,
-                            application,
-                            provider,
-                            backend,
+                            bindings,
                             input,
                             observer,
                             control,
@@ -419,17 +414,20 @@ impl WireObserver {
     }
 }
 async fn invoke_backend(
-    context: CallContext,
-    caller: GuestContext,
-    application: Application,
-    provider: String,
-    backend: composition_compat::Object,
+    bindings: ProviderBindings,
     input: ModelRequest,
     observer: ServiceRef<k::Observer>,
     control: k::Control,
     pending: Rc<std::cell::RefCell<Option<ModelEvent>>>,
 ) -> composition_compat::Result<magumu_agent::execution::CallResult<()>> {
     use composition_compat::ExportObject;
+    let ProviderBindings {
+        context,
+        caller,
+        application,
+        provider,
+        backend,
+    } = bindings;
     let scope = application
         .scope_in(&caller, "provider.attempt", vec![])
         .await?;

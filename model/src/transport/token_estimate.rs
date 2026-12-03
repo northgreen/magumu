@@ -32,7 +32,7 @@ fn is_chinese(ch: char) -> bool {
 }
 
 /// 只保存固定大小摘要与计数；校准缓存持有此值，正文归原请求所有。
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Input {
     pub(crate) base: usize,
     pub(crate) items: Vec<([u8; 32], usize)>,
@@ -60,6 +60,10 @@ fn content_units(value: &Value) -> usize {
     }
 }
 impl Input {
+    /// Uncalibrated portable cost of this frozen snapshot.
+    pub fn base(&self) -> usize {
+        self.base
+    }
     pub(crate) fn encoded(
         messages: Vec<Value>,
         tools: Vec<Value>,

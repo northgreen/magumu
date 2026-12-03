@@ -77,27 +77,6 @@ impl ExternalChild {
     }
 }
 
-/// 等待并回收真实工具进程；终态事实与scope清理都在结果交付前完成。
-pub(crate) async fn wait_child(
-    application: &crate::Application,
-    run: crate::Id,
-    child: &mut tokio::process::Child,
-) -> crate::Result<std::process::ExitStatus> {
-    let pid = child.id();
-    let cpu = match pid {
-        Some(pid) => terminal_cpu(pid).await,
-        None => None,
-    };
-    // 即使记账失败也先排空真实子进程，保留已接受执行的回收义务。
-    let status = child.wait().await;
-    let recorded = match pid {
-        Some(pid) => record(application, run, pid, cpu).await,
-        None => Ok(()),
-    };
-    let status = status?;
-    recorded?;
-    Ok(status)
-}
 pub(crate) async fn record(
     application: &crate::Application,
     run: crate::Id,

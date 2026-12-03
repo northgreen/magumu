@@ -238,3 +238,6 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
         })
         .await;
 }
+#[path = "../../orchestration/tests/support/managed_http.rs"]
+mod managed_http;
+use managed_http::HttpModel;

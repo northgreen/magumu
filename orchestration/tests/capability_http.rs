@@ -2,6 +2,8 @@
 use magumu_orchestration::*;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 async fn request(socket: &mut tokio::net::TcpStream) -> Value {
     let mut bytes = Vec::new();
@@ -129,10 +131,13 @@ async fn group_read_executes_and_readonly_role_rejects_write_over_real_http() {
                 let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
                 let server = tokio::task::spawn_local(model(listener));
                 let app = Application::new();
+                tool_provider::install(&app, root.path()).await;
                 app.start().await.unwrap();
+                let store =
+                    AttachmentStore::new(root.path().join("attachments"));
                 components::adapter::install_builtin_with_attachments(
                     &app,
-                    AttachmentStore::new(root.path().join("attachments")),
+                    store.clone(),
                 )
                 .await
                 .unwrap();
@@ -150,7 +155,8 @@ async fn group_read_executes_and_readonly_role_rejects_write_over_real_http() {
                 config.roles[1].tools.clear();
                 config.roles[1].capabilities = vec!["builtin.read".into(), "builtin.write".into()];
                 let tools = Tools::in_application(app.clone());
-                let _registrations = tools.builtins().unwrap();
+                let _registrations =
+                    tools.builtins_with_attachments(store).unwrap();
                 let path = root.path().join("history");
                 let (journal, snapshot) = Journal::open(&path).unwrap();
                 let client =

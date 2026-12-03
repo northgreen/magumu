@@ -3,6 +3,8 @@ use magumu_orchestration::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 async fn request(socket: &mut tokio::net::TcpStream) -> Value {
     let mut bytes = Vec::new();
@@ -140,6 +142,7 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
             let server =
                 tokio::task::spawn_local(server(listener, original.clone()));
             let app = Application::new();
+            tool_provider::install(&app, root.path()).await;
             app.start().await.unwrap();
             let store = AttachmentStore::new(root.path().join("attachments"));
             components::adapter::install_builtin_with_attachments(

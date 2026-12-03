@@ -4,7 +4,7 @@ use super::*;
 async fn indexed_reads_track_rewrites_truncation_replacement_and_ranges() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let harness = Harness::new();
+            let harness = Harness::new().await;
             let path = harness.root.path().join("indexed");
             let seed = harness.root.path().to_string_lossy();
             let line = format!("{seed} 中e\u{301}👨‍👩‍👧‍👦\r\n");
@@ -68,7 +68,7 @@ async fn indexed_reads_track_rewrites_truncation_replacement_and_ranges() {
 async fn cached_positions_still_require_request_authorization() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let harness = Harness::new();
+            let harness = Harness::new().await;
             let content = format!("{}\n", harness.root.path().display());
             std::fs::write(
                 harness.root.path().join("text"),

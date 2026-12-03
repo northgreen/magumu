@@ -1,5 +1,6 @@
 //! 审查固定事故：模型交接保存拒绝，角色刷新匹配错误关闭待批准调用。
 use magumu_orchestration::*;
+use magumu_tools_provider::FileFailure;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::{

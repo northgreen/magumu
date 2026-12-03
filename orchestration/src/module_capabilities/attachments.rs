@@ -46,7 +46,9 @@ pub async fn install(
     application: &crate::Application,
     store: AttachmentStore,
 ) -> composition_compat::Result<()> {
-    store.attach(application).map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    store.attach(application).map_err(|error| {
+        composition_compat::Error::Script(error.to_string())
+    })?;
     application
         .install::<Attachments>(AttachmentsInputs { store })
         .await?;

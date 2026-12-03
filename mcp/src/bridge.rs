@@ -760,7 +760,9 @@ impl Tool for RemoteTool {
             crate::output::convert(result, |bytes| {
                 let store = store.clone();
                 let server = server.clone();
-                async move { store.import(&bytes, format!("MCP:{server}")) }
+                async move {
+                    store.import(&bytes, format!("MCP:{server}")).await
+                }
             })
             .await
         })

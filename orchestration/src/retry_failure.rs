@@ -50,11 +50,6 @@ impl<'a> RetryFailure<'a> {
         }
         value
     }
-    pub(crate) fn eligible(&self) -> bool {
-        !self.published
-            && (self.phase.is_some()
-                || self.http_status.is_some_and(retry_http_status))
-    }
 }
 impl std::fmt::Debug for RetryFailure<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -71,86 +66,4 @@ pub(crate) fn valid_code(code: &str) -> bool {
 }
 fn code_byte(value: u8) -> bool {
     value.is_ascii_alphanumeric() || matches!(value, b'_' | b'-' | b'.' | b':')
-}
-pub(crate) fn retry_http_status(status: u16) -> bool {
-    (400..=599).contains(&status) && !matches!(status, 401 | 403)
-}
-
-/// 只读取完整、受限 JSON 对象；非 JSON 或截断响应使用固定错误说明。
-/// error.code 须为严格字符串；正文中的伪字段没有结构化身份。
-pub(crate) fn http_detail(
-    body: &[u8],
-    key: Option<&str>,
-) -> (Option<String>, String) {
-    let parsed = (body.len() < 8192)
-        .then(|| serde_json::from_slice::<HttpEnvelope>(body).ok())
-        .flatten();
-    let code = parsed
-        .as_ref()
-        .and_then(|v| v.error.as_ref()?.code.as_str())
-        .filter(|v| valid_code(v))
-        .filter(|v| key.is_none_or(|key| key.is_empty() || !v.contains(key)))
-        .filter(|v| crate::credentials::redact(v) == *v)
-        .map(str::to_owned);
-    let detail = parsed.as_ref().and_then(|v| {
-        v.error
-            .as_ref()
-            .and_then(|e| e.message.as_deref())
-            .or(v.message.as_deref())
-    });
-    let detail = detail.unwrap_or("服务端未提供错误详情");
-    let redacted = match key.filter(|key| !key.is_empty()) {
-        Some(key) => detail.replace(key, "[REDACTED]"),
-        None => detail.to_owned(),
-    };
-    let message = crate::credentials::redact(&redacted)
-        .chars()
-        .filter(|v| !v.is_control())
-        .take(2048)
-        .collect::<String>();
-    (
-        code,
-        if message.trim().is_empty() {
-            "服务端未提供错误详情".into()
-        } else {
-            message
-        },
-    )
-}
-
-// Serde 的具名字段检测重复键，防止 error.code 歧义被后值覆盖。
-#[derive(serde::Deserialize)]
-struct HttpEnvelope {
-    error: Option<HttpError>,
-    message: Option<String>,
-}
-#[derive(serde::Deserialize)]
-struct HttpError {
-    #[serde(default)]
-    code: serde_json::Value,
-    message: Option<String>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_bounded_structured_fields_cross_the_http_edge() {
-        for code in ["42", "null", "{}", "[]", "true", "\"bad code\""] {
-            let body = format!(r#"{{"error":{{"code":{code}}}}}"#);
-            assert_eq!(http_detail(body.as_bytes(), None).0, None);
-        }
-        let body = br#"{"error":{"code":"busy","message":"key-SENTINEL"}}"#;
-        let (code, message) = http_detail(body, Some("key-SENTINEL"));
-        assert_eq!(code.as_deref(), Some("busy"));
-        assert_eq!(message, "[REDACTED]");
-        let duplicate = br#"{"error":{"code":"first","code":"busy"}}"#;
-        assert_eq!(http_detail(duplicate, None).0, None);
-        let oversized =
-            format!(r#"{{"error":{{"code":"{}"}}}}"#, "x".repeat(129));
-        assert_eq!(http_detail(oversized.as_bytes(), None).0, None);
-        for body in [b"raw-SENTINEL".as_slice(), &vec![b'x'; 8192]] {
-            assert_eq!(http_detail(body, None).1, "服务端未提供错误详情");
-        }
-    }
 }

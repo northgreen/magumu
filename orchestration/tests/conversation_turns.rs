@@ -1,4 +1,6 @@
 //! 普通正文沿真实 Actor/Worker/core/Journal 链执行，业务任务目录保持为空。
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
 use proptest::prelude::*;
 use std::{
@@ -50,7 +52,9 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
         ]));
     }
     let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(script)));
-    let tools = Tools::default();
+    let app = Application::new();
+    tool_provider::install(&app, root.path()).await;
+    let tools = Tools::in_application(app.clone());
     let _builtins = tools.builtins().unwrap();
     let path = root.path().join("journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
@@ -75,7 +79,8 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
     }
     // 固定两次生成的身份测试使用独立窗口，摘要另由上下文测试覆盖。
     config.context_limit = 1_000_000;
-    let client = start(
+    let client = start_in_application(
+        app.clone(),
         config,
         BTreeMap::from([("test".into(), model)]),
         tools,
@@ -134,6 +139,7 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
         assert_eq!(output["text"], text);
     }
     client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
     assert!(recovered.tasks.is_empty());
     assert_eq!(recovered.turns.len(), rounds);

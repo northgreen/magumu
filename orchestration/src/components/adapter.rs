@@ -271,10 +271,6 @@ pub fn responses_descriptor() -> Descriptor {
         magumu_model::settings::descriptor::responses_descriptor(),
     )
 }
-/// 连接与认证由 Provider 字段承载，内置 Adapter 不接受额外连接选项。
-
-/// 仅声明可以透传的生成参数，模型名、消息和输出限制由宿主管理。
-
 /// 按 descriptor 校验 provider 的认证、options 和各模型 parameters
 ///
 /// 不发请求；无能力或未知参数为 Configuration/参数校验错误
@@ -294,17 +290,6 @@ impl Descriptor {
             .validate()
             .map_err(Into::into)
     }
-}
-fn configuration_schema(
-    id: &str,
-    schema: &serde_json::Value,
-) -> Result<composition_config::CompiledDefinition> {
-    composition_config::Definition::new(id, schema.clone())
-        .and_then(|definition| definition.compile())
-        .map_err(configuration_error)
-}
-fn configuration_error(error: composition_config::Error) -> Error {
-    Error::Configuration(error.to_string())
 }
 /// 在 application 安装内置工厂并登记客户端/观察者契约，不启动生成
 ///

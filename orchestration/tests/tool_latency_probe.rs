@@ -3,6 +3,8 @@
 //! 该边界覆盖工具、调度、持久化及请求续接，归因需后续阶段事件。
 #[path = "tool_latency_probe/history.rs"]
 mod history;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 #[path = "tool_latency_probe/wire.rs"]
 mod wire;
 
@@ -174,6 +176,7 @@ async fn exercise(
     settings: &Settings,
     expected: String,
 ) -> ProbeResult<(Vec<Sample>, Snapshot)> {
+    tool_provider::install(app, root).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("server.bind: {e}"))?;

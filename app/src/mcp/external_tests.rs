@@ -54,6 +54,12 @@ fn settings(root: &Path) -> Settings {
 }
 async fn application(root: &Path) -> (Application, Tools) {
     let app = Application::new();
+    crate::tool_runtime::install_attachments(
+        &app,
+        magumu_orchestration::AttachmentStore::user().unwrap(),
+    )
+    .await
+    .unwrap();
     app.start().await.unwrap();
     let directory = capability::Directory::with_external(
         &model::groups(),
@@ -125,7 +131,12 @@ async fn commands(
     }
     scope.close().await.unwrap();
 }
-async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
+async fn contents(
+    app: &Application,
+    tools: &Tools,
+    client: &McpServiceClient,
+    root: &Path,
+) {
     for mode in ["image", "error", "unsupported"] {
         client.open(mode.into()).await.unwrap().unwrap();
         let specs = client.approve(mode.into()).await.unwrap().unwrap();
@@ -153,11 +164,10 @@ async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
                 panic!("图片必须通过唯一宿主附件库");
             };
             assert_eq!((image.width, image.height), (2, 1));
+            let store = magumu_orchestration::AttachmentStore::user().unwrap();
+            store.attach(app).unwrap();
             assert_eq!(
-                magumu_orchestration::AttachmentStore::user()
-                    .unwrap()
-                    .read(image)
-                    .unwrap(),
+                store.read(image).await.unwrap(),
                 std::fs::read(root.join("expected.png")).unwrap()
             );
             assert!(output.value["content"][1].get("data").is_none());
@@ -196,7 +206,7 @@ async fn installed_manifest_commands_model_and_parent_shutdown_eight_rounds() {
                 let client =
                     McpServiceClient::new(scope.require(&name).await.unwrap(), scope.context())
                         .unwrap();
-                contents(&tools, &client, root.path()).await;
+                contents(&app, &tools, &client, root.path()).await;
                 if round % 2 == 0 {
                     model::exercise_with_setup(
                         &app,

@@ -54,14 +54,12 @@ impl Failures {
                     payload = inner;
                     continue;
                 }
-                if let Some(Data::Unsigned(token)) = fields.get("token") {
-                    if let Some((invocation, error)) =
+                if let Some(Data::Unsigned(token)) = fields.get("token")
+                    && let Some((invocation, error)) =
                         self.values.borrow().get(*token as usize)
-                    {
-                        if invocation == &failure.invocation {
-                            return error.clone();
-                        }
-                    }
+                    && invocation == &failure.invocation
+                {
+                    return error.clone();
                 }
                 return Error::Protocol("领域错误回执的调用身份失配".into());
             }

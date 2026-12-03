@@ -1,7 +1,7 @@
 # 系统架构
 
 读者：已经运行应用，准备理解执行链或做跨目录改动的人。
-本文说明各层拥有的状态、一次执行的确认边界和扩展位置。架构基准：2026-12-03。
+本文说明各层拥有的状态、一次执行的确认边界和扩展位置。
 术语见 [CONCEPTS.md](CONCEPTS.md)，完整 33 包清单见 [REPO_MAP.md](REPO_MAP.md)。
 
 ## 1. 分层与所有者
@@ -16,8 +16,8 @@ Magumu 将最小执行循环与应用策略分开。组件通过同一个
 | 宿主 | `host/` / `composition_host` | Application、装配、调用作用域和所有权权威 |
 | 部署后端 | `compat-native/`、`compat-lua/`、`language-lua/` | C ABI、代码租约与 Lua 语言后端 |
 | 最小执行内核 | `agent/` / `magumu_agent` | 消息、调用、模型事件、Loop、Facts、取消与 MemorySession |
-| 外围编排 | `orchestration/` / `magumu_orchestration` | 任务、角色、权限求值、审批、调度、上下文、历史与 Actor |
-| 模型领域 | `model/` / `magumu_model` | 中立受管模型、Provider/Model 设置、目录、凭据、HTTP 编解码和网络审计 |
+| 外围编排 | `orchestration/` / `magumu_orchestration` | 任务、角色、权限求值、审批、调度、上下文、历史、Actor 与共享进程资源关联 |
+| 模型领域 | `model/` / `magumu_model` | 中立受管模型、同步计算与校准、Provider/Model 设置、目录、凭据、HTTP 编解码和网络审计 |
 | 工具领域 | `tools-provider/` / `magumu_tools_provider` | 默认工具合同；runtime 下的文件、进程、附件、LSP 与 Lua 实现 |
 | 独立业务组件 | `knowledge/`、`mcp/`、`acp/`、`vcs-provider/` 等 | 知识存储、协议边缘与可替换服务 |
 | 界面 | `tui/` / `magumu_tui` | Buffer/Window/Tab、主题、平台剪贴板、按键与渲染 |
@@ -114,17 +114,21 @@ Journal 保持单写者，检查点确认构成持久化边界。
 
 ### 模型
 
-`model/src/service.rs` 已声明受管 `Factory`、`Admission` 和 `Bindings`。
+`model/src/service.rs` 提供受管 `Factory`、`Admission` 和 `Bindings`。
 工厂持有共享 HTTP 连接与 Provider 并发槽；首次及重试尝试携带显式准入能力。
 `AuditLink` 使用有界标量与 `TaggedId`，业务 Run/Task/子域身份由外围映射。
 HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存。
 
-旧应用模型接口、Adapter/Observer、业务 `ModelRequest` 和 wire 投影归
-`orchestration` 桥。既有 `agent.*` / `api.*` 协议名称属于公开身份，
-源码所在包与协议命名空间分别管理。
+`orchestration/src/model_bridge/service.rs` 调用 Factory，投影旧请求、Observer、取消与错误；
+Adapter 桥连接旧应用合同与中立服务。费用准入和业务身份归外围，传输、重试与审计执行归 model。
+既有 `agent.model_request/v3`、`api.model_client/v6`、Adapter/v8、agent.error/v8
+等 wire 身份和指纹保持原合同；源码包名与协议命名空间分别管理。
 
-TODO：源码冻结后复核 `orchestration/src/model_bridge/` 到中立模型服务的最终接线、
-每次尝试的费用准入、审计错误映射及 Adapter 合同投影；当前接口声明只证明边界存在。
+`model/src/calculation.rs` 提供同步 `input`、`weights`、`text_tokens` 与 `Snapshot`；
+`calculation/calibration.rs` 唯一实现实际输入用量校准，状态随模型服务代次释放。
+外围 `model_bridge/token_estimate` 只适配旧 DTO 并持有领域快照，
+`components/model_calibration` 只将 Usage 和终态转换为领域 Sample。同步计算无需打开传输，
+外围避免复制计数算法、校准算法与快照结构。
 
 ### 工具
 
@@ -133,11 +137,23 @@ TODO：源码冻结后复核 `orchestration/src/model_bridge/` 到中立模型�
 开启 `runtime` 才装配文件、进程、附件、LSP 与 Lua 运行实现。
 
 `tools-provider/src/hosting.rs` 提供 `Factory`、固定代次 `Binding` 和
-LSP 生命周期合同。app 装配唯一附件存储并授予调用级能力，TUI 负责平台剪贴板读取。
+LSP 生命周期合同。`app/src/tool_runtime.rs` 装配唯一附件存储和 runtime 工厂，
+外围 `tools/provider` 将授权后的调用投影为受限能力，TUI 负责平台剪贴板读取。
 原生路径采用 `compat::path::PathValue`，保留原生字节或 UTF-16；异平台表达失败明确拒绝。
 
-TODO：源码冻结后复核 app 工厂签发、外围工具目录及 runtime 的完整消费链，
-包含撤权唤醒、锁后复核、进程树取消和 Scope 回收。
+### LSP 共享进程
+
+LSP 协议、文档版本、诊断缓存与真实进程操作归 `tools-provider/src/runtime/lsp/`。
+外围 `orchestration/src/lsp/state.rs` 创建应用级 `lsp.owner` root Scope，
+发布长期记账能力并持有跨 Run 复用的会话。工具关闭依次终止进程树、读取终态 CPU、
+等待真实 reap，再核销登记；外围随后关闭 root Scope。Run 结束只释放观测关联。
+
+外围 `resources/session_ledger` 保存 owner、PID 与出生身份，以及各 Run 的 CPU 基线和观测。
+关联后按累计 CPU 差值投影；release 冻结该 Run 的 CPU 与完整性，RSS 只显示活动关联。
+`session_sampling` 用同一 gate 串行化采样读取、成功提交及 associate/release 边界，
+提交时复核 revision 和出生身份；冲突有界重采样，耗尽返回 `InvalidOperation`，退役返回 `Closed`。
+`session_bridge` 经同一应用的 core 接口调用资源服务。核销只匹配登记时捕获的 PID 与出生身份，
+异步返回后的本地删除也复核身份，避免旧 finish 删除复用 PID 的新登记。
 
 ## 5. Config 与 Schema
 
@@ -145,13 +161,11 @@ TODO：源码冻结后复核 app 工厂签发、外围工具目录及 runtime �
 字段、默认值、中文说明和 Schema 由领域类型唯一声明，app Catalog 挂载同一来源。
 `AgentSettings` 只承载外围执行策略；模型/Provider 声明归 model，工具合同归
 tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-reader。
+外围保留的旧配置类型承担 wire 投影，Schema、默认值与校验委托领域所有者。
 
 用户应用与 Keymap 使用无版本 JSONC，支持行块注释和尾随逗号；
 严格拒绝重复键、未知字段、非法 null、根 `version` 和 `Provider.adapter_version`。
 机器发布物、HTTP 与 ABI 保持严格 JSON。配置来源路径在分层和绑定后继续保留。
-
-TODO：冻结后核对 Config、Catalog、Reader 和各所有者 Schema 的逐字段一致性，
-特别是目前仍经外围重导出的 LSP、网络审计及 Provider 设置。
 
 ## 6. 部署与关闭
 
@@ -168,18 +182,27 @@ MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包
 ApplicationRoot 拥有应用关闭权；关闭先停止新准入，再排空已接受调用、确认检查点并退役组件。
 业务 Journal、知识 SQLite、附件、网络审计和诊断日志各有自己的所有者与清理规则。
 
-## 7. 改动入口
+## 7. 改动与验证入口
 
 | 改动 | 所有者与入口 |
 |---|---|
 | 循环、配对、事实确认 | `agent/src/`、[agent/AGENTS.md](../../agent/AGENTS.md) |
-| 任务、权限、上下文、历史 | `orchestration/src/`、[orchestration/AGENTS.md](../../orchestration/AGENTS.md) |
-| 模型传输与 Provider | `model/src/`、[model/AGENTS.md](../../model/AGENTS.md) |
+| 任务、权限、上下文、历史、共享进程资源 | `orchestration/src/`、[orchestration/AGENTS.md](../../orchestration/AGENTS.md) |
+| 模型传输、Provider、同步计算与校准 | `model/src/`、[model/AGENTS.md](../../model/AGENTS.md) |
 | 工具合同与实现 | `tools-provider/src/`、[tools-provider/AGENTS.md](../../tools-provider/AGENTS.md) |
 | 配置聚合和来源 | `app/src/configuration/`、`app/src/sources/` |
 | 主题、剪贴板、窗口与按键 | `tui/src/configuration/`、`tui/src/clipboard.rs`、`tui/src/framework/` |
 | 业务 wire | `orchestration/src/protocol/`、[doc/agent/PROTOCOL.md](../agent/PROTOCOL.md) |
 | C ABI | `compat-native/src/`、[WIRE.md](../compat-native/WIRE.md) |
+
+领域 AGENTS 列出具体 Cargo 入口。同步计算及 DTO 一致性见 model 单元测试、
+外围 `model_bridge::dto_tests` 和 `components::model::calibration`；模型准入与审计见
+model 集成测试和外围 `model_bridge::after_send_tests`。
+工具默认合同须独立检查，runtime 另测；LSP 协议及真实回收见 tools-provider 的 `lsp` 集成测试，
+CPU 基线、release 冻结、采样并发和出生身份见外围 `resources::session` 单元测试。
+最终仍须用隔离本地服务验证 LSP 跨 Run 复用与应用关闭后的进程回收；单元测试与源码核对各有独立边界。
+配置验证覆盖 JSONC 严格解析、Config/Catalog/Reader/Schema 同源，wire 验证覆盖 typed_protocol/page_wire。
+所有入口以实际执行结果作为验收依据，构建由主线程按共享 target 与统一锁协调。
 
 专题文档继续位于 `doc/agent/`、`doc/app/` 和 `doc/tui/`。
 包名及源码位置按本页与仓库地图定位，公开协议身份以源码宏声明为准。

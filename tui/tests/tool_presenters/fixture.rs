@@ -240,8 +240,8 @@ fn sample_spec() -> ToolSpec {
         parallel: true,
     }
 }
-fn reviewer_config(spec: &ToolSpec) -> Config {
-    let mut config = Config::demo();
+fn reviewer_config(spec: &ToolSpec) -> AgentSettings {
+    let mut config = AgentSettings::demo();
     config
         .roles
         .iter_mut()

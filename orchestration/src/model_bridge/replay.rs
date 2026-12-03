@@ -23,46 +23,6 @@ impl std::fmt::Debug for ModelReplay {
     }
 }
 impl ModelReplay {
-    /// 正文投影后只替换可见message项，保留推理和call/item身份
-    pub(crate) fn projected_items(&self, text: &str) -> Vec<serde_json::Value> {
-        let original = self
-            .items
-            .iter()
-            .filter_map(|item| item["content"].as_array())
-            .flatten()
-            .filter_map(|part| {
-                part["text"].as_str().or_else(|| part["refusal"].as_str())
-            })
-            .collect::<String>();
-        if original == text || original.is_empty() {
-            return self.items.clone();
-        }
-        let mut replaced = false;
-        self.items
-            .iter()
-            .filter_map(|item| {
-                if item["type"] != "message" {
-                    return Some(item.clone());
-                }
-                if replaced {
-                    return None;
-                }
-                replaced = true;
-                let mut item = item.clone();
-                let refusal = item["content"].as_array().is_some_and(|parts| {
-                    parts.iter().any(|part| part["type"] == "refusal")
-                });
-                item["content"] = if refusal {
-                    serde_json::json!([{"type": "refusal", "refusal": text}])
-                } else {
-                    serde_json::json!([{
-                        "type": "output_text", "text": text, "annotations": []
-                    }])
-                };
-                Some(item)
-            })
-            .collect()
-    }
     /// 单轮状态至多 512KiB/128 项，拒绝损坏或跨域恢复
     pub fn validate(&self, domain: &str) -> Result<()> {
         if self.domain != domain {

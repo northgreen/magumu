@@ -181,8 +181,8 @@ fn production_batch(manage: bool) {
                 Ok(batch),
                 Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
             ])));
-            let mut config = Config::demo();
-            config.agent.context_limit = 1_000_000;
+            let mut config = AgentSettings::demo();
+            config.context_limit = 1_000_000;
             config.roles[1].manage = manage;
             config.roles[1].tools.push("test.timing".into());
             let client = start(

@@ -1,6 +1,4 @@
-use magumu::configuration::{
-    ComponentBackend, ComponentConfig, ComponentTarget, Config,
-};
+use magumu::configuration::{ComponentConfig, ComponentTarget, Config};
 use magumu_orchestration::*;
 
 #[test]

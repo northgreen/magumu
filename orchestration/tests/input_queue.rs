@@ -1,4 +1,6 @@
 //! 临时 Journal 与受控延迟模型上的 Actor 输入竞态回归。
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
 use proptest::prelude::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
@@ -86,13 +88,18 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     });
     let mut config = AgentSettings::demo();
     config.context_limit = 1_000_000;
-    let tools = Tools::default();
+    let app = Application::new();
+    if tool_boundary {
+        tool_provider::install(&app, root.path()).await;
+    }
+    let tools = Tools::in_application(app.clone());
     let _builtins = tools
         .builtins_with_attachments(AttachmentStore::new(
             root.path().join("attachments"),
         ))
         .unwrap();
-    let client = start(
+    let client = start_in_application(
+        app.clone(),
         config,
         BTreeMap::from([("test".into(), model)]),
         tools,
@@ -216,6 +223,7 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
             .is_err()
     );
     client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
     assert_eq!(recovered.turns.len(), turn_count);
     assert_eq!(

@@ -56,13 +56,12 @@ async fn exercise(publish_before_failure: bool) {
         Box::pin(async move {
             let observer = ObserverClient::new(observer.object, ctx)?;
             if number == 1 {
-                if publish_before_failure {
-                    if let Err(error) = observer
+                if publish_before_failure
+                    && let Err(error) = observer
                         .emit(ModelEvent::Delta("visible".into()))
                         .await?
-                    {
-                        return Ok(Err(error));
-                    }
+                {
+                    return Ok(Err(error));
                 }
                 return Ok(Err(Failure::ModelHttp {
                     status: 503,

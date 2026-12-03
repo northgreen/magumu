@@ -1,5 +1,7 @@
 //! 独立对端核对真实图片、领域失败、坏帧及资源安全边界。
 use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge};
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::{
     Application, AttachmentStore, ContentBlock, Error, ToolContext, Tools,
 };
@@ -40,9 +42,11 @@ fn context(root: &Path) -> ToolContext {
 async fn content_case(mode: &str) {
     let root = tempfile::tempdir().unwrap();
     let app = Application::new();
+    tool_provider::install(&app, root.path()).await;
     app.start().await.unwrap();
     let tools = Tools::in_application(app.clone());
     let store = AttachmentStore::new(root.path().join("attachments"));
+    store.attach(&app).unwrap();
     let bridge = Bridge::new(tools.clone(), store.clone());
     let cancel = CancellationToken::new();
     bridge
@@ -72,7 +76,7 @@ async fn content_case(mode: &str) {
             let ContentBlock::Image { image } = &output.content[0] else {
                 panic!()
             };
-            let bytes = store.read(image).unwrap();
+            let bytes = store.read(image).await.unwrap();
             assert_eq!(
                 bytes,
                 std::fs::read(root.path().join("expected.png")).unwrap()

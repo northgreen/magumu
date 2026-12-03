@@ -1,4 +1,6 @@
 //! 本地受控模型验证旁路快照、真实读取、反馈和父权限回收。
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 use magumu_orchestration::*;
 use proptest::prelude::*;
 use serde_json::json;
@@ -106,11 +108,14 @@ async fn scenario(text: String, mode: usize) {
         requests: RefCell::new(vec![]),
         hold_child: mode > 0,
     });
-    let tools = Tools::default();
+    let app = Application::new();
+    tool_provider::install(&app, root.path()).await;
+    let tools = Tools::in_application(app.clone());
     let _builtins = tools.builtins().unwrap();
     let mut config = AgentSettings::demo();
     config.context_limit = 1_000_000;
-    let client = start(
+    let client = start_in_application(
+        app.clone(),
         config,
         BTreeMap::from([("test".into(), model.clone() as Rc<dyn Model>)]),
         tools,
@@ -238,6 +243,7 @@ async fn scenario(text: String, mode: usize) {
     }
     model.release_main.notify_one();
     client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
     assert!(recovered.subagents[&run].drained);
 }

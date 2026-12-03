@@ -171,8 +171,11 @@ async fn query(
         let repository =
             vcs::RepositoryClient::new(repository.object, scope.context())
                 .map_err(bridge)?;
-        let (control, guard) =
-            vcs::control::export(application, scope.context(), stop)?;
+        let (control, guard) = magumu_orchestration::vcs::control::export(
+            application,
+            scope.context(),
+            stop,
+        )?;
         let result = repository
             .status_cancellable(
                 composition_compat::portable::ServiceRef::new(control.into())

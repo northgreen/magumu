@@ -1023,3 +1023,6 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
     assert!(page.text.contains("OLD_RECOVERABLE_DATA"));
     scope.close().await.unwrap();
 }
+#[path = "../../orchestration/tests/support/managed_http.rs"]
+mod managed_http;
+use managed_http::HttpModel;

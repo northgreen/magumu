@@ -16,6 +16,8 @@ mod model;
 mod oauth;
 #[path = "external/settings.rs"]
 mod settings;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[test]
 #[ignore = "需先固定此宿主，再单独构建 MCP_MODULE_PATH 指定的 DLL"]
@@ -87,6 +89,7 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         std::fs::read_to_string(http_root.path().join("address")).unwrap();
     let oauth = oauth::Peer::start().await;
     let app = Application::new();
+    tool_provider::install(&app, root.path()).await;
     app.start().await.unwrap();
     let directory = magumu_orchestration::capability::Directory::with_external(
         &model::groups(),
@@ -238,9 +241,18 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         panic!("DLL返回的图片必须经过宿主AttachmentStore");
     };
     assert_eq!(
-        store.read(image).unwrap(),
+        store.read(image).await.unwrap(),
         std::fs::read(root.path().join("expected.png")).unwrap()
     );
+    assert_eq!((image.width, image.height), (2, 1));
+    assert_eq!(output.value["content"][0]["text"], "first");
+    assert_eq!(
+        output.value["structuredContent"]["nested"]["exact"],
+        serde_json::json!([1, "原结构", null])
+    );
+    assert_eq!(output.value["_meta"]["fixture"]["retained"], true);
+    assert_eq!(output.value["content"][1]["image"]["digest"], image.digest);
+    assert!(output.value["content"][1].get("data").is_none());
     client.close("image".into()).await.unwrap().unwrap();
     oauth.exercise(&client, &registry, root.path()).await;
     client.open("http".into()).await.unwrap().unwrap();

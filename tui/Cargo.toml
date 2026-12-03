@@ -42,6 +42,9 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+magumu_model.workspace = true
+magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false, features = ["runtime"] }
 magumu_syntax_engine = { path = "../syntax-engine" }
 magumu_theme_module = { path = "../theme-module", default-features = false }
 proptest.workspace = true

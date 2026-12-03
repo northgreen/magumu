@@ -1,4 +1,5 @@
 //! 真实 Responses HTTP 子域：祖先确认、YOLO 和锁后撤权。
+use super::permissions::tool_provider;
 use super::*;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -198,13 +199,12 @@ async fn scenario(mode: &str) {
         release.clone(),
     ));
     let app = Application::new();
+    tool_provider::install(&app, root.path()).await;
     app.start().await.unwrap();
-    components::adapter::install_builtin_with_attachments(
-        &app,
-        AttachmentStore::new(root.path().join("attachments")),
-    )
-    .await
-    .unwrap();
+    let store = AttachmentStore::new(root.path().join("attachments"));
+    components::adapter::install_builtin_with_attachments(&app, store.clone())
+        .await
+        .unwrap();
     let provider: ProviderConfig = serde_json::from_value(json!({
         "name": "local",
         "adapter": "openai-responses",
@@ -238,7 +238,7 @@ async fn scenario(mode: &str) {
     }
     config.roles.push(role);
     let tools = Tools::in_application(app.clone());
-    let _registrations = tools.builtins().unwrap();
+    let _registrations = tools.builtins_with_attachments(store).unwrap();
     let client = start_in_application(
         app.clone(),
         config,

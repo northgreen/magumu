@@ -7,6 +7,13 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+/// 已确定用途的语义端点，连接策略仍由同名 Provider 拥有。
+struct SemanticEndpoint<'a> {
+    provider: &'a str,
+    url: &'a str,
+    purpose: magumu_model::network_audit::Purpose,
+}
+
 /// 内置语义 HTTP 服务，显式开放协议，不隐式借用聊天请求格式
 #[derive(composition_host::Component)]
 pub struct SemanticProvider {
@@ -52,9 +59,7 @@ impl SemanticProvider {
     async fn json<T: serde::de::DeserializeOwned + 'static>(
         &self,
         caller: &GuestContext,
-        name: &str,
-        endpoint: &str,
-        purpose: magumu_model::network_audit::Purpose,
+        endpoint: SemanticEndpoint<'_>,
         body: serde_json::Value,
         validate: fn(&T) -> Result<()>,
         control: &crate::components::control::CancellationServiceClient,
@@ -62,20 +67,21 @@ impl SemanticProvider {
         let provider = self
             .providers
             .iter()
-            .find(|provider| provider.name == name)
+            .find(|provider| provider.name == endpoint.provider)
             .ok_or_else(|| Error::Configuration("语义Provider不存在".into()))?;
         let origin = magumu_model::edge::origin(&provider.endpoint)
             .ok_or_else(|| Error::Configuration("Provider.endpoint".into()))?;
-        if magumu_model::edge::origin(endpoint).is_none() {
+        if magumu_model::edge::origin(endpoint.url).is_none() {
             return Err(Error::Configuration("语义endpoint".into()));
         }
-        if !magumu_model::edge::allowed_endpoint(endpoint, &[origin], false) {
+        if !magumu_model::edge::allowed_endpoint(endpoint.url, &[origin], false)
+        {
             return Err(Error::PermissionDenied("语义endpoint origin".into()));
         }
         let request = magumu_model::service::HttpRequest::Json {
-            provider: name.into(),
-            endpoint: endpoint.into(),
-            purpose,
+            provider: endpoint.provider.into(),
+            endpoint: endpoint.url.into(),
+            purpose: endpoint.purpose,
             body: crate::model_bridge::dto::data(body)?,
             max_bytes: 2 * 1024 * 1024,
         };
@@ -125,9 +131,11 @@ impl SemanticProvider {
         let response: Response = self
             .json(
                 caller,
-                &input.provider,
-                &input.endpoint,
-                magumu_model::network_audit::Purpose::Embedding,
+                SemanticEndpoint {
+                    provider: &input.provider,
+                    url: &input.endpoint,
+                    purpose: magumu_model::network_audit::Purpose::Embedding,
+                },
                 serde_json::json!({
                     "model": input.model,
                     "input": input.text,
@@ -185,9 +193,11 @@ impl SemanticProvider {
         let response: Response = self
             .json(
                 caller,
-                &input.provider,
-                &input.endpoint,
-                magumu_model::network_audit::Purpose::Rerank,
+                SemanticEndpoint {
+                    provider: &input.provider,
+                    url: &input.endpoint,
+                    purpose: magumu_model::network_audit::Purpose::Rerank,
+                },
                 serde_json::json!({
                     "model": input.model,
                     "query": input.query,

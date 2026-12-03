@@ -397,7 +397,7 @@ pub struct RequestRecord {
     #[serde(default)]
     pub runtime_context: String,
 }
-use magumu_tools_provider::{Permission, ToolSpec};
+use magumu_tools_provider::ToolSpec;
 /// 等待可信用户处理的交互；自动批准不回答 Question
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum InteractionKind {

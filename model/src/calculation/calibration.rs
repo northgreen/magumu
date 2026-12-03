@@ -1,0 +1,183 @@
+//! ModelService 代次拥有校准；关闭服务即释放，历史预算始终保持事实。
+use crate::transport::token_estimate::Input;
+use std::collections::VecDeque;
+
+#[derive(Default)]
+pub struct Calibration {
+    domains: VecDeque<Domain>,
+}
+struct Domain {
+    key: [u8; 32],
+    images: bool,
+    factor: f64,
+    anchor: Input,
+    actual: usize,
+}
+impl Calibration {
+    pub fn estimate(&self, input: &Input) -> usize {
+        let Some(domain) = self
+            .domains
+            .iter()
+            .find(|d| d.images == input.images && d.key == input.domain)
+        else {
+            return input.base;
+        };
+        if input.complete
+            && input.domain == domain.key
+            && input.items.starts_with(&domain.anchor.items)
+        {
+            let delta = input.base.saturating_sub(domain.anchor.base);
+            return domain.actual.saturating_add(scale(delta, domain.factor));
+        }
+        scale(input.base, domain.factor)
+    }
+    pub fn observe(&mut self, input: Input, sample: Sample) {
+        if sample.corrected {
+            self.domains
+                .retain(|d| d.images != input.images || d.key != input.domain);
+            return;
+        }
+        let Some(actual) = sample.input.filter(|n| *n > 0) else {
+            return;
+        };
+        if !sample.success || input.base == 0 || input.items.len() > 4096 {
+            return;
+        }
+        let ratio = actual as f64 / input.base as f64;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return;
+        }
+        let previous = self
+            .domains
+            .iter()
+            .position(|d| d.images == input.images && d.key == input.domain)
+            .and_then(|index| self.domains.remove(index));
+        let factor = previous.map_or(ratio, |d| 0.8 * d.factor + 0.2 * ratio);
+        self.domains.push_back(Domain {
+            key: input.domain,
+            images: input.images,
+            factor,
+            anchor: input,
+            actual,
+        });
+        if self.domains.len() > 8 {
+            self.domains.pop_front();
+        }
+    }
+}
+fn scale(base: usize, factor: f64) -> usize {
+    let value = base as f64 * factor;
+    // EMA 的二进制浮点误差在整数边界附近归并到最近整数。
+    let nearest = value.round();
+    if (value - nearest).abs() <= value.abs() * f64::EPSILON * 8.0 {
+        return nearest as usize;
+    }
+    value.ceil() as usize
+}
+/// 流式绝对快照只在生成调用完成后提交一次；终态之后的更正冷启动。
+#[derive(Default)]
+pub struct Sample {
+    input: Option<usize>,
+    success: bool,
+    terminal: bool,
+    corrected: bool,
+}
+impl Sample {
+    /// Record an absolute input-usage snapshot.
+    pub fn usage(&mut self, input: u64) {
+        let input = usize::try_from(input).ok();
+        self.corrected |= self.terminal && self.input != input;
+        self.input = input;
+    }
+    /// Record a terminal result; explicit finishes may correct prior status.
+    pub fn finish(&mut self, success: bool) {
+        self.terminal = true;
+        self.success = success;
+    }
+    /// Record the legacy successful terminal marker once.
+    pub fn finished(&mut self) {
+        if !self.terminal {
+            self.finish(true);
+        }
+    }
+    /// Reject this sample after a failed generation call.
+    pub fn failed(&mut self) {
+        self.success = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projection::StreamEvent;
+    use crate::projection::{InputMessage, TokenInput};
+    use proptest::prelude::*;
+    fn input(text: String) -> Input {
+        Input::portable(&TokenInput::Request {
+            messages: vec![InputMessage::text("user", text)],
+            tools: vec![],
+        })
+        .unwrap()
+    }
+    fn success(actual: usize) -> Sample {
+        Sample {
+            input: Some(actual),
+            success: true,
+            terminal: true,
+            corrected: false,
+        }
+    }
+    proptest! {
+        #[test]
+        fn anchor_delta_ema_and_late_correction(
+            size in 4usize..512, actual in 1usize..10000,
+        ) {
+            let frozen = input("a".repeat(size));
+            let mut calibration = Calibration::default();
+            calibration.observe(frozen.clone(), success(actual));
+            prop_assert_eq!(calibration.estimate(&frozen), actual);
+            let mut next = frozen.clone();
+            next.base += 12;
+            next.items.push(([7; 32], 12 * 36));
+            prop_assert_eq!(calibration.estimate(&next), actual
+                + scale(12, actual as f64 / frozen.base as f64));
+            calibration.observe(frozen.clone(), success(actual * 2));
+            prop_assert_eq!(calibration.estimate(&next), actual * 2
+                + scale(12, 1.2 * actual as f64 / frozen.base as f64));
+            let mut changed = frozen.clone();
+            changed.domain = [9; 32];
+            prop_assert_eq!(calibration.estimate(&changed), changed.base);
+            calibration.observe(changed.clone(), success(actual * 3));
+            prop_assert_eq!(calibration.estimate(&changed), actual * 3);
+            calibration.observe(frozen.clone(), Sample {
+                corrected: true, ..success(actual + 1)
+            });
+            prop_assert_eq!(calibration.estimate(&frozen), frozen.base);
+            prop_assert_eq!(calibration.estimate(&changed), actual * 3);
+        }
+        #[test]
+        fn duplicate_usage_learns_once_and_failed_requests_skip(
+            size in 4usize..512, actual in 1u64..10000,
+        ) {
+            let frozen = input("a".repeat(size));
+            let mut sample = Sample::default();
+            for _ in 0..3 {
+                sample.event(&StreamEvent::UsageDetails(crate::ModelUsage {
+                    input: actual,
+                    output: 900,
+                    cache_read: None,
+                    cache_write: None,
+                    reasoning: None,
+                }));
+            }
+            sample.event(&StreamEvent::Finished);
+            let mut calibration = Calibration::default();
+            calibration.observe(frozen.clone(), sample);
+            prop_assert_eq!(calibration.estimate(&frozen), actual as usize);
+            let mut failed = success(actual as usize * 9);
+            failed.failed();
+            calibration.observe(frozen.clone(), failed);
+            prop_assert_eq!(calibration.estimate(&frozen), actual as usize);
+        }
+    }
+}

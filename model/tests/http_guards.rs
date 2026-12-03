@@ -215,10 +215,12 @@ async fn extension_preserves_connect_headers_and_idle_timeout_phases() {
                         receive(&mut socket).await;
                     }
                     if phase == "response_body" {
-                        socket.write_all(concat!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nx",
-                    ).as_bytes())
-                        .await.unwrap();
+                        socket
+                            .write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nx",
+                            )
+                            .await
+                            .unwrap();
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 });
@@ -346,12 +348,13 @@ async fn discovery_rechecks_each_page_and_revocation_blocks_second_connection()
                 .unwrap()
                 .unwrap_err();
             assert_eq!(error.code, "revoked");
-            let calls = captured.borrow();
-            assert_eq!(calls.len(), 2);
-            assert!(calls[0].request.ends_with("/page/1"));
-            assert!(calls[1].request.ends_with("/page/2"));
-            assert!(calls.iter().all(|call| call.ordinal == 3));
-            drop(calls);
+            {
+                let calls = captured.borrow();
+                assert_eq!(calls.len(), 2);
+                assert!(calls[0].request.ends_with("/page/1"));
+                assert!(calls[1].request.ends_with("/page/2"));
+                assert!(calls.iter().all(|call| call.ordinal == 3));
+            }
             serving.await.unwrap();
             h.close().await;
         })

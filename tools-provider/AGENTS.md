@@ -1,6 +1,6 @@
 # 工具合同与运行提供者
 
-包名 `magumu_tools_provider`，Rust 2024。职责基准：2026-12-03。
+包名 `magumu_tools_provider`，Rust 2024。
 
 ## 职责与 feature
 
@@ -20,12 +20,18 @@
 ## 执行约束
 
 `hosting::Factory` 发布固定代次 `Binding`；LSP 会话带显式生命周期能力。
-app 装配唯一附件存储，模型只获授读取能力。平台剪贴板归 TUI。
+`app/src/tool_runtime.rs` 装配唯一附件存储与 runtime 工厂，模型只获授读取能力。平台剪贴板归 TUI。
 路径经 `compat::path::PathValue` 传递，原生编码无损，异平台转换明确拒绝。
 
 工具在工作区锁之后复核实时权限、父 ceiling、lease 和注册代次。
 Lua 准备完成后再次复核，撤权唤醒等待者。进程使用 program/args，输出有界，
 取消须终止并回收进程树与调用 Scope。文件写入精确校验预期内容，失败保留类型与部分副作用说明。
+
+LSP 协议连接、文档版本与诊断缓存归 `runtime/lsp`。`transport.rs` 创建进程后调用
+宿主签发的 `Accounting`；关闭依次终止进程树、读取终态 CPU、等待真实 reap，再核销登记。
+外围 `orchestration/src/lsp/state.rs` 持有应用级 root Scope 和记账能力，跨 Run 复用会话；
+Run 结束只冻结资源观测关联。PID 出生身份、CPU 基线与采样 gate 归外围 `resources/session_*`，
+工具领域只调用记账合同。长期作用域须覆盖最终 reap 和核销。
 
 工具默认规则只声明领域需求；最终策略由外围裁决。
 工具结果进入数据和事件，终端输出由界面所有者处理。
@@ -35,9 +41,10 @@ Lua 准备完成后再次复核，撤权唤醒等待者。进程使用 program/a
 ```sh
 cargo check -p magumu_tools_provider --lib --no-default-features
 cargo test -p magumu_tools_provider --features runtime
+cargo test -p magumu_tools_provider --features runtime --test lsp
+cargo test -p magumu_orchestration --lib resources::session
 ```
 
-默认合同独立验证；runtime 另验真实进程、文件、附件、LSP 与 Lua 的生命周期。
-测试使用临时目录与本地服务，构建按根共享 target 与统一锁协调。
-
-TODO：源码冻结后复核默认合同的独立链接边界、app 工厂到外围目录的完整接线及锁后授权和取消回收路径。
+默认合同与 runtime 分别验证。LSP 测试使用本地协议服务，核验握手/查询取消、重连、协议错误和真实回收；
+外围 session 测试核验跨 Run CPU 增量、release 冻结、采样冲突与 PID 出生身份。
+测试使用临时目录与本地服务，结果以实际执行为准；构建按根共享 target 与统一锁协调。

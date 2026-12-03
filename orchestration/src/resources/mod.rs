@@ -7,7 +7,6 @@ mod config;
 mod monitor;
 mod request;
 pub(crate) use child_wait::record as finish_child;
-pub(crate) use child_wait::wait_child;
 pub use child_wait::{ExternalChild, external_child};
 pub use monitor::ResourceObserver;
 pub use request::Allocation;

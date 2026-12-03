@@ -5,9 +5,6 @@
 //! Journal 保存原始事实，上下文摘要与回收仅改变模型投影，不删除原文
 #[cfg(test)]
 extern crate self as magumu_orchestration;
-#[cfg(test)]
-#[path = "../tests/support/managed_http.rs"]
-pub(crate) mod test_model_support;
 mod approval;
 mod btw;
 mod btw_snapshot;
@@ -22,6 +19,12 @@ mod input_queue;
 pub mod permission;
 mod run_control;
 pub mod subagent;
+#[cfg(test)]
+#[path = "../tests/support/managed_http.rs"]
+pub(crate) mod test_model_support;
+#[cfg(test)]
+#[path = "../../test-support/tool_provider.rs"]
+pub(crate) mod test_tool_provider;
 pub use approval::{
     ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings,
     ApprovalSource,
@@ -45,8 +48,8 @@ mod lua;
 pub mod runtime_prompt;
 pub use attachments::{AttachmentStore, ContentBlock, ImageRef, ToolOutput};
 pub mod model_bridge;
-pub(crate) use model_bridge as model;
 pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};
+pub(crate) use model_bridge as model;
 /// 面向落盘文件的受管语言服务器与 agent 工具。
 pub mod lsp;
 pub mod model_selection;
@@ -73,8 +76,8 @@ pub use task_budget::{
 };
 /// 自包含工具Schema的注册和调用边缘校验。
 pub mod schema;
-mod tools;
 mod tool_failure;
+mod tools;
 pub(crate) use magumu_tools_provider::workspace::FileFailure;
 mod types;
 pub mod vcs;
@@ -90,11 +93,11 @@ pub use inspection::{
 };
 pub use journal::*;
 pub use lua::*;
+pub use magumu_tools_provider::{Permission, ToolSpec};
 pub use model::*;
 pub use prompt_cache::*;
 use serde::{Deserialize, Serialize};
 pub use tools::*;
-pub use magumu_tools_provider::{ToolSpec, Permission};
 pub use types::*;
 pub use workspace::*;
 

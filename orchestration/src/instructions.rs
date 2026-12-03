@@ -2,7 +2,8 @@
 use composition_compat::ComponentValue;
 use sha2::{Digest, Sha256};
 
-pub(crate) fn text_digest(text: &str) -> String {
+/// 为宿主已冻结的指令正文计算统一内容摘要。
+pub fn text_digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 

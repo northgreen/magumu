@@ -527,13 +527,15 @@ async fn generate(
         service.application.executor(),
     );
     crate::model_bridge::service::provider_generate(
-        managed,
-        context.clone(),
-        service.application.clone(),
-        service.provider.clone(),
+        crate::model_bridge::service::ProviderBindings {
+            context: managed,
+            caller: context.clone(),
+            application: service.application.clone(),
+            provider: service.provider.clone(),
+            backend: service.client.clone(),
+        },
         service.factory.clone(),
         service.model.name.clone(),
-        service.client.clone(),
         request,
         ObjectRef::new(observer).map_err(bridge)?,
     )
@@ -574,8 +576,7 @@ fn prepare_request(
     Ok(request)
 }
 
-/// 一次尝试清理完毕后才交还结果；调用级取消始终先唤醒 stop。
-
+/// 根据既有 Provider 策略判断已完成尝试是否可重试。
 #[cfg(test)]
 pub(crate) fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
     match result {

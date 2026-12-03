@@ -1,5 +1,6 @@
 //! Business image records and managed attachment clients.
 use crate::{Application, Error, Result};
+use composition_compat::ExportObject;
 use magumu_agent::{AttachmentReader, AttachmentReaderClient};
 use magumu_tools_provider::attachments::{
     Collector, CollectorClient, TrustedImport, TrustedImportClient,
