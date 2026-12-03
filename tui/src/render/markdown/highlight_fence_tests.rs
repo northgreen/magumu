@@ -83,6 +83,72 @@ fn source(owner: u64, text: String, live: bool) -> super::super::Source {
 }
 
 proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    #[test]
+    fn provider_replacement_reuses_fences_but_recomputes_highlights(
+        name in "[a-z][a-z0-9_]{1,20}",
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(
+                check_provider_replacement(name),
+            ));
+    }
+}
+
+async fn check_provider_replacement(name: String) {
+    use magumu_tool_presenter::syntax::INTERFACE;
+
+    let app = composition_host::Application::new();
+    app.start().await.unwrap();
+    app.install::<magumu_syntax_engine::Syntax>(
+        magumu_syntax_engine::SyntaxInputs {},
+    )
+    .await
+    .unwrap();
+    let root = app
+        .scope_root("fence.provider.cutover", vec![INTERFACE.into()])
+        .await
+        .unwrap();
+    let owner = super::super::new_owner();
+    let text = format!("```rust\nfn {name}() {{}}\n```\n");
+    let sources = [source(owner, text, false)];
+    let (first_id, first) =
+        prepare(&app, &root.context(), &sources).await.unwrap();
+    let first_fences = FENCE_CACHE
+        .with(|cache| cache.borrow().get(&sources[0]))
+        .unwrap();
+    let before = crate::scene::statistics::snapshot().highlight;
+    let provider = app.provider(INTERFACE).await.unwrap().unwrap();
+    root.close().await.unwrap();
+    app.retire(provider.fiber).await.unwrap();
+    app.install::<magumu_syntax_engine::Syntax>(
+        magumu_syntax_engine::SyntaxInputs {},
+    )
+    .await
+    .unwrap();
+    // 提供者切换后调用方重新取得作用域；内容owner继续复用纯解析缓存。
+    let root = app
+        .scope_root("fence.provider.replacement", vec![INTERFACE.into()])
+        .await
+        .unwrap();
+    let (next_id, next) =
+        prepare(&app, &root.context(), &sources).await.unwrap();
+    assert_ne!(first_id, next_id);
+    assert_eq!(first.len(), 1);
+    assert_eq!(next.len(), 1);
+    assert_eq!(crate::scene::statistics::snapshot().highlight, before + 1);
+    let next_fences = FENCE_CACHE
+        .with(|cache| cache.borrow().get(&sources[0]))
+        .unwrap();
+    assert!(Arc::ptr_eq(&first_fences, &next_fences));
+    release_owner(owner);
+    root.close().await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+proptest::proptest! {
     #[test]
     fn repeated_extraction_has_zero_parse_increment(
         body in "[a-zA-Z0-9 中]{1,128}",
