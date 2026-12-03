@@ -385,7 +385,7 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             runtime.provider = "本地组件".into();
             // 前缀助手降级后，后缀仍须达到真实 Worker 的软压缩阈值。
             // 保持消息数量与绝对来源索引，按实际 Request 生成受限正文。
-            let suffix = budget_fixture::runtime_history(
+            let mut suffix = budget_fixture::runtime_history(
                 &config,
                 root.path(),
                 model.as_ref(),
@@ -393,6 +393,11 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 runtime,
                 11,
             );
+            // 压力来源为用户历史，助手摘录后仍保留软阈值以上的正文。
+            // 助手长篇会随source0一起摘录，无法验证Worker自动压缩路径。
+            for message in &mut suffix {
+                message.role = "user".into();
+            }
             session.messages.splice(4.., suffix);
             session.recovery = RecoveryState::default();
             synchronize(session).unwrap();
@@ -435,6 +440,17 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
 
             // 从无摘要状态启动真实 Worker，验证自动压缩发布与落盘原文。
             session.summaries.clear();
+            let (_, pressure_tokens) = builder
+                .build(
+                    session,
+                    &config.roles[1].system_prompt,
+                    "",
+                    &[],
+                    model.as_ref(),
+                )
+                .unwrap();
+            assert!(pressure_tokens > builder.budget().unwrap() * 4 / 5);
+            assert!(pressure_tokens <= builder.budget().unwrap());
             let client = start(
                 config,
                 BTreeMap::from([("test".into(), model)]),
