@@ -235,7 +235,7 @@ fn sample(schema: &Value) -> Value {
     }
 }
 #[tokio::test]
-async fn every_builtin_and_special_entry_is_reviewed_even_with_yolo() {
+async fn every_turn_available_entry_is_reviewed_even_with_yolo() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
@@ -277,7 +277,18 @@ async fn every_builtin_and_special_entry_is_reviewed_even_with_yolo() {
             assert_eq!(snapshot.turns.len(), 1);
             assert!(snapshot.lua_tools.is_empty());
             assert!(snapshot.interactions.is_empty());
+            assert!(snapshot.runs.values().any(|run| !run.requests.is_empty()));
             for name in expected {
+                if name == "agent.handoff" {
+                    // 普通Turn没有交接入口；显式Task及强行调用的拒绝另有回归。
+                    assert!(snapshot.runs.values().all(|run| {
+                        run.requests.iter().all(|request| {
+                            request.tools.iter().all(|tool| tool.name != name)
+                        })
+                    }));
+                    assert!(snapshot.tools.iter().all(|tool| tool.name != name));
+                    continue;
+                }
                 assert!(
                     snapshot
                         .approval
