@@ -58,10 +58,32 @@ fn custom_roles_and_override_keep_their_original_prompt_semantics() {
     let mut both = document;
     both["roles"][0]["system_prompt_file"] = json!("missing.md");
     assert!(Config::parse(&both.to_string()).is_err());
-    both["roles"][0]["system_prompt"] = json!("");
+    both["roles"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("system_prompt");
     assert!(Config::parse(&both.to_string()).is_ok());
     both["default_role"] = json!("missing");
     assert!(Config::parse(&both.to_string()).is_err());
+}
+
+#[test]
+fn empty_inline_prompt_still_conflicts_with_file_source() {
+    let document = json!({
+        "roles": [{
+            "name": "custom",
+            "system_prompt": "",
+            "system_prompt_file": "missing.md",
+            "tools": []
+        }],
+        "providers": [],
+        "default_role": "custom"
+    });
+    assert!(matches!(
+        Config::parse(&document.to_string()),
+        Err(Error::Configuration(ref message))
+            if message.contains("角色提示词来源冲突")
+    ));
 }
 
 #[test]
@@ -82,4 +104,8 @@ fn file_override_is_relative_and_missing_file_still_errors() {
     std::fs::write(temp.path().join("rules.md"), "用户文件覆盖").unwrap();
     let config = Config::load(&path).unwrap();
     assert_eq!(config.default_role().unwrap().system_prompt, "用户文件覆盖");
+    assert_eq!(
+        config.default_role().unwrap().system_prompt_file.as_deref(),
+        Some(std::path::Path::new("rules.md"))
+    );
 }

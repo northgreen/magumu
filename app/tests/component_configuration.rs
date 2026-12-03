@@ -309,7 +309,10 @@ async fn builtin_readers_preserve_loaded_prompt_source() {
             let mut bootstrap = Config::demo();
             let mut document = serde_json::to_value(&bootstrap).unwrap();
             document["max_agents"] = json!(2);
-            document["roles"][0]["system_prompt"] = json!("");
+            document["roles"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("system_prompt");
             document["roles"][0]["system_prompt_file"] =
                 json!("/trusted/prompt");
             bootstrap.roles[0].system_prompt_file =
@@ -324,6 +327,10 @@ async fn builtin_readers_preserve_loaded_prompt_source() {
             assert_eq!(
                 configured.roles[0].system_prompt,
                 "already loaded trusted prompt"
+            );
+            assert_eq!(
+                configured.roles[0].system_prompt_file.as_deref(),
+                Some(Path::new("/trusted/prompt"))
             );
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);

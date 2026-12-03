@@ -84,16 +84,20 @@ async fn verify_appearance() {
             },
         )]),
     };
+    let initial_revision = appearance.theme().revision;
     colors
         .call(
             &writer,
             "replace",
-            vec![Value::Unsigned(0), theme.clone().into_value().unwrap()],
+            vec![
+                Value::Unsigned(initial_revision),
+                theme.clone().into_value().unwrap(),
+            ],
         )
         .await
         .unwrap();
     let before = appearance.theme();
-    assert_eq!(before.revision, 1);
+    assert_eq!(before.revision, initial_revision + 1);
     assert!(before.assigned("sample.title"));
     assert!(
         colors
@@ -118,7 +122,10 @@ async fn verify_appearance() {
             .call(
                 &writer,
                 "replace",
-                vec![Value::Unsigned(1), invalid.into_value().unwrap()]
+                vec![
+                    Value::Unsigned(before.revision),
+                    invalid.into_value().unwrap(),
+                ]
             )
             .await
             .is_err()
