@@ -219,16 +219,14 @@ async fn external_actions_validate_arguments_do_not_block_keys_and_report_busy()
             key(&desktop, "Ctrl+c").await.unwrap();
             wait_message(&desktop, "已取消动作等待").await;
             assert!(key(&desktop, "F2").await.is_err());
+            let retry_message = desktop.inspect().await.unwrap().message;
             assert_eq!(probe.calls.get(), 2);
             probe.release.notify_one();
             tokio::time::sleep(Duration::from_millis(50)).await;
+            let message = desktop.inspect().await.unwrap().message;
             assert!(
-                desktop
-                    .inspect()
-                    .await
-                    .unwrap()
-                    .message
-                    .contains("已取消动作等待")
+                message.contains("已取消动作等待"),
+                "重试后反馈：{retry_message:?}；收尾后反馈：{message:?}"
             );
 
             // close等待真实调用收尾；迟到成功提示不能覆盖已取消状态。
