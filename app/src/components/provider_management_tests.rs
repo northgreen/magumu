@@ -3,6 +3,7 @@ use super::*;
 
 const VARIABLE: &str = "MAGUMU_PROVIDER_RELOAD_CREDENTIAL_2026";
 const SENTINEL: &str = "reload-secret-sentinel-2026";
+const UPDATED: &str = "reload-updated-sentinel-2026";
 
 #[test]
 fn credential_reload_runs_in_an_isolated_process() {
@@ -21,6 +22,7 @@ fn credential_reload_runs_in_an_isolated_process() {
         String::from_utf8_lossy(&output.stderr),
     );
     assert!(!text.contains(SENTINEL), "凭据泄漏");
+    assert!(!text.contains(UPDATED), "更新凭据泄漏");
     assert!(output.status.success(), "{text}");
 }
 
@@ -31,7 +33,14 @@ fn reload_child() {
         .enable_all()
         .build()
         .unwrap();
-    tokio::task::LocalSet::new().block_on(&runtime, reload_scenario());
+    tokio::task::LocalSet::new().block_on(&runtime, async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            reload_scenario(),
+        )
+        .await
+        .unwrap();
+    });
 }
 
 async fn reload_scenario() {
@@ -66,12 +75,23 @@ async fn reload_scenario() {
             .load_provider(&path)
             .await
             .unwrap()
-            .contains("已停用")
+            .contains("已加载")
     );
     let inventory = manager.list().await.unwrap();
-    assert!(matches!(inventory.providers[0].state,
-        inventory::ProviderState::MissingCredential(ref name) if name == VARIABLE));
-    assert!(manager.reload_provider(&provider.name).await.is_err());
+    assert_eq!(
+        inventory.providers[0].state,
+        inventory::ProviderState::Available
+    );
+    let interface = magumu_agent::components::model::interface("reload/model");
+    let original = app.provider(&interface).await.unwrap().unwrap();
+    assert_missing_credential(&app, &listener).await;
+    assert!(
+        manager
+            .reload_provider(&provider.name)
+            .await
+            .unwrap()
+            .contains("凭据更新请重启")
+    );
     // SAFETY: 本测试由独立子进程运行；仅当前线程 LocalSet 工作，尚未发起
     // HTTP/DNS 或阻塞任务；测试主线程仅等待结果，没有并发环境读写。
     unsafe { std::env::set_var(VARIABLE, SENTINEL) };
@@ -80,19 +100,61 @@ async fn reload_scenario() {
             .reload_provider(&provider.name)
             .await
             .unwrap()
-            .contains("已加载")
+            .contains("凭据更新请重启")
     );
-    let interface = magumu_agent::components::model::interface("reload/model");
-    let original = app.provider(&interface).await.unwrap().unwrap();
     assert_eq!(
         manager.list().await.unwrap().providers[0].state,
         inventory::ProviderState::Available
     );
-    // 同一隔离进程、同一线程边界；此时仍未生成或启动 DNS/阻塞任务。
+    // 同一隔离进程、同一线程边界；生成在凭据边界返回，尚未联网。
     // SAFETY: the variable is test-owned and no concurrent reader exists at
     // this point in the isolated test process.
     unsafe { std::env::remove_var(VARIABLE) };
-    assert!(manager.reload_provider(&provider.name).await.is_err());
+    assert!(
+        manager
+            .reload_provider(&provider.name)
+            .await
+            .unwrap()
+            .contains("凭据更新请重启")
+    );
+    assert_missing_credential(&app, &listener).await;
+    // SAFETY: 缺凭据请求在联网前返回；独立进程仅当前线程读写环境。
+    unsafe { std::env::set_var(VARIABLE, UPDATED) };
+    retained_client_still_generates(&app, &listener).await;
+    // SAFETY: 独立子进程使用当前线程运行时；上次请求已完整结束，
+    // 回环 IP 请求仅在 LocalSet 执行，未启动 DNS 或阻塞环境读取任务。
+    unsafe { std::env::set_var(VARIABLE, SENTINEL) };
+    assert!(
+        manager
+            .reload_provider(&provider.name)
+            .await
+            .unwrap()
+            .contains("凭据更新请重启")
+    );
+    let cached = app.provider(&interface).await.unwrap().unwrap();
+    assert_eq!(cached.fiber, original.fiber);
+    assert_eq!(cached.epoch, original.epoch);
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(30),
+            listener.accept(),
+        )
+        .await
+        .is_err()
+    );
+    // 有效 reload 后仍发送 UPDATED 缓存；每次调用仅回执一个完整请求。
+    retained_client_still_generates(&app, &listener).await;
+    // 坏候选须在发布前拒绝，活跃实例与成功缓存继续服务。
+    let mut bad = provider.clone();
+    bad.options = serde_json::json!({"unknown_option": true});
+    manager
+        .providers
+        .borrow_mut()
+        .insert(provider.name.clone(), bad);
+    assert!(matches!(
+        manager.reload_provider(&provider.name).await,
+        Err(Error::Configuration(_))
+    ));
     let retained = app.provider(&interface).await.unwrap().unwrap();
     assert_eq!(retained.fiber, original.fiber);
     assert_eq!(retained.epoch, original.epoch);
@@ -101,7 +163,15 @@ async fn reload_scenario() {
         inventory::ProviderState::Available
     );
     assert!(client.snapshot().await.unwrap().runs.is_empty());
-    retained_client_still_generates(&app, listener).await;
+    retained_client_still_generates(&app, &listener).await;
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(30),
+            listener.accept(),
+        )
+        .await
+        .is_err()
+    );
     client.shutdown().await.unwrap();
     drop(manager);
     app.shutdown().await.unwrap();
@@ -110,10 +180,10 @@ async fn reload_scenario() {
 
 async fn retained_client_still_generates(
     app: &Application,
-    listener: tokio::net::TcpListener,
+    listener: &tokio::net::TcpListener,
 ) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let server = tokio::task::spawn_local(async move {
+    let server = async {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut bytes = Vec::new();
         loop {
@@ -135,9 +205,15 @@ async fn retained_client_still_generates(
                     .unwrap();
                 assert!(
                     headers
-                        .contains(&format!("authorization: bearer {SENTINEL}"))
+                        .contains(&format!("authorization: bearer {UPDATED}"))
                 );
                 if bytes.len() >= end + 4 + length {
+                    let body: serde_json::Value = serde_json::from_slice(
+                        &bytes[end + 4..end + 4 + length],
+                    )
+                    .unwrap();
+                    assert_eq!(body["model"], "model");
+                    assert_eq!(body["messages"][0]["content"], "test");
                     break;
                 }
             }
@@ -151,10 +227,40 @@ async fn retained_client_still_generates(
             body.len(),
         );
         socket.write_all(response.as_bytes()).await.unwrap();
-    });
+    };
+    let (result, ()) = tokio::join!(generate(app), server);
+    let mut receiver = result.unwrap();
+    assert!(
+        matches!(receiver.recv().await, Some(ModelEvent::Text(text)) if text == "retained")
+    );
+}
+
+async fn assert_missing_credential(
+    app: &Application,
+    listener: &tokio::net::TcpListener,
+) {
+    assert!(matches!(
+        generate(app).await,
+        Err(Error::Credential(
+            magumu_agent::credentials::CredentialFailure::MissingEnvironment
+        ))
+    ));
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(30),
+            listener.accept(),
+        )
+        .await
+        .is_err()
+    );
+}
+
+async fn generate(
+    app: &Application,
+) -> Result<tokio::sync::mpsc::Receiver<ModelEvent>> {
     let model =
         magumu_agent::components::model::client(app.clone(), "reload/model");
-    let (sender, mut receiver) = tokio::sync::mpsc::channel(16);
+    let (sender, receiver) = tokio::sync::mpsc::channel(16);
     model
         .generate(
             ModelRequest {
@@ -168,12 +274,8 @@ async fn retained_client_still_generates(
             sender,
             tokio_util::sync::CancellationToken::new(),
         )
-        .await
-        .unwrap();
-    assert!(
-        matches!(receiver.recv().await, Some(ModelEvent::Text(text)) if text == "retained")
-    );
-    server.await.unwrap();
+        .await?;
+    Ok(receiver)
 }
 
 fn fixture() -> ProviderConfig {

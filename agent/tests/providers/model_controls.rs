@@ -53,22 +53,32 @@ fn graph_rejects_cycles_unknowns_duplicates_and_excess_depth() {
 }
 
 #[tokio::test]
-async fn disabled_failover_target_is_rejected_before_model_publication() {
+async fn lazy_failover_target_checks_credentials_at_send_time() {
     tokio::task::LocalSet::new()
-        .run_until(disabled_target())
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(5), lazy_target())
+                .await
+                .unwrap();
+        })
         .await;
 }
 
-async fn disabled_target() {
+async fn lazy_target() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint =
+        format!("http://{}/generate", listener.local_addr().unwrap());
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
-    let mut providers = definitions("http://127.0.0.1:9/generate");
+    let mut providers = definitions(&endpoint);
     providers[1].api_key_env = Some(format!(
         "MAGUMU_ABSENT_FAILOVER_CREDENTIAL_{}",
         std::process::id(),
     ));
-    let result = components::providers::install(&app, &providers).await;
+    assert!(std::env::var(providers[1].api_key_env.as_ref().unwrap()).is_err());
+    let mut invalid = providers.clone();
+    invalid[1].options = serde_json::json!({"unknown_option": true});
+    let result = components::providers::install(&app, &invalid).await;
     assert!(matches!(result, Err(Error::Configuration(_))));
     assert!(
         app.provider(&components::model::interface("primary/fast"))
@@ -76,6 +86,51 @@ async fn disabled_target() {
             .unwrap()
             .is_none()
     );
+    assert!(
+        components::model_directory::snapshot(&app)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let models = components::providers::install(&app, &providers)
+        .await
+        .unwrap();
+    assert!(
+        app.provider(&components::model::interface("backup/large"))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    components::model_budget::install(&app, 4).await.unwrap();
+    let error = generate(models["backup/large"].clone()).await.unwrap_err();
+    assert_eq!(
+        error,
+        Error::Credential(credentials::CredentialFailure::MissingEnvironment)
+    );
+    assert!(!failover::eligible(&error));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), listener.accept())
+            .await
+            .is_err()
+    );
+    let server = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let body = request(&mut socket).await;
+        assert_eq!(body["model"], "remote-fast");
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",
+            SSE.len(),
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+    };
+    let (events, ()) =
+        tokio::join!(generate(models["primary/fast"].clone()), server);
+    assert!(
+        events.unwrap().iter().any(
+            |event| matches!(event, ModelEvent::Text(text) if text == "ok")
+        )
+    );
+    drop(models);
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
 }
