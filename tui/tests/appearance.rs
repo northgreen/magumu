@@ -8,6 +8,99 @@ use magumu_tui::{
 use std::collections::BTreeMap;
 
 #[tokio::test]
+async fn explicit_replace_survives_first_prepare_and_reload_reads_provider() {
+    tokio::task::LocalSet::new()
+        .run_until(verify_first_prepare())
+        .await;
+}
+
+async fn verify_first_prepare() {
+    use magumu_agent::*;
+    use magumu_tui::{
+        Bindings,
+        components::{DesktopSession, InputAction, theme_provider},
+        scene::statistics,
+    };
+    use ratatui::{Terminal, backend::TestBackend};
+    use std::{rc::Rc, sync::Arc};
+
+    let app = Application::new();
+    let client = start_in_application(
+        app.clone(),
+        Config::demo(),
+        BTreeMap::from([(
+            "demo".into(),
+            Rc::new(DemoModel) as Rc<dyn Model>,
+        )]),
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    let desktop = DesktopSession::mount(&client, Bindings::default())
+        .await
+        .unwrap();
+    let appearance = desktop.appearance().unwrap();
+    let colors = app
+        .scope_root("replace.before.prepare", vec![CONTROL.into()])
+        .await
+        .unwrap();
+    let writer = appearance::ThemeControlServiceClient::new(
+        colors.require(CONTROL).await.unwrap(),
+        colors.context(),
+    )
+    .unwrap();
+    let mut theme = theme_provider::builtin_theme("frappe").unwrap();
+    theme.groups.insert(
+        "ui.background".into(),
+        Assignment::Style {
+            foreground: None,
+            background: Some("red".into()),
+            add: vec![],
+            remove: vec![],
+        },
+    );
+    writer
+        .replace(appearance.theme().revision, theme)
+        .await
+        .unwrap();
+    let valid = appearance.theme();
+    desktop
+        .dispatch(InputAction::Prepare {
+            width: 80,
+            height: 24,
+        })
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&valid, &appearance.theme()));
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| desktop.draw(frame)).unwrap();
+    assert_eq!(
+        terminal.backend().buffer()[(79, 23)].bg,
+        valid.style("ui.background").bg.unwrap()
+    );
+    let before = statistics::snapshot();
+    terminal.draw(|frame| desktop.draw(frame)).unwrap();
+    let after = statistics::snapshot();
+    assert_eq!(
+        (before.content, before.markdown, before.highlight, before.layout),
+        (after.content, after.markdown, after.highlight, after.layout)
+    );
+    appearance.reload(&app, &colors.context()).await.unwrap();
+    assert!(appearance.theme().revision > valid.revision);
+    assert!(appearance.snapshot().provider.is_some());
+    assert_eq!(
+        appearance.snapshot().theme,
+        theme_provider::builtin_theme("frappe").unwrap()
+    );
+    colors.close().await.unwrap();
+    desktop.close().await.unwrap();
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+#[tokio::test]
 async fn declaration_and_theme_are_separate_capabilities_and_failed_updates_preserve_style()
  {
     tokio::task::LocalSet::new()

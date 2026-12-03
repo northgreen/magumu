@@ -264,11 +264,21 @@ impl Appearance {
         let (theme, resolved) = self
             .compile_candidate(expected, input.clone(), &settings)
             .await?;
+        let request = self
+            .state
+            .borrow()
+            .source_request
+            .checked_add(1)
+            .ok_or(Error::Closed)?;
         let revision = self.commit_theme(expected, theme, resolved)?;
-        self.state.borrow_mut().provider_theme = input;
-        self.state.borrow_mut().settings = settings;
-        self.state.borrow_mut().applied_source = None;
-        self.state.borrow_mut().applied_provider_revision = None;
+        let mut state = self.state.borrow_mut();
+        state.provider_theme = input;
+        state.settings = settings;
+        state.applied_source = None;
+        state.applied_provider_revision = None;
+        // 显式替换核销此前的发现和读取；后续来源变化仍沿原刷新路径。
+        state.source_request = request;
+        self.source_dirty.set(false);
         Ok(revision)
     }
     async fn compile_candidate(
