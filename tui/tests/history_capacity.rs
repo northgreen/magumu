@@ -82,11 +82,23 @@ async fn verify_history() {
         .await
         .unwrap();
     // 250ms投影预算可在繁忙时取消一次准备；沿原恢复路径等完整正文发布。
-    let inspect =
+    let mut last_observation = String::new();
+    let result =
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 prepare(&desktop).await;
                 let inspect = desktop.inspect().await.unwrap();
+                last_observation = format!(
+                    "message={:?}，buffers={:?}",
+                    inspect.message,
+                    inspect
+                        .buffers
+                        .iter()
+                        .map(|buffer| {
+                            (&buffer.title, buffer.text.len(), buffer.offline)
+                        })
+                        .collect::<Vec<_>>()
+                );
                 if inspect.buffers.iter().any(|buffer| {
                     !buffer.offline && buffer.text.contains("HISTORY_49999")
                 }) {
@@ -95,8 +107,10 @@ async fn verify_history() {
                 tokio::task::yield_now().await;
             }
         })
-        .await
-        .expect("长历史必须沿原内容准备路径恢复并完整发布");
+        .await;
+    let inspect = result.unwrap_or_else(|error| {
+        panic!("长历史恢复失败：{error}，{last_observation}")
+    });
     let conversation = inspect
         .buffers
         .iter()

@@ -16,6 +16,9 @@ const CACHE_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct HistoryCache {
     entries: BTreeMap<usize, CheckedLines>,
+    partials: BTreeMap<usize, CheckedPrefix>,
+    #[cfg(test)]
+    after_checked: Option<fn(usize, &CancellationToken)>,
     retained_bytes: usize,
     checked_lines: u64,
     reused_lines: u64,
@@ -25,6 +28,11 @@ struct CheckedLines {
     cleaned: Weak<Vec<Line<'static>>>,
     // 只有确实清理出新来源时持强引用；普通命中不能让过期源自我保活。
     _sanitized: Option<Arc<Vec<Line<'static>>>>,
+    bytes: usize,
+}
+struct CheckedPrefix {
+    source: Weak<Vec<Line<'static>>>,
+    checked: usize,
     bytes: usize,
 }
 impl HistoryCache {
@@ -42,7 +50,11 @@ impl HistoryCache {
         }
         self.entries
             .retain(|_, entry| entry.source.strong_count() > 0);
+        self.partials
+            .retain(|_, entry| entry.source.strong_count() > 0);
         self.retained_bytes = self.entries.values().map(|e| e.bytes).sum();
+        self.retained_bytes +=
+            self.partials.values().map(|e| e.bytes).sum::<usize>();
         for block in &mut projection.blocks {
             self.block(block, 1, cancel)?;
         }
@@ -54,6 +66,7 @@ impl HistoryCache {
             entries = self.entries.len(),
             "history_check"
         );
+        check_cancel(cancel)?;
         Ok(NativeDocument {
             blocks: projection.blocks,
             lines: vec![],
@@ -110,51 +123,88 @@ impl HistoryCache {
             self.reused_lines += source.len() as u64;
             return Ok(cleaned);
         }
-        let overhead = range_overhead();
-        let mut bytes = overhead;
-        let mut cleaned: Option<Vec<Line<'static>>> = None;
-        for (index, line) in source.iter().enumerate() {
-            check_cancel(cancel)?;
-            let cost = sizing::line_size_cancelled(line, cancel)?;
-            if cost + overhead > 8_388_608 {
-                return Err(Error::InvalidOutput(
-                    "历史单行超过8MiB；原文仍保存在会话记录中".into(),
-                ));
-            }
-            bytes = bytes.saturating_add(cost + 1);
-            let needs_cleaning = line_needs_cleaning(line, cancel)?;
-            if needs_cleaning && cleaned.is_none() {
-                let mut copy = Vec::with_capacity(source.len());
-                // 只复制已经受检的前缀；未来尾部尚未通过单行预算。
-                for previous in &source[..index] {
-                    check_cancel(cancel)?;
-                    copy.push(previous.clone());
-                }
-                cleaned = Some(copy);
-            }
-            if let Some(output) = &mut cleaned {
-                let mut line = line.clone();
-                if needs_cleaning {
-                    for span in &mut line.spans {
-                        span.content =
-                            safe_cancelled(&span.content, cancel)?.into();
-                    }
-                }
-                output.push(line);
-            }
+        if let Some(entry) = self.entries.remove(&key) {
+            self.retained_bytes -= entry.bytes;
         }
-        check_cancel(cancel)?;
-        self.checked_lines += source.len() as u64;
-        let cleaned = cleaned.map_or_else(|| source.clone(), Arc::new);
-        if bytes <= CACHE_BYTES {
-            // 字节和条目上限只影响复用率，绝不改变当前投影。
-            if self.retained_bytes + bytes > CACHE_BYTES
-                || self.entries.len() >= 4096
-            {
-                self.entries.clear();
-                self.retained_bytes = 0;
+        let prefix = self.partials.remove(&key);
+        if let Some(entry) = &prefix {
+            self.retained_bytes -= entry.bytes;
+        }
+        let prefix = prefix.filter(|entry| {
+            entry
+                .source
+                .upgrade()
+                .is_some_and(|s| Arc::ptr_eq(&s, source))
+        });
+        let overhead = range_overhead();
+        let mut clean_prefix = prefix.as_ref().map_or(0, |p| p.checked);
+        let mut bytes = prefix.as_ref().map_or(overhead, |p| p.bytes);
+        let mut clean_bytes = bytes;
+        let mut validated = 0;
+        self.reused_lines += clean_prefix as u64;
+        let start = clean_prefix;
+        let mut cleaned: Option<Vec<Line<'static>>> = None;
+        let result = (|| -> Result<()> {
+            for (index, line) in source.iter().enumerate().skip(start) {
+                check_cancel(cancel)?;
+                let cost = sizing::line_size_cancelled(line, cancel)?;
+                if cost + overhead > 8_388_608 {
+                    return Err(Error::InvalidOutput(
+                        "历史单行超过8MiB；原文仍保存在会话记录中".into(),
+                    ));
+                }
+                bytes = bytes.saturating_add(cost + 1);
+                let needs_cleaning = line_needs_cleaning(line, cancel)?;
+                validated += 1;
+                if cleaned.is_none() && !needs_cleaning {
+                    clean_prefix = index + 1;
+                    clean_bytes = bytes;
+                }
+                #[cfg(test)]
+                if let Some(after_checked) = self.after_checked {
+                    after_checked(index + 1, cancel);
+                }
+                if needs_cleaning && cleaned.is_none() {
+                    let mut copy = Vec::with_capacity(source.len());
+                    // 只复制已经受检的前缀；未来尾部尚未通过单行预算。
+                    for previous in &source[..index] {
+                        check_cancel(cancel)?;
+                        copy.push(previous.clone());
+                    }
+                    cleaned = Some(copy);
+                }
+                if let Some(output) = &mut cleaned {
+                    let mut line = line.clone();
+                    if needs_cleaning {
+                        for span in &mut line.spans {
+                            span.content =
+                                safe_cancelled(&span.content, cancel)?.into();
+                        }
+                    }
+                    output.push(line);
+                }
             }
-            self.retained_bytes += bytes;
+            check_cancel(cancel)
+        })();
+        self.checked_lines += validated;
+        if let Err(error) = result {
+            if matches!(error, Error::Cancelled)
+                && clean_prefix > 0
+                && self.reserve(clean_bytes)
+            {
+                self.partials.insert(
+                    key,
+                    CheckedPrefix {
+                        source: Arc::downgrade(source),
+                        checked: clean_prefix,
+                        bytes: clean_bytes,
+                    },
+                );
+            }
+            return Err(error);
+        }
+        let cleaned = cleaned.map_or_else(|| source.clone(), Arc::new);
+        if self.reserve(bytes) {
             self.entries.insert(
                 key,
                 CheckedLines {
@@ -167,6 +217,21 @@ impl HistoryCache {
             );
         }
         Ok(cleaned)
+    }
+    /// 两类缓存共享容量；驱逐只改变下一次校验的复用率。
+    fn reserve(&mut self, bytes: usize) -> bool {
+        if bytes > CACHE_BYTES {
+            return false;
+        }
+        if self.retained_bytes + bytes > CACHE_BYTES
+            || self.entries.len() + self.partials.len() >= 4096
+        {
+            self.entries.clear();
+            self.partials.clear();
+            self.retained_bytes = 0;
+        }
+        self.retained_bytes += bytes;
+        true
     }
 }
 fn check_cancel(cancel: &CancellationToken) -> Result<()> {
