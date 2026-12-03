@@ -44,9 +44,20 @@ impl Model for Candidate {
                 );
                 "FALLBACK_SUMMARY"
             } else {
-                assert!(request.messages.iter().any(|message| {
-                    message.content.contains("FALLBACK_SUMMARY")
-                }));
+                assert!(
+                    request.messages.iter().any(|message| {
+                        message.content.contains("FALLBACK_SUMMARY")
+                    }),
+                    "摘要缺失，候选轨迹：{:?}，消息角色及长度：{:?}",
+                    trace.borrow(),
+                    request
+                        .messages
+                        .iter()
+                        .map(|message| {
+                            (&message.role, message.content.len())
+                        })
+                        .collect::<Vec<_>>()
+                );
                 "FINAL_REPLY"
             };
             events
@@ -70,7 +81,9 @@ async fn compression_timeout_drains_before_fallback_and_publishes_summary() {
 async fn scenario() {
     let root = tempfile::tempdir().unwrap();
     let mut config = Config::demo();
-    config.compression_timeout_ms = Some(50);
+    // 本例核验已接受候选的排空；准入保留余量以确保进入真实模型。
+    // 短时限配置传递由runtime目标单独覆盖。
+    config.compression_timeout_ms = Some(1000);
     config.context_limit = 10000 + RUNTIME_RULES.len();
     config.output_reserve = 1024;
     config.roles[1].system_prompt = "只读审查".into();
@@ -166,7 +179,7 @@ async fn scenario() {
         })
         .await
         .unwrap();
-    let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
+    let snapshot = tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
