@@ -147,11 +147,28 @@ async fn credentials_cancel_timeout_reap_process_group() {
         );
         for entry in std::fs::read_dir(root.path()).unwrap() {
             let pid = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-            assert!(
-                stat.is_err()
-                    || stat.unwrap().split_whitespace().nth(2) == Some("Z")
-            );
+            // 组信号已发送后，内核仍须调度孙进程退出；等到实际终态。
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                        Ok(stat) => {
+                            let (_, state) = stat.rsplit_once(") ").unwrap();
+                            if state.starts_with('Z') {
+                                break;
+                            }
+                        }
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::NotFound =>
+                        {
+                            break;
+                        }
+                        Err(error) => panic!("无法核验子进程{pid}：{error}"),
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap_or_else(|error| panic!("子进程{pid}未退出：{error}"));
         }
     }
 }
