@@ -335,7 +335,10 @@ fn assert_diagnostics(
         assert_eq!(event["client_request_id"], request["x-client-request-id"]);
     }
     assert_eq!(headers[0]["retry_after_ms"], "600000");
-    assert_eq!(headers[1]["server_request_id"], "[REDACTED]");
+    // 凭据先脱敏再摘要；原响应头仅用于传输，日志只保留关联摘要。
+    use sha2::{Digest, Sha256};
+    let redacted_id = format!("sha256:{:x}", Sha256::digest(b"[REDACTED]"));
+    assert_eq!(headers[1]["server_request_id"], redacted_id);
     for (field, value) in [
         ("ratelimit_remaining_requests", "0"),
         ("ratelimit_limit_requests", "100"),
@@ -359,10 +362,10 @@ fn assert_diagnostics(
     assert!(!headers[3].contains_key("ratelimit_remaining_requests"));
     assert!(!headers[3].contains_key("ratelimit_reset_requests_ms"));
     assert!(headers[3].contains_key("retry_after_unix_seconds"));
-    assert_eq!(
-        headers[4]["server_request_id"],
-        "req.safe-_".repeat(12) + "12345678",
-    );
+    let safe_id = "req.safe-_".repeat(12) + "12345678";
+    let safe_digest =
+        format!("sha256:{:x}", Sha256::digest(safe_id.as_bytes()));
+    assert_eq!(headers[4]["server_request_id"], safe_digest);
     assert_eq!(headers[4]["retry_after_ms"], "86400000");
     assert_eq!(headers[4]["ratelimit_reset_requests_ms"], "86400000");
     assert_eq!(headers[4]["ratelimit_reset_tokens_ms"], "0");
@@ -377,6 +380,7 @@ fn assert_diagnostics(
         assert!(!headers[5].contains_key(field));
     }
     let text = format!("{events:?}");
+    assert!(!text.contains(&safe_id), "原始关联头不得进入诊断日志");
     for forbidden in [
         secret,
         "BODY_LEAK_SENTINEL",
