@@ -116,6 +116,85 @@ async fn model(listener: TcpListener, deny: bool) {
         }),
     )
     .await;
+    drop(socket);
+    complete_task(&listener, deny, name).await;
+}
+/// 正文续写后核验真实 Task 提醒与目录，再单独提交完成能力。
+async fn complete_task(listener: &TcpListener, deny: bool, mcp_name: &str) {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let body = request(&mut socket).await;
+    let messages = body["messages"].as_array().unwrap();
+    let gate = messages.last().unwrap();
+    assert_eq!(gate["role"], "user");
+    let gate = gate["content"].as_str().unwrap();
+    assert!(gate.starts_with("当前显式 Task "));
+    assert!(gate.contains("完成后单独调用 task_complete"));
+    assert!(gate.contains("自然语言声明仅为正文"));
+    let prose = &messages[messages.len() - 2];
+    assert_eq!(prose["role"], "assistant");
+    assert_eq!(prose["content"], "本地模型续写完成");
+    assert!(prose.get("tool_calls").is_none_or(|calls| {
+        calls.is_null() || calls.as_array().is_some_and(Vec::is_empty)
+    }));
+    assert_eq!(messages.iter().filter(|m| m["role"] == "tool").count(), 1);
+    let tools = body["tools"].as_array().unwrap();
+    let wire = format!(
+        "t_{}",
+        "task_complete"
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let completion = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == wire)
+        .expect("显式Task目录必须提供真实task_complete工具");
+    assert_eq!(tools.len(), 1 + usize::from(deny));
+    assert_eq!(
+        tools
+            .iter()
+            .filter(|tool| {
+                tool["function"]["name"].as_str() == Some(mcp_name)
+            })
+            .count(),
+        usize::from(deny)
+    );
+    assert_eq!(
+        completion["function"]["parameters"],
+        json!({
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                }
+            },
+            "required": ["summary"],
+            "additionalProperties": false
+        })
+    );
+    respond(
+        &mut socket,
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "complete-mcp-task",
+                        "function": {
+                            "name": completion["function"]["name"],
+                            "arguments": json!({
+                                "summary": "本地模型续写完成"
+                            }).to_string()
+                        }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }),
+    )
+    .await;
 }
 pub async fn exercise(
     app: &Application,
