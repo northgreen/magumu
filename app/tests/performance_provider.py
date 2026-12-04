@@ -1,5 +1,6 @@
 """回环 Responses/Chat SSE，记录精确入站字节与单调时钟审计事件。"""
 
+import hashlib
 import json
 import sys
 import threading
@@ -9,6 +10,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from performance_prefix import encoded
+
+
+def read_probe_text(marker, size):
+    """大载荷保留在单页内，默认小文件基线保持原样。"""
+    prefix = marker + "\n"
+    if size <= 256:
+        return prefix + "isolated small file 2026-12-02\n" * 8
+    # 原文及JSON元数据共同保持在Worker的8192字节完整回传门内。
+    # 同时满足fs.read单页16384字符、默认200行，避免测到artifact预览。
+    length = min(size, 6000)
+    count = (max(0, length - len(prefix)) + 128) // 129
+    lines = (
+        hashlib.sha512(f"{marker}:{index}".encode()).hexdigest() + "\n"
+        for index in range(count)
+    )
+    return (prefix + "".join(lines))[:length]
 
 
 class RecordingReader:
@@ -230,9 +247,7 @@ class Provider:
                 source_path = root / f"{call_id}.txt"
                 source_marker = f"FS_READ_PROBE_OUTPUT_{call_id}"
                 source_path.write_text(
-                    source_marker
-                    + "\n"
-                    + "isolated small file 2026-12-02\n" * 8
+                    read_probe_text(source_marker, active["size"])
                 )
                 arguments = {"path": str(source_path)}
             call = {
