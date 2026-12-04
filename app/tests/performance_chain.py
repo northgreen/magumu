@@ -356,16 +356,48 @@ class Chain:
             timeout=min(self.args.timeout, timeout or self.args.timeout),
         )
 
+    def trace_command_boundary(self, event, phase):
+        """显式取证模式保存边界画面及身份，不参与正式性能采样。"""
+        if os.environ.get("MAGUMU_AUDIT_INPUT_TRACE") != "1":
+            return
+        row = {
+            "phase": phase,
+            "at_ns": time.monotonic_ns(),
+            "command_start_ns": event["start_ns"],
+            "scope": "input diagnostics; timings polluted",
+        }
+        try:
+            row["screen"] = self.terminal.visible()
+            snapshot = self.terminal.snapshot()
+            row["agents"] = [
+                {key: agent.get(key) for key in ("id", "session", "current")}
+                for agent in snapshot.get("agents", {}).values()
+            ]
+            row["runs"] = [
+                {key: run.get(key) for key in ("id", "state")}
+                for run in snapshot.get("runs", {}).values()
+            ]
+            row["log_bytes"] = (
+                (self.root / "log/diagnostic.jsonl").stat().st_size
+            )
+        except Exception as error:
+            # 取证故障单独记录，保留原确认失败及其错误类型。
+            row["capture_error"] = repr(error)
+        with (self.root / "input-boundaries.jsonl").open("a") as output:
+            output.write(json.dumps(row, ensure_ascii=False) + "\n")
+
     def command(self, text):
         event = {"text": text, "start_ns": time.monotonic_ns()}
         log = self.root / "log/diagnostic.jsonl"
         event["log_offset"] = log.stat().st_size if log.exists() else 0
         self.commands.append(event)
+        self.trace_command_boundary(event, "before_submit")
         # 原子粘贴加 Enter 走辅助器的真实编辑器路径。
         # 提交确认依赖实际提交，而非残留的斜杠命令或补全弹窗。
         self.terminal.submit(text)
         event["submitted_ns"] = time.monotonic_ns()
         event["submission_route"] = "atomic bracketed paste plus Enter"
+        self.trace_command_boundary(event, "after_submit")
         return event
 
     def confirm_compress_submission(self, event):
@@ -389,10 +421,19 @@ class Chain:
             # 首次 Enter 可接受斜杠补全并保留编辑器草稿。
             # 确认命令检查点尚未出现后，仅重试一次。
             event["completion_enter_retry_ns"] = time.monotonic_ns()
+            self.trace_command_boundary(event, "before_retry_enter")
             self.terminal.send("\r")
-        self.wait(
-            confirmed, "Compress command checkpoint acknowledgment", timeout=5
-        )
+            self.trace_command_boundary(event, "after_retry_enter")
+        try:
+            self.wait(
+                confirmed,
+                "Compress command checkpoint acknowledgment",
+                timeout=5,
+            )
+        except Exception:
+            self.trace_command_boundary(event, "confirmation_failed")
+            raise
+        self.trace_command_boundary(event, "confirmed")
         event["command_confirmed_ns"] = time.monotonic_ns()
 
     def agent(self):

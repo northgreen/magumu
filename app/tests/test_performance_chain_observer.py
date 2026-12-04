@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from contextlib import nullcontext
 from types import SimpleNamespace
-from performance_chain import create_terminal, run_scenario
+from performance_chain import Chain, create_terminal, run_scenario
 
 
 class ChainObserverTest(unittest.TestCase):
@@ -22,6 +22,59 @@ class ChainObserverTest(unittest.TestCase):
             self.terminal = create_terminal(self.root, {})
         self.terminal.journal = self.root / "journal"
         self.terminal.track_fs_read = True
+
+    def test_input_trace_is_opt_in_and_keeps_observed_identity(self):
+        chain = Chain.__new__(Chain)
+        chain.root = self.root
+        chain.terminal = Mock()
+        event = {"start_ns": random.randrange(1, 10**12)}
+        with patch.dict("os.environ", {}, clear=True):
+            chain.trace_command_boundary(event, "before_submit")
+        chain.terminal.visible.assert_not_called()
+        chain.terminal.snapshot.assert_not_called()
+        self.assertFalse((self.root / "input-boundaries.jsonl").exists())
+        identity = uuid4().hex
+        chain.terminal.visible.return_value = "[edit]"
+        chain.terminal.snapshot.return_value = {
+            "agents": {identity: {"id": identity, "current": None}},
+            "runs": {},
+        }
+        (self.root / "log").mkdir()
+        (self.root / "log/diagnostic.jsonl").write_bytes(b"")
+        with patch.dict("os.environ", {"MAGUMU_AUDIT_INPUT_TRACE": "1"}):
+            chain.trace_command_boundary(event, "after_submit")
+        row = json.loads((self.root / "input-boundaries.jsonl").read_text())
+        self.assertEqual(row["command_start_ns"], event["start_ns"])
+        self.assertEqual(row["agents"][0]["id"], identity)
+        self.assertEqual(row["phase"], "after_submit")
+        self.assertIn("timings polluted", row["scope"])
+
+    def test_input_trace_preserves_original_confirmation_failure(self):
+        chain = Chain.__new__(Chain)
+        chain.root = self.root
+        chain.terminal = Mock()
+        chain.terminal.visible.return_value = "[edit]"
+        chain.terminal.snapshot.side_effect = ValueError("journal failure")
+        failure = AssertionError(uuid4().hex)
+        chain.wait = Mock(side_effect=failure)
+        event = {"start_ns": random.randrange(1, 10**12)}
+        with (
+            patch.dict("os.environ", {"MAGUMU_AUDIT_INPUT_TRACE": "1"}),
+            patch("performance_chain.time.monotonic", side_effect=[0, 3]),
+        ):
+            with self.assertRaises(AssertionError) as caught:
+                chain.confirm_compress_submission(event)
+        self.assertIs(caught.exception, failure)
+        rows = [
+            json.loads(line)
+            for line in (self.root / "input-boundaries.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        self.assertEqual(rows[-1]["phase"], "confirmation_failed")
+        self.assertIn("journal failure", rows[-1]["capture_error"])
+        chain.wait.assert_called_once()
+        self.assertEqual(chain.wait.call_args.kwargs["timeout"], 5)
 
     def test_random_splits_and_bounded_reads(self):
         rng = random.Random(20261203)
