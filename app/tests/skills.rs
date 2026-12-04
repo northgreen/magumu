@@ -254,12 +254,14 @@ fn skills_settings_are_owned_strict_and_resolve_against_their_source() {
         loaded.document["skills"]["paths"][0],
         temporary.path().join("extra-skills").to_str().unwrap()
     );
-    assert!(
-        !serde_json::to_value(&loaded.config)
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .contains_key("skills")
+    // 显式配置所有者与来源解析文档保留相同路径。
+    assert_eq!(
+        serde_json::to_value(&loaded.config).unwrap()["skills"],
+        loaded.document["skills"]
+    );
+    assert_eq!(
+        loaded.config.skills.paths[0],
+        temporary.path().join("extra-skills")
     );
     document["skills"] = json!({"paths":[""]});
     fs::write(

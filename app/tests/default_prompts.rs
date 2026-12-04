@@ -102,11 +102,13 @@ fn file_override_is_relative_and_missing_file_still_errors() {
     });
     std::fs::write(&path, document.to_string()).unwrap();
     assert!(Config::load(&path).is_err());
-    std::fs::write(temp.path().join("rules.md"), "用户文件覆盖").unwrap();
+    let source = temp.path().join("rules.md");
+    std::fs::write(&source, "用户文件覆盖").unwrap();
     let config = Config::load(&path).unwrap();
     assert_eq!(config.default_role().unwrap().system_prompt, "用户文件覆盖");
+    // 声明仍为相对路径，加载后保留按配置来源解析的绝对路径。
     assert_eq!(
         config.default_role().unwrap().system_prompt_file.as_deref(),
-        Some(std::path::Path::new("rules.md"))
+        Some(source.as_path())
     );
 }

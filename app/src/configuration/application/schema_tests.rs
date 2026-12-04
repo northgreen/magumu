@@ -86,7 +86,9 @@ fn independent_invalid_samples_fail_schema_and_runtime() {
         ("/providers/0/models", json!([])),
         ("/providers/0/models/0/context_length", json!(1025)),
         ("/providers/0/retry", json!({"max_attempts": 0})),
-        ("/providers/0/retry", json!({"max_attempts": 11})),
+        ("/providers/0/retry", json!({"max_attempts": -1})),
+        ("/providers/0/retry", json!({"max_attempts": 1.5})),
+        ("/providers/0/retry", json!({"max_attempts": "11"})),
         ("/providers/0/retry", json!({"initial_delay_ms": 0})),
         ("/providers/0/retry", json!({"statuses": [401]})),
         ("/providers/0/timeouts", json!({"connect_ms": 0})),
@@ -118,6 +120,18 @@ fn independent_invalid_samples_fail_schema_and_runtime() {
         input[key] = value;
         assert!(schema.validate(&input).is_err(), "schema: {key}");
         assert!(Config::parse(&input.to_string()).is_err(), "runtime: {key}");
+    }
+}
+
+#[test]
+fn retry_attempts_accept_null_and_full_positive_u64_range() {
+    let schema = compiled();
+    // 迁移回归：无限重试及旧上限之外的正整数同时通过两个入口。
+    for attempts in [None, Some(11), Some(u64::MAX)] {
+        let mut value = document();
+        value["providers"][0]["retry"] = json!({"max_attempts": attempts});
+        let config = assert_accepts(&schema, &value);
+        assert_eq!(config.providers[0].retry.max_attempts, attempts);
     }
 }
 
