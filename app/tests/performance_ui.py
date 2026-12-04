@@ -296,7 +296,12 @@ def regression_tests():
     from types import SimpleNamespace
     from unittest.mock import patch
     from performance_ui_capture import group_members
-    from performance_ui_scenarios import agent_switch, cancel_observation
+    from performance_ui_scenarios import (
+        agent_switch, cancel_observation, editor_identity, footer_coherent,
+        editor_ready, editor_selected,
+    )
+    import random
+    import uuid
 
     with tempfile.TemporaryDirectory(prefix="magumu-ui-fault-") as directory:
         root = Path(directory)
@@ -359,29 +364,84 @@ def regression_tests():
         assert value["vt_end_ns"] == stamps[0] == value["end_ns"]
         assert value["journal_end_ns"] >= stamps[0]
 
-        agents = [{"id": i, "name": f"Agent{i}", "model": "test", "current": i}
-                  for i in (1, 2)]
-        state = {"selected": 2, "drafts": {1: "", 2: ""}}
-        nav = SimpleNamespace(snapshot=lambda: {"agents": {str(a["id"]): a
-                                                           for a in agents}})
-        nav.visible = lambda: (f"Agent{state['selected']} · test · /tmp\n"
-                               + state["drafts"][state["selected"]])
+        seed = uuid.uuid4().int
+        rng = random.Random(seed)
+        for case in range(32):
+            ids = sorted(rng.sample(range(1, 10**8), 3))
+            agents = [{"id": i, "name": "Agent_" + rng.randbytes(6).hex(),
+                       "model": "provider/" + rng.randbytes(6).hex(), "current": i}
+                      for i in ids[:2]]
+            state = {"selected": 1, "drafts": {a["id"]: "" for a in agents},
+                     "footer": 1, "leak": ""}
+            nav = SimpleNamespace(snapshot=lambda: {"agents": {str(a["id"]): a
+                                                               for a in agents}})
 
-        def measure(key, predicate, label):
-            delta = -1 if key.endswith(b"A") else 1
-            state["selected"] = min(2, max(1, state["selected"] + delta))
-            assert predicate(), label
-            return {"start_ns": 1, "deadline_ns": 10, "end_ns": 2, "latency_ms": 1}
+            def tabs(selected):
+                return "│" + " ".join(
+                    f"{'●' if i == selected else '○'} 输入 {a['id']}"
+                    for i, a in enumerate(agents)) + " │"
 
-        nav.measure = measure
-        nav.attempt = lambda sink, scenario, index, operation: sink(operation())
-        drafts, switches = {}, []
-        for index in range(30):
-            draft = f"DRAFT{index}"
-            state["drafts"][state["selected"]] = draft
-            agent_switch(nav, switches.append, "parallel_agent_switch", index,
-                         draft, drafts, 2)
-        assert [s["target_agent"] for s in switches] == [1, 2] * 15
+            def footer(agent):
+                return f" [INSERT] {agent['name']}  {agent['model']} · thinking model · tmp"
+
+            def visible():
+                other = agents[1 - state["selected"]]
+                return (f"sidebar: {other['name']} · {other['model']} ·\n"
+                        + tabs(state["selected"]) + "\n"
+                        + state["drafts"][agents[state["selected"]]["id"]]
+                        + state["leak"] + "\n" + footer(agents[state["footer"]]))
+
+            nav.visible = visible
+            assert editor_identity(nav, agents) is agents[1], (seed, case)
+            assert footer_coherent(nav, agents[1]), (seed, case)
+            for malformed in (
+                "", tabs(1) + "\n" + tabs(1), tabs(1).replace("○", "●"),
+                tabs(1).replace("●", "○"), f"● 输入 {ids[2]}",
+                f"sidebar ● 输入 {ids[1]}",
+                f"│ quoted ● 输入 {ids[1]} user body │",
+                f"● 输入 {ids[1]} trailing prose",
+            ):
+                nav.visible = lambda: malformed + "\n" + footer(agents[1])
+                try:
+                    editor_identity(nav, agents)
+                except AssertionError:
+                    pass
+                else:
+                    raise AssertionError(("false input identity", seed, case, malformed))
+            nav.visible = lambda: footer(agents[1])
+            assert editor_identity(nav, agents, pending=True) is None
+            assert editor_ready(nav, agents) is False
+            assert editor_selected(nav, agents, agents[1]) is False
+            nav.visible = visible
+
+            def measure(key, predicate, label):
+                source = state["selected"]
+                target = 0 if key.endswith(b"A") else 1
+                assert target != source, (seed, case)
+                assert predicate() is False, ("switch pending", seed, case)
+                state["selected"] = target
+                assert predicate() is False, ("stale footer", seed, case)
+                state["footer"] = target
+                state["leak"] = state["drafts"][agents[source]["id"]]
+                assert predicate() is False, ("source draft leak", seed, case)
+                state["leak"] = ""
+                expected = state["drafts"][agents[target]["id"]]
+                if expected:
+                    state["drafts"][agents[target]["id"]] = ""
+                    assert predicate() is False, ("missing target draft", seed, case)
+                    state["drafts"][agents[target]["id"]] = expected
+                assert predicate(), (label, seed, case)
+                return {"start_ns": 1, "deadline_ns": 10, "end_ns": 2, "latency_ms": 1}
+
+            nav.measure = measure
+            nav.attempt = lambda sink, scenario, index, operation: sink(operation())
+            drafts, switches = {}, []
+            for index in range(30):
+                draft = "DRAFT_" + rng.randbytes(12).hex()
+                state["drafts"][agents[state["selected"]]["id"]] = draft
+                agent_switch(nav, switches.append, "parallel_agent_switch", index,
+                             draft, drafts, 2)
+            assert [s["target_agent"] for s in switches] == ids[:2] * 15, (seed, case)
 
         original = subprocess.Popen
         child_file = root / "child.pid"

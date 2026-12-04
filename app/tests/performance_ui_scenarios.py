@@ -246,12 +246,42 @@ def long_history(terminal, fixture, sink, count):
         )
 
 
-def editor_identity(terminal, agents):
-    visible = terminal.visible()
-    matches = [a for a in agents if f"{a['name']} · {a['model']} ·" in visible]
+def editor_identity(terminal, agents, *, pending=False):
+    tab = r"[●○] 输入 [1-9][0-9]*"
+    rows = [line for line in terminal.visible().splitlines()
+            if re.fullmatch(rf"\s*│?\s*{tab}(?: +{tab})* *│?\s*", line)]
+    if pending and not rows:
+        return None
+    if len(rows) != 1:
+        raise AssertionError("expected exactly one complete input tabs row")
+    selected = re.findall(r"● 输入 ([1-9][0-9]*)(?= |│|$)", rows[0])
+    if len(selected) != 1:
+        raise AssertionError("expected exactly one selected input agent ID")
+    matches = [a for a in agents if str(a["id"]) == selected[0]]
     if len(matches) != 1:
-        raise AssertionError("unique editor agent identity absent")
+        raise AssertionError("selected input agent ID has no unique Journal agent")
     return matches[0]
+
+
+def footer_coherent(terminal, agent):
+    lines = terminal.visible().splitlines()
+    if not lines:
+        return False
+    return re.match(
+        rf"^\s*\[[^\]\r\n]+\] {re.escape(agent['name'])} +"
+        rf"{re.escape(agent['model'])} · thinking ", lines[-1]
+    ) is not None
+
+
+def editor_selected(terminal, agents, target):
+    selected = editor_identity(terminal, agents, pending=True)
+    return (selected is not None and selected["id"] == target["id"]
+            and footer_coherent(terminal, target))
+
+
+def editor_ready(terminal, agents):
+    selected = editor_identity(terminal, agents, pending=True)
+    return selected is not None and footer_coherent(terminal, selected)
 
 
 def agent_switch(terminal, sink, scenario, index, draft, drafts, busy_count):
@@ -269,7 +299,7 @@ def agent_switch(terminal, sink, scenario, index, draft, drafts, busy_count):
 
         def switched():
             return (
-                f"{target['name']} · {target['model']} ·" in terminal.visible()
+                editor_selected(terminal, agents, target)
                 and draft not in terminal.visible()
                 and (not expected or expected in terminal.visible())
             )
@@ -289,15 +319,26 @@ def agent_switch(terminal, sink, scenario, index, draft, drafts, busy_count):
 def multi_agent(terminal, fixture, sink, count):
     terminal.submit(unique("PERF_stream_"))
     terminal.until(lambda: len(active(terminal)) == 1, "first busy agent")
+    initial = list(terminal.snapshot().get("agents", {}).values())
+    if len(initial) != 1:
+        raise AssertionError("expected one initial editor agent")
+    terminal.until(lambda: footer_coherent(terminal, initial[0]),
+                   "initial sole-agent footer coherent")
     terminal.submit("/agent PerfSecond fixture")
     terminal.until(
         lambda: len(terminal.snapshot().get("agents", {})) == 2, "second agent created"
     )
+    # Journal确认与界面发布分别等待；导航使用界面当时已接收的目录。
     terminal.until(lambda: "PerfSecond" in terminal.visible(),
                    "second agent published to UI")
+    agents = list(terminal.snapshot()["agents"].values())
+    targets = [a for a in agents if a["name"] == "PerfSecond"]
+    if len(targets) != 1:
+        raise AssertionError("expected one PerfSecond Journal agent")
+    # 第二输入Buffer按选择惰性建立，选择后才具有可核验的双tab身份行。
     terminal.send("\x1b[1;3B")
-    terminal.until(lambda: "PerfSecond · local/test ·" in terminal.visible(),
-                   "new agent editor selected")
+    terminal.until(lambda: editor_selected(terminal, agents, targets[0]),
+                   "new agent editor selected and footer coherent")
     terminal.submit(unique("PERF_stream_"))
     terminal.until(lambda: len(active(terminal)) == 2, "two concurrent agents")
     drafts = {}
