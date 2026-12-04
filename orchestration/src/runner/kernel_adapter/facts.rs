@@ -218,40 +218,46 @@ impl Adapter {
                 })
                 .await?;
         }
-        // ModelCompleted是已接受内容的权威快照；失败也保留完整助手事实，
-        // 随后的拒绝回执才能与无正文调用配对并供Journal恢复。
-        worker
-            .send(WorkerEvent::Messages {
-                run: worker.run,
-                messages: vec![crate::Message {
-                    blocks: model
-                        .message
-                        .content
-                        .iter()
-                        .cloned()
-                        .map(convert::old_block)
-                        .collect::<Result<_>>()?,
-                    replay: model
-                        .message
-                        .replay
-                        .as_ref()
-                        .map(convert::old_replay)
-                        .transpose()?,
-                    recorded_at_ms: None,
-                    run: Some(worker.run),
-                    finish,
-                    role: model.message.role.clone(),
-                    content: model.message.text.clone(),
-                    calls: model
-                        .message
-                        .calls
-                        .iter()
-                        .map(convert::old_call)
-                        .collect::<Result<_>>()?,
-                    call_id: None,
-                }],
-            })
-            .await?;
+        // 失败保留已接受正文、调用和重放；无输出失败仅记录请求错误，
+        // 避免透明故障转移把空助手消息加入下一目标的冻结输入。
+        let has_payload = !model.message.text.is_empty()
+            || !model.message.content.is_empty()
+            || !model.message.calls.is_empty()
+            || model.message.replay.is_some();
+        if model.failure.is_none() || has_payload {
+            worker
+                .send(WorkerEvent::Messages {
+                    run: worker.run,
+                    messages: vec![crate::Message {
+                        blocks: model
+                            .message
+                            .content
+                            .iter()
+                            .cloned()
+                            .map(convert::old_block)
+                            .collect::<Result<_>>()?,
+                        replay: model
+                            .message
+                            .replay
+                            .as_ref()
+                            .map(convert::old_replay)
+                            .transpose()?,
+                        recorded_at_ms: None,
+                        run: Some(worker.run),
+                        finish,
+                        role: model.message.role.clone(),
+                        content: model.message.text.clone(),
+                        calls: model
+                            .message
+                            .calls
+                            .iter()
+                            .map(convert::old_call)
+                            .collect::<Result<_>>()?,
+                        call_id: None,
+                    }],
+                })
+                .await?;
+        }
         if let Some(error) = &model.failure {
             worker
                 .send(WorkerEvent::RequestFailed {
