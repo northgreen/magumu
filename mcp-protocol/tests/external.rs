@@ -89,8 +89,9 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         std::fs::read_to_string(http_root.path().join("address")).unwrap();
     let oauth = oauth::Peer::start().await;
     let app = Application::new();
-    tool_provider::install(&app, root.path()).await;
+    // 晚加载模块和工具提供者共用已经创建的宿主根。
     app.start().await.unwrap();
+    tool_provider::install(&app, root.path()).await;
     let directory = magumu_orchestration::capability::Directory::with_external(
         &model::groups(),
         &["mcp.model".into()],
