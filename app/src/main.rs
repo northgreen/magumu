@@ -1,6 +1,6 @@
 //! 可执行组合根：解析 CLI，冻结可信来源，再装配同一 Application
 //!
-//! 单线程 LocalSet 承载非 Send 组件；业务状态由 Coordinator/Journal 持有
+//! 主域承载UI及协调权威，固定工作域与有界计算池复用同一应用生命周期
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
 use composition_compat::ExportObject;
 use magumu::configuration;
@@ -730,8 +730,12 @@ async fn install_runtime(
     let mut config = configuration
         .bootstrap(startup.loaded.config.clone())
         .await?;
-    config.agent.runtime_time.get_or_insert(runtime_time);
-    config.validate()?;
+        config.agent.runtime_time.get_or_insert(runtime_time);
+        config.validate()?;
+        application
+            .configure_execution(config.execution.clone())
+            .await
+            .map_err(|error| Error::Configuration(error.to_string()))?;
     if cli.external_agent.is_some() && cli.requested_model.is_some() {
         return Err(Error::Configuration(
             "外部Agent的模型由其会话管理，不能使用--model".into(),

@@ -1,7 +1,9 @@
 # 外围执行与编排
 
-包名 `magumu_orchestration`，Rust 2024。模型、工具与回调在同一
-Tokio `LocalSet` 和 `composition_host::Application` 中受管执行。
+包名 `magumu_orchestration`，Rust 2024。协调器保持单写者，Run内核在
+应用配置的固定Worker域按Agent身份分片，多个Run共享同一线程预算。
+模型、工具和回调沿原core接口进入各自归属域，业务权威和Journal保持原顺序。
+所有域共享同一 `composition_host::Application` 的身份及生命周期。
 最小执行内核见 `../agent/AGENTS.md`。
 
 ## 所有权

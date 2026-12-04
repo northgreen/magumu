@@ -1,6 +1,7 @@
 //! 宏生成模型工厂；HTTP对象保持在提供者内部，调用沿core受管能力。
 mod attempt;
 mod calibration;
+pub use calibration::CalibrationStore;
 mod control;
 pub(crate) mod counting;
 pub use counting::{CountingInput, TokenWeights};
@@ -70,6 +71,15 @@ struct Catalog {
     audit: Option<crate::network_audit::Client>,
     quotas: BTreeMap<String, Rc<tokio::sync::Semaphore>>,
 }
+impl Drop for Catalog {
+    fn drop(&mut self) {
+        execution_event("drop");
+    }
+}
+fn execution_event(phase: &'static str) {
+    tracing::debug!(event = "model_execution_domain", phase,
+        thread = ?std::thread::current().id(), "模型执行域事实");
+}
 /// 工厂构建只检查配置与创建连接池；发布和授权由宿主装配负责。
 pub struct Factory(Rc<Catalog>);
 impl Factory {
@@ -79,13 +89,23 @@ impl Factory {
         providers: Vec<ProviderSettings>,
         audit: Option<crate::network_audit::Client>,
     ) -> Result<Self> {
+        Self::with_calibration(providers, audit, CalibrationStore::default())
+    }
+    /// 各工作域复用同连接代次的模型校准，避免计数随执行域漂移。
+    pub fn with_calibration(
+        providers: Vec<ProviderSettings>,
+        audit: Option<crate::network_audit::Client>,
+        calibration: CalibrationStore,
+    ) -> Result<Self> {
         let mut factory = Self::connections(providers, audit)?;
         let entries = provider::prepare(
             &factory.0.providers,
             factory.0.audit.clone(),
             &factory.0.quotas,
+            &calibration,
         )?;
         Rc::get_mut(&mut factory.0).expect("工厂尚未发布").entries = entries;
+        execution_event("create");
         Ok(factory)
     }
     /// 仅装配Provider连接，不解释第三方Adapter的聊天options或模型协议。
@@ -204,6 +224,7 @@ impl Factory {
         model: String,
         input: CountingInput,
     ) -> composition_compat::Result<CallResult<u64>> {
+        execution_event("count");
         Ok(counting::count(&self.0, &model, input)
             .map_err(Error::into_call_failure))
     }

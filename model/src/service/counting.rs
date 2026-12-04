@@ -35,7 +35,11 @@ pub(super) fn count(
         }
     };
     let count = entry.protocol.transport().token_input(&input)?;
-    Ok(entry.calibration.borrow().estimate(&count) as u64)
+    Ok(entry
+        .calibration
+        .lock()
+        .expect("模型校准锁")
+        .estimate(&count) as u64)
 }
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "model.token_weights", version = 1)]

@@ -176,6 +176,8 @@ impl NetworkAudit {
     ) -> composition_compat::Result<
         TypedEffect<std::result::Result<u64, Failure>>,
     > {
+        tracing::debug!(event = "model_audit_domain", phase = "begin",
+            thread = ?std::thread::current().id(), "审计权威执行域事实");
         #[cfg(test)]
         if review_tests::BEGIN_OUTER_FAILURE.replace(false) {
             self.rejected
@@ -224,6 +226,8 @@ impl NetworkAudit {
         ) {
             return Ok(Err(Failure::InvalidMetadata));
         }
+        tracing::debug!(event = "model_audit_domain", phase = "finish",
+            thread = ?std::thread::current().id(), "审计权威执行域事实");
         Ok(work(self.store.clone(), move |store| {
             store.finish(id, outcome, progress)
         })

@@ -1,6 +1,8 @@
 //! 受管调用边缘：begin确认后才运行HTTP future，终态随后提交。
 use super::*;
 use std::{cell::RefCell, future::Future, rc::Rc};
+#[path = "host.rs"]
+mod host;
 #[path = "client_inspection.rs"]
 mod inspection;
 
@@ -160,7 +162,7 @@ impl Meter {
 /// 公开受管客户端；复用现有Application，禁止另建隐藏Runtime。
 #[derive(Clone)]
 pub struct Client {
-    application: Application,
+    application: host::Host,
 }
 impl Client {
     /// 可信检视入口；每页查询复用同一core权限边界，零额外HTTP。
@@ -223,7 +225,15 @@ impl Client {
     }
     /// 调用前宿主须安装network.audit/v1。
     pub fn new(application: Application) -> Self {
-        Self { application }
+        Self {
+            application: host::Host::Application(application),
+        }
+    }
+    /// 工作域复用原应用身份、目录和受管审计作用域。
+    pub fn in_domain(host: composition_host::LocalHost) -> Self {
+        Self {
+            application: host::Host::Domain(Box::new(host)),
+        }
     }
     /// 每次真正HTTP请求独立调用；在重试循环内部调用此方法。
     /// endpoint只提取协议标签，原URL及哈希都不会进入审计。

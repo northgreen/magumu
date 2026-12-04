@@ -2,7 +2,7 @@ use crate::*;
 use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{GuestContext, LocalExecutor};
 use magumu_agent::interfaces as k;
-use magumu_model::{Factory, FactoryClient, service::Admission};
+use magumu_model::{FactoryClient, service::Admission};
 use std::rc::Rc;
 
 pub(crate) async fn discover(
@@ -31,18 +31,17 @@ pub(crate) async fn discover(
         discovery: Some(request.settings.into()),
         models: vec![],
     };
-    let context = CallContext::local(caller, owner, executor);
-    let factory = Factory::new(
-        vec![provider],
-        Some(magumu_model::network_audit::Client::new(
-            application.clone(),
-        )),
-    )?;
-    let factory = FactoryClient::new(
-        context.publish(Rc::new(factory)).map_err(bridge)?,
-        context.clone(),
+    // 发现按显式请求创建短寿命工厂，实际HTTP仍进入固定连接域。
+    let factory = super::factory::create(
+        application,
+        owner.clone(),
+        executor.clone(),
+        provider,
     )
-    .map_err(bridge)?;
+    .await?;
+    let context = CallContext::local(caller, owner, executor);
+    let factory =
+        FactoryClient::new(factory.object, context.clone()).map_err(bridge)?;
     let audit = super::dto::audit(crate::network_audit::correlation());
     let attempt = audit.attempt.max(1);
     let admission = ServiceRef::new(

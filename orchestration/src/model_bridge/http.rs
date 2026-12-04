@@ -4,7 +4,7 @@ use composition_compat::GuestContext;
 use composition_compat::portable::{CallContext, ServiceRef};
 use magumu_agent::interfaces::{Control, Signal};
 use magumu_model::service::{Admission, HttpReply, HttpRequest};
-use magumu_model::{Factory, FactoryClient, Failure};
+use magumu_model::{FactoryClient, Failure};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 
@@ -32,18 +32,17 @@ pub(crate) async fn request(
             scope.context(),
             application.executor(),
         );
-        let factory = Factory::connections(
+        // 此桥每次请求建立短寿命Scope，连接对象随该Scope在所属域回收。
+        let factory = super::factory::connections(
+            application,
+            scope.context(),
+            application.executor(),
             providers.iter().cloned().map(Into::into).collect(),
-            Some(magumu_model::network_audit::Client::new(
-                application.clone(),
-            )),
+            map_failure,
         )
-        .map_err(map_failure)?;
-        let factory = FactoryClient::new(
-            context.publish(Rc::new(factory)).map_err(bridge)?,
-            context.clone(),
-        )
-        .map_err(bridge)?;
+        .await?;
+        let factory = FactoryClient::new(factory.object, context.clone())
+            .map_err(bridge)?;
         let audit = super::dto::audit(crate::network_audit::correlation());
         let admission = ServiceRef::new(
             context

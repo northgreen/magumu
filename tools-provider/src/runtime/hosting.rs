@@ -17,7 +17,8 @@ pub fn factory(
 ) -> Result<Factory> {
     let directory = Directory::default();
     let root = store.root().to_owned();
-    let registrations = Rc::new(directory.builtins(store)?);
+    let registrations =
+        Rc::new(directory.builtins_with_compute(store, application.compute())?);
     Ok(Factory {
         builtin: Rc::new(move |ctx, (name, expected)| {
             Box::pin(builtin(

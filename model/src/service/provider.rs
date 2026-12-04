@@ -3,7 +3,7 @@ use super::*;
 use crate::projection::{PreparedInput, TokenInput, Transport};
 use crate::settings::descriptor;
 use crate::transport::{HttpModel, ResponsesModel};
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
 #[derive(Clone)]
@@ -37,7 +37,7 @@ pub(super) struct Entry {
     pub failover: bool,
     pub quota: Rc<Semaphore>,
     pub protocol: Protocol,
-    pub calibration: RefCell<super::calibration::Calibration>,
+    pub calibration: Arc<Mutex<super::calibration::Calibration>>,
 }
 impl Entry {
     pub(super) fn input(
@@ -54,7 +54,11 @@ impl Entry {
     ) -> Result<u64> {
         let input = self.input(request)?;
         let count = self.count(&input)?;
-        Ok(self.calibration.borrow().estimate(&count) as u64)
+        Ok(self
+            .calibration
+            .lock()
+            .expect("模型校准锁")
+            .estimate(&count) as u64)
     }
     pub(super) fn count(
         &self,
@@ -70,6 +74,7 @@ pub(super) fn prepare(
     providers: &[ProviderSettings],
     audit: Option<crate::network_audit::Client>,
     quotas: &BTreeMap<String, Rc<Semaphore>>,
+    calibration: &super::CalibrationStore,
 ) -> Result<BTreeMap<String, Rc<Entry>>> {
     let mut entries = BTreeMap::new();
     for provider in providers {
@@ -133,7 +138,7 @@ pub(super) fn prepare(
                         .any(|provider| !provider.retry.failover.is_empty()),
                     quota: quota.clone(),
                     protocol,
-                    calibration: RefCell::default(),
+                    calibration: calibration.model(&provider.model_id(model)),
                 }),
             );
         }

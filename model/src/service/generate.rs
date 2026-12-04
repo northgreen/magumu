@@ -16,6 +16,7 @@ impl Bound {
         context: CallContext,
         (request, observer, control): Generate,
     ) -> composition_compat::Result<CallResult<()>> {
+        execution_event("generate");
         let request_context = context.clone();
         let request_control = control.clone();
         super::control::controlled(&context, &control, |cancel| async move {
@@ -209,7 +210,8 @@ impl Bound {
         .await;
         entry
             .calibration
-            .borrow_mut()
+            .lock()
+            .expect("模型校准锁")
             .observe(count, std::mem::take(&mut result.sample));
         Ok(result)
     }

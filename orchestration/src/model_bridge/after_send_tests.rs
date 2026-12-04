@@ -511,7 +511,7 @@ async fn http_backend(
     let factory =
         ServiceRef::new(context.publish(Rc::new(factory)).unwrap()).unwrap();
     let backend = super::service::Backend {
-        factory,
+        factory: factory.into(),
         alias: "http/remote".into(),
         owner: owner.context(),
         executor: app.executor(),

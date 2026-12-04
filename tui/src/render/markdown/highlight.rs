@@ -101,6 +101,7 @@ impl FenceEntry {
 
 // 计算池仅提取纯围栏数据，core租约仍在原LocalSet逐次复核。
 async fn extracted_fences(
+    compute: &composition_host::compute::ComputePool,
     sources: &[super::Source],
     extract: fn(&str, bool) -> Vec<Fence>,
     release_revision: u64,
@@ -122,17 +123,22 @@ async fn extracted_fences(
     if missing.is_empty() {
         return Ok(results.into_iter().map(Option::unwrap).collect());
     }
-    let parsed = tokio::task::spawn_blocking(move || {
-        missing
-            .into_iter()
-            .map(|(index, owner, text, live)| {
-                let fences = Arc::new(extract(&text, live));
-                (index, FenceEntry::new(owner, text, live, fences))
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(foreign)?;
+    let bytes = missing.iter().fold(
+        missing.capacity() * std::mem::size_of::<(usize, u64, String, bool)>(),
+        |bytes, (_, _, text, _)| bytes.saturating_add(text.capacity()),
+    );
+    let parsed = compute
+        .run(bytes, move || {
+            missing
+                .into_iter()
+                .map(|(index, owner, text, live)| {
+                    let fences = Arc::new(extract(&text, live));
+                    (index, FenceEntry::new(owner, text, live, fences))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(foreign)?;
     for (index, entry) in parsed {
         results[index] = Some(entry.fences.clone());
         FENCE_CACHE.with(|cache| {
@@ -309,8 +315,13 @@ pub(crate) async fn prepare(
         let client =
             SyntaxClient::new(object, scope.context()).map_err(foreign)?;
         let mut results = BTreeMap::new();
-        let requests =
-            extracted_fences(sources, fences, release_revision).await?;
+        let requests = extracted_fences(
+            &application.compute(),
+            sources,
+            fences,
+            release_revision,
+        )
+        .await?;
         for (source, language, live) in
             requests.iter().flat_map(|batch| batch.iter())
         {

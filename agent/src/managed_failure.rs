@@ -15,6 +15,10 @@ pub(crate) fn classify(error: Error) -> CallFailure {
             revision(expected, actual)
         }
         Error::Closed => (FailureKind::Closed, "closed", Data::Null),
+        Error::Busy => (FailureKind::Provider, "busy", Data::Null),
+        Error::PayloadTooLarge => {
+            (FailureKind::Contract, "payload_too_large", Data::Null)
+        }
         Error::Core(error) => return core(error),
         Error::Committed { instance, detail } => (
             FailureKind::Provider,

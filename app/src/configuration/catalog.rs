@@ -57,6 +57,13 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<composition_host::ExecutionSettings>(
+                "execution",
+            )
+            .map_err(configuration_error)?,
+            Some("execution"),
+        )?;
+        catalog.mount(
             Definition::typed::<magumu_orchestration::lsp::Settings>("lsp")
                 .map_err(configuration_error)?,
             Some("lsp"),

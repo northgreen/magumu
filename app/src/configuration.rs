@@ -12,6 +12,8 @@ pub use launch::LaunchSettings;
 /// 固定发布物发现，不执行组件代码。
 pub mod discovery;
 #[cfg(test)]
+mod execution_tests;
+#[cfg(test)]
 mod network_audit_tests;
 mod reference;
 mod registration;

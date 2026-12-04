@@ -7,10 +7,22 @@ use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 
 impl Directory {
-    /// 必须传入app唯一附件实例，回执由宿主持有。
+    /// 独立宿主入口，登记时创建一次自有预算。
+    /// 生产装配使用 `builtins_with_compute` 共享应用预算。
     pub fn builtins(
         &self,
         store: AttachmentStore,
+    ) -> Result<Vec<Registration>> {
+        let compute =
+            composition_host::compute::ComputePool::new(2, 16, 16, 67_108_864)?;
+        self.builtins_with_compute(store, compute)
+    }
+
+    /// 使用应用共享的计算预算登记内置工具，回执由宿主持有。
+    pub fn builtins_with_compute(
+        &self,
+        store: AttachmentStore,
+        compute: composition_host::compute::ComputePool,
     ) -> Result<Vec<Registration>> {
         let mut registrations = Vec::new();
         for spec in crate::builtin::specs() {
@@ -21,6 +33,7 @@ impl Directory {
                     name: name.clone(),
                     store: store.clone(),
                     index: Rc::default(),
+                    compute: compute.clone(),
                 },
             )?);
             self.mark_builtin_read(&name);
@@ -32,6 +45,7 @@ struct Builtin {
     name: String,
     store: AttachmentStore,
     index: Rc<RefCell<LineIndex>>,
+    compute: composition_host::compute::ComputePool,
 }
 impl Tool for Builtin {
     fn execute(
@@ -42,10 +56,13 @@ impl Tool for Builtin {
         let name = self.name.clone();
         let store = self.store.clone();
         let index = self.index.clone();
+        let compute = self.compute.clone();
         Box::pin(async move {
             ctx.cancelled()?;
             match name.as_str() {
-                "fs.read" => file_read::read(ctx, args, store, index).await,
+                "fs.read" => {
+                    file_read::read(ctx, args, store, index, compute).await
+                }
                 "fs.search" => {
                     ToolContext::output(file_search::search(&ctx, args).await?)
                 }

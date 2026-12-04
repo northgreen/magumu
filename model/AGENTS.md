@@ -38,6 +38,29 @@ Rule Schema 保留省略语义。生成及发现共用 CompiledPolicy 首条命�
 策略计数使用 u64，Admission/Audit 的 u32 序号饱和；每次实际尝试均须准入，
 首事件与认证失败结束重试，退避受上限和取消约束。
 
+## 工作域与共享状态
+
+模型真实 Factory 及连接对象在选定 worker 内构造和复用；跨域传递受管
+ServiceRef 和拥有型 DTO，而非 Rc 或裸连接。外围
+`orchestration/src/model_bridge/factory.rs` 按实际 caller、Provider 名称和
+endpoint 选择固定域；同一 Provider 在每个被使用的域内复用 Factory。
+FactoryPool 的构造与去重归外围桥，领域保持中立接口。
+
+Provider 全局 quota 和重试裁决仍归外围 ProviderFactory；凭据缓存与校准
+状态保持共享语义，增加 worker 数量保留原配额。域内 Factory
+复用同一 CalibrationStore，校准继续以实际输入 usage 为依据。
+
+`orchestration/src/model_bridge/factory_cache.rs` 将每个内置 Adapter 的连接
+身份缓存限制为 256 项、16MiB。字节预算覆盖连接 key 的拥有型容量与条目
+元数据；HTTP 池和活动代理另由原执行域生命周期管理。已有 key 合并创建
+等待者，逐出只释放缓存引用，活动代理继续持有原工厂。pending 条目保留，
+容量耗尽且缺少可逐出项时返回 `composition_compat::Error::Busy`。
+这里的缓存预算与 worker admission 及 Provider 请求配额分别核算。
+
+回调、审计和附件读取继续经 core 受管能力返回原所有者；Factory 创建位置
+只改变执行域，权限与错误 wire 按既有接口转换。关闭时须先清理服务树和
+回执，再退出 worker，代码 guard 覆盖计算排空及线程 TLS 析构。
+
 ## 验证入口
 
 ```sh

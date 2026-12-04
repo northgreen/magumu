@@ -74,6 +74,8 @@ pub(crate) struct PreparedLua {
 /// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
 pub struct Client {
+    execution_domains: std::rc::Rc<std::cell::RefCell<BTreeMap<Id, usize>>>,
+    execution_cursor: std::rc::Rc<std::cell::Cell<usize>>,
     pub(crate) snapshot_reader: std::rc::Rc<SnapshotReader>,
     capabilities: crate::capability::Directory,
     owns_host: bool,
@@ -84,6 +86,20 @@ pub struct Client {
     events: broadcast::Sender<Event>,
 }
 impl Client {
+    /// 首次执行按轮转分配，后续Run保持亲和，避免全局ID步长集中到单核。
+    pub(crate) fn execution_domain(&self, agent: Id, count: usize) -> usize {
+        let mut assignments = self.execution_domains.borrow_mut();
+        assign_execution_domain(
+            &mut assignments,
+            &self.execution_cursor,
+            agent,
+            count,
+        )
+    }
+    /// 临时子主体退出后释放亲和记录，长期Agent继续复用原域。
+    pub(crate) fn release_execution_domain(&self, agent: Id) {
+        self.execution_domains.borrow_mut().remove(&agent);
+    }
     /// 原 Actor 的最终排空回执；None 表示尚未完成，失败保留原错误。
     /// 只观察真实 Run、Journal writer 与语言资源收尾，不提交关闭请求。
     pub fn shutdown_result(&self) -> Option<Result<()>> {
@@ -271,6 +287,25 @@ impl Client {
         rx.await.map_err(|_| Error::Interrupted)?
     }
 }
+
+fn assign_execution_domain(
+    assignments: &mut BTreeMap<Id, usize>,
+    cursor: &std::cell::Cell<usize>,
+    agent: Id,
+    count: usize,
+) -> usize {
+    if let Some(domain) = assignments.get(&agent) {
+        return *domain;
+    }
+    let next = cursor.get() % count;
+    cursor.set((next + 1) % count);
+    assignments.insert(agent, next);
+    next
+}
+
+#[cfg(test)]
+#[path = "execution_placement_tests.rs"]
+mod execution_placement_tests;
 pub(crate) struct Control {
     /// Run 结束后的终态结果；运行中为空。
     pub completion: Option<Result<()>>,
@@ -603,6 +638,8 @@ fn create_client(
     let (ready, readiness) = watch::channel(None);
     let (done, completion) = watch::channel(None);
     let client = Client {
+        execution_domains: Default::default(),
+        execution_cursor: Default::default(),
         snapshot_reader: Default::default(),
         capabilities: capabilities.clone(),
         owns_host,

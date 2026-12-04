@@ -8,6 +8,232 @@ use std::time::Instant;
 static READS: AtomicU64 = AtomicU64::new(0);
 static JOBS: AtomicU64 = AtomicU64::new(0);
 
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    #[test]
+    fn shared_compute_read_preserves_pages_and_stale_cursor_errors(
+        body in "[a-z 中]{1,64}",
+        start in 2u64..32,
+        crlf in proptest::bool::ANY,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(
+                check_shared_read(body, start, crlf),
+            ));
+    }
+
+    #[test]
+    fn shared_compute_image_read_preserves_metadata(
+        width in 1u32..16,
+        height in 1u32..16,
+        color in proptest::prelude::any::<[u8; 4]>(),
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(
+                check_shared_image(width, height, color),
+            ));
+    }
+
+    #[test]
+    fn shared_compute_image_capacity_boundary(
+        width in 1u32..16,
+        height in 1u32..16,
+        color in proptest::prelude::any::<[u8; 3]>(),
+        gap in 1usize..4096,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(async {
+                for gap in [0, gap] {
+                    check_image_capacity_boundary(width, height, color, gap).await;
+                }
+            }));
+    }
+}
+
+fn padded_jpeg(
+    width: u32,
+    height: u32,
+    color: [u8; 3],
+    size: usize,
+) -> Vec<u8> {
+    let pixels = image::RgbImage::from_pixel(width, height, image::Rgb(color));
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut encoded, image::ImageFormat::Jpeg)
+        .unwrap();
+    let original = encoded.into_inner();
+    assert_eq!(&original[..2], &[0xff, 0xd8]);
+    let mut output = Vec::with_capacity(size);
+    output.extend_from_slice(&original[..2]);
+    let mut remaining = size - original.len();
+    while remaining > 0 {
+        let mut chunk = remaining.min(65_537);
+        if (1..4).contains(&(remaining - chunk)) {
+            chunk -= 4;
+        }
+        assert!(chunk >= 4);
+        // JPEG COM长度包括两字节长度字段，内容是合法的任意注释数据。
+        output.extend_from_slice(&[0xff, 0xfe]);
+        output.extend_from_slice(&((chunk - 2) as u16).to_be_bytes());
+        output.resize(output.len() + chunk - 4, b'x');
+        remaining -= chunk;
+    }
+    output.extend_from_slice(&original[2..]);
+    assert_eq!(output.len(), size);
+    output
+}
+
+async fn check_image_capacity_boundary(
+    width: u32,
+    height: u32,
+    color: [u8; 3],
+    gap: usize,
+) {
+    let env = support::Environment::new().await;
+    let mut relative = std::path::PathBuf::new();
+    for _ in 0..4 {
+        relative.push("d".repeat(200));
+    }
+    relative.push(format!("{}.jpg", "x".repeat(216)));
+    let source = relative.to_str().unwrap();
+    assert_eq!(source.len(), 1024);
+    let path = env.root.path().join(&relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes = padded_jpeg(
+        width,
+        height,
+        color,
+        crate::attachments::MAX_IMAGE_BYTES - gap,
+    );
+    std::fs::write(&path, &bytes).unwrap();
+    let store = AttachmentStore::new(env.root.path().join("attachments"));
+    let pool = env.application.compute();
+    let index = Rc::new(RefCell::new(LineIndex::default()));
+    let args = json!({"path":source});
+    let output = read(
+        context(env.root.path(), &env),
+        args.clone(),
+        store.clone(),
+        index.clone(),
+        pool.clone(),
+    )
+    .await
+    .unwrap();
+    let [ContentBlock::Image(image)] = output.content.as_slice() else {
+        panic!("容量边界应返回真实图片");
+    };
+    assert_eq!((image.width, image.height), (width, height));
+    assert_eq!(image.mime, "image/jpeg");
+    assert_eq!(image.bytes, bytes.len() as u64);
+    assert_eq!(image.source, source);
+    let small = ComputePool::new(1, 2, 2, 1_048_576).unwrap();
+    let failure = read(
+        context(env.root.path(), &env),
+        args,
+        store,
+        index,
+        small.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        failure,
+        Error::from(composition_compat::Error::PayloadTooLarge)
+    );
+    assert_eq!(small.status().active, 0);
+    small.close().await.unwrap();
+    pool.close().await.unwrap();
+    env.close().await;
+}
+
+async fn check_shared_image(width: u32, height: u32, color: [u8; 4]) {
+    let env = support::Environment::new().await;
+    let pixels =
+        image::RgbaImage::from_pixel(width, height, image::Rgba(color));
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(env.root.path().join("image.png"), encoded.get_ref())
+        .unwrap();
+    let pool = env.application.compute();
+    let registrations = env
+        .directory
+        .builtins_with_compute(
+            AttachmentStore::new(env.root.path().join("attachments")),
+            pool.clone(),
+        )
+        .unwrap();
+    let invocation = env.invocation("fs.read", json!({"path":"image.png"}));
+    let output = env
+        .executor
+        .execute(invocation, env.capabilities.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let [ContentBlock::Image(image)] = output.content.as_slice() else {
+        panic!("fs.read应返回图片内容");
+    };
+    assert_eq!((image.width, image.height), (width, height));
+    assert_eq!(image.mime, "image/png");
+    assert_eq!(image.bytes, encoded.get_ref().len() as u64);
+    pool.close().await.unwrap();
+    let closed = env.call("fs.read", json!({"path":"image.png"})).await;
+    assert!(matches!(closed, Err(Error::Protocol(_))));
+    drop(registrations);
+    env.close().await;
+}
+
+async fn check_shared_read(body: String, start: u64, crlf: bool) {
+    let env = support::Environment::new().await;
+    let root = &env.root;
+    let line = format!("{body}{}", if crlf { "\r\n" } else { "\n" });
+    std::fs::write(root.path().join("text"), line.repeat(40)).unwrap();
+    let store = AttachmentStore::new(root.path().join("attachments"));
+    let pool = env.application.compute();
+    let registrations = env
+        .directory
+        .builtins_with_compute(store, pool.clone())
+        .unwrap();
+    let page = env
+        .call(
+            "fs.read",
+            json!({
+                "path":"text", "start_line":start, "limit":1,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page["text"], line);
+    assert_eq!(page["start_line"], start);
+    assert_eq!(pool.status().active, 0);
+    std::fs::write(root.path().join("text"), "changed\n").unwrap();
+    let stale = env
+        .call(
+            "fs.read",
+            json!({
+                "path":"text", "cursor":page["next"],
+            }),
+        )
+        .await;
+    assert!(matches!(stale, Err(Error::SourceChanged { .. })));
+    pool.close().await.unwrap();
+    let closed = env
+        .call(
+            "fs.read",
+            json!({
+                "path":"text", "start_line":2,
+            }),
+        )
+        .await;
+    assert!(matches!(closed, Err(Error::Protocol(_))));
+    drop(registrations);
+    env.close().await;
+}
+
 pub(super) fn scan_read() {
     READS.fetch_add(1, Ordering::Relaxed);
 }
@@ -91,6 +317,7 @@ async fn sample() {
     let stamp = version(&meta);
     let index =
         RefCell::new(super::super::file_read_index::LineIndex::default());
+    let compute = ComputePool::new(1, 2, 2, 1_048_576).unwrap();
     let path = root.path().join("text");
     let args = parse(json!({"path":"text", "start_line":160_000,
         "limit":1}))
@@ -112,9 +339,17 @@ async fn sample() {
                 .await
                 .unwrap()
         } else {
-            locate(&ctx, &mut file, &meta, &args, (&path, &stamp), &index)
-                .await
-                .unwrap()
+            locate(
+                &ctx,
+                &mut file,
+                &meta,
+                &args,
+                (&path, &stamp),
+                &index,
+                &compute,
+            )
+            .await
+            .unwrap()
         };
         let elapsed = start.elapsed().as_micros();
         if sample == 0 {
@@ -134,9 +369,17 @@ async fn sample() {
         let next =
             parse(json!({"path":"text", "cursor":output["next"]})).unwrap();
         let start = Instant::now();
-        locate(&ctx, &mut file, &meta, &next, (&path, &stamp), &index)
-            .await
-            .unwrap();
+        locate(
+            &ctx,
+            &mut file,
+            &meta,
+            &next,
+            (&path, &stamp),
+            &index,
+            &compute,
+        )
+        .await
+        .unwrap();
         cursors.push(start.elapsed().as_micros());
     }
     summarize("locate-warm", locating);

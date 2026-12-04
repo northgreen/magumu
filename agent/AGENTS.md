@@ -1,7 +1,8 @@
 # 最小 agent 执行内核
 
-包名 `magumu_agent`，Rust 2024。模型、工具和回调运行在宿主的
-Tokio LocalSet 中，沿同一 `composition_host::Application` 受管调用。
+包名 `magumu_agent`，Rust 2024。Loop可通过`new(Application)`在主域执行，
+也可通过`in_domain(LocalHost)`在固定worker的Tokio LocalSet中执行。
+模型、工具和回调通过受管代理进入所属域，沿同一应用的core图记账。
 
 ## 职责
 

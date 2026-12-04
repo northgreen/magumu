@@ -2,6 +2,7 @@
 use super::{AttachmentStore, ToolContext, file_read_index::LineIndex};
 use crate::{ContentBlock, Error, Result, ToolOutput};
 use composition_compat::Data;
+use composition_host::compute::ComputePool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{cell::RefCell, fs::Metadata, path::Path, rc::Rc};
@@ -85,6 +86,7 @@ pub(super) async fn read(
     args: Value,
     store: AttachmentStore,
     index: Rc<RefCell<LineIndex>>,
+    compute: ComputePool,
 ) -> Result<ToolOutput> {
     let options = parse(args)?;
     let path = ctx.resolve(options.path.clone(), false).await?;
@@ -100,12 +102,19 @@ pub(super) async fn read(
     let mut signature = [0; 16];
     let count = file.read(&mut signature).await?;
     if super::attachment_store::decoding::is_image(&signature[..count]) {
-        return image(ctx, options, &path, store).await;
+        return image(ctx, options, &path, store, &compute).await;
     }
     let stamp = version(&initial);
-    let position =
-        locate(&ctx, &mut file, &initial, &options, (&path, &stamp), &index)
-            .await?;
+    let position = locate(
+        &ctx,
+        &mut file,
+        &initial,
+        &options,
+        (&path, &stamp),
+        &index,
+        &compute,
+    )
+    .await?;
     let output = page(&ctx, &mut file, &initial, &options, position).await?;
     let current = version(&file.metadata().await?);
     if current != stamp || version(&tokio::fs::metadata(&path).await?) != stamp
@@ -122,6 +131,7 @@ async fn image(
     args: ReadArgs,
     path: &Path,
     store: AttachmentStore,
+    compute: &ComputePool,
 ) -> Result<ToolOutput> {
     if args.start_line.is_some()
         || args.end_line.is_some()
@@ -132,16 +142,27 @@ async fn image(
     {
         return Err(Error::InvalidArguments("图片与文本分页参数冲突".into()));
     }
-    let bytes = read_path(path).await?;
+    let bytes = read_path(path).await?.into_boxed_slice();
     let source = path
         .strip_prefix(&ctx.workspace)
         .unwrap_or(path)
         .to_string_lossy()
-        .into_owned();
-    let image =
-        tokio::task::spawn_blocking(move || store.import(&bytes, source))
-            .await
-            .map_err(|_| Error::Io("图片导入任务失败".into()))??;
+        .into_owned()
+        .into_boxed_str();
+    ctx.cancelled()?;
+    if source.len() > 1024 {
+        return Err(crate::attachments::invalid("图片来源过长"));
+    }
+    let cancel = ctx.cancel.clone();
+    let image = compute
+        .run(bytes.len().saturating_add(source.len()), move || {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            store.import(&bytes, source.into_string())
+        })
+        .await
+        .map_err(|error| compute_error(error, "图片导入任务失败"))??;
     ctx.cancelled()?;
     Ok(ToolOutput {
         value: Data::from_json(json!({"content": format!(
@@ -157,6 +178,7 @@ async fn locate(
     args: &ReadArgs,
     (path, stamp): (&Path, &str),
     index: &RefCell<LineIndex>,
+    compute: &ComputePool,
 ) -> Result<Cursor> {
     ctx.cancelled()?;
     if let Some(cursor) = &args.cursor {
@@ -190,16 +212,23 @@ async fn locate(
     let cancel = ctx.cancel.clone();
     #[cfg(test)]
     tests::scan_job();
-    let cursor = tokio::task::spawn_blocking(move || {
-        scan(source, cursor, target, cancel)
-    })
-    .await
-    .map_err(|_| Error::Io("文件定位任务失败".into()))??;
+    let bytes =
+        65_536 + std::mem::size_of::<Cursor>() + cursor.version.capacity();
+    let cursor = compute
+        .run(bytes, move || scan(source, cursor, target, cancel))
+        .await
+        .map_err(|error| compute_error(error, "文件定位任务失败"))??;
     ctx.cancelled()?;
     index
         .borrow_mut()
         .remember(path, stamp, cursor.line, cursor.byte);
     Ok(cursor)
+}
+fn compute_error(error: composition_compat::Error, panic: &str) -> Error {
+    match error {
+        composition_compat::Error::Panicked(_) => Error::Io(panic.into()),
+        error => error.into(),
+    }
 }
 fn scan(
     mut file: std::fs::File,

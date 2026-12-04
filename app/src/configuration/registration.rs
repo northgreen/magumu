@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
+    execution: ConfigRef<composition_host::ExecutionSettings>,
     lsp: ConfigRef<magumu_orchestration::lsp::Settings>,
     terminal: ConfigRef<magumu_tui::embedded_terminal::Settings>,
     external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
@@ -88,6 +89,7 @@ impl InstalledConfiguration {
         config.agent.catalogs = loaded_catalogs;
         config.agent.model_metadata = loaded_metadata;
         config.theme = self.theme.read().await.map_err(bridge)?.value;
+        config.execution = self.execution.read().await.map_err(bridge)?.value;
         config.knowledge = self.knowledge.read().await.map_err(bridge)?.value;
         config.network_audit =
             self.network_audit.read().await.map_err(bridge)?.value;
@@ -135,6 +137,7 @@ pub async fn install(
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
     for id in [
+        "execution",
         "lsp",
         "terminal",
         "external_editor",
@@ -156,6 +159,9 @@ pub async fn install(
         } else {
             match document.get(id) {
                 Some(value) => value.clone(),
+                None if id == "execution" => serde_json::to_value(
+                    composition_host::ExecutionSettings::default(),
+                )?,
                 None if id == "theme" => serde_json::to_value(
                     magumu_tui::configuration::theme::ThemeConfig::default(),
                 )?,
@@ -214,6 +220,7 @@ pub async fn install(
     let mcp = resolve(&control, &scope, "mcp").await?;
     let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
+        execution: resolve(&control, &scope, "execution").await?,
         lsp: resolve(&control, &scope, "lsp").await?,
         terminal: resolve(&control, &scope, "terminal").await?,
         external_editor,

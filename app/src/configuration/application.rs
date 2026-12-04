@@ -27,6 +27,9 @@ use std::{collections::BTreeSet, path::Path};
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// 应用共享执行域和计算预算，由宿主声明。
+    #[serde(default)]
+    pub execution: composition_host::ExecutionSettings,
     /// 编辑器关联 URI；运行时保留关联，零网络访问。
     #[serde(
         rename = "$schema",
@@ -113,6 +116,8 @@ impl<'de> serde::Deserialize<'de> for Config {
             .map_err(D::Error::custom)?;
         let clipboard =
             take_owner(object, "clipboard").map_err(D::Error::custom)?;
+        let execution =
+            take_owner(object, "execution").map_err(D::Error::custom)?;
         let images = take_owner(object, "images").map_err(D::Error::custom)?;
         let terminal: magumu_tui::embedded_terminal::Settings =
             take_owner(object, "terminal").map_err(D::Error::custom)?;
@@ -157,6 +162,7 @@ impl<'de> serde::Deserialize<'de> for Config {
             return Err(D::Error::custom(format!("unknown field `{key}`")));
         }
         Ok(Self {
+            execution,
             schema_reference,
             clipboard,
             images,
@@ -241,6 +247,9 @@ impl Config {
     }
     /// 启动前核对领域配置及跨领域装配约束。
     pub fn validate(&self) -> Result<()> {
+        self.execution
+            .validate()
+            .map_err(|error| Error::Configuration(error.to_string()))?;
         self.images.validate()?;
         self.terminal.validate()?;
         self.external_editor.validate()?;
@@ -277,6 +286,7 @@ impl Config {
     /// 离线演示设置；Provider 为空。
     pub fn demo() -> Self {
         Self {
+            execution: Default::default(),
             schema_reference: None,
             clipboard: Default::default(),
             images: Default::default(),

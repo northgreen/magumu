@@ -15,6 +15,7 @@ mod turns;
 
 use super::{Prepared, Worker, WorkerEvent};
 use crate::{Error, Result};
+use composition_compat::ComponentValue;
 use composition_compat::portable::{CallContext, ServiceRef};
 use magumu_agent as k;
 use std::{cell::RefCell, rc::Rc};
@@ -147,21 +148,20 @@ pub(super) async fn run(worker: Rc<Worker>) -> Result<()> {
             )
             .map_err(convert::bridge)?,
         };
-        let object = context
-            .publish(Rc::new(k::Loop::new(application.clone())))
-            .map_err(convert::bridge)?;
-        let client = k::LoopClient::new(object, context.clone())
-            .map_err(convert::bridge)?;
-        let outcome = client
-            .run(
-                k::Input {
-                    execution: identity::execution(worker.run),
-                },
-                services,
-                control,
-            )
-            .await
-            .map_err(convert::bridge)?;
+        let input = k::Input {
+            execution: identity::execution(worker.run),
+        };
+        let outcome = execute_kernel(
+            &application,
+            scope.context(),
+            worker.agent.id,
+            worker.client.clone(),
+            input,
+            services,
+            control,
+        )
+        .await
+        .map_err(convert::bridge)?;
         match outcome {
             k::Outcome::Completed => Ok(()),
             k::Outcome::Stopped | k::Outcome::Cancelled => {
@@ -182,4 +182,82 @@ pub(super) async fn run(worker: Rc<Worker>) -> Result<()> {
     .await;
     let closed = scope.close().await.map_err(convert::bridge);
     result.and(closed)
+}
+
+/// 多个Agent共享固定工作域；回调继续回到原业务状态所有者。
+async fn execute_kernel(
+    application: &composition_host::Application,
+    parent: composition_compat::GuestContext,
+    agent: crate::Id,
+    client: crate::Client,
+    input: k::Input,
+    services: k::Services,
+    control: k::Control,
+) -> composition_compat::Result<k::Outcome> {
+    let Some(domains) = application.workers() else {
+        let context =
+            CallContext::local(parent.clone(), parent, application.executor());
+        let object =
+            context.publish(Rc::new(k::Loop::new(application.clone())))?;
+        return k::LoopClient::new(object, context)?
+            .run(input, services, control)
+            .await;
+    };
+    if domains.is_empty() {
+        return Err(composition_compat::Error::Closed);
+    }
+    // 亲和分片与Agent数量独立，同一主体的后续Run复用所属域。
+    let domain = &domains[client.execution_domain(agent, domains.len())];
+    // 共享能力只携带代理；独占执行身份和应用标签另计堆容量。
+    let payload_bytes = std::mem::size_of::<DomainRun>()
+        .saturating_add(input.execution.0.capacity())
+        .saturating_add(application.instance_id().len());
+    let invocation = DomainRun {
+        domain: domain.id().get(),
+        host: application.execution_handle()?,
+        parent: parent.clone(),
+        agent,
+        input,
+        services,
+        control,
+    };
+    let value = parent
+        .execute_sized(domain.dispatcher(), payload_bytes, move |executor| {
+            Box::pin(invocation.execute(executor))
+        })
+        .await?;
+    k::Outcome::from_value(value)
+}
+
+/// 拥有型跨域输入；本地客户端和业务可变状态留在原协调域。
+struct DomainRun {
+    domain: u64,
+    host: composition_host::ExecutionHandle,
+    parent: composition_compat::GuestContext,
+    agent: crate::Id,
+    input: k::Input,
+    services: k::Services,
+    control: k::Control,
+}
+impl DomainRun {
+    async fn execute(
+        self,
+        executor: composition_compat::LocalExecutor,
+    ) -> composition_compat::Result<composition_compat::Effect> {
+        tracing::debug!(
+            event = "agent_execution_domain",
+            agent = self.agent,
+            domain = self.domain,
+            thread = ?std::thread::current().id(),
+            "Agent任务进入共享工作域"
+        );
+        let local = self.host.local(executor.clone());
+        let call =
+            CallContext::local(self.parent.clone(), self.parent, executor);
+        let object = call.publish(Rc::new(k::Loop::in_domain(local)))?;
+        let outcome = k::LoopClient::new(object, call)?
+            .run(self.input, self.services, self.control)
+            .await?;
+        Ok(composition_compat::Effect::read(outcome.into_value()?))
+    }
 }

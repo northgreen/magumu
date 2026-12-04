@@ -260,7 +260,13 @@ impl Worker {
     pub async fn execute(self) {
         let client = self.client.clone();
         let run = self.run;
+        let temporary =
+            matches!(self.subject, crate::ExecutionSubject::Subagent(_))
+                .then_some(self.agent.id);
         let result = self.execute_scoped().await;
+        if let Some(agent) = temporary {
+            client.release_execution_domain(agent);
+        }
         let _ = client
             .tx
             .send(Input::Worker(WorkerEvent::Done { run, result }))

@@ -1,10 +1,15 @@
 //! 开放API type契约；Provider选择组件，不在宿主按协议名分支
+use crate::model_bridge::factory_cache::{CacheKey, FactoryCache};
+pub use crate::model_bridge::factory_cache::{
+    FACTORY_CACHE_BYTES, FACTORY_CACHE_CAPACITY,
+};
+use crate::model_bridge::factory_pool::{Factories, FactoryPool};
 use crate::*;
 use composition_compat::{
     Contract, ExportObject, GuestContext, InterfaceId, LocalExecutor, Object,
     ObjectRef, TypedEffect, component_interface,
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 /// 内置 Chat Completions API type 名称
 pub const OPENAI: &str = "openai-chat-completions";
 /// 独立的无服务端会话 Responses API type
@@ -12,6 +17,9 @@ pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
 pub const ADAPTER_PROTOCOL_MAJOR: u32 = 8;
+#[cfg(test)]
+#[path = "../model_bridge/worker_tests.rs"]
+mod worker_tests;
 /// 内置 Adapter 的唯一登记项，供运行时和离线目录共同使用。
 /// 第三方工厂通过公开契约登记，无须加入此表。
 pub struct BuiltinAdapter {
@@ -89,19 +97,12 @@ pub struct AdapterFactory {
     application: Application,
     attachments: crate::AttachmentStore,
     responses: bool,
-    pools: Rc<
-        std::cell::RefCell<
-            BTreeMap<
-                ConnectionKey,
-                composition_compat::portable::ServiceRef<magumu_model::Factory>,
-            >,
-        >,
-    >,
+    pools: Rc<std::cell::RefCell<FactoryCache<ConnectionKey, Rc<FactoryPool>>>>,
     executor: LocalExecutor,
     owner: GuestContext,
 }
 /// 连接池键保留配置字段，不用序列化配置文本充当内部身份。
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ConnectionKey {
     name: String,
     endpoint: String,
@@ -111,6 +112,26 @@ struct ConnectionKey {
     response_headers_ms: Option<u64>,
     read_idle_ms: Option<u64>,
     options: String,
+}
+impl CacheKey for ConnectionKey {
+    fn owned_bytes(&self) -> usize {
+        let credentials = match &self.api_key {
+            Some(crate::credentials::CredentialSource::Literal(value)) => {
+                value.capacity()
+            }
+            Some(crate::credentials::CredentialSource::Command(command)) => {
+                command.argv.capacity() * std::mem::size_of::<String>()
+                    + command.argv.iter().map(String::capacity).sum::<usize>()
+            }
+            None => 0,
+        };
+        std::mem::size_of::<Self>()
+            + self.name.capacity()
+            + self.endpoint.capacity()
+            + self.api_key_env.as_ref().map_or(0, String::capacity)
+            + self.options.capacity()
+            + credentials
+    }
 }
 #[component_interface(
     namespace = "api",
@@ -125,12 +146,12 @@ impl AdapterFactory {
     /// 按 request 校验配置并在 caller 作用域导出客户端；错误保留内层业务类型
     ///
     /// 复用连接池但不复用调用授权，生成/计数/取消沿同一个 ModelService
-    pub fn open(
+    pub async fn open(
         &self,
         caller: GuestContext,
         request: OpenRequest,
     ) -> composition_compat::Result<Result<ObjectRef<ApiModelService>>> {
-        let model = match self.open_model(caller.clone(), request) {
+        let model = match self.open_model(caller.clone(), request).await? {
             Ok(model) => model,
             Err(error) => return Ok(Err(error)),
         };
@@ -146,22 +167,49 @@ impl AdapterFactory {
             openai_descriptor()
         }
     }
-    fn open_model(
+    async fn open_model(
         &self,
         caller: GuestContext,
         request: OpenRequest,
-    ) -> Result<crate::model_bridge::service::Backend> {
-        validate(&self.descriptor(), &request.provider)?;
-        let cache =
-            crate::PromptCacheConfig::from_options(&request.provider.options)?;
-        cache.validate_responses(self.responses)?;
+    ) -> composition_compat::Result<Result<crate::model_bridge::service::Backend>>
+    {
+        let key = match self.connection_key(&request) {
+            Ok(key) => key,
+            Err(error) => return Ok(Err(error)),
+        };
         let context = composition_compat::portable::CallContext::local(
             caller,
             self.owner.clone(),
             self.executor.clone(),
         );
+        // 预算在构造前受理；逐出仅移除缓存引用，活动Backend继续保活。
+        let pool = self.pools.borrow_mut().get_or_insert(key, || {
+            Rc::new(FactoryPool::new(
+                self.application.clone(),
+                self.owner.clone(),
+                self.executor.clone(),
+                request.provider.clone().into(),
+            ))
+        })?;
+        let attachments = crate::model_bridge::service::attachment_reader(
+            &context,
+            self.attachments.clone(),
+        )?;
+        Ok(Ok(crate::model_bridge::service::Backend {
+            factory: Factories::Pool(pool),
+            alias: request.provider.model_id(&request.model),
+            owner: self.owner.clone(),
+            executor: self.executor.clone(),
+            attachments: Some(attachments),
+        }))
+    }
+    fn connection_key(&self, request: &OpenRequest) -> Result<ConnectionKey> {
+        validate(&self.descriptor(), &request.provider)?;
+        let cache =
+            crate::PromptCacheConfig::from_options(&request.provider.options)?;
+        cache.validate_responses(self.responses)?;
         let settings = &request.provider;
-        let key = ConnectionKey {
+        Ok(ConnectionKey {
             name: settings.name.clone(),
             endpoint: settings.endpoint.clone(),
             api_key_env: settings.api_key_env.clone(),
@@ -173,44 +221,6 @@ impl AdapterFactory {
                 &settings.options,
                 &settings.models,
             ))?,
-        };
-        let mut pools = self.pools.borrow_mut();
-        let model = match pools.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => {
-                entry.get().clone()
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let mut provider: magumu_model::ProviderSettings =
-                    request.provider.clone().into();
-                // 外围ProviderFactory拥有重试和配额，本层仅提供原生API后端。
-                provider.retry = magumu_model::RetryPolicy::default();
-                let factory = magumu_model::Factory::new(
-                    vec![provider],
-                    Some(magumu_model::network_audit::Client::new(
-                        self.application.clone(),
-                    )),
-                )?;
-                let factory = composition_compat::portable::ServiceRef::new(
-                    context
-                        .publish(Rc::new(factory))
-                        .map_err(|error| Error::Protocol(error.to_string()))?,
-                )
-                .map_err(|error| Error::Protocol(error.to_string()))?;
-                entry.insert(factory).clone()
-            }
-        };
-        Ok(crate::model_bridge::service::Backend {
-            factory: model,
-            alias: request.provider.model_id(&request.model),
-            owner: self.owner.clone(),
-            executor: self.executor.clone(),
-            attachments: Some(
-                crate::model_bridge::service::attachment_reader(
-                    &context,
-                    self.attachments.clone(),
-                )
-                .map_err(|error| Error::Protocol(error.to_string()))?,
-            ),
         })
     }
 }
@@ -354,7 +364,7 @@ fn export_builtin_adapter(
         application: instance.application.clone(),
         attachments: instance.attachments.clone(),
         responses: instance.name == RESPONSES,
-        pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
+        pools: Rc::new(std::cell::RefCell::new(FactoryCache::default())),
         executor: executor.clone(),
         owner: owner.clone(),
     });
@@ -391,6 +401,7 @@ pub(crate) async fn describe(
 mod tests {
     use super::*;
     use composition_compat::{Method, Shape};
+    use std::collections::BTreeMap;
     #[test]
     fn generated_factory_and_api_client_reject_previous_wire_contracts() {
         let client_id = InterfaceId {

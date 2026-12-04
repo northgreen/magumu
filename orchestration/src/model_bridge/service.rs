@@ -4,13 +4,13 @@ use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{GuestContext, LocalExecutor, ObjectRef, TypedEffect};
 use magumu_agent::{execution::CallFailure, interfaces as k};
 use magumu_model::{
-    Factory, FactoryClient,
+    FactoryClient,
     service::{Admission, Bindings},
 };
 use std::rc::Rc;
 
 pub(crate) struct Backend {
-    pub factory: ServiceRef<Factory>,
+    pub factory: super::factory_pool::Factories,
     pub alias: String,
     pub owner: GuestContext,
     pub executor: LocalExecutor,
@@ -40,17 +40,21 @@ impl Backend {
         caller: GuestContext,
         input: TokenInput,
     ) -> composition_compat::Result<u64> {
-        let result = FactoryClient::new(
-            self.factory.object.clone(),
-            CallContext::caller(caller),
-        )?
-        .count(
-            self.alias.clone(),
-            super::dto::counting(input).map_err(|error| {
+        let factory =
+            self.factory.for_caller(&caller).await.map_err(|error| {
                 composition_compat::Error::InvalidOperation(error.to_string())
-            })?,
-        )
-        .await?;
+            })?;
+        let result =
+            FactoryClient::new(factory.object, CallContext::caller(caller))?
+                .count(
+                    self.alias.clone(),
+                    super::dto::counting(input).map_err(|error| {
+                        composition_compat::Error::InvalidOperation(
+                            error.to_string(),
+                        )
+                    })?,
+                )
+                .await?;
         result.map_err(|error| {
             composition_compat::Error::InvalidOperation(
                 failure(error).to_string(),
@@ -90,7 +94,7 @@ impl Backend {
         };
         let old_observer = crate::components::model::ModelObserverClient::new(
             observer.object,
-            caller,
+            caller.clone(),
         )?;
         let cancelling = old_observer.clone();
         let finished = done.clone();
@@ -114,10 +118,11 @@ impl Backend {
             }
         });
         let operation = async {
-            let factory = FactoryClient::new(
-                self.factory.object.clone(),
-                context.clone(),
-            )?;
+            let factory = match self.factory.for_caller(&caller).await {
+                Ok(factory) => factory,
+                Err(error) => return Ok(Err(error)),
+            };
+            let factory = FactoryClient::new(factory.object, context.clone())?;
             let model = match factory
                 .open(
                     self.alias.clone(),

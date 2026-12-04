@@ -7,16 +7,27 @@ use crate::interfaces::*;
 use crate::observation::Collector;
 use composition_compat::portable::CallContext;
 use composition_compat::{Result, component_interface};
-use composition_host::Application;
+use composition_host::{Application, LocalHost};
+mod host;
+use host::Host;
 
-/// 在已有 Application 中执行，应用所有权始终留给装配者。
+/// 在已有应用的本地域中执行，应用所有权始终留给装配者。
 pub struct Loop {
-    application: Application,
+    host: Host,
 }
 impl Loop {
     /// 复用装配者提供的应用创建执行循环；每次运行另建并排空执行 Scope。
     pub fn new(application: Application) -> Self {
-        Self { application }
+        Self {
+            host: Host::Application(application),
+        }
+    }
+
+    /// 在 worker 所属 LocalSet 中构造，复用原应用的执行视图。
+    pub fn in_domain(host: LocalHost) -> Self {
+        Self {
+            host: Host::Domain(std::rc::Rc::new(host)),
+        }
     }
 }
 #[component_interface(
@@ -35,14 +46,11 @@ impl Loop {
         control: Control,
     ) -> Result<Outcome> {
         let mut services = services;
-        let scope = self
-            .application
-            .scope("agent.kernel.execution", vec![])
-            .await?;
+        let scope = self.host.scope("agent.kernel.execution").await?;
         let context = CallContext::local(
             scope.context(),
             scope.context(),
-            self.application.executor(),
+            self.host.executor(),
         );
         let feedback = Feedback::default();
         let events = feedback.publish(
@@ -55,7 +63,7 @@ impl Loop {
             services.clone(),
             control,
             context,
-            (self.application.clone(), scope.context()),
+            (self.host.clone(), scope.context()),
         );
         let result = match events {
             Ok(events) => {
@@ -82,7 +90,7 @@ impl Loop {
 }
 struct Run {
     seen_calls: std::collections::BTreeSet<InvocationId>,
-    host: (Application, composition_compat::GuestContext),
+    host: (Host, composition_compat::GuestContext),
     context: CallContext,
     services: Services,
     control: Control,
@@ -94,7 +102,7 @@ impl Run {
         services: Services,
         control: Control,
         context: CallContext,
-        host: (Application, composition_compat::GuestContext),
+        host: (Host, composition_compat::GuestContext),
     ) -> Self {
         Self {
             seen_calls: std::collections::BTreeSet::new(),
@@ -200,11 +208,8 @@ impl Run {
             self.reject_calls(model.message.calls, &error).await?;
             return Err(error);
         }
-        let (application, parent) = &self.host;
-        let scope = match application
-            .scope_in(parent, "agent.kernel.tools", vec![])
-            .await
-        {
+        let (host, parent) = &self.host;
+        let scope = match host.scope_in(parent, "agent.kernel.tools").await {
             Ok(scope) => scope,
             Err(error) => {
                 let error = CallFailure::managed(error);
@@ -215,7 +220,7 @@ impl Run {
         let context = CallContext::local(
             scope.context(),
             scope.context(),
-            application.executor(),
+            host.executor(),
         );
         let batch = batch::execute(
             &context,
@@ -258,15 +263,15 @@ impl Run {
     async fn generate(&self, turn: &PreparedTurn) -> ModelCompleted {
         let collector = Collector::default();
         let result = async {
-            let (application, parent) = &self.host;
-            let scope = application
-                .scope_in(parent, "agent.kernel.model", vec![])
+            let (host, parent) = &self.host;
+            let scope = host
+                .scope_in(parent, "agent.kernel.model")
                 .await
                 .map_err(CallFailure::managed)?;
             let context = CallContext::local(
                 scope.context(),
                 scope.context(),
-                application.executor(),
+                host.executor(),
             );
             let generated: CallResult<()> = async {
                 let observer = collector
