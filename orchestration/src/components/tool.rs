@@ -201,8 +201,14 @@ async fn execute_native(
             Error::InvalidArguments(error.to_string())
         },
     )?;
-    let arguments = crate::protocol::json(input.arguments)
-        .map_err(|error| Error::InvalidArguments(error.to_string()))?;
+    let arguments = match crate::protocol::json(input.arguments) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            // 原生JSON边界失败也须经过当前授权；此分支没有业务准备或执行。
+            observer.authorize().await.map_err(bridge)??;
+            return Err(Error::InvalidArguments(error.to_string()));
+        }
+    };
     let (tx, mut progress) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let tool_context = ToolContext {

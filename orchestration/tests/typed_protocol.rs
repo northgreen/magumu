@@ -322,73 +322,88 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
     }
     tokio::task::LocalSet::new()
         .run_until(async {
-            let application = Application::new();
-            application.start().await.unwrap();
-            let tools = Tools::in_application(application.clone());
-            let count = Rc::new(Cell::new(0));
-            let _registration = tools
-                .register(
-                    ToolSpec {
-                        default_policy: None,
-                        name: "test.data".into(),
-                        description: "data boundary".into(),
-                        input: serde_json::json!({"type": "object"}),
-                        output: serde_json::json!({"type": "object"}),
-                        generation: 0,
-                        permission: Permission::Read,
-                        parallel: true,
+            for admitted in [true, false] {
+                let application = Application::new();
+                application.start().await.unwrap();
+                let tools = Tools::in_application(application.clone());
+                let count = Rc::new(Cell::new(0));
+                let _registration = tools
+                    .register(
+                        ToolSpec {
+                            default_policy: None,
+                            name: "test.data".into(),
+                            description: "data boundary".into(),
+                            input: serde_json::json!({"type": "object"}),
+                            output: serde_json::json!({"type": "object"}),
+                            generation: 0,
+                            permission: Permission::Read,
+                            parallel: true,
+                        },
+                        Counter(count.clone()),
+                    )
+                    .unwrap();
+                tools.ready().await.unwrap();
+                let name = components::tool::contract(&tools.snapshot()[0])
+                    .interface
+                    .key();
+                let scope = application
+                    .scope("test.data", vec![name.clone()])
+                    .await
+                    .unwrap();
+                let object = scope.require(&name).await.unwrap();
+                let checked = Rc::new(Cell::new(false));
+                let proof = checked.clone();
+                let observer = Object::export(
+                    &application.executor(),
+                    scope.context(),
+                    components::tool::observer_contract(),
+                    move |_, method, _| {
+                        let proof = proof.clone();
+                        Box::pin(async move {
+                            assert_eq!(method, "authorize");
+                            proof.set(true);
+                            let result = if admitted {
+                                Ok(())
+                            } else {
+                                Err(Error::Cancelled)
+                            };
+                            Ok(Effect::read(result.into_value()?))
+                        })
                     },
-                    Counter(count.clone()),
                 )
                 .unwrap();
-            tools.ready().await.unwrap();
-            let name = components::tool::contract(&tools.snapshot()[0])
-                .interface
-                .key();
-            let scope = application
-                .scope("test.data", vec![name.clone()])
-                .await
+                let input = components::tool::Invocation {
+                    subject: ExecutionSubject::Task(2),
+                    agent: 1,
+                    task: 2,
+                    run: 3,
+                    workspace: std::env::current_dir().unwrap().into(),
+                    arguments: Data::Bytes(vec![0, 255]),
+                }
+                .into_value()
                 .unwrap();
-            let object = scope.require(&name).await.unwrap();
-            let checked = Rc::new(Cell::new(false));
-            let proof = checked.clone();
-            let observer = Object::export(
-                &application.executor(),
-                scope.context(),
-                components::tool::observer_contract(),
-                move |_, method, _| {
-                    let proof = proof.clone();
-                    Box::pin(async move {
-                        assert_eq!(method, "authorize");
-                        proof.set(true);
-                        Ok(Effect::read(Ok::<(), Error>(()).into_value()?))
-                    })
-                },
-            )
-            .unwrap();
-            let input = components::tool::Invocation {
-                subject: ExecutionSubject::Task(2),
-                agent: 1,
-                task: 2,
-                run: 3,
-                workspace: std::env::current_dir().unwrap().into(),
-                arguments: Data::Bytes(vec![0, 255]),
-            }
-            .into_value()
-            .unwrap();
-            let output = scope
-                .call(&object, "execute", vec![input, Value::Object(observer)])
-                .await
-                .unwrap();
-            let result =
-                <Result<ToolOutput> as ComponentValue>::from_value(output)
+                let output = scope
+                    .call(
+                        &object,
+                        "execute",
+                        vec![input, Value::Object(observer)],
+                    )
+                    .await
                     .unwrap();
-            assert!(matches!(result, Err(Error::InvalidArguments(_))));
-            assert!(checked.get());
-            assert_eq!(count.get(), 0);
-            scope.close().await.unwrap();
-            application.shutdown().await.unwrap();
-            assert_eq!(application.executor().live_endpoints(), 0);
+                let result =
+                    <Result<ToolOutput> as ComponentValue>::from_value(output)
+                        .unwrap();
+                if admitted {
+                    assert!(matches!(result, Err(Error::InvalidArguments(_))));
+                } else {
+                    assert!(matches!(result, Err(Error::Cancelled)));
+                }
+                assert!(checked.get());
+                assert_eq!(count.get(), 0);
+                scope.close().await.unwrap();
+                application.shutdown().await.unwrap();
+                assert_eq!(application.executor().live_endpoints(), 0);
+            }
         })
         .await;
 }
