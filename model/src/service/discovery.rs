@@ -12,7 +12,7 @@ pub(super) async fn discover(
     control: Control,
     attempt: u32,
 ) -> composition_compat::Result<CallResult<Candidates>> {
-    if !(1..=10).contains(&attempt) {
+    if attempt == 0 {
         return Ok(Err(Error::InvalidArguments("发现尝试序号范围无效".into())
             .into_call_failure()));
     }

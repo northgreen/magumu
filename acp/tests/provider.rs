@@ -11,6 +11,10 @@ use std::{
     time::Duration,
 };
 
+// 各用例都观测进程级映射；连接重叠行为仍在单个用例内部验收。
+static MODULE_PROCESS: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
+
 struct ObservedInput {
     stream: tokio::io::ReadHalf<tokio::io::DuplexStream>,
     ready: Arc<tokio::sync::Notify>,
@@ -28,6 +32,7 @@ impl tokio::io::AsyncRead for ObservedInput {
 
 #[tokio::test]
 async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
+    let _modules = MODULE_PROCESS.lock().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -89,6 +94,7 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
 
 #[tokio::test]
 async fn overlapping_modules_keep_connection_local_publications() {
+    let _modules = MODULE_PROCESS.lock().await;
     use magumu_acp_protocol::ByteTransport;
     use magumu_orchestration::module_capabilities::coordinator::{
         self, CoordinatorClient,
@@ -118,12 +124,12 @@ async fn overlapping_modules_keep_connection_local_publications() {
             let scope = app
                 .scope_root(
                     "coordinator-owner",
-                    vec!["agent.module_coordinator/v1".into()],
+                    vec!["agent.module_coordinator/v2".into()],
                 )
                 .await
                 .unwrap();
             let coordinator = CoordinatorClient::new(
-                scope.require("agent.module_coordinator/v1").await.unwrap(),
+                scope.require("agent.module_coordinator/v2").await.unwrap(),
                 scope.context(),
             )
             .unwrap();
@@ -181,6 +187,7 @@ async fn overlapping_modules_keep_connection_local_publications() {
 
 #[tokio::test]
 async fn sdk_prompt_streams_real_run_and_isolates_workspace_and_session() {
+    let _modules = MODULE_PROCESS.lock().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             for _ in 0..8 {

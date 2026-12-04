@@ -1,4 +1,5 @@
 //! 2026：真实额外 HTTP 尝试只记录固定分类，日志省略供应商正文和凭据
+use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -7,13 +8,24 @@ use std::{
     time::Duration,
 };
 
-#[test]
-fn retry_logs_keep_first_and_final_failure_without_sensitive_fields() {
-    // 准备：两个真实失败携带相同code和秘密哨兵，规则允许扩展状态409。
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(3))]
+
+    #[test]
+    fn retry_logs_keep_first_and_final_failure_without_sensitive_fields(
+        attempts in 11u64..15,
+    ) {
+        check_retry_logs(attempts);
+    }
+}
+
+fn check_retry_logs(attempts: u64) {
+    // 准备：真实失败携带相同code和秘密哨兵，次数上限超过十次。
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
-        for status in [409, 503] {
+        for attempt in 1..=attempts {
+            let status = if attempt == 1 { 409 } else { 503 };
             let (mut socket, _) = listener.accept().unwrap();
             consume_request(&mut socket);
             let body = json!({"error": {
@@ -50,7 +62,7 @@ fn retry_logs_keep_first_and_final_failure_without_sensitive_fields() {
             "retry": {"rules": [{
                 "id": "busy",
                 "code": ["PRIVATE_VENDOR_CODE_SENTINEL"],
-                "max_attempts": 2
+                "max_attempts": attempts
             }]},
             "models": [{
                 "name": "test",
@@ -105,16 +117,18 @@ fn retry_logs_keep_first_and_final_failure_without_sensitive_fields() {
         .filter(|e| e["fields"]["event"] == "provider_attempt_failed")
         .map(|e| &e["fields"])
         .collect();
-    assert_eq!(failures.len(), 2);
+    assert_eq!(failures.len() as u64, attempts);
     assert_eq!(failures[0]["http_status"], 409);
-    assert_eq!(failures[1]["http_status"], 503);
-    assert_eq!(failures[1]["first_http_status"], 409);
-    assert_eq!(failures[1]["first_error_kind"], "ModelHttp");
+    let last = failures.last().unwrap();
+    assert_eq!(last["http_status"], 503);
+    assert_eq!(last["first_http_status"], 409);
+    assert_eq!(last["first_error_kind"], "ModelHttp");
+    assert_eq!(last["attempt"], attempts);
     let retry: Vec<_> = events
         .iter()
         .filter(|e| e["fields"]["event"] == "provider_retry_scheduled")
         .collect();
-    assert_eq!(retry.len(), 1);
+    assert_eq!(retry.len() as u64, attempts - 1);
     assert_eq!(retry[0]["fields"]["rule_id"], "busy");
     assert_eq!(retry[0]["fields"]["attempt"], 1);
 }

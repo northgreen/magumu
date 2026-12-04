@@ -664,10 +664,16 @@ impl Worker {
         if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        if spec.name == "task_complete" {
-            let summary = call.arguments["summary"]
-                .as_str()
-                .ok_or_else(|| Error::InvalidArguments("summary".into()))?;
+        if matches!(
+            spec.name.as_str(),
+            "task_complete" | "task_stop" | "task_review"
+        ) {
+            let action = crate::task_tools::parse_exit(&call)?;
+            let state = match &action {
+                TaskExit::Complete(_) => "CompletionRecorded",
+                TaskExit::Stop { .. } => "StopRecorded",
+                TaskExit::Review(_) => "ReviewRecorded",
+            };
             let receipt = crate::components::task_completion::complete(
                 &self.client.application(),
                 self.client.clone(),
@@ -675,13 +681,13 @@ impl Worker {
                 self.task,
                 self.run,
                 self.lease,
-                summary.into(),
+                action,
             )
             .await?;
             return Ok(
                 serde_json::json!({"task": self.task, "run": receipt.run,
-                "lease": receipt.lease, "state": "CompletionRecorded",
-                "review": "完成事实已确认，执行排空后开放人工验收"})
+                "lease": receipt.lease, "state": state,
+                "review": "退出事实已确认，执行排空后应用状态与结论"})
                 .into(),
             );
         }

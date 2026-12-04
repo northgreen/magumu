@@ -28,13 +28,13 @@ where
     let scope = app
         .scope_root(
             "acp-coordinator",
-            vec!["agent.module_coordinator/v1".into()],
+            vec!["agent.module_coordinator/v2".into()],
         )
         .await
         .map_err(foreign)?;
     let coordinator = CoordinatorClient::new(
         scope
-            .require("agent.module_coordinator/v1")
+            .require("agent.module_coordinator/v2")
             .await
             .map_err(foreign)?,
         scope.context(),

@@ -103,6 +103,23 @@ impl Journal {
                 run.state = RunState::Interrupted;
             }
         }
+        let interrupted_reviews = snapshot
+            .task_metadata
+            .iter()
+            .filter_map(|(id, metadata)| {
+                let binding = metadata.review_of.as_ref()?;
+                let task = snapshot.tasks.get(id)?;
+                (task.state == TaskState::Interrupted).then_some(binding.task)
+            })
+            .collect::<Vec<_>>();
+        for task in interrupted_reviews {
+            snapshot
+                .task_metadata
+                .entry(task)
+                .or_default()
+                .review_blocked =
+                Some("审查执行在恢复前中断，等待可信干预".into());
+        }
         for status in snapshot.resources.values_mut() {
             if !status.released {
                 status.reserved_disk_bytes = 0;

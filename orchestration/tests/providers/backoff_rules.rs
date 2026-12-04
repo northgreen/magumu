@@ -50,7 +50,7 @@ async fn rule_backoff_releases_the_shared_permit_and_cancel_drains_scopes() {
             components::adapter::install_builtin(&app).await.unwrap();
             components::model_budget::install(&app, 4).await.unwrap();
             let mut config = provider(format!("http://{address}/test"));
-            config.retry.max_attempts = 1;
+            config.retry.max_attempts = Some(1);
             config.retry.rules = vec![
                 serde_json::from_value(serde_json::json!({
                     "id": "busy",

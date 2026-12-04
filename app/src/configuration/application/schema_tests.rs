@@ -60,7 +60,7 @@ fn complete_schema_passes_documentation_and_serde_defaults() {
     assert_eq!(config.max_steps, Some(32));
     assert!(config.roles[0].confirm_write);
     assert_eq!(config.providers[0].timeouts.connect_ms, Some(30_000));
-    assert_eq!(config.providers[0].retry.max_attempts, 1);
+    assert_eq!(config.providers[0].retry.max_attempts, Some(1));
     let root = schema.schema();
     assert!(root["properties"].get("version").is_none());
     for key in ["context_limit", "output_reserve"] {

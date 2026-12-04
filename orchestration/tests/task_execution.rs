@@ -158,6 +158,9 @@ async fn fixture_model(
     let root = tempfile::tempdir().unwrap();
     let tools = Tools::default();
     config.context_limit = 1_000_000;
+    // 回归只使用内存模型和少量临时文件，资源保底按该规模隔离。
+    config.resources.filesystem_floor_bytes =
+        std::num::NonZeroU64::new(1 << 20).unwrap();
     let client = start(
         config,
         BTreeMap::from([("test".into(), model)]),
@@ -258,7 +261,8 @@ async fn unlimited_steps_still_cancel_and_drain_real_model() {
 async fn wait(client: &Client, task: Id) -> Snapshot {
     let mut events = client.subscribe();
     let result =
-        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        // 跨越默认32轮上限的案例还包含每轮检查点和完整上下文投影。
+        tokio::time::timeout(std::time::Duration::from_secs(180), async {
             loop {
                 let snapshot = client.snapshot().await.unwrap();
                 if snapshot.tasks[&task].state.terminal()

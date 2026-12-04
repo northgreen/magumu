@@ -164,6 +164,8 @@ pub fn defaults() -> Config {
                 extends: vec!["browse".into()],
                 bindings: bindings(&[
                     ("a", "agent.task.accept"),
+                    ("s", "agent.task.start"),
+                    ("Enter", "agent.task.details"),
                     ("p", "agent.task.pause"),
                     ("r", "agent.task.resume"),
                     ("x", "agent.task.cancel"),

@@ -1,13 +1,16 @@
 //! 独立stdio假Agent经真实执行后端进入会话Turn/Run；模型目录为空。
 #![cfg(unix)]
 mod common;
-#[path = "../../test-support/tool_provider.rs"]
-mod tool_provider;
 use magumu_orchestration::*;
 use std::{collections::BTreeMap, time::Duration};
 
+// Linux映射属于整个测试进程；物理卸载验收独占模块装配窗口。
+static MODULE_PROCESS: tokio::sync::RwLock<()> =
+    tokio::sync::RwLock::const_new(());
+
 #[tokio::test]
 async fn external_agent_runs_without_models_and_denies_unknown_permissions() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(
@@ -22,6 +25,7 @@ async fn external_agent_runs_without_models_and_denies_unknown_permissions() {
 
 #[tokio::test]
 async fn explicit_external_task_is_rejected_before_process_starts() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(30), async {
@@ -99,6 +103,7 @@ async fn explicit_external_task_is_rejected_before_process_starts() {
 
 #[tokio::test]
 async fn external_clear_replaces_context_and_preserves_archived_history() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -226,6 +231,7 @@ async fn external_clear_turn(
 
 #[tokio::test]
 async fn external_agent_cancel_resolves_permission_and_reaps_process() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(
@@ -240,6 +246,7 @@ async fn external_agent_cancel_resolves_permission_and_reaps_process() {
 
 #[tokio::test]
 async fn external_agent_crash_is_not_replayed() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(
@@ -254,6 +261,7 @@ async fn external_agent_crash_is_not_replayed() {
 
 #[tokio::test]
 async fn root_retirement_drains_external_pending_permission() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(
@@ -268,6 +276,7 @@ async fn root_retirement_drains_external_pending_permission() {
 
 #[tokio::test]
 async fn selected_bridge_pending_answers_preserve_live_authority() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in ["deny", "allow", "revoke"] {
@@ -284,6 +293,7 @@ async fn selected_bridge_pending_answers_preserve_live_authority() {
 
 #[tokio::test]
 async fn external_stdout_and_foreign_session_attacks_fail_closed() {
+    let _modules = MODULE_PROCESS.read().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             for mode in ["oversize", "pollute", "bad_jsonrpc", "foreign"] {
@@ -306,6 +316,7 @@ async fn scenario(mode: &str, cancel: bool) {
 
 #[tokio::test]
 async fn official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds() {
+    let _modules = MODULE_PROCESS.write().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             for _ in 0..8 {
@@ -337,10 +348,8 @@ async fn official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds() {
 async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let root = tempfile::tempdir().unwrap();
     let application = Application::new();
-    tool_provider::install(&application, root.path()).await;
     application.start().await.unwrap();
     let attachments = AttachmentStore::new(root.path().join("attachments"));
-    attachments.attach(&application).unwrap();
     module_capabilities::attachments::install(
         &application,
         attachments.clone(),

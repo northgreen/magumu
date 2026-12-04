@@ -11,20 +11,33 @@ use magumu_model::service::{
     ProviderBinding, ProviderFactory, ProviderFactoryClient,
 };
 use magumu_model::{AuditLink, Failure, ProviderSettings};
+use proptest::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-#[tokio::test]
-async fn managed_backend_retry_keeps_every_frozen_request_field() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for publish_before_failure in [false, true] {
-                exercise(publish_before_failure).await;
-            }
-        })
-        .await;
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4))]
+    #[test]
+    fn managed_backend_retry_keeps_every_frozen_request_field(
+        failures in 11usize..17,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap().block_on(
+                tokio::task::LocalSet::new().run_until(async {
+                    exercise(true, Some(2), 1).await;
+                    exercise(false, Some(2), 1).await;
+                    exercise(false, None, failures).await;
+                    exercise(false, Some((failures + 1) as u64), failures)
+                        .await;
+                }),
+            );
+    }
 }
-async fn exercise(publish_before_failure: bool) {
+async fn exercise(
+    publish_before_failure: bool,
+    maximum: Option<u64>,
+    failures: usize,
+) {
     let root = tempfile::tempdir().unwrap();
     let identity = root.path().file_name().unwrap().to_string_lossy();
     let app = Application::new();
@@ -32,12 +45,15 @@ async fn exercise(publish_before_failure: bool) {
     let owner = app.scope("managed.model.test", vec![]).await.unwrap();
     let ctx =
         CallContext::local(owner.context(), owner.context(), app.executor());
-    let provider: ProviderSettings = serde_json::from_value(serde_json::json!({
-        "name": "managed", "adapter": "third-party", "endpoint": "opaque",
-        "retry": {"max_attempts": 2, "initial_delay_ms": 1, "max_delay_ms": 1},
-        "models": [{"name": "selected", "model": "remote",
-            "context_length": 8192}]
-    })).unwrap();
+    let provider: ProviderSettings =
+        serde_json::from_value(serde_json::json!({
+            "name": "managed", "adapter": "third-party", "endpoint": "opaque",
+            "retry": {"max_attempts": maximum,
+                "initial_delay_ms": 1, "max_delay_ms": 1},
+            "models": [{"name": "selected", "model": "remote",
+                "context_length": 8192}]
+        }))
+        .unwrap();
     let descriptor = magumu_model::settings::descriptor::openai_descriptor();
     let factory =
         ProviderFactory::new(provider, descriptor, false, None).unwrap();
@@ -55,7 +71,7 @@ async fn exercise(publish_before_failure: bool) {
         attempted.set(number);
         Box::pin(async move {
             let observer = ObserverClient::new(observer.object, ctx)?;
-            if number == 1 {
+            if number <= failures {
                 if publish_before_failure
                     && let Err(error) = observer
                         .emit(ModelEvent::Delta("visible".into()))
@@ -144,7 +160,11 @@ async fn exercise(publish_before_failure: bool) {
     assert!(received.borrow().iter().all(|actual| actual == &request));
     assert_eq!(
         received.borrow().len(),
-        if publish_before_failure { 1 } else { 2 }
+        if publish_before_failure {
+            1
+        } else {
+            failures + 1
+        }
     );
     assert_eq!(admissions.borrow().len(), received.borrow().len());
     owner.close().await.unwrap();

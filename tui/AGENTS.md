@@ -27,6 +27,8 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
   prepare首次等待前冻结释放代次，owner释放后在途结果仅供本批使用。
   纯解析缓存独立于提供者身份，语法调用仍逐次复核core授权及提供者代次。
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
+- `render/palette.rs`：Action 面板深色输入列与候选列；窄窗口采用上下排列，输入焦点和执行仍归 command_panel
+- `feedback.rs`：单调时钟驱动六点盲文帧和工具耗时，执行时按约10fps绘制输入上沿，等待及终态保持静态反馈；动画沿只读绘制路径更新
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `run_with_setup` 在 Terminal 创建前完成可信 setup，冻结图片、语言及全部提供者，
   然后进入收键循环；初始化期间没有部分业务首屏或后台模块发布分支。
@@ -41,6 +43,7 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件预览由Terminal持有，正文只含描述和引用；未提交草稿不落Journal
 - `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
 - `bindings.rs`、`commands.rs`：物理按键映射、拥有型命令描述和窗口局部候选状态；生产目录来自core注册服务，默认描述仅由内置命令提供者发布
+- `task_controls.rs`：任务用户命令与全局动作的类型化参数入口，采用当前选中节点的真实身份与修订；用户操作见 `../doc/tui/TASKS.md`
 - `command_syntax.rs`重导出agent共享语法；/yolo、/approve、/permission的声明与执行属于权限组件，可信PermissionControl由内置适配器注入，UI只登记与呈现
 
 ## 交互不变量

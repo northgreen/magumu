@@ -15,7 +15,7 @@ pub struct Coordinator {
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator",
-    version = 1,
+    version = 2,
     portable
 )]
 impl Coordinator {

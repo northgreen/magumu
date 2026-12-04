@@ -11,6 +11,9 @@ use std::{
 #[derive(Default, Clone)]
 /// 由调用方按Buffer/宽度/页选择隔离的派生布局；同宽稳定前缀共享节点与行索引
 pub(crate) struct WrappedLines {
+    pub(crate) task_selection: Option<std::ops::Range<usize>>,
+    pub(crate) task_nodes:
+        std::sync::Arc<Vec<(std::ops::Range<usize>, magumu_orchestration::Id)>>,
     revision: Option<u64>,
     lines: std::sync::Arc<Vec<Arc<Line<'static>>>>,
     offsets: std::sync::Arc<Vec<usize>>,
@@ -36,6 +39,11 @@ impl WrappedLines {
     /// 对隐藏布局按展开正文保守收费；前缀成本随不可变布局复用。
     pub(crate) fn cache_charge(&self) -> usize {
         self.charges.last().copied().unwrap_or(0)
+            + self.task_nodes.capacity()
+                * std::mem::size_of::<(
+                    std::ops::Range<usize>,
+                    magumu_orchestration::Id,
+                )>()
     }
     pub(crate) fn snapshot(
         &self,

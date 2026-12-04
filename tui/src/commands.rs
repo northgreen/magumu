@@ -64,8 +64,14 @@ commands![
     ("/buffers", "查看 Buffer 和 Window 身份"),
     ("/agent", "创建 agent"),
     ("/task", "按预算交给当前 agent 执行显式任务"),
+    ("/new-task", "创建未分配任务：目标|验收标准"),
+    ("/inspect-task", "查看任务成果、预算及审查参考"),
+    ("/run-task", "开始已分配任务，依赖满足后自动调度"),
+    ("/dependencies", "修改任务依赖，none 清空"),
+    ("/split-task", "按 JSON 子图拆分任务并保留影子参考"),
+    ("/stop-task", "以明确理由将任务停止为阻塞或失败"),
     ("/taskdep", "创建依赖任务"),
-    ("/assign", "分配任务"),
+    ("/assign", "分配任务，使用 /run-task 开始"),
     ("/pause", "请求暂停任务"),
     ("/resume", "恢复已暂停任务"),
     ("/cancel", "取消任务及子任务"),
@@ -586,6 +592,10 @@ mod tests {
             catalogue: builtins(),
             ..Default::default()
         };
+        // 此回归只核验原有两个前缀候选的循环选择；新增模糊匹配项另测。
+        completion.catalogue.retain(|command| {
+            matches!(command.name.as_str(), "/task" | "/taskdep")
+        });
         let len = completion.candidates(&editor).len();
         assert_eq!(len, 2);
         completion.navigate(-1, len);

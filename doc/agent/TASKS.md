@@ -1,60 +1,108 @@
-# 会话与显式任务（2026）
+# 会话、任务图与审查（2026）
 
-普通用户正文通过 `SendMessage` 进入当前 Agent 的 Session。
-每次提交创建独立 `ConversationTurn`，沿唯一 Actor、Scheduler 和 Worker
-产生真实 Run、原始消息、工具记录与 Journal，业务任务目录的数量保持原值。
-图片和工具结果继续使用类型化内容及原有完整配对规则。
+普通用户消息创建 `ConversationTurn`，显式目标创建 `Task`。两者沿同一个
+Actor、Scheduler、Worker 和 Journal 产生真实 Run，`Run.subject` 区分其身份。
+这些业务职责由 `orchestration/src/` 持有，包名 `magumu_orchestration`。
+`task_management.rs`、`task_commands.rs`、`task_review.rs` 和 `task_tools.rs`
+分别保存任务扩展、管理命令、独立审查与模型工具边缘。
+`runner/kernel_adapter/{turns,tools}.rs` 将续写和退出准入接入
+`magumu_agent` 最小内核，由内核管理工具批次、事实屏障和执行排空。
+任务图可以包含多个入口、多个终点与独立目标；任务操作见
+[任务图与审查](../tui/TASKS.md)。
 
-显式业务任务由 `StartTask` 创建并分配给指定 Agent。
-全局管理者仍可使用 `CreateTask`、`Assign`、依赖、交接与人工验收 API。
-`Run.subject` 精确标明 ConversationTurn、Task 或内部 Subagent；
-Run 的数字调度索引 `task` 仅用于解析所属执行记录，消费者应先检查 subject。
+## 创建、分配与开始
 
-## 持久预算
+`CreateTask` 创建未分配任务，`AssignTask` 指定执行者，`StartAssignedTask`
+打开开始门控。`StartTask` 是创建、分配并开始的原子组合入口；原有 `Assign`
+保留直接分配并调度的组合语义。
 
-任务的 `budget` 在接受创建时冻结，包含四项可选正整数：
+调度器检查任务的开始门控、真实归属、前置任务审查结果、祖先门控、预算及资源。
+前置任务只有进入 `Completed` 才释放后继；分叉可以并行推进，汇合等待全部前置。
+运行中的改派沿旧 Run 的取消和排空链回收后交接执行租约。
 
-存档中的`budget`可以省略，缺失时各预算维度均无上限；
-已有字段按原值恢复，新任务继续执行创建时的预算冻结规则。
+模型通过受限 `task.manage` 管理任务，操作仍核验真实调用者、角色、权限上限及
+任务修订。可信用户 `Client::command` 保留独立管理入口。
 
-- `max_model_requests`：默认采用当前 `max_steps`，内置默认值 32；
-  `max_steps: null`使新任务的默认请求次数无限，显式正整数预算优先
+## 持续执行与明确停止
+
+当前显式 Task 通过 `task_complete` 提交成果摘要。宿主绑定实际 Task、Agent、
+Run 与 lease，拒绝旧租约、重复完成、取消及主体失配。普通自然语言收尾会追加
+继续工作提示。
+
+`task_stop` 提交 `blocked`、`reason` 和 `evidence`，表达有理由的阻塞或失败。
+工具事实持久确认后，本次执行沿真实资源链收尾；用户也可使用 `StopTask`。
+模型故障、预算超限、权限拒绝及用户取消保留明确的错误分类。
+
+完成或停止调用须独占模型工具批次。成功回执等待 Journal 检查点，Worker 保存
+真实工具回执，并等待已接受工具、作用域和内部执行排空。
+
+## 人工与无人值守审查
+
+执行完成后为 `AwaitingReview`。可信用户 `Accept` 记录人工审查通过并置为
+`Completed`，`Rework` 记录返工要求并重新执行。审查绑定具体成果租约；旧成果
+审查结果保留为历史证据。
+
+YOLO 模式为任务启动独立 reviewer agent。默认使用 `reviewer` 角色、原任务的
+模型和工作区。审查主体具有独立 Agent、Task、Session 和 Run，保存 `review_of`
+绑定，禁止自审及审查递归。
+
+reviewer 通过独占批次的 `task_review` 提交 `accepted` 和 `reason`。宿主核验
+reviewer 身份、被审任务、成果版本及当前审查绑定，持久确认后等待 reviewer Run
+排空，再应用结论。记录包含自动审查标记、reviewer、Run、成果版本和依据。
+
+自动审查通过后释放后继，驳回后同一任务换新租约返工。缺 reviewer 角色、能力、
+预算或有效结论时展示审查受阻；用户仍可进行人工验收或返工。
+
+## 暂停与干预
+
+父任务暂停控制当前推进位置，子任务保留自己的状态。准入检查逐祖先读取门控；
+暂停屏障阻断新执行，活动 Run 仍需真实排空。恢复时重新检查依赖和执行条件。
+其他任务的状态保持原样。
+
+完成事实与暂停按 Actor 接受顺序裁决：已接受完成后拒绝新暂停；已接受暂停后
+拒绝迟到的完成提交。等待排空的界面显示 `Pausing`，资源回收后显示 `Paused`。
+
+## 等价拆分与影子参考
+
+`SplitTask` 接受 `TaskSplitNode` 数组，包含目标、验收、覆盖说明、可选执行者及
+子图内零起点依赖索引。整个图校验成功后一次发布；空图、自依赖、重复或缺失
+前置及循环返回明确错误。
+
+原任务身份与外部依赖保持稳定。`TaskShadow` 保存拆分前目标、验收、预算、已用量
+和前置依赖。子任务继承祖先前置门控；旧父 Run 排空之前，子图保持等待。
+
+原任务等待子图时释放执行槽，全部子任务审查通过后由原执行者进行整合，再对照
+影子参考提交整体验收。任务图展示子节点汇合到原任务的实际关系。
+
+## 预算守恒
+
+`TaskBudget` 包含四项可选正整数：
+
+- `max_model_requests`：真实模型请求次数；创建时缺省采用 `max_steps`
 - `max_input_tokens`：累计输入 token 准入上限
 - `max_output_tokens`：累计输出 token 预留上限
-- `max_tool_calls`：模型提交的工具调用上限，包含完成及失败调用
+- `max_tool_calls`：模型工具调用次数，包含完成、审查与失败调用
 
-每次真实模型生成、Provider 重试、模型故障转移与 Run 内自动摘要都经过
-同一持久费用准入。内部 subagent 的模型与工具消耗计入显式根任务。
-输入沿受管客户端的 UTF-8 与图片瓦片保守计数，输出沿本次最大输出预留；
-未知用量、失败及取消保留已接受预留。请求带输出 token 预算时，首次生成
-将发送上限收紧到剩余额度，重试须完整容纳原请求的输出上限。
-`Task.usage` 表示这些保守预留，供应商实际用量独立留在 Run 请求记录。
+`max_steps: null` 使默认请求次数无限，显式正整数任务预算优先。所有模型尝试、
+重试、故障转移、上下文生成和内部执行均沿受管准入记账。
 
-预算拒绝发生在生成调用之前。耗尽后任务进入 Failed，错误为
-`TaskBudgetExceeded`，维度明确区分 ModelRequests、InputTokens、OutputTokens、
-ToolCalls。交接、暂停、返工及进程恢复沿用累计预算。
+拆分保持原预算上限和累计消耗。子图、嵌套拆分、整合、审查与返工沿同一预算
+祖先链原子预留；并发准入先检查全部相关额度，再提交整批用量。多个独立目标
+分别拥有预算域。
 
-## 完成与验收
+输入按实际请求保守计数，输出按本次上限预留；失败、取消和未知用量保留已接受
+预留。首次生成可收紧输出上限，重试必须容纳原请求输出上限。
+`TaskBudgetExceeded` 明确携带 ModelRequests、InputTokens、OutputTokens 或
+ToolCalls 维度，拒绝发生在新请求或工具执行之前。
 
-只有当前显式 Task 获得 `task_complete`。
-参数只有结果 `summary`，任务、Agent、Run 和 lease 从 Actor 的真实执行记录
-绑定。普通会话、内部子域、旧租约、取消和重复完成有明确拒绝原因。
+## 持久化与恢复
 
-完成调用须独占一个模型工具批次；混合批次中的完成调用返回 MixedBatch，
-其余调用沿原顺序执行并逐一保存配对结果。成功回执等待 Journal 检查点，
-随后 Worker 保存工具结果并结束本次模型循环。
+`Snapshot.task_metadata` 保存开始门控、暂停、拆分关系、影子参考、审查和停止
+事实，Task 的既有执行事实仍归 `Execution`。结构化 DTO 与命令同步版本。
 
-Task 的执行完成状态为 AwaitingReview。可信用户的 `Accept` 才将其变为
-Completed，`Rework` 则在新租约下重新执行。自然语言宣布完成只保存为正文；
-缺少完成协议时追加当前任务提醒，再次生成继续经过有限预算准入。
-错误与用户取消直接结束当前执行。
+Journal 检查点确认后发布成功回执。恢复保留已提交事实、审查记录和预算，活动
+执行标记中断，待执行记录等待显式恢复。恢复本身产生零模型请求，原始工具结果
+及已发生副作用证据保留。
 
-配置模型 `tools=false` 的显式任务在生成前拒绝，返回
-`TaskCompletionUnavailable`。完整外部 Agent 后端拥有普通会话与取消链，
-其显式任务入口同样拒绝，直到后端提供可绑定宿主完成协议的真实能力。
-
-## 恢复
-
-Journal 恢复原文、轮次、Task、预算和完成事实，同时暂停待运行记录及标记
-中断 Run。恢复本身产生零模型请求，已接受的工具副作用沿原记录保存。
-显式 Task 由可信用户选择恢复或返工；普通会话由新的用户提交继续。
+模型声明 `tools=false` 或外部 backend 尚缺受管完成通道时，显式任务返回
+`TaskCompletionUnavailable`，普通会话沿其既有后端执行。

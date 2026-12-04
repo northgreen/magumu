@@ -127,17 +127,18 @@ async fn code_message_and_first_match_rules_count_actual_http_attempts() {
                 ),
                 (409, "secret-raw-SENTINEL", vec![code], 1, 1),
             ] {
-                check_attempts(status, body, rules, default, expected).await;
+                check_attempts(status, body, rules, Some(default), expected)
+                    .await;
             }
         })
         .await;
 }
 
-async fn check_attempts(
+pub(super) async fn check_attempts(
     status: u16,
     body: &str,
     rules: Vec<Value>,
-    default: u32,
+    default: Option<u64>,
     expected: u32,
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

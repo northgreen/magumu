@@ -32,10 +32,21 @@ struct Job {
     blocks: Vec<NativeBlock>,
     wrapped: wrapped::WrappedLines,
     block_layout: blocks::BlockLayout,
+    tasks: Option<Vec<content::ContentItem>>,
 }
 impl Job {
     fn run(mut self) -> magumu_orchestration::Result<Self> {
         let started = std::time::Instant::now();
+        if let Some(items) = &self.tasks {
+            let graph =
+                crate::task_graph::layout(items, self.key.2, self.key.1);
+            self.source = Arc::new(graph.lines);
+            self.wrapped.task_selection = Some(graph.selected);
+            self.wrapped.task_nodes = Arc::new(graph.nodes);
+        } else {
+            self.wrapped.task_selection = None;
+            self.wrapped.task_nodes = Arc::default();
+        }
         let lines = if self.blocks.is_empty() {
             self.source
                 .iter()
@@ -90,7 +101,9 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
         {
             continue;
         }
-        let source = if content.blocks.is_empty() {
+        let source = if content.kind == BufferKind::Tasks {
+            Vec::new()
+        } else if content.blocks.is_empty() {
             document_lines(content, window.viewport.selection).into_owned()
         } else {
             Vec::new()
@@ -112,6 +125,8 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
                 .get(&(window.buffer, width))
                 .cloned()
                 .unwrap_or_default(),
+            tasks: (content.kind == BufferKind::Tasks)
+                .then(|| content.items.clone()),
         });
     }
     jobs

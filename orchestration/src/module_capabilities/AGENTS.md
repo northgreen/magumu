@@ -2,6 +2,10 @@
 
 这些组件只在可信组合根显式安装，保留原 Application、Actor、Tools、附件、权限与 Journal 权威；模块输入不得携带宿主私有句柄
 
+ACP 协调器及连接 session 使用 `module_coordinator/v2` 与
+`module_coordinator_session/v2`，方法类型表携带 Command v9 和 Snapshot v6。
+内部 ACP 入口为 `agent.acp/v2`；DTO Shape 变化需同步核对引用能力和动态库。
+
 - `tools`：类型化 ToolCallback、Invocation、ToolOutput 与 ToolControl。真实执行走原 Schema/代次/锁/实时授权链；ToolControl 进度受原通道背压，完成会唤醒取消观察，迟到进度返回 Closed
 - `tool_session`：组件 initialize 中取得 ToolRegistry.open 的回执，后续动态注册跨短命管理 scope 存活；显式 revoke 只撤销精确代次，session.close/父组件清理撤销全部注册。登记先进入 session 再 await，防止并发关闭漏掉已接收注册。Ticket 按 Registration.generation 匹配，禁止并发同名替换偷换回执身份。ToolRegistry.register 便利入口仍归直接 caller scope
 - `attachments`：module_attachments/v2提供宿主指定AttachmentStore的图片
@@ -29,6 +33,6 @@ SDK HostCall 保存真实等待者 Waker，Resume 写入回复后唤醒 LocalSet
 后台 pump 的 await 无需依赖手工重复轮询子任务。长调用须由组合根在冻结
 组件图之前显式停止并 join，禁止依靠尚被在途调用阻塞的 undo 发起停止
 
-公开 DTO 的 PortableValue 证明沿 agent/protocol 的真实 Wire DTO 递归检查；JSON 业务字段仍明确映射 Data，路径仍为 PathValue。增加证明不能修改协议身份、字段、Shape 或指纹，也不能把已知对象降为 Dynamic
+公开 DTO 的 PortableValue 证明沿 `orchestration/src/protocol/` 的真实 Wire DTO 递归检查；JSON 业务字段仍明确映射 Data，路径仍为 PathValue。增加证明不能修改协议身份、字段、Shape 或指纹，也不能把已知对象降为 Dynamic
 
-针对性验证位于 agent/tests/module_capabilities.rs 与 compat-native/tests/async_io.rs；固定宿主后独立编译真实 DLL，同源组件比较完整依赖/导出。八轮检查回调、图片、审计、撤销、父关闭、实例归零、冻结映像删除和 Linux 映射卸载。其他平台需要实际执行后才能声明已验证
+针对性验证位于 `orchestration/tests/module_capabilities.rs` 与 `compat-native/tests/async_io.rs`；固定宿主后独立编译真实 DLL，同源组件比较完整依赖/导出。回归检查回调、图片、审计、撤销、父关闭、实例归零、冻结映像删除和 Linux 映射卸载。其他平台需要实际执行后才能声明已验证

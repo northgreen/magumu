@@ -9,6 +9,15 @@ use serde_json::json;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+/// 子域回归只写少量临时文件，使用与该规模相符的文件系统保底。
+/// 保留资源账本、配额及准入，避免宿主空闲空间决定权限测试路径。
+fn temp_workspace_config() -> AgentSettings {
+    let mut config = AgentSettings::demo();
+    config.resources.filesystem_floor_bytes =
+        std::num::NonZeroU64::new(1 << 20).unwrap();
+    config
+}
+
 struct Parent(Rc<RefCell<Vec<ModelRequest>>>, serde_json::Value);
 impl Model for Parent {
     fn generate(
@@ -97,7 +106,7 @@ async fn scenario(supervisor: bool, cancel_child: bool) {
             let parent = Rc::new(RefCell::new(vec![]));
             let child = Rc::new(RefCell::new(vec![]));
             let entered = Rc::new(tokio::sync::Notify::new());
-            let config = AgentSettings::demo();
+            let config = temp_workspace_config();
             let client = start(
                 config,
                 BTreeMap::from([
@@ -278,7 +287,7 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                         Rc::new(Child(leaf.clone(), None)) as Rc<dyn Model>,
                     ),
                 ]);
-                let mut config = AgentSettings::demo();
+                let mut config = temp_workspace_config();
                 config.subagents.max_depth = max_depth;
                 for role in &mut config.roles {
                     role.tools.retain(|tool| tool == "subagent");
@@ -292,9 +301,11 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                 )
                 .unwrap();
                 client
-                    .command(Command::SetYolo {
+                    // 单独准入委派，保持人工审查以隔离子域数量断言。
+                    .command(Command::AddApprovalRule {
                         scope: ApprovalScope::Workspace,
-                        enabled: true,
+                        tool: "subagent".into(),
+                        pattern: ".*".into(),
                     })
                     .await
                     .unwrap();
@@ -328,6 +339,14 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                     let mut events = client.subscribe();
                     loop {
                         let snapshot = client.snapshot().await.unwrap();
+                        assert!(
+                            snapshot.interactions.values().all(|interaction| {
+                                interaction.expired
+                                    || interaction.answer.is_some()
+                            }),
+                            "显式委派准入仍触发确认：{:?}",
+                            snapshot.interactions,
+                        );
                         if snapshot.agents[&agent].current.is_none() {
                             break snapshot;
                         }
@@ -459,7 +478,7 @@ async fn child_cannot_bypass_parent_field_rule_through_own_identity() {
             output: json!({"type": "object"}), permission: Permission::Read,
             generation: 0, parallel: false, default_policy: None,
         }, CountCalls(count.clone())).unwrap();
-        let mut config = AgentSettings::demo();
+        let mut config = temp_workspace_config();
         for role in &mut config.roles { role.tools.push("fixture.probe".into()); }
         let client = start(config, BTreeMap::from([
             ("parent".into(), Rc::new(Parent(parent, json!({
@@ -588,7 +607,7 @@ async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiter
                     },
                 )
                 .unwrap();
-            let mut config = AgentSettings::demo();
+            let mut config = temp_workspace_config();
             config.roles[0].tools.push("fixture.probe".into());
             let client = start(
                 config,

@@ -45,9 +45,9 @@ impl Engine {
         {
             return Ok(());
         }
-        if spec.name == "task_complete" {
+        if crate::task_tools::is_exit(&spec.name) {
             self.check_task_completion(run)?;
-            if *spec != crate::task_completion::spec()
+            if !crate::task_tools::exit_specs().contains(spec)
                 || !self.run_of(run)?.tools.contains(spec)
             {
                 return Err(Error::TaskCompletionRejected(
@@ -386,9 +386,15 @@ impl Engine {
         catalog: Option<Vec<ToolSpec>>,
     ) -> Result<Option<Authorization>> {
         match spec.name.as_str() {
-            "task_complete" => {
+            "task_complete" | "task_stop" | "task_review" => {
                 // 公共授权 API 只授权，完成提交由 Worker 私有 Scope 能力执行。
                 return Ok(Some(Authorization::Allowed));
+            }
+            "task.manage" if !state.approved => {
+                return self.defer_approval(state, spec, call).map(Some);
+            }
+            "task.manage" => {
+                return self.manage_task_tool(state.run, call).map(Some);
             }
             "subagent" if !state.approved => {
                 return self.defer_approval(state, spec, call).map(Some);
@@ -978,5 +984,6 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     .chain(crate::knowledge::tools::specs())
     .collect::<Vec<_>>();
     specs.push(crate::subagent::spec());
+    specs.push(crate::task_tools::management_spec());
     specs
 }

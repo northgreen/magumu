@@ -126,7 +126,7 @@ impl<'de> serde::Deserialize<'de> for ProviderSettings {
             .map_err(D::Error::custom)
     }
 }
-/// 有界重试策略；发布任何模型事件后不得重放请求
+/// 首事件前的重试策略；发布任何模型事件后停止重放请求
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RetryPolicy {
@@ -134,9 +134,9 @@ pub struct RetryPolicy {
     /// 或 provider/model。每个逻辑请求最多转移八次，首事件后禁止转移。
     #[schemars(schema_with = "failover_schema")]
     pub failover: Vec<String>,
-    /// 总尝试数，含首次，范围 1..=10；重试次数为 max_attempts - 1
-    #[schemars(range(min = 1, max = MAX_ATTEMPTS))]
-    pub max_attempts: u32,
+    /// 含首次的总尝试数；省略为 1，null 无限，正整数限制次数。
+    #[schemars(schema_with = "super::retry::attempts_schema")]
+    pub max_attempts: Option<u64>,
     /// 首次退避毫秒数；不能超过 max_delay_ms，由 ProviderSettings::validate 核对
     #[schemars(range(min = 1, max = MAX_RETRY_DELAY_MS))]
     pub initial_delay_ms: u64,
@@ -154,7 +154,6 @@ pub struct RetryPolicy {
 }
 const RETRY_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
 const MAX_CONCURRENT: usize = 1024;
-const MAX_ATTEMPTS: u32 = 10;
 const MAX_RETRY_DELAY_MS: u64 = 3_600_000;
 const INPUT_MARGIN: usize = 1024;
 const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
@@ -232,7 +231,7 @@ impl Default for RetryPolicy {
     fn default() -> Self {
         Self {
             failover: vec![],
-            max_attempts: 1,
+            max_attempts: Some(1),
             initial_delay_ms: 500,
             max_delay_ms: 10000,
             statuses: vec![429, 502, 503, 504],
@@ -321,8 +320,7 @@ impl ProviderSettings {
                     || name.contains(['=', '\0'])
                     || name.chars().any(char::is_whitespace)
             })
-            || self.retry.max_attempts == 0
-            || self.retry.max_attempts > MAX_ATTEMPTS
+            || self.retry.max_attempts == Some(0)
             || self.retry.initial_delay_ms == 0
             || self.retry.initial_delay_ms > self.retry.max_delay_ms
             || self.retry.max_delay_ms > MAX_RETRY_DELAY_MS

@@ -194,6 +194,16 @@ pub(super) fn builtin(name: &str) -> S {
             vec![entity("任务ID", E::Task)]
         }
         "/taskdep" => vec![entity("依赖任务ID", E::Task), raw("任务文本")],
+        "/new-task" => vec![raw("目标|验收标准")],
+        "/inspect-task" => vec![entity("任务ID", E::Task)],
+        "/run-task" => vec![entity("任务ID", E::Task)],
+        "/dependencies" => vec![entity("任务ID", E::Task), raw("依赖ID或none")],
+        "/split-task" => vec![entity("任务ID", E::Task), raw("子图JSON")],
+        "/stop-task" => vec![
+            entity("任务ID", E::Task),
+            values("类别", &["blocked", "failed"]),
+            raw("理由|证据"),
+        ],
         "/rework" => vec![entity("任务ID", E::Task), raw("返工要求")],
         "/answer" => vec![
             entity("请求ID", E::Interaction),

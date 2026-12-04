@@ -116,6 +116,44 @@ fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
 }
 
 #[test]
+fn nullable_retry_limits_use_new_nominal_wire_versions() {
+    for (policy_limit, rule_limit) in [
+        (None, None),
+        (Some(u64::MAX), Some(None)),
+        (Some(1), Some(Some(u64::MAX))),
+    ] {
+        let mut policy = RetryPolicy {
+            max_attempts: policy_limit,
+            ..RetryPolicy::default()
+        };
+        let mut rule: RetryRule = serde_json::from_value(serde_json::json!({
+            "id": "override", "code": ["busy"]
+        }))
+        .unwrap();
+        rule.max_attempts = rule_limit;
+        policy.rules.push(rule.clone());
+        let mut wire = policy.clone().into_value().unwrap();
+        let restored = RetryPolicy::from_value(wire.clone()).unwrap();
+        assert_eq!(restored.max_attempts, policy_limit);
+        assert_eq!(restored.rules[0].max_attempts, rule_limit);
+        let Value::Record { type_name, .. } = &mut wire else {
+            panic!("重试策略须为名义Record");
+        };
+        assert_eq!(type_name, "agent.retry_policy/v4");
+        *type_name = "agent.retry_policy/v3".into();
+        assert!(RetryPolicy::from_value(wire).is_err());
+
+        let mut wire = rule.into_value().unwrap();
+        let Value::Record { type_name, .. } = &mut wire else {
+            panic!("重试规则须为名义Record");
+        };
+        assert_eq!(type_name, "agent.retry_rule/v2");
+        *type_name = "agent.retry_rule/v1".into();
+        assert!(RetryRule::from_value(wire).is_err());
+    }
+}
+
+#[test]
 fn snapshot_keeps_typed_id_keys_and_rejects_duplicates() {
     let mut snapshot = Snapshot::default();
     snapshot
@@ -161,7 +199,7 @@ fn open_fields_are_data_not_json_strings_or_capabilities() {
     assert!(ToolCall::from_value(forged).is_err());
     let mut types = BTreeMap::new();
     assert!(!matches!(Snapshot::shape(&mut types), Shape::String));
-    assert!(types.contains_key("agent.snapshot/v5"));
+    assert!(types.contains_key("agent.snapshot/v6"));
 }
 
 #[cfg(unix)]

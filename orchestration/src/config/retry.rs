@@ -6,7 +6,7 @@ pub struct RetryRule {
     pub http_status: Option<Vec<u16>>,
     pub code: Option<Vec<String>>,
     pub message_regex: Option<String>,
-    pub max_attempts: Option<u32>,
+    pub max_attempts: Option<Option<u64>>,
     pub initial_delay_ms: Option<u64>,
     pub max_delay_ms: Option<u64>,
 }

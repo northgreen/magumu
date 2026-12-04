@@ -194,6 +194,17 @@ async fn review_completion_keeps_accept_and_rework_behind_drain() {
             assert_eq!(execution.state, TaskState::Running);
             assert!(matches!(
                 client
+                    .command(Command::Pause {
+                        task,
+                        revision: execution.revision,
+                    })
+                    .await,
+                Err(Error::TaskCompletionRejected(
+                    TaskCompletionRejection::AlreadyCompleted
+                ))
+            ));
+            assert!(matches!(
+                client
                     .command(Command::Accept {
                         task,
                         revision: execution.revision,
@@ -222,6 +233,10 @@ async fn review_completion_keeps_accept_and_rework_behind_drain() {
             ));
             release.notify_one();
             wait(&client, |s| s.agents[&owner].current.is_none()).await;
+            assert_eq!(
+                client.snapshot().await.unwrap().tasks[&task].state,
+                TaskState::AwaitingReview
+            );
             assert_eq!(
                 client.snapshot().await.unwrap().tasks[&task].lease,
                 execution.lease

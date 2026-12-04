@@ -1,5 +1,8 @@
 //! 外部Agent配置严格边界和公开ComponentValue契约。
-use composition_compat::ComponentValue;
+use composition_compat::{ComponentValue, ExportObject};
+use magumu_orchestration::module_capabilities::coordinator::{
+    Coordinator, CoordinatorSession,
+};
 use magumu_orchestration::{Agent, AgentSettings, Command, Snapshot};
 use std::collections::BTreeMap;
 
@@ -40,11 +43,26 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     Command::shape(&mut types);
     Agent::shape(&mut types);
     Snapshot::shape(&mut types);
-    for name in ["agent.command/v8", "agent.agent/v2", "agent.snapshot/v5"] {
+    for name in ["agent.command/v9", "agent.agent/v2", "agent.snapshot/v6"] {
         assert!(types.contains_key(name), "{name}");
+        // 两层ACP协调器能力须同步携带当前完整DTO Shape。
+        for contract in
+            [Coordinator::contract(), CoordinatorSession::contract()]
+        {
+            assert_eq!(contract.types.get(name), types.get(name), "{name}");
+        }
     }
     assert_eq!(
         magumu_orchestration::components::coordinator::INTERFACE,
         "agent.coordinator/v5"
     );
+    assert_eq!(Coordinator::contract().interface.major, 2);
+    assert_eq!(CoordinatorSession::contract().interface.major, 2);
+    let acp = magumu_acp_protocol::Acp::contract();
+    assert_eq!(acp.interface.key(), "agent.acp/v2");
+    let serve = acp.methods.get("serve").unwrap();
+    assert!(serve.arguments.iter().any(|argument| {
+        matches!(argument, composition_compat::Shape::Object(id)
+            if id.key() == "agent.module_coordinator_session/v2")
+    }));
 }

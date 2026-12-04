@@ -32,6 +32,12 @@ Usage 和终态事件；禁止复制算法或快照结构。
 配置校验、离线 describe、计数与工厂构造保持离线。
 配置说明从唯一 Schema 导出；字段变更同步 app Catalog、Reader 与配置示例。
 
+重试 Policy 的 max_attempts 使用 Option<u64>：省略为 1，null 无限。
+Rule 使用 Option<Option<u64>>：省略继承、null 无限、正整数覆盖；
+Rule Schema 保留省略语义。生成及发现共用 CompiledPolicy 首条命中规则。
+策略计数使用 u64，Admission/Audit 的 u32 序号饱和；每次实际尝试均须准入，
+首事件与认证失败结束重试，退避受上限和取消约束。
+
 ## 验证入口
 
 ```sh

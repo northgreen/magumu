@@ -1,5 +1,8 @@
 //! 文件与独占锁属于稳定存储权威；agent.journal是可替换的检查点策略门面
 use crate::*;
+#[cfg(test)]
+#[path = "task_fault_tests/mod.rs"]
+mod task_fault_tests;
 use composition_compat::{
     ComponentValue, Contract, ExportObject, GuestContext, component_interface,
 };

@@ -11,6 +11,8 @@ impl Engine {
         if self.stopping {
             return;
         }
+        self.schedule_task_reviews();
+        self.schedule_task_integrations();
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
         for id in agents {
             if self.controls.len() >= self.config.max_agents {
@@ -29,15 +31,8 @@ impl Engine {
                 matches!(
                     execution.state,
                     TaskState::Queued | TaskState::Blocked
-                ) && self.snapshot.tasks.get(id).is_none_or(|task| {
-                    // 依赖缺失按未完成处理：任务继续阻塞等待人工
-                    // 澄清，调度器不因悬空依赖而崩溃。
-                    task.dependencies.iter().all(|dep| {
-                        self.snapshot.tasks.get(dep).is_some_and(|dep| {
-                            dep.state == TaskState::Completed
-                        })
-                    })
-                })
+                ) && (!self.snapshot.tasks.contains_key(id)
+                    || self.snapshot.task_ready(*id))
             });
             let Some(task) = task else {
                 continue;
@@ -138,9 +133,18 @@ impl Engine {
         t.state = TaskState::Running;
         t.revision += 1;
         t.attempts.push(id);
-        let (lease, title) = (t.lease, t.title.clone());
+        let (lease, mut title) = (t.lease, t.title.clone());
+        let blocks = t.blocks.clone();
+        if self
+            .snapshot
+            .task_metadata(task)
+            .is_some_and(|m| m.integrating)
+        {
+            title.push_str("\n整合全部已验收子成果，对照原始目标与验收：\n");
+            title.push_str(&self.snapshot.task_split_evidence(task));
+        }
         let mut message = Message::text("user", title);
-        message.blocks = t.blocks.clone();
+        message.blocks = blocks;
         let Some(session) = self.snapshot.sessions.get_mut(&a.session) else {
             return;
         };

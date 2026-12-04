@@ -149,12 +149,12 @@ async fn assemble(
         .scope_in(
             &owner.context(),
             "acp-connection",
-            vec!["agent.acp/v1".into()],
+            vec!["agent.acp/v2".into()],
         )
         .await
         .map_err(foreign)?;
     let client = AcpClient::new(
-        scope.require("agent.acp/v1").await.map_err(foreign)?,
+        scope.require("agent.acp/v2").await.map_err(foreign)?,
         scope.context(),
     )
     .map_err(foreign)?;

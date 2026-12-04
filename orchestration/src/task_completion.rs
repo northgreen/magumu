@@ -137,6 +137,11 @@ impl Engine {
         // 完成事实先持久确认；Worker 排空结果、Scope 与子域后才开放人工验收。
         task.revision += 1;
         let value = task.completion.clone().unwrap();
+        self.snapshot
+            .task_metadata
+            .entry(task.id)
+            .or_default()
+            .artifact = Some(value.lease);
         self.publish(EventKind::Changed);
         Ok(value)
     }

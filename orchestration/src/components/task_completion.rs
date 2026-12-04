@@ -12,9 +12,29 @@ struct BoundCompletion {
 #[component_interface(
     namespace = "agent",
     name = "bound_task_completion",
-    version = 1
+    version = 2
 )]
 impl BoundCompletion {
+    /// 通用退出参数保持宿主绑定的真实身份。
+    pub async fn exit(
+        &self,
+        action: TaskExit,
+    ) -> composition_compat::Result<Result<TaskCompletion>> {
+        let (reply, receiver) = tokio::sync::oneshot::channel();
+        self.client
+            .tx
+            .send(crate::coordinator::Input::TaskExit {
+                agent: self.agent,
+                task: self.task,
+                run: self.run,
+                lease: self.lease,
+                action,
+                reply,
+            })
+            .await
+            .map_err(|_| composition_compat::Error::Closed)?;
+        Ok(receiver.await.unwrap_or(Err(Error::Interrupted)))
+    }
     /// 参数只能是摘要，caller/task/run/lease 由 Worker 导出的对象固定。
     pub async fn complete(
         &self,
@@ -44,7 +64,7 @@ pub(crate) async fn complete(
     task: Id,
     run: Id,
     lease: u64,
-    summary: String,
+    action: TaskExit,
 ) -> Result<TaskCompletion> {
     let scope = application
         .scope("task.complete.bound", vec![])
@@ -62,7 +82,7 @@ pub(crate) async fn complete(
         .map_err(bridge)?;
         BoundCompletionClient::new(object, scope.context())
             .map_err(bridge)?
-            .complete(summary)
+            .exit(action)
             .await
             .map_err(bridge)?
     }

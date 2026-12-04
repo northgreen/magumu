@@ -16,6 +16,7 @@ pub mod configuration;
 mod editor;
 pub mod embedded_terminal;
 pub mod external_editor;
+mod feedback;
 mod images;
 mod interaction_messages;
 pub mod keymap;
@@ -38,6 +39,7 @@ mod input_queue;
 mod render;
 mod scroll_motion;
 mod state;
+mod task_graph;
 mod thinking;
 mod workspace;
 pub use commands::SlashCommand;
@@ -156,7 +158,7 @@ where
     let mut changes = ui.subscribe();
     let mut viewport_changes = ui.subscribe_viewport();
     let mut input = EventStream::new();
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(34));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut heartbeat =
         tokio::time::interval(std::time::Duration::from_secs(1));
@@ -192,7 +194,9 @@ where
                 needs_viewport = true;
             }
             Some(result) = preparing.join_next(), if !preparing.is_empty() => {
-                result.map_err(|error| Error::Protocol(format!("内容准备任务失败：{error}")))??;
+                result.map_err(|error| {
+                    Error::Protocol(format!("内容准备任务失败：{error}"))
+                })??;
                 dirty = true;
                 has_prepared = true;
             }
@@ -210,7 +214,8 @@ where
                 needs_prepare = true;
             },
             event = input.next() => match event {
-                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press => {
+                Some(Ok(Event::Key(key)))
+                    if key.kind == KeyEventKind::Press => {
                     match ui.dispatch(components::InputAction::Key(key)).await {
                         Ok(response) => {
                             quitting = response.quitting;
@@ -250,7 +255,8 @@ where
                         crossterm::event::MouseEventKind::ScrollUp
                             | crossterm::event::MouseEventKind::ScrollDown)
                         && ui.wheel_viewport_only(event.column, event.row);
-                    if let Err(error) = ui.dispatch(components::InputAction::Mouse(event)).await {
+                    let action = components::InputAction::Mouse(event);
+                    if let Err(error) = ui.dispatch(action).await {
                         ui.dispatch(components::InputAction::Notice(
                             error.to_string(),
                         )).await?;
@@ -273,9 +279,13 @@ where
             event = events.recv() => {
                 match event {
                     Ok(event) if event.sequence > ui.sequence() => {
-                        observed_sequence = observed_sequence.max(event.sequence);
+                        observed_sequence =
+                            observed_sequence.max(event.sequence);
                         let previous = deltas.last()
-                            .map_or(ui.sequence(), |event: &magumu_orchestration::Event| event.sequence);
+                            .map_or(ui.sequence(),
+                                |event: &magumu_orchestration::Event| {
+                                    event.sequence
+                                });
                         if !refresh
                             && matches!(event.kind,
                                 magumu_orchestration::EventKind::TextDelta { .. }
@@ -283,7 +293,9 @@ where
                             && event.sequence == previous.saturating_add(1)
                             && deltas.len() < 4096
                         {
-                            if !components::buffer_stream_event(&mut deltas, event) {
+                            if !components::buffer_stream_event(
+                                &mut deltas, event,
+                            ) {
                                 refresh = true;
                                 refresh_ticket = refresh_ticket.wrapping_add(1);
                                 deltas.clear();
@@ -325,14 +337,16 @@ where
                 dirty = true;
             }
             _ = heartbeat.tick() => {
-                if ui.poll_notifications() || ui.running() {
+                if ui.poll_notifications() {
                     dirty = true;
                     needs_prepare = true;
                 }
             },
-            _ = tick.tick(), if dirty || needs_prepare || needs_viewport || refresh
+            _ = tick.tick(), if dirty || needs_prepare || needs_viewport
+                || refresh
                 || !deltas.is_empty() || ui.input_timer_active()
-                || ui.scroll_active() => {
+                || ui.scroll_active() || ui.feedback_active() => {
+                dirty |= ui.advance_feedback(std::time::Instant::now());
                 if ui.advance_scroll(std::time::Instant::now()) {
                     dirty = true;
                     needs_viewport = true;
@@ -340,7 +354,9 @@ where
                 if needs_viewport && preparing.is_empty() && syncing.is_empty()
                     && !needs_prepare && !refresh {
                     let ui = ui.clone();
-                    preparing.spawn_local(async move { ui.prepare_scroll().await });
+                    preparing.spawn_local(async move {
+                        ui.prepare_scroll().await
+                    });
                     needs_viewport = false;
                 }
                 while let Some(response) = ui.take_action_reply() {
@@ -364,7 +380,8 @@ where
                 if refresh {
                     if syncing.is_empty() && preparing.is_empty() {
                         let (bridge, ui, ticket, unknown) = (
-                            bridge.clone(), ui.clone(), refresh_ticket, unknown_ticket,
+                            bridge.clone(), ui.clone(),
+                            refresh_ticket, unknown_ticket,
                         );
                         syncing.spawn_local(async move {
                             let result = async {
@@ -401,7 +418,10 @@ where
                         let (width, height) = terminal.size().await?;
                         let ui = ui.clone();
                         preparing.spawn_local(async move {
-                            ui.dispatch(components::InputAction::Prepare { width, height })
+                            let action = components::InputAction::Prepare {
+                                width, height,
+                            };
+                            ui.dispatch(action)
                                 .await.map(|_| ())
                         });
                         needs_prepare = false;
@@ -422,7 +442,7 @@ where
             },
         }
         if let Some(request) = ui.take_editor_request() {
-            // The child owns terminal input until exit; stop Crossterm polling entirely.
+            // 子进程独占终端输入，退出后恢复Crossterm轮询。
             drop(input);
             let edited = terminal.edit(request.argv, request.text).await;
             input = EventStream::new();

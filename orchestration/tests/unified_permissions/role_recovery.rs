@@ -107,13 +107,8 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
                 })
                 .await
                 .unwrap();
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Workspace,
-                    enabled: true,
-                })
-                .await
-                .unwrap();
+            // confirm_write 已关闭确认；人工审查保留父级成果，
+            // 避免独立 reviewer 消费本场景的权限验证脚本。
             client
                 .command(Command::Assign {
                     task,

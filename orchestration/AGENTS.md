@@ -7,6 +7,8 @@ Tokio `LocalSet` 和 `composition_host::Application` 中受管执行。
 ## 所有权
 
 - `types`、`coordinator`、`dispatch`、`scheduler`：Agent/Session/Task/Run、命令、队列、依赖、修订与执行租约。
+- `task_management`、`task_commands`、`task_review`、`task_tools`：显式任务开始门控、等价拆分、影子参考、祖先权限、独立审查与明确停止；预算沿父任务和审查绑定守恒。
+- `runner/kernel_adapter/turns`、`tools`：任务续写和退出工具的批次独占准入；批次执行、工具回执配对及排空交给最小内核。
 - `runner/`：应用 Worker、内核服务适配、事实接收与业务终态提交。
 - `permission/`、`approval`、`capability/`：实时策略、审批、父 ceiling、工具选择与可信候选发布。
 - `context/`、`instructions`、`runtime_prompt`、`prompts/`：投影、物化、压缩、恢复与提示词资源。
@@ -83,9 +85,17 @@ app 聚合 Config，各领域 Settings/Schema 唯一声明。外围只持有所�
 
 ## 验证入口
 
+`components/journal.rs` 仅在 `cfg(test)` 下装配 `task_fault_tests/`。
+其 Journal 屏障替换既有策略插槽，核对 sync 前与确认前切点、真实文件副作用、
+暂停与拆分排空以及 reviewer 版本身份；恢复过程保持零模型请求。
+测试使用临时 Journal 和本地模型，屏障及故障实现留在测试模块。
+
 ```sh
 cargo test -p magumu_orchestration --test task_publication
 cargo test -p magumu_orchestration --test task_execution
+cargo test -p magumu_orchestration --test task_management --test task_management_review
+cargo test -p magumu_orchestration --test task_model_management --test task_split_drain
+cargo test -p magumu_orchestration --lib components::journal::task_fault_tests
 cargo test -p magumu_orchestration --test typed_protocol --test page_wire
 cargo test -p magumu_orchestration --lib model_bridge
 cargo test -p magumu_orchestration --lib components::model::calibration

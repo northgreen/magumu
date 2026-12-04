@@ -19,7 +19,7 @@ pub struct CoordinatorSession(Rc<State>);
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator_session",
-    version = 1,
+    version = 2,
     portable
 )]
 impl CoordinatorSession {

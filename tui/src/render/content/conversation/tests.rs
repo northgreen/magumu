@@ -1,5 +1,26 @@
 //! 自定义工具正文不能掩盖宿主状态，各终态必须保持显式可见
 use super::*;
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn completed_duration_is_frozen_in_the_card(
+        start in 0u64..1_000_000,
+        elapsed in 0u64..100_000,
+    ) {
+        let mut tool = source("Completed");
+        tool.started_ms = start;
+        tool.finished_ms = Some(start + elapsed);
+        let ui = Ui::new(Default::default());
+        let card = tool_card(&ui, ToolRef {
+            run: tool.run, call: tool.id.clone(),
+        }, Default::default(), Some(&tool));
+        let expected = crate::feedback::duration(elapsed);
+        prop_assert!(card.lines[0].to_string().ends_with(&expected));
+        prop_assert_eq!(crate::feedback::tool_duration(&tool, u64::MAX),
+            expected);
+    }
+}
 fn source(state: &str) -> ToolExecution {
     ToolExecution {
         tool_session: None,
@@ -57,8 +78,7 @@ fn language_switch_preserves_the_actual_completed_tool_card() {
     assert_eq!(ui.translation.label("which-key-title"), "Next key");
 }
 #[test]
-fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explicit()
- {
+fn host_status_survives_custom_body_and_each_terminal_kind_is_explicit() {
     for state in [
         "AwaitingApproval",
         "Executing",

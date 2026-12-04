@@ -73,7 +73,7 @@ pub trait Protocol {
 }
 /// 宿主与 DLL 共用的唯一调用表，无 SDK 或业务调度器。
 pub struct Acp(pub Rc<dyn Protocol>);
-#[component_interface(namespace = "agent", name = "acp", version = 1, portable)]
+#[component_interface(namespace = "agent", name = "acp", version = 2, portable)]
 impl Acp {
     /// 双向 stdio 服务端，连接结束前排空原任务。
     pub async fn serve(

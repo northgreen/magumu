@@ -4,6 +4,8 @@
 协议解析、请求表、SDK客户端和服务端只位于本模块；禁止手造JSON-RPC替代官方类型。
 入口export_async_module在库内专属线程创建Tokio reactor/LocalSet，跨ABI只传拥有型值。
 这里没有业务Application、Actor或Journal，所有任务通过宿主CoordinatorSession
+内部入口使用agent.acp/v2，协调器连接能力为module_coordinator_session/v2；
+宿主及动态库须同步构建Command v9、Snapshot v6及其完整契约。
 
 `lib.rs`的组件只装配共享调用表，图片导入依赖原module_attachments/v2。
 外部Run图片由宿主从同一受管owner读取为typed Bytes后传入；模块只在ACP边缘

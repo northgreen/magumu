@@ -75,6 +75,13 @@ pub(crate) fn descriptors()
         "ui.buffer.previous",
         "ui.buffer.close",
         "agent.task.accept",
+        "agent.task.create",
+        "agent.task.assign",
+        "agent.task.start",
+        "agent.task.dependencies",
+        "agent.task.split",
+        "agent.task.rework",
+        "agent.task.details",
         "agent.task.pause",
         "agent.task.resume",
         "agent.task.cancel",
@@ -243,6 +250,11 @@ pub(crate) fn execute(
 }
 pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
     let valid = match id {
+        "agent.task.create"
+        | "agent.task.assign"
+        | "agent.task.dependencies"
+        | "agent.task.split"
+        | "agent.task.rework" => Ui::task_control_parameters(id, args),
         "edit.vim" => args.as_object().is_some_and(|args| {
             args.len() == 1
                 && args
@@ -503,6 +515,15 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.command.start" => {
             ui.focus_editor()?;
             ui.insert_text("/");
+        }
+        "agent.task.create"
+        | "agent.task.assign"
+        | "agent.task.start"
+        | "agent.task.dependencies"
+        | "agent.task.split"
+        | "agent.task.rework"
+        | "agent.task.details" => {
+            command = ui.task_control_action(id, args)?;
         }
         "agent.task.accept" | "agent.task.pause" | "agent.task.resume"
         | "agent.task.cancel" => {

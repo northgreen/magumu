@@ -551,6 +551,14 @@ impl DesktopSession {
     pub(crate) fn scroll_active(&self) -> bool {
         !self.state.borrow().scroll_motions.is_empty()
     }
+    pub(crate) fn feedback_active(&self) -> bool {
+        crate::feedback::active(&self.state.borrow())
+    }
+    pub(crate) fn advance_feedback(&self, now: std::time::Instant) -> bool {
+        let mut state = self.state.borrow_mut();
+        let active = crate::feedback::active(&state);
+        state.feedback_clock.advance(now) && active
+    }
     pub(crate) fn subscribe_viewport(
         &self,
     ) -> tokio::sync::watch::Receiver<u64> {

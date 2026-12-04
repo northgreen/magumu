@@ -190,7 +190,10 @@ impl Bound {
         .map_err(CallFailure::managed)?;
         let mut failures = Vec::new();
         let mut logical = None;
-        for ordinal in 1..=10 {
+        let mut attempt = 1u64;
+        loop {
+            // 稳定审计和准入 wire 保留 u32；策略计数独立使用 u64。
+            let ordinal = attempt.min(u64::from(u32::MAX)) as u32;
             if cancel.is_cancelled()
                 || control
                     .status(context)
@@ -244,11 +247,11 @@ impl Bound {
             let Some(error) = Error::from_call_failure(&failure) else {
                 return Err(failure);
             };
-            failures.push(crate::failover::AttemptFailure::from_error(&error));
+            super::generate::record_failure(&mut failures, &error);
             let decision = self.shared.retry.select(&error, published);
-            let scheduled = decision
-                .as_ref()
-                .is_some_and(|decision| ordinal < decision.policy.max_attempts);
+            let scheduled = decision.as_ref().is_some_and(|decision| {
+                decision.policy.max_attempts.is_none_or(|max| attempt < max)
+            });
             let delay =
                 decision
                     .as_ref()
@@ -257,7 +260,7 @@ impl Bound {
                         super::generate::retry_delay(
                             &error,
                             decision.policy,
-                            ordinal,
+                            attempt,
                         )
                     });
             if let Some(client) = &self.shared.audit {
@@ -289,7 +292,7 @@ impl Bound {
                     std::time::Duration::from_millis(delay),
                 ) => {},
             }
+            attempt = attempt.saturating_add(1);
         }
-        unreachable!("已校验的重试次数边界")
     }
 }

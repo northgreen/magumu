@@ -8,19 +8,19 @@ use std::path::PathBuf;
 /// 预算与附件由不同命令提供：`CreateTask` 用默认预算和空附件，
 /// `CreateTaskWithContent` 补附件，`StartTask` 同时给出两者。
 /// 把它们收进同一个草稿，快照就能一次写成终态再发布。
-struct TaskDraft {
+pub(crate) struct TaskDraft {
     /// 原样用户正文。
-    title: String,
+    pub(crate) title: String,
     /// 原样验收数据。
-    acceptance: String,
+    pub(crate) acceptance: String,
     /// 可选委派父任务。
-    parent: Option<Id>,
+    pub(crate) parent: Option<Id>,
     /// 前置任务 ID。
-    dependencies: Vec<Id>,
+    pub(crate) dependencies: Vec<Id>,
     /// 已冻结预算；`None` 表示采用受 `max_steps` 约束的默认值。
-    budget: Option<TaskBudget>,
+    pub(crate) budget: Option<TaskBudget>,
     /// 已通过 [`crate::attachments::validate_blocks`] 校验的附件。
-    blocks: Vec<ContentBlock>,
+    pub(crate) blocks: Vec<ContentBlock>,
 }
 
 impl Engine {
@@ -99,7 +99,7 @@ impl Engine {
     /// [`Engine::publish`] 会克隆整份快照压入检查点再写进日志，
     /// 因此中途发布会把预算、归属或附件尚未落位的中间态固化进
     /// 回放记录，并让订阅者看到一个不自洽的任务。
-    fn insert_task(&mut self, draft: TaskDraft) -> Result<Id> {
+    pub(crate) fn insert_task(&mut self, draft: TaskDraft) -> Result<Id> {
         let TaskDraft {
             title,
             acceptance,
@@ -109,6 +109,11 @@ impl Engine {
             blocks,
         } = draft;
         if title.trim().is_empty()
+            || dependencies
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != dependencies.len()
             || parent.is_some_and(|p| !self.snapshot.tasks.contains_key(&p))
             || dependencies
                 .iter()
@@ -159,6 +164,9 @@ impl Engine {
                 },
             },
         );
+        self.snapshot
+            .task_metadata
+            .insert(id, TaskMetadata::default());
         Ok(id)
     }
 
@@ -187,6 +195,11 @@ impl Engine {
             ));
         }
         match command {
+            command @ (Command::AssignTask { .. }
+            | Command::StartAssignedTask { .. }
+            | Command::SetTaskDependencies { .. }
+            | Command::SplitTask { .. }
+            | Command::StopTask { .. }) => self.task_command(command),
             Command::SendMessage {
                 agent,
                 text,
@@ -447,6 +460,11 @@ impl Engine {
     /// 或阻塞的任务直接标记暂停。
     fn command_pause(&mut self, task: Id, revision: u64) -> Result<Id> {
         let t = self.check_revision(task, revision)?;
+        if t.completion.is_some() {
+            return Err(Error::TaskCompletionRejected(
+                TaskCompletionRejection::AlreadyCompleted,
+            ));
+        }
         if matches!(t.state, TaskState::Running | TaskState::AwaitingInput) {
             let run = *t.attempts.last().unwrap();
             if let Some(control) = self.controls.get_mut(&run) {
@@ -462,6 +480,7 @@ impl Engine {
             return Err(Error::InvalidTransition("cannot pause".into()));
         }
         self.snapshot.tasks.get_mut(&task).unwrap().revision += 1;
+        self.snapshot.task_metadata.entry(task).or_default().paused = true;
         self.publish(EventKind::Changed);
         Ok(task)
     }
@@ -478,6 +497,7 @@ impl Engine {
             .assigned
             .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
         self.check_agent(agent, task)?;
+        self.snapshot.task_metadata.entry(task).or_default().paused = false;
         self.assign(task, agent);
         self.publish(EventKind::Changed);
         Ok(task)
@@ -551,6 +571,8 @@ impl Engine {
         let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
         t.state = TaskState::Completed;
         t.revision += 1;
+        self.record_manual_review(task, true, "可信用户验收".into());
+        self.invalidate_task_review(task);
         self.publish(EventKind::Changed);
         Ok(task)
     }
@@ -577,6 +599,7 @@ impl Engine {
             .assigned
             .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
         self.check_agent(agent, task)?;
+        self.record_manual_review(task, false, instruction.clone());
         self.snapshot
             .tasks
             .get_mut(&task)

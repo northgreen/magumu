@@ -45,12 +45,13 @@ try {
   execFileSync(binary, ['config', 'check', '--config', file]);
   const defs = schema.definitions.agent.definitions;
   assert.equal(defs.RetryPolicy.properties.max_attempts.default, 1);
+  assert.equal(defs.RetryRule.properties.max_attempts.default, undefined);
   assert.deepEqual(defs.RetryPolicy.properties.rules.default, []);
   assert.ok(defs.RetryRule.examples.length > 0);
   const target = schema.definitions.application.definitions.ComponentTarget;
   const adapterTarget = target.oneOf.find(item =>
     item.properties?.kind?.const === 'adapter');
-  assert.equal(adapterTarget.properties.version.default, 5,
+  assert.equal(adapterTarget.properties.version.default, 8,
     '导出Adapter默认major须与当前typed契约一致');
   for (const name of ['http_status', 'code', 'message_regex', 'max_attempts']) {
     const position = document.getText().indexOf(`"${name}"`) + 2;
@@ -75,7 +76,9 @@ try {
     { id: 'auth', http_status: [403] },
     { id: 'range', http_status: [600] },
     { id: 'bad', code: ['has spaces'] },
-    { id: 'attempts', code: ['busy'], max_attempts: 11 },
+    { id: 'attempts', code: ['busy'], max_attempts: 0 },
+    { id: 'attempts', code: ['busy'], max_attempts: -1 },
+    { id: 'attempts', code: ['busy'], max_attempts: 1.5 },
     { id: 'unknown', code: ['busy'], unknown: true },
   ];
   for (const rule of invalid) {
@@ -87,6 +90,18 @@ try {
     writeFileSync(file, JSON.stringify(bad));
     assert.notEqual(spawnSync(binary,
       ['config', 'check', '--config', file]).status, 0);
+  }
+  for (const attempts of [null, 1, 11, Number.MAX_SAFE_INTEGER]) {
+    for (const rule of [false, true]) {
+      const valid = structuredClone(value);
+      const retry = valid.providers[0].retry;
+      if (rule) retry.rules[0].max_attempts = attempts;
+      else retry.max_attempts = attempts;
+      const [doc, tree] = parse(valid);
+      assert.deepEqual(await service.doValidation(doc, tree), []);
+      writeFileSync(file, JSON.stringify(valid));
+      execFileSync(binary, ['config', 'check', '--config', file]);
+    }
   }
   const badRegex = structuredClone(value);
   badRegex.providers[0].retry.rules[0].message_regex = '[';

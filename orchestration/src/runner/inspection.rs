@@ -107,7 +107,18 @@ impl Engine {
             .cloned()
             .collect::<Vec<_>>();
         if explicit_task {
-            tools.push(crate::task_completion::spec());
+            let review = task
+                .and_then(|t| self.snapshot.task_metadata(t.id))
+                .is_some_and(|m| m.review_of.is_some());
+            tools.extend(crate::task_tools::exit_specs().into_iter().filter(
+                |spec| {
+                    if review {
+                        spec.name != "task_complete"
+                    } else {
+                        spec.name != "task_review"
+                    }
+                },
+            ));
         }
         if self
             .snapshot

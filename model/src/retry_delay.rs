@@ -1,6 +1,6 @@
 use crate::{Failure, RetryPolicy};
 
-pub fn delay(error: &Failure, policy: &RetryPolicy, attempt: u32) -> u64 {
+pub fn delay(error: &Failure, policy: &RetryPolicy, attempt: u64) -> u64 {
     if let Failure::ModelHttp {
         retry_after_ms: Some(delay),
         ..

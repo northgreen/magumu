@@ -82,6 +82,9 @@ fn assign_colors(theme: &mut Theme) {
 fn assign_surfaces(theme: &mut Theme) {
     for (name, fg, bg, effects) in [
         ("ui.surface", "text", Some("base"), vec![]),
+        ("command.surface", "text", Some("crust"), vec![]),
+        ("command.input", "lavender", Some("mantle"), vec![]),
+        ("execution.feedback", "blue", Some("base"), vec![]),
         // 栏位共用最深底色，以蓝色模式块建立清晰、固定的视觉锚点。
         ("ui.topbar", "subtext1", Some("crust"), vec![]),
         ("ui.statusbar", "text", Some("crust"), vec![]),
@@ -124,6 +127,18 @@ fn assign_surfaces(theme: &mut Theme) {
 }
 
 fn aliases(theme: &mut Theme) {
+    for (name, target) in [
+        ("command.surface", "ui.surface"),
+        ("command.input", "ui.accent"),
+        ("execution.feedback", "ui.accent"),
+    ] {
+        theme
+            .groups
+            .entry(name.into())
+            .or_insert_with(|| Assignment::Link {
+                group: target.into(),
+            });
+    }
     for (name, target) in [
         ("markdown.heading", "ui.title"),
         ("markdown.quote", "ui.muted"),

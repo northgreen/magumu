@@ -22,7 +22,7 @@ Windows使用拥有复制句柄的有界IO工作线程；CancelSynchronousIo周�
 `backend::install_with_module`及`component::run_with_module`接收同一定位值。
 独立ModuleLocation::for_development只供明确选择文件的开发/测试宿主使用。
 普通install没有模块定位时保留目录声明，真实Run明确报Configuration错误
-每条连接隔离模块根和acp/v1的发布Realm，宿主附件等能力仍沿原全局目录解析。
+每条连接隔离模块根和acp/v2的发布Realm，宿主附件等能力仍沿原全局目录解析。
 backend接线先核对module_attachments/v2完整契约，再复用既有附件owner；
 仅当共享域尚无provider时安装，保留MCP等组合者的附件配置和生命周期。
 执行只通过原Run子scope的AttachmentsClient读取input.blocks中的图片引用，
@@ -41,3 +41,7 @@ Windows管道测试位于stdio/windows_worker/tests.rs；完整端点父关闭�
 stdio/windows/tests.rs。可交叉构建WinGNU后在Wine或Windows运行，区分模拟与实机结果
 构建共用根target、CARGO_BUILD_JOBS=1及工作区父目录build.lock，运行固定宿主时锁外执行。
 物理卸载须核对live_instances、临时映像删除、Linux映射及最终live_endpoints
+backend的MODULE_PROCESS读写锁隔离进程级映射验收，provider用例采用同进程互斥；
+用例内部的重叠连接仍须保留。Command/Snapshot升级后须显式构建当前
+magumu_acp_module的cdylib，--examples仅构建示例；共享target下先刷新入口mtime。
+settings核对Command v9、Snapshot v6以及两种协调器能力中的完整DTO Shape。

@@ -155,7 +155,14 @@ def run_case(binary, reduced, parent):
             return int(fields[13]) + int(fields[14])
 
         try:
+            until(
+                lambda: "MAGUMU" in visible() or "项目信任审查" in visible(),
+                "trust admission",
+            )
+            if "项目信任审查" in visible():
+                os.write(master, b"1")
             until(lambda: "MAGUMU" in visible(), "initial")
+            # 滚动边界从主界面准入后观测，信任引导由独立回归负责。
             screen.overflows.clear()
             os.write(master, b"scroll trajectory\r")
             until(lambda: "SCROLL_END" in visible(), "local model body")

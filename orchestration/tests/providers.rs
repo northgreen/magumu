@@ -17,6 +17,8 @@ mod model_controls;
 mod rules;
 #[path = "providers/tool_boundary.rs"]
 mod tool_boundary;
+#[path = "providers/unlimited.rs"]
+mod unlimited;
 fn provider(endpoint: String) -> ProviderConfig {
     serde_json::from_value(serde_json::json!({
         "name": "primary",
@@ -333,7 +335,7 @@ async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error()
             components::adapter::install_builtin(&app).await.unwrap();
             components::model_budget::install(&app, 4).await.unwrap();
             let mut config = provider(format!("http://{address}/test"));
-            config.retry.max_attempts = attempts;
+            config.retry.max_attempts = Some(u64::from(attempts));
             let models = components::providers::install(&app, &[config])
                 .await
                 .unwrap();

@@ -2,7 +2,7 @@
 use super::*;
 use crate::test_tool_provider as tool_provider;
 use crate::*;
-use composition_compat::Data;
+use composition_compat::{ComponentValue, Data};
 use magumu_agent::{content as c, model as m};
 use proptest::prelude::*;
 use serde_json::Value;
@@ -19,6 +19,41 @@ fn request(messages: Vec<Message>) -> ModelRequest {
     }
 }
 proptest! {
+    #[test]
+    fn retry_settings_bridge_preserves_rule_tristate_and_wire(
+        maximum in 1u64..=u64::MAX,
+    ) {
+        for limit in [None, Some(maximum)] {
+            for override_limit in [None, Some(None), Some(Some(maximum))] {
+                let mut rule = json!({"id": "override", "http_status": [503]});
+                if let Some(value) = override_limit {
+                    rule["max_attempts"] = json!(value);
+                }
+                let old: RetryPolicy = serde_json::from_value(json!({
+                    "max_attempts": limit,
+                    "rules": [rule],
+                })).unwrap();
+                let neutral: magumu_model::RetryPolicy = old.into();
+                prop_assert_eq!(neutral.max_attempts, limit);
+                prop_assert_eq!(neutral.rules[0].max_attempts, override_limit);
+                let old: RetryPolicy = neutral.into();
+                let wire = old.into_value().unwrap();
+                let restored = RetryPolicy::from_value(wire).unwrap();
+                prop_assert_eq!(restored.max_attempts, limit);
+                prop_assert_eq!(restored.rules[0].max_attempts, override_limit);
+                let json = serde_json::to_value(&restored).unwrap();
+                prop_assert_eq!(
+                    json["rules"][0].get("max_attempts").is_some(),
+                    override_limit.is_some(),
+                );
+                let decoded: RetryPolicy = serde_json::from_value(json)
+                    .unwrap();
+                prop_assert_eq!(decoded.max_attempts, limit);
+                prop_assert_eq!(decoded.rules[0].max_attempts, override_limit);
+            }
+        }
+    }
+
     #[test]
     fn tool_reply_text_is_counted_once_without_json_quoting(
         text in "[a-z]{1,100}", id in "[a-z]{1,20}",

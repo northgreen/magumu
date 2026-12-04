@@ -10,6 +10,14 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
+    TaskExit {
+        agent: Id,
+        task: Id,
+        run: Id,
+        lease: u64,
+        action: TaskExit,
+        reply: oneshot::Sender<Result<TaskCompletion>>,
+    },
     /// 只由 Worker 私有 Scope 导出的完成对象发送绑定身份。
     CompleteTask {
         agent: Id,
@@ -1158,6 +1166,17 @@ async fn dispatch_input(
     input: Input,
 ) {
     match input {
+        Input::TaskExit {
+            agent,
+            task,
+            run,
+            lease,
+            action,
+            reply,
+        } => {
+            let result = engine.task_exit(agent, task, run, lease, action);
+            engine.confirm(reply, result);
+        }
         Input::CompleteTask {
             agent,
             task,
@@ -1523,6 +1542,23 @@ impl Engine {
         Ok(())
     }
     pub(crate) fn assign(&mut self, task: Id, agent: Id) {
+        let metadata = self.snapshot.task_metadata.entry(task).or_default();
+        let stale_review = metadata.review_task.take();
+        metadata.started = true;
+        metadata.paused = false;
+        metadata.stop = None;
+        metadata.review_blocked = None;
+        metadata.artifact = None;
+        if let Some(review) = stale_review
+            && let Some(run) = self
+                .snapshot
+                .tasks
+                .get(&review)
+                .and_then(|task| task.attempts.last())
+            && let Some(control) = self.controls.get_mut(run)
+        {
+            control.cancel.cancel();
+        }
         for a in self.snapshot.agents.values_mut() {
             a.queue.retain(|id| *id != task);
         }
@@ -1585,6 +1621,10 @@ impl Engine {
             t.state = TaskState::Cancelled;
         }
         t.revision += 1;
+        // 显式取消撤销暂停门控，终态仍保留拆分及停止证据。
+        if let Some(metadata) = self.snapshot.task_metadata.get_mut(&id) {
+            metadata.paused = false;
+        }
         Ok(())
     }
     pub(crate) fn builder(&self, model: &str) -> ContextBuilder {

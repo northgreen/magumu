@@ -10,8 +10,11 @@ mod completion;
 pub(crate) mod content;
 pub(crate) mod layout_jobs;
 pub(crate) mod markdown;
+mod palette;
 pub(crate) mod scene_jobs;
 mod separators;
+#[cfg(test)]
+mod task_graph_tests;
 pub(crate) mod wrapped;
 use crate::scene::text::Line;
 use ratatui::{
@@ -244,6 +247,62 @@ pub(crate) fn tool_at(
         ),
     )
 }
+/// 只从同修订的已展示图布局命中真实 ID，缩放或快照过渡期间拒绝猜测。
+pub(crate) fn task_at(
+    ui: &Ui,
+    id: WindowId,
+    x: u16,
+    y: u16,
+) -> Option<magumu_orchestration::Id> {
+    let window = ui.desktop.window(id)?;
+    let buffer = ui.desktop.buffer(window.buffer)?;
+    let placement = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|p| p.window == id)?;
+    let inner = window.content_rect(placement.area);
+    if buffer.content.kind != BufferKind::Tasks
+        || !inner.contains((x, y).into())
+    {
+        return None;
+    }
+    let displayed = ui.document_frames.get(&id)?;
+    let key = (
+        window.buffer,
+        buffer.revision,
+        inner,
+        window.viewport.scroll,
+        window.viewport.horizontal,
+        window.viewport.selection,
+        theme(ui).revision,
+        ui.desktop.focused() == Some(id),
+    );
+    if displayed.key != key || displayed.owner != buffer.content.provider {
+        return None;
+    }
+    let cache = ui.wrap_cache.borrow();
+    let layout = cache.get(&(
+        window.buffer,
+        inner.width.max(1),
+        window.viewport.selection,
+    ))?;
+    if !layout.current(buffer.revision) {
+        return None;
+    }
+    let logical = layout.logical_line(
+        usize::from(window.viewport.scroll) + usize::from(y - inner.y),
+    );
+    let index = layout
+        .task_nodes
+        .partition_point(|(range, _)| range.end <= logical);
+    layout
+        .task_nodes
+        .get(index)
+        .filter(|(range, _)| range.contains(&logical))
+        .map(|(_, id)| *id)
+}
+
 fn prepared_viewport(
     ui: &Ui,
     id: WindowId,
@@ -278,25 +337,41 @@ fn prepared_viewport(
     {
         view.selection =
             view.selection.min(buffer.items.len().saturating_sub(1));
+        // 任务详情可超过一屏；同一选择只夹紧边界，保留用户阅读位置。
+        let same_task_selection = buffer.kind == BufferKind::Tasks
+            && ui.document_frames.get(&id).is_some_and(|frame| {
+                frame.key.0 == window.buffer && frame.key.5 == view.selection
+            });
+        if same_task_selection {
+            view.scroll = view.scroll.min(paragraph_scroll_limit(ui, id, area));
+            return view;
+        }
         let width = inner.width.max(1);
         let height = usize::from(inner.height);
-        let logical = buffer.items[..view.selection]
-            .iter()
-            .map(|item| item.text.split('\n').count())
-            .sum();
         if let Some(layout) =
             ui.wrap_cache
                 .borrow()
                 .get(&(window.buffer, width, view.selection))
         {
-            let start = layout.screen_line(logical);
-            let end = layout.screen_line(
-                logical
-                    + buffer
-                        .items
-                        .get(view.selection)
-                        .map_or(1, |item| item.text.split('\n').count()),
-            );
+            let range = layout.task_selection.clone().unwrap_or_else(|| {
+                let start = buffer.items[..view.selection]
+                    .iter()
+                    .map(|item| item.text.split('\n').count())
+                    .sum();
+                let count = buffer
+                    .items
+                    .get(view.selection)
+                    .map_or(1, |item| item.text.split('\n').count());
+                start..start + count
+            });
+            let logical_start =
+                if layout.task_selection.is_some() && range.start == 1 {
+                    0
+                } else {
+                    range.start
+                };
+            let start = layout.screen_line(logical_start);
+            let end = layout.screen_line(range.end);
             let scroll = usize::from(view.scroll);
             if start < scroll || end.saturating_sub(start) > height {
                 view.scroll = start.min(u16::MAX as usize) as u16;
@@ -375,9 +450,10 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
     }
     if area.width < 48 || area.height < 12 {
         frame.render_widget(
-            Paragraph::new(
-                "magumu\nTerminal too small — resize to at least 48 × 12\nCtrl+D to exit",
-            )
+            Paragraph::new(concat!(
+                "magumu\nTerminal too small — ",
+                "resize to at least 48 × 12\nCtrl+D to exit"
+            ))
             .style(theme(ui).style("ui.accent")),
             area,
         );
@@ -566,6 +642,10 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         completion::render_completion(frame, ui, area, window.options);
         return;
     }
+    if kind == BufferKind::Palette {
+        palette::draw(frame, ui, id, area);
+        return;
+    }
     let title = if buffer.content.offline {
         format!("{title} · 内容提供者离线")
     } else {
@@ -627,6 +707,19 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         );
     }
     if buffer.content.pane.is_some() {
+        if let Some(label) = buffer
+            .content
+            .agent
+            .and_then(|agent| crate::feedback::label(ui, agent))
+        {
+            let caption =
+                Rect::new(area.x + 1, area.y, area.width.saturating_sub(2), 1);
+            frame.render_widget(
+                Paragraph::new(label)
+                    .style(theme(ui).style("execution.feedback")),
+                caption,
+            );
+        }
         let inner = crate::images::geometry::editor_text(
             inner,
             !buffer.content.pane.as_ref().unwrap().attachments.is_empty(),
@@ -758,6 +851,11 @@ pub(crate) fn document_lines(
     content: &crate::workspace::AppBuffer,
     selection: usize,
 ) -> std::borrow::Cow<'_, [Line<'static>]> {
+    if content.kind == BufferKind::Tasks {
+        return std::borrow::Cow::Owned(
+            crate::task_graph::layout(&content.items, selection, 80).lines,
+        );
+    }
     if matches!(content.kind, BufferKind::Header | BufferKind::Status) {
         let mut lines = content.lines.clone();
         for line in &mut lines {

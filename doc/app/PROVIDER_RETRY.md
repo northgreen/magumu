@@ -4,6 +4,10 @@
 工具调用、工具结果和整个 Run 保持原执行次数。默认总尝试数为 1，即重试 0 次。
 远端可能在返回错误前已处理或计费；自动重试没有远端恰好一次保证。
 
+`retry.max_attempts` 支持正整数和 `null`。正整数包含首次请求，
+采用 `u64` 可表示范围；省略默认 1，`null` 表示持续尝试。
+0、负数和小数在配置检查阶段拒绝。
+
 ## 配置
 
 以下是单个 Provider 的 `retry` 字段，可放入现有无版本 JSONC 用户配置：
@@ -45,8 +49,11 @@
 
 规则按数组顺序逐条匹配，首条命中即决定次数和退避；规则内部条件按 AND。
 状态集合和 code 集合各自采用成员匹配。每次失败重新选择规则，次数始终使用
-本次 Provider 请求从首次开始的累计尝试数，整个请求最多发起 10 次 HTTP 尝试。
+本次 Provider 请求从首次开始的累计尝试数，次数上限由当前生效策略决定。
 未命中沿用默认的 `max_attempts/statuses/transport_errors`。
+
+规则的 `max_attempts` 省略时继承 Provider 默认策略；显式 `null` 表示无限，
+正整数指定总尝试上限。编辑器保留该三态语义，省略字段的补全沿用继承。
 
 | 字段 | 约束 |
 |---|---|
@@ -55,7 +62,7 @@
 | http_status | 可省略/null；非空数组，最多 200 项，400–599 排除 401/403 |
 | code | 可省略/null；非空数组，最多 32 项，每项 1–128 字节 |
 | message_regex | 可省略/null；1–1024 UTF-8 字节，Rust regex 语法 |
-| max_attempts | 可省略/null 继承默认；整数 1–10，包含首次 |
+| max_attempts | 省略继承默认；null 无限；正整数包含首次 |
 | initial_delay_ms | 可省略/null 继承默认；正整数毫秒 |
 | max_delay_ms | 可省略/null 继承默认；正整数毫秒，上限 3600000 |
 
@@ -94,11 +101,15 @@ HTTP 401/403、本地配置/参数、权限、取消、协议、超时和清理�
 省略抖动。其他情况按指数退避加至多基准四分之一的时钟抖动，并夹紧到上限。
 
 前台 summary/historian 的候选 fallback 与同模型重试分别计数，候选列表维持
-原上限，每个候选最多 10 次。后台维护首次费用由 Runner 持久预留，每次 Provider
+原上限，每个候选使用其 Provider 的生效重试次数策略。后台维护首次费用由
+Runner 持久预留，每次 Provider
 额外尝试通过同一个 core 观察者的 `admit_retry()` 再次调用共享 SQLite 费用准入。
 超额返回 Knowledge(Budget)，HTTP 请求尚未发出；成功的额外预留计入 Publication
 的 token/微货币回执。失败或取消后的预留沿用原合同保留，避免跨进程超卖。
 独立 embedding/rerank 继续使用各自既有的逐请求准入路径。
+
+无限次数继续遵守取消、退避、权限和费用准入。任务预算耗尽会在发出下一次
+HTTP 前返回明确错误；退避和执行过程保持可取消。
 
 ## Schema 与协议
 
@@ -108,8 +119,8 @@ JSONLS 提供规则字段补全、中文悬浮、类型与范围诊断。
 Rust 正则有效性和跨字段退避关系由 `magumu config check --config 文件.json`
 及实际装配校验，编辑器的静态范围检查仅覆盖可表达的 Schema 约束。
 
-当前 Adapter/Model 门面为 v5，观察者为 v4，Error DTO 为 v3，RetryPolicy DTO
-为 v2，RetryRule DTO 为 v1。ModelRequest/v3 与 ModelEvent/v3 保持原字段。
+RetryPolicy DTO 为 v4，RetryRule DTO 为 v2，分别承载可空次数和规则三态。
+其他接口版本见[结构化组件协议](../agent/PROTOCOL.md)。
 已有外部原生/Lua 发布物须按当前公开契约同步重建；旧指纹在调用前被拒绝。
 用户配置采用无版本 JSONC，支持行块注释和尾随逗号，严格拒绝嵌套重复键与
 未知字段；省略 rules 使用空规则表，旧开发格式按未知字段拒绝。

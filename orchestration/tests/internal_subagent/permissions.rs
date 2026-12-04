@@ -8,7 +8,7 @@ pub(super) async fn wait_for(
     client: &Client,
     predicate: impl Fn(&Snapshot) -> bool,
 ) -> Snapshot {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
             let state = client.snapshot().await.unwrap();
@@ -18,8 +18,17 @@ pub(super) async fn wait_for(
             events.recv().await.unwrap();
         }
     })
-    .await
-    .unwrap()
+    .await;
+    match result {
+        Ok(state) => state,
+        Err(error) => {
+            let state = client.snapshot().await.unwrap();
+            panic!(
+                "子域等待超时：{error}；交互：{:?}；工具：{:?}",
+                state.interactions, state.tools,
+            );
+        }
+    }
 }
 
 fn writer() -> Rc<dyn Model> {
@@ -46,7 +55,7 @@ async fn parent_confirmation_survives_child_opt_out() {
             let root = tempfile::tempdir().unwrap();
             let file = root.path().join("file");
             std::fs::write(&file, "before").unwrap();
-            let mut config = AgentSettings::demo();
+            let mut config = temp_workspace_config();
             let mut child_role = config.roles[0].clone();
             child_role.name = "writer".into();
             child_role.confirm_write = false;

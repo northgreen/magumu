@@ -23,7 +23,7 @@ fn discovery_policy_uses_first_matching_rule_and_its_attempt_limit() {
     };
     let decision = compiled.select(&error, false).unwrap();
     assert_eq!(decision.rule_id, Some("busy"));
-    assert_eq!(decision.policy.max_attempts, 3);
+    assert_eq!(decision.policy.max_attempts, Some(3));
     assert_eq!(retry::delay(&error, decision.policy, 1), 0);
     assert!(compiled.select(&error, true).is_none());
     let no_message_match = Failure::ModelHttp {
@@ -34,7 +34,7 @@ fn discovery_policy_uses_first_matching_rule_and_its_attempt_limit() {
     };
     let decision = compiled.select(&no_message_match, false).unwrap();
     assert_eq!(decision.rule_id, Some("stop"));
-    assert_eq!(decision.policy.max_attempts, 1);
+    assert_eq!(decision.policy.max_attempts, Some(1));
     assert!(
         compiled
             .select(&Failure::NetworkAuditAfterSend, false)

@@ -54,7 +54,7 @@ cargo test -p magumu_orchestration --test snapshot_reader
 cargo test -p magumu_orchestration --test evolution
 ```
 
-这些测试核对 `agent.command/v8`、`agent.snapshot/v5` 等类型名、字段 Shape、
+这些测试核对 `agent.command/v9`、`agent.snapshot/v6` 等类型名、字段 Shape、
 错误身份、分支和字段转换。
 
 ## 3. 组件接口契约

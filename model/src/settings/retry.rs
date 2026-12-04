@@ -28,10 +28,14 @@ pub struct RetryRule {
     #[serde(default)]
     #[schemars(length(min = 1, max = 1024))]
     pub message_regex: Option<String>,
-    /// 含首次的总尝试数；省略继承默认策略，1 表示命中后停止
-    #[serde(default)]
-    #[schemars(range(min = 1, max = 10))]
-    pub max_attempts: Option<u32>,
+    /// 含首次的总尝试数；省略继承，null 无限，正整数限制次数。
+    #[serde(
+        default,
+        deserialize_with = "present_attempts",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(schema_with = "attempts_schema")]
+    pub max_attempts: Option<Option<u64>>,
     /// 首次退避毫秒数；省略继承默认策略
     #[serde(default)]
     #[schemars(range(min = 1, max = 3600000))]
@@ -42,7 +46,33 @@ pub struct RetryRule {
     pub max_delay_ms: Option<u64>,
 }
 
+pub(super) fn attempts_schema(
+    _: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["integer", "null"],
+        "minimum": 1,
+        "maximum": u64::MAX
+    })
+}
+
+fn present_attempts<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<u64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<u64>::deserialize(deserializer).map(Some)
+}
+
 fn rule_schema(schema: &mut schemars::Schema) {
+    // 缺省表示继承；编辑器补全必须保留继承语义。
+    schema
+        .get_mut("properties")
+        .and_then(|fields| fields.get_mut("max_attempts"))
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("重试次数字段为对象Schema")
+        .remove("default");
     schema.insert(
         "anyOf".into(),
         serde_json::json!([
@@ -144,7 +174,7 @@ impl RetryRule {
         let maximum = self.max_delay_ms.unwrap_or(policy.max_delay_ms);
         let valid_delay =
             initial > 0 && initial <= maximum && maximum <= 3600000;
-        if !(1..=10).contains(&attempts) || !valid_delay {
+        if attempts == Some(0) || !valid_delay {
             return Err(invalid());
         }
         Ok(())

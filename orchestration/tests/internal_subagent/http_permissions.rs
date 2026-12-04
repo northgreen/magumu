@@ -221,7 +221,7 @@ async fn scenario(mode: &str) {
         components::providers::install(&app, std::slice::from_ref(&provider))
             .await
             .unwrap();
-    let mut config = AgentSettings::demo();
+    let mut config = temp_workspace_config();
     config.providers = vec![provider];
     if mode == "live-role" {
         config.roles[0].confirm_write = false;

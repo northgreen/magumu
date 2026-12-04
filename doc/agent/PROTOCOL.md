@@ -11,7 +11,7 @@
 
 普通消息使用`Command::SendMessage { agent, text, blocks }`；空闲时创建会话轮次，
 活动Run期间进入FIFO插话。Run结束后剩余项保留稳定ID按序转普通轮次。
-`agent.command/v8`、`agent.snapshot/v5`、`agent.run/v2` 与
+`agent.command/v9`、`agent.snapshot/v6`、`agent.run/v2` 与
 `agent.task/v3` 显式携带新字段；`agent.execution/v1` 保存共享执行事实，
 `agent.conversation_turn/v1` 保存会话代次，`agent.execution_subject/v1`
 区分 ConversationTurn、Task、Subagent。轮次具有真实 Run、租约和 Journal，
@@ -39,6 +39,17 @@ InputTokens、OutputTokens、ToolCalls。当前预算尚未包含活动时长。
 检查点确认完成事实后交付真实回执，工具、Scope 和子域排空后才进入
 `AwaitingReview`。可信 `Accept` 另行转为 `Completed`，自然语言声明保留为正文。
 当前完成工具仅支持摘要参数，尚无 `status=failed`。
+
+有理由退出通过独占批次的 `task_stop { blocked, reason, evidence }` 提交。
+无人值守审查由独立 reviewer 的 `task_review { accepted, reason }` 完成；
+目标及成果版本由宿主绑定，真实 Run 排空后应用结论。
+人工及自动审查通过后均进入 `Completed` 才释放后继。
+
+Snapshot/v6 的 `task_metadata` 映射保存 v1 的 TaskMetadata、TaskShadow、
+TaskReview、ReviewBinding、ReviewVerdict 和 TaskStop 结构。
+Command/v9 增加 AssignTask、StartAssignedTask、SetTaskDependencies、SplitTask
+和 StopTask。拆分草稿以 TaskSplitNode/v1 传递，整个子图校验后原子发布。
+预算链、暂停及审查恢复边界见[任务契约](TASKS.md)。
 
 `TaskCompletionRejected` 携带 NotExplicitTask、Stale、AlreadyCompleted、
 Cancelled 或 MixedBatch。模型声明 `tools=false` 或使用外部 backend 的显式
@@ -108,7 +119,9 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
   ACP仅读取真实Run显式用户图片，读取失败不会启动外部进程
 - `module_audit/v1`沿原审计权威记录关联、计数和终态；
   `module_candidates/v1`只登记候选，批准权与Journal确认留在原协调器
-- `module_coordinator/v1`只授予可信ACP provider；连接级session关闭
+- `module_coordinator/v2`只授予可信ACP provider，方法携带Command v9和Snapshot v6；
+  `module_coordinator_session/v2`提供相同DTO的连接能力，内部`agent.acp/v2`引用它。
+  连接级session关闭
   唤醒长轮询，取消并排空自身创建的Agent，不创建第二个Actor或Runtime
 - `module_execution/v1`发布完整Agent提供者，使用execution/observer v2
   转交真实Run的文字、远端报告和实时权限回调，不伪造模型请求
@@ -125,15 +138,15 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v8`包含精确候选批准ApproveCapability、撤销RevokeCapability，
-  以及ReplacePermissions和其他可信用户管理命令
-- `agent.snapshot/v5`携带动态能力批准和展示用tool_selections，
-  保留默认模型来源和requested/resolved/reason选择记录
+- `agent.command/v9`包含精确候选批准ApproveCapability、撤销RevokeCapability，
+  以及ReplacePermissions和显式任务的开始、依赖、拆分与停止命令
+- `agent.snapshot/v6`携带动态能力批准和展示用tool_selections，
+  保留默认模型来源、requested/resolved/reason选择记录和task_metadata
 - `agent.role/v4`保留tools/capabilities/permissions，并携带最终排除的
   disabled_tools与disabled_capabilities；RawRole的extends及mode由配置边界解析；
   规则复用agent.permission_rule/v1，字段与正则语义见PERMISSIONS.md
 - `agent.permission_denial_source/v2`增加Role变体，序列化与审计标签为role
-- `agent.command/v8`包含CreateExternalAgent和RegisterProvider的模型层路径，完整外部执行主体与模型独立
+- `agent.command/v9`包含CreateExternalAgent和RegisterProvider的模型层路径，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
@@ -144,7 +157,8 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   旧v3名义身份明确拒绝
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
-- `agent.retry_policy/v3`携带有序rules及failover，`agent.retry_rule/v1`保留独立条件及可选次数/退避
+- `agent.retry_policy/v4`携带有序 rules、failover 及可空尝试上限；
+  `agent.retry_rule/v2`保留独立条件、继承／无限／限次三态与退避覆盖
 - `agent.model_request/v3`携带可空cache_key及thinking；thinking使用
   `knowledge.thinking/v1`的Off/Minimal/Low/Medium/High无载荷枚举
 - `agent.context_compression/v2`与`agent.context_historian/v2`携带可空thinking

@@ -92,7 +92,9 @@ impl Adapter {
                 timing
                     .measure("budget_admission", self.worker.admit_tool())
                     .await?;
-                if batch.calls.len() > 1 && call.tool == "task_complete" {
+                if batch.calls.len() > 1
+                    && crate::task_tools::is_exit(&call.tool)
+                {
                     return Err(Error::TaskCompletionRejected(
                         TaskCompletionRejection::MixedBatch,
                     ));

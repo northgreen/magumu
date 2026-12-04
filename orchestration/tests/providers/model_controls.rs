@@ -7,7 +7,7 @@ fn definitions(endpoint: &str) -> Vec<ProviderConfig> {
     let mut primary = provider(endpoint.into());
     primary.retry.failover = vec!["backup".into()];
     primary.retry.transport_errors = true;
-    primary.retry.max_attempts = 2;
+    primary.retry.max_attempts = Some(2);
     primary.timeouts.response_headers_ms = Some(40);
     for model in &mut primary.models {
         model.thinking_levels = Some(vec![Thinking::Low, Thinking::High]);

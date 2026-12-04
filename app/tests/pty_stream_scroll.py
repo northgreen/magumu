@@ -190,6 +190,10 @@ def main():
                 return json.loads(committed.splitlines()[-1])
 
             try:
+                until(lambda: "MAGUMU" in visible()
+                      or "项目信任审查" in visible())
+                if "项目信任审查" in visible():
+                    os.write(master, b"1")
                 until(lambda: "MAGUMU" in visible())
                 os.write(master, b"stream output\r")
                 until(lambda: tail in visible())

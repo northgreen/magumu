@@ -171,7 +171,7 @@ impl Engine {
         let task = self
             .snapshot
             .tasks
-            .get_mut(&root.task)
+            .get(&root.task)
             .ok_or(Error::Cancelled)?;
         if task.lease != root.lease
             || task.assigned != Some(root.agent)
@@ -179,51 +179,64 @@ impl Engine {
         {
             return Err(Error::Cancelled);
         }
-        let budget = &task.budget;
-        let usage = &task.usage;
-        let requests = add(
-            usage.model_requests,
-            1,
-            budget.max_model_requests,
-            TaskBudgetDimension::ModelRequests,
-        )?;
-        let input_tokens = add(
-            usage.input_tokens,
-            input,
-            budget.max_input_tokens,
-            TaskBudgetDimension::InputTokens,
-        )?;
-        let output = match budget.max_output_tokens {
-            Some(limit) => {
-                let remaining = limit.saturating_sub(usage.output_tokens);
-                if retry && output.is_some_and(|cap| cap as u64 > remaining) {
+        let chain = self.snapshot.task_budget_chain(root.task)?;
+        let mut output = output;
+        for id in &chain {
+            let task = &self.snapshot.tasks[id];
+            if let Some(limit) = task.budget.max_output_tokens {
+                let remaining = limit.saturating_sub(task.usage.output_tokens);
+                if remaining == 0
+                    || (retry
+                        && output.is_some_and(|cap| cap as u64 > remaining))
+                {
                     return Err(Error::TaskBudgetExceeded(
                         TaskBudgetDimension::OutputTokens,
                     ));
                 }
-                if remaining == 0 {
-                    return Err(Error::TaskBudgetExceeded(
-                        TaskBudgetDimension::OutputTokens,
-                    ));
-                }
-                Some(
+                output = Some(
                     output
                         .unwrap_or(usize::MAX)
                         .min(usize::try_from(remaining).unwrap_or(usize::MAX)),
-                )
+                );
             }
-            None => output,
-        };
-        let output_tokens = add(
-            usage.output_tokens,
-            output.unwrap_or(0) as u64,
-            budget.max_output_tokens,
-            TaskBudgetDimension::OutputTokens,
-        )?;
-        task.usage.model_requests = requests;
-        task.usage.input_tokens = input_tokens;
-        task.usage.output_tokens = output_tokens;
-        task.revision += 1;
+        }
+        let changes = chain
+            .into_iter()
+            .map(|id| {
+                let task = &self.snapshot.tasks[&id];
+                let budget = &task.budget;
+                let usage = &task.usage;
+                Ok((
+                    id,
+                    TaskUsage {
+                        model_requests: add(
+                            usage.model_requests,
+                            1,
+                            budget.max_model_requests,
+                            TaskBudgetDimension::ModelRequests,
+                        )?,
+                        input_tokens: add(
+                            usage.input_tokens,
+                            input,
+                            budget.max_input_tokens,
+                            TaskBudgetDimension::InputTokens,
+                        )?,
+                        output_tokens: add(
+                            usage.output_tokens,
+                            output.unwrap_or(0) as u64,
+                            budget.max_output_tokens,
+                            TaskBudgetDimension::OutputTokens,
+                        )?,
+                        tool_calls: usage.tool_calls,
+                    },
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (id, usage) in changes {
+            let task = self.snapshot.tasks.get_mut(&id).unwrap();
+            task.usage = usage;
+            task.revision += 1;
+        }
         self.publish(EventKind::Changed);
         Ok(output)
     }
@@ -251,18 +264,31 @@ impl Engine {
         let task = self
             .snapshot
             .tasks
-            .get_mut(&root.task)
+            .get(&root.task)
             .ok_or(Error::Cancelled)?;
         if task.lease != root.lease || task.completion.is_some() {
             return Err(Error::Cancelled);
         }
-        task.usage.tool_calls = add(
-            task.usage.tool_calls,
-            1,
-            task.budget.max_tool_calls,
-            TaskBudgetDimension::ToolCalls,
-        )?;
-        task.revision += 1;
+        let changes = self
+            .snapshot
+            .task_budget_chain(root.task)?
+            .into_iter()
+            .map(|id| {
+                let task = &self.snapshot.tasks[&id];
+                add(
+                    task.usage.tool_calls,
+                    1,
+                    task.budget.max_tool_calls,
+                    TaskBudgetDimension::ToolCalls,
+                )
+                .map(|count| (id, count))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (id, count) in changes {
+            let task = self.snapshot.tasks.get_mut(&id).unwrap();
+            task.usage.tool_calls = count;
+            task.revision += 1;
+        }
         self.publish(EventKind::Changed);
         Ok(())
     }

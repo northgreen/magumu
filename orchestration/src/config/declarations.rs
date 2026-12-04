@@ -383,6 +383,7 @@ fn demo_roles() -> Vec<Role> {
         "ctx_reduce",
         "process.exec",
         "agent.delegate",
+        "task.manage",
         "subagent",
         "agent.create",
         "agent.handoff",

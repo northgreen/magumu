@@ -67,9 +67,16 @@ mod role_updates;
 mod runner;
 mod scheduler;
 mod task_budget;
+mod task_commands;
 mod task_completion;
+mod task_management;
+mod task_review;
+mod task_tools;
+pub use task_management::*;
 #[cfg(test)]
 mod task_completion_tests;
+#[cfg(test)]
+mod task_review_tests;
 pub use task_budget::{
     TaskBudget, TaskBudgetDimension, TaskCompletion, TaskCompletionRejection,
     TaskUsage,

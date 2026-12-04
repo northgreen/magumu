@@ -153,7 +153,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Variant { type_name, .. } = &mut command else {
         panic!("command variant")
     };
-    assert_eq!(type_name, "agent.command/v8");
+    assert_eq!(type_name, "agent.command/v9");
     *type_name = "agent.command/v4".into();
     assert!(Command::from_value(command).is_err());
 
@@ -161,7 +161,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut snapshot else {
         panic!("snapshot record")
     };
-    assert_eq!(type_name, "agent.snapshot/v5");
+    assert_eq!(type_name, "agent.snapshot/v6");
     assert!(fields.contains_key("capability_grants"));
     assert!(fields.contains_key("tool_selections"));
     *type_name = "agent.snapshot/v2".into();
@@ -217,7 +217,7 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
         assert!(matches!(
             &wire,
             Value::Variant { type_name, .. }
-                if type_name == "agent.command/v8"
+            if type_name == "agent.command/v9"
         ));
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
@@ -228,7 +228,7 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
 fn combined_control_contract_keeps_every_models_and_runtime_field() {
     let contract = components::coordinator::contract();
     assert_eq!(contract.interface.key(), "agent.coordinator/v5");
-    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v5"] else {
+    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v6"] else {
         panic!("snapshot record");
     };
     for field in [
@@ -241,7 +241,7 @@ fn combined_control_contract_keeps_every_models_and_runtime_field() {
     ] {
         assert!(snapshot.contains_key(field), "{field}");
     }
-    let Shape::Variant(command) = &contract.types["agent.command/v8"] else {
+    let Shape::Variant(command) = &contract.types["agent.command/v9"] else {
         panic!("command variant");
     };
     for variant in [

@@ -43,7 +43,7 @@ pub struct ModelConfig {
 #[serde(from = "magumu_model::RetryPolicy", into = "magumu_model::RetryPolicy")]
 pub struct RetryPolicy {
     pub failover: Vec<String>,
-    pub max_attempts: u32,
+    pub max_attempts: Option<u64>,
     pub initial_delay_ms: u64,
     pub max_delay_ms: u64,
     pub statuses: Vec<u16>,

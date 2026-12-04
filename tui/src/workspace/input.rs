@@ -213,6 +213,14 @@ impl Ui {
             if super::scene::scroll(self, id, Some((x, y)), 0) {
                 return Ok(());
             }
+            if kind == BufferKind::Tasks
+                && let Some(task) = crate::render::task_at(self, id, x, y)
+                && let Some(index) =
+                    self.snapshot.tasks.keys().position(|key| *key == task)
+            {
+                self.desktop.viewport_mut(id).unwrap().selection = index;
+                self.selected_task = index;
+            }
             if kind == BufferKind::Conversation {
                 if let Some(tool) = crate::render::tool_at(self, id, x, y) {
                     self.message = format!(
@@ -261,10 +269,19 @@ impl Ui {
                 _ => None,
             };
             if let Some(count) = count {
+                let selection = (buffer.kind == BufferKind::Tasks).then(|| {
+                    crate::task_graph::navigate(
+                        &buffer.items,
+                        window.viewport.selection,
+                        delta as isize,
+                    )
+                });
                 let view = self.desktop.viewport_mut(id).unwrap();
-                view.selection = (view.selection as i64 + i64::from(delta))
-                    .clamp(0, count.saturating_sub(1) as i64)
-                    as usize;
+                view.selection = selection.unwrap_or_else(|| {
+                    (view.selection as i64 + i64::from(delta))
+                        .clamp(0, count.saturating_sub(1) as i64)
+                        as usize
+                });
             } else {
                 // resize间隙沿用最后成功的同Buffer/页边界，不放大到u16上限。
                 let window = self.desktop.window(id).unwrap();

@@ -26,7 +26,7 @@ stdout独占协议；诊断沿既有日志路径。客户端session/new创建独
 cwd必须位于启动workspace规范根之内。每条连接隔离session映射，拒绝其他
 连接的ID。没有持久客户端身份映射，因此未协商loadSession
 
-Prompt经同一Client/Coordinator创建真实Task和Run，复用角色、权限、工具、
+Prompt经同一Client/Coordinator创建真实ConversationTurn和Run，复用角色、权限、工具、
 资源与Journal检查点。支持文字和受限PNG/JPEG/WebP图片输入；图片进入既有
 AttachmentStore。回复提供文字增量、工具开始/更新及结构结果、人工批准和终态
 
@@ -104,6 +104,28 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 逐轮观察实例归零、冻结映像删除和Linux映射移除。
 构建及测试使用唯一根target、JOBS=1和共享构建锁；固定宿主后可晚编译DLL，
 真实协议与PTY运行在锁外，用户HOME和凭据均与验收隔离
+
+宿主和动态库须来自同一份公开DTO源码。当前Command为v9、Snapshot为v6；
+`module_coordinator/v2`和`module_coordinator_session/v2`携带当前DTO类型表，
+内部`agent.acp/v2`入口引用该连接session；对外ACP协议仍采用官方稳定v1。
+ServiceRef在跨ABI接收对象时核对完整指纹，版本混用返回
+`ContractMismatch("portable reference")`。`cargo test --workspace`的测试产物
+无法保证显式定位路径中的动态库同步更新，开发验收须显式构建实际加载的cdylib；
+`cargo build --examples`仅选择示例目标。
+在共享构建锁内刷新当前工作树相关crate入口mtime，并按顺序运行：
+
+```sh
+cargo build -p magumu_acp_module
+cargo build -p magumu_acp --example sdk_peer
+export MAGUMU_ACP_TEST_MODULE="$CARGO_TARGET_DIR/debug/libmagumu_acp_module.so"
+cargo test -p magumu_acp -- --test-threads=1
+cargo test -p magumu --test acp_stdio --test editor_role -- --test-threads=1
+```
+
+上例动态库文件名用于Linux；其他平台采用本节开头的对应文件名。
+backend的进程级读写锁允许普通用例并发，物理卸载用例独占装配窗口；
+provider各用例也隔离进程级映射观测，单个用例内的多连接重叠继续保留。
+Linux的`/proc/self/maps`断言覆盖整个测试进程，须在其他用例释放映像后核验。
 
 `python3 app/tests/pty_acp.py`验收真实Linux终端任务、远端报告卡片、回复可见、
 最小环境、子进程回收和终端恢复。Windows/macOS尚无实机验收

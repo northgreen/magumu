@@ -16,8 +16,6 @@ libc.workspace = true
 sha2 = "0.10"
 
 [dev-dependencies]
-magumu_agent.workspace = true
-magumu_tools_provider = { workspace = true, features = ["runtime"] }
 base64 = "0.22"
 tempfile.workspace = true
 serde_json.workspace = true

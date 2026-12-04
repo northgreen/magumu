@@ -133,7 +133,9 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 3, {
     parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
     max_steps: Option<usize>,
 });
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 5, {
+identity_field!(TaskMetadata, TaskSplitNode, TaskExit);
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 6, {
+    task_metadata: BTreeMap<Id, TaskMetadata>,
     internal_executions: BTreeMap<Id, Execution>,
     turns: BTreeMap<Id, ConversationTurn>,
     thinking: Option<magumu_knowledge::Thinking>,
@@ -195,14 +197,14 @@ wire_struct!(model_config, ModelConfig, "agent.model_config", version = 4, {
     name: String, model: String, context_length: usize, max_output_tokens: Option<usize>,
     output_limit: Option<usize>, output_reserve: Option<usize>, parameters: serde_json::Value,
 });
-wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", version = 3, {
+wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", version = 4, {
     failover: Vec<String>,
-    max_attempts: u32, initial_delay_ms: u64, max_delay_ms: u64,
+    max_attempts: Option<u64>, initial_delay_ms: u64, max_delay_ms: u64,
     statuses: Vec<u16>, transport_errors: bool, rules: Vec<RetryRule>,
 });
-wire_struct!(retry_rule, RetryRule, "agent.retry_rule", {
+wire_struct!(retry_rule, RetryRule, "agent.retry_rule", version = 2, {
     id: String, http_status: Option<Vec<u16>>, code: Option<Vec<String>>,
-    message_regex: Option<String>, max_attempts: Option<u32>,
+    message_regex: Option<String>, max_attempts: Option<Option<u64>>,
     initial_delay_ms: Option<u64>, max_delay_ms: Option<u64>,
 });
 wire_struct!(model_timeouts, ModelTimeouts, "agent.model_timeouts", {

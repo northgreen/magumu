@@ -5,6 +5,7 @@ use magumu_orchestration::*;
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
 
 async fn read(socket: &mut tokio::net::TcpStream) -> (String, Value) {
     let mut bytes = Vec::new();
@@ -132,7 +133,11 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
         _ => panic!("意外重放聊天请求"),
     }
 }
-async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
+async fn serve(
+    listener: tokio::net::TcpListener,
+    counter: Rc<Cell<u32>>,
+    pending: mpsc::Sender<oneshot::Sender<()>>,
+) {
     let mut chat = 0;
     for _ in 0..8 {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -142,8 +147,10 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
             "/embeddings" => {
                 assert_eq!(request["model"], "embedding-local");
                 assert!(request.get("messages").is_none());
-                // 真正挂起HTTP时，Actor的snapshot输入仍须持续得到响应。
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                // 完整请求已到达；测试完成snapshot后才允许写响应头及正文。
+                let (release, released) = oneshot::channel();
+                pending.send(release).await.unwrap();
+                released.await.expect("snapshot验证后必须释放embedding响应");
                 let body = json!({
                     "model": "embedding-local",
                     "data": [{
@@ -171,7 +178,11 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
                 let frame = json!({
                     "choices": [{
                         "delta": delta,
-                        "finish_reason": if matches!(chat, 1 | 2 | 4) { "tool_calls" } else { "stop" },
+                        "finish_reason": if matches!(chat, 1 | 2 | 4) {
+                            "tool_calls"
+                        } else {
+                            "stop"
+                        },
                     }],
                     "usage": {
                         "prompt_tokens": 30,
@@ -231,19 +242,25 @@ fn configuration(base: &str) -> AgentSettings {
     // 配置经真正的严格磁盘格式解析入口，不只验证程序内构造。
     AgentSettings::parse(&serde_json::to_string(&config).unwrap()).unwrap()
 }
-async fn until_complete(client: &Client, turn: Id) -> u32 {
+/// 每个通知对应尚未释放的真实HTTP响应，snapshot完成后才交回释放权。
+async fn snapshot_while_pending(
+    client: Client,
+    mut pending: mpsc::Receiver<oneshot::Sender<()>>,
+) -> u32 {
     let mut responses = 0;
-    loop {
-        let snapshot = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
-            client.snapshot(),
-        )
-        .await
-        .expect("在途语义HTTP不能阻塞Actor")
-        .unwrap();
+    while let Some(release) = pending.recv().await {
+        client.snapshot().await.unwrap();
         responses += 1;
+        release.send(()).expect("embedding服务端必须仍在等待释放");
+    }
+    responses
+}
+
+async fn until_complete(client: &Client, turn: Id) {
+    loop {
+        let snapshot = client.snapshot().await.unwrap();
         if snapshot.turns[&turn].execution.state == TaskState::Completed {
-            return responses;
+            return;
         }
         assert_ne!(
             snapshot.turns[&turn].execution.state,
@@ -256,9 +273,12 @@ async fn until_complete(client: &Client, turn: Id) -> u32 {
 }
 #[tokio::test]
 async fn application_semantic_search_keeps_actor_responsive() {
-    tokio::task::LocalSet::new()
-        .run_until(check_application())
-        .await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::task::LocalSet::new().run_until(check_application()),
+    )
+    .await
+    .expect("语义HTTP握手、Actor执行及回收必须在总时限内完成");
 }
 async fn check_application() {
     // 准备：唯一临时库与本地监听器，不访问用户状态或真实凭据。
@@ -266,7 +286,9 @@ async fn check_application() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Rc::new(Cell::new(0));
-    let server = tokio::task::spawn_local(serve(listener, seen.clone()));
+    let (pending, pending_requests) = mpsc::channel(1);
+    let server =
+        tokio::task::spawn_local(serve(listener, seen.clone(), pending));
     let config = configuration(&base);
     let runtime = KnowledgeRuntime::open(
         &root.path().join("knowledge.sqlite3"),
@@ -292,6 +314,10 @@ async fn check_application() {
         runtime.clone(),
     )
     .unwrap();
+    let pending_snapshots = tokio::task::spawn_local(snapshot_while_pending(
+        client.clone(),
+        pending_requests,
+    ));
     let background = KnowledgeBackground::start(
         runtime.clone(),
         client.clone(),
@@ -355,13 +381,7 @@ async fn check_application() {
         .unwrap();
 
     // 断言：实际聊天请求携带语义证据；在途embedding时Actor仍响应输入。
-    let responses = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        until_complete(&client, turn),
-    )
-    .await
-    .unwrap();
-    assert!(responses > 5);
+    until_complete(&client, turn).await;
     let snapshot = client.snapshot().await.unwrap();
     assert!(
         snapshot
@@ -373,6 +393,10 @@ async fn check_application() {
     assert!(session.recovery.hidden(3));
     assert_eq!(runtime.status().unwrap().spending.recorded_input_tokens, 13);
     server.await.unwrap();
+    assert!(
+        pending_snapshots.await.unwrap() > 0,
+        "必须观察到在途语义HTTP"
+    );
 
     // 回收：先停止知识后台，再排空业务与所有组件调用端点。
     background.shutdown().await.unwrap();

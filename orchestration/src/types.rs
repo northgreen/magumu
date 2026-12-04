@@ -515,6 +515,9 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 显式任务生命周期扩展，旧存档缺失时保持旧调度规则。
+    #[serde(default)]
+    pub task_metadata: BTreeMap<Id, crate::TaskMetadata>,
     /// 内部子域的执行记录，与用户显式业务 Task 目录分离。
     #[serde(default)]
     pub internal_executions: BTreeMap<Id, Execution>,
@@ -683,6 +686,30 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 仅分配执行者，等待显式开始。
+    AssignTask { task: Id, agent: Id, revision: u64 },
+    /// 开始已分配任务。
+    StartAssignedTask { task: Id, revision: u64 },
+    /// 原子替换前置依赖。
+    SetTaskDependencies {
+        task: Id,
+        revision: u64,
+        dependencies: Vec<Id>,
+    },
+    /// 原子发布等价子图，依赖使用批次内索引。
+    SplitTask {
+        task: Id,
+        revision: u64,
+        nodes: Vec<crate::TaskSplitNode>,
+    },
+    /// 带明确原因停止任务。
+    StopTask {
+        task: Id,
+        revision: u64,
+        blocked: bool,
+        reason: String,
+        evidence: String,
+    },
     /// 在当前 Agent 创建并分配显式任务；预算在接受边缘冻结。
     StartTask {
         /// 执行者。
@@ -1002,6 +1029,11 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::AssignTask { .. } => "AssignTask",
+            Self::StartAssignedTask { .. } => "StartAssignedTask",
+            Self::SetTaskDependencies { .. } => "SetTaskDependencies",
+            Self::SplitTask { .. } => "SplitTask",
+            Self::StopTask { .. } => "StopTask",
             Self::StartTask { .. } => "StartTask",
             Self::SendMessage { .. } => "SendMessage",
             Self::ApproveCapability { .. } => "ApproveCapability",

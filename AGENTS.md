@@ -93,6 +93,7 @@ cargo run -p magumu -- --memory
 - 模型与工具领域：`model/AGENTS.md`、`tools-provider/AGENTS.md`
 - 外围业务协议：`doc/agent/PROTOCOL.md`，源码所有者为 `orchestration/`
 - TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.md`
+- 任务图与审查操作：`doc/tui/TASKS.md`
 - 组合内核：`core/AGENTS.md`、`compat/README.md`、`doc/compat/COMPONENTS.md`
 - 动态模块：`compat-native/AGENTS.md`、`doc/compat-native/WIRE.md`
 - 项目知识：`knowledge/AGENTS.md`

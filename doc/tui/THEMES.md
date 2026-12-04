@@ -17,6 +17,10 @@
 
 ## 宿主配置入口
 
+命令面板使用 `command.surface` 与 `command.input`，运行反馈使用
+`execution.feedback`。这些组沿 Appearance 的同一覆盖入口解析。
+默认面板采用深色背景，以区分输入列、候选和底层内容。
+
 宿主通过 `DesktopSession::appearance()` 取得可信原生入口，并调用 `Appearance::configure(expected_revision, ThemeSettings)`。配置与命令汇入同一个权威。
 
 应用严格配置的 `theme` 字段采用以下结构，经具名展示装配调用该入口：

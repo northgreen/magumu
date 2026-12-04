@@ -134,8 +134,8 @@ impl Adapter {
                         return Err(error);
                     }
                 }
-                complete |=
-                    call.tool == "task_complete" && reply.output.is_ok();
+                complete |= crate::task_tools::is_exit(&call.tool)
+                    && reply.output.is_ok();
             }
             return Ok(complete);
         }
@@ -148,15 +148,27 @@ impl Adapter {
         if !matches!(self.worker.subject, ExecutionSubject::Task(_)) {
             return Ok(true);
         }
+        let prepared = self.prepared()?;
+        let exit = if prepared
+            .request
+            .tools
+            .iter()
+            .any(|tool| tool.name == "task_review")
+        {
+            "task_review"
+        } else {
+            "task_complete"
+        };
         self.worker
             .send(WorkerEvent::Messages {
                 run: self.worker.run,
                 messages: vec![Message::text(
                     "user",
                     format!(
-                        "当前显式 Task {} 尚未提交执行完成协议。\
-                 请继续处理任务与验收标准；完成后单独调用 task_complete。\
-                 自然语言声明仅为正文。后续模型请求仍受持久预算约束。",
+                        "当前显式 Task {} 尚未提交退出协议。\
+                 请继续处理任务与验收标准，完成后单独调用 {exit}；\
+                 遇到明确阻塞或失败时单独调用 task_stop。\
+                 自然语言声明仅为正文，后续请求继续受持久预算约束。",
                         self.worker.task,
                     ),
                 )],

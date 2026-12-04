@@ -1488,7 +1488,9 @@ impl Engine {
                     completion.run == run && completion.lease == execution.lease
                 })
         });
-        let result = if control.cancel.is_cancelled() && !completed {
+        let result = if completed && matches!(result, Err(Error::Cancelled)) {
+            Ok(())
+        } else if control.cancel.is_cancelled() && !completed {
             Err(Error::Cancelled)
         } else {
             result
@@ -1538,10 +1540,14 @@ impl Engine {
             domain.drained = true;
         }
         let t = self.snapshot.execution_mut(task).unwrap();
+        // 用户取消优先于暂停、影子子图和停止理由的排空投影。
+        let explicitly_cancelled = t.state == TaskState::Cancelling
+            && !control.pause
+            && control.handoff.is_none();
         t.result = Some(text);
         t.error = result.clone().err();
         t.revision += 1;
-        t.state = if control.pause {
+        t.state = if control.pause && !completed {
             TaskState::Paused
         } else {
             match result {
@@ -1551,6 +1557,36 @@ impl Engine {
                 Err(_) => TaskState::Failed,
             }
         };
+        if let Some(metadata) = self.snapshot.task_metadata(task)
+            && !explicitly_cancelled
+        {
+            let state = if completed {
+                None
+            } else if metadata.paused {
+                Some(TaskState::Paused)
+            } else if !metadata.split_children.is_empty()
+                && !metadata.integrating
+            {
+                Some(TaskState::Blocked)
+            } else {
+                metadata.stop.as_ref().map(|stop| {
+                    if stop.blocked {
+                        TaskState::Blocked
+                    } else {
+                        TaskState::Failed
+                    }
+                })
+            };
+            if let Some(state) = state {
+                self.snapshot.execution_mut(task).unwrap().state = state;
+                if self.snapshot.task_metadata(task).is_some_and(|m| {
+                    !m.split_children.is_empty() && !m.integrating
+                }) {
+                    self.snapshot.execution_mut(task).unwrap().error = None;
+                }
+            }
+        }
+        self.finish_task_review(task, run);
         for i in self
             .snapshot
             .interactions

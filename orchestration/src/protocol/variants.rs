@@ -77,11 +77,17 @@ records [
     Language { backend: String, message: String },
 ]);
 identity_field!(FileFailure);
-wire_enum!(command, Command, "agent.command", version = 8,
+wire_enum!(command, Command, "agent.command", version = 9,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [
+    AssignTask { task: Id, agent: Id, revision: u64 },
+    StartAssignedTask { task: Id, revision: u64 },
+    SetTaskDependencies { task: Id, revision: u64, dependencies: Vec<Id> },
+    SplitTask { task: Id, revision: u64, nodes: Vec<TaskSplitNode> },
+    StopTask { task: Id, revision: u64, blocked: bool,
+        reason: String, evidence: String },
     StartTask { agent: Id, title: String, acceptance: String,
         budget: TaskBudget, blocks: Vec<ContentBlock> },
     SendMessage { agent: Id, text: String, blocks: Vec<ContentBlock> },

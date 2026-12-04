@@ -8,7 +8,7 @@ const INK: &str = "ui.text";
 const ACCENT: &str = "ui.accent";
 const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
-use magumu_orchestration::{Id, RunState, TaskState};
+use magumu_orchestration::{Id, RunState};
 mod chrome;
 mod context_meter;
 mod conversation;
@@ -85,6 +85,7 @@ pub(crate) struct ContentItem {
     pub text: String,
     pub style: Style,
     pub target: Option<crate::workspace::buffers::Target>,
+    pub task_node: Option<std::sync::Arc<crate::task_graph::Node>>,
 }
 #[derive(Default)]
 pub(crate) struct HistoryLines {
@@ -218,6 +219,7 @@ impl ContentItem {
             text,
             style: Style::default(),
             target: None,
+            task_node: None,
         }
     }
     pub fn style(mut self, style: Style) -> Self {
@@ -297,40 +299,12 @@ pub(crate) fn build(
                 pages: vec![],
             }
         }
-        BufferKind::Tasks => {
-            let items = ui
-                .snapshot
-                .tasks
-                .values()
-                .map(|t| {
-                    let color = match t.state {
-                        TaskState::Failed | TaskState::Interrupted => {
-                            "diagnostic.error"
-                        }
-                        TaskState::AwaitingInput
-                        | TaskState::AwaitingReview => "diagnostic.warning",
-                        TaskState::Completed => ACCENT,
-                        _ => INK,
-                    };
-                    ContentItem::new(safe(&format!(
-                        "#{} {:?} · agent {:?} · v{}\n{}\n验收：{}",
-                        t.id,
-                        t.state,
-                        t.assigned,
-                        t.revision,
-                        t.title,
-                        t.acceptance
-                    )))
-                    .style(Style::group(color))
-                })
-                .collect();
-            Projection {
-                blocks: vec![],
-                lines: vec![],
-                items,
-                pages: vec![],
-            }
-        }
+        BufferKind::Tasks => Projection {
+            blocks: vec![],
+            lines: vec![],
+            items: crate::task_graph::items(&ui.snapshot),
+            pages: vec![],
+        },
         BufferKind::Inbox => {
             let pending = ui
                 .snapshot

@@ -3,6 +3,7 @@ use magumu_orchestration::{
     discovery::{self, cache},
     *,
 };
+use proptest::prelude::*;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::{
@@ -96,6 +97,103 @@ async fn application(provider: &ProviderConfig) -> Application {
 }
 async fn close(application: &Application) {
     application.shutdown().await.unwrap();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4))]
+
+    #[test]
+    fn discovery_rule_limit_overrides_the_opposite_policy(
+        failures in 11usize..15,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(async {
+                for limited_rule in [false, true] {
+                    let listener = TcpListener::bind("127.0.0.1:0")
+                        .await.unwrap();
+                    let mut provider = provider(
+                        listener.local_addr().unwrap(),
+                    );
+                    provider.retry = serde_json::from_value(json!({
+                        "max_attempts": if limited_rule {
+                            serde_json::Value::Null
+                        } else { json!(1) },
+                        "initial_delay_ms": 1,
+                        "max_delay_ms": 5,
+                        "rules": [{
+                            "id": "discovery-limit",
+                            "http_status": [429],
+                            "max_attempts": if limited_rule {
+                                json!(1)
+                            } else { serde_json::Value::Null },
+                        }],
+                    })).unwrap();
+                    let application = application(&provider).await;
+                    let mut replies = vec![
+                        (429, "{}".into(), "Retry-After: 0\r\n"); failures
+                    ];
+                    replies.push((200, json!({
+                        "data": [{"id": "recovered"}]
+                    }).to_string(), ""));
+                    let server = serve(listener, replies);
+                    let result = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        discovery::refresh(&application, &provider,
+                            CancellationToken::new()),
+                    ).await.unwrap();
+                    if limited_rule {
+                        assert!(matches!(result,
+                            Err(Error::ModelHttp { status: 429, .. })));
+                        assert_eq!(server.requests.borrow().len(), 1);
+                    } else {
+                        assert_eq!(result.unwrap().models[0].id,
+                            "recovered");
+                        assert_eq!(server.requests.borrow().len(),
+                            failures + 1);
+                    }
+                    close(&application).await;
+                    assert_eq!(application.executor().live_endpoints(), 0);
+                }
+            }));
+    }
+
+    #[test]
+    fn unlimited_discovery_survives_more_than_ten_failures(
+        failures in 11usize..15,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(async {
+                let listener = TcpListener::bind("127.0.0.1:0")
+                    .await.unwrap();
+                let mut provider = provider(listener.local_addr().unwrap());
+                provider.retry.max_attempts = None;
+                let application = application(&provider).await;
+                let directory = tempfile::tempdir().unwrap();
+                let mut replies = vec![
+                    (429, "{}".into(), "Retry-After: 0\r\n"); failures
+                ];
+                replies.push((
+                    200, json!({"data": [{"id": "recovered"}]}).to_string(),
+                    "",
+                ));
+                let server = serve(listener, replies);
+                let snapshot = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    cache::refresh(
+                        &application, directory.path(), &provider,
+                        CancellationToken::new(),
+                    ),
+                ).await.unwrap().unwrap();
+                assert_eq!(snapshot.candidates.models[0].id, "recovered");
+                assert_eq!(server.requests.borrow().len(), failures + 1);
+                close(&application).await;
+                assert_eq!(application.executor().live_endpoints(), 0);
+            }));
+    }
 }
 
 #[tokio::test]

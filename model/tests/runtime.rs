@@ -246,7 +246,7 @@ async fn response_header_timeout_preserves_explicit_phase() {
             });
             let mut settings = provider(endpoint, false);
             settings.timeouts.response_headers_ms = Some(10);
-            settings.retry.max_attempts = 1;
+            settings.retry.max_attempts = Some(1);
             let harness = Harness::new(settings).await;
             let error = harness
                 .generate(request(root.path().display().to_string()))

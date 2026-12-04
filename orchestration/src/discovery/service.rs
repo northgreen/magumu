@@ -96,7 +96,7 @@ async fn refresh_in_scope(
     let observer = Rc::new(Observer(stop.clone()))
         .export(&application.executor(), scope.context())
         .map_err(bridge)?;
-    let mut attempt = 1;
+    let mut attempt = 1u64;
     let policy = magumu_model::retry::CompiledPolicy::new(
         &provider.retry.clone().into(),
     )?;
@@ -109,7 +109,8 @@ async fn refresh_in_scope(
         )
         .await?;
         let mut correlation = crate::network_audit::correlation();
-        correlation.attempt = attempt;
+        // 审计 wire 保留 u32，策略按完整 u64 次数裁决。
+        correlation.attempt = attempt.min(u64::from(u32::MAX)) as u32;
         let result = crate::network_audit::correlate(
             correlation,
             client.discover(
@@ -132,10 +133,15 @@ async fn refresh_in_scope(
         let Some(failure) = failure else {
             break result;
         };
+        // 发现与生成共用首条命中规则，次数和退避均使用所选策略。
         let Some(decision) = policy.select(&failure, false) else {
             break result;
         };
-        if attempt >= decision.policy.max_attempts {
+        if decision
+            .policy
+            .max_attempts
+            .is_some_and(|max| attempt >= max)
+        {
             break result;
         }
         let delay =
@@ -145,7 +151,7 @@ async fn refresh_in_scope(
             _ = stop.cancelled() => break Err(Error::Cancelled),
             _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
         }
-        attempt += 1;
+        attempt = attempt.saturating_add(1);
     };
     // 每个 CancellationService 的长等待在外层 Scope.close 前被显式唤醒。
     drop(guard);

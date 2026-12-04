@@ -153,6 +153,7 @@ async fn explicit_cancel_overrides_pending_pause_and_handoff() {
                         assert_eq!(s.tasks[&t].assigned, Some(a));
                         assert_eq!(s.tasks[&t].attempts.len(), 1);
                         assert!(s.agents[&b].current.is_none());
+                        assert!(!s.task_metadata(t).unwrap().paused);
                         break;
                     }
                     let _ = events.recv().await;

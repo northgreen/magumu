@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 49cf91f8a787812acc6d139e336c7fbe3fa18caacce2134d4e1ca1b055e1c8ff # shrinks to name = "aa"
+cc 465e867b0f1524e52b8d19b8e45275ab542cdbf8aca06d04516701eae8676e5a # shrinks to name = "a_"
+cc 3adb5bf80163f341137b0acf34234ce74d87d10f15d1a6728e2925ad24354ba0 # shrinks to name = "b4____3p_z_2"

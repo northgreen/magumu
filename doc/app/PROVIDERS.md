@@ -225,7 +225,15 @@ Chat Completions 与 Responses 每次 HTTP 请求（含重试）均使用独立 
 
 max_concurrent默认4，约束同一Provider所有模型的实际生成尝试。max_per_model仍是单模型调度/宿主上限，不能替代Provider共享配额
 
-retry默认max_attempts=1，即重试0次。次数包含首次，最多10次；默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。可选rules按HTTP状态、结构化供应商code和message正则进行AND匹配，依次首条命中，未命中沿用默认策略；HTTP 401/403与本地配置/参数/权限/协议/取消/回收错误保持硬边界。规则允许显式选择400–599中的其他状态，配置与例子见[Provider重试规则](PROVIDER_RETRY.md)。transport_errors显式开启后才允许无已发布事件的ModelTransport失败重试，本地配置触发的ModelTimeout不属于此项
+retry 默认 max_attempts=1，即重试 0 次。次数包含首次，支持 `u64` 可表示的
+正整数，`null` 表示无限。rules 内同名字段省略时继承默认策略，显式 `null`
+表示无限。默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。
+可选 rules 按 HTTP 状态、结构化供应商 code 和 message 正则进行 AND 匹配，
+依次首条命中，未命中沿用默认策略；HTTP 401/403 与本地配置/参数/权限/协议/
+取消/回收错误保持硬边界。规则允许显式选择400–599中的其他状态，配置与例子见
+[Provider重试规则](PROVIDER_RETRY.md)。transport_errors 显式开启后才允许
+首事件前的 ModelTransport 失败重试，本地配置触发的 ModelTimeout 单独处理。
+无限重试沿用任务预算和取消边界。
 
 第 n 次失败后的基准延迟为 `min(initial_delay_ms × 2^min(n-1,16), max_delay_ms)`，再加 `0..=基准/4` 毫秒时钟抖动，最终仍截到 `max_delay_ms`。合法 Retry-After 秒数或 HTTP 日期优先，直接截到最大延迟且不加抖动；0 和已过期日期表示立即重试，无效值回退指数策略
 

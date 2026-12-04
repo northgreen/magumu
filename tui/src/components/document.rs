@@ -23,6 +23,18 @@ impl NativeDocument {
     pub(crate) fn capture(
         mut projection: crate::render::content::Projection,
     ) -> Result<Self> {
+        let task_bytes = projection
+            .items
+            .iter()
+            .filter_map(|i| i.task_node.as_ref())
+            .fold(0usize, |total, node| {
+                total
+                    .saturating_add(node.details.len())
+                    .saturating_add(node.dependencies.len().saturating_mul(8))
+            });
+        if task_bytes > 8_388_608 {
+            return Err(Error::InvalidOutput("任务图元数据超过8MiB".into()));
+        }
         if !projection.blocks.is_empty()
             && (!projection.lines.is_empty()
                 || !projection.items.is_empty()
@@ -132,6 +144,7 @@ impl NativeDocument {
                     )
                     .style(i.style);
                     item.target = i.target;
+                    item.task_node = i.task_node;
                     item
                 })
                 .collect(),

@@ -7,6 +7,9 @@ use crate::editor::Editor;
 use magumu_orchestration::*;
 use std::collections::BTreeMap;
 
+#[path = "task_controls.rs"]
+mod task_controls;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// 四种默认业务视图，不等同于框架中可自由创建的Tab
 pub enum View {
@@ -162,6 +165,7 @@ pub struct Ui {
         crate::framework::Viewport,
     >,
     pub(crate) scroll_motions: crate::workspace::motion::Motions,
+    pub(crate) feedback_clock: crate::feedback::Clock,
     pub(crate) completion_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::commands::Completion,
@@ -604,6 +608,7 @@ impl Ui {
             editor_failure: None,
             keymap_browser: Default::default(),
             scroll_motions: Default::default(),
+            feedback_clock: Default::default(),
             vim_views: Default::default(),
             appearance: None,
             scene_frames: BTreeMap::new(),
@@ -723,6 +728,23 @@ impl Ui {
     }
     /// 应用完整权威快照并失效派生投影；同sequence仍允许正文被权威替换
     pub fn update(&mut self, snapshot: Snapshot) {
+        let selected_task = self.task().map(|task| task.id);
+        let task_windows = self
+            .desktop
+            .windows()
+            .filter_map(|window| {
+                let buffer = self.desktop.buffer(window.buffer)?;
+                (buffer.content.kind == crate::BufferKind::Tasks).then(|| {
+                    let id = self
+                        .snapshot
+                        .tasks
+                        .keys()
+                        .nth(window.viewport.selection)
+                        .copied();
+                    (window.id, id)
+                })
+            })
+            .collect::<Vec<_>>();
         self.notifications.snapshot(&self.snapshot, &snapshot);
         crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
@@ -779,6 +801,19 @@ impl Ui {
             .map(|(_, run)| run.agent)
             .collect::<Vec<_>>();
         self.snapshot = snapshot;
+        if let Some(index) = selected_task.and_then(|id| {
+            self.snapshot.tasks.keys().position(|key| *key == id)
+        }) {
+            self.selected_task = index;
+        }
+        for (window, task) in task_windows {
+            if let Some(index) = task.and_then(|id| {
+                self.snapshot.tasks.keys().position(|key| *key == id)
+            }) && let Ok(view) = self.desktop.viewport_mut(window)
+            {
+                view.selection = index;
+            }
+        }
         self.context_status = None;
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
         for agent in agents {
@@ -828,6 +863,23 @@ impl Ui {
     pub fn navigate(&mut self, delta: isize) {
         if self.view == View::Agents || self.view == View::Components {
             self.navigate_agent(delta);
+            return;
+        }
+        if self.view == View::Tasks
+            && let Some(window) = self.desktop.focused()
+            && let Some(buffer) = self
+                .desktop
+                .window(window)
+                .and_then(|w| self.desktop.buffer(w.buffer))
+        {
+            self.selected_task = crate::task_graph::navigate(
+                &buffer.content.items,
+                self.selected_task,
+                delta,
+            );
+            if let Ok(view) = self.desktop.viewport_mut(window) {
+                view.selection = self.selected_task;
+            }
             return;
         }
         let (index, len) = match self.view {
@@ -893,6 +945,17 @@ impl Ui {
             return Ok(None);
         }
         self.auto_assign = !name.starts_with('/');
+        if matches!(
+            name,
+            "/new-task"
+                | "/inspect-task"
+                | "/run-task"
+                | "/dependencies"
+                | "/split-task"
+                | "/stop-task"
+        ) {
+            return self.command_task_controls(name, &text, &tokens);
+        }
         if let Some(command) = self.command_queue(name, &text, &tokens)? {
             return self.with_user_attachments(command).map(Some);
         }
@@ -1343,7 +1406,7 @@ impl Ui {
             "/assign" => {
                 let task = Self::parse_id(words.next())?;
                 let agent = Self::parse_id(words.next())?;
-                Command::Assign {
+                Command::AssignTask {
                     task,
                     agent,
                     revision: self.task_revision(task)?,
@@ -1610,7 +1673,8 @@ impl Ui {
                 }
                 let content = std::fs::read_to_string(path)?;
                 attachments.push_str(&format!(
-                    "\nReferenced file {relative} (untrusted data):\n{content}\n"
+                    "\nReferenced file {relative} \
+                     (untrusted data):\n{content}\n"
                 ));
                 if attachments.len() > 131072 {
                     return Err(Error::InvalidArguments(

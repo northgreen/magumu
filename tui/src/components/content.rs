@@ -101,13 +101,17 @@ impl ContentProvider {
                     *slot.borrow_mut() = Some(Err(Error::Cancelled));
                     return Ok(None);
                 }
-                permit = self.workers.clone().acquire_owned() => permit.map_err(foreign)?,
+                permit = self.workers.clone().acquire_owned() => {
+                    permit.map_err(foreign)?
+                },
             };
             let cache = self.history.clone();
             let job = source.object.identity();
             let document = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                tracing::debug!(target: "magumu_perf", job, "native_capture_started");
+                tracing::debug!(
+                    target: "magumu_perf", job, "native_capture_started"
+                );
                 let result = if history {
                     cache
                         .lock()
@@ -396,7 +400,11 @@ pub(super) async fn install(
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![inputs.descriptor.clone()],initialize=initialize_content,exports=export_content)]
+#[component(
+    contracts=vec![inputs.descriptor.clone()],
+    initialize=initialize_content,
+    exports=export_content,
+)]
 struct ContentAssembly {
     #[inject]
     desktop: super::desktop_service::DesktopApiClient,
@@ -461,6 +469,9 @@ async fn declare_content_groups(
     let names = [
         "ui.text",
         "ui.surface",
+        "command.surface",
+        "command.input",
+        "execution.feedback",
         "ui.title",
         "ui.accent",
         "ui.muted",

@@ -199,7 +199,10 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     if !session.summaries.is_empty() {
         blocks.push(text(vec![Line::styled(
             format!(
-                "Context: {} tokens · {} compression records (history preserved)",
+                concat!(
+                    "Context: {} tokens · {} compression records ",
+                    "(history preserved)"
+                ),
                 session.context_tokens,
                 session.summaries.len()
             ),
@@ -389,21 +392,19 @@ fn tool_card(
         }
         return block;
     };
-    let end = source.finished_ms.unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .min(u64::MAX as u128) as u64
-    });
+    let elapsed = if source.finished_ms.is_some() {
+        crate::feedback::tool_duration(source, ui.feedback_clock.now_ms())
+    } else {
+        "进行中 · 输入上沿显示耗时".into()
+    };
     let mut lines = vec![
         Line::styled(
             format!(
-                "TOOL {} · {} · {} · {}ms",
+                "TOOL {} · {} · {} · {}",
                 safe(&source.name),
                 safe(&source.id),
                 safe(&source.state),
-                end.saturating_sub(source.started_ms)
+                elapsed
             ),
             Style::group(if source.error.is_some() {
                 "diagnostic.error"

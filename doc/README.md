@@ -20,6 +20,7 @@
 
 **使用者**：根 README → [交互工作流](app/WORKFLOW.md) → [配置指南](app/CONFIGURATION.md)
 → 按需阅读 [Provider](app/PROVIDERS.md)、[Skills](app/SKILLS.md)、[MCP](app/MCP.md)。
+任务创建、分配、审查和影子拆分见[任务图与审查](tui/TASKS.md)。
 
 **新贡献者**：根 README → [ARCHITECTURE](overview/ARCHITECTURE.md) →
 [REPO_MAP](overview/REPO_MAP.md) → [CONTRIBUTING](CONTRIBUTING.md) →
@@ -81,7 +82,7 @@
 |---|---|---|
 | 应用 | [doc/app/](app/) | 配置、工作流、Provider、模型、MCP、ACP、Skills、工具、资源 |
 | 执行与编排专题 | [doc/agent/](agent/) | 上下文、权限、业务协议、任务、VCS、能力组；实现归 orchestration，模型审计归 model |
-| TUI | [doc/tui/](tui/) | 按键、场景、文档页、主题、协议、补全、Mermaid |
+| TUI | [doc/tui/](tui/) | 按键、场景、文档页、主题、协议、补全、任务图、Mermaid |
 | 组件 | [doc/compat/](compat/) | 组件声明与装配、Rust 双部署、可移植值 |
 | 原生模块 | [doc/compat-native/WIRE.md](compat-native/WIRE.md) | C ABI、消息格式与生命周期 |
 | MCP | [doc/mcp/OAUTH.md](mcp/OAUTH.md) | MCP OAuth 配置与授权 |

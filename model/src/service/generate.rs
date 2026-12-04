@@ -53,7 +53,10 @@ impl Bound {
         .map_err(CallFailure::managed)?;
         let mut failures = Vec::new();
         let mut logical = None;
-        for ordinal in 1..=10 {
+        let mut attempt = 1u64;
+        loop {
+            // 稳定审计和准入 wire 保留 u32；策略计数独立使用 u64。
+            let ordinal = attempt.min(u64::from(u32::MAX)) as u32;
             if cancel.is_cancelled() {
                 return Err(CallFailure::cancelled());
             }
@@ -124,16 +127,16 @@ impl Bound {
             let Err(error) = result.result else {
                 return Ok(());
             };
-            failures.push(crate::failover::AttemptFailure::from_error(&error));
+            record_failure(&mut failures, &error);
             let decision = entry.retry.select(&error, result.published);
-            let scheduled = decision
-                .as_ref()
-                .is_some_and(|decision| ordinal < decision.policy.max_attempts);
+            let scheduled = decision.as_ref().is_some_and(|decision| {
+                decision.policy.max_attempts.is_none_or(|max| attempt < max)
+            });
             let delay = decision
                 .as_ref()
                 .filter(|_| scheduled)
                 .map_or(0, |decision| {
-                    retry_delay(&error, decision.policy, ordinal)
+                    retry_delay(&error, decision.policy, attempt)
                 });
             if let Some(client) = &self.catalog.audit {
                 client
@@ -174,8 +177,8 @@ impl Bound {
                     std::time::Duration::from_millis(delay),
                 ) => {},
             }
+            attempt = attempt.saturating_add(1);
         }
-        unreachable!("配置边界限制尝试次数")
     }
     async fn attempt(
         &self,
@@ -233,10 +236,20 @@ pub(super) fn exhausted(
     }
     error
 }
+/// 长寿请求保留有界诊断，同时保留每一种影响 failover 的分类。
+pub(super) fn record_failure(
+    failures: &mut Vec<crate::failover::AttemptFailure>,
+    error: &Error,
+) {
+    let summary = crate::failover::AttemptFailure::from_error(error);
+    if failures.len() < 10 || !failures.contains(&summary) {
+        failures.push(summary);
+    }
+}
 pub(super) fn retry_delay(
     error: &Error,
     policy: &crate::RetryPolicy,
-    attempt: u32,
+    attempt: u64,
 ) -> u64 {
     crate::retry::delay(error, policy, attempt)
 }

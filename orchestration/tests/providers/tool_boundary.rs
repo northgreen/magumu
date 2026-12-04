@@ -200,7 +200,7 @@ async fn scenario(failover: bool) {
             .unwrap()
             .model = "gpt-4.1".into();
         providers[0].retry.rules.clear();
-        providers[0].retry.max_attempts = 2;
+        providers[0].retry.max_attempts = Some(2);
         providers[0].retry.transport_errors = true;
         providers[0].retry.failover = vec!["backup/large".into()];
         providers[0].timeouts.response_headers_ms = Some(80);
