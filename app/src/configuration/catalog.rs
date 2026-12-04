@@ -272,7 +272,9 @@ impl Catalog {
         // 内置名称用于编辑器候选；开放字符串分支保留第三方工厂入口。
         let names: Vec<_> = self.adapters.keys().map(|(api, _)| api).collect();
         let definitions = &mut root["definitions"]["agent"]["definitions"];
-        let provider = &mut definitions["ProviderConfig"];
+        // 编辑器候选跟随发布类型的Schema身份，避免生成空的旧名称定义。
+        let provider_name = magumu_orchestration::ProviderConfig::schema_name();
+        let provider = &mut definitions[provider_name.as_ref()];
         provider["properties"]["adapter"]["anyOf"] = json!([
             {"enum": names},
             {"type": "string"}
@@ -505,6 +507,18 @@ fn relocate(value: &mut Value, prefix: &str) {
 #[cfg(test)]
 mod candidate_tests {
     use super::*;
+    #[test]
+    fn provider_candidates_keep_the_published_schema_identity() {
+        let catalog = Catalog::builtin().unwrap();
+        let schema = catalog.composed_schema();
+        let name = magumu_orchestration::ProviderConfig::schema_name();
+        let definitions = &schema["definitions"]["agent"]["definitions"];
+        let provider = definitions.get(name.as_ref()).unwrap();
+        assert!(provider["properties"]["adapter"]["description"].is_string());
+        assert!(provider["properties"]["adapter"]["anyOf"].is_array());
+        catalog.compile().unwrap();
+    }
+
     #[test]
     fn builtin_reuse_does_not_share_mutable_candidate_annotations() {
         let baseline = Catalog::builtin().unwrap().composed_schema();
