@@ -2,7 +2,9 @@
 use crate::{ContentBlock, Error, ImageRef, Result, capabilities::Handler};
 use composition_compat::{Bytes, component_interface, portable::CallContext};
 
+/// 单张图片允许的编码字节上限，单位为字节（8 MiB）。
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// 单次工具输出允许的内容块总数上限，图片与文字共用此配额。
 pub const MAX_IMAGES: usize = 8;
 
 /// 可信导入能力与只读能力分别授权。
@@ -47,9 +49,10 @@ impl Collector {
 
 /// 校验元数据的有界性，二进制核验在只读存储边缘完成。
 pub fn validate_image(image: &ImageRef) -> Result<()> {
-    if image.bytes == 0
-        || image.bytes > MAX_IMAGE_BYTES as u64
-        || image.source.len() > 1024
+    if image.bytes == 0 || image.bytes > MAX_IMAGE_BYTES as u64 {
+        return Err(invalid("图片大小无效或超限"));
+    }
+    if image.source.len() > 1024
         || !matches!(
             image.mime.as_str(),
             "image/png" | "image/jpeg" | "image/webp"
@@ -103,4 +106,40 @@ pub fn image_token_cost(image: &ImageRef) -> usize {
         .div_ceil(512)
         .saturating_mul((image.height as usize).div_ceil(512))
         .saturating_mul(1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn metadata_distinguishes_size_from_dimensions(
+            digest in "[a-f0-9]{64}", source in "[a-z]{1,32}",
+            oversized in (MAX_IMAGE_BYTES as u64 + 1)..u64::MAX,
+            bytes in 1u64..4096,
+        ) {
+            let mut image = ImageRef {
+                digest, source, mime: "image/png".into(),
+                width: 1, height: 1, bytes,
+            };
+            prop_assert!(validate_image(&image).is_ok());
+            for size in [0, oversized] {
+                image.bytes = size;
+                prop_assert!(matches!(
+                    validate_image(&image),
+                    Err(Error::InvalidArguments(message))
+                        if message.contains("大小")
+                ));
+            }
+            image.bytes = bytes;
+            image.width = 0;
+            prop_assert!(matches!(
+                validate_image(&image),
+                Err(Error::InvalidArguments(message))
+                    if message.contains("描述")
+            ));
+        }
+    }
 }
