@@ -107,6 +107,12 @@ incremental=false
                 except subprocess.TimeoutExpired:
                     os.killpg(build.pid, signal.SIGKILL)
                     build.wait()
+            # 私有目录回收前保留编译阶段证据，180秒业务门保持原样。
+            evidence = os.environ.get("MAGUMU_PRESENTATION_EVIDENCE")
+            if evidence:
+                output.flush()
+                destination = Path(evidence).with_suffix(f".{version}.build.log")
+                destination.write_bytes((directory / "build.log").read_bytes())
     assert build.returncode == 0, (directory / "build.log").read_text()
     assert hashlib.sha256(BINARY.read_bytes()).hexdigest() == host_digest
     return TARGET / "debug" / ("lib" + name + ".so")
