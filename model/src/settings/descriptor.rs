@@ -143,6 +143,12 @@ pub fn validate(
     provider: &ProviderSettings,
 ) -> Result<()> {
     descriptor.validate()?;
+    // 内置HTTP协议在离线装配时采用与真实连接相同的地址边界。
+    if matches!(provider.adapter.as_str(), OPENAI | RESPONSES)
+        && !crate::edge::model_endpoint(&provider.endpoint)
+    {
+        return Err(Error::Configuration("invalid model URL".into()));
+    }
     validate_value("model.options", &descriptor.options, &provider.options)?;
     crate::PromptCacheConfig::from_options(&provider.options)?
         .validate_responses(provider.adapter == RESPONSES)?;
