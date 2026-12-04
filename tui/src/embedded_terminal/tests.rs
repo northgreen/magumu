@@ -152,6 +152,35 @@ fn marker() -> String {
             .as_nanos()
     )
 }
+fn wait_child_pid(path: &std::path::Path, parent: u32) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let contents = std::fs::read_to_string(path).unwrap_or_default();
+        if let Some(pid) = contents
+            .strip_suffix('\n')
+            .and_then(|text| text.parse::<i32>().ok())
+            .filter(|pid| *pid > 1)
+        {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap_or_default();
+            let actual_parent = stat
+                .split_once(") ")
+                .and_then(|(_, tail)| tail.split_whitespace().nth(1))
+                .and_then(|value| value.parse::<u32>().ok());
+            let command = std::fs::read(format!("/proc/{pid}/cmdline"))
+                .unwrap_or_default();
+            if actual_parent == Some(parent) && command == b"sleep\x0060\x00" {
+                return pid;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for complete sleep child identity in {}: {contents:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 #[test]
 fn shell_input_resize_interrupt_and_process_cleanup() {
     let (changed, _) = tokio::sync::watch::channel(0);
@@ -176,15 +205,24 @@ fn shell_input_resize_interrupt_and_process_cleanup() {
     session.resize(31, 97).unwrap();
     session.write(b"stty size\r".to_vec()).unwrap();
     wait(&session, |s| s.contents().contains("31 97"));
-    session.write(b"sleep 60\r".to_vec()).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    let directory = tempfile::tempdir().unwrap();
+    let foreground_file = directory.path().join("foreground");
+    session
+        .write(
+            format!(
+                "sh -c 'printf \"%s\\n\" $$ > \"{}\"; exec sleep 60'\r",
+                foreground_file.display()
+            )
+            .into_bytes(),
+        )
+        .unwrap();
+    wait_child_pid(&foreground_file, pid);
     session.write(vec![3]).unwrap();
     let resumed = marker();
     session
         .write(format!("printf '{}\\n'\r", resumed).into_bytes())
         .unwrap();
     wait(&session, |s| s.contents().contains(&resumed));
-    let directory = tempfile::tempdir().unwrap();
     let child_file = directory.path().join("child");
     session
         .write(
@@ -192,16 +230,7 @@ fn shell_input_resize_interrupt_and_process_cleanup() {
                 .into_bytes(),
         )
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !child_file.exists() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let child: i32 = std::fs::read_to_string(&child_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let child = wait_child_pid(&child_file, pid);
     drop(session);
     // SAFETY: pid is the test child; signal 0 only probes existence.
     assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);

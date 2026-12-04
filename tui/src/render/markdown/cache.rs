@@ -16,6 +16,7 @@ pub(crate) struct Source {
 }
 struct Entry {
     source: Source,
+    generation: u64,
     blocks: Arc<Vec<NativeBlock>>,
     bytes: usize,
     mermaid: bool,
@@ -61,6 +62,12 @@ pub(crate) fn usage(owner: u64) -> (usize, usize, usize) {
     (entries, bytes, BUDGET)
 }
 impl Cache {
+    fn invalidate(&mut self) {
+        self.entries.clear();
+        self.pending.retain(|entry| entry.strong_count() > 0);
+        self.bytes = 0;
+        self.generation += 1;
+    }
     #[cfg(test)]
     fn find(&self, source: &str, live: bool) -> Option<Arc<Entry>> {
         self.find_owned(source, live, 0)
@@ -76,19 +83,48 @@ impl Cache {
             .cloned()
             .chain(self.pending.iter().filter_map(Weak::upgrade))
             .find(|entry| {
-                entry.source.owner == owner
+                entry.generation == self.generation
+                    && entry.source.owner == owner
                     && entry.source.live == live
                     && entry.source.text == source
             })
+    }
+    fn find_ready(
+        &self,
+        source: &str,
+        live: bool,
+        owner: u64,
+    ) -> Option<Arc<Entry>> {
+        self.find_owned(source, live, owner).or_else(|| {
+            self.pending
+                .iter()
+                .rev()
+                .filter_map(Weak::upgrade)
+                .find(|entry| {
+                    entry.source.owner == owner
+                        && entry.source.live == live
+                        && entry.source.text == source
+                })
+        })
     }
     fn insert(
         &mut self,
         source: Source,
         blocks: Vec<NativeBlock>,
     ) -> Arc<Entry> {
+        self.insert_at(source, blocks, self.generation)
+    }
+    fn insert_at(
+        &mut self,
+        source: Source,
+        blocks: Vec<NativeBlock>,
+        generation: u64,
+    ) -> Arc<Entry> {
         self.pending.retain(|entry| entry.strong_count() > 0);
         // 仅同一Run的旧活跃版本可被替换；前缀相同不意味着同一个流
-        if let Some(run) = source.run {
+        if let Some(run) = source.run
+            && generation == self.generation
+        {
             self.entries.retain(|entry| {
                 !(entry.source.live
                     && entry.source.run == Some(run)
@@ -103,13 +139,14 @@ impl Cache {
             + blocks.capacity() * std::mem::size_of::<NativeBlock>()
             + blocks.iter().map(block_bytes).sum::<usize>();
         let entry = Arc::new(Entry {
+            generation,
             mermaid: contains_mermaid(&source.text),
             source,
             blocks: blocks.into(),
             bytes,
         });
         self.pending.push(Arc::downgrade(&entry));
-        if bytes > BUDGET {
+        if bytes > BUDGET || generation != self.generation {
             return entry;
         }
         while self.entries.len() >= MAX_ENTRIES || self.bytes + bytes > BUDGET {
@@ -206,7 +243,7 @@ pub(crate) fn ready(
     if let Some(entry) = cache()
         .lock()
         .expect("markdown cache")
-        .find_owned(source, live, owner)
+        .find_ready(source, live, owner)
     {
         return entry.blocks.clone();
     }
@@ -239,13 +276,13 @@ pub(crate) async fn prepare_syntax(
     preparation: Option<crate::diagram::Preparation>,
     syntax: super::highlight::Snapshot,
 ) -> magumu_orchestration::Result<Prepared> {
-    let (entries, missing) = plan_sources(sources);
+    let (entries, missing, generation) = plan_sources(sources);
     if missing.is_empty() {
         return Ok(Prepared { _entries: entries });
     }
     tokio::task::spawn_blocking(move || {
         super::highlight::with_snapshot(syntax, || {
-            prepare_missing(entries, missing, preparation)
+            prepare_missing(entries, missing, preparation, generation)
         })
     })
     .await
@@ -265,7 +302,7 @@ pub(crate) async fn prepare_renderer(
     syntax: super::highlight::Snapshot,
 ) -> magumu_orchestration::Result<Prepared> {
     let generation = select_backend(backend);
-    let (entries, missing) = plan_sources(sources);
+    let (entries, missing, _) = plan_sources(sources);
     let texts = missing
         .iter()
         .map(|source| source.text.clone())
@@ -326,11 +363,8 @@ pub(crate) async fn prepare_renderer(
 pub(super) fn select_backend(backend: String) -> u64 {
     let mut cache = cache().lock().expect("markdown cache");
     if cache.backend != backend {
-        cache.entries.clear();
-        cache.pending.clear();
-        cache.bytes = 0;
         cache.backend = backend;
-        cache.generation += 1;
+        cache.invalidate();
     }
     cache.generation
 }
@@ -340,10 +374,7 @@ pub(crate) fn select_syntax(identity: &str) {
         return;
     }
     cache.syntax = identity.into();
-    cache.entries.clear();
-    cache.pending.clear();
-    cache.bytes = 0;
-    cache.generation += 1;
+    cache.invalidate();
 }
 fn closed_diagrams(texts: Vec<String>) -> std::collections::BTreeSet<String> {
     let mut sources = std::collections::BTreeSet::new();
@@ -377,10 +408,12 @@ fn closed_diagrams(texts: Vec<String>) -> std::collections::BTreeSet<String> {
     }
     sources
 }
-fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
+fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>, u64) {
     let mut entries = Vec::new();
+    let generation;
     let missing = {
         let mut cache = cache().lock().expect("markdown cache");
+        generation = cache.generation;
         cache.pending.retain(|entry| entry.strong_count() > 0);
         sources
             .into_iter()
@@ -396,19 +429,23 @@ fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
             })
             .collect::<Vec<_>>()
     };
-    (entries, missing)
+    (entries, missing, generation)
 }
 fn prepare_missing(
     mut entries: Vec<Arc<Entry>>,
     missing: Vec<Source>,
     preparation: Option<crate::diagram::Preparation>,
+    generation: u64,
 ) -> Prepared {
     for source in missing {
-        let found = cache().lock().expect("markdown cache").find_owned(
-            &source.text,
-            source.live,
-            source.owner,
-        );
+        let found = {
+            let cache = cache().lock().expect("markdown cache");
+            (cache.generation == generation)
+                .then(|| {
+                    cache.find_owned(&source.text, source.live, source.owner)
+                })
+                .flatten()
+        };
         if let Some(entry) = found {
             entries.push(entry);
             continue;
@@ -421,7 +458,8 @@ fn prepare_missing(
         {
             break;
         }
-        let entry = cache.insert(source, blocks);
+        // 迟到结果仅随原批次存活，不能冒用新提供者代次进入共享缓存。
+        let entry = cache.insert_at(source, blocks, generation);
         entries.push(entry);
     }
     Prepared { _entries: entries }
@@ -512,7 +550,9 @@ mod tests {
             live: true,
             run: Some(9876),
         };
-        let prepared = prepare_missing(Vec::new(), vec![stale], Some(old));
+        let generation = cache().lock().unwrap().generation;
+        let prepared =
+            prepare_missing(Vec::new(), vec![stale], Some(old), generation);
         assert!(prepared._entries.is_empty());
         assert!(
             cache()
@@ -679,6 +719,57 @@ mod tests {
         assert!(cache.find("large", false).is_none());
     }
 
+    #[test]
+    fn invalidation_keeps_held_batch_discoverable() {
+        let mut cache = Cache::default();
+        let text = "**leased markdown**";
+        let held = cache.insert(
+            Source {
+                owner: new_owner(),
+                text: text.into(),
+                live: false,
+                run: None,
+            },
+            render_mode(text, false),
+        );
+        cache.invalidate();
+        let owner = held.source.owner;
+        assert!(cache.find_owned(text, false, owner).is_none());
+        assert!(Arc::ptr_eq(
+            &held.blocks,
+            &cache.find_ready(text, false, owner).unwrap().blocks
+        ));
+        assert_eq!(*held.blocks, render_mode(text, false));
+        assert_eq!(cache.bytes, 0);
+        drop(held);
+        assert!(cache.find_ready(text, false, owner).is_none());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn stale_layout_is_lease_only_and_never_relabels_current_cache(
+            text in "[a-zA-Z中]{1,64}",
+            replacements in 1usize..8,
+        ) {
+            let mut cache = Cache::default();
+            let generation = cache.generation;
+            for _ in 0..replacements {
+                cache.invalidate();
+            }
+            let owner = new_owner();
+            let held = cache.insert_at(Source {
+                owner, text: text.clone(), live: false, run: None,
+            }, render_mode(&text, false), generation);
+            proptest::prop_assert_eq!(held.generation, generation);
+            proptest::prop_assert!(cache.entries.is_empty());
+            proptest::prop_assert_eq!(cache.bytes, 0);
+            proptest::prop_assert!(cache.find_owned(&text, false, owner).is_none());
+            proptest::prop_assert!(cache.find_ready(&text, false, owner).is_some());
+            drop(held);
+            proptest::prop_assert!(cache.find_ready(&text, false, owner).is_none());
+        }
+    }
+
     #[tokio::test]
     async fn preparation_preserves_final_markdown_when_batch_exceeds_resident_budget()
      {
@@ -697,6 +788,16 @@ mod tests {
             })
             .collect();
         let _batch = prepare(sources).await.unwrap();
+        assert_eq!(_batch._entries.len(), 40);
+        assert!(
+            _batch
+                ._entries
+                .iter()
+                .map(|entry| entry.bytes)
+                .sum::<usize>()
+                > BUDGET
+        );
+        assert!(cache().lock().unwrap().bytes <= BUDGET);
         for text in &texts {
             // 早期结果可能已经被缓存淘汰；仍显示完整语义样式，原文回退只用于解析失败
             assert_eq!(*ready(text, false, 0), render_mode(text, false));
