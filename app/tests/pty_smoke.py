@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
+import secrets
 import pyte
 import select
 import signal
@@ -21,6 +23,56 @@ from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
+
+
+def review_visible(lines, task):
+    """绑定选中节点及其详情，分别核对状态、修订和真实结果摘要。"""
+    header = rf"▸ #{task['id']} {re.escape(task['title'])}[ │]*$"
+    start = next(
+        (i for i, line in enumerate(lines) if re.search(header, line)), None
+    )
+    if start is None or not task.get("result"):
+        return False
+    end = next(
+        (
+            i for i in range(start + 1, len(lines))
+            if re.search(r"[▸●] #\d+ ", lines[i])
+        ),
+        len(lines),
+    )
+    details = "\n".join(lines[start:end])
+    summary = " ".join(task["result"].split())[:32].rstrip()
+    return (
+        "待审查 ·" in details
+        and re.search(rf"修订 v{task['revision']}\s*·", details) is not None
+        and f"结果：{summary}" in details
+    )
+
+
+def verify_review_projection():
+    """随机身份覆盖分行投影、过期修订与其他节点结果混入。"""
+    for _ in range(24):
+        task = {
+            "id": secrets.randbelow(1_000_000) + 1,
+            "title": secrets.token_hex(6),
+            "revision": secrets.randbelow(100) + 1,
+            "result": secrets.token_hex(24),
+        }
+        lines = [
+            f"▸ #{task['id']} {task['title']}",
+            "待审查 · Builder",
+            f"修订 v{task['revision']} · 父任务 None",
+            f"结果：{task['result']}",
+        ]
+        assert review_visible(lines, task)
+        for key in ("id", "title", "revision", "result"):
+            changed = {**task, key: "9" + str(task[key])}
+            assert not review_visible(lines, changed), key
+        assert not review_visible([lines[0], *lines[2:]], task)
+        other = f"● #{task['id'] + 1} other"
+        assert not review_visible([*lines[:3], other, lines[3]], task)
+        assert not review_visible([lines[0] + " extra", *lines[1:]], task)
+        assert not review_visible([other, lines[3], *lines[:3]], task)
 
 
 def run(panic=False):
@@ -230,18 +282,18 @@ def run(panic=False):
             until(lambda: b"Tasks" in visible_output(), "task view")
             task = next(iter(snapshot()["tasks"].values()))
             assert task["title"] == "inspect workspace", task
-            # 版本化操作必须基于真正显示的新结果，不能用已落盘的后台状态代替可见状态
+            assert task["state"] == "AwaitingReview", task
+            assert task["result"], task
+            # 直接读取终端单元格，按选中节点绑定分行展示的版本和结果。
             until(
-                lambda: any(
-                    "AwaitingReview" in line and f"v{task['revision']}" in line
-                    # 直接读取终端单元格，保留宽字续列；pyte.display 会对空续列取 char[0]。
-                    for line in (
-                        "".join(screen.buffer[y][x].data for x in range(screen.columns))
-                        for y in range(screen.lines)
-                    )
+                lambda: review_visible(
+                    visible_output().decode().splitlines(), task
                 ),
                 "latest review result visible before acceptance",
             )
+            current = snapshot()["tasks"][str(task["id"])]
+            assert current["state"] == "AwaitingReview", current
+            assert current["revision"] == task["revision"], current
             send(f"/accept {task['id']}\r")
             until(
                 lambda: any(
@@ -250,6 +302,9 @@ def run(panic=False):
                 ),
                 "task acceptance",
             )
+            accepted = snapshot()["tasks"][str(task["id"])]
+            assert accepted["state"] == "Completed", accepted
+            assert accepted["revision"] > task["revision"], accepted
             # Small and large resizes must not corrupt state or crash rendering.
             for rows, cols in [(8, 35), (35, 120)]:
                 fcntl.ioctl(
@@ -317,5 +372,6 @@ def run(panic=False):
 
 
 if __name__ == "__main__":
+    verify_review_projection()
     run()
     run(panic=True)

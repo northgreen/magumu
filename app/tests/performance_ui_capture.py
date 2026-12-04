@@ -129,6 +129,131 @@ orchestration/src/journal.rs appends, trims torn tails during recovery, and
             self.records_parsed += 1
 
 
+def vt_lines(screen):
+    """按捕获器原始单元格口径读取，保留宽字符的空续格语义。"""
+    return [
+        "".join(screen.buffer[y][x].data for x in range(screen.columns))
+        for y in range(screen.lines)
+    ]
+
+
+def input_region(screen, agents):
+    """按表头、预算和身份页脚解析短 ASCII 单行夹具草稿。"""
+    lines = vt_lines(screen)
+    tab = r"[●○] 输入 [1-9][0-9]*"
+    headers = [
+        (row, line) for row, line in enumerate(lines)
+        if re.fullmatch(rf"\s*{tab}(?: +{tab})* *", line)
+    ]
+    if len(headers) > 1 or (not headers and len(agents) != 1):
+        raise AssertionError("clear prerequisite: unique input header missing")
+    header = None
+    if headers:
+        header, text = headers[0]
+        selected = re.findall(r"● 输入 ([1-9][0-9]*)(?= |$)", text)
+        if len(selected) != 1:
+            raise AssertionError("clear prerequisite: selected editor ambiguous")
+        editor_id = selected[0]
+    else:
+        editor_id = next(iter(agents))
+    agent = agents.get(editor_id)
+    if agent is None:
+        raise AssertionError(
+            "clear prerequisite: editor absent from Journal"
+        )
+    footer = re.fullmatch(
+        rf"\s*\[([^\]]+)\] {re.escape(agent['name'])} +"
+        rf"{re.escape(agent['model'])} · thinking .*",
+        lines[-1],
+    )
+    if footer is None:
+        raise AssertionError(
+            "clear prerequisite: editor footer identity mismatch"
+        )
+    mode = footer.group(1)
+    if mode != "edit":
+        raise AssertionError("clear prerequisite: editor mode is not edit")
+    separator = None
+    status = None
+    identity_source = "selected_input_tab"
+    if header is None:
+        separator, status = single_input_boundary(lines, screen.columns, agent)
+        draft_start = status + 1
+        identity_source = "single_agent_footer"
+    else:
+        draft_start = header + 1
+    budgets = [
+        row for row in range(draft_start, len(lines))
+        if re.search(r"(?:^|\s)缓存 (?:—|[0-9])", lines[row])
+    ]
+    if len(budgets) != 1 or budgets[0] <= draft_start:
+        raise AssertionError(
+            "clear prerequisite: unique budget boundary missing"
+        )
+    budget = budgets[0]
+    rows = lines[draft_start:budget]
+    if any(line.strip() for line in rows[1:]):
+        raise AssertionError("clear prerequisite: multiline editor draft")
+    draft = rows[0].rstrip(" ")
+    cursor = screen.cursor
+    if cursor.y != draft_start:
+        raise AssertionError(
+            "clear prerequisite: cursor outside single draft row"
+        )
+    # 光标覆盖尾随空格的长度；贴边内容无法证明完整可见。
+    length = max(len(draft), cursor.x)
+    draft = rows[0][:length]
+    if length >= screen.columns - 1:
+        raise AssertionError("clear prerequisite: draft may be truncated")
+    if any(not 32 <= ord(char) <= 126 for char in draft):
+        raise AssertionError(
+            "clear prerequisite: draft is not printable ASCII"
+        )
+    return {
+        "editor_id": editor_id,
+        "mode": mode,
+        "draft": draft,
+        "layout": {
+            "header_row": header,
+            "identity_source": identity_source,
+            "separator_row": separator,
+            "status_row": status,
+            "draft_start_row": draft_start,
+            "draft_end_row_exclusive": budget,
+            "budget_row": budget,
+            "columns": screen.columns,
+            "rows": screen.lines,
+        },
+    }
+
+
+def single_input_boundary(lines, columns, agent):
+    """单 Agent 隐藏 tabs 时，以全宽输入分隔线和真实状态行定位。"""
+    separators = [
+        row for row, line in enumerate(lines)
+        if len(line) == columns and "┴" in line
+        and re.fullmatch(r"[─┴]+", line)
+    ]
+    if len(separators) != 1 or separators[0] + 2 >= len(lines):
+        raise AssertionError("clear prerequisite: unique input separator missing")
+    separator = separators[0]
+    model = re.escape(agent["model"])
+    workspace = re.escape(agent.get("workspace", ""))
+    name = re.escape(agent["name"])
+    idle = rf"\s*{name} · {model} · {workspace}\s*"
+    busy = (
+        rf"\s*[\u2800-\u28ff]\s+生成中\s+(?:·\s*)?"
+        rf"{model} · {workspace}\s*"
+    )
+    status = separator + 1
+    if not agent.get("workspace") or not (
+        re.fullmatch(idle, lines[status])
+        or re.fullmatch(busy, lines[status])
+    ):
+        raise AssertionError("clear prerequisite: single editor status mismatch")
+    return separator, status
+
+
 class Capture:
     """持有单进程、VT、原始字节和单调时钟；退出始终回收进程组。"""
 
@@ -222,10 +347,7 @@ class Capture:
         self.screen.resize(lines=rows, columns=columns)
 
     def visible(self):
-        return "\n".join(
-            "".join(self.screen.buffer[y][x].data for x in range(self.screen.columns))
-            for y in range(self.screen.lines)
-        )
+        return "\n".join(vt_lines(self.screen))
 
     def pump(self, timeout=0.01):
         now = time.monotonic_ns()
@@ -329,12 +451,108 @@ class Capture:
         self.send("\x1b[200~" + text + "\x1b[201~\r")
 
     def clear_input(self):
-        # Ctrl+U没有默认绑定；这里走明确的编辑器动作。
-        fence = "CLEAR" + uuid.uuid4().hex[:12]
-        self.send("\x17i\x1b[H" + "\x1b[3~" * 96 + fence)
-        self.until(lambda: fence in self.visible(), "clear fence")
-        self.send("\x1b[H" + "\x1b[3~" * len(fence))
-        self.until(lambda: fence not in self.visible(), "clear fence removed")
+        """独立审计编辑准备动作，measure 继续发送原始采样按键。"""
+        event = {
+            "start_ns": time.monotonic_ns(),
+            "editor_id": None,
+            "draft_length": None,
+            "mode": None,
+            "layout": None,
+            "sends": [],
+        }
+        try:
+            self.clear_send(event, "focus", "\x17i", 2)
+            self.until(
+                lambda: re.match(
+                    r"^\s*\[edit\] ", vt_lines(self.screen)[-1],
+                ) is not None,
+                "clear editor focus",
+            )
+            region = None
+
+            def complete_editor_frame():
+                nonlocal region
+                try:
+                    region = input_region(
+                        self.screen, self.snapshot().get("agents", {}),
+                    )
+                    return True
+                except AssertionError as error:
+                    if "cursor outside single draft row" not in str(error):
+                        raise
+                    # VT分片可能停在绘制临时光标处，完整身份边界仍须满足。
+                    return False
+
+            self.until(complete_editor_frame, "clear stable editor frame")
+            event.update(
+                editor_id=region["editor_id"],
+                draft_length=len(region["draft"]),
+                mode=region["mode"],
+                layout=region["layout"],
+            )
+            self.clear_region(event, region)
+            event["status"] = "pass"
+        except Exception as error:
+            event.update(
+                status="timeout" if isinstance(error, TimeoutError)
+                else "prerequisite_failed",
+                error_type=type(error).__name__,
+                error=str(error),
+                wait_details=getattr(error, "wait_details", None),
+            )
+            raise
+        finally:
+            event["completed_ns"] = time.monotonic_ns()
+            event["key_count"] = sum(s["key_count"] for s in event["sends"])
+            with (self.root / "clear-input.jsonl").open("a") as output:
+                output.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    def clear_send(self, event, stage, payload, key_count):
+        """记录准备动作发送时刻及逻辑按键数，粘贴计一次动作。"""
+        event["sends"].append({
+            "stage": stage,
+            "sent_ns": time.monotonic_ns(),
+            "key_count": key_count,
+            "byte_count": len(payload.encode()),
+        })
+        self.send(payload)
+
+    def clear_region(self, event, region):
+        """准确删除草稿，以一次粘贴的完整编辑区内容确认清空。"""
+        fence = "C" + uuid.uuid4().hex[:8]
+        length = len(region["draft"])
+        self.clear_send(
+            event, "draft_delete_and_fence",
+            "\x1b[H" + "\x1b[3~" * length
+            + "\x1b[200~" + fence + "\x1b[201~",
+            length + 2,
+        )
+        self.until(lambda: self.clear_matches(region, fence), "clear fence")
+        event["fence_observed_ns"] = time.monotonic_ns()
+        self.clear_send(
+            event, "fence_delete", "\x1b[H" + "\x1b[3~" * len(fence),
+            len(fence) + 1,
+        )
+        self.until(
+            lambda: self.clear_matches(region, ""), "clear fence removed",
+        )
+        event["empty_observed_ns"] = time.monotonic_ns()
+
+    def clear_matches(self, original, expected):
+        """核对同一输入身份和布局，再比较完整单行草稿。"""
+        try:
+            current = input_region(
+                self.screen, self.snapshot().get("agents", {}),
+            )
+        except AssertionError as error:
+            if "cursor outside single draft row" in str(error):
+                return False
+            raise
+        if current["editor_id"] != original["editor_id"]:
+            raise AssertionError("clear prerequisite: editor identity changed")
+        if current["layout"] != original["layout"]:
+            raise AssertionError("clear prerequisite: editor layout changed")
+        return current["draft"] == expected
 
     def snapshot(self):
         if not hasattr(self, "journal_observer"):
