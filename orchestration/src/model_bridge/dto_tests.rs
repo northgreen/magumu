@@ -147,6 +147,7 @@ async fn legacy_request_reaches_http_with_one_raw_reply_image_and_replay() {
         let store = AttachmentStore::new(root.path().join("attachments"));
         let app = Application::new();
         app.start().await.unwrap();
+        components::model_budget::install(&app, 1).await.unwrap();
         tool_provider::install(&app, root.path()).await;
         store.attach(&app).unwrap();
         let image = image::RgbaImage::new(4, 3);

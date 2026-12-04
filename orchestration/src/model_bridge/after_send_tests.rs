@@ -77,6 +77,7 @@ impl composition_compat::portable::CallBackend for ControlFault {
 #[derive(Default)]
 struct Probe {
     sends: Cell<usize>,
+    http_sends: Cell<usize>,
     active_attempts: Cell<usize>,
     cleanups: Cell<usize>,
     cancellation_seen: Cell<bool>,
@@ -89,6 +90,7 @@ struct Probe {
 
 struct AuditBackend {
     probe: Rc<Probe>,
+    http: Option<super::service::Backend>,
     await_cancel: bool,
     fail_cleanup: bool,
 }
@@ -111,7 +113,7 @@ impl AuditBackend {
     pub async fn generate(
         &self,
         caller: GuestContext,
-        _input: ModelRequest,
+        input: ModelRequest,
         observer: ObjectRef<crate::components::model::ModelObserver>,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         let probe = self.probe.clone();
@@ -122,16 +124,20 @@ impl AuditBackend {
         if self.await_cancel {
             crate::components::model::ModelObserverClient::new(
                 observer.object,
-                caller,
+                caller.clone(),
             )?
             .cancelled()
             .await?;
             probe.cancellation_seen.set(true);
         }
         probe.proceed.notified().await;
+        let result = match &self.http {
+            Some(http) => real_after_send(http, caller, input).await?,
+            None => Err(Error::NetworkAuditAfterSend),
+        };
         let fail_cleanup = self.fail_cleanup;
         Ok(TypedEffect::new(
-            Err(Error::NetworkAuditAfterSend),
+            result,
             Box::new(move |cleanup| {
                 Box::pin(async move {
                     assert!(cleanup.is_cleanup());
@@ -189,13 +195,18 @@ struct Fixture {
     context: CallContext,
     factory: ServiceRef<magumu_model::service::ProviderFactory>,
     backend: Object,
+    http_server: Option<HttpServer>,
     probe: Rc<Probe>,
     slots: Arc<Semaphore>,
     retries: Rc<Cell<usize>>,
 }
 
 impl Fixture {
-    async fn new(await_cancel: bool, fail_cleanup: bool) -> Self {
+    async fn new(
+        await_cancel: bool,
+        fail_cleanup: bool,
+        real_http: bool,
+    ) -> Self {
         let app = Application::new();
         app.start().await.unwrap();
         let slots = Arc::new(Semaphore::new(1));
@@ -235,8 +246,16 @@ impl Fixture {
             ServiceRef::new(context.publish(Rc::new(factory)).unwrap())
                 .unwrap();
         let probe = Rc::new(Probe::default());
+        let (http, http_server) = if real_http {
+            let (backend, server) =
+                http_backend(&app, &context, &owner, probe.clone()).await;
+            (Some(backend), Some(server))
+        } else {
+            (None, None)
+        };
         let backend = Rc::new(AuditBackend {
             probe: probe.clone(),
+            http,
             await_cancel,
             fail_cleanup,
         })
@@ -256,6 +275,7 @@ impl Fixture {
             context,
             factory,
             backend,
+            http_server,
             probe,
             slots,
             retries: Rc::new(Cell::new(0)),
@@ -321,7 +341,10 @@ impl Fixture {
         assert!(attempt.validate_installed().await.is_err());
     }
 
-    async fn close(self, fail_cleanup: bool) {
+    async fn close(mut self, fail_cleanup: bool) {
+        if let Some(server) = &mut self.http_server {
+            server.finish().await;
+        }
         let closed = self.owner.close().await;
         let shutdown = self.app.shutdown().await;
         if fail_cleanup {
@@ -361,7 +384,8 @@ async fn scenario(
     fail_cleanup: bool,
     fault: Option<&'static str>,
 ) {
-    let mut fixture = Fixture::new(await_cancel, fail_cleanup).await;
+    let mut fixture =
+        Fixture::new(await_cancel, fail_cleanup, fault.is_some()).await;
     let fault_hits = Rc::new(Cell::new(0));
     if let Some(method) = fault {
         fixture.context = CallContext::new(ControlFault {
@@ -393,6 +417,7 @@ async fn scenario(
         "AfterSend forbids retry sends"
     );
     assert_eq!(fixture.retries.get(), 0);
+    assert_eq!(fixture.probe.http_sends.get(), usize::from(fault.is_some()));
     assert_eq!(fault_hits.get(), usize::from(fault.is_some()));
     fixture.assert_drained(fail_cleanup).await;
 
@@ -406,7 +431,152 @@ async fn scenario(
     );
     assert_eq!(fixture.probe.sends.get(), 1);
     fixture.assert_drained(fail_cleanup).await;
+    // 请求拥有者在全部断言后撤销观察者，与ServiceModel收尾顺序一致。
+    cancel.cancel();
     fixture.close(fail_cleanup).await;
+}
+
+/// HTTP观察者的取消token归此调用所有，失败回收也唤醒已接受的等待。
+async fn real_after_send(
+    http: &super::service::Backend,
+    caller: GuestContext,
+    input: ModelRequest,
+) -> composition_compat::Result<Result<()>> {
+    let cancel = CancellationToken::new();
+    let _cancel_on_drop = cancel.clone().drop_guard();
+    let observer = Rc::new(AuditObserver {
+        cancel,
+        retries: Rc::new(Cell::new(0)),
+    })
+    .export(&http.executor, caller.clone())?;
+    let effect = http
+        .generate(caller, input, ObjectRef::new(observer)?)
+        .await?;
+    assert!(effect.undo.is_none());
+    effect.value
+}
+
+/// 测试中止时终止服务器；正常关闭等待真实任务回执后释放临时审计根。
+struct HttpServer {
+    task: tokio::task::JoinHandle<()>,
+    _root: tempfile::TempDir,
+}
+
+impl HttpServer {
+    async fn finish(&mut self) {
+        (&mut self.task).await.unwrap();
+    }
+}
+
+impl Drop for HttpServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// 新审计根从记录1开始，服务器确认begin后制造required finish写盘失败。
+async fn http_backend(
+    app: &Application,
+    context: &CallContext,
+    owner: &composition_host::Scope,
+    probe: Rc<Probe>,
+) -> (super::service::Backend, HttpServer) {
+    let root = tempfile::tempdir().unwrap();
+    let audit_root = root.path().join("audit");
+    magumu_model::network_audit::install(
+        app,
+        magumu_model::network_audit::Settings {
+            mode: magumu_model::network_audit::Mode::Required,
+            ..Default::default()
+        },
+        Some(audit_root.clone()),
+    )
+    .await
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint =
+        format!("http://{}/generate", listener.local_addr().unwrap());
+    let provider = serde_json::from_value(serde_json::json!({
+        "name": "http",
+        "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "models": [{"model": "remote", "context_length": 8192}],
+    }))
+    .unwrap();
+    let factory = magumu_model::Factory::new(
+        vec![provider],
+        Some(magumu_model::network_audit::Client::new(app.clone())),
+    )
+    .unwrap();
+    let factory =
+        ServiceRef::new(context.publish(Rc::new(factory)).unwrap()).unwrap();
+    let backend = super::service::Backend {
+        factory,
+        alias: "http/remote".into(),
+        owner: owner.context(),
+        executor: app.executor(),
+        attachments: None,
+    };
+    let task =
+        tokio::task::spawn_local(serve_after_send(listener, audit_root, probe));
+    (backend, HttpServer { task, _root: root })
+}
+
+/// 接收完整请求后破坏终态原子写路径，并检查HTTP实际发送次数。
+async fn serve_after_send(
+    listener: tokio::net::TcpListener,
+    audit_root: std::path::PathBuf,
+    probe: Rc<Probe>,
+) {
+    use tokio::io::AsyncWriteExt;
+    let (mut socket, _) = listener.accept().await.unwrap();
+    receive_http(&mut socket).await;
+    probe.http_sends.set(probe.http_sends.get() + 1);
+    assert!(audit_root.join("1.json").is_file());
+    std::fs::create_dir(audit_root.join("record.tmp")).unwrap();
+    socket
+        .write_all(
+            concat!(
+                "HTTP/1.1 503 Busy\r\nContent-Length: 2\r\n",
+                "Connection: close\r\n\r\n{}",
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    drop(socket);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+/// 排空请求正文，避免服务器提前关闭连接掩盖发送后审计失败。
+async fn receive_http(socket: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let mut received = Vec::new();
+    loop {
+        if let Some(end) = received.windows(4).position(|v| v == b"\r\n\r\n") {
+            let header = std::str::from_utf8(&received[..end]).unwrap();
+            let length: usize = header
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .unwrap()
+                .1
+                .trim()
+                .parse()
+                .unwrap();
+            if received.len() >= end + 4 + length {
+                return;
+            }
+        }
+        let mut bytes = [0; 1024];
+        let count = socket.read(&mut bytes).await.unwrap();
+        assert!(count > 0);
+        received.extend_from_slice(&bytes[..count]);
+    }
 }
 
 #[tokio::test]
