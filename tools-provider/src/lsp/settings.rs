@@ -3,6 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// 按工作区和语言声明按需启动的语言服务器。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -10,15 +11,22 @@ pub struct Settings {
     #[serde(default)]
     pub servers: Vec<Server>,
 }
+/// 单个语言服务器的身份、工作区和进程启动参数。
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Server {
+    /// 配置中唯一的语言服务器名称。
     pub name: String,
+    /// 服务器负责的工作区绝对路径。
     pub workspace: PathBuf,
+    /// 服务器处理的语言标识符。
     pub language: String,
+    /// 通过独立进程启动的语言服务器程序。
     pub program: String,
+    /// 按原样传入程序的参数列表。
     #[serde(default)]
     pub args: Vec<String>,
+    /// 请求超时毫秒数，范围为1至300000，默认为10000。
     #[serde(default = "timeout")]
     pub timeout_ms: u64,
 }
