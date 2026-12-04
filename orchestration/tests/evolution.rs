@@ -78,7 +78,7 @@ async fn approved_lua_tool_is_available_at_next_request_boundary() {
                 .await
                 .unwrap();
             let mut events = client.subscribe();
-            tokio::time::timeout(Duration::from_secs(3), async {
+            let outcome = tokio::time::timeout(Duration::from_secs(3), async {
                 loop {
                     let s = client.snapshot().await.unwrap();
                     if let Some(i) = s
@@ -125,8 +125,12 @@ async fn approved_lua_tool_is_available_at_next_request_boundary() {
                     let _ = events.recv().await;
                 }
             })
-            .await
-            .unwrap();
+            .await;
+            // 原预算到期后记录业务末态，保留原有超时断言。
+            if outcome.is_err() {
+                eprintln!("timeout snapshot: {:#?}", client.snapshot().await);
+            }
+            outcome.unwrap();
             client
                 .command(Command::UnloadTool {
                     name: "lua.greet".into(),

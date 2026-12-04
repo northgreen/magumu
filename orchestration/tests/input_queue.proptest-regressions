@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 7463ea9fed83de13f32bd7776138c1fd55e1cc497e93b837873100d075dbfb03 # shrinks to prefix = "tbqfipzt唡裬i", count = 5
+cc 911464beeffe92a6a6c77d059eee309759e99c12ba5a155dbf62d2e5819ea48b # shrinks to prefix = "qa蛬uq砨暣这j剾", count = 4

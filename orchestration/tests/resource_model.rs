@@ -99,11 +99,16 @@ async fn loopback_model_observes_resource_data_without_system_mutation() {
 async fn scenario() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    // 服务端进度独立保留，超时仍可读取已接受的真实请求。
+    let requests = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = requests.clone();
     let server = tokio::task::spawn_local(async move {
         let mut bodies = vec![];
         for step in 0..7 {
             let (mut socket, _) = listener.accept().await.unwrap();
-            bodies.push(request(&mut socket).await);
+            let body = request(&mut socket).await;
+            received.borrow_mut().push(body.clone());
+            bodies.push(body);
             reply(&mut socket, step).await;
         }
         bodies
@@ -123,7 +128,10 @@ async fn scenario() {
                         default_policy: None,
                         name: name.into(),
                         description: "测试资源文件变化".into(),
-                        input: json!({"type": "object", "additionalProperties": false}),
+                        input: json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                        }),
                         output: json!({"type": "object"}),
                         permission: Permission::Write,
                         generation: 0,
@@ -182,7 +190,7 @@ async fn scenario() {
         })
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    let finished = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
             assert_ne!(
@@ -209,8 +217,17 @@ async fn scenario() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await
-    .unwrap();
+    .await;
+    if let Err(error) = finished {
+        let snapshot = client.snapshot().await.unwrap();
+        panic!(
+            "资源闭环超时：{error}；HTTP={}；server_finished={}；\
+             snapshot={snapshot:#?}；requests={:#?}",
+            requests.borrow().len(),
+            server.is_finished(),
+            requests.borrow(),
+        );
+    }
     let bodies = server.await.unwrap();
     assert_eq!(bodies.len(), 7);
     let system = &bodies[0]["messages"][0];

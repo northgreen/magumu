@@ -68,12 +68,14 @@ async fn serve(
     nested: bool,
     ready: Rc<tokio::sync::Notify>,
     release: Rc<tokio::sync::Notify>,
+    received: Rc<RefCell<Vec<Value>>>,
 ) -> Vec<Value> {
     let mut requests = vec![];
     let total = if nested { 6 } else { 4 };
     for _ in 0..total {
         let (mut socket, _) = listener.accept().await.unwrap();
         let payload = request(&mut socket).await;
+        received.borrow_mut().push(payload.clone());
         let model = payload["model"].as_str().unwrap();
         let first = !requests.iter().any(|v: &Value| v["model"] == model);
         let output = if first && model == "leaf" {
@@ -192,11 +194,14 @@ async fn scenario(mode: &str) {
     let ready = Rc::new(tokio::sync::Notify::new());
     let release = Rc::new(tokio::sync::Notify::new());
     let nested = mode == "nested";
+    // 与服务端共享已接受请求，父Run超时可直接核对HTTP进度。
+    let received = Rc::new(RefCell::new(Vec::new()));
     let server = tokio::task::spawn_local(serve(
         listener,
         nested,
         ready.clone(),
         release.clone(),
+        received.clone(),
     ));
     let app = Application::new();
     app.start().await.unwrap();
@@ -429,10 +434,31 @@ async fn scenario(mode: &str) {
             answer(&client, pending.id).await;
         }
     }
-    let state = super::permissions::wait_for(&client, |s| {
-        s.agents[&agent].current.is_none()
+    // HTTP观测与完整typed末态共用原有10秒等待门限。
+    let finished = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut events = client.subscribe();
+        loop {
+            let state = client.snapshot().await.unwrap();
+            if state.agents[&agent].current.is_none() {
+                break state;
+            }
+            events.recv().await.unwrap();
+        }
     })
     .await;
+    let state = match finished {
+        Ok(state) => state,
+        Err(error) => {
+            let state = client.snapshot().await.unwrap();
+            panic!(
+                "{mode}父域等待超时：{error}；HTTP={}；\
+                 server_finished={}；snapshot={state:#?}；requests={:#?}",
+                received.borrow().len(),
+                server.is_finished(),
+                received.borrow(),
+            );
+        }
+    };
     assert_eq!(
         state.turns[&task].execution.state,
         TaskState::Completed,

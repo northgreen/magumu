@@ -23,10 +23,7 @@ pub(super) async fn wait_for(
         Ok(state) => state,
         Err(error) => {
             let state = client.snapshot().await.unwrap();
-            panic!(
-                "子域等待超时：{error}；交互：{:?}；工具：{:?}",
-                state.interactions, state.tools,
-            );
+            panic!("子域等待超时：{error}；snapshot={state:#?}");
         }
     }
 }

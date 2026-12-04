@@ -150,15 +150,62 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
 
 async fn wait(client: &Client, turn: Id) -> Snapshot {
     let mut events = client.subscribe();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let snapshot = client.snapshot().await.unwrap();
-            if snapshot.turns[&turn].execution.state.terminal() {
-                return snapshot;
+    let started = std::time::Instant::now();
+    let mut trace = Vec::new();
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let snapshot = client.snapshot().await.unwrap();
+                let state = wait_state(&snapshot, turn);
+                if trace.last() != Some(&state) {
+                    trace.push(state);
+                }
+                if snapshot.turns[&turn].execution.state.terminal() {
+                    return snapshot;
+                }
+                events.recv().await.unwrap();
             }
-            events.recv().await.unwrap();
+        })
+        .await;
+    match result {
+        Ok(snapshot) => {
+            if std::env::var_os("MAGUMU_TEST_TURN_TRACE").is_some() {
+                eprintln!(
+                    "turn={turn}; elapsed={:?}; trace={trace:?}",
+                    started.elapsed(),
+                );
+            }
+            snapshot
         }
-    })
-    .await
-    .unwrap()
+        Err(error) => {
+            let snapshot = client.snapshot().await.unwrap();
+            panic!(
+                "{error}: turn={turn}; trace={trace:?}; final={}",
+                wait_state(&snapshot, turn),
+            );
+        }
+    }
+}
+
+/// 仅在等待失败时报告 Actor 观察轨迹，保留原等待时限。
+fn wait_state(snapshot: &Snapshot, turn: Id) -> String {
+    format!(
+        "execution={:?}; runs={:?}; tools={:?}; interactions={:?}",
+        snapshot.turns[&turn].execution,
+        snapshot
+            .runs
+            .values()
+            .map(|run| (run.id, &run.state, &run.error, run.requests.len(),))
+            .collect::<Vec<_>>(),
+        snapshot
+            .tools
+            .iter()
+            .map(|tool| (&tool.name, tool.run, &tool.error, tool.finished_ms,))
+            .collect::<Vec<_>>(),
+        snapshot
+            .interactions
+            .values()
+            .map(|item| (item.id, &item.answer, item.expired,))
+            .collect::<Vec<_>>(),
+    )
 }
