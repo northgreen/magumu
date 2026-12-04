@@ -1,4 +1,4 @@
-//! Action面板的独立查询列和候选列，输入状态仍由command_panel管理。
+//! Action面板顶部单行输入框和下方候选，输入由command_panel管理。
 use super::*;
 use ratatui::{
     layout::{Constraint, Layout, Margin},
@@ -6,18 +6,11 @@ use ratatui::{
     widgets::{List, ListItem, ListState},
 };
 
-/// 宽屏保留左输入列；窄屏将输入置于候选上方。
+/// 输入框固定为一行正文加上下边框，剩余高度交给候选。
 fn columns(area: Rect) -> (Rect, Rect) {
-    if area.width < 64 {
-        let rows =
-            Layout::vertical([Constraint::Length(3), Constraint::Min(0)])
-                .split(area);
-        return (rows[0], rows[1]);
-    }
-    let cols =
-        Layout::horizontal([Constraint::Percentage(34), Constraint::Min(0)])
-            .split(area);
-    (cols[0], cols[1])
+    let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(0)])
+        .split(area);
+    (rows[0], rows[1])
 }
 
 pub(super) fn draw(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
@@ -28,7 +21,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         area,
     );
     let (input, choices) = columns(area);
-    draw_input(frame, ui, query, input.inner(Margin::new(1, 1)));
+    draw_input(frame, ui, query, input);
     draw_choices(
         frame,
         ui,
@@ -39,6 +32,10 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
 }
 
 fn draw_input(frame: &mut Frame, ui: &Ui, query: &str, area: Rect) {
+    let border = Block::bordered().style(theme(ui).style("command.input"));
+    let inner = border.inner(area);
+    frame.render_widget(border, area);
+    let area = inner;
     if area.is_empty() {
         return;
     }
@@ -107,7 +104,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn panel_keeps_query_in_its_own_column_with_theme_colors() {
+    fn panel_keeps_single_line_input_above_candidates_with_theme_colors() {
         let mut ui = Ui::new(Default::default());
         let id = ui.open_detail(BufferKind::Palette, true).unwrap();
         let buffer = ui.desktop.window(id).unwrap().buffer;
@@ -121,6 +118,14 @@ mod tests {
             terminal.draw(|frame| draw(frame, &ui, id, area)).unwrap();
             let (input, choices) = columns(area);
             let cells = terminal.backend().buffer();
+            assert_eq!(input.height, 3);
+            assert_eq!(input.width, width);
+            assert_eq!(choices.y, input.bottom());
+            assert_eq!(cells[(input.x, input.y)].symbol(), "┌");
+            assert_eq!(
+                cells[(input.right() - 1, input.bottom() - 1)].symbol(),
+                "┘"
+            );
             let input = input.inner(Margin::new(1, 1));
             assert_eq!(cells[(input.x, input.y)].symbol(), "❯");
             assert_eq!(
@@ -128,11 +133,11 @@ mod tests {
                 theme(&ui).style("command.input").bg.unwrap()
             );
             assert_eq!(
-                cells[(0, 0)].bg,
+                cells[(0, 3)].bg,
                 theme(&ui).style("command.surface").bg.unwrap()
             );
             assert_ne!(
-                cells[(0, 0)].bg,
+                cells[(0, 3)].bg,
                 theme(&ui).style("ui.surface").bg.unwrap()
             );
             assert!(choices.intersection(input).is_empty());
@@ -187,6 +192,9 @@ mod tests {
             let area = Rect::new(0, 0, width, height);
             let (input, choices) = columns(area);
             prop_assert_eq!(input.intersection(choices).area(), 0);
+            prop_assert_eq!(input.height, height.min(3));
+            prop_assert_eq!(input.width, width);
+            prop_assert_eq!(choices.y, input.bottom());
             prop_assert!(area.contains(input.as_position()));
             prop_assert!(choices.right() <= area.right());
             prop_assert!(choices.bottom() <= area.bottom());

@@ -27,7 +27,7 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
   prepare首次等待前冻结释放代次，owner释放后在途结果仅供本批使用。
   纯解析缓存独立于提供者身份，语法调用仍逐次复核core授权及提供者代次。
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
-- `render/palette.rs`：Action 面板深色输入列与候选列；窄窗口采用上下排列，输入焦点和执行仍归 command_panel
+- `render/palette.rs`：Action 面板顶部为带边框的单行输入框，下方为候选面板；所有宽度均上下排列，输入焦点和执行仍归 command_panel
 - `feedback.rs`：单调时钟驱动六点盲文帧和工具耗时，执行时按约10fps绘制输入上沿，等待及终态保持静态反馈；动画沿只读绘制路径更新
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `run_with_setup` 在 Terminal 创建前完成可信 setup，冻结图片、语言及全部提供者，
