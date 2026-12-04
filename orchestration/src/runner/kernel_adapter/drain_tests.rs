@@ -6,6 +6,7 @@ use tokio::sync::{Notify, mpsc};
 struct InvalidThenDrain {
     cancelled: mpsc::UnboundedSender<()>,
     release: Rc<Notify>,
+    after_send: bool,
 }
 impl Model for InvalidThenDrain {
     fn generate(
@@ -16,6 +17,7 @@ impl Model for InvalidThenDrain {
     ) -> LocalFuture<Result<()>> {
         let cancelled = self.cancelled.clone();
         let release = self.release.clone();
+        let after_send = self.after_send;
         Box::pin(async move {
             events
                 .send(ModelEvent::Text("accepted partial".into()))
@@ -35,13 +37,26 @@ impl Model for InvalidThenDrain {
             cancel.cancelled().await;
             cancelled.send(()).unwrap();
             release.notified().await;
-            Err(Error::Cancelled)
+            Err(if after_send {
+                Error::NetworkAuditAfterSend
+            } else {
+                Error::Cancelled
+            })
         })
     }
 }
 
 #[tokio::test]
 async fn invalid_stream_cancels_and_awaits_accepted_generation_cleanup() {
+    invalid_stream_drains_before_failure(false).await;
+}
+
+#[tokio::test]
+async fn after_send_overrides_stream_rejection_after_generation_cleanup() {
+    invalid_stream_drains_before_failure(true).await;
+}
+
+async fn invalid_stream_drains_before_failure(after_send: bool) {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -54,6 +69,7 @@ async fn invalid_stream_cancels_and_awaits_accepted_generation_cleanup() {
                     Rc::new(InvalidThenDrain {
                         cancelled,
                         release: release.clone(),
+                        after_send,
                     }) as Rc<dyn Model>,
                 )]),
                 Tools::default(),
@@ -107,10 +123,17 @@ async fn invalid_stream_cancels_and_awaits_accepted_generation_cleanup() {
                     && message.content == "accepted partial"
             }));
             let run = after.runs.values().next().unwrap();
-            assert!(matches!(
-                run.requests[0].failure,
-                Some(Error::Protocol(_))
-            ));
+            if after_send {
+                assert_eq!(
+                    run.requests[0].failure,
+                    Some(Error::NetworkAuditAfterSend)
+                );
+            } else {
+                assert!(matches!(
+                    run.requests[0].failure,
+                    Some(Error::Protocol(_))
+                ));
+            }
             client.shutdown().await.unwrap();
         })
         .await;

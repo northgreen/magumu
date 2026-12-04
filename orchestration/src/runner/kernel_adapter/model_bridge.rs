@@ -84,7 +84,7 @@ impl Adapter {
                         Ok(true) => { cancel.cancel(); }
                         Ok(false) => {}
                         Err(error) => {
-                            failure.get_or_insert(convert::bridge(error));
+                            retain_generation_failure(&mut failure, convert::bridge(error));
                             cancel.cancel();
                         }
                     }
@@ -96,7 +96,7 @@ impl Adapter {
             if let Err(error) =
                 self.forward(&observer, &mut stream, event).await
             {
-                failure.get_or_insert(error);
+                retain_generation_failure(&mut failure, error);
                 cancel.cancel();
             }
         }
@@ -106,15 +106,15 @@ impl Adapter {
             .map_err(|error| Error::Model(error.to_string()))
             .and_then(|result| result);
         if let Err(error) = generated {
-            failure.get_or_insert(error);
+            retain_generation_failure(&mut failure, error);
         }
         // 已接受的Control等待也由其拥有者release并排空。
         let released = subscription.release().await.map_err(convert::bridge);
         if !control_done && let Err(error) = waiting.await {
-            failure.get_or_insert(convert::bridge(error));
+            retain_generation_failure(&mut failure, convert::bridge(error));
         }
         if let Err(error) = released {
-            failure.get_or_insert(error);
+            retain_generation_failure(&mut failure, error);
         }
         if failure.is_none() && !stream.finished {
             failure = Some(Error::Protocol(
@@ -154,14 +154,13 @@ impl Adapter {
                 k::model::StopReason::ToolUse
             };
         }
-        let emitted = observer
-            .emit(Event::Finish(neutral_finish))
-            .await
-            .map_err(convert::bridge)?;
-        if let Some(error) = failure.or(domain_error) {
-            return Err(error);
-        }
-        emitted.map_err(|error| self.failures.decode(&error))
+        emit_finish_preserving_failure(
+            &observer,
+            neutral_finish,
+            &self.failures,
+            failure.or(domain_error),
+        )
+        .await
     }
     async fn forward(
         &self,
@@ -236,3 +235,34 @@ impl Adapter {
             .map_err(|error| self.failures.decode(&error))
     }
 }
+
+// 与模型服务一致：发送后审计失败优先，其余错误保留首次失败。
+fn retain_generation_failure(failure: &mut Option<Error>, error: Error) {
+    if failure.is_none() || matches!(error, Error::NetworkAuditAfterSend) {
+        *failure = Some(error);
+    }
+}
+
+async fn emit_finish_preserving_failure(
+    observer: &k::ObserverClient,
+    finish: k::model::Finish,
+    failures: &failure::Failures,
+    mut failure: Option<Error>,
+) -> Result<()> {
+    let emitted = observer
+        .emit(Event::Finish(finish))
+        .await
+        .map_err(convert::bridge)
+        .and_then(|result| result.map_err(|error| failures.decode(&error)));
+    if let Err(error) = emitted {
+        retain_generation_failure(&mut failure, error);
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "model_bridge_tests.rs"]
+mod tests;
