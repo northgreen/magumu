@@ -251,6 +251,17 @@ async fn batch_fixture(
     sequential: bool,
     wait_for_cancel: bool,
 ) -> BatchFixture {
+    batch_fixture_for_subject(calls, size, sequential, wait_for_cancel, false)
+        .await
+}
+
+async fn batch_fixture_for_subject(
+    calls: Vec<ToolCall>,
+    size: usize,
+    sequential: bool,
+    wait_for_cancel: bool,
+    explicit_task: bool,
+) -> BatchFixture {
     let tools = Tools::default();
     let (started_tx, started) = mpsc::unbounded_channel();
     let (finished_tx, finished) = mpsc::unbounded_channel();
@@ -293,10 +304,14 @@ async fn batch_fixture(
     let model = ObservedModel {
         script: ScriptedModel(RefCell::new(VecDeque::from([
             Ok(first),
-            Ok(vec![
-                ModelEvent::Text("batch drained".into()),
-                ModelEvent::Finished,
-            ]),
+            if explicit_task {
+                Err(Error::Cancelled)
+            } else {
+                Ok(vec![
+                    ModelEvent::Text("batch drained".into()),
+                    ModelEvent::Finished,
+                ])
+            },
         ]))),
         requests: requests.clone(),
         done: done.clone(),
@@ -327,14 +342,41 @@ async fn batch_fixture(
         })
         .await
         .unwrap();
-    let turn = client
-        .command(Command::SendMessage {
-            agent,
-            text: "exercise the accepted batch".into(),
-            blocks: vec![],
-        })
-        .await
-        .unwrap();
+    let turn = if explicit_task {
+        let task = client
+            .command(Command::CreateTask {
+                title: "exercise the accepted batch".into(),
+                acceptance: "preserve every typed result".into(),
+                parent: None,
+                dependencies: vec![],
+            })
+            .await
+            .unwrap();
+        let revision = client.snapshot().await.unwrap().tasks[&task].revision;
+        client
+            .command(Command::AssignTask {
+                task,
+                agent,
+                revision,
+            })
+            .await
+            .unwrap();
+        let revision = client.snapshot().await.unwrap().tasks[&task].revision;
+        client
+            .command(Command::StartAssignedTask { task, revision })
+            .await
+            .unwrap();
+        task
+    } else {
+        client
+            .command(Command::SendMessage {
+                agent,
+                text: "exercise the accepted batch".into(),
+                blocks: vec![],
+            })
+            .await
+            .unwrap()
+    };
     BatchFixture {
         client,
         agent,
@@ -355,13 +397,13 @@ async fn wait_for_turn(fixture: &BatchFixture, state: TaskState) -> Snapshot {
     let mut events = fixture.client.subscribe();
     loop {
         let snapshot = fixture.client.snapshot().await.unwrap();
-        if snapshot.turns[&fixture.turn].execution.state == state {
+        if snapshot.execution(fixture.turn).unwrap().state == state {
             return snapshot;
         }
         assert!(
-            !snapshot.turns[&fixture.turn].execution.state.terminal(),
+            !snapshot.execution(fixture.turn).unwrap().state.terminal(),
             "unexpected terminal state: {:?}",
-            snapshot.turns[&fixture.turn].execution,
+            snapshot.execution(fixture.turn).unwrap(),
         );
         let _ = events.recv().await;
     }
@@ -392,7 +434,7 @@ fn assert_completed_batch(fixture: &BatchFixture, snapshot: &Snapshot) {
         let records = snapshot.tools.iter().filter(|tool| tool.id == call.id);
         assert_eq!(records.count(), 1, "one audit record per call ID");
     }
-    let session = snapshot.turns[&fixture.turn].session;
+    let session = snapshot.agents[&fixture.agent].session;
     assert_paired(&fixture.calls, &snapshot.sessions[&session].messages);
 }
 
@@ -485,35 +527,46 @@ async fn parallel_batch(
 
 #[test]
 fn either_global_sequential_or_one_serial_spec_serializes_the_whole_batch() {
-    local_batch(async {
-        for sequential in [false, true] {
-            let size = 6;
-            let mut calls = batch_calls(size);
-            if !sequential {
-                // 放在批尾，确保整批策略涵盖前面的 parallel=true 调用。
-                calls[size - 1].name = "test.serial".into();
-            }
-            let mut fixture =
-                batch_fixture(calls, size, sequential, false).await;
-            for index in 0..size {
-                assert_eq!(fixture.started.recv().await, Some(index));
-                assert_eq!(fixture.done.borrow().len(), index);
-                // Actor 往返为调度器提供运行机会，检查仍阻塞于当前调用。
-                let snapshot = fixture.client.snapshot().await.unwrap();
-                assert_eq!(fixture.requests.borrow().len(), 1);
-                assert!(fixture.started.try_recv().is_err());
-                assert!(snapshot.tools.iter().all(|tool| {
-                    tool.arguments["index"].as_u64().unwrap() <= index as u64
-                }));
-                fixture.gates[index].notify_one();
-                assert_eq!(fixture.finished.recv().await, Some(index));
-            }
-            let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
-            assert_completed_batch(&fixture, &snapshot);
-            assert!(snapshot.tools.iter().all(|tool| tool.error.is_none()));
-            fixture.client.shutdown().await.unwrap();
-        }
-    });
+    for sequential in [false, true] {
+        local_batch(serial_batch(6, sequential, 5));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    #[test]
+    fn serial_batch_admission_follows_execution_order(
+        size in 2usize..9,
+        sequential in any::<bool>(),
+        serial_index in 0usize..9,
+    ) {
+        local_batch(serial_batch(size, sequential, serial_index % size));
+    }
+}
+
+async fn serial_batch(size: usize, sequential: bool, serial_index: usize) {
+    let mut calls = batch_calls(size);
+    if !sequential {
+        calls[serial_index].name = "test.serial".into();
+    }
+    let mut fixture = batch_fixture(calls, size, sequential, false).await;
+    for index in 0..size {
+        assert_eq!(fixture.started.recv().await, Some(index));
+        assert_eq!(fixture.done.borrow().len(), index);
+        // Actor 往返为调度器提供运行机会，检查仍阻塞于当前调用。
+        let snapshot = fixture.client.snapshot().await.unwrap();
+        assert_eq!(fixture.requests.borrow().len(), 1);
+        assert!(fixture.started.try_recv().is_err());
+        assert!(snapshot.tools.iter().all(|tool| {
+            tool.arguments["index"].as_u64().unwrap() <= index as u64
+        }));
+        fixture.gates[index].notify_one();
+        assert_eq!(fixture.finished.recv().await, Some(index));
+    }
+    let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
+    assert_completed_batch(&fixture, &snapshot);
+    assert!(snapshot.tools.iter().all(|tool| tool.error.is_none()));
+    fixture.client.shutdown().await.unwrap();
 }
 
 #[test]
@@ -582,15 +635,51 @@ fn tool_spec_defaults_to_parallel_and_preserves_explicit_false() {
 
 #[test]
 fn mixed_task_complete_keeps_its_typed_rejection_and_other_results() {
-    local_batch(async {
-        let size = 5;
-        let mut calls = batch_calls(size);
-        calls.insert(2, ToolCall {
+    local_batch(mixed_completion_batch(5, 2, true));
+}
+
+#[test]
+fn conversation_mixed_task_complete_preserves_hard_boundary() {
+    local_batch(mixed_completion_batch(5, 2, false));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn mixed_completion_rejection_respects_execution_subject(
+        size in 2usize..7,
+        position in 0usize..7,
+        explicit_task in any::<bool>(),
+    ) {
+        local_batch(mixed_completion_batch(size, position % (size + 1), explicit_task));
+    }
+}
+
+async fn mixed_completion_batch(
+    size: usize,
+    position: usize,
+    explicit_task: bool,
+) {
+    let mut calls = batch_calls(size);
+    calls.insert(
+        position,
+        ToolCall {
             id: "mixed-completion".into(),
             name: "task_complete".into(),
             arguments: json!({"summary": "must remain a mixed-batch error"}),
-        });
-        let mut fixture = batch_fixture(calls, size, false, false).await;
+        },
+    );
+    let mut fixture =
+        batch_fixture_for_subject(calls, size, false, false, explicit_task)
+            .await;
+    if explicit_task {
+        // Task 的退出工具声明 serial，整批业务准入须逐项进行。
+        for index in 0..size {
+            assert_eq!(fixture.started.recv().await, Some(index));
+            fixture.gates[index].notify_one();
+            assert_eq!(fixture.finished.recv().await, Some(index));
+        }
+    } else {
         for _ in 0..size {
             fixture.started.recv().await.unwrap();
         }
@@ -598,32 +687,42 @@ fn mixed_task_complete_keeps_its_typed_rejection_and_other_results() {
             fixture.gates[index].notify_one();
             assert_eq!(fixture.finished.recv().await, Some(index));
         }
-        let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
-        assert_completed_batch(&fixture, &snapshot);
-        let completion = snapshot
-            .tools
-            .iter()
-            .find(|tool| tool.id == "mixed-completion")
-            .unwrap();
-        let expected =
-            Error::TaskCompletionRejected(TaskCompletionRejection::MixedBatch);
-        assert_eq!(completion.error, Some(expected.clone()));
-        // 普通Turn没有task_complete权限；原始结果保留类型化拒绝，
-        // 模型投影仍遵循既有工具结果可见性约束。
-        let message = snapshot
-            .sessions
-            .values()
-            .flat_map(|session| &session.messages)
-            .find(|message| {
-                message.call_id.as_deref() == Some("mixed-completion")
-            })
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_str(&message.content)
-            .unwrap_or_else(|error| panic!("{error}: {}", message.content));
-        assert_eq!(body["ok"], false);
-        let error: Error =
-            serde_json::from_value(body["error"].clone()).unwrap();
-        assert_eq!(error, expected);
-        fixture.client.shutdown().await.unwrap();
-    });
+    }
+    // 下一模型请求主动取消，仅检验已排空批次，避免额外退出调用。
+    let state = if explicit_task {
+        TaskState::Cancelled
+    } else {
+        TaskState::Completed
+    };
+    let snapshot = wait_for_turn(&fixture, state).await;
+    assert_completed_batch(&fixture, &snapshot);
+    let completion = snapshot
+        .tools
+        .iter()
+        .find(|tool| tool.id == "mixed-completion")
+        .unwrap();
+    let expected = if explicit_task {
+        Error::TaskCompletionRejected(TaskCompletionRejection::MixedBatch)
+    } else {
+        Error::PermissionRejected(permission::PermissionDenied {
+            kind: permission::DenialKind::HardBoundary,
+            revision: 0,
+            rule: None,
+            source: permission::DenialSource::Hard,
+        })
+    };
+    assert_eq!(completion.error, Some(expected.clone()));
+    assert_eq!(snapshot.tasks.contains_key(&fixture.turn), explicit_task);
+    let message = snapshot
+        .sessions
+        .values()
+        .flat_map(|session| &session.messages)
+        .find(|message| message.call_id.as_deref() == Some("mixed-completion"))
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(&message.content)
+        .unwrap_or_else(|error| panic!("{error}: {}", message.content));
+    assert_eq!(body["ok"], false);
+    let error: Error = serde_json::from_value(body["error"].clone()).unwrap();
+    assert_eq!(error, expected);
+    fixture.client.shutdown().await.unwrap();
 }

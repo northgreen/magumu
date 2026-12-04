@@ -65,7 +65,7 @@ impl Adapter {
     async fn prepare_call(
         self: &Rc<Self>,
         ctx: &CallContext,
-        frozen: &Prepared,
+        frozen: &Rc<Prepared>,
         batch: k::BatchRef,
         call: k::content::Call,
     ) -> Result<ServiceRef<k::PreparedCall>> {
@@ -87,33 +87,27 @@ impl Adapter {
         }
         let old_call = convert::old_call(&call)?;
         let timing = self.worker.call_timing(&frozen.request.tools, &old_call);
-        let ready = timing
-            .measure("prepare_admission", async {
-                timing
-                    .measure("budget_admission", self.worker.admit_tool())
-                    .await?;
-                if batch.calls.len() > 1
-                    && crate::task_tools::is_exit(&call.tool)
-                {
-                    return Err(Error::TaskCompletionRejected(
-                        TaskCompletionRejection::MixedBatch,
-                    ));
-                }
-                timing
-                    .measure(
-                        "authorization_prepare",
-                        self.worker
-                            .prepare_tool(&frozen.request.tools, &old_call),
-                    )
-                    .await
-            })
-            .await;
+        let serial = self.worker.tool_execution
+            == crate::config::ToolExecutionMode::Sequential
+            || frozen.request.tools.iter().any(|spec| {
+                !spec.parallel
+                    && batch.calls.iter().any(|call| call.tool == spec.name)
+            });
+        // 内核先准备整批；串行批次的业务准入随各调用执行。
+        let ready = if serial {
+            None
+        } else {
+            Some(self.admit_call(frozen, &batch, &old_call, &timing).await?)
+        };
         self.timings.borrow_mut().insert(call.id.clone(), timing);
-        let ready = Rc::new(RefCell::new(Some(ready?)));
+        let ready = Rc::new(RefCell::new(Some(ready)));
+        let frozen = frozen.clone();
         let state = self.clone();
         let execute = k::PreparedCall(Rc::new(move |ctx, (events, _)| {
             let state = state.clone();
             let ready = ready.borrow_mut().take();
+            let frozen = frozen.clone();
+            let batch = batch.clone();
             let call = call.clone();
             let old_call = old_call.clone();
             Box::pin(async move {
@@ -126,6 +120,14 @@ impl Adapter {
                         .borrow_mut()
                         .remove(&call.id)
                         .unwrap_or_else(Timing::disabled);
+                    let ready = match ready {
+                        Some(ready) => ready,
+                        None => {
+                            state
+                                .admit_call(&frozen, &batch, &old_call, &timing)
+                                .await?
+                        }
+                    };
                     let output = timing
                         .measure(
                             "execute",
@@ -147,5 +149,34 @@ impl Adapter {
         }));
         ServiceRef::new(ctx.publish(Rc::new(execute)).map_err(convert::bridge)?)
             .map_err(convert::bridge)
+    }
+
+    async fn admit_call(
+        &self,
+        frozen: &Prepared,
+        batch: &k::BatchRef,
+        call: &ToolCall,
+        timing: &Timing,
+    ) -> Result<super::super::PreparedTool> {
+        timing
+            .measure("prepare_admission", async {
+                timing
+                    .measure("budget_admission", self.worker.admit_tool())
+                    .await?;
+                if batch.calls.len() > 1
+                    && crate::task_tools::is_exit(&call.name)
+                {
+                    return Err(Error::TaskCompletionRejected(
+                        TaskCompletionRejection::MixedBatch,
+                    ));
+                }
+                timing
+                    .measure(
+                        "authorization_prepare",
+                        self.worker.prepare_tool(&frozen.request.tools, call),
+                    )
+                    .await
+            })
+            .await
     }
 }
