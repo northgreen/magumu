@@ -18,7 +18,12 @@ mod grant;
 pub use binding::{ClientBinding, Dependency};
 pub use data::{Bytes, Data};
 pub use grant::CapabilityGrant;
+mod admission;
 mod executor;
+mod executor_chain;
+mod executor_ingress;
+mod worker;
+pub use worker::{DomainId, WorkerDomain, WorkerPool, WorkerSettings};
 mod interface;
 mod json;
 mod kernel;
@@ -84,6 +89,10 @@ pub enum Error {
     Core(composition_core::Error),
     /// 本地执行器、通道或资源已关闭
     Closed,
+    /// 工作入口及其等待者均已占满。
+    Busy,
+    /// 入口负载超过本域配置的字节预算。
+    PayloadTooLarge,
     /// 定义引用了未注册后端
     UnknownBackend(String),
     /// 接口不在当前目录或没有对应描述

@@ -233,7 +233,10 @@ impl Object {
         self.inner.descriptor.check_arguments(method, &arguments)?;
         context
             .invoke(
-                self.inner.endpoint.clone(),
+                self.inner
+                    .endpoint
+                    .clone()
+                    .with_grants(self.inner.grants.clone()),
                 Value::Map(crate::ValueMap::from([
                     ("method".into(), Value::String(method.into())),
                     ("arguments".into(), Value::List(arguments)),

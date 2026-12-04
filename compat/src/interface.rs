@@ -6,8 +6,7 @@ use crate::{
     Effect, Endpoint, Error, LocalExecutor, Result, Value, core_error,
 };
 use composition_core::{
-    Activation, BoxFuture, Component, ComponentSpec, Context, Key, Operation,
-    Step,
+    Activation, BoxFuture, Component, ComponentSpec, Context, Key, Step,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +14,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 use tracing::Instrument;
+mod service_call;
 
 #[derive(Clone)]
 struct Service(Endpoint);
@@ -398,12 +398,18 @@ where
         return Err(Error::Core(composition_core::Error::StaleActivation));
     }
     let scope = caller.clone();
+    let payload_bytes =
+        args.iter().try_fold(method.capacity(), |bytes, value| {
+            crate::admission::value_bytes(value, 0)
+                .map(|cost| bytes.saturating_add(cost))
+        })?;
+    let reservation = dispatcher.reserve(&caller, payload_bytes).await?;
     let value = caller
         .core
         .call_owned::<S, M, _, _>(key, move |service, metadata| {
             Box::pin(async move {
                 dispatcher
-                    .execute(scope.clone(), move |_| {
+                    .execute_reserved(scope.clone(), reservation, move |_| {
                         Box::pin(async move {
                             let mut scope = scope;
                             scope.metadata = Some(metadata.into_value()?);
@@ -601,6 +607,23 @@ impl GuestContext {
     pub(crate) fn cleanup(&self, core: Context) -> Self {
         Self::new(core, self.interfaces.clone())
     }
+    pub(crate) fn check_grants(&self) -> Result<()> {
+        if self.is_cleanup() {
+            return Ok(());
+        }
+        self.interfaces.check_grants()
+    }
+    pub(crate) async fn retain_undo(
+        &self,
+        undo: composition_core::Undo,
+    ) -> Result<()> {
+        self.core
+            .effect("compat orphan reply", move || async move {
+                Ok(composition_core::Effect::new((), undo))
+            })
+            .await
+            .map_err(Error::from)
+    }
     /// 本次操作记账的实例与代次，跨Runtime不可只比较此数值
     pub fn identity(&self) -> composition_core::BindingId {
         self.core.identity()
@@ -621,16 +644,7 @@ impl GuestContext {
             self.interfaces.check_grants()?;
         }
         let key = self.interfaces.key(interface)?;
-        self.core
-            .call(
-                key,
-                Invoke {
-                    context: self.clone(),
-                    value,
-                },
-            )
-            .await
-            .map_err(Error::from)?
+        service_call::call(self, key, value).await
     }
     /// 填充本代次已声明的端点服务；core在激活完成后统一发布
     pub async fn provide(
@@ -698,6 +712,45 @@ impl GuestContext {
         }
         Ok(self.interfaces.guard_object(object))
     }
+    /// 在core记账范围投递Send工厂，真实对象由目标域创建。
+    ///
+    /// 接受后core持续接收完整Effect，观察者取消仍登记逆操作。
+    /// 堆捕获负载应使用execute_sized显式申报字节。
+    pub async fn execute(
+        &self,
+        dispatcher: crate::LocalDispatcher,
+        factory: impl FnOnce(LocalExecutor) -> crate::LocalFuture<Result<Effect>>
+        + Send
+        + 'static,
+    ) -> Result<Value> {
+        let bytes = std::mem::size_of_val(&factory);
+        self.execute_sized(dispatcher, bytes, factory).await
+    }
+    /// 申报工厂拥有型捕获字节并经core受理，保留原owner与授权检查。
+    pub async fn execute_sized(
+        &self,
+        dispatcher: crate::LocalDispatcher,
+        payload_bytes: usize,
+        factory: impl FnOnce(LocalExecutor) -> crate::LocalFuture<Result<Effect>>
+        + Send
+        + 'static,
+    ) -> Result<Value> {
+        if !self.is_cleanup() {
+            self.interfaces.check_grants()?;
+        }
+        let permit = dispatcher.reserve(self, payload_bytes).await?;
+        self.check_grants()?;
+        let context = self.clone();
+        self.core
+            .effect("compat worker factory", move || async move {
+                dispatcher
+                    .execute_reserved(context, permit, factory)
+                    .await
+                    .map_err(core_error)
+            })
+            .await
+            .map_err(Error::from)?
+    }
     /// 在本调用者记账范围内调用回调，先复核目录与端点原授权
     ///
     /// 接受后由core持有future，取消观察不会丢失回执；撤权保留明确错误类型
@@ -713,10 +766,15 @@ impl GuestContext {
         }
         let context = self.clone();
         let span = tracing::Span::current();
+        let permit = endpoint.reserve(self, &value).await?;
+        self.check_grants()?;
         self.core
             .effect("compat endpoint", move || {
                 async move {
-                    endpoint.call(context, value).await.map_err(core_error)
+                    endpoint
+                        .call_reserved(context, value, permit)
+                        .await
+                        .map_err(core_error)
                 }
                 .instrument(span)
             })
@@ -724,31 +782,6 @@ impl GuestContext {
             .map_err(Error::from)?
     }
 }
-struct Invoke {
-    context: GuestContext,
-    value: Value,
-}
-impl Operation<Service> for Invoke {
-    type Output = Result<Value>;
-    type Metadata = ();
-    fn execute(
-        self,
-        service: &Service,
-        _: (),
-    ) -> BoxFuture<
-        '_,
-        composition_core::Result<composition_core::Effect<Result<Value>>>,
-    > {
-        let endpoint = service.0.clone();
-        Box::pin(async move {
-            endpoint
-                .call(self.context, self.value)
-                .await
-                .map_err(core_error)
-        })
-    }
-}
-
 /// 线程绑定的定义加载器；工厂存入本地执行器，不把真实语言对象变成Send
 pub struct Loader {
     executor: LocalExecutor,

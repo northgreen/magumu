@@ -75,7 +75,39 @@ BindingId 数值不是全局唯一标识或权限令牌。
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 
-所有本地操作与逆操作通过 spawn_local 执行，不占用分发器借用。不得跨脚本 await 持有 RefCell 借用，也不得为语言对象实现不安全的 Send。内核 Runtime::new_local 也必须留在同一个 LocalSet
+## 固定执行域与准入
+
+`WorkerPool::start(WorkerSettings)` 创建固定数量的 OS 线程，每个线程拥有
+独立的 current-thread Tokio、LocalSet 和 LocalExecutor。WorkerDomain 仅暴露
+诊断身份与 dispatcher；线程数量独立于 Agent 或组件数量。
+
+1. 通过 `GuestContext::execute` 发送 Send 工厂，在目标域内构造 !Send future
+   和真实对象；原 caller、owner、权限链和 core 回执归属保持原样。
+2. 堆捕获使用 `execute_sized` 显式申报 String、Vec 等拥有型负载；普通 execute
+   只计算闭包本体大小。真实语言对象及逆操作始终在所属域释放。
+3. 每域 admission 同时限制排队项、负载字节与等待者。预算等待发生在 core
+   接受操作前，等待返回后复核授权；撤权保留 `Error::CapabilityRevoked`。
+   等待者满返回 `Error::Busy`，单次超限返回 `Error::PayloadTooLarge`。
+4. 调用链延续由私有令牌随票据传递，外部调用者无法伪造。根入口停止后，
+   已受理票据、既有调用链回调和清理仍能推进；这项豁免沿原授权和租约检查。
+
+排队预算在命令取出时归还；它限制入口积压，执行中的异步处理器沿用业务
+并发限制。受管调用接受后由 core 保存完整 Effect，观察 future 被丢弃也会
+继续登记成功副作用的逆操作。关闭与入口票据受理共享同步线性点。
+
+所有本地操作与逆操作通过 spawn_local 执行，分发器借用在执行前释放。
+禁止跨脚本 await 持有 RefCell 借用，禁止为语言对象伪造 Send。
+Runtime 协调器留在创建它的 LocalSet；各 worker 的本地注册表留在各自域。
+活对象保持原线程亲和；改变位置须重建或替换组件。
+
+关闭先由宿主停止业务并清理 core 树，再关闭 executor、排空 compute 和关闭
+WorkerPool。executor 以 `ResidualEffects` 拒绝残余调用、逆操作或清理故障；
+core 的清理故障保持 Faulted。WorkerPool 成功 close 会 join 全部线程，
+待 TLS 析构后才释放 keep_alive guard；失败时保留相关线程及 guard。
+Drop 仅保全代码映像，显式 close 才能确认回收。
+原生/Lua 的既有线程隔离及代码租约规则继续适用。
+
+宿主装配步骤见 [执行域指南](../doc/compat/PORTABLE.md#固定工作域装配)。
 
 只有内核接管的操作可以直接调用端点。使用 GuestContext::invoke/call 保证取消安全的逆操作登记。资源获取后输出转换失败，必须用保留逆操作的 Effect::failed，不能直接返回 Err 丢失清理责任
 
