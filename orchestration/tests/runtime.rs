@@ -546,9 +546,9 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
         let app = Application::new();
         // 先创建应用根作用域，再安装工具提供者。
         app.start().await.unwrap();
-        tool_provider::install(&app, dir.path()).await;
+        let attachments = tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
-        let _regs = tools.builtins().unwrap();
+        let _regs = tools.builtins_with_attachments(attachments).unwrap();
         let client = start_in_application(
             app.clone(),
             AgentSettings::demo(),

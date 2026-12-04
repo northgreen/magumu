@@ -414,15 +414,21 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
             .unwrap();
         let mut output = Vec::new();
         while let Some(event) = rx.recv().await {
-            if !matches!(event, ModelEvent::End(_)) {
-                output.push(event);
-            }
+            output.push(event);
         }
-        assert!(matches!(&output[0],ModelEvent::Text(v) if v=="中文"));
-        assert!(
-            matches!(&output[1],ModelEvent::Call(c) if c.arguments==serde_json::json!({"path":"a"}))
-        );
-        assert!(matches!(output[2], ModelEvent::Finished));
+        assert_eq!(output.len(), 3);
+        assert!(matches!(
+            &output[0], ModelEvent::Text(value) if value == "中文"
+        ));
+        assert!(matches!(
+            &output[1], ModelEvent::Call(call)
+                if call.arguments == serde_json::json!({"path":"a"})
+        ));
+        // 受管模型以携带停止原因的End作为唯一终态。
+        assert!(matches!(
+            &output[2], ModelEvent::End(finish)
+                if finish.reason == StopReason::ToolUse
+        ));
         server.await.unwrap();
     }
 }

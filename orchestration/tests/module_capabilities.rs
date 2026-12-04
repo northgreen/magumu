@@ -3,7 +3,7 @@ use composition_compat::{ComponentValue, ExportObject};
 use composition_host::{Application, ComponentAssembly};
 use composition_native::NativeLibrary;
 use magumu_orchestration::{
-    AttachmentStore, ContentBlock, ToolContext, Tools,
+    ContentBlock, ToolContext, Tools,
     capability::{Directory, service},
     module_capabilities::{attachments, audit, capabilities, tools},
     network_audit,
@@ -14,6 +14,8 @@ use tokio_util::sync::CancellationToken;
 mod fixture;
 #[path = "module_capabilities/probe.rs"]
 mod probe;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[test]
 fn same_declarations_register_execute_and_revoke_builtin_and_module() {
@@ -84,7 +86,8 @@ async fn exercise(
         .unwrap();
     let registry =
         Tools::in_application(app.clone()).with_capabilities(directory_state);
-    let store = AttachmentStore::new(directory.path().join("attachments"));
+    // 真实运行提供者拥有唯一存储；模块能力复用同Application的客户端。
+    let store = tool_provider::install(&app, directory.path()).await;
     network_audit::install(&app, network_audit::Settings::default(), None)
         .await
         .unwrap();

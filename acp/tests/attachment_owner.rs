@@ -1,9 +1,9 @@
 //! ACP 接线复用共享附件 owner，并保留完整契约校验。
 use composition_compat::{ExportObject, Shape};
-use magumu_orchestration::{
-    Application, AttachmentStore, module_capabilities::attachments,
-};
+use magumu_orchestration::{Application, module_capabilities::attachments};
 use std::collections::BTreeMap;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[tokio::test]
 async fn managed_read_preserves_authority_and_store_validation() {
@@ -12,7 +12,7 @@ async fn managed_read_preserves_authority_and_store_validation() {
             let root = tempfile::tempdir().unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            let store = AttachmentStore::new(root.path().into());
+            let store = tool_provider::install(&app, root.path()).await;
             attachments::install(&app, store.clone()).await.unwrap();
             let name = attachments::Attachments::interface_id().key();
             let denied =
@@ -52,7 +52,7 @@ async fn managed_read_preserves_authority_and_store_validation() {
             let mut forged = image.clone();
             forged.digest = "../outside".into();
             assert_invalid(client.read(forged).await.unwrap(), "身份");
-            let path = root.path().join(&image.digest);
+            let path = store.root().join(&image.digest);
             let mut corrupt = bytes;
             corrupt[0] ^= 1;
             std::fs::write(&path, corrupt).unwrap();
@@ -98,12 +98,8 @@ async fn backend_reuses_existing_attachment_owner() {
             let root = tempfile::tempdir().unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            attachments::install(
-                &app,
-                AttachmentStore::new(root.path().into()),
-            )
-            .await
-            .unwrap();
+            let store = tool_provider::install(&app, root.path()).await;
+            attachments::install(&app, store).await.unwrap();
             let name = attachments::Attachments::interface_id().key();
             let before = app.provider(&name).await.unwrap().unwrap();
 

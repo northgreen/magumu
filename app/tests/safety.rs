@@ -3,6 +3,8 @@ use magumu_orchestration::*;
 use serde_json::json;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
+#[path = "../../test-support/tool_provider.rs"]
+mod tool_provider;
 
 #[tokio::test]
 async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
@@ -10,8 +12,13 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
+            let application = Application::new();
+            application.start().await.unwrap();
+            let store = tool_provider::install(&application, dir.path()).await;
+            let tools = Tools::in_application(application.clone());
+            let registrations = tools
+                .builtins_with_attachments(store)
+                .unwrap();
             let spec = tools
                 .snapshot()
                 .into_iter()
@@ -93,6 +100,9 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
                     assert_eq!(result, Err(Error::Cancelled));
                 }
             }
+            drop(registrations);
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
         })
         .await;
 }
