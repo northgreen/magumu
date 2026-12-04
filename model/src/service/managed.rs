@@ -14,6 +14,7 @@ pub struct Counter(pub Handler<CountingInput, u64>);
     portable
 )]
 impl Counter {
+    /// 在传入的受管调用上下文中计算输入 token 数，保留处理器的显式失败。
     pub async fn count(
         &self,
         context: CallContext,
@@ -24,9 +25,13 @@ impl Counter {
 }
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "model.provider_binding", version = 1)]
+/// 第三方模型绑定所需的中立能力，由调用方显式授予。
 pub struct ProviderBinding {
+    /// 实际执行生成的内核 Model 能力。
     pub backend: ServiceRef<Model>,
+    /// 接收中立输入并返回 token 数的计数能力。
     pub counter: ServiceRef<Counter>,
+    /// 首次及每次重试前检查执行身份、预算和冻结状态的准入能力。
     pub admission: ServiceRef<Admission>,
 }
 struct Shared {
@@ -40,6 +45,8 @@ struct Shared {
 /// 一个Provider一个工厂实例，所有第三方模型复用其并发槽。
 pub struct ProviderFactory(Rc<Shared>);
 impl ProviderFactory {
+    /// 离线校验配置、能力描述及 options/parameters Schema，编译重试规则并创建共享并发槽。
+    /// `exhaustion_metadata` 控制耗尽时是否携带失败见证；`audit` 可省略。
     pub fn new(
         provider: ProviderSettings,
         descriptor: crate::Descriptor,
@@ -80,6 +87,7 @@ impl ProviderFactory {
     portable
 )]
 impl ProviderFactory {
+    /// 离线返回冻结的 Adapter 能力和参数 Schema 的中立数据表示。
     pub fn describe(&self) -> composition_compat::Result<Data> {
         Data::from_json(serde_json::to_value(&self.0.descriptor).map_err(
             |_| {
@@ -89,6 +97,8 @@ impl ProviderFactory {
             },
         )?)
     }
+    /// 查找 Provider 内的模型名称，并在当前 `CallContext` 所属 Scope 发布绑定的 Model。
+    /// 后续生成使用实际调用上下文派生的能力；名称缺失返回 `NoAvailableModel`。
     pub fn bind(
         &self,
         context: CallContext,
@@ -115,6 +125,8 @@ impl ProviderFactory {
         }));
         Ok(Ok(ServiceRef::new(context.publish(Rc::new(service))?)?))
     }
+    /// 使用传入上下文创建受管 Counter 客户端并转发计数，返回 token 数。
+    /// 此入口沿调用方的实际 Scope 运行，复用显式传入的计数能力。
     pub async fn count(
         &self,
         context: CallContext,
@@ -248,6 +260,19 @@ impl Bound {
                 return Err(failure);
             };
             super::generate::record_failure(&mut failures, &error);
+            // 外层拥有完整Provider策略；HTTP边缘单次调用不重置首错或序号。
+            let current = crate::failover::AttemptFailure::from_error(&error);
+            let first = failures.first().expect("已记录首次尝试失败");
+            tracing::warn!(
+                event = "provider_attempt_failed",
+                attempt,
+                error_kind = current.kind.as_str(),
+                http_status = current.status,
+                first_error_kind = first.kind.as_str(),
+                first_http_status = first.status,
+                timeout_ms = current.timeout_ms,
+                "Provider尝试失败"
+            );
             let decision = self.shared.retry.select(&error, published);
             let scheduled = decision.as_ref().is_some_and(|decision| {
                 decision.policy.max_attempts.is_none_or(|max| attempt < max)
@@ -285,6 +310,16 @@ impl Bound {
                 )
                 .into_call_failure());
             }
+            tracing::info!(
+                event = "provider_retry_scheduled",
+                rule_id = decision
+                    .as_ref()
+                    .and_then(|decision| decision.rule_id)
+                    .unwrap_or("default"),
+                attempt,
+                delay_ms = delay,
+                "尚未发布事件，按Provider策略退避"
+            );
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(CallFailure::cancelled()),

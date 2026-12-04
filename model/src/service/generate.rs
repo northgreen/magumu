@@ -236,15 +236,29 @@ pub(super) fn exhausted(
     }
     error
 }
-/// 长寿请求保留有界诊断，同时保留每一种影响 failover 的分类。
+/// 固定上限只约束失败采样，与实际重试次数独立。
+const FAILURE_SAMPLES: usize = 10;
+
+/// 保留首末失败，以及足以阻止错误转移的历史见证。
 pub(super) fn record_failure(
     failures: &mut Vec<crate::failover::AttemptFailure>,
     error: &Error,
 ) {
     let summary = crate::failover::AttemptFailure::from_error(error);
-    if failures.len() < 10 || !failures.contains(&summary) {
+    if failures.len() < FAILURE_SAMPLES {
         failures.push(summary);
+        return;
     }
+    let last = FAILURE_SAMPLES - 1;
+    if failures[..last]
+        .iter()
+        .all(crate::failover::AttemptFailure::allows_timeout_transfer)
+        && !failures[last].allows_timeout_transfer()
+    {
+        // 唯一非超时见证不能随末项更新而丢失。
+        failures[last - 1] = failures[last].clone();
+    }
+    failures[last] = summary;
 }
 pub(super) fn retry_delay(
     error: &Error,
@@ -252,4 +266,66 @@ pub(super) fn retry_delay(
     attempt: u64,
 ) -> u64 {
     crate::retry::delay(error, policy, attempt)
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn error(index: usize, non_timeout: Option<usize>) -> Error {
+        if non_timeout == Some(index) {
+            Error::ModelHttp {
+                status: 503,
+                code: None,
+                message: "busy".into(),
+                retry_after_ms: None,
+            }
+        } else {
+            Error::ModelTimeout {
+                phase: crate::ModelTimeoutPhase::ResponseHeaders,
+                timeout_ms: index as u64 + 1,
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn unique_failures_keep_fixed_storage_and_endpoints(
+            count in 11usize..512, published in any::<bool>(),
+        ) {
+            let mut failures = Vec::new();
+            for index in 0..count {
+                record_failure(&mut failures, &error(index, None));
+            }
+            prop_assert_eq!(failures.len(), FAILURE_SAMPLES);
+            prop_assert_eq!(failures[0].timeout_ms, Some(1));
+            prop_assert_eq!(failures.last().unwrap().timeout_ms,
+                Some(count as u64));
+            let exhausted = Error::ProviderExhausted { failures, published };
+            prop_assert_eq!(crate::failover::eligible(&exhausted), !published);
+        }
+
+        #[test]
+        fn bounded_samples_preserve_any_non_timeout_witness(
+            count in 11usize..512, offset in any::<usize>(),
+        ) {
+            let non_timeout = Some(offset % count);
+            let mut failures = Vec::new();
+            for index in 0..count {
+                record_failure(&mut failures, &error(index, non_timeout));
+            }
+            prop_assert_eq!(failures.len(), FAILURE_SAMPLES);
+            prop_assert_eq!(&failures[0],
+                &crate::failover::AttemptFailure::from_error(
+                    &error(0, non_timeout)));
+            prop_assert_eq!(failures.last().unwrap(),
+                &crate::failover::AttemptFailure::from_error(
+                    &error(count - 1, non_timeout)));
+            let exhausted = Error::ProviderExhausted {
+                failures, published: false,
+            };
+            prop_assert!(!crate::failover::eligible(&exhausted));
+        }
+    }
 }

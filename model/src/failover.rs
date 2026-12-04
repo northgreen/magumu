@@ -19,6 +19,13 @@ pub struct AttemptFailure {
 }
 
 impl AttemptFailure {
+    /// 阶段超时的完整证据；失败采样和转移裁决共用同一分类。
+    pub(crate) fn allows_timeout_transfer(&self) -> bool {
+        self.kind == "ModelTimeout"
+            && self.phase.is_some()
+            && self.timeout_ms.is_some()
+    }
+
     pub(crate) fn from_error(error: &Error) -> Self {
         let failure = crate::RetryFailure::new(error, false);
         Self {
@@ -36,10 +43,8 @@ impl AttemptFailure {
 /// 仅全部实际尝试都是阶段超时、且尚未发布消费者事件时允许转移。
 pub fn eligible(error: &Error) -> bool {
     matches!(error, Error::ProviderExhausted { failures, published: false }
-        if !failures.is_empty() && failures.iter().all(|failure|
-            failure.kind == "ModelTimeout"
-                && failure.phase.is_some()
-                && failure.timeout_ms.is_some()))
+        if !failures.is_empty()
+            && failures.iter().all(AttemptFailure::allows_timeout_transfer))
 }
 
 /// 按配置顺序展开一个 Provider 的直接目标；Provider 目标展开其模型原顺序。
