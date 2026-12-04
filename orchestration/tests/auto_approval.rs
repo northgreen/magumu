@@ -135,9 +135,10 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
         let app = Application::new();
         // 先创建应用根作用域，再安装工具提供者。
         app.start().await.unwrap();
-        tool_provider::install(&app, dir.path()).await;
+        let attachments = tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
-        let _registrations = tools.builtins().unwrap();
+        let _registrations =
+            tools.builtins_with_attachments(attachments).unwrap();
         let scripted = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
             Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
             Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
@@ -249,9 +250,10 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
         let app = Application::new();
         // 先创建应用根作用域，再安装工具提供者。
         app.start().await.unwrap();
-        tool_provider::install(&app, dir.path()).await;
+        let attachments = tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
-        let _registrations = tools.builtins().unwrap();
+        let _registrations =
+            tools.builtins_with_attachments(attachments).unwrap();
         let client = start_in_application(
             app.clone(),
             AgentSettings::demo(),
@@ -346,9 +348,10 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
         let app = Application::new();
         // 先创建应用根作用域，再安装工具提供者。
         app.start().await.unwrap();
-        tool_provider::install(&app, dir.path()).await;
+        let attachments = tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
-        let _registrations = tools.builtins().unwrap();
+        let _registrations =
+            tools.builtins_with_attachments(attachments).unwrap();
         let client = start_in_application(
             app.clone(),
             AgentSettings::demo(),

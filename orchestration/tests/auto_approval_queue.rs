@@ -107,7 +107,8 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 let app = Application::new();
                 // 先创建应用根作用域，再安装工具提供者。
                 app.start().await.unwrap();
-                tool_provider::install(&app, dir.path()).await;
+                let attachments =
+                    tool_provider::install(&app, dir.path()).await;
                 let mut config = AgentSettings::demo();
                 if mode == "capability" || mode == "owner" {
                     config.roles[0].tools.retain(|tool| tool != "fs.patch");
@@ -122,7 +123,8 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                     capability::Directory::with_external(&[], &config.external_capabilities)
                         .unwrap();
                 let tools = Tools::in_application(app.clone()).with_capabilities(directory.clone());
-                let _registrations = tools.builtins().unwrap();
+                let _registrations =
+                    tools.builtins_with_attachments(attachments).unwrap();
                 let script = ScriptedModel(RefCell::new(VecDeque::from([
                     Ok(vec![
                         ModelEvent::Call(ToolCall {

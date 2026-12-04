@@ -2,6 +2,7 @@
 use super::semantic::*;
 use super::*;
 use crate::config::retrieval::{RetrievalConfig, SemanticModel};
+use futures_util::FutureExt;
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -326,7 +327,20 @@ async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
         "endpoint": url,
         "api_key_env": null,
         "max_concurrent": 1,
-        "models": [],
+        "models": [
+            {
+                "name": "embedding-local",
+                "model": "embedding-local",
+                "context_length": 4096,
+                "output_reserve": 1024,
+            },
+            {
+                "name": "rerank-local",
+                "model": "rerank-local",
+                "context_length": 4096,
+                "output_reserve": 1024,
+            },
+        ],
     }))
     .unwrap();
     application
@@ -723,7 +737,7 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                 *runtime.semantic.borrow_mut() = Some(semantic.clone());
                 let (observed, started) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
-                let server = tokio::task::spawn_local(async move {
+                let mut server = tokio::task::spawn_local(async move {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let body = request(&mut socket).await;
                     assert_eq!(body["input"], "old revision");
@@ -731,7 +745,7 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                     resume.await.unwrap();
                     response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
                 });
-                let crate::runner::Authorization::Pending(answer) = runtime
+                let crate::runner::Authorization::Pending(mut answer) = runtime
                     .start_semantic(
                         "reader".into(),
                         "reader".into(),
@@ -746,37 +760,81 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                 else {
                     panic!()
                 };
-                started.await.unwrap();
-                match action {
-                    "update" => {
-                        runtime
-                            .store
-                            .update("reader", entry.id, entry.revision, draft)
-                            .unwrap();
-                    }
-                    "delete" => {
-                        runtime.forget_source(&source).unwrap();
-                    }
-                    "revoke" => {
-                        runtime.authority.grants.borrow_mut().remove("reader");
-                    }
-                    "search_only" => {
-                        runtime
-                            .authority
-                            .searchers
-                            .borrow_mut()
-                            .remove("reader");
-                    }
-                    _ => unreachable!(),
+                // 捕获断言展开，先排空回环服务再传播失败。
+                let mut server_drained = false;
+                let outcome = std::panic::AssertUnwindSafe(
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        async {
+                            tokio::select! {
+                                biased;
+                                result = &mut answer => {
+                                    panic!(
+                                        "{action}：服务连接前语义工作结束：{result:?}"
+                                    );
+                                }
+                                result = started => result.unwrap(),
+                            }
+                            match action {
+                                "update" => {
+                                    runtime
+                                        .store
+                                        .update(
+                                            "reader",
+                                            entry.id,
+                                            entry.revision,
+                                            draft,
+                                        )
+                                        .unwrap();
+                                }
+                                "delete" => {
+                                    runtime.forget_source(&source).unwrap();
+                                }
+                                "revoke" => {
+                                    runtime
+                                        .authority
+                                        .grants
+                                        .borrow_mut()
+                                        .remove("reader");
+                                }
+                                "search_only" => {
+                                    runtime
+                                        .authority
+                                        .searchers
+                                        .borrow_mut()
+                                        .remove("reader");
+                                }
+                                _ => unreachable!(),
+                            }
+                            release.send(()).unwrap();
+                            assert!(
+                                matches!(
+                                    answer.await.unwrap(),
+                                    Err(Error::Knowledge(_))
+                                ),
+                                "{action}"
+                            );
+                            let result = (&mut server).await;
+                            server_drained = true;
+                            result.unwrap();
+                        },
+                    ),
+                )
+                .catch_unwind()
+                .await;
+                if !server_drained {
+                    server.abort();
+                    let _ = server.await;
                 }
-                release.send(()).unwrap();
-                assert!(
-                    matches!(answer.await.unwrap(), Err(Error::Knowledge(_))),
-                    "{action}"
-                );
-                server.await.unwrap();
                 semantic.application.shutdown().await.unwrap();
                 assert_eq!(semantic.application.executor().live_endpoints(), 0);
+                match outcome {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        panic!("{action}：语义夹具等待超时：{error}");
+                    }
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
             }
         })
         .await;

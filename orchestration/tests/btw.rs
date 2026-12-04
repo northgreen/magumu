@@ -111,9 +111,9 @@ async fn scenario(text: String, mode: usize) {
     let app = Application::new();
     // 先创建应用根作用域，再安装工具提供者。
     app.start().await.unwrap();
-    tool_provider::install(&app, root.path()).await;
+    let attachments = tool_provider::install(&app, root.path()).await;
     let tools = Tools::in_application(app.clone());
-    let _builtins = tools.builtins().unwrap();
+    let _builtins = tools.builtins_with_attachments(attachments).unwrap();
     let mut config = AgentSettings::demo();
     config.context_limit = 1_000_000;
     let client = start_in_application(

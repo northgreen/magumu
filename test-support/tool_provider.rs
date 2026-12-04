@@ -38,14 +38,22 @@ fn export(
         Rc::new(provider.store.collector()).export(&executor, owner)?,
     ])
 }
-pub async fn install(application: &Application, root: &Path) {
+/// 安装唯一运行期存储，并返回绑定同一应用和根路径的业务客户端。
+pub async fn install(
+    application: &Application,
+    root: &Path,
+) -> magumu_orchestration::AttachmentStore {
+    let root = root.join("attachments");
+    let client = magumu_orchestration::AttachmentStore::new(root.clone());
+    client.attach(application).unwrap();
     application
         .install::<Provider>(ProviderInputs {
             application: application.clone(),
-            store: AttachmentStore::new(root.join("attachments")),
+            store: AttachmentStore::new(root),
         })
         .await
         .unwrap();
+    client
 }
 pub async fn temporary(application: &Application) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
