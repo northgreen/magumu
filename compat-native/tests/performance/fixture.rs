@@ -35,7 +35,7 @@ impl Fixture {
             hash,
         }
     }
-    /// 离线构建独占cdylib，业务模式仅给模块添加共享业务依赖
+    /// 晚编译独占样例或正式展示器；正式包使用根锁文件及共享产物
     pub fn build(
         &mut self,
         label: &str,
@@ -44,48 +44,101 @@ impl Fixture {
     ) -> PathBuf {
         let suffix =
             self.directory.path().file_name().unwrap().to_string_lossy();
-        let package = format!(
-            "runtime_measure_{}_{label}",
-            suffix.trim_start_matches('.')
-        );
-        self.packages.push(package.clone());
+        let package = if business {
+            "magumu_tool_presenter_module".to_owned()
+        } else {
+            let package = format!(
+                "runtime_measure_{}_{label}",
+                suffix.trim_start_matches('.')
+            );
+            self.packages.push(package.clone());
+            package
+        };
         let directory = self.directory.path().join(label);
         std::fs::create_dir(&directory).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let extra = if business {
-            // grammar 只链接到晚编译的展示模块；未知宿主仍只依赖通用 ABI。
-            format!(
-                "magumu_tool_presenter={{path={:?}}}\n\
-                 magumu_syntax_engine={{path={:?}}}\n",
-                root.join("tool-presenter"),
-                root.join("syntax-engine"),
-            )
+        let manifest_path = if business {
+            root.join("Cargo.toml")
         } else {
-            String::new()
-        };
-        let manifest = format!(
-            "[package]\nname={package:?}\nversion=\"0.1.0\"\nedition=\"2024\"\n\
+            let manifest = format!(
+                "[package]\nname={package:?}\nversion=\"0.1.0\"\nedition=\"2024\"\n\
              [lib]\ncrate-type=[\"cdylib\"]\npath=\"module.rs\"\n\
              [dependencies]\ncomposition_native={{path={:?}}}\n\
-             composition_compat={{path={:?}}}\n{extra}\
+             composition_compat={{path={:?}}}\n\
              [profile.dev]\ndebug=0\nincremental=false\n",
-            root.join("compat-native"),
-            root.join("compat"),
-        );
-        std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
-        std::fs::write(directory.join("module.rs"), source).unwrap();
-        let output = Command::new("rtk")
-            .args(["proxy", "cargo", "build", "--offline", "--manifest-path"])
-            .arg(directory.join("Cargo.toml"))
+                root.join("compat-native"),
+                root.join("compat"),
+            );
+            let path = directory.join("Cargo.toml");
+            std::fs::write(&path, manifest).unwrap();
+            std::fs::write(directory.join("module.rs"), source).unwrap();
+            path
+        };
+        let mut command = Command::new("rtk");
+        command
+            .args([
+                "proxy",
+                "cargo",
+                if business { "rustc" } else { "build" },
+                "--offline",
+                "--manifest-path",
+            ])
+            .arg(manifest_path)
             .arg("--target-dir")
-            .arg(&self.target)
-            .output()
-            .unwrap();
+            .arg(&self.target);
+        if business {
+            // 唯一 metadata 仅传给正式模块，依赖复用共享 target。
+            // 保留正式源树、装配入口及根 Cargo.lock 的依赖版本。
+            command.args([
+                "--locked",
+                "--package",
+                "magumu_tool_presenter_module",
+                "--lib",
+                "--message-format=json-render-diagnostics",
+                "--",
+            ]);
+            command.arg(format!("-Cmetadata=fixture_{suffix}_{label}"));
+        }
+        let output = command.output().unwrap();
         assert!(
             output.status.success(),
-            "{}",
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        let artifact = if business {
+            let receipt = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<serde_json::Value>(line).unwrap()
+                })
+                .find(|message| {
+                    message["reason"] == "compiler-artifact"
+                        && message["target"]["name"] == package.as_str()
+                        && message["target"]["crate_types"]
+                            .as_array()
+                            .is_some_and(|kinds| {
+                                kinds.iter().any(|kind| kind == "cdylib")
+                            })
+                })
+                .expect("正式模块必须返回 compiler-artifact 回执");
+            assert_eq!(
+                receipt["fresh"],
+                serde_json::Value::Bool(false),
+                "正式模块必须在宿主固定后实际编译"
+            );
+            println!("LATE_COMPILE {package} fresh=false metadata={suffix}");
+            let filename = receipt["filenames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|name| name.as_str())
+                .find(|name| name.ends_with(std::env::consts::DLL_SUFFIX))
+                .expect("正式模块回执必须包含 cdylib 产物");
+            Some(PathBuf::from(filename))
+        } else {
+            None
+        };
         self.check_host();
         let filename = format!(
             "{}{package}{}",
@@ -93,7 +146,9 @@ impl Fixture {
             std::env::consts::DLL_SUFFIX
         );
         let path = directory.join(&filename);
-        std::fs::copy(self.target.join("debug").join(filename), &path).unwrap();
+        let artifact = artifact
+            .unwrap_or_else(|| self.target.join("debug").join(filename));
+        std::fs::copy(artifact, &path).unwrap();
         println!(
             "LATE_MODULE {} sha256={:x}",
             path.display(),

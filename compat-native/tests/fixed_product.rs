@@ -44,8 +44,8 @@ fn consume_official_presenter() {
     println!(
         "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_orchestration symbols"
     );
-    let source = include_str!("../../tool-presenter-module/src/lib.rs");
-    let path = fixture.build("official_presenter", source, true);
+    // 正式模式直接晚编译工作区模块包，完整源树由其 manifest 声明。
+    let path = fixture.build("official_presenter", "", true);
     if std::env::var("RUNTIME_PROJECT_MODE").as_deref() == Ok("per-thread") {
         for round in 1..=20 {
             let path = path.clone();
