@@ -124,15 +124,40 @@ async fn complete_task(listener: &TcpListener, deny: bool, mcp_name: &str) {
     let (mut socket, _) = listener.accept().await.unwrap();
     let body = request(&mut socket).await;
     let messages = body["messages"].as_array().unwrap();
-    let gate = messages.last().unwrap();
-    assert_eq!(gate["role"], "user");
-    let gate = gate["content"].as_str().unwrap();
-    assert!(gate.starts_with("当前显式 Task "));
-    assert!(gate.contains("完成后单独调用 task_complete"));
-    assert!(gate.contains("自然语言声明仅为正文"));
-    let prose = &messages[messages.len() - 2];
-    assert_eq!(prose["role"], "assistant");
-    assert_eq!(prose["content"], "本地模型续写完成");
+    // 主请求允许附加运行态消息；完成协议仍须位于正文续写之后。
+    let gates: Vec<_> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| {
+            message["role"] == "user"
+                && message["content"].as_str().is_some_and(|text| {
+                    text.contains("当前显式 Task ")
+                        && text.contains("尚未提交执行完成协议")
+                        && text.contains("完成后单独调用 task_complete")
+                        && text.contains("自然语言声明仅为正文")
+                })
+        })
+        .collect();
+    assert_eq!(
+        gates.len(),
+        1,
+        "第三次请求须保留唯一Task完成提示；消息角色：{:?}",
+        messages
+            .iter()
+            .map(|message| &message["role"])
+            .collect::<Vec<_>>()
+    );
+    let prose: Vec<_> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| {
+            message["role"] == "assistant"
+                && message["content"] == "本地模型续写完成"
+        })
+        .collect();
+    assert_eq!(prose.len(), 1, "自然正文只写入一次");
+    assert!(prose[0].0 < gates[0].0);
+    let prose = prose[0].1;
     assert!(prose.get("tool_calls").is_none_or(|calls| {
         calls.is_null() || calls.as_array().is_some_and(Vec::is_empty)
     }));
