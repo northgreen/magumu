@@ -1,4 +1,4 @@
-"""Join real tool/journal observations and separate injected waits from host gaps."""
+"""关联真实工具与日志观测，区分注入等待及宿主间隔。"""
 
 import copy
 import json
@@ -34,8 +34,10 @@ def correlate(records, snapshot):
             )
         ]
         record["correlation_method"] = (
-            "agent/session from pre-submit journal; run from new journal run; emitted call joined by tools[].id+run; "
-            "provider request id is local capture ordinal, host request index unknown; candidate indexes retained"
+            "agent/session from pre-submit journal; run from new journal run; "
+            "emitted call joined by tools[].id+run; "
+            "provider request id is local capture ordinal, "
+            "host request index unknown; candidate indexes retained"
         )
         record["host_request_index"] = None
         record["tool"] = matches[0].get("name") if matches else None
@@ -214,7 +216,11 @@ def output_association(sent, following, records, call_id, stdout):
             "summary_request_id": following["id"],
             "resume_request_id": resumed["id"],
             "tool_result_returned_in_resume": True,
-            "scope": "summary covers an older closed prefix; exact current tool output remains in suffix; summary has independent gate",
+            "scope": (
+                "summary covers an older closed prefix; "
+                "exact current tool output remains in suffix; "
+                "summary has independent gate"
+            ),
         }
     publication = resumed.get("publication_snapshot", {}) if resumed else {}
     previous_revision = following.get("publication_snapshot", {}).get(
@@ -306,7 +312,8 @@ def fs_read_timing(provider, call):
             "exact_text_returned": returned,
         },
         "observation_gaps": [
-            "no fs.read internal syscall-start/end event; no child process/output-flush timestamp"
+            "no fs.read internal syscall-start/end event; "
+            "no child process/output-flush timestamp"
         ],
     }
     if following and sent.get("response_flushed_ns"):
@@ -401,7 +408,9 @@ def tool_timings(provider):
                 total - row["injected_wait_ms"] - row["child_output_write_ms"]
             )
             row["residual_scope"] = (
-                "includes host scheduling/validation, Python startup/file read, pipe drain and network; not pure host CPU"
+                "includes host scheduling/validation, "
+                "Python startup/file read, pipe drain and network; "
+                "not pure host CPU"
             )
             row["next_request_id"] = following["id"]
         rows.append(row)
@@ -548,7 +557,9 @@ def analysis_self_test():
         "status": "pass",
         "checks": 11,
         "summary_gate": summary_checks,
-        "scope": "synthetic correlation unit tests; no agent runtime measurement",
+        "scope": (
+            "synthetic correlation unit tests; no agent runtime measurement"
+        ),
     }
 
 
@@ -596,7 +607,9 @@ def summary_gate_self_test(summary, resume, call_id, stdout):
     return {
         "status": "pass",
         "checks": checks,
-        "explicit_compress_missing_resume_marker": "correctly rejected by independent scenario gate",
+        "explicit_compress_missing_resume_marker": (
+            "correctly rejected by independent scenario gate"
+        ),
         "purposes": ["summary", "historian"],
     }
 
@@ -836,7 +849,8 @@ def summary_timings(records, commands):
                 following["received_ns"], current["response_flushed_ns"]
             )
             row["resume_scope"] = (
-                "host publication/projection and scheduling; explicit command includes user-driver interval"
+                "host publication/projection and scheduling; "
+                "explicit command includes user-driver interval"
             )
         if current["purpose"] == "historian" and command:
             row["command_start_ns"] = command["start_ns"]
@@ -855,7 +869,10 @@ def summary_validation(rows):
         "checked": len(rows),
         "sampled_checked": len(sampled),
         "failed_request_ids": failed,
-        "scope": "independent input-source/publication/revision/resume gate for every summary and historian request",
+        "scope": (
+            "independent input-source/publication/revision/resume gate "
+            "for every summary and historian request"
+        ),
     }
 
 

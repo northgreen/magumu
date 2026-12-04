@@ -1,4 +1,4 @@
-"""Ordered byte projections and nearest-rank statistics for the 2026 local audit."""
+"""2026 本地审计的有序字节投影与最近秩统计。"""
 
 import json
 import math
@@ -8,7 +8,9 @@ INPUT_FIELDS = {"instructions", "input", "messages", "tools"}
 
 
 def encoded(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
 
 
 def lcp(left, right):
@@ -24,9 +26,9 @@ def prefix_pair(before, after):
         "previous_bytes": len(before),
         "current_bytes": len(after),
         "lcp_bytes": common,
-        "lcp_over_min": common / min(len(before), len(after))
-        if before and after
-        else None,
+        "lcp_over_min": (
+            common / min(len(before), len(after)) if before and after else None
+        ),
         "lcp_over_current": common / len(after) if after else None,
     }
 
@@ -34,7 +36,9 @@ def prefix_pair(before, after):
 def semantic_bytes(body):
     # Preserve actual top-level field order and all nested field/item order.
     # No sorting, normalization of text, removal of IDs, or role coalescing.
-    return encoded({key: value for key, value in body.items() if key in INPUT_FIELDS})
+    return encoded(
+        {key: value for key, value in body.items() if key in INPUT_FIELDS}
+    )
 
 
 def control_bytes(body):
@@ -86,7 +90,9 @@ def first_difference(before, after, path="$", ordered=True):
                 return f"{path}::<key[{index}]>"
             if key not in after:
                 return path + "." + key + "::<missing>"
-            difference = first_difference(before[key], after[key], path + "." + key)
+            difference = first_difference(
+                before[key], after[key], path + "." + key
+            )
             if difference:
                 return difference
         return path + "::<extra-key>" if len(before) != len(after) else None
@@ -115,8 +121,13 @@ def compare_requests(previous, current):
         ),
         "system": prefix_pair(system_bytes(before), system_bytes(after)),
         "first_json_difference": first_difference(before, after),
-        "semantic_encoding": "insertion-ordered compact UTF-8 JSON of actual instructions/input/messages/tools fields",
-        "token_method": "byte-based only; no tokenizer; no supplier cache measurement",
+        "semantic_encoding": (
+            "insertion-ordered compact UTF-8 JSON of actual "
+            "instructions/input/messages/tools fields"
+        ),
+        "token_method": (
+            "byte-based only; no tokenizer; no supplier cache measurement"
+        ),
     }
 
 
@@ -147,15 +158,23 @@ def self_test(seed=20261202, cases=1000):
         assert lcp(before, before + suffix) == len(before)
         position = randomizer.randrange(len(before))
         mutation = (
-            before[:position] + bytes([before[position] ^ 1]) + before[position + 1 :]
+            before[:position]
+            + bytes([before[position] ^ 1])
+            + before[position + 1 :]
         )
         assert lcp(before, mutation) == position
         assert prefix_pair(before, before + suffix)["lcp_over_min"] == 1
         assert lcp(before, mutation) == lcp(mutation, before)
         old = {"messages": [{"role": "user", "content": before.hex()}]}
-        appended = {"messages": old["messages"] + [{"role": "assistant", "content": suffix.hex()}]}
+        appended = {
+            "messages": old["messages"]
+            + [{"role": "assistant", "content": suffix.hex()}]
+        }
         assert first_difference(old, appended) == "$.messages[1]::<length>"
-        assert lcp(semantic_bytes(old), semantic_bytes(appended)) == len(semantic_bytes(old)) - 2
+        assert (
+            lcp(semantic_bytes(old), semantic_bytes(appended))
+            == len(semantic_bytes(old)) - 2
+        )
         mutated = {"messages": [{"role": "user", "content": mutation.hex()}]}
         assert first_difference(old, mutated) == "$.messages[0].content"
         with_tail_key = {**mutated, "tail": suffix.hex()}
@@ -173,4 +192,9 @@ def self_test(seed=20261202, cases=1000):
     assert distribution(range(1, 31))["p95"] == 29
     assert first_difference({"a": 1, "b": 2}, {"a": 3, "b": 2, "c": 4}) == "$.a"
     assert first_difference({"a": 1, "b": 2}, {"a": 1, "c": 2}) == "$::<key[1]>"
-    return {"status": "pass", "seed": seed, "random_cases": cases, "checks_per_case": 8}
+    return {
+        "status": "pass",
+        "seed": seed,
+        "random_cases": cases,
+        "checks_per_case": 8,
+    }

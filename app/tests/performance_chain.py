@@ -1,4 +1,4 @@
-"""Isolated real-application HTTP audit. --run requires an explicitly frozen MAGUMU_BIN."""
+"""隔离的真实应用 HTTP 审计；--run 要求显式冻结 MAGUMU_BIN。"""
 
 import argparse
 import hashlib
@@ -88,7 +88,12 @@ def cleanup_self_test():
         prefix="magumu-chain-cleanup-"
     ) as directory:
         child_pid = Path(directory) / "child.pid"
-        script = "import subprocess,sys,pathlib; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']); pathlib.Path(sys.argv[1]).write_text(str(p.pid))"
+        script = (
+            "import subprocess,sys,pathlib; "
+            "p=subprocess.Popen([sys.executable,'-c',"
+            "'import time;time.sleep(30)']); "
+            "pathlib.Path(sys.argv[1]).write_text(str(p.pid))"
+        )
         parent = subprocess.Popen(
             [sys.executable, "-c", script, str(child_pid)],
             start_new_session=True,
@@ -110,7 +115,9 @@ def configuration(provider, scenario, rounds, timeout):
         "roles": [
             {
                 "name": "audit",
-                "system_prompt": "AUDIT_INSTRUCTION_V1 deterministic isolated task runner.",
+                "system_prompt": (
+                    "AUDIT_INSTRUCTION_V1 deterministic isolated task runner."
+                ),
                 "tools": [getattr(provider, "tool_kind", "process.exec")],
                 "execute": True,
                 "confirm_write": True,
@@ -271,7 +278,11 @@ def create_terminal(root, config):
                                 call["call_id"],
                                 {
                                     "first_observed_ns": time.monotonic_ns(),
-                                    "evidence": "same PTY frame contains exact call completed header and its unique file-content marker",
+                                    "evidence": (
+                                        "same PTY frame contains exact call "
+                                        "completed header and its unique "
+                                        "file-content marker"
+                                    ),
                                 },
                             )
                     self.ui_tool_observations = observations
@@ -350,8 +361,8 @@ class Chain:
         log = self.root / "log/diagnostic.jsonl"
         event["log_offset"] = log.stat().st_size if log.exists() else 0
         self.commands.append(event)
-        # Atomic paste+Enter uses the helper's real editor route. A stale visible
-        # slash command or completion popup must never acknowledge submission.
+        # 原子粘贴加 Enter 走辅助器的真实编辑器路径。
+        # 提交确认依赖实际提交，而非残留的斜杠命令或补全弹窗。
         self.terminal.submit(text)
         event["submitted_ns"] = time.monotonic_ns()
         event["submission_route"] = "atomic bracketed paste plus Enter"
@@ -375,8 +386,8 @@ class Chain:
         while time.monotonic() < deadline and not confirmed():
             self.terminal.pump()
         if not confirmed():
-            # The first Enter can accept slash completion while retaining the
-            # editor draft. Retry once, only after proving no command checkpoint.
+            # 首次 Enter 可接受斜杠补全并保留编辑器草稿。
+            # 确认命令检查点尚未出现后，仅重试一次。
             event["completion_enter_retry_ns"] = time.monotonic_ns()
             self.terminal.send("\r")
         self.wait(
@@ -493,7 +504,10 @@ class Chain:
     def update_instruction(self, index):
         role = {
             "name": "audit",
-            "system_prompt": f"AUDIT_INSTRUCTION_V{index} deterministic isolated task runner.",
+            "system_prompt": (
+                f"AUDIT_INSTRUCTION_V{index} "
+                "deterministic isolated task runner."
+            ),
             "tools": ["process.exec"],
             "execute": True,
             "confirm_write": True,
@@ -707,9 +721,7 @@ def run_scenario(args, scenario):
                 ), f"real {purpose} route unobserved"
             result["sampled_tool_rounds"] = sampled
             result["status"] = "pass"
-        except (
-            Exception
-        ) as error:  # noqa: BLE001 -- audit boundary preserves all failure evidence
+        except Exception as error:  # noqa: BLE001 -- 审计边界保留全部失败证据
             result["error"] = repr(error)
             result["traceback"] = traceback.format_exc()
         finally:
@@ -807,7 +819,10 @@ def arguments():
     parser.add_argument(
         "--isolate-compression-samples",
         action="store_true",
-        help="fresh journal session for each explicit compression sample; captures resume before clear",
+        help=(
+            "fresh journal session for each explicit compression sample; "
+            "captures resume before clear"
+        ),
     )
     args = parser.parse_args()
     if (
@@ -816,7 +831,8 @@ def arguments():
         or args.timeout <= 0
     ):
         parser.error(
-            "rounds >=30 required (or explicit --smoke); timeout must be positive"
+            "rounds >=30 required (or explicit --smoke); "
+            "timeout must be positive"
         )
     if min(args.provider_wait, args.stream_wait, args.tool_wait) < 0:
         parser.error("injected waits must be nonnegative")
@@ -893,7 +909,9 @@ def main():
             args.output / "blocked.json",
             {
                 "status": "blocked",
-                "reason": "explicit frozen MAGUMU_BIN and --binary-ready required",
+                "reason": (
+                    "explicit frozen MAGUMU_BIN and --binary-ready required"
+                ),
                 "command": sys.argv,
                 "exit_code": 2,
             },
@@ -904,14 +922,13 @@ def main():
     results = []
     for scenario in SCENARIOS if args.scenario == "all" else (args.scenario,):
         print(
-            f"WAITING real application {args.protocol}/{scenario}: 2 warmups + {args.rounds} rounds",
+            f"WAITING real application {args.protocol}/{scenario}: "
+            f"2 warmups + {args.rounds} rounds",
             flush=True,
         )
         try:
             result = run_scenario(args, scenario)
-        except (
-            Exception
-        ) as error:  # noqa: BLE001 -- scenario boundary records failures and continues matrix
+        except Exception as error:  # noqa: BLE001 -- 场景边界记录失败并继续矩阵
             result = {
                 "scenario": scenario,
                 "protocol": args.protocol,

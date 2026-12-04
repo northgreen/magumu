@@ -1,4 +1,4 @@
-"""Loopback Responses/Chat SSE with exact inbound bytes and monotonic audit events."""
+"""回环 Responses/Chat SSE，记录精确入站字节与单调时钟审计事件。"""
 
 import json
 import sys
@@ -45,11 +45,15 @@ def tool_outputs(body):
 
 
 def tool_name(body, wanted):
-    names = [tool.get("function", tool).get("name") for tool in body.get("tools", [])]
+    names = [
+        tool.get("function", tool).get("name") for tool in body.get("tools", [])
+    ]
     for candidate in (wanted, "t_" + wanted.encode().hex()):
         if candidate in names:
             return candidate
-    raise ValueError(f"required real tool {wanted} missing from wire schema: {names}")
+    raise ValueError(
+        f"required real tool {wanted} missing from wire schema: {names}"
+    )
 
 
 def response_frames(protocol, request_id, text=None, call=None):
@@ -93,7 +97,9 @@ def response_frames(protocol, request_id, text=None, call=None):
             "id": f"msg_{request_id}",
             "role": "assistant",
             "status": "completed",
-            "content": [{"type": "output_text", "text": text, "annotations": []}],
+            "content": [
+                {"type": "output_text", "text": text, "annotations": []}
+            ],
         }
     )
     return [
@@ -115,11 +121,18 @@ class Provider:
     def __init__(
         self, directory, *, protocol="responses", delay=0.01, stream_delay=0.0
     ):
-        if protocol not in ("responses", "chat") or min(delay, stream_delay) < 0:
+        if (
+            protocol not in ("responses", "chat")
+            or min(delay, stream_delay) < 0
+        ):
             raise ValueError("invalid protocol or negative provider delay")
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.protocol, self.delay, self.stream_delay = protocol, delay, stream_delay
+        self.protocol, self.delay, self.stream_delay = (
+            protocol,
+            delay,
+            stream_delay,
+        )
         self.records, self.errors, self.calls = [], [], []
         self.lock = threading.RLock()
         self.active = None
@@ -128,11 +141,15 @@ class Provider:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.server.daemon_threads = True
         self.server.provider = self
-        self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.worker = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
 
     @property
     def endpoint(self):
-        route = "responses" if self.protocol == "responses" else "chat/completions"
+        route = (
+            "responses" if self.protocol == "responses" else "chat/completions"
+        )
         return f"http://127.0.0.1:{self.server.server_port}/v1/{route}"
 
     def arm(self, marker, rounds, root, size, wait, warmup=False):
@@ -164,7 +181,10 @@ class Provider:
     def choose(self, body, record):
         purpose = record["purpose"]
         if purpose != "main":
-            record["summary_text"] = f"AUDIT_SUMMARY_{record['id']} historical tool work completed; continue the pending task."
+            record["summary_text"] = (
+                f"AUDIT_SUMMARY_{record['id']} historical tool work completed; "
+                "continue the pending task."
+            )
             return response_frames(
                 self.protocol,
                 record["id"],
@@ -176,7 +196,9 @@ class Provider:
             active = self.active
             if active["issued"] >= active["rounds"]:
                 return response_frames(
-                    self.protocol, record["id"], text=f"AUDIT_DONE_{active['marker']}"
+                    self.protocol,
+                    record["id"],
+                    text=f"AUDIT_DONE_{active['marker']}",
                 )
             active["issued"] += 1
             call_id = f"perf_{active['marker']}_{active['issued']:03d}"
@@ -201,10 +223,17 @@ class Provider:
                 ],
             }
             if tool_kind == "fs.read":
-                call_id = f"read_{active['marker'].rsplit('_', 1)[-1]}_{active['issued']:03d}"
+                call_id = (
+                    f"read_{active['marker'].rsplit('_', 1)[-1]}_"
+                    f"{active['issued']:03d}"
+                )
                 source_path = root / f"{call_id}.txt"
                 source_marker = f"FS_READ_PROBE_OUTPUT_{call_id}"
-                source_path.write_text(source_marker + "\n" + "isolated small file 2026-12-02\n" * 8)
+                source_path.write_text(
+                    source_marker
+                    + "\n"
+                    + "isolated small file 2026-12-02\n" * 8
+                )
                 arguments = {"path": str(source_path)}
             call = {
                 "type": "function_call",
@@ -250,7 +279,9 @@ class Provider:
                     record = self.capture()
                     frames = owner.choose(record["json"], record)
                     self.respond(frames, record)
-                except Exception as error:  # noqa: BLE001 -- HTTP boundary preserves malformed/protocol failure evidence
+                except (
+                    Exception
+                ) as error:  # noqa: BLE001 -- HTTP 边界保留格式及协议失败证据
                     owner.errors.append(
                         {"error": repr(error), "at_ns": time.monotonic_ns()}
                     )
@@ -287,8 +318,12 @@ class Provider:
                         **owner.context,
                         "simulated_cached_tokens": None,
                         "supplier_cache_measured": False,
-                        "token_method": "byte-based; tokenizer absent; provider emits no usage",
-                        "estimated_input_tokens_bytes_div_4": (len(raw) + 3) // 4,
+                        "token_method": (
+                            "byte-based; tokenizer absent; "
+                            "provider emits no usage"
+                        ),
+                        "estimated_input_tokens_bytes_div_4": (len(raw) + 3)
+                        // 4,
                     }
                     record["received_wall_ns"] = time.time_ns()
                     record["publication_snapshot"] = owner.observe()
@@ -317,9 +352,13 @@ class Provider:
                     record["stream_wait_ns"] += time.monotonic_ns() - started
                     self.wfile.write(b"data: " + frame + b"\n\n")
                     self.wfile.flush()
-                    record.setdefault("first_frame_flushed_ns", time.monotonic_ns())
+                    record.setdefault(
+                        "first_frame_flushed_ns", time.monotonic_ns()
+                    )
                 record["response_flushed_ns"] = time.monotonic_ns()
-                record["response_bytes"] = sum(len(frame) + 8 for frame in frames)
+                record["response_bytes"] = sum(
+                    len(frame) + 8 for frame in frames
+                )
                 self.close_connection = True
 
         return Handler
@@ -329,7 +368,9 @@ class Provider:
         self.server.server_close()
         self.worker.join(timeout=3)
         if self.worker.is_alive():
-            raise TimeoutError("loopback provider failed to stop within 3 seconds")
+            raise TimeoutError(
+                "loopback provider failed to stop within 3 seconds"
+            )
 
 
 @contextmanager

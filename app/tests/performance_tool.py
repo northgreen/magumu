@@ -1,4 +1,4 @@
-"""A real process.exec child: bounded wait, deterministic output, monotonic markers."""
+"""真实 process.exec 子进程：有界等待、确定性输出与单调时钟标记。"""
 
 import argparse
 import json
@@ -21,7 +21,8 @@ def generate(root, seed, size=262144):
 def run(args):
     if args.wait < 0 or not 0 <= args.size <= 262144:
         raise ValueError(
-            "wait must be nonnegative and size within process.exec's 262144-byte capture limit"
+            "wait must be nonnegative and size within process.exec's "
+            "262144-byte capture limit"
         )
     record = {
         "call_id": args.call,
@@ -37,7 +38,7 @@ def run(args):
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
     record["output_flushed_ns"] = time.monotonic_ns()
-    # This marks completed pipe write/flush, not host consumption or child waitpid.
+    # 此处标记管道写入与刷新完成；宿主消费和子进程回收另行观测。
     Path(args.event).write_text(json.dumps(record), encoding="utf-8")
 
 
