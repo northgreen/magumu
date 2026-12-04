@@ -110,15 +110,46 @@ async fn credentials_environment_is_lazy_and_frozen_after_success() {
     assert_eq!(credentials.get(&cancel).await.unwrap(), Some(value));
 }
 #[cfg(unix)]
+fn ready_pids(root: &std::path::Path) -> Vec<u32> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name = name.to_str().unwrap();
+            let suffix = name.strip_prefix("ready-")?;
+            let pid: u32 = std::fs::read_to_string(entry.path())
+                .unwrap()
+                .parse()
+                .expect("已发布marker含完整PID");
+            assert!(pid > 0);
+            assert_eq!(suffix, pid.to_string());
+            Some(pid)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn credentials_cancel_timeout_reap_process_group() {
     for timeout in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let marker = root.path().join("pid");
+        let marker = root.path().join("ready-");
         let source = CredentialSource::Command(CredentialCommand {
-            argv: vec!["python3".into(), "-c".into(),
-                "import os,sys,time,pathlib; child=os.fork(); pathlib.Path(sys.argv[1]+str(os.getpid())).write_text(str(os.getpid())); time.sleep(30)".into(),
-                marker.to_string_lossy().into_owned()],
+            argv: vec![
+                "python3".into(),
+                "-c".into(),
+                concat!(
+                    "import os,sys,time,pathlib; child=os.fork(); ",
+                    "pid=str(os.getpid()); ",
+                    "path=pathlib.Path(sys.argv[1]+pid); ",
+                    "stage=path.with_name('.stage-'+pid); ",
+                    "stage.write_text(pid); os.replace(stage,path); ",
+                    "time.sleep(30)",
+                )
+                .into(),
+                marker.to_string_lossy().into_owned(),
+            ],
             timeout_ms: if timeout { 250 } else { 3000 },
         });
         let credentials = Credentials::new(None, Some(source)).unwrap();
@@ -126,13 +157,22 @@ async fn credentials_cancel_timeout_reap_process_group() {
         let stop = cancel.clone();
         let (result, _) = tokio::join!(credentials.get(&cancel), async {
             if !timeout {
-                loop {
-                    if std::fs::read_dir(root.path()).unwrap().count() >= 2 {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(5))
-                        .await;
-                }
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    async {
+                        loop {
+                            if ready_pids(root.path()).len() == 2 {
+                                break;
+                            }
+                            tokio::time::sleep(
+                                std::time::Duration::from_millis(5),
+                            )
+                            .await;
+                        }
+                    },
+                )
+                .await
+                .expect("凭据夹具未发布两个完整PID");
                 stop.cancel();
             }
         });
@@ -144,14 +184,20 @@ async fn credentials_cancel_timeout_reap_process_group() {
                 Error::Cancelled
             }
         );
-        for entry in std::fs::read_dir(root.path()).unwrap() {
-            let pid = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let pids = ready_pids(root.path());
+        assert_eq!(pids.len(), 2, "父子进程均发布后才核验真实终态");
+        for pid in pids {
             // 组信号已发送后，内核仍须调度孙进程退出；等到实际终态。
             tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 loop {
                     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                        // 退出期间打开成功也可能空读；仍等ENOENT或真实Z。
+                        Ok(stat) if stat.is_empty() => {}
                         Ok(stat) => {
-                            let (_, state) = stat.rsplit_once(") ").unwrap();
+                            let (_, state) =
+                                stat.rsplit_once(") ").unwrap_or_else(|| {
+                                    panic!("子进程{pid}返回非法stat: {stat:?}")
+                                });
                             if state.starts_with('Z') {
                                 break;
                             }
