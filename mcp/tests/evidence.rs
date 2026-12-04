@@ -42,8 +42,9 @@ fn context(root: &Path) -> ToolContext {
 async fn content_case(mode: &str) {
     let root = tempfile::tempdir().unwrap();
     let app = Application::new();
-    tool_provider::install(&app, root.path()).await;
+    // 提供者挂载需要start创建的应用根作用域。
     app.start().await.unwrap();
+    tool_provider::install(&app, root.path()).await;
     let tools = Tools::in_application(app.clone());
     let store = AttachmentStore::new(root.path().join("attachments"));
     store.attach(&app).unwrap();
