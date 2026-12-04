@@ -161,3 +161,207 @@ fn request(buffer: BufferId, agent: Id) -> ContentRequest {
         tool_reference: None,
     }
 }
+
+struct FairProjection {
+    state: Rc<RefCell<Ui>>,
+    changes: watch::Sender<u64>,
+    calls: RefCell<Vec<BufferKind>>,
+    invalidate_body: std::cell::Cell<bool>,
+}
+
+#[component_interface(namespace = "ui", name = "fair_projection", version = 2)]
+impl FairProjection {
+    pub async fn project(
+        &self,
+        request: ContentRequest,
+        _source: ObjectRef<ContentSource>,
+    ) -> composition_compat::Result<Option<Document>> {
+        self.calls.borrow_mut().push(request.kind);
+        if request.kind == BufferKind::Conversation
+            && self.invalidate_body.get()
+        {
+            self.changes.send_modify(|revision| *revision += 1);
+            tokio::task::yield_now().await;
+            return Ok(Some(Document::text("STALE_BODY")));
+        }
+        let projection = crate::render::project_buffer(
+            &self.state.borrow(),
+            BufferId(request.buffer),
+        );
+        Ok(Some(Document::capture(projection)))
+    }
+}
+
+#[tokio::test]
+async fn invalidated_body_batches_still_serve_visible_chrome() {
+    tokio::task::LocalSet::new()
+        .run_until(verify_fair_projection())
+        .await;
+}
+
+async fn verify_fair_projection() {
+    let application = Application::new();
+    let client = start_in_application(
+        application.clone(),
+        magumu_orchestration::AgentSettings::demo(),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+        Tools::in_application(application.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for name in ["FirstFocus", "SecondFocus"] {
+        client
+            .command(Command::CreateAgent {
+                name: name.into(),
+                role: "reviewer".into(),
+                model: "demo".into(),
+                workspace: directory.path().into(),
+            })
+            .await
+            .unwrap();
+    }
+    let state =
+        Rc::new(RefCell::new(Ui::new(client.snapshot().await.unwrap())));
+    state.borrow_mut().initialize_workspace();
+    let root = application
+        .scope_root("fair-prepare-test", vec![])
+        .await
+        .unwrap();
+    let (changes, _) = watch::channel(0);
+    let service = Rc::new(FairProjection {
+        state: state.clone(),
+        changes: changes.clone(),
+        calls: Default::default(),
+        invalidate_body: std::cell::Cell::new(true),
+    });
+    for kind in KINDS {
+        let published = service.clone();
+        let descriptor = contract(*kind);
+        application
+            .provide(descriptor.clone(), move |owner, executor| {
+                let published = published.clone();
+                let interface = descriptor.interface.clone();
+                Box::pin(async move {
+                    published.export_owned(
+                        &executor,
+                        owner.core_owner(),
+                        interface,
+                    )
+                })
+            })
+            .await
+            .unwrap();
+    }
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    crate::render::begin_prepare(&mut state.borrow_mut(), area);
+    let visible = state
+        .borrow()
+        .desktop
+        .arrange(area)
+        .into_iter()
+        .map(|placement| {
+            state
+                .borrow()
+                .desktop
+                .window(placement.window)
+                .unwrap()
+                .buffer
+        })
+        .collect::<BTreeSet<_>>();
+    let body = *visible
+        .iter()
+        .find(|id| {
+            state.borrow().desktop.buffer(**id).unwrap().content.kind
+                == BufferKind::Conversation
+        })
+        .unwrap();
+    prepare(&application, &root.context(), &state, &changes, 120, 40)
+        .await
+        .unwrap();
+    let main = state.borrow().default_view_window.unwrap();
+    state.borrow_mut().focus_window(main).unwrap();
+    state.borrow_mut().navigate_agent(1);
+    assert_eq!(state.borrow().agent().unwrap().name, "SecondFocus");
+    for _ in 0..visible.len() {
+        prepare(&application, &root.context(), &state, &changes, 120, 40)
+            .await
+            .unwrap();
+    }
+    for kind in [
+        BufferKind::Conversation,
+        BufferKind::Header,
+        BufferKind::Status,
+        BufferKind::Agents,
+    ] {
+        assert!(
+            service.calls.borrow().contains(&kind),
+            "{kind:?} must receive a turn"
+        );
+    }
+    {
+        let state = state.borrow();
+        assert!(
+            state
+                .desktop
+                .buffer(body)
+                .unwrap()
+                .content
+                .lines
+                .iter()
+                .all(|line| !line.to_string().contains("STALE_BODY"))
+        );
+        for kind in [BufferKind::Header, BufferKind::Status, BufferKind::Agents]
+        {
+            let buffer = state
+                .desktop
+                .buffers()
+                .find(|buffer| buffer.content.kind == kind)
+                .unwrap();
+            assert!(buffer.content.provider.is_some(), "{kind:?} must commit");
+        }
+        let status = state
+            .desktop
+            .buffers()
+            .find(|buffer| buffer.content.kind == BufferKind::Status)
+            .unwrap();
+        let status = status
+            .content
+            .lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(status.contains("SecondFocus"), "{status}");
+        assert!(!status.contains("FirstFocus"), "{status}");
+    }
+    service.invalidate_body.set(false);
+    // 原焦点正文已隐藏；游标失去可见目标时回到正文优先的首项。
+    state.borrow_mut().content_resume = Some(body);
+    service.calls.borrow_mut().clear();
+    prepare(&application, &root.context(), &state, &changes, 120, 40)
+        .await
+        .unwrap();
+    assert_eq!(
+        service.calls.borrow().first(),
+        Some(&BufferKind::Conversation)
+    );
+    let current_body = state.borrow().agent_buffers
+        [&state.borrow().agent().unwrap().id]
+        .conversation;
+    assert!(
+        state
+            .borrow()
+            .desktop
+            .buffer(current_body)
+            .unwrap()
+            .content
+            .provider
+            .is_some()
+    );
+    root.close().await.unwrap();
+    client.shutdown().await.unwrap();
+    application.shutdown().await.unwrap();
+    assert_eq!(application.executor().live_endpoints(), 0);
+}

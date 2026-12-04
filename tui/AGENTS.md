@@ -21,6 +21,9 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南doc/tui/MERMAID.md。构建应用时同时构建magumu-diagram-worker并放在可执行文件旁
 - 协议DTO、校验、figurehead布局及平台限额实现唯一位于`../diagram-worker/`；本crate启用其`component` feature生成稳定ComponentValue描述，独立worker默认不依赖组合内核/agent/TUI
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
+- `components/content.rs`：可见内容跨批次按 Buffer 续跑；每次尝试前推进
+  起点，失效重启仍给队尾机会。首次正文优先，后续保持公平；提交继续
+  核对 revision、正文代次、提供者及准备租约，隐藏目标回退可见首项。
 - `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
 - `render/markdown/highlight.rs`：围栏提取按owner、完整正文及live缓存，
   空结果也复用；最多32项、1MiB，计入队列容量和正文及结果堆容量。

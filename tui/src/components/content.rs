@@ -671,22 +671,31 @@ pub(super) async fn prepare(
             })
             .collect::<Vec<_>>()
     };
-    // 权威快照可在任何await使批次过期；先提交当前正文，防止chrome反复
-    // 消耗整批生命周期，让持续进度下的Tasks/Conversation永远排在队尾。
+    // 首批正文优先；后续从上次尝试的下一项续跑，避免失效批次饿死队尾。
     plans.sort_by_key(|(_, kind, ..)| {
         matches!(
             kind,
             BufferKind::Header | BufferKind::Status | BufferKind::Agents
         )
     });
+    if let Some(resume) = state.borrow().content_resume
+        && let Some(start) = plans.iter().position(|plan| plan.0 == resume)
+    {
+        plans.rotate_left(start);
+    }
     let status = application.status().await.map_err(bridge)?;
-    for (buffer, kind, agent, expected, query, previous) in plans {
+    for (index, (buffer, kind, agent, expected, query, previous)) in
+        plans.iter().cloned().enumerate()
+    {
         if *changes.borrow() != revision
             || state.borrow().content_generation != generation
             || !preparation.accepts()
         {
             break;
         }
+        // provider查询也会让出执行权；失效或跳过本项均保留下一项的机会。
+        state.borrow_mut().content_resume =
+            Some(plans[(index + 1) % plans.len()].0);
         let name = interface(kind);
         let provider = application.provider(&name).await.map_err(bridge)?;
         if previous.is_some_and(|previous| {
