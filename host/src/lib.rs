@@ -7,9 +7,17 @@ use composition_compat::{
     Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader,
     LocalExecutor, LocalFuture, Object, Result, Value,
 };
-use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
+use composition_core::{FiberId, Runtime, Snapshot, View};
 mod assembly;
+mod execution;
+mod execution_config;
+mod execution_settings;
+mod lifecycle;
+mod placement;
+pub use execution::{ExecutionHandle, ExecutionScope, LocalHost};
+pub use execution_settings::ExecutionSettings;
 pub mod authority;
+pub mod compute;
 pub mod configuration;
 pub mod graph;
 pub mod language;
@@ -30,11 +38,18 @@ use std::{
 pub struct Application(Rc<Host>);
 struct Host {
     authorities: authority::Registry,
+    identity: std::sync::Arc<()>,
     instance_id: String,
     started_at: std::time::SystemTime,
     cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
     executor: LocalExecutor,
+    compute: RefCell<compute::ComputePool>,
+    workers: tokio::sync::Mutex<Option<composition_compat::WorkerPool>>,
+    execution_transaction:
+        tokio::sync::Mutex<Option<execution_config::Transaction>>,
+    domains: RefCell<Option<Vec<composition_compat::WorkerDomain>>>,
+    execution_settings: RefCell<Option<ExecutionSettings>>,
     loader: Rc<Loader>,
     root: RefCell<Option<(FiberId, GuestContext)>>,
     closing: Cell<bool>,
@@ -76,6 +91,20 @@ impl Application {
     }
     /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
     pub fn new() -> Self {
+        Self::with_execution_settings(ExecutionSettings::default())
+            .expect("默认执行预算有效")
+    }
+    /// 以严格校验的统一预算建立应用；须在LocalSet中调用。
+    pub fn with_execution_settings(
+        settings: ExecutionSettings,
+    ) -> Result<Self> {
+        settings.validate()?;
+        let compute = compute::ComputePool::new(
+            settings.cpu_concurrency,
+            settings.queue_capacity,
+            settings.max_waiters,
+            settings.max_payload_bytes,
+        )?;
         static NEXT: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(1);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -87,8 +116,9 @@ impl Application {
         let executor = LocalExecutor::new();
         let interfaces = Interfaces::default();
         let loader = Rc::new(Loader::new(executor.clone(), interfaces));
-        Self(Rc::new(Host {
+        Ok(Self(Rc::new(Host {
             authorities: authority::Registry::default(),
+            identity: std::sync::Arc::new(()),
             instance_id: format!(
                 "{}-{time:x}-{sequence:x}",
                 std::process::id()
@@ -97,11 +127,16 @@ impl Application {
             cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),
             executor,
+            compute: RefCell::new(compute),
+            workers: tokio::sync::Mutex::new(None),
+            execution_transaction: tokio::sync::Mutex::new(None),
+            domains: RefCell::new(None),
+            execution_settings: RefCell::new(None),
             loader,
             root: RefCell::new(None),
             closing: Cell::new(false),
             startup: tokio::sync::Mutex::new(()),
-        }))
+        })))
     }
     /// 运行记录的进程/应用来源标签，不是权限令牌；恢复历史不能因数值generation复用而冒充当前调用
     pub fn instance_id(&self) -> &str {
@@ -127,6 +162,36 @@ impl Application {
     pub fn executor(&self) -> LocalExecutor {
         self.0.executor.clone()
     }
+    /// 全应用共享的有界纯计算能力。
+    pub fn compute(&self) -> compute::ComputePool {
+        self.0.compute.borrow().clone()
+    }
+    /// 已配置固定域的只读代理；唯一池和最终代码租约由应用持有。
+    pub fn workers(&self) -> Option<Vec<composition_compat::WorkerDomain>> {
+        self.0.domains.borrow().clone()
+    }
+    /// 由应用所有者保留域外代码租约；全部worker完成join后才释放。
+    pub async fn retain_execution_code(
+        &self,
+        guard: impl Send + 'static,
+    ) -> Result<()> {
+        if self.0.cancellation.is_cancelled() {
+            return Err(Error::Closed);
+        }
+        let mut workers = self.0.workers.lock().await;
+        let pool = workers.as_mut().ok_or(Error::Closed)?;
+        pool.keep_alive(guard);
+        Ok(())
+    }
+    /// 启动后、业务受理前配置一次固定域与统一计算预算。
+    ///
+    /// 同配置重复调用幂等；更改已启动预算返回明确错误。
+    pub async fn configure_execution(
+        &self,
+        settings: ExecutionSettings,
+    ) -> Result<()> {
+        execution_config::configure(self, settings).await
+    }
     /// 克隆应用唯一服务目录，登记仍共享原槽身份
     pub fn interfaces(&self) -> Interfaces {
         self.0.loader.interfaces()
@@ -134,6 +199,21 @@ impl Application {
     /// 借用同一本地加载器的共享所有权
     pub fn loader(&self) -> Rc<Loader> {
         self.0.loader.clone()
+    }
+    /// 从已启动根签发跨线程执行能力；共享目录及原根代次。
+    pub fn execution_handle(&self) -> Result<ExecutionHandle> {
+        if self.0.cancellation.is_cancelled() {
+            return Err(Error::Closed);
+        }
+        Ok(ExecutionHandle {
+            runtime: self.runtime(),
+            interfaces: self.interfaces(),
+            root: self.root()?,
+            identity: self.0.identity.clone(),
+            instance_id: self.instance_id().into(),
+            started_at: self.started_at(),
+            cancellation: self.cancellation(),
+        })
     }
     /// 并发安全的幂等启动；关闭后的宿主不能再次启动
     pub async fn start(&self) -> Result<()> {
@@ -444,30 +524,10 @@ impl Application {
         })
     }
     async fn wait_active(&self, id: FiberId) -> Result<()> {
-        let mut changes = self.0.runtime.subscribe_lifecycle();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let snapshot = self.0.runtime.status().await?;
-                let status = snapshot.get(id).ok_or(Error::Closed)?;
-                match status.state {
-                    FiberState::Active => return Ok(()),
-                    FiberState::Failed | FiberState::Faulted => {
-                        return Err(Error::Core(
-                            status.error.as_deref().cloned().unwrap_or_else(
-                                || {
-                                    composition_core::Error::ActivationFailed(
-                                        status.name.clone(),
-                                    )
-                                },
-                            ),
-                        ));
-                    }
-                    _ => changes.changed().await.map_err(|_| {
-                        Error::Core(composition_core::Error::RuntimeClosed)
-                    })?,
-                }
-            }
-        })
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            lifecycle::wait_active(&self.0.runtime, id),
+        )
         .await
         .map_err(|_| {
             Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into())
@@ -477,54 +537,10 @@ impl Application {
     ///
     /// 五秒限制观察，不中止逆操作；不调用全局settle阻塞无关请求
     pub async fn retire(&self, id: FiberId) -> Result<()> {
-        let mut changes = self.0.runtime.subscribe_lifecycle();
-        match self.0.runtime.retire(id).await {
-            Ok(()) => {}
-            Err(composition_core::Error::UnknownFiber(_)) => return Ok(()),
-            Err(error) => return Err(Error::Core(error)),
-        }
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let snapshot = self.0.runtime.status().await?;
-                let Some(status) = snapshot.get(id) else {
-                    return Ok(());
-                };
-                if status.state == FiberState::Faulted {
-                    return Err(Error::Core(composition_core::Error::Faulted(
-                        snapshot,
-                    )));
-                }
-                if snapshot.fibers.iter().any(|fiber| {
-                    fiber.state == FiberState::Faulted
-                        && owns(&snapshot, id, fiber.id)
-                }) {
-                    return Err(Error::Core(composition_core::Error::Faulted(
-                        snapshot,
-                    )));
-                }
-                if status.retired
-                    && matches!(
-                        status.state,
-                        FiberState::Inactive | FiberState::Failed
-                    )
-                    && status.pending_effects == 0
-                {
-                    // 快照与移除不是同一命令，子节点可能在其间继续推进；
-                    // 只重试生命周期竞争，不能把Inactive直接当作可删除
-                    match self.0.runtime.remove_tree(id).await {
-                        Ok(()) => return Ok(()),
-                        Err(
-                            composition_core::Error::NotRemovable(_)
-                            | composition_core::Error::UnknownFiber(_),
-                        ) => {}
-                        Err(error) => return Err(Error::Core(error)),
-                    }
-                }
-                changes.changed().await.map_err(|_| {
-                    Error::Core(composition_core::Error::RuntimeClosed)
-                })?;
-            }
-        })
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            lifecycle::retire(&self.0.runtime, id),
+        )
         .await
         .map_err(|_| {
             Error::InvalidDefinition("组件退役仍有在途调用或依赖".into())
@@ -556,6 +572,8 @@ impl Application {
     pub async fn shutdown(&self) -> Result<()> {
         self.0.cancellation.cancel();
         self.0.closing.set(true);
+        let configuration = execution_config::finish(self).await;
+        let _startup = self.0.startup.lock().await;
         let snapshot = self.0.runtime.status().await?;
         for root in snapshot
             .fibers
@@ -568,8 +586,16 @@ impl Application {
         self.0.runtime.shutdown().await?;
         self.0.root.borrow_mut().take();
         self.0.executor.close().await?;
+        // 纯计算也可能仍在执行模块代码，最终保活覆盖它与工作域TLS退出。
+        self.compute().close().await?;
+        let mut workers = self.0.workers.lock().await;
+        if let Some(pool) = workers.as_mut() {
+            pool.close().await?;
+        }
+        workers.take();
+        self.0.domains.borrow_mut().take();
         tracing::info!(event = "application_stopped", "统一组件宿主已清理");
-        Ok(())
+        configuration
     }
 }
 impl Default for Application {

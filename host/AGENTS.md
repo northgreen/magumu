@@ -1,6 +1,15 @@
 # 应用组件宿主
 
-包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
+`Application::provide_on`由可信装配者显式选择本应用的WorkerDomain。
+可发送工厂在目标域内创建真实对象，依赖解析、发现、代次及回收继续走原core树。
+异应用执行域在调用工厂前拒绝；工厂捕获的本地Rc状态须改为目标域内构造。
+
+包名composition_host；Application在主Tokio LocalSet中创建，持有唯一core
+Runtime、主域LocalExecutor、受管WorkerPool、ComputePool及统一Interfaces。
+ExecutionHandle为工作域签发LocalHost，所有域共享原应用身份与生命周期。
+线程内构造本地对象，关闭确认覆盖各域排空、线程join及最终代码租约释放。
+`ComputePool`固定应用创建时的Tokio执行器，跨域提交共享同一阻塞池和预算。
+关闭先排空纯计算，再join工作线程，最终代码保活覆盖计算与线程TLS析构。
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
   `started_at()`读取应用实例创建时的固定时钟；克隆及子系统复用同一值，
