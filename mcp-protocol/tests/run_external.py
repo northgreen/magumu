@@ -1,12 +1,10 @@
 """2026 年 MCP 固定宿主、官方安装目录及晚编译 DLL 验收。
 
-显式指定共享 target、唯一锁和仓库外 evidence；锁内只编译并复制固定产物，
-运行时释放构建锁。所有对端只在本机，临时安装与二进制在结束后自动删除。
+显式指定共享 target 和仓库外 evidence；Cargo 自身协调构建，
+固定私有安装副本运行验收。所有对端只在本机，临时安装与二进制自动删除。
 """
 
 import argparse
-import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -14,7 +12,6 @@ import shutil
 import socket
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,28 +50,6 @@ def run(command, env, cwd, log):
     if result.returncode:
         raise RuntimeError(f"命令失败({result.returncode}): {command}")
     return result.stdout
-
-
-@contextlib.contextmanager
-def build_lock(path):
-    with path.open("a") as stream:
-        deadline = time.monotonic() + 600
-        while True:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(
-                        "共享构建锁等待超过600秒；结束本次验收并稍后重跑"
-                    )
-                time.sleep(0.2)
-        try:
-            if shutil.disk_usage(ROOT).free < 10 * 1024**3:
-                raise RuntimeError("磁盘空闲低于10GiB，停止构建")
-            yield
-        finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 def host(package, target, destination, env, log):
@@ -200,7 +175,6 @@ def offline(binary, env, project, log):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", type=Path, required=True)
-    parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     options = parser.parse_args()
     evidence = options.evidence.resolve()
@@ -217,18 +191,22 @@ def main():
         work = Path(temporary)
         install = work / "install"
         (install / "modules").mkdir(parents=True)
-        with build_lock(options.lock):
-            verified_gates = gates(env, log)
-            host("magumu_mcp_protocol", ["--test", "external"],
-                 install / "protocol-host", env, log)
-            host("magumu", ["--lib"], install / "mcp-host", env, log)
-            run(["cargo", "build", "-p", "magumu", "--bin", "magumu"], env, ROOT, log)
-            shutil.copy2(options.target / "debug/magumu", install / "magumu")
-            run(["cargo", "build", "-p", "magumu_mcp", "--example",
-                 "magumu_mcp_module"], env, ROOT, log)
-            module = install / "modules/libmagumu_mcp_module.so"
-            shutil.copy2(options.target / "debug/examples/libmagumu_mcp_module.so",
-                         module)
+        if shutil.disk_usage(ROOT).free < 10 * 1024**3:
+            raise RuntimeError("磁盘空闲低于10GiB，停止构建")
+        verified_gates = gates(env, log)
+        host("magumu_mcp_protocol", ["--test", "external"],
+             install / "protocol-host", env, log)
+        host("magumu", ["--lib"], install / "mcp-host", env, log)
+        run(
+            ["cargo", "build", "-p", "magumu", "--bin", "magumu"],
+            env, ROOT, log,
+        )
+        shutil.copy2(options.target / "debug/magumu", install / "magumu")
+        run(["cargo", "build", "-p", "magumu_mcp", "--example",
+             "magumu_mcp_module"], env, ROOT, log)
+        module = install / "modules/libmagumu_mcp_module.so"
+        shutil.copy2(options.target / "debug/examples/libmagumu_mcp_module.so",
+                     module)
         normal = run(
             [
                 "cargo",

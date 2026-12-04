@@ -102,8 +102,8 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 图片、文字/远端工具、权限拒绝、取消、父根关闭及意外EOF，重复8轮。
 `acp/tests/provider.rs`重复8轮官方SDK客户端、真实工具及Journal原文恢复，
 逐轮观察实例归零、冻结映像删除和Linux映射移除。
-构建及测试使用唯一根target、JOBS=1和共享构建锁；固定宿主后可晚编译DLL，
-真实协议与PTY运行在锁外，用户HOME和凭据均与验收隔离
+构建及测试使用唯一根target和JOBS=1，由Cargo自身协调；固定宿主后可晚编译DLL，
+真实协议与PTY使用固定私有安装副本，用户HOME和凭据均与验收隔离
 
 宿主和动态库须来自同一份公开DTO源码。当前Command为v9、Snapshot为v6；
 `module_coordinator/v2`和`module_coordinator_session/v2`携带当前DTO类型表，
@@ -112,7 +112,7 @@ ServiceRef在跨ABI接收对象时核对完整指纹，版本混用返回
 `ContractMismatch("portable reference")`。`cargo test --workspace`的测试产物
 无法保证显式定位路径中的动态库同步更新，开发验收须显式构建实际加载的cdylib；
 `cargo build --examples`仅选择示例目标。
-在共享构建锁内刷新当前工作树相关crate入口mtime，并按顺序运行：
+刷新当前工作树相关crate入口mtime，由Cargo自身协调，并按顺序运行：
 
 ```sh
 cargo build -p magumu_acp_module

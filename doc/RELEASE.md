@@ -48,7 +48,7 @@ app/package.ps1 D:\path\to\release
 脚本行为：
 
 1. 要求发布目录尚不存在或为空。
-2. 使用唯一共享根 `target` 与构建锁，拒绝自定义 `CARGO_TARGET_DIR`。
+2. 使用唯一共享根 `target`，编译由Cargo协调，拒绝自定义 `CARGO_TARGET_DIR`。
 3. 检查目标盘至少有 10 GiB 可用空间。
 4. 刷新清单内包的源文件时间戳，让共享 target 按当前工作区重建。
 5. 构建 `packages` 列表；`MAGUMU_PROFILE=dev` 可选 debug 构件。

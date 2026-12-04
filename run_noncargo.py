@@ -20,7 +20,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 RESULTS = Path("/tmp/magumu-remediation-results-20261202/fixtures")
 TARGET = Path("/home/ictye/Projects/next-agents/target")
-BUILD_LOCK = Path("/home/ictye/Projects/.magumu-workspaces/build.lock")
 HELPERS = {
     "performance_fixture_selftest",
     "model_fixture",
@@ -42,20 +41,6 @@ ENTRY_ARGUMENTS = {
     "document_formats_cli": ["--frozen-fixture", "--artifacts", "{artifacts}"],
     "pty_editor_conflict": ["{tui_test}"],
     "pty_diagram": ["{fixture}"],
-}
-# 逐一核对实际 Cargo 调用及锁位置；未知入口保持 blocked。
-INTERNAL_LOCKS = {
-    "pty_official_themes": "pty_official_themes.py:84 flock BUILD_LOCK",
-    "optional_linkage": "optional_linkage.py:50 flock LOCK",
-    "run_external": "run_external.py:58 build_lock 包围构建",
-    "packaged_diagram": "app/package.sh:26-31 自行 flock 共享锁",
-    "packaged_presentation": "app/package.sh:26-31 自行 flock 共享锁；"
-                             "PTY阶段私有锁仅在临时副本重定向到共享锁",
-}
-OUTER_LOCKS = {
-    "pty_authority", "pty_components", "pty_conversation",
-    "pty_dual_components", "pty_presentation", "pty_runtime_manager",
-    "dev_run", "pty_dev_run",
 }
 PACKAGING = {
     "packaged_diagram",
@@ -130,7 +115,6 @@ def inventory():
             "kitty",
             "grim",
             "pwsh",
-            "flock",
             "cargo",
             "ast-grep",
             "rtk",
@@ -181,7 +165,7 @@ def inventory():
         if name == "isolated_images":
             dependencies += ["sway", "wl-copy", "wl-paste"]
         if build:
-            dependencies += ["cargo", "flock"]
+            dependencies.append("cargo")
         missing = [
             dep
             for dep in dependencies
@@ -193,20 +177,11 @@ def inventory():
         ]
         if missing and status == "pending-freeze":
             reason, status = "依赖探测缺失: " + ", ".join(missing), "blocked"
-        lock_policy = "none"
-        lock_evidence = "binary/static 入口无需构建锁"
-        if category == "build-package":
-            if name in INTERNAL_LOCKS:
-                lock_policy = "internal"
-                lock_evidence = INTERNAL_LOCKS[name]
-            elif name in OUTER_LOCKS:
-                lock_policy = "outer"
-                lock_evidence = "已核对入口 Cargo 调用无共享锁重入"
-            else:
-                status = "blocked"
-                reason = "构建入口锁策略尚未核验，禁止自动套用外层锁"
+        build_coordination = (
+            "cargo" if category == "build-package" else "none"
+        )
         if name in {"packaged_diagram", "packaged_presentation"}:
-            for extra in ("app/package.sh", "app/build_lock.py"):
+            for extra in ("app/package.sh",):
                 hashes[extra] = digest(ROOT / extra)
         if name in {"packaged_diagram", "packaged_presentation", "dev_run",
                     "pty_dev_run", "dev_run_contract", "package_paths",
@@ -246,8 +221,9 @@ def inventory():
                                   "临时 HOME/XDG/PI/TMPDIR",
                     "dependencies": dependencies,
                     "source_sha256": hashes,
-                    "lock": lock_policy,
-                    "lock_evidence": lock_evidence,
+                    "build_coordination": build_coordination,
+                    "build_evidence": "唯一共享 target，由 Cargo 自身协调"
+                    if build_coordination == "cargo" else "固定产物或静态入口",
                     "review": "sandbox-required",
                 },
                 skip_reason=reason,
@@ -297,7 +273,7 @@ def inventory():
                     "filesystem": "read-only",
                     "source_sha256": {"sgconfig.yml": digest(ROOT / "sgconfig.yml")},
                     "dependencies": ["ast-grep"],
-                    "lock": "none",
+                    "build_coordination": "none",
                 },
                 skip_reason="" if tools["ast-grep"] else "which ast-grep: missing",
                 status="pending-freeze" if tools["ast-grep"] else "blocked",
@@ -307,7 +283,7 @@ def inventory():
         generated_year=2026,
         root=str(ROOT),
         target=str(TARGET),
-        build_lock=str(BUILD_LOCK),
+        build_coordination="cargo",
         dependency_evidence=tools,
         prior_research={
             "id": "perf-test-inventory",
@@ -333,8 +309,8 @@ def save_inventory(document):
         "本地入口核验为准；83 条含 helper/新增入口，原72候选非执行阻塞",
         "性能 UI/chain 交由专门代理；helper 保留排除证据",
         "构建分组在性能采样退出后显式启用，使用同一个共享 target",
-        "官方 themes 已授权共享 target，使用脚本内部锁",
-        "内部锁脚本由脚本持有构建锁，启动器只持有串行会话锁",
+        "官方 themes 使用唯一共享 target，由 Cargo 自身协调构建",
+        "启动器会话互斥仅保护本次清单和结果写入",
         "Cargo 重复覆盖只记录关系，运行通过须有本次日志证据",
         "",
         "| name | path | category | status | timeout | reason |",
@@ -366,9 +342,7 @@ def save_inventory(document):
         "主 workspace 源码为只读；仅构建分组允许写共享 target",
         "构建组在 /tmp 复制源码并映射到原 workspace 路径，"
         "package.sh touch 仅作用于副本；结束后删除副本",
-        "锁策略按具名入口显式核验；未知策略 blocked，拒绝猜测加锁",
-        "packaged_presentation 的 PTY 阶段锁在临时副本改为共享锁；"
-        "两阶段分别拿锁，原脚本字节保持原样",
+        "构建协调交给 Cargo；验收运行使用固定私有安装副本",
         "--group binary-only 仅运行 frozen-binary 类，"
         "--group frozen 还包含静态检查与排除记录",
         "HOME/XDG/PI/TMPDIR 每项独立，环境从固定白名单创建",
@@ -479,8 +453,6 @@ def command_for(row, args, base):
         command += [
             "--target",
             str(TARGET),
-            "--lock",
-            str(BUILD_LOCK),
             "--evidence",
             str(base / "mcp-evidence"),
         ]
@@ -521,8 +493,6 @@ def sandbox_command(row, command, env, base, args):
     for path in mounts:
         argv += ["--ro-bind", str(path), str(path)]
     if row["category"] == "build-package":
-        if row["safety"]["lock"] not in {"internal", "outer"}:
-            raise ValueError("构建锁策略未知，禁止执行")
         if shutil.disk_usage(base).free < 10 * 1024**3:
             raise ValueError("构建需要至少10GiB空闲空间")
         # 副本保持相同 namespace 路径，Cargo 仍复用唯一共享 target。
@@ -533,27 +503,16 @@ def sandbox_command(row, command, env, base, args):
             ignore=shutil.ignore_patterns(
                 "target", ".jj", "__pycache__", ".ruff_cache"),
         )
-        if row["name"] == "packaged_presentation":
-            wrapper = source / row["path"]
-            old = "flock /tmp/magumu-integration-cargo.lock"
-            text = wrapper.read_text()
-            if text.count(old) != 1:
-                raise ValueError("打包包装层锁形态变化，须重新核验")
-            wrapper.write_text(text.replace(old, "flock " + str(BUILD_LOCK)))
         argv += [
             "--bind", str(source), str(ROOT),
             "--bind",
             str(TARGET),
             str(TARGET),
-            "--bind",
-            str(BUILD_LOCK),
-            str(BUILD_LOCK),
         ]
         # Cargo 缓存只读、离线；工作空间和依赖源码亦为只读。
         env["CARGO_HOME"] = "/home/ictye/.cargo"
         env["RUSTUP_HOME"] = "/home/ictye/.rustup"
         env["PATH"] += ":/home/ictye/.cargo/bin"
-        env["MAGUMU_BUILD_LOCK"] = str(BUILD_LOCK)
     rtk = shutil.which("rtk")
     if rtk:
         env["PATH"] += ":" + str(Path(rtk).parent)
@@ -625,48 +584,40 @@ def execute_one(row, args):
         result["entry_command"] = command
         command = sandbox_command(row, command, env, base, args)
         result["command"] = command
-        lock = None
-        if row["category"] == "build-package" and row["safety"]["lock"] == "outer":
-            lock = BUILD_LOCK.open("a")
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            with log.open("wb") as stream:
-                process = subprocess.Popen(
-                    command,
-                    env=env,
-                    stdout=stream,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-                result.update(attempted=True, prerequisite_status="ready")
-                timed_out = False
-                try:
-                    code = process.wait(timeout=row["timeout_s"])
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    code = None
-                finally:
-                    # 即使脚本正常退出，也回收同组残留服务。
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
-            text = log.read_text(errors="replace")
-            result.update(
-                status=classify(code, text, timed_out),
-                exitcode=code,
-                timeout=timed_out,
-                skips=re.findall(r".*skip.*", text, re.IGNORECASE),
+        with log.open("wb") as stream:
+            process = subprocess.Popen(
+                command,
+                env=env,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-            result["business_status"] = result["status"]
-            if result["status"] == "blocked":
-                result["prerequisite_status"] = "blocked"
-                result["business_status"] = "untested"
-            result["business_covered"] = result["business_status"] == "passed"
-        finally:
-            if lock:
-                lock.close()
+            result.update(attempted=True, prerequisite_status="ready")
+            timed_out = False
+            try:
+                code = process.wait(timeout=row["timeout_s"])
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                code = None
+            finally:
+                # 即使脚本正常退出，也回收同组残留服务。
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+        text = log.read_text(errors="replace")
+        result.update(
+            status=classify(code, text, timed_out),
+            exitcode=code,
+            timeout=timed_out,
+            skips=re.findall(r".*skip.*", text, re.IGNORECASE),
+        )
+        result["business_status"] = result["status"]
+        if result["status"] == "blocked":
+            result["prerequisite_status"] = "blocked"
+            result["business_status"] = "untested"
+        result["business_covered"] = result["business_status"] == "passed"
     except (OSError, ValueError) as error:
         result["skips"] = [str(error)]
     finally:
@@ -688,19 +639,19 @@ def self_test():
     rows = {row["name"]: row for row in document["entries"]}
     for name in BINARY_ONLY_OVERRIDES:
         assert rows[name]["category"] == "frozen-binary"
-        assert rows[name]["safety"]["lock"] == "none"
-    for name in INTERNAL_LOCKS:
-        assert rows[name]["safety"]["lock"] == "internal"
-    for name in OUTER_LOCKS:
-        assert rows[name]["safety"]["lock"] == "outer"
-    assert not (set(INTERNAL_LOCKS) & OUTER_LOCKS)
+        assert rows[name]["safety"]["build_coordination"] == "none"
+    build = [row for row in rows.values()
+             if row["category"] == "build-package"]
+    assert build
+    assert all(row["safety"]["build_coordination"] == "cargo" for row in build)
     binary = [row for row in rows.values()
               if row["category"] == "frozen-binary"]
     assert binary
     assert len(rows) >= len(binary)
-    assert all(row["safety"]["lock"] == "none" for row in binary)
-    wrapper = (ROOT / "app/tests/packaged_presentation.sh").read_text()
-    assert wrapper.count("flock /tmp/magumu-integration-cargo.lock") == 1
+    assert all(row["safety"]["build_coordination"] == "none" for row in binary)
+    assert "flock" not in document["dependency_evidence"]
+    assert all("app/build_lock.py" not in row["safety"]["source_sha256"]
+               for row in rows.values())
     report = {
         "syntax": "passed", "classification": "passed",
         "entries": len(rows), "binary_only_entries": len(binary),

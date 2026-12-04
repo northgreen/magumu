@@ -206,7 +206,7 @@ def main():
             until(lambda: marker in visible(), text)
 
         def build(arguments):
-            # 整个脚本由外层flock保护；内部Cargo不能重复拿同一锁
+            # 固定宿主使用独立副本，内部编译由Cargo协调。
             # 同一target中的独立manifest会复用其他jj工作树指纹，强制本树根模块刷新
             for module in [
                 "core",

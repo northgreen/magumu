@@ -171,8 +171,8 @@ cargo check -p magumu_tools_provider --lib --no-default-features
 
 发行构建由 `app/package.sh`（Windows 为 `app/package.ps1`）读取
 `app/distribution.json` 的 format 2 / `build_targets`，按 package/kind/name 选择真实
-bin/lib/example 目标。发布 manifest 保持 format 1。构建锁覆盖 metadata、构建、
-复制、Schema/参考文档及清单核验。模块清单和安装细节见
+bin/lib/example 目标。发布 manifest 保持 format 1。编译并发由Cargo协调；
+复制、Schema/参考文档及清单核验使用本次独立装配目录。模块清单和安装细节见
 [RELEASE.md](../RELEASE.md)。
 
 TODO：模型/工具受管桥及 Config 接线在源码冻结后复核，具体边界见

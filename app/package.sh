@@ -15,16 +15,9 @@ if [ "$TARGET" != "$SHARED" ]; then
 fi
 ARTIFACT=$(python3 "$ROOT/app/release_inventory.py" profile-directory "$PROFILE")
 export CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=1
-LOCK=${MAGUMU_BUILD_LOCK:-"$(dirname -- "$COMMON")/../.magumu-workspaces/build.lock"}
 cd "$ROOT"
-# 锁覆盖构建、Schema 导出和打包，避免共享产物被其他工作区替换。
-# macOS 缺 flock 命令时仍对同一文件使用 POSIX flock，而非第二套锁域。
-if command -v flock >/dev/null 2>&1; then
-    set -- flock "$LOCK"
-else
-    set -- python3 "$ROOT/app/build_lock.py" "$LOCK"
-fi
-exec "$@" sh -eu -c '
+# 编译由Cargo协调，Schema导出和复制只使用本次装配目录。
+exec sh -eu -c '
     AVAILABLE=$(df -Pk "$4" | python3 -c "
 import sys
 print(int(sys.stdin.readlines()[-1].split()[3]))

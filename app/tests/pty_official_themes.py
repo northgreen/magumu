@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(
     os.environ.get("CARGO_TARGET_DIR", "/home/ictye/Projects/next-agents/target")
 )
-LOCK = Path("/home/ictye/Projects/.magumu-workspaces/build.lock")
 
 
 def mapped_images(process):
@@ -81,8 +80,6 @@ def build_module(terminal, directory, name):
     with (directory / "build.log").open("wb") as output:
         process = subprocess.Popen(
             [
-                "flock",
-                str(LOCK),
                 sys.executable,
                 "-c",
                 (

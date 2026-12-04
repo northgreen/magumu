@@ -129,7 +129,7 @@ class DevelopmentAssembly(unittest.TestCase):
                     ),
                     patch.object(DEV_RUN, "run", side_effect=run),
                     patch.object(
-                        DEV_RUN, "guarded_assembly", side_effect=assemble
+                        DEV_RUN, "assemble", side_effect=assemble
                     ),
                     patch.object(
                         DEV_RUN.subprocess,
@@ -158,7 +158,7 @@ class DevelopmentAssembly(unittest.TestCase):
 
 def load_tests(loader, suite, _pattern):
     suite.addTests(
-        loader.loadTestsFromTestCase(dev_run_lock_contract.DevelopmentLock)
+        loader.loadTestsFromTestCase(dev_run_lock_contract.DevelopmentAssembly)
     )
     return suite
 

@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = Path("/home/ictye/Projects/.magumu-workspaces/build.lock")
 FAMILIES = {
     "diagram": {"figurehead", "magumu_diagram_worker"},
     "themes": {"magumu_theme_module"},
@@ -30,7 +29,7 @@ FAMILIES = {
 
 
 def normal_dependencies():
-    """同一构建锁内读取普通边，开发测试依赖与构建时依赖单独排除。"""
+    """由 Cargo 自身协调读取普通边，开发测试和构建时依赖单独排除。"""
     common = subprocess.run(
         [
             "git",
@@ -47,8 +46,6 @@ def normal_dependencies():
     target = Path(common).parent / "target"
     result = subprocess.run(
         [
-            "flock",
-            str(LOCK),
             "cargo",
             "tree",
             "--offline",

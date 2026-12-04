@@ -5,12 +5,12 @@
 --review-project重新审查，--restrict-project撤销并保持受限；LSP、凭据argv及
 项目组件的可执行来源须纳入同一来源审批边界。用户语义见doc/app/CONFIGURATION.md。
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
-透传参数位于--后，使用共享target与构建锁，退出回收装配目录。
+透传参数位于--后，使用共享target，退出回收装配目录。
 
-Windows打包入口`package.ps1`使用命名Mutex，路径按参数原样传递；Unix入口
-`package.sh`使用共享文件锁，缺少flock命令时由`build_lock.py`取得同一POSIX
-文件锁。两入口按发行规格构建同版应用、worker、官方模块及完整资源，锁覆盖
-构建、Schema导出与装配。worker平台实现及实测边界见`doc/tui/MERMAID.md`。
+Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
+路径按参数原样传递，编译并发由Cargo协调。两入口按发行规格构建应用、worker、
+官方模块及完整资源，再校验独立装配目录。worker平台实现及实测边界见
+`doc/tui/MERMAID.md`。
 
 `distribution.json`是严格JSON构建规格，format为2，顶层`build_targets`的
 每项仅含`package/kind/name`，kind为bin/lib/example。`distribution_build.py`
@@ -74,8 +74,8 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 `components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v2直接返回enabled/dropped/write_errors结构化计数，subscriber守卫仍覆盖整个应用关闭
 
 完整应用通过 `run_with_setup` 在首屏与业务输入前完成官方 UI 提供者、命令、
-图片预算、语言和主题装配；可选代码仍经 Manager/C ABI 加载。package.sh 在唯一
-构建锁内通过 cargo metadata 刷新当前工作区所有 target 根，构建与复制在同一锁内。
+图片预算、语言和主题装配；可选代码仍经 Manager/C ABI 加载。package.sh
+通过 cargo metadata 刷新当前工作区所有 target 根，再构建与复制发布物。
 `tui_startup_stage` 分开记录 Desktop、setup、Terminal、首帧及首输入，
 `official_startup_stage` 和 `native_image_stage` 仅记录阶段、身份、字节数与耗时
 

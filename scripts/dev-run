@@ -112,25 +112,9 @@ def assembly_command(options, stage):
     return command
 
 
-def guarded_assembly(options, target, stage):
-    """守卫包装整个装配子命令；返回后共享构件已成为独立副本。"""
+def assemble(options, target, stage):
+    """直接执行装配子命令，编译并发由Cargo自身协调。"""
     command = assembly_command(options, stage)
-    guard = os.environ.get("MAGUMU_BUILD_GUARD")
-    if guard:
-        if not Path(guard).is_file():
-            raise ValueError("MAGUMU_BUILD_GUARD 指定文件缺失")
-        command = [sys.executable, guard] + command
-    else:
-        lock = os.environ.get(
-            "MAGUMU_BUILD_LOCK",
-            str(target.parent.parent / ".magumu-workspaces/build.lock"),
-        )
-        command = [
-            sys.executable,
-            str(ROOT / "app/build_lock.py"),
-            lock,
-            *command,
-        ]
     subprocess.run(
         command,
         cwd=ROOT,
@@ -219,7 +203,7 @@ def check_artifacts(selected, artifact):
 
 
 def assemble_stage(options, distribution, selected, target, stage):
-    """完整装配事务在同一守卫进程内执行，最终校验完成后退出。"""
+    """装配到独立目录，完成发布物校验后退出。"""
     if options.no_build:
         inventory.validate_metadata(
             distribution, inventory.cargo_metadata(ROOT)
@@ -263,11 +247,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="magumu-dev-") as temporary:
         stage = Path(temporary)
         print(
-            f"正在等待共享构建守卫并装配，临时装配：{stage}",
+            f"正在编译并装配，临时装配：{stage}",
             file=sys.stderr,
             flush=True,
         )
-        guarded_assembly(options, target, stage)
+        assemble(options, target, stage)
         print(f"临时装配：{stage}", file=sys.stderr)
         return run(stage, application_args)
 

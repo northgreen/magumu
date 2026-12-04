@@ -61,7 +61,6 @@ def prepare_repository(root, profiles):
     for name in (
         "package.ps1",
         "package.sh",
-        "build_lock.py",
         "distribution.json",
         "release_inventory.py",
         "distribution_build.py",
@@ -160,7 +159,6 @@ class PackagePaths(unittest.TestCase):
                 + os.environ["PATH"],
                 "PACKAGE_TEST_ROOT": str(root),
                 "CARGO_TARGET_DIR": "target",
-                "MAGUMU_BUILD_LOCK": str(base / "build.lock"),
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
             for profile in profiles:

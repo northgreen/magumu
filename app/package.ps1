@@ -13,15 +13,9 @@ $Artifact = & $Python $Inventory profile-directory $Profile
 if ($LASTEXITCODE -ne 0) { throw '构建profile无效' }
 $Destination = $ExecutionContext.SessionState.Path.
     GetUnresolvedProviderPathFromPSPath($Destination)
-$Mutex = [Threading.Mutex]::new($false, 'magumu-integration-cargo')
-$Locked = $false
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 Push-Location -LiteralPath $Root
 try {
-    try { $Locked = $Mutex.WaitOne() }
-    catch [Threading.AbandonedMutexException] {
-        $Locked = $true
-    }
     $Common = & git rev-parse --path-format=absolute --git-common-dir
     if ($LASTEXITCODE -ne 0) { throw '无法解析共享仓库目录' }
     $Shared = [IO.Path]::GetFullPath((Join-Path (Split-Path $Common) 'target'))
@@ -67,8 +61,6 @@ try {
         }
     } finally {
         Pop-Location
-        if ($Locked) { $Mutex.ReleaseMutex() }
-        $Mutex.Dispose()
     }
 }
 Write-Output "官方发布物与校验清单已写入：$Destination"

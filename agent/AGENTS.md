@@ -35,4 +35,5 @@ cargo run -p magumu_agent --example memory
 ```
 
 新增状态与接口须提供属性测试或隔离本地交互覆盖。使用根共享
-`target` 和统一构建锁，保持 debug/incremental 关闭。
+`target`，由 Cargo 自身协调构建，保持 debug/incremental 关闭。
+运行验收使用固定私有安装副本。

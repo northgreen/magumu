@@ -5,7 +5,6 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 DEST=$(rtk proxy mktemp -d /tmp/magumu-presentation-package-XXXXXX)
 trap 'rtk proxy rm -rf "$DEST"' EXIT HUP INT TERM
 MAGUMU_PROFILE=dev sh "$ROOT/app/package.sh" "$DEST"
-# PTY内嵌Cargo只锁外层；固定的宿主位于独立安装目录。
-rtk proxy flock /tmp/magumu-integration-cargo.lock \
-    env MAGUMU_BIN="$DEST/magumu" \
+# 固定宿主位于独立安装目录，内嵌编译由Cargo协调。
+env MAGUMU_BIN="$DEST/magumu" \
     python3 "$ROOT/app/tests/pty_presentation.py"

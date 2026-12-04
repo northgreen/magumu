@@ -1,10 +1,7 @@
-"""发布清单严格解析与共享文件锁的隔离单元回归。"""
+"""发布清单严格解析的隔离单元回归。"""
 
 import json
 import os
-import selectors
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -86,74 +83,6 @@ class Inventory(unittest.TestCase):
         self.write({**original, "modules": [{**module, "path": "modules/missing.so"}]})
         with self.assertRaises(DistributionError):
             verify(self.root)
-
-
-class SharedBuildLock(unittest.TestCase):
-    """fallback 与 flock 命令共享同一内核文件锁和原样 argv。"""
-
-    def test_literal_command_arguments(self):
-        with tempfile.TemporaryDirectory(prefix="magumu lock ") as temporary:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(APP / "build_lock.py"),
-                    str(Path(temporary) / "build lock"),
-                    sys.executable,
-                    "-c",
-                    "import sys; print(sys.argv[1])",
-                    "space & [literal]",
-                ],
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=5,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), "space & [literal]")
-
-    @unittest.skipUnless(shutil.which("flock"), "需要 flock 命令交叉校验锁域")
-    def test_lock_is_inherited_until_child_process_exits(self):
-        with tempfile.TemporaryDirectory(prefix="magumu lock ") as temporary:
-            lock = str(Path(temporary) / "build lock")
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    str(APP / "build_lock.py"),
-                    lock,
-                    sys.executable,
-                    "-u",
-                    "-c",
-                    "import sys; print('ready', flush=True); sys.stdin.read()",
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            try:
-                assert process.stdout is not None
-                with selectors.DefaultSelector() as selector:
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    self.assertTrue(selector.select(timeout=5))
-                self.assertEqual(process.stdout.readline().strip(), "ready")
-                held = subprocess.run(
-                    ["flock", "-n", lock, "true"],
-                    check=False,
-                    timeout=5,
-                )
-                self.assertEqual(held.returncode, 1)
-                process.communicate("", timeout=5)
-                self.assertEqual(process.returncode, 0)
-                released = subprocess.run(
-                    ["flock", "-n", lock, "true"],
-                    check=False,
-                    timeout=5,
-                )
-                self.assertEqual(released.returncode, 0)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                process.communicate(timeout=5)
 
 
 if __name__ == "__main__":
