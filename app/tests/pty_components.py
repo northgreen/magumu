@@ -57,6 +57,7 @@ def main():
                 temporary,
                 "--journal",
                 str(journal),
+                "--trust-project",
                 "--no-log",
             ],
             stdin=slave,
@@ -174,6 +175,13 @@ def main():
                 .replace(
                     'std::env::var("FIXTURE_KIND").unwrap_or_default() == "model"',
                     "true" if kind == "model" else "false",
+                )
+                # 场景点击及Buffer局部按键均绑定窗口，名称沿用动作说明。
+                .replace(
+                    '        description: "原生局部动作".into(),',
+                    '        name: "原生局部动作".into(),\n'
+                    '        scope: "window".into(),\n'
+                    '        description: "原生局部动作".into(),',
                 )
                 .replace("NATIVE_MODEL_VERSION", "NativeModel" + version)
                 .replace("NATIVE_PANEL_VERSION", "NativePanel" + version)
@@ -395,11 +403,25 @@ def main():
             assert (
                 "NativeCommandTwo" in visible()
             ), "unload removed retained panel content"
+            # 保留并排面板内容，扩宽真实终端核对完整错误后恢复原尺寸。
+            previous_columns, previous_rows = screen.columns, screen.lines
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", previous_rows, 1200, 0, 0),
+            )
+            screen.resize(lines=previous_rows, columns=1200)
+            os.kill(process.pid, signal.SIGWINCH)
             send("/native-probe\r")
             until(
                 lambda: 'InvalidArguments("命令不存在' in visible(),
                 "unloaded callback rejected",
             )
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", previous_rows, previous_columns, 0, 0),
+            )
+            screen.resize(lines=previous_rows, columns=previous_columns)
+            os.kill(process.pid, signal.SIGWINCH)
             panel = build("panel", "Keys")
             keys_manifest = directory / "native_keys.json"
             keys_manifest.write_text(
@@ -413,7 +435,7 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v3", "ui.actions/v2"],
+                        "requires": ["ui.desktop/v3", "ui.actions/v3"],
                         "entry": "activate_keys",
                     }
                 )
@@ -666,7 +688,7 @@ def main():
                         },
                         "requires": [
                             "ui.desktop/v3",
-                            "ui.actions/v2",
+                            "ui.actions/v3",
                             "ui.highlights/v2",
                         ],
                         "entry": "activate_scene",
