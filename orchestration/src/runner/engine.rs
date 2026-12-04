@@ -557,6 +557,18 @@ impl Engine {
         if let Some(r) = self.snapshot.runs.get_mut(&run) {
             r.input_tokens = r.input_tokens.saturating_add(input);
             r.output_tokens = r.output_tokens.saturating_add(output);
+            if let Some(request) = r.requests.last_mut() {
+                // 旧增量事件也须留下本请求快照，随后绝对用量才能替换它。
+                let usage = request.usage.get_or_insert(crate::ModelUsage {
+                    input: 0,
+                    output: 0,
+                    cache_read: None,
+                    cache_write: None,
+                    reasoning: None,
+                });
+                usage.input = usage.input.saturating_add(input);
+                usage.output = usage.output.saturating_add(output);
+            }
         }
         self.publish(EventKind::Changed);
     }
