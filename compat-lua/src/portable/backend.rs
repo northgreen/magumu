@@ -20,23 +20,27 @@ impl LanguageBackend {
         Ok(description())
     }
     /// 检查请求、预算和语法后发布独立工厂；工厂保留源码，不保留临时编译 VM
-    /// 请求不匹配或编译错误返回文本；顶层求值推迟到 Instantiate
+    /// 请求错误保持可移植分类，语法错误归 Script；顶层求值推迟到 Instantiate
     pub fn prepare(
         &self,
         host: Host,
         request: language::Prepare,
     ) -> NativeResult<Factory> {
-        request.validate().map_err(error)?;
-        description().check(&request).map_err(error)?;
+        request
+            .validate()
+            .map_err(composition_native::sdk::encode_error)?;
+        description()
+            .check(&request)
+            .map_err(composition_native::sdk::encode_error)?;
         // 只做语法编译，限制编译器内存；绝不求值顶层代码
         let lua = mlua::Lua::new();
         if let Some(memory) = request.limits.memory_bytes {
-            lua.set_memory_limit(memory).map_err(error)?;
+            lua.set_memory_limit(memory).map_err(script_error)?;
         }
         lua.load(&request.source)
             .set_name(&request.name)
             .into_function()
-            .map_err(error)?;
+            .map_err(script_error)?;
         let wire = host.object(
             language::factory_contract(),
             move |host, _, mut args| {
@@ -50,6 +54,12 @@ impl LanguageBackend {
         )?;
         Ok(Factory(wire))
     }
+}
+/// Lua编译失败与业务形状错误分别通过既有原生信封传递。
+fn script_error(error: mlua::Error) -> String {
+    composition_native::sdk::encode_error(composition_compat::Error::Script(
+        error.to_string(),
+    ))
 }
 /// 原生导出对象仍公布固定工厂身份，不能以Dynamic返回值隐藏契约
 pub(super) struct Factory(Wire);

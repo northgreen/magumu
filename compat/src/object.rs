@@ -113,13 +113,23 @@ impl Object {
                     keepalive.clone(),
                 );
                 Box::pin(async move {
-                    let value = object.invoke(&caller, &method, args).await?;
-                    let value = if retain_outputs {
-                        retain_value(&executor, owner, keepalive, value)?
-                    } else {
-                        value
+                    let value = match object
+                        .invoke(&caller, &method, args)
+                        .await
+                    {
+                        Ok(value) => value,
+                        // 内层调用已由core接管回执；外层仅转交同一业务失败。
+                        Err(error) => return Ok(Effect::failed(error, None)),
                     };
-                    Ok(Effect::read(value))
+                    let value = if retain_outputs {
+                        retain_value(&executor, owner, keepalive, value)
+                    } else {
+                        Ok(value)
+                    };
+                    Ok(match value {
+                        Ok(value) => Effect::read(value),
+                        Err(error) => Effect::failed(error, None),
+                    })
                 })
             },
         )

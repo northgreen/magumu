@@ -3,6 +3,37 @@ use super::*;
 use composition_compat::InterfaceId;
 use std::ffi::c_void;
 
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(128))]
+
+    #[test]
+    fn public_encode_error_roundtrips_portable_business_errors(
+        detail in proptest::collection::vec(proptest::prelude::any::<char>(), 0..128),
+        path in proptest::collection::vec(proptest::prelude::any::<char>(), 0..64),
+    ) {
+        use composition_compat::Error;
+        let detail: String = detail.into_iter().collect();
+        let path: String = path.into_iter().collect();
+        let errors = [
+            Error::Closed,
+            Error::CapabilityRevoked,
+            Error::Script(detail.clone()),
+            Error::InvalidDefinition(detail.clone()),
+            Error::InvalidOperation(detail.clone()),
+            Error::UnknownMethod(detail.clone()),
+            Error::UnknownInterface(detail.clone()),
+            Error::ContractMismatch(detail.clone()),
+            Error::InvalidContract(detail.clone()),
+            Error::Duplicate(detail.clone()),
+            Error::InvalidValue { path, expected: detail },
+        ];
+        for error in errors {
+            let encoded = crate::sdk::encode_error(error.clone());
+            proptest::prop_assert_eq!(crate::shared::error::decode(encoded), error);
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn resume_wakes_localset_worker_awaiting_host_reply() {
     tokio::task::LocalSet::new()

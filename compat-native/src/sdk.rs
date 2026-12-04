@@ -24,6 +24,12 @@ use std::{
 use targets::Targets;
 pub(crate) use targets::{Exports, LocalTarget};
 
+/// 将可移植错误写入既有ABI字符串槽，宿主恢复其分类及有界细节。
+/// 低层原生与内核错误沿用文本边界；编码预算由共享信封实现约束。
+pub fn encode_error(error: composition_compat::Error) -> String {
+    crate::shared::error::encode(error)
+}
+
 /// 模块所属线程上轮询的 future；Pending 后由宿主继续驱动，不要求 Send
 pub type NativeFuture<T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, String>>>>;
