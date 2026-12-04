@@ -8,7 +8,10 @@
 
 - 插入后 `ComponentSpec` 不可变；`inject` 与 `provide` 定义组件接口
 - 注册表、服务预留和生命周期状态只有运行时协调器一个写者；用户 future 不在协调器上执行
-- `Runtime::new_local` 把所有内核任务绑定到当前 LocalSet；兼容代理保持 Send，真实的 !Send 工厂、服务与逆操作存放在 composition_compat 本地注册表
+- `Runtime::new_local` 将该 Runtime 的协调器和内核任务绑定到创建它的 LocalSet。
+  注册表与生命周期仍由该协调器单写；这条约束只界定内核归属。
+  compat 的 Send 代理可把工厂发送到其他 WorkerDomain，真实 !Send 对象、
+  future 与逆操作在各自 LocalSet 内构造、执行和释放；core 仍统一记账
 - `Key::unique` 在静态诊断标签下分配不透明动态身份；运行时接口名称归兼容注册表所有，不得泄漏为静态字符串
 - `Context::pin_installed` 在命令回复中返回 CallLease，执行期间钉住导出函数所属实例；丢弃租约或未读取的回复均排队执行 Unpin。不得改成可能在取消时泄漏计数的普通确认
 - O-Insert 为未激活及失败实例保留服务槽位；唯一性按带类型键和域判断
@@ -23,7 +26,9 @@
   不限于导出服务owner；全部参与者通过后才导入并打开发布屏障。
   回调不得await、调用用户代码或在apply阶段返回失败。
   PublicationResource标识唯一状态权威，同一资源的修改必须合并进一个参与者；
-  同批重复资源、跨线程提交明确拒绝。Send的View只保存身份，!Send状态不离开注册线程；
+  同批重复资源、跨线程提交明确拒绝；跨 worker 也沿用此限制。
+  统一 core 服务槽的 cutover 可连接不同执行域的代理，stage_local 附属状态
+  则必须在注册线程提交。Send的View只保存身份，!Send状态留在注册线程；
   失败候选在注册线程释放最后发布身份时回收本地参与者，
   跨线程最后释放由下一次注册清扫失效Weak
 - Runtime::providers在单个命令内观察多个槽，避免逐项查询跨越cutover。discovery_revision描述注册/退役发现变化，候选就绪后取得提交revision，并同时复核准备前冻结的旧提供者epoch；临时Scope同样会推进revision，冲突须重新准备/提交，不能忽略
@@ -56,7 +61,10 @@
 - 清理错误或 panic 保持 Faulted，保留已提交依赖及更早的回执，阻止不安全的提供者释放
 - 失败的 FnOnce 逆操作不自动重试；剩余回执和失败标签必须可观察
 - 观察超时或调用者取消不能中止已接受工作；Drop 不做异步清理
-- 关闭外层 Tokio 前必须显式 shutdown；清理故障不能报告为干净关闭
+- 关闭外层 Tokio 前必须显式 shutdown；清理故障必须保留为错误。
+  宿主先停止业务、移除所有权树并关闭 core 与本地 executor，再排空共享
+  compute，最后关闭并 join worker；线程退出及 TLS 析构完成后释放最终代码 guard。
+  Faulted 与残余回执会阻止后续安全释放，取消观察只结束等待
 - 任意逆操作的正确性和交换性是可信语义义务，不是 Rust 类型证明
 - 对外发送、不可信代码隔离和配置加载不属于本 crate 的保证；原生代码卸载由compat-native在本crate生命周期之上通过代码租约和回执约束
 

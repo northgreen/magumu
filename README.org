@@ -10,6 +10,7 @@ Magumu 是一个面向真实工作区的多 agent 编码运行时。模型、工
 主要能力：
 
 - 多 agent 协调：创建、排队、暂停、取消和交接任务
+- 共享多线程执行：多个 agent 任务复用固定工作线程，纯计算使用有界预算
 - 人工验收：显式任务的结果进入收件箱，确认后完成
 - 受管权限：角色限制可见工具，实时规则约束实际执行
 - 原始历史：保留原文，用带来源的摘要组织模型上下文
@@ -46,6 +47,10 @@ cargo run -p magumu -- --config app/config.example.json
 
 Provider 定义连接、鉴权、超时与重试，模型定义身份、预算和模态。
 具体字段见[[file:doc/app/MODELS.md][模型目录]]和[[file:doc/app/PROVIDERS.md][Provider 配置]]。
+
+应用默认根据机器资源配置少量共享工作线程。线程数量独立于 agent 数量，
+可通过 ~execution~ 段调整线程与排队预算，见
+[[file:doc/app/CONFIGURATION.md][配置说明]]。
 
 ** 无界面运行
 

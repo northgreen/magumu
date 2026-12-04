@@ -14,6 +14,60 @@ app Catalog 挂载这些声明并聚合用户配置，专题文档继续使用�
 
 根`theme`字段支持严格的`theme/color_mode/overrides`结构，详细字段见[主题指南](../tui/THEMES.md)。分层时同名高亮assignment整体替换，其他对象仍递归合并；来源按`/theme/overrides/groups/组名`显示胜出文件，颜色与链接由展示装配一次完整编译
 
+## 多线程执行预算
+
+根字段 `execution` 由宿主统一声明，修改后重启生效。例如：
+
+```jsonc
+{
+  "execution": {
+    "workers": 2,
+    "cpu_concurrency": 2,
+    "queue_capacity": 64,
+    "max_waiters": 64,
+    "max_payload_bytes": 16777216
+  }
+}
+```
+
+先按工作负载选择线程预算，再用小规模任务检查响应与等待状态；修改后
+重启应用。`workers` 是共享业务工作线程数，多个 Agent 按身份复用固定域，
+同一 Agent 的后续 Run 保持域亲和。Agent 数量由原调度设置控制。
+`cpu_concurrency` 是全应用纯计算的并发上限，独立于 worker 数量。
+
+| 字段 | 省略时默认值 | 合法范围 |
+|---|---|---|
+| `workers` | 可用逻辑 CPU 数限制在 1..4 | 1..64 |
+| `cpu_concurrency` | 可用逻辑 CPU 数限制在 1..4 | 1..64 |
+| `queue_capacity` | 64 | 1..65536 |
+| `max_waiters` | 64 | 1..65536 |
+| `max_payload_bytes` | 16777216（16MiB） | 1..67108864（64MiB） |
+
+字段均为正整数。配置只接受表中五个字段，重复键、未知字段、非法类型、
+`null`、零和超限值在启动前拒绝；Schema 与启动校验共用宿主字段声明。
+
+`queue_capacity` 和 `max_payload_bytes` 分别限制每个 worker 的排队项数与
+输入字节；命令取出时归还排队预算。`max_waiters` 限制等待准入的调用数。
+执行中的异步任务继续受原有 Run、Provider 和工具并发限制。入口饱和时
+等待名额；等待者达到上限返回 `Busy`，单次输入超过预算返回
+`PayloadTooLarge`，入口关闭返回 `Closed`，撤权保留 `CapabilityRevoked`。
+
+纯计算池使用同组项数、字节和等待者预算，由全应用共享；文件扫描、图片
+处理与 Markdown 围栏提取共同竞争 CPU 许可。图片输入上限仍为 8MiB，
+来源说明最多 1024 字节，计算入口按图片实际字节加来源字节计费。
+增大 worker 数量保留 Provider 全局配额，CPU 并发上限也保持独立。
+
+主界面、Buffer、Frame 与业务状态协调仍在主域，worker 只承担已划分的
+执行路径。Mermaid 保留独立进程及硬限制，原生/Lua 保留既有线程隔离。
+取消已接受计算的等待只结束观察，闭包继续执行至结束；计算池采用协作
+边界，无法抢占正在执行的任意代码。
+
+业务线程与主界面共享应用身份、权限与生命周期。关闭先停止业务并清理
+所有权树、core 与主执行器，再排空计算、等待 worker 退出及 TLS 析构，
+最后释放代码保活 guard。清理故障保留原错误。存活对象固定在创建域，
+运行期换域须重建或替换组件；开发步骤见
+[固定工作域装配](../compat/PORTABLE.md#固定工作域装配)。
+
 ## 模型循环次数
 
 根字段`max_steps`设置每个Run的模型循环次数，省略默认32，

@@ -169,9 +169,25 @@ tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-read
 
 ## 6. 部署与关闭
 
-主应用以单线程 Tokio 加 `LocalSet` 承载非 `Send` 对象。
-阻塞工作走受管执行设施，Mermaid 布局在独立 `magumu-diagram-worker` 中运行，
-ACP 外部后端通过独立 stdio 子进程接入。动态原生模块通过稳定 C ABI 加载，卸载等待代码租约排空。
+主应用保留主线程 Tokio 与 `LocalSet`，Application 所有者、core 协调器及
+UI、Buffer、Frame 留在主域。`compat::WorkerPool` 另建固定 OS 线程，每个
+worker 拥有自己的 LocalSet 和本地执行器；!Send 对象在所属域构造和释放。
+发送工厂与拥有型值跨域，服务发现、授权、生命周期和回执仍归同一个 core。
+
+多个 Agent 的 Loop 按身份共享固定工作域，同一 Agent 的后续 Run 复用域；
+Coordinator、Actor 和 Journal 保留原单写者。模型按实际 caller 和 Provider
+身份选择域，同 Provider 在各域复用 Factory。全局 quota、凭据和校准状态
+继续共享；连接身份缓存的 256 项/16MiB 限额仅覆盖 key 与条目元数据。
+pending 条目保留去重，满载且缺少可逐出项时返回 `Busy`。
+
+共享 `ComputePool` 固定创建时的 Tokio Handle，跨域复用同一个有界阻塞
+执行池；离线构造在首次提交时绑定。文件扫描、图片处理和 Markdown 围栏
+提取通过拥有型输入共享预算，组件副作用仍走受管能力。计算许可由真实
+闭包持有至结束，观察者取消只释放等待；这里的调度采用协作边界。
+
+Mermaid 布局继续在独立 `magumu-diagram-worker` 中运行并受进程硬限制，
+ACP 外部后端经独立 stdio 子进程接入。原生/Lua 的既有线程隔离保持原样。
+动态原生模块经稳定 C ABI 加载，卸载须等待代码租约和执行域安全退出。
 
 MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包 `module.rs` cdylib example。
 `composition_native` 只列为这些包的 dev-dependency。动态产物名称及 `modules/` 安装位置保持固定。
@@ -179,8 +195,21 @@ MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包
 发布 `release-manifest.json` 使用 format 1，只包含发布所需投影。
 具体命令见 [仓库地图](REPO_MAP.md#动态构建目标)。
 
-ApplicationRoot 拥有应用关闭权；关闭先停止新准入，再排空已接受调用、确认检查点并退役组件。
-业务 Journal、知识 SQLite、附件、网络审计和诊断日志各有自己的所有者与清理规则。
+ApplicationRoot 拥有应用关闭权。关闭按以下顺序推进：
+
+1. 取消根业务并接管尚在执行的配置事务，停止新业务准入。
+2. 退役所有权树并等待已接受调用、回执和检查点清理，再关闭 core 与主 executor。
+3. 关闭共享 compute 准入，等待已接受闭包真实结束。
+4. 关闭 worker 并 join，待线程与 TLS 析构完成后释放最终代码 guard。
+
+清理故障保持 Faulted 和原错误，相关执行域与代码保活继续保留。
+worker 根入口停止后，已受理票据、私有调用链延续和清理仍可推进。
+业务 Journal、知识 SQLite、附件、网络审计和诊断日志分别遵守各自清理规则。
+
+存活对象固定在创建域，换域采用重建或组件替换。统一 core 服务槽的 cutover
+可跨域更新代理；`Publication::stage_local` 只接受注册线程提交，跨 worker
+明确拒绝。完整装配步骤见 [固定工作域装配](../compat/PORTABLE.md#固定工作域装配)，
+预算字段见 [多线程执行预算](../app/CONFIGURATION.md#多线程执行预算)。
 
 ## 7. 改动与验证入口
 

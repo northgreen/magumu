@@ -44,7 +44,43 @@ ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录
 见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际
 运行安装后的宿主与worker。
 
-包名和二进制名 `magumu`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
+包名和二进制名 `magumu`。main.rs 保留主线程 Tokio 与 LocalSet，承载应用
+所有者、core 协调器及界面对象；另由 Application 管理固定 worker 域与共享
+compute。入口负责严格配置加载、模型适配器注册、内置工具注册守卫、日志
+恢复，以及 TUI 或无界面模式选择。
+
+## 执行预算与装配
+
+根 `execution` 复用 `composition_host::ExecutionSettings`，仅接受
+`workers/cpu_concurrency/queue_capacity/max_waiters/max_payload_bytes`。
+workers 与 cpu_concurrency 默认为可用逻辑 CPU 数 clamp 到 1..4，范围均为
+1..64；queue_capacity 与 max_waiters 默认 64，范围均为 1..65536；
+max_payload_bytes 默认 16MiB，范围为 1..64MiB。未知字段、重复键、零、
+非法类型和 null 在配置边界拒绝；Catalog、Reader 与 Schema 使用同一声明。
+用户配置步骤见 [配置指南](../doc/app/CONFIGURATION.md#多线程执行预算)。
+
+Application 启动后、业务准入前调用 configure_execution；相同设置幂等，
+已提交设置的变更返回 InvalidDefinition。配置由应用持有完整事务，取消
+观察 future 只释放等待，提交或候选清理仍推进；shutdown 接管该事务。
+ExecutionHandle 可发送到目标域建立 LocalHost，后者仅授予数据观察和局部
+ExecutionScope，应用关闭权留在主域。provide_on 必须显式选择同应用域。
+
+多个 Agent 的 Loop 按身份共享固定 worker，同一 Agent 的后续 Run 复用域。
+Coordinator、Actor 与 Journal 保留原单写者；UI、Buffer、Frame 留在主域。
+模型 Factory 按 Provider 与工作域复用，全局 quota、凭据和校准沿用共享
+所有者；缓存与 pending 边界见 [模型约束](../model/AGENTS.md#工作域与共享状态)。
+
+文件扫描、图片处理和 Markdown 围栏提取共用应用 compute。compute 固定
+创建时 Tokio Handle 的阻塞池，跨域克隆共享 CPU、项数、字节和等待者预算；
+离线构造延迟到首次提交绑定。计算闭包只接收拥有型数据，接受后即使观察
+取消也持有许可直到结束。图片输入沿用 8MiB 上限，source 最长 1024 字节，
+按图片实际字节加 source 字节精确计费。Mermaid 仍由进程硬限制隔离。
+
+shutdown 先取消根并接管配置事务，退役所有权树、关闭 core 与主 executor，
+再排空 compute、关闭并 join worker。最终代码 guard 在 TLS 析构后释放。
+清理故障保留 Faulted 或原错误，禁止跳过失败阶段强行卸载。
+活对象保持创建域；换域使用组件重建或替换，stage_local 跨 worker 明确拒绝，
+统一 core 服务槽的 cutover 可跨域提交。
 
 ACP独占stdio入口为`--acp-stdio`；`--external-agent NAME`显式选择完整外部执行
 提供者，独立于`--model`。两者均复用现有Client/Coordinator；协议、信任、取消及

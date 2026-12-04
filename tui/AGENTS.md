@@ -1,6 +1,9 @@
 # 多 agent TUI 与窗口框架
 
-包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
+包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI状态、输入和绘制归主域；
+Run内核使用应用的固定工作域，Markdown纯围栏提取复用Application计算池。
+生产动态模块及Lua VM继续在compat-native专属执行线程，通过拥有型ABI封包
+与原宿主能力和core租约合作；候选回主域后复核所有者和正文代次。
 
 主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见doc/tui/THEMES.md
 
