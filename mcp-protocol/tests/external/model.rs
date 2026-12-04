@@ -132,8 +132,9 @@ async fn complete_task(listener: &TcpListener, deny: bool, mcp_name: &str) {
             message["role"] == "user"
                 && message["content"].as_str().is_some_and(|text| {
                     text.contains("当前显式 Task ")
-                        && text.contains("尚未提交执行完成协议")
+                        && text.contains("尚未提交退出协议")
                         && text.contains("完成后单独调用 task_complete")
+                        && text.contains("单独调用 task_stop")
                         && text.contains("自然语言声明仅为正文")
                 })
         })
@@ -174,7 +175,35 @@ async fn complete_task(listener: &TcpListener, deny: bool, mcp_name: &str) {
         .iter()
         .find(|tool| tool["function"]["name"] == wire)
         .expect("显式Task目录必须提供真实task_complete工具");
-    assert_eq!(tools.len(), 1 + usize::from(deny));
+    let stop_wire = format!(
+        "t_{}",
+        "task_stop"
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let stop = tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == stop_wire)
+        .expect("显式Task目录必须提供独立task_stop工具");
+    assert_eq!(tools.len(), 2 + usize::from(deny));
+    assert_eq!(
+        stop["function"]["parameters"],
+        json!({
+            "type": "object",
+            "properties": {
+                "blocked": {"type": "boolean"},
+                "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                },
+                "evidence": {"type": "string", "maxLength": 8192}
+            },
+            "required": ["blocked", "reason", "evidence"],
+            "additionalProperties": false
+        })
+    );
     assert_eq!(
         tools
             .iter()
