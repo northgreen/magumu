@@ -16,6 +16,7 @@ pub struct AttachmentStore {
     root: PathBuf,
 }
 impl AttachmentStore {
+    /// 保存 app 指定的唯一附件根，创建时仅记录路径。
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
@@ -38,6 +39,8 @@ impl AttachmentStore {
             })
         }))
     }
+    /// 构造独立可信导入能力，校验图片并按 SHA-256 内容身份原子发布。
+    /// 受管调用等待阻塞导入任务结束，沿用此存储根与统一文件锁。
     pub fn importer(&self) -> TrustedImport {
         let store = self.clone();
         TrustedImport(Rc::new(move |_, (bytes, source)| {
@@ -54,6 +57,8 @@ impl AttachmentStore {
             })
         }))
     }
+    /// 构造供宿主显式授予的孤立附件回收能力。
+    /// 调用方汇总全部活跃摘要并给出毫秒宽限期，返回实际删除的附件数。
     pub fn collector(&self) -> Collector {
         let store = self.clone();
         Collector(Rc::new(move |_, (live, grace)| {

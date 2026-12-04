@@ -285,6 +285,7 @@ pub fn validate(
     .map_err(Into::into)
 }
 impl Descriptor {
+    /// 校验 Adapter 描述的身份、能力及参数 Schema，错误沿模型领域类型返回。
     pub fn validate(&self) -> Result<()> {
         crate::model_bridge::settings::neutral_descriptor(self.clone())
             .validate()

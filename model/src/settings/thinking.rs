@@ -7,14 +7,21 @@ use serde::{Deserialize, Serialize};
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+/// 模型目录声明的有限推理等级；序列化使用 snake_case，显式请求须通过能力准入。
 pub enum ThinkingMetadata {
+    /// 关闭推理，对应供应商 effort 值 `none`。
     Off,
+    /// 使用最小推理投入，对应 `minimal`。
     Minimal,
+    /// 使用低推理投入，对应 `low`。
     Low,
+    /// 使用中等推理投入，对应 `medium`。
     Medium,
+    /// 使用高推理投入，对应 `high`。
     High,
 }
 impl ThinkingMetadata {
+    /// 返回协议参数使用的固定 effort 文本，关闭等级映射为 `none`。
     pub fn effort(&self) -> &'static str {
         match self {
             Self::Off => "none",
@@ -47,6 +54,7 @@ impl ThinkingMetadata {
             }
         })
     }
+    /// 转为内核显式推理请求；关闭映射为 `Off`，其他等级映射为 `Level`。
     pub fn into_core(self) -> Thinking {
         match self {
             Self::Off => Thinking::Off,

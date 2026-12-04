@@ -1,6 +1,8 @@
 //! 内置HTTP协议能力及严格选项Schema。
 use crate::{Error, ProviderSettings, Result};
+/// 内置 OpenAI Chat Completions Adapter 的稳定协议标识。
 pub const OPENAI: &str = "openai-chat-completions";
+/// 内置 OpenAI Responses Adapter 的稳定协议标识。
 pub const RESPONSES: &str = "openai-responses";
 /// Adapter 自描述值，宿主据此拒绝未知 options/parameters
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

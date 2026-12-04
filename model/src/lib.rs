@@ -33,6 +33,7 @@ pub use settings::{
     Capabilities, Descriptor, ModelSettings, ProviderSettings, RetryPolicy,
     RetryRule,
 };
+/// 模型领域结果，失败值使用保留固定分类与结构化详情的 [`Failure`]。
 pub type Result<T> = std::result::Result<T, Failure>;
 use magumu_agent::content::ImageRef;
 

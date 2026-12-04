@@ -26,8 +26,11 @@ use std::{collections::BTreeMap, rc::Rc};
 #[derive(Clone, Debug, ComponentValue, PortableValue)]
 #[component_value(name = "model.attempt", version = 1)]
 pub struct Attempt {
+    /// 本次实际尝试使用的模型身份；通用 HTTP 路径使用 Provider 名或 `http.head`。
     pub model: String,
+    /// 当前逻辑请求身份；生成重试沿用该身份。
     pub request: String,
+    /// 从 1 开始的实际尝试序号；内部 u64 计数投影至此时饱和到 u32 上限。
     pub ordinal: u32,
 }
 /// 外围明确绑定预算、冻结状态及执行身份；返回有界中立关联。
@@ -39,6 +42,8 @@ pub struct Admission(pub Handler<(Attempt, Control), crate::AuditLink>);
     portable
 )]
 impl Admission {
+    /// 在传入的受管调用上下文中执行外围准入，返回本次尝试的审计关联。
+    /// 首次与重试均调用此入口；预算与冻结裁决由绑定的处理器执行。
     pub async fn admit(
         &self,
         context: CallContext,
@@ -52,7 +57,9 @@ impl Admission {
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "model.bindings", version = 1)]
 pub struct Bindings {
+    /// 每次实际网络尝试前执行的受管准入能力。
     pub admission: ServiceRef<Admission>,
+    /// 本模型调用可用的受管附件读取能力；`None` 表示未授予。
     pub attachments: Option<ServiceRef<AttachmentReader>>,
 }
 struct Catalog {
@@ -66,6 +73,8 @@ struct Catalog {
 /// 工厂构建只检查配置与创建连接池；发布和授权由宿主装配负责。
 pub struct Factory(Rc<Catalog>);
 impl Factory {
+    /// 离线校验 Provider 配置、建立连接池并准备内置协议模型条目。
+    /// `audit` 为 `None` 时跳过审计注入；凭据获取与实际发送留待调用时执行。
     pub fn new(
         providers: Vec<ProviderSettings>,
         audit: Option<crate::network_audit::Client>,
@@ -122,6 +131,10 @@ impl Factory {
     portable
 )]
 impl Factory {
+    /// 在当前 `CallContext` 所属 Scope 内调用准入及可选正文校验能力。
+    /// JSON 请求复用 Provider 并发槽、凭据与超时；HEAD 使用显式来源白名单。
+    /// 审计客户端另建 `network.request` Scope，并在请求记录结束后关闭。
+    /// `validator` 为 `None` 时仅执行传输边界检查；HEAD 路径跳过正文校验。
     pub async fn http(
         &self,
         context: CallContext,

@@ -41,6 +41,9 @@ fn export_attachments(
     ])
 }
 
+/// 在原应用中装配唯一附件 owner，共享导入、读取、回收与工具工厂的存储。
+/// 任一附件合同已存在时返回 Configuration，避免并列存储分裂引用与回收。
+/// 安装成功后将业务客户端绑定至同一 Application 并返回供各领域复用。
 pub async fn install_attachments(
     application: &Application,
     store: AttachmentStore,

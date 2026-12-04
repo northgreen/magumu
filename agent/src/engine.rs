@@ -14,6 +14,7 @@ pub struct Loop {
     application: Application,
 }
 impl Loop {
+    /// 复用装配者提供的应用创建执行循环；每次运行另建并排空执行 Scope。
     pub fn new(application: Application) -> Self {
         Self { application }
     }

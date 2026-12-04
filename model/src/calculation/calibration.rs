@@ -3,6 +3,8 @@ use crate::transport::token_estimate::Input;
 use std::collections::VecDeque;
 
 #[derive(Default)]
+/// 按协议输入域及图片模式隔离的 token 校准状态，最多保留八个域。
+/// 由当前模型服务代次持有，以供应商实际输入用量学习缩放系数。
 pub struct Calibration {
     domains: VecDeque<Domain>,
 }
@@ -14,6 +16,8 @@ struct Domain {
     actual: usize,
 }
 impl Calibration {
+    /// 返回输入 token 估计；未学习的域使用基础值。
+    /// 完整输入延续已知前缀时，以实际用量锚点加校准增量计算。
     pub fn estimate(&self, input: &Input) -> usize {
         let Some(domain) = self
             .domains
@@ -31,6 +35,8 @@ impl Calibration {
         }
         scale(input.base, domain.factor)
     }
+    /// 使用成功生成的正数输入用量更新校准，后续样本采用 0.2 权重。
+    /// 终态后用量更正会清除对应域；失败、零用量及超过 4096 项的输入跳过学习。
     pub fn observe(&mut self, input: Input, sample: Sample) {
         if sample.corrected {
             self.domains

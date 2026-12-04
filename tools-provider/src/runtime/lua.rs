@@ -15,6 +15,8 @@ pub struct LuaTools {
     directory: Directory,
 }
 impl LuaTools {
+    /// 关联宿主 Application 与工具目录，复用宿主显式安装的语言后端。
+    /// 准备及执行须由属于该 Application 的受管父上下文发起。
     pub fn in_application(
         application: Application,
         directory: Directory,
@@ -75,6 +77,7 @@ end"#
     }
 }
 
+/// 独立授予可信外围的 Lua 登记能力，回执经调用上下文绑定提供者代码 owner。
 pub struct Registrar(LuaTools);
 #[component_interface(
     namespace = "tools",
@@ -113,9 +116,12 @@ pub struct Receipt {
     portable
 )]
 impl Receipt {
+    /// 返回回执创建时冻结的精确代次，撤销后仍可读取该身份。
     pub fn generation(&self) -> composition_compat::Result<u64> {
         Ok(self.generation)
     }
+    /// 释放本回执的登记，重复调用保持成功；仅撤销相同代次。
+    /// 已接受调用继续持有实现并履行执行树排空与 Scope 关闭责任。
     pub fn revoke(&self) -> composition_compat::Result<()> {
         self.registration.borrow_mut().take();
         Ok(())

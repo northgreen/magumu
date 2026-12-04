@@ -11,15 +11,22 @@ pub use content::{
 };
 use magumu_model::network_audit as neutral;
 pub use types::*;
+/// 宿主日志与模型审计共享的秘密登记表，用于持久化前的凭据脱敏。
 pub type SecretRegistry = neutral::SecretRegistry;
+/// 外围兼容审计接口身份，调用在原 caller 上下文内转交模型权威。
 pub const INTERFACE: &str = "network.audit/v1";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(from = "neutral::Settings", into = "neutral::Settings")]
+/// 网络审计兼容配置，Schema 与默认值由模型领域统一维护。
 pub struct Settings {
+    /// 显式、限用途的内容采集策略，默认关闭。
     pub capture: CaptureSettings,
+    /// 开始记录失败时继续并标缺口，或以 required 阻止发送。
     pub mode: Mode,
+    /// 保留元数据记录数量上限，范围为 1..=4096。
     pub max_records: u32,
+    /// 终态记录保留毫秒数，范围为 1..=604800000。
     pub retention_ms: u64,
 }
 impl schemars::JsonSchema for Settings {
@@ -58,6 +65,7 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// 委托模型领域校验采集用途、内容容量、记录数及保留时长。
     pub fn validate(&self) -> Result<()> {
         let settings: neutral::Settings =
             project(self.clone()).map_err(bridge)?;
@@ -124,18 +132,21 @@ fn old_record(value: neutral::Record) -> composition_compat::Result<Record> {
 }
 
 #[derive(composition_host::Component)]
+/// 保留旧 wire 身份的受管门面，存储、脱敏及持久屏障归模型审计权威。
 pub struct NetworkAudit {
     #[inject]
     inner: neutral::NetworkAuditClient,
 }
 #[component_interface(namespace = "network", name = "audit", version = 1)]
 impl NetworkAudit {
+    /// 读取显式采集模式，决定采用结构遮盖还是正文脱敏投影。
     pub async fn capture_mode(
         &self,
         caller: GuestContext,
     ) -> composition_compat::Result<CaptureMode> {
         project(self.inner.in_context(caller).capture_mode().await?)
     }
+    /// 将传输凭据登记至权威脱敏表，返回固定失败分类。
     pub async fn register_secret(
         &self,
         caller: GuestContext,
@@ -148,6 +159,7 @@ impl NetworkAudit {
                 .await?,
         )
     }
+    /// 转交完整 SSE 帧，待协议重组和脱敏成功后保存安全正文投影。
     pub async fn capture_stream(
         &self,
         caller: GuestContext,
@@ -161,6 +173,7 @@ impl NetworkAudit {
                 .await?,
         )
     }
+    /// 查询保留中的记录并还原业务关联，过期或淘汰由内层 Failure 表示。
     pub async fn record(
         &self,
         caller: GuestContext,
@@ -171,6 +184,7 @@ impl NetworkAudit {
             Err(error) => Ok(Err(project(error)?)),
         }
     }
+    /// 查询指定用途是否获准采集，供传输边缘决定是否构造投影。
     pub async fn captures(
         &self,
         caller: GuestContext,
@@ -181,6 +195,7 @@ impl NetworkAudit {
             .captures(project(purpose)?)
             .await
     }
+    /// 转交有界完整 JSON，由权威过滤敏感内容，坏帧标记采集缺口。
     pub async fn capture(
         &self,
         caller: GuestContext,
@@ -195,6 +210,7 @@ impl NetworkAudit {
                 .await?,
         )
     }
+    /// 为指定记录标记解析、容量或持久化造成的内容缺口。
     pub async fn content_gap(
         &self,
         caller: GuestContext,
@@ -202,6 +218,7 @@ impl NetworkAudit {
     ) -> composition_compat::Result<std::result::Result<(), Failure>> {
         project(self.inner.in_context(caller).content_gap(id).await?)
     }
+    /// 分页读取安全内容投影，同时返回续页游标和完整性缺口。
     pub async fn body(
         &self,
         caller: GuestContext,
@@ -218,6 +235,10 @@ impl NetworkAudit {
             Err(error) => Ok(Err(project(error)?)),
         }
     }
+    /// 等待开始记录确认，并把业务关联转换为中立审计身份。
+    ///
+    /// required 模式须在确认成功后准入发送。底层清理回执归原 caller
+    /// 作用域，显式 finish 缺席时由权威收尾为 Interrupted。
     pub async fn begin(
         &self,
         caller: GuestContext,
@@ -235,6 +256,7 @@ impl NetworkAudit {
             self.inner.in_context(caller).begin(start).await?,
         )?))
     }
+    /// 等待终态与传输计数保存，required 确认失败属于发送后审计失败。
     pub async fn finish(
         &self,
         caller: GuestContext,
@@ -249,6 +271,7 @@ impl NetworkAudit {
                 .await?,
         )
     }
+    /// 按游标查询元数据并转换业务身份，limit 范围为 1..=100。
     pub async fn page(
         &self,
         caller: GuestContext,
@@ -279,12 +302,14 @@ impl NetworkAudit {
             Err(error) => Ok(Err(project(error)?)),
         }
     }
+    /// 读取权威当前的 best_effort 或 required 审计准入策略。
     pub async fn mode(
         &self,
         caller: GuestContext,
     ) -> composition_compat::Result<Mode> {
         project(self.inner.in_context(caller).mode().await?)
     }
+    /// 为逻辑请求及 attempt 保存重试决定，实际重试仍由 Provider 驱动。
     pub async fn retry(
         &self,
         caller: GuestContext,
@@ -300,6 +325,7 @@ impl NetworkAudit {
         )
     }
 }
+/// 使用初始空秘密表安装权威与兼容门面；root 省略时采用内存存储。
 pub async fn install(
     application: &Application,
     settings: Settings,
@@ -313,6 +339,8 @@ pub async fn install(
     )
     .await
 }
+/// 校验设置并安装权威与门面，内容采集复用宿主提供的秘密表。
+/// root 指定持久化根，全部组件归同一 Application 所有权树。
 pub async fn install_with_secrets(
     application: &Application,
     settings: Settings,
@@ -333,6 +361,7 @@ pub async fn install_with_secrets(
         .map_err(bridge)?;
     Ok(())
 }
+/// 兼容接口缺席时安装默认审计，保留宿主已有的策略和存储。
 pub async fn ensure(application: &Application) -> Result<()> {
     if application
         .provider(INTERFACE)

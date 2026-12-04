@@ -377,6 +377,8 @@ impl ProviderSettings {
         format!("{}/{}", self.name, model.name)
     }
 }
+/// 离线校验每个 Provider 的配置、名称唯一性及跨模型故障转移关系。
+/// 任一检查失败即返回配置失败，环境凭据读取与网络访问留待实际发送路径。
 pub fn validate(providers: &[ProviderSettings]) -> Result<()> {
     let mut names = BTreeSet::new();
     for provider in providers {

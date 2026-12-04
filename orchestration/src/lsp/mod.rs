@@ -18,6 +18,8 @@ pub struct Runtime {
     state: Rc<State>,
 }
 impl Runtime {
+    /// 标记 owner 退役并撤销工具登记，随后等待会话清理与长期作用域关闭。
+    /// 宿主应先完成此关闭，再关闭共享 Application。
     pub async fn close(mut self) -> Result<()> {
         self.state.retired.set(true);
         self.registrations.clear();

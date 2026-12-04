@@ -90,7 +90,9 @@ pub enum Purpose {
 #[serde(deny_unknown_fields)]
 #[component_value(name = "model.audit_tagged_id", version = 1)]
 pub struct TaggedId {
+    /// 主体类别标签，须为 1..=64 字节的 ASCII 字母、数字、下划线、连字符或点。
     pub tag: String,
+    /// 调用方提供的主体身份，审计边界要求非空、最多 256 字节且无控制字符与已知凭据。
     pub id: String,
 }
 

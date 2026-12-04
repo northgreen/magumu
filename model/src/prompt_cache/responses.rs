@@ -99,6 +99,9 @@ fn policy_constraints(schema: &mut schemars::Schema) {
 }
 
 impl PromptCacheConfig {
+    /// 校验显式 Responses 缓存选项；选项缺失时直接成功。
+    /// 启用时要求 `responses_api` 为真、short 保留策略及关闭 Anthropic 控制，
+    /// 并校验 implicit/none 或 explicit/stable_prefix 配对；违反约束返回配置失败。
     pub fn validate_responses(&self, responses_api: bool) -> Result<()> {
         let Some(options) = &self.responses else {
             return Ok(());

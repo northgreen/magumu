@@ -12,18 +12,27 @@ use std::{
 
 #[cfg(test)]
 mod tests;
+/// 单张图片允许的原始字节上限，与工具领域附件权威保持一致。
 pub const MAX_IMAGE_BYTES: usize =
     magumu_tools_provider::attachments::MAX_IMAGE_BYTES;
+/// 一组内容块的总数上限，文字与图片共用此配额。
 pub const MAX_IMAGES: usize = magumu_tools_provider::attachments::MAX_IMAGES;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 可持久化的图片引用；原始内容由应用唯一附件存储按摘要管理。
 pub struct ImageRef {
+    /// 内容摘要，用于定位和核验存储中的图片。
     pub digest: String,
+    /// 已识别的图片 MIME 类型。
     pub mime: String,
+    /// 图片像素宽度。
     pub width: u32,
+    /// 图片像素高度。
     pub height: u32,
+    /// 原始图片字节数。
     pub bytes: u64,
+    /// 导入时提供的来源描述，随业务引用保留。
     pub source: String,
 }
 impl From<ImageRef> for magumu_agent::content::ImageRef {
@@ -52,13 +61,25 @@ impl From<magumu_agent::content::ImageRef> for ImageRef {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+/// 业务消息及工具结果中的有序内容，图片以存储引用传递。
 pub enum ContentBlock {
-    Text { text: String },
-    Image { image: ImageRef },
+    /// 可直接进入消息正文的文本块。
+    Text {
+        /// 原始业务文本。
+        text: String,
+    },
+    /// 由唯一附件存储持有内容的图片块。
+    Image {
+        /// 已导入图片的元数据和摘要引用。
+        image: ImageRef,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// 工具的业务 JSON 结果及供下一轮消费的类型化内容。
 pub struct ToolOutput {
+    /// 保持工具原结果 Schema 的 JSON 值。
     pub value: serde_json::Value,
+    /// 随工具回执交付的文本或图片引用。
     pub content: Vec<ContentBlock>,
 }
 impl From<serde_json::Value> for ToolOutput {
@@ -71,6 +92,8 @@ impl From<serde_json::Value> for ToolOutput {
 }
 
 #[derive(Clone)]
+/// 唯一附件 owner 的业务客户端，克隆共享同一个 Application 绑定。
+/// 实际文件操作经受管导入、读取与回收能力执行。
 pub struct AttachmentStore {
     root: PathBuf,
     application: Rc<RefCell<Option<Application>>>,
@@ -83,15 +106,18 @@ impl std::fmt::Debug for AttachmentStore {
     }
 }
 impl AttachmentStore {
+    /// 创建指定根目录的未绑定客户端，实际能力由应用装配阶段提供。
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
             application: Rc::new(RefCell::new(None)),
         }
     }
+    /// 返回交给宿主唯一附件 owner 的存储根目录。
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
+    /// 绑定宿主应用；重复绑定同一实例有效，跨应用绑定返回 Configuration。
     pub fn attach(&self, application: &Application) -> Result<()> {
         let mut current = self.application.borrow_mut();
         if current
@@ -105,6 +131,8 @@ impl AttachmentStore {
         *current = Some(application.clone());
         Ok(())
     }
+    /// 按 Windows、macOS 或 XDG 状态目录创建用户附件客户端。
+    /// 必需的环境目录缺失时返回 Configuration，装配仍由宿主负责。
     pub fn user() -> Result<Self> {
         if cfg!(windows) {
             let root = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
@@ -137,6 +165,7 @@ impl AttachmentStore {
             Error::Configuration("附件客户端尚未绑定宿主受管能力".into())
         })
     }
+    /// 经可信导入能力保存图片并返回引用，返回前等待短作用域关闭。
     pub async fn import(
         &self,
         bytes: &[u8],
@@ -165,6 +194,7 @@ impl AttachmentStore {
         let cleanup = scope.close().await.map_err(bridge);
         result.and_then(|value| cleanup.map(|_| value))
     }
+    /// 经内核附件读取合同获取图片字节，读取失败保留业务错误语义。
     pub async fn read(&self, image: &ImageRef) -> Result<Vec<u8>> {
         let app = self.application()?;
         let interface = AttachmentReader::contract().interface.key();
@@ -191,6 +221,8 @@ impl AttachmentStore {
         let cleanup = scope.close().await.map_err(bridge);
         result.and_then(|value| cleanup.map(|_| value))
     }
+    /// 将完整存活摘要集合与宽限期交给唯一 owner 回收，返回删除数量。
+    /// 调用方须汇总全部有效引用，避免把仍被持有的附件判为闲置。
     pub async fn collect(
         &self,
         live: &BTreeSet<String>,
@@ -227,6 +259,7 @@ fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(error.to_string())
 }
 
+/// 将业务内容投影到工具领域，统一校验图片数量和引用元数据约束。
 pub fn validate_blocks(blocks: &[ContentBlock]) -> Result<()> {
     let neutral = blocks
         .iter()
@@ -243,6 +276,8 @@ pub fn validate_blocks(blocks: &[ContentBlock]) -> Result<()> {
     magumu_tools_provider::attachments::validate_blocks(&neutral)
         .map_err(Into::into)
 }
+/// 累加消息块的保守预算：图片使用领域成本，文本使用 UTF-8 字节长度。
+/// 总计采用饱和加法，供上下文预算使用。
 pub fn image_tokens(messages: &[crate::Message]) -> usize {
     messages
         .iter()

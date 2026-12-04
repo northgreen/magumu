@@ -38,6 +38,8 @@ fn export_writable_directory(
     Ok(vec![Rc::new(service).export(&executor, owner)?])
 }
 
+/// 核对目录合同指纹，仅为缺席接口安装固定 MissingExecutable 后备服务。
+/// 已有官方提供者保持原身份，指纹冲突返回 Configuration。
 pub async fn install(application: &Application) -> crate::Result<()> {
     for expected in [Directory::contract(), WritableDirectory::contract()] {
         if let Ok(previous) =

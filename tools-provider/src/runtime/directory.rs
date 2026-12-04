@@ -28,6 +28,8 @@ struct Entry {
     implementation: Rc<dyn Tool>,
     verified_read: bool,
 }
+/// 持有工具实现与精确注册代次的本地目录，克隆共享同一登记表。
+/// 宿主分别发布发现与执行能力；注册回执控制各自登记的生命周期。
 #[derive(Clone, Default)]
 pub struct Directory {
     entries: Rc<RefCell<BTreeMap<String, Entry>>>,
@@ -40,6 +42,7 @@ pub struct Registration {
     generation: u64,
 }
 impl Registration {
+    /// 返回本回执绑定的注册代次，用于冻结声明并识别后续替换。
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -91,6 +94,7 @@ impl Directory {
         );
         Ok(registration)
     }
+    /// 返回按名称排序的声明快照，包含当前代次；快照仅用于发现。
     pub fn snapshot(&self) -> Vec<ToolSpec> {
         self.entries
             .borrow()
@@ -126,6 +130,8 @@ impl Directory {
             Box::pin(async move { Ok(Ok(snapshot)) })
         }))
     }
+    /// 构造受管执行能力，调用时检查精确代次、输入与输出 Schema。
+    /// 工作区加锁后复核授权，取消时等待工具和订阅排空再释放调用责任。
     pub fn executor(&self) -> Executor {
         let directory = self.clone();
         Executor(Rc::new(move |ctx, (invocation, capabilities)| {

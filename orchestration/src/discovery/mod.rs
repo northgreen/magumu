@@ -49,6 +49,7 @@ impl schemars::JsonSchema for DiscoverySettings {
     }
 }
 impl DiscoverySettings {
+    /// 校验显式发现地址和全遍历字节、条目、页数限额，复用模型领域规则。
     pub fn validate(&self) -> Result<()> {
         magumu_model::discovery::DiscoverySettings::from(self.clone())
             .validate()

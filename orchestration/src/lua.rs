@@ -9,18 +9,22 @@ pub struct LuaTools {
     owns_host: bool,
 }
 impl LuaTools {
+    /// 创建拥有独立 Application 的登记入口，调用方负责通过 close 排空。
     pub fn new() -> Result<Self> {
         Ok(Self {
             application: Application::new(),
             owns_host: true,
         })
     }
+    /// 复用宿主 Application 登记工具，应用关闭权继续归宿主所有。
     pub fn in_application(application: Application) -> Result<Self> {
         Ok(Self {
             application,
             owns_host: false,
         })
     }
+    /// 校验声明和源码限额，经受管工厂准备后登记并返回注册回执。
+    /// 准备绑定须与提交声明匹配，执行继续沿工具目录的授权和代次检查。
     pub async fn register(
         &self,
         tools: &Tools,
@@ -67,12 +71,14 @@ impl LuaTools {
             ProviderTool::prepared(self.application.clone(), prepared),
         )
     }
+    /// 拥有独立宿主时关闭并排空 Application，复用宿主时直接完成。
     pub async fn close(&self) -> Result<()> {
         if !self.owns_host {
             return Ok(());
         }
         self.application.shutdown().await.map_err(provider::bridge)
     }
+    /// 将运行时 fiber 快照投影为组件状态，保留所有权、依赖代次及阻塞原因。
     pub async fn status(&self) -> Result<Vec<ComponentStatus>> {
         let snapshot = self
             .application

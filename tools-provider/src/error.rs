@@ -70,7 +70,12 @@ pub enum Error {
     /// LSP错误分类。
     Lsp(Failure),
     /// 语言后端的有界执行错误。
-    Language { backend: String, message: String },
+    Language {
+        /// 产生失败的语言执行后端标识。
+        backend: String,
+        /// 后端返回的有界错误说明。
+        message: String,
+    },
 }
 /// 工具领域结果。
 pub type Result<T> = std::result::Result<T, Error>;

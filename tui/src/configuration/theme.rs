@@ -32,6 +32,9 @@ impl Default for ThemeConfig {
     }
 }
 impl ThemeConfig {
+    /// 校验主题名为 1..=128 字节的 ASCII 字母、数字或 `_.-`，
+    /// 并限制覆盖为至多 256 个色板项和 4096 个样式组。
+    /// 名称可用性与颜色表达式由运行时主题服务校验，格式失败返回 Configuration。
     pub fn validate(&self) -> magumu_orchestration::Result<()> {
         if self.theme.is_empty()
             || self.theme.len() > 128

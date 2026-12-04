@@ -174,8 +174,11 @@ pub enum TaskExit {
     Complete(String),
     /// 明确停止。
     Stop {
+        /// true 表示可恢复阻塞，false 表示本次任务失败。
         blocked: bool,
+        /// 当前执行无法继续推进的具体原因。
         reason: String,
+        /// 已有成果与副作用的依据；随真实提交 Run 和租约保存。
         evidence: String,
     },
     /// 独立审查结论。

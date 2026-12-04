@@ -5,6 +5,7 @@ mod backoff;
 pub use backoff::delay;
 
 #[derive(Clone)]
+/// 预编译消息正则与继承参数的 Provider 重试策略，按配置顺序首条命中。
 pub struct CompiledPolicy {
     default: RetryPolicy,
     rules: Vec<CompiledRule>,
@@ -15,11 +16,16 @@ struct CompiledRule {
     message: Option<regex::Regex>,
     policy: RetryPolicy,
 }
+/// 一次失败匹配得到的有效重试参数，实际尝试次数由调用方检查。
 pub struct Decision<'a> {
+    /// 已合并规则覆盖的策略；尝试上限 `None` 表示无限，次数包含首次调用。
     pub policy: &'a RetryPolicy,
+    /// 命中的规则 ID；采用默认策略时为 `None`。
     pub rule_id: Option<&'a str>,
 }
 impl CompiledPolicy {
+    /// 校验各规则并编译消息正则，解析尝试上限与延迟继承关系。
+    /// 规则的省略上限继承全局值，显式 null 解析为无限次；无效规则返回配置失败。
     pub fn new(policy: &RetryPolicy) -> Result<Self> {
         let rules = policy
             .rules
@@ -51,6 +57,8 @@ impl CompiledPolicy {
             rules,
         })
     }
+    /// 为尚未发布事件的 HTTP 或传输失败选择首条匹配规则，随后回退到默认策略。
+    /// 已发布事件、认证拒绝及其他非候选失败返回 `None`；返回值仅表示策略匹配。
     pub fn select(
         &self,
         error: &Error,

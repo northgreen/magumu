@@ -196,6 +196,8 @@ pub struct Credentials {
     value: Arc<Mutex<Option<Option<String>>>>,
 }
 impl Credentials {
+    /// 按 Provider、端点与完整来源声明复用进程内获取状态。
+    /// 构造仅校验声明；来源登记预算耗尽时返回 `Credential(RegistryFull)` 分类。
     pub fn shared(
         provider: &str,
         endpoint: &str,
@@ -204,6 +206,8 @@ impl Credentials {
     ) -> Result<Self> {
         registry::shared(provider, endpoint, env, source)
     }
+    /// 校验互斥来源并创建独立缓存；两个来源均为 `None` 时允许匿名请求。
+    /// 环境读取及命令执行推迟到 `get()`。
     pub fn new(
         env: Option<String>,
         source: Option<CredentialSource>,
@@ -215,6 +219,8 @@ impl Credentials {
             value: Arc::new(Mutex::new(None)),
         })
     }
+    /// 在真实发送前获取凭据，并缓存成功结果；匿名来源返回 `Ok(None)`。
+    /// 等待缓存锁与命令执行均观察取消信号，获取失败保留固定分类且可再次获取。
     pub async fn get(
         &self,
         cancel: &CancellationToken,

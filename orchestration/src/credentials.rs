@@ -18,8 +18,11 @@ use tokio_util::sync::CancellationToken;
 )]
 #[serde(from = "neutral::CredentialSource", into = "neutral::CredentialSource")]
 #[component_value(name = "agent.credential_source", version = 1)]
+/// 兼容凭据来源声明；实际获取、成功值缓存及脱敏归模型领域。
 pub enum CredentialSource {
+    /// 用户显式配置的 Bearer 值，Debug 输出使用遮盖文本。
     Literal(String),
+    /// 首次真实请求时执行的有界 argv 命令，须由宿主完成来源信任准入。
     Command(CredentialCommand),
 }
 impl fmt::Debug for CredentialSource {
@@ -46,8 +49,11 @@ impl fmt::Debug for CredentialSource {
     into = "neutral::CredentialCommand"
 )]
 #[component_value(name = "agent.credential_command", version = 1)]
+/// 受限凭据命令，输出仅接受一个 UTF-8 Bearer 值及可选末尾 CR/LF。
 pub struct CredentialCommand {
+    /// 首项为程序，其余为独立参数，最多 128 项，按 argv 直接执行。
     pub argv: Vec<String>,
+    /// 命令及输出管道的总时限，范围为 1..=300000 毫秒，默认 10000。
     pub timeout_ms: u64,
 }
 impl fmt::Debug for CredentialCommand {
@@ -100,6 +106,7 @@ macro_rules! settings_schema {
 }
 settings_schema!(CredentialSource, neutral::CredentialSource);
 settings_schema!(CredentialCommand, neutral::CredentialCommand);
+/// 返回与模型领域来源校验一致的 Schema，支持空来源、直接值及严格命令对象。
 pub fn source_schema(
     generator: &mut schemars::SchemaGenerator,
 ) -> schemars::Schema {
@@ -117,20 +124,31 @@ pub fn source_schema(
     composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.credential_failure", version = 1)]
+/// 固定凭据失败分类，让程序输出和 argv 保持在私有边界。
 pub enum CredentialFailure {
+    /// 秘密或来源登记预算耗尽，旧登记继续保留以保护迟到日志。
     RegistryFull,
+    /// 声明的环境变量缺失或读取失败。
     MissingEnvironment,
+    /// 获取的凭据违反非空、可打印 ASCII 或 16KiB 长度约束。
     InvalidValue,
+    /// 凭据命令启动失败。
     Spawn,
+    /// 凭据命令以非零状态退出。
     Exit,
+    /// 命令输出超过 16KiB 上限。
     OutputLimit,
+    /// 命令执行或输出读取超过总时限。
     Timeout,
+    /// 读取命令输出时发生 I/O 错误。
     Read,
 }
 #[cfg(test)]
 fn failure(reason: CredentialFailure) -> Error {
     Error::Credential(reason)
 }
+/// 校验环境名称与直接来源的互斥关系、值格式及命令限额。
+/// 此入口只检查声明，凭据获取留在真实发送路径。
 pub fn validate(
     env: Option<&str>,
     source: Option<&CredentialSource>,
@@ -138,9 +156,12 @@ pub fn validate(
     let source = source.cloned().map(Into::into);
     neutral::validate(env, source.as_ref()).map_err(Into::into)
 }
+/// 在输出边缘遮盖已登记的秘密，复用模型领域的进程级登记表。
 pub fn redact(text: &str) -> String {
     neutral::redact(text)
 }
+/// 校验来源并登记显式直接值；命令声明仅接受静态检查。
+/// 登记超限返回 RegistryFull，已有秘密继续受到保护。
 pub fn protect_source(source: Option<&CredentialSource>) -> Result<()> {
     let source = source.cloned().map(Into::into);
     neutral::protect_source(source.as_ref()).map_err(Into::into)

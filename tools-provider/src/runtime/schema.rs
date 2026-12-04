@@ -4,6 +4,8 @@ use crate::{Error, Result};
 use serde_json::Value;
 mod standard;
 
+/// 在注册边缘检查 Schema 声明，拒绝未知约束与无效配置。
+/// 显式 2020-12 方言交给标准编译器，其余声明按有界子集校验。
 pub fn check_schema(schema: &Value) -> Result<()> {
     if standard::selected(schema) {
         return standard::compile(schema).map(|_| ());
@@ -170,6 +172,8 @@ fn check_subset(schema: &Value, depth: usize) -> Result<()> {
     Ok(())
 }
 
+/// 按已接纳的 Schema 校验调用数据，违反约束时返回参数错误。
+/// 子集的字符串长度以 Unicode 标量计数，数组长度以元素个数计数。
 pub fn validate(schema: &Value, value: &Value) -> Result<()> {
     if standard::selected(schema) {
         return standard::validate(schema, value);

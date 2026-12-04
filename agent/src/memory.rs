@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// 共享内存中的消息历史与事实权威；克隆句柄共用同一执行状态。
+///
+/// 发布时绑定真实 core 所有者代次；记录与确认均通过受管能力完成。
 #[derive(Clone)]
 pub struct MemorySession(Rc<RefCell<State>>);
 struct State {
@@ -44,6 +47,7 @@ impl MemorySession {
             finished: false,
         })))
     }
+    /// 克隆当前已记录事实，包含尚未确认的条目；仅供观察，未签发确认回执。
     pub fn snapshot(&self) -> Vec<Fact> {
         self.0.borrow().entries.clone()
     }

@@ -146,6 +146,9 @@ fn observation_error(error: composition_compat::Error) -> Failure {
     Failure::Io(format!("VCS 取消观察失败：{error}"))
 }
 
+/// 在提供的调用上下文中发布同源的只读、写入目录对象。
+/// 两个对象共享后端及仓库锁，并绑定该上下文的提供者代码 owner 代次。
+/// 调用方身份由各次请求上下文传递，派生仓库对象沿用提供者所有权。
 pub fn publish_directories(
     backend: Rc<dyn Backend>,
     context: CallContext,
@@ -190,6 +193,8 @@ fn export_writer(
     ])
 }
 
+/// 向宿主 Application 装配缺失的只读与写入目录接口。
+/// 装配前核对已有接口的契约指纹；已有兼容接口继续沿用原 owner。
 pub async fn install_backend(
     application: &composition_host::Application,
     backend: Rc<dyn Backend>,

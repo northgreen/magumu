@@ -5,6 +5,7 @@ use composition_compat::Bytes;
 use magumu_agent::execution::CallFailure;
 use tokio_util::sync::CancellationToken;
 
+/// JSON HTTP 响应正文的受管语义校验能力，在审计结束前执行。
 pub struct HttpValidator(pub Handler<Bytes, ()>);
 #[component_interface(
     namespace = "model",
@@ -13,6 +14,7 @@ pub struct HttpValidator(pub Handler<Bytes, ()>);
     portable
 )]
 impl HttpValidator {
+    /// 在传入的调用上下文中校验完整有界正文，返回处理器的显式失败。
     pub async fn validate(
         &self,
         context: CallContext,
@@ -24,23 +26,36 @@ impl HttpValidator {
 
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "model.http_request", version = 1)]
+/// 工厂提供的有界 HTTP 请求；发送前均执行显式准入与来源校验。
 pub enum HttpRequest {
+    /// 对授权来源执行匿名 HEAD，以 Discovery 用途审计且仅返回状态码。
     Head {
+        /// 目标 HTTP(S) URL，须无用户凭据与片段。
         endpoint: String,
+        /// 允许访问的规范 ASCII 来源列表，按完整来源精确匹配。
         origins: Vec<String>,
     },
+    /// 使用 Provider 连接配置向同来源地址发送 JSON POST。
     Json {
+        /// 工厂中已配置的 Provider 名称，决定凭据、超时与并发槽。
         provider: String,
+        /// 与 Provider 端点同来源的 HTTP(S) URL，须无用户凭据与片段。
         endpoint: String,
+        /// 审计用途，此入口仅接受 Embedding 或 Rerank。
         purpose: Purpose,
+        /// 可转换为 JSON 的中立请求载荷。
         body: Data,
+        /// 响应正文累计读取上限，单位为字节，取值 1..=16777216。
         max_bytes: u32,
     },
 }
 #[derive(Clone, Debug, ComponentValue, PortableValue)]
 #[component_value(name = "model.http_reply", version = 1)]
+/// 有界 HTTP 传输结果；JSON 错误状态通过领域失败返回。
 pub struct HttpReply {
+    /// 真实 HTTP 状态码；HEAD 可返回任意服务器状态。
     pub status: u16,
+    /// 已完整读取的响应字节；HEAD 始终返回空正文。
     pub body: Bytes,
 }
 

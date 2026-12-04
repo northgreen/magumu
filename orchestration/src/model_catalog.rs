@@ -11,6 +11,8 @@ pub use resolution::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
+/// 校验目录引用并在第一个斜杠处拆为供应商 ID 与远端模型 ID。
+/// 远端模型 ID 可继续包含斜杠；非法身份返回 Configuration。
 pub fn split_reference(value: &str) -> Result<(&str, &str)> {
     magumu_model::model_catalog::split_reference(value).map_err(Into::into)
 }
@@ -101,16 +103,22 @@ pub struct CatalogReference {
     pub path: std::path::PathBuf,
 }
 impl ModelCatalog {
+    /// 加载至多 16 MiB 的常规 UTF-8 JSON 目录，拒绝重复键、未知字段及读取期间变化。
+    /// 成功返回前完成版本、摘要与条目校验；读取由模型领域统一执行。
     pub fn load(path: &Path) -> Result<Self> {
         project(
             magumu_model::model_catalog::ModelCatalog::load(path)
                 .map_err(Error::from)?,
         )
     }
+    /// 校验版本 1、内容摘要、供应商与模型身份唯一性、正 token 容量及非负有限报价。
+    /// 容量和报价中的 null 保持未知，违规由模型领域返回 Configuration。
     pub fn validate(&self) -> Result<()> {
         let value: magumu_model::model_catalog::ModelCatalog = project(self)?;
         value.validate().map_err(Into::into)
     }
+    /// 保留条目顺序构造版本 1 目录，并由导入器标识及条目内容生成确定性 SHA-256 修订。
+    /// 返回前校验完整目录；相同导入器和条目生成相同修订。
     pub fn new(entries: Vec<Entry>, importer: String) -> Result<Self> {
         project(
             magumu_model::model_catalog::ModelCatalog::new(

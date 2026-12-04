@@ -3,6 +3,7 @@ use crate::{Permission, ToolSpec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// 单份 Lua 工具源码的 UTF-8 字节上限（128 KiB），准备前按此检查。
 pub const MAX_LUA_SOURCE_BYTES: usize = 131072;
 
 /// 配置源中的纯转换脚本。

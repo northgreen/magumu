@@ -1,5 +1,7 @@
 use crate::{Failure, RetryPolicy};
 
+/// 返回重试等待毫秒数；`attempt` 为当前失败尝试的序号，从 1 开始。
+/// 优先采用服务端建议值，否则执行指数退避并加入时钟抖动；结果受最大延迟截断。
 pub fn delay(error: &Failure, policy: &RetryPolicy, attempt: u64) -> u64 {
     if let Failure::ModelHttp {
         retry_after_ms: Some(delay),

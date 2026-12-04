@@ -9,7 +9,9 @@ use composition_compat::{component_interface, path::PathValue};
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "tools.binding", version = 1)]
 pub struct Binding {
+    /// 已分配固定注册代次的工具声明快照，供外围冻结调用身份。
     pub spec: ToolSpec,
+    /// 与该目录绑定的受管执行能力；调用时仍须匹配声明中的代次。
     pub executor: ServiceRef<Executor>,
 }
 
@@ -17,7 +19,9 @@ pub struct Binding {
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "tools.lsp_session", version = 1)]
 pub struct LspSession {
+    /// 此会话发布的工具声明及执行能力。
     pub bindings: Vec<Binding>,
+    /// 会话 owner 持有的关闭能力，用于撤销登记并等待服务器回收。
     pub lifetime: ServiceRef<Lifetime>,
 }
 
@@ -25,11 +29,17 @@ pub struct LspSession {
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "tools.lsp_server", version = 1)]
 pub struct ServerConfig {
+    /// 在工具参数中选择服务器的精确名称。
     pub name: String,
+    /// 服务器工作区根，保留平台原生路径编码。
     pub workspace: PathValue,
+    /// 发送给 LSP 服务器的语言标识。
     pub language: String,
+    /// 直接启动的可执行程序名或路径。
     pub program: String,
+    /// 按独立 argv 项传递的启动参数。
     pub args: Vec<String>,
+    /// LSP 请求超时上限，单位为毫秒。
     pub timeout_ms: u64,
 }
 impl From<crate::lsp::Server> for ServerConfig {
@@ -58,6 +68,7 @@ impl TryFrom<ServerConfig> for crate::lsp::Server {
     }
 }
 
+/// 宿主签发给会话 owner 的独立生命周期能力。
 pub struct Lifetime(pub Handler<(), ()>);
 #[component_interface(
     namespace = "tools",
@@ -66,6 +77,7 @@ pub struct Lifetime(pub Handler<(), ()>);
     portable
 )]
 impl Lifetime {
+    /// 在受管调用内关闭会话，等待进程树终止、真实回收及资源核销。
     pub async fn close(&self, ctx: CallContext) -> Result<ToolResult<()>> {
         (self.0)(ctx, ()).await
     }
@@ -76,8 +88,11 @@ type LspInput = (Vec<ServerConfig>, bool, AccountingRef);
 
 /// app签发工厂；附件、语言后端和实现所有权均留在提供者。
 pub struct Factory {
+    /// 按精确名称与附件存储根取得内置工具绑定的回调。
     pub builtin: Handler<(String, PathValue), Binding>,
+    /// 通过宿主语言后端准备源码并登记固定代次工具的回调。
     pub lua: Handler<(ToolSpec, String), Binding>,
+    /// 按服务器设置、信任准入和宿主记账能力建立 LSP 会话的回调。
     pub lsp: Handler<LspInput, LspSession>,
 }
 #[component_interface(
@@ -87,6 +102,8 @@ pub struct Factory {
     portable
 )]
 impl Factory {
+    /// 取得内置工具绑定；`root` 必须匹配 app 装配的唯一附件存储根。
+    /// 执行服务通过 `ctx` 发布并绑定提供者代码 owner，持有对应注册回执。
     pub async fn builtin(
         &self,
         ctx: CallContext,
@@ -95,6 +112,8 @@ impl Factory {
     ) -> Result<ToolResult<Binding>> {
         (self.builtin)(ctx, (name, root)).await
     }
+    /// 在同一 Application 的受管调用中准备 Lua 源码并返回固定代次绑定。
+    /// 外围负责准备后的实时授权复核，执行服务持有对应注册回执。
     pub async fn prepare_lua(
         &self,
         ctx: CallContext,
@@ -103,6 +122,8 @@ impl Factory {
     ) -> Result<ToolResult<Binding>> {
         (self.lua)(ctx, (spec, source)).await
     }
+    /// 创建独立 LSP 会话，通过 `ctx` 在提供者代码 owner 下发布绑定及关闭能力。
+    /// 调用方提供信任准入与资源记账能力；会话 owner 负责显式关闭。
     pub async fn lsp(
         &self,
         ctx: CallContext,

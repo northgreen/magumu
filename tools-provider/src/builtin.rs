@@ -2,17 +2,21 @@
 use crate::{Permission, ToolSpec};
 use serde_json::{Value, json};
 
+/// 文件读取工具的模型可见说明，约定分页游标、文本保真及图片输出。
 pub const READ_DESCRIPTION: &str = concat!(
     "分页读取UTF-8原文或PNG/JPEG/WebP图片。text保留缩进、CRLF；",
     "complete表示选定行范围读完，next原样作为cursor续读。",
     "总行数未知时为null。图片返回ImageRef视觉内容，拒绝文本分页参数。",
 );
+/// 工作区字面搜索的模型可见说明，声明扫描边界与分页语义。
 pub const SEARCH_DESCRIPTION: &str = concat!(
     "在工作区内按literal字面文本检索UTF-8常规文件；query是字面单行文本。",
     "complete/next表示是否完成，next原样传cursor。",
     "跳过链接、FIFO、设备、非UTF-8及超过1MiB文件。",
     "目录盘点最多10000项，每页扫描最多32MiB。",
 );
+/// 返回文件读取输入 Schema；行号从 1 开始，字节与 Unicode 标量各有上限。
+/// 页游标携带数据源版本及字节位置，由调用方原样续传。
 pub fn read_schema() -> Value {
     json!({"type":"object", "properties": {
         "path":{"type":"string","minLength":1,
@@ -38,6 +42,7 @@ pub fn read_schema() -> Value {
             "additionalProperties":false}
     }, "required":["path"],"additionalProperties":false})
 }
+/// 返回区分大小写的单行字面搜索 Schema，包含匹配数与上下文行数上限。
 pub fn search_schema() -> Value {
     json!({"type":"object", "properties":{
         "path":{"type":"string","minLength":1,
@@ -54,6 +59,8 @@ pub fn search_schema() -> Value {
         },"required":["version","file","line"],"additionalProperties":false}
     },"required":["path","query"],"additionalProperties":false})
 }
+/// 生成文件及进程内置工具的纯声明，权限需求随各工具声明返回。
+/// 初始代次为零，实际目录注册时分配身份；实时授权由外围裁决。
 pub fn specs() -> Vec<ToolSpec> {
     [
         ("fs.read", READ_DESCRIPTION, read_schema(), Permission::Read),
@@ -105,6 +112,8 @@ pub fn specs() -> Vec<ToolSpec> {
     .collect()
 }
 
+/// 生成 LSP 查询工具的未注册声明，统一要求执行权限并采用串行调用。
+/// 位置从零开始，字符偏移以 UTF-16 码元计，结果关联磁盘 SHA-256。
 pub fn lsp_specs() -> Vec<ToolSpec> {
     [
         "lsp.diagnostics",

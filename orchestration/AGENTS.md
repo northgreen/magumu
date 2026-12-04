@@ -36,6 +36,10 @@ Scope 排空后接收 Drained，业务终态检查点确认后对外完成。子
 
 同事实键同内容幂等，异内容 Conflict。序号校验覆盖 owner、epoch、execution 和签发范围。
 内核 ExecutionId 与业务 Run 身份分开映射。瞬时 Waiting/Delta/Progress 只服务观察反馈。
+工具准备期间并发转发进度与取消，完成准备后再消费实时授权。
+进度转发保持单路顺序；取消可结束满诊断队列的等待，调用收尾仍等待实际排空。
+旧 Usage 增量同步至请求快照，UsageDetails 以绝对值替换；重复绝对帧保持幂等。
+无输出的模型失败仅记录请求错误，已有正文、Calls 与 Replay 保持原事实投影。
 
 ## 业务不变量
 

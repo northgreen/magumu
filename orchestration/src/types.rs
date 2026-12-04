@@ -687,27 +687,50 @@ pub struct Event {
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
     /// 仅分配执行者，等待显式开始。
-    AssignTask { task: Id, agent: Id, revision: u64 },
+    AssignTask {
+        /// 待分配的显式业务 Task ID。
+        task: Id,
+        /// 接受任务的已有 Agent ID；分配后仍须显式开始。
+        agent: Id,
+        /// 预期任务修订，用于拒绝过期管理命令。
+        revision: u64,
+    },
     /// 开始已分配任务。
-    StartAssignedTask { task: Id, revision: u64 },
+    StartAssignedTask {
+        /// 已分配执行者的显式业务 Task ID。
+        task: Id,
+        /// 预期任务修订；成功开启门控后仍受调度与依赖约束。
+        revision: u64,
+    },
     /// 原子替换前置依赖。
     SetTaskDependencies {
+        /// 待替换依赖集合的 Task ID。
         task: Id,
+        /// 预期任务修订，保证完整依赖集合按同一版本替换。
         revision: u64,
+        /// 完整的新前置 Task ID 集合；各项通过验收后才满足依赖。
         dependencies: Vec<Id>,
     },
     /// 原子发布等价子图，依赖使用批次内索引。
     SplitTask {
+        /// 承担整体目标与验收义务的原 Task ID。
         task: Id,
+        /// 预期原任务修订，防止对旧目标发布拆分子图。
         revision: u64,
+        /// 原子发布的等价子节点草稿；内部依赖使用该列表的零基索引。
         nodes: Vec<crate::TaskSplitNode>,
     },
     /// 带明确原因停止任务。
     StopTask {
+        /// 需要明确停止的 Task ID。
         task: Id,
+        /// 预期任务修订，拒绝迟到的停止命令。
         revision: u64,
+        /// true 记录可恢复阻塞，false 记录失败。
         blocked: bool,
+        /// 解释当前目标为何无法继续推进的具体原因。
         reason: String,
+        /// 已完成成果、观察现象及副作用的依据，供恢复和审查使用。
         evidence: String,
     },
     /// 在当前 Agent 创建并分配显式任务；预算在接受边缘冻结。
