@@ -256,3 +256,130 @@ async fn check_repeated_extraction(body: String, live: bool) {
     release_owner(owner);
     release_owner(other);
 }
+
+#[derive(serde::Serialize)]
+struct FenceSample {
+    source_bytes: usize,
+    cold_us: u128,
+    hot_us: u128,
+    cold_parses: usize,
+    hot_parses: usize,
+}
+
+fn benchmark_source(owner: u64) -> super::super::Source {
+    let line = format!("let 文本_{owner} = \"中文🦀 e\u{301} λ\";\n");
+    let text = format!("```rust\n{}```\n", line.repeat(700));
+    assert!((16 * 1024..=64 * 1024).contains(&text.len()));
+    source(owner, text, false)
+}
+
+fn assert_fence_sample(
+    sources: &[super::super::Source],
+    cold: &[Fences],
+    hot: &[Fences],
+    sample: &FenceSample,
+) {
+    assert_eq!(cold.len(), sources.len());
+    assert_eq!(cold, hot);
+    for ((cold, hot), source) in cold.iter().zip(hot).zip(sources) {
+        assert!(!cold.is_empty());
+        assert_eq!(&**cold, &fences(&source.text, source.live));
+        assert!(Arc::ptr_eq(cold, hot));
+    }
+    assert_eq!(sample.cold_parses, sources.len());
+    assert_eq!(sample.hot_parses, 0);
+    FENCE_CACHE.with(|cache| assert_accounting(&cache.borrow()));
+}
+
+fn assert_owner_released(owner: u64) {
+    release_owner(owner);
+    FENCE_CACHE.with(|cache| {
+        let cache = cache.borrow();
+        assert!(cache.entries.iter().all(|entry| entry.owner != owner));
+        assert_accounting(&cache);
+    });
+}
+
+async fn measure_fence_sample() -> FenceSample {
+    use std::time::Instant;
+
+    let owner = super::super::new_owner();
+    let sources = [benchmark_source(owner)];
+    FENCE_CACHE.with(|cache| {
+        assert!(cache.borrow().get(&sources[0]).is_none());
+    });
+    let before = PARSES.load(Ordering::Relaxed);
+    let start = Instant::now();
+    let cold = extracted_fences(&sources, counted_fences).await.unwrap();
+    let cold_us = start.elapsed().as_micros();
+    let after_cold = PARSES.load(Ordering::Relaxed);
+    let start = Instant::now();
+    let hot = extracted_fences(&sources, counted_fences).await.unwrap();
+    let hot_us = start.elapsed().as_micros();
+    let after_hot = PARSES.load(Ordering::Relaxed);
+    let sample = FenceSample {
+        source_bytes: sources[0].text.len(),
+        cold_us,
+        hot_us,
+        cold_parses: after_cold - before,
+        hot_parses: after_hot - after_cold,
+    };
+    assert_fence_sample(&sources, &cold, &hot, &sample);
+    drop((cold, hot));
+    assert_owner_released(owner);
+    sample
+}
+
+fn nearest_rank_us(mut values: Vec<u128>, percentile: usize) -> u128 {
+    assert!(!values.is_empty());
+    assert!((1..=100).contains(&percentile));
+    values.sort_unstable();
+    let rank = (values.len() * percentile).div_ceil(100);
+    values[rank - 1]
+}
+
+fn fence_summary(samples: &[FenceSample]) -> serde_json::Value {
+    let cold = samples.iter().map(|sample| sample.cold_us).collect();
+    let hot = samples.iter().map(|sample| sample.hot_us).collect();
+    serde_json::json!({
+        "scope": "pure_fence_extraction_cache_ab",
+        "samples": samples.len(),
+        "clock": "Instant_monotonic_microseconds",
+        "percentile_method": "nearest_rank",
+        "cold_p50_us": nearest_rank_us(cold, 50),
+        "cold_p95_us": nearest_rank_us(
+            samples.iter().map(|sample| sample.cold_us).collect(), 95
+        ),
+        "hot_p50_us": nearest_rank_us(hot, 50),
+        "hot_p95_us": nearest_rank_us(
+            samples.iter().map(|sample| sample.hot_us).collect(), 95
+        ),
+        "cold_includes": "cache_miss_clone_blocking_dispatch_parse_insert",
+        "excludes": ["full_syntax_highlighting", "os_cold_cache"],
+    })
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "显式30样本性能测量"]
+async fn fence_extraction_cache_ab_30_samples() {
+    // 用精确测试名、--ignored、--test-threads=1单独运行。
+    // PARSES为进程级计数；纯围栏缓存A/B，非完整高亮或OS冷缓存。
+    // 每轮独立owner和正文；冷调用后立即热调用，计时外做断言与释放。
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        samples.push(measure_fence_sample().await);
+    }
+    // 汇总和可选文件I/O留在测试主线程，均在采样结束之后。
+    let summary = fence_summary(&samples);
+    eprintln!("{summary}");
+    let Some(path) = std::env::var_os("MAGUMU_FENCE_SAMPLE") else {
+        return;
+    };
+    // 环境变量值是JSON输出路径，仅限此忽略测试。
+    let report = serde_json::json!({
+        "summary": summary,
+        "samples": samples,
+    });
+    let json = serde_json::to_vec_pretty(&report).unwrap();
+    std::fs::write(path, json).expect("write MAGUMU_FENCE_SAMPLE JSON");
+}
