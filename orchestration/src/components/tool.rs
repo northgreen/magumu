@@ -111,7 +111,7 @@ impl ToolObserver {
         };
         Ok(result)
     }
-    /// 经有界通道发送 text，不直接写 stdout；撤销发送权后返回 Closed
+    /// 有界发送；取消可中断背压，仍可立即交付的收尾进度优先保留。
     pub async fn progress(
         &self,
         text: String,
@@ -122,7 +122,12 @@ impl ToolObserver {
             .as_ref()
             .cloned()
             .ok_or(composition_compat::Error::Closed)?;
-        sender.send(text).await.map_err(foreign)
+        tokio::select! {
+            biased;
+            result = sender.send(text) => result.map_err(foreign),
+            // 取消结束无法投递的诊断等待；调用终态由独立取消信号决定。
+            _ = self.cancel.cancelled() => Ok(()),
+        }
     }
 }
 fn bridge(error: composition_compat::Error) -> Error {
@@ -220,11 +225,46 @@ async fn execute_native(
         cancel: cancel.clone(),
         progress: tx,
     };
-    composition_compat::in_context(
+    let cancelled = observer.cancelled();
+    tokio::pin!(cancelled);
+    let mut cancellation_seen = false;
+    let preparation = composition_compat::in_context(
         context.clone(),
         implementation.prepare(tool_context.clone()),
-    )
-    .await?;
+    );
+    tokio::pin!(preparation);
+    let progress_stop = CancellationToken::new();
+    let mut forwarding = Box::pin(forward_native_progress(
+        &mut progress,
+        &observer,
+        &progress_stop,
+    ));
+    let mut forwarding_done = false;
+    // 绑定资源可能等待锁；准备阶段也转发进度及合作式取消。
+    // 未来调用继续在此等待收尾，随后沿原顺序执行实时授权。
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut preparation => {
+                result?;
+                break;
+            }
+            result = &mut forwarding, if !forwarding_done => {
+                forwarding_done = true;
+                if let Err(error) = result {
+                    cancel.cancel();
+                    drop(forwarding);
+                    drop(progress);
+                    let _ = preparation.await;
+                    return Err(error);
+                }
+            }
+            _ = &mut cancelled, if !cancellation_seen => {
+                cancellation_seen = true;
+                cancel.cancel();
+            }
+        }
+    }
     observer.authorize().await.map_err(bridge)??;
     let scope = context.clone();
     let mut task = tokio::task::spawn_local(
@@ -235,23 +275,25 @@ async fn execute_native(
         })
         .in_current_span(),
     );
-    let cancelled = observer.cancelled();
-    tokio::pin!(cancelled);
-    let mut cancellation_seen = false;
-    let mut progress_closed = false;
     loop {
         tokio::select! {
             result = &mut task => {
+                progress_stop.cancel();
+                let forwarded = if forwarding_done {
+                    Ok(())
+                } else {
+                    forwarding.as_mut().await
+                };
+                drop(forwarding);
+                forwarded?;
                 return finish_native_tool(
                     result, &mut progress, &observer,
                 ).await;
             }
-            event = progress.recv(), if !progress_closed => {
-                let Some(text) = event else {
-                    progress_closed = true;
-                    continue;
-                };
-                if let Err(error) = send_progress(&observer, text).await {
+            result = &mut forwarding, if !forwarding_done => {
+                forwarding_done = true;
+                if let Err(error) = result {
+                    drop(forwarding);
                     cancel_native_tool(task, progress, &cancel).await;
                     return Err(error);
                 }
@@ -262,6 +304,23 @@ async fn execute_native(
                 cancel.cancel();
             }
         }
+    }
+}
+
+/// 串行转发至多一个在途进度调用，主驱动同时轮询准备、执行与取消。
+async fn forward_native_progress(
+    progress: &mut mpsc::Receiver<String>,
+    observer: &ToolObserverClient,
+    stop: &CancellationToken,
+) -> Result<()> {
+    loop {
+        let event = tokio::select! {
+            biased;
+            _ = stop.cancelled() => return Ok(()),
+            event = progress.recv() => event,
+        };
+        let Some(text) = event else { return Ok(()) };
+        send_progress(observer, text).await?;
     }
 }
 

@@ -32,6 +32,8 @@ fn export_factory(
     Ok(vec![Rc::new(factory).export(&executor, owner)?])
 }
 pub(super) async fn install_factory(app: &crate::Application, root: &Path) {
+    // 安装读取宿主根，幂等启动同时覆盖已启动的LSP夹具。
+    app.start().await.unwrap();
     app.install::<FactoryAssembly>(FactoryAssemblyInputs {
         application: app.clone(),
         root: root.join("attachments"),
