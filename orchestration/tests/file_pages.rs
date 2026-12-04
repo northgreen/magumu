@@ -19,6 +19,8 @@ impl Harness {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Application::new();
+        // 先创建应用根作用域，再安装工具提供者。
+        app.start().await.unwrap();
         tool_provider::install(&app, root.path()).await;
         let tools = Tools::in_application(app.clone());
         let store = AttachmentStore::new(root.path().join("attachments"));

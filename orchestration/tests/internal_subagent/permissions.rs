@@ -61,6 +61,8 @@ async fn parent_confirmation_survives_child_opt_out() {
             child_role.confirm_write = false;
             config.roles.push(child_role);
             let app = Application::new();
+            // 先创建应用根作用域，再安装工具提供者。
+            app.start().await.unwrap();
             tool_provider::install(&app, root.path()).await;
             let tools = Tools::in_application(app.clone());
             let store = AttachmentStore::new(root.path().join("attachments"));

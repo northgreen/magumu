@@ -105,6 +105,8 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 let dir = tempfile::tempdir().unwrap();
                 std::fs::write(dir.path().join("a"), "before").unwrap();
                 let app = Application::new();
+                // 先创建应用根作用域，再安装工具提供者。
+                app.start().await.unwrap();
                 tool_provider::install(&app, dir.path()).await;
                 let mut config = AgentSettings::demo();
                 if mode == "capability" || mode == "owner" {

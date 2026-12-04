@@ -17,8 +17,8 @@ async fn image_budget_is_nonzero_and_metadata_does_not_carry_payload() {
         .run_until(async {
             let directory = tempfile::tempdir().unwrap();
             let app = crate::Application::new();
-            tool_provider::install(&app, directory.path()).await;
             app.start().await.unwrap();
+            tool_provider::install(&app, directory.path()).await;
             let store =
                 AttachmentStore::new(directory.path().join("attachments"));
             store.attach(&app).unwrap();

@@ -131,8 +131,8 @@ async fn group_read_executes_and_readonly_role_rejects_write_over_real_http() {
                 let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
                 let server = tokio::task::spawn_local(model(listener));
                 let app = Application::new();
-                tool_provider::install(&app, root.path()).await;
                 app.start().await.unwrap();
+                tool_provider::install(&app, root.path()).await;
                 let store =
                     AttachmentStore::new(root.path().join("attachments"));
                 components::adapter::install_builtin_with_attachments(

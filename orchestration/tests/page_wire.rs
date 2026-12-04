@@ -27,6 +27,8 @@ async fn lua_tool_preserves_same_page_fixture() {
 
 async fn lua_page() {
     let app = Application::new();
+    // 先创建应用根作用域，再安装工具提供者。
+    app.start().await.unwrap();
     let _attachments = tool_provider::temporary(&app).await;
     language::install(&app).await;
     let host = LuaTools::in_application(app.clone()).unwrap();

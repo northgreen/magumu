@@ -89,6 +89,8 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     let mut config = AgentSettings::demo();
     config.context_limit = 1_000_000;
     let app = Application::new();
+    // 先创建应用根作用域，再安装工具提供者。
+    app.start().await.unwrap();
     if tool_boundary {
         tool_provider::install(&app, root.path()).await;
     }

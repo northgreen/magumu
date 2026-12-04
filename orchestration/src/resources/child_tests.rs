@@ -15,8 +15,8 @@ async fn short_children_accumulate_terminal_cpu_without_periodic_sampling() {
 async fn short_children() {
     let temporary = tempfile::tempdir().unwrap();
     let application = Application::new();
-    tool_provider::install(&application, temporary.path()).await;
     application.start().await.unwrap();
+    tool_provider::install(&application, temporary.path()).await;
     install(&application, ResourceSettings::default())
         .await
         .unwrap();

@@ -30,8 +30,8 @@ async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let _attachments = tool_provider::temporary(&app).await;
             app.start().await.unwrap();
+            let _attachments = tool_provider::temporary(&app).await;
             // SAFETY: 只加载本地构建或测试调度器明确固定的可信模块。
             let library = unsafe {
                 composition_native::NativeLibrary::open_isolated(
@@ -162,6 +162,8 @@ async fn lua_tools_register_at_runtime_and_call_resources_are_reclaimed() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
+            // 先创建应用根作用域，再安装工具提供者。
+            app.start().await.unwrap();
             let _attachments = tool_provider::temporary(&app).await;
             language::install(&app).await;
             let host = LuaTools::in_application(app.clone()).unwrap();
@@ -222,6 +224,8 @@ async fn lua_infinite_loop_is_interrupted_without_blocking_the_runtime_forever()
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
+            // 先创建应用根作用域，再安装工具提供者。
+            app.start().await.unwrap();
             let _attachments = tool_provider::temporary(&app).await;
             language::install(&app).await;
             let host = LuaTools::in_application(app.clone()).unwrap();

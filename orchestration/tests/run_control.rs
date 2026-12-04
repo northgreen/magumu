@@ -380,8 +380,8 @@ async fn double_stop_keeps_real_synchronous_c_owned_until_drain() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let app = Application::new();
-            let _attachments = tool_provider::temporary(&app).await;
             app.start().await.unwrap();
+            let _attachments = tool_provider::temporary(&app).await;
             // SAFETY: 由测试调度器固定的本地语言组件，运行于隔离线程。
             let library = unsafe {
                 composition_native::NativeLibrary::open_isolated(

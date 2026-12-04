@@ -43,6 +43,8 @@ async fn scenario(answer: &str) {
     let (journal, recovered) =
         Journal::open(&state.path().join("journal")).unwrap();
     let application = Application::new();
+    // 先创建应用根作用域，再安装工具提供者。
+    application.start().await.unwrap();
     tool_provider::install(&application, root.path()).await;
     let tools = Tools::in_application(application.clone());
     let store = AttachmentStore::new(root.path().join("attachments"));

@@ -411,6 +411,8 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("a"), "before").unwrap();
             let app = Application::new();
+            // 先创建应用根作用域，再安装工具提供者。
+            app.start().await.unwrap();
             tool_provider::install(&app, dir.path()).await;
             let tools = Tools::in_application(app.clone());
             let _registrations = tools.builtins().unwrap();

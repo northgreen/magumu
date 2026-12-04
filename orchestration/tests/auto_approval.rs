@@ -133,6 +133,8 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), "before").unwrap();
         let app = Application::new();
+        // 先创建应用根作用域，再安装工具提供者。
+        app.start().await.unwrap();
         tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();
@@ -245,6 +247,8 @@ async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstate
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), "before").unwrap();
         let app = Application::new();
+        // 先创建应用根作用域，再安装工具提供者。
+        app.start().await.unwrap();
         tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();
@@ -340,6 +344,8 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
     async fn scenario() {
         let dir = tempfile::tempdir().unwrap();
         let app = Application::new();
+        // 先创建应用根作用域，再安装工具提供者。
+        app.start().await.unwrap();
         tool_provider::install(&app, dir.path()).await;
         let tools = Tools::in_application(app.clone());
         let _registrations = tools.builtins().unwrap();

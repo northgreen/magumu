@@ -199,8 +199,8 @@ async fn scenario(mode: &str) {
         release.clone(),
     ));
     let app = Application::new();
-    tool_provider::install(&app, root.path()).await;
     app.start().await.unwrap();
+    tool_provider::install(&app, root.path()).await;
     let store = AttachmentStore::new(root.path().join("attachments"));
     components::adapter::install_builtin_with_attachments(&app, store.clone())
         .await

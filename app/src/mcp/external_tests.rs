@@ -54,13 +54,13 @@ fn settings(root: &Path) -> Settings {
 }
 async fn application(root: &Path) -> (Application, Tools) {
     let app = Application::new();
+    app.start().await.unwrap();
     crate::tool_runtime::install_attachments(
         &app,
         magumu_orchestration::AttachmentStore::user().unwrap(),
     )
     .await
     .unwrap();
-    app.start().await.unwrap();
     let directory = capability::Directory::with_external(
         &model::groups(),
         &["mcp.model".into()],

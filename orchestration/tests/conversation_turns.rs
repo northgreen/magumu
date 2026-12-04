@@ -53,6 +53,8 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
     }
     let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(script)));
     let app = Application::new();
+    // 先创建应用根作用域，再安装工具提供者。
+    app.start().await.unwrap();
     tool_provider::install(&app, root.path()).await;
     let tools = Tools::in_application(app.clone());
     let _builtins = tools.builtins().unwrap();

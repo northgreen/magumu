@@ -175,9 +175,9 @@ pub(crate) async fn scenario_with_config(
         format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let server = tokio::task::spawn_local(server(listener, bytes.clone()));
     let app = Application::new();
+    app.start().await.unwrap();
     tool_provider::install(&app, directory.path()).await;
     store.attach(&app).unwrap();
-    app.start().await.unwrap();
     let image = store.import(&bytes, "clipboard".into()).await.unwrap();
     components::adapter::install_builtin_with_attachments(&app, store.clone())
         .await

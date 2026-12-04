@@ -146,9 +146,9 @@ async fn legacy_request_reaches_http_with_one_raw_reply_image_and_replay() {
         let root = tempfile::tempdir().unwrap();
         let store = AttachmentStore::new(root.path().join("attachments"));
         let app = Application::new();
+        app.start().await.unwrap();
         tool_provider::install(&app, root.path()).await;
         store.attach(&app).unwrap();
-        app.start().await.unwrap();
         let image = image::RgbaImage::new(4, 3);
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();

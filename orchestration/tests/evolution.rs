@@ -43,6 +43,8 @@ async fn approved_lua_tool_is_available_at_next_request_boundary() {
             let mut config = AgentSettings::demo();
             config.roles[0].tools.push("lua.greet".into());
             let app = Application::new();
+            // 先创建应用根作用域，再安装工具提供者。
+            app.start().await.unwrap();
             let _attachments = tool_provider::temporary(&app).await;
             language::install(&app).await;
             let client = start_in_application(

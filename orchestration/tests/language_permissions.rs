@@ -21,6 +21,8 @@ async fn preparation_revocation_prevents_tool_registration() {
 
 async fn preparation_revocation() {
     let app = Application::new();
+    // 先创建应用根作用域，再安装工具提供者。
+    app.start().await.unwrap();
     let _attachments = tool_provider::temporary(&app).await;
     let root = runtime::root(&app).await;
     let started = Rc::new(tokio::sync::Notify::new());
