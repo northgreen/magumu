@@ -112,6 +112,15 @@ pub(crate) async fn action(
         .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?
 }
 pub(crate) use paint::draw;
+/// 空闲心跳经受管接口观察退出，覆盖后代持有PTY且没有输出的情况。
+pub(crate) async fn poll_exit(
+    ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+) -> magumu_orchestration::Result<()> {
+    if ui.borrow().embedded_terminal.screens.is_empty() {
+        return Ok(());
+    }
+    reconcile_closed(ui).await
+}
 /// Await last-view process cleanup through the installed core capability.
 pub(crate) async fn reconcile_closed(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
@@ -128,6 +137,8 @@ pub(crate) async fn reconcile_closed(
 }
 #[cfg(all(test, unix))]
 mod close_tests;
+#[cfg(all(test, unix))]
+mod exit_tests;
 #[cfg(all(test, unix))]
 mod tests;
 

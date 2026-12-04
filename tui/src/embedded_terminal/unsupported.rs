@@ -19,6 +19,9 @@ impl Session {
     pub fn pid(&self) -> u32 {
         0
     }
+    pub fn has_exited(&mut self) -> std::io::Result<bool> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     pub fn write(&self, _: Vec<u8>) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }

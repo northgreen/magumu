@@ -337,6 +337,7 @@ where
                 dirty = true;
             }
             _ = heartbeat.tick() => {
+                embedded_terminal::poll_exit(&ui.state()).await?;
                 if ui.poll_notifications() {
                     dirty = true;
                     needs_prepare = true;

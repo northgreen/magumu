@@ -53,7 +53,7 @@ impl TerminalService {
         }
         Ok(self.route(event))
     }
-    /// 关闭通知与最后引用判定分开；切换Buffer沿原会话继续运行。
+    /// 合并主进程退出与最后引用关闭；切换Buffer沿原会话继续运行。
     pub async fn reap_closed(&self) -> composition_compat::Result<Result<()>> {
         Ok(self.reap_closed_sessions().await)
     }
@@ -117,7 +117,7 @@ impl TerminalService {
         views
     }
     async fn reap_closed_sessions(&self) -> Result<()> {
-        let ids = {
+        let mut ids = {
             let mut ui = self.state.borrow_mut();
             ui.desktop
                 .take_closed_buffer_views()
@@ -125,6 +125,15 @@ impl TerminalService {
                 .filter(|id| !ui.desktop.has_buffer_view(*id))
                 .collect::<Vec<_>>()
         };
+        // try_wait只观察本组件拥有的主进程，与PTY输出或EOF无关。
+        for (id, session) in self.sessions.borrow_mut().iter_mut() {
+            if session.has_exited().map_err(io_error)? {
+                ids.push(*id);
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.retain(|id| self.sessions.borrow().contains_key(id));
         let sessions = ids
             .iter()
             .filter_map(|id| self.sessions.borrow_mut().remove(id))
@@ -132,18 +141,25 @@ impl TerminalService {
         if sessions.is_empty() {
             return Ok(());
         }
+        let mut first_error = None;
         {
             let mut ui = self.state.borrow_mut();
+            let closing_focus =
+                super::focused(&ui).is_some_and(|id| ids.contains(&id));
             ui.message = "正在关闭终端并回收内部进程…".into();
             for id in ids {
-                ui.embedded_terminal.screens.remove(&id);
-                let _ = ui.desktop.remove_buffer(id);
+                if let Err(error) = detach_views(&mut ui, id) {
+                    first_error.get_or_insert(error);
+                }
+            }
+            if closing_focus && super::focused(&ui).is_none() {
+                ui.embedded_terminal.capture = false;
             }
         }
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
-        shutdown_sessions(sessions).await?;
+        let shutdown = shutdown_sessions(sessions).await;
         self.state.borrow_mut().message = "终端进程已结束".into();
-        Ok(())
+        first_error.map_or(shutdown, Err)
     }
     fn route(&self, event: InputAction) -> Result<bool> {
         if let InputAction::Prepare { width, height } = event {
@@ -370,13 +386,17 @@ async fn cleanup_terminal(
     first_error.map_or(shutdown, Err)
 }
 fn detach_views(ui: &mut Ui, id: BufferId) -> Result<()> {
+    ui.embedded_terminal.screens.remove(&id);
+    // 最后视图关闭时框架可能已经移除了Buffer，回收须可重复执行。
+    if ui.desktop.buffer(id).is_none() {
+        return Ok(());
+    }
     let released = ui.desktop.release_buffer_views(id).map_err(ui_error);
     let removed = if ui.desktop.buffer(id).is_some() {
         ui.desktop.remove_buffer(id).map(|_| ()).map_err(ui_error)
     } else {
         Ok(())
     };
-    ui.embedded_terminal.screens.remove(&id);
     released.and(removed)
 }
 async fn shutdown_sessions(sessions: Vec<Session>) -> Result<()> {

@@ -201,6 +201,10 @@ impl Session {
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
+    /// 主进程是会话的生命周期边界，后代持有PTY也须回收。
+    pub fn has_exited(&mut self) -> std::io::Result<bool> {
+        self.child.try_wait().map(|status| status.is_some())
+    }
     fn interrupt_foreground(&self) -> std::io::Result<bool> {
         let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
         // SAFETY: master is live and attributes points to writable storage
@@ -233,7 +237,8 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.input.take();
-        terminate_session(self.child.id());
+        let exited = matches!(self.child.try_wait(), Ok(Some(_)));
+        terminate_session(self.child.id(), exited);
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(worker) = self.worker.take() {
@@ -315,11 +320,13 @@ pub(super) struct Stats {
     pub peak_pending: AtomicUsize,
     pub read_pauses: AtomicUsize,
 }
-fn terminate_session(pid: u32) {
-    // SAFETY: pid is the live child process handle owned by this session;
-    // SIGSTOP only suspends that process.
-    unsafe {
-        libc::kill(pid as i32, libc::SIGSTOP);
+fn terminate_session(pid: u32, exited: bool) {
+    if !exited {
+        // SAFETY: pid is the live child process handle owned by this session;
+        // SIGSTOP only suspends that process.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGSTOP);
+        }
     }
     #[cfg(target_os = "linux")]
     if let Ok(entries) = std::fs::read_dir("/proc") {
@@ -337,10 +344,17 @@ fn terminate_session(pid: u32) {
                 Some((member, parent))
             })
             .collect::<Vec<_>>();
-        let mut owned = std::collections::BTreeSet::from([pid as i32]);
+        let mut owned = std::collections::BTreeSet::new();
+        if !exited {
+            owned.insert(pid as i32);
+        }
         loop {
             let before = owned.len();
             for &(member, parent) in &processes {
+                // try_wait已回收主进程，原pid可能已被系统复用。
+                if exited && member == pid as i32 {
+                    continue;
+                }
                 // Also includes jobs that deliberately detach into another session.
                 // SAFETY: member is a parsed live pid from /proc; getsid takes
                 // no pointer and kill only targets that pid.
@@ -360,6 +374,9 @@ fn terminate_session(pid: u32) {
             }
         }
         for member in owned {
+            if exited && member == pid as i32 {
+                continue;
+            }
             // SAFETY: member was observed in this scan and is targeted by
             // numeric pid only; SIGKILL has no pointer arguments.
             unsafe {
@@ -371,6 +388,8 @@ fn terminate_session(pid: u32) {
     // selects the group. Both calls take only integer arguments.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
-        libc::kill(pid as i32, libc::SIGKILL);
+        if !exited {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
     }
 }

@@ -9,6 +9,11 @@ use magumu_orchestration::*;
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 async fn fixture() -> (Application, Client, DesktopSession) {
+    fixture_with_argv(isolated_test_shell()).await
+}
+pub(super) async fn fixture_with_argv(
+    argv: Vec<String>,
+) -> (Application, Client, DesktopSession) {
     let app = Application::new();
     let client = start_in_application(
         app.clone(),
@@ -25,14 +30,16 @@ async fn fixture() -> (Application, Client, DesktopSession) {
     desktop
         .configure_terminal(Settings {
             enabled: true,
-            argv: isolated_test_shell(),
+            argv,
             ..Default::default()
         })
         .await
         .unwrap();
     (app, client, desktop)
 }
-async fn open(desktop: &DesktopSession) -> (WindowId, BufferId, i32) {
+pub(super) async fn open(
+    desktop: &DesktopSession,
+) -> (WindowId, BufferId, i32) {
     desktop
         .dispatch(InputAction::Invoke {
             action: "ui.terminal.open".into(),
@@ -56,7 +63,7 @@ async fn open(desktop: &DesktopSession) -> (WindowId, BufferId, i32) {
         .unwrap();
     (window, id, pid)
 }
-fn alive(pid: i32) -> bool {
+pub(super) fn alive(pid: i32) -> bool {
     // SAFETY: pid is the test child; signal 0 only probes existence.
     unsafe { libc::kill(pid, 0) == 0 }
 }
