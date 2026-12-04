@@ -4,7 +4,7 @@ mod budget_fixture;
 
 use magumu_orchestration::*;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -112,7 +112,7 @@ fn in_budget_history(
 async fn boot(
     root: &std::path::Path,
     url: &str,
-) -> (Client, Vec<Message>, std::path::PathBuf) {
+) -> (Client, Vec<Message>, std::path::PathBuf, Application) {
     let mut config = AgentSettings::demo();
     config.context_limit = 10000;
     config.output_reserve = 1024;
@@ -143,18 +143,21 @@ async fn boot(
                 {
                     "name": "summary",
                     "model": "summary",
+                    "thinking_levels": ["high"],
                     "context_length": 16000,
                     "max_output_tokens": 512
                 },
                 {
                     "name": "backup",
                     "model": "backup",
+                    "thinking_levels": ["high", "low"],
                     "context_length": 12000,
                     "max_output_tokens": 256
                 },
                 {
                     "name": "historian",
                     "model": "historian",
+                    "thinking_levels": ["low"],
                     "context_length": 16000,
                     "max_output_tokens": 768
                 }
@@ -162,29 +165,22 @@ async fn boot(
         }))
         .unwrap(),
     ];
-    let models: Models = ["foreground", "summary", "backup", "historian"]
-        .into_iter()
-        .map(|name| {
-            let model = HttpModel::new(&HttpModelSettings {
-                name: name.into(),
-                endpoint: url.into(),
-                model: name.into(),
-                api_key_env: None,
-                api_key: None,
-                timeouts: Default::default(),
-            })
-            .unwrap();
-            (format!("p/{name}"), Rc::new(model) as Rc<dyn Model>)
-        })
-        .collect::<BTreeMap<_, _>>();
+    let (app, models) = managed_models(&config.providers).await;
     let history =
         in_budget_history(&config, root, models["p/foreground"].as_ref());
     let snapshot = seed(root, history);
     let original = snapshot.sessions[&2].messages.clone();
     let path = root.join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
-    let client =
-        start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        Tools::in_application(app.clone()),
+        journal,
+        snapshot,
+    )
+    .unwrap();
     let report = client
         .inspect_context(ContextInspectionRequest {
             agent: 1,
@@ -204,7 +200,7 @@ async fn boot(
         .filter(|message| message.role == "assistant")
         .collect::<Vec<_>>();
     assert_eq!(raw, original, "前置条件：完整原文可放入硬预算");
-    (client, original, path)
+    (client, original, path, app)
 }
 
 async fn turn(client: &Client) -> Id {
@@ -269,7 +265,7 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
                     response(&mut socket, status).await;
                 }
             });
-            let (client, original, path) = boot(root.path(), &url).await;
+            let (client, original, path, app) = boot(root.path(), &url).await;
             let id = turn(&client).await;
             let snapshot = until(&client, |s| {
                 s.turns[&id].execution.state == TaskState::Completed
@@ -301,6 +297,7 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
             );
             server.await.unwrap();
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
             let (_, restored) = Journal::open(&path).unwrap();
             assert_eq!(&restored.sessions[&2].messages[..7], &original);
             assert_eq!(restored.sessions[&2].recovery.compartments.len(), 3);
@@ -357,7 +354,7 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
                     response(&mut socket, status).await;
                 }
             });
-            let (client, original, path) = boot(root.path(), &url).await;
+            let (client, original, path, app) = boot(root.path(), &url).await;
             let id = turn(&client).await;
             let snapshot = until(&client, |s| {
                 s.turns[&id].execution.state == TaskState::Completed
@@ -388,6 +385,7 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
             }
             server.await.unwrap();
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
             let (_, restored) = Journal::open(&path).unwrap();
             assert_eq!(&restored.sessions[&2].messages[..7], &original);
             assert_eq!(restored.notices, snapshot.notices);
@@ -402,7 +400,7 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
             let root = tempfile::tempdir().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/chat", listener.local_addr().unwrap());
-            let (client, original, _) = boot(root.path(), &url).await;
+            let (client, original, _, app) = boot(root.path(), &url).await;
             let id = turn(&client).await;
             let (mut socket, _) = listener.accept().await.unwrap();
             assert_eq!(request(&mut socket).await["model"], "summary");
@@ -436,6 +434,7 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
                 .is_err()
             );
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }
@@ -470,15 +469,22 @@ async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
                     .await
                     .unwrap();
             });
-            let model = ResponsesModel::new(&HttpModelSettings {
-                name: "responses".into(),
-                endpoint: url,
-                model: "local".into(),
-                api_key_env: None,
-                api_key: None,
-                timeouts: Default::default(),
-            })
+            let provider = serde_json::from_value(json!({
+                "name": "responses",
+                "adapter": "openai-responses",
+                "endpoint": url,
+                "models": [{
+                    "name": "local",
+                    "model": "local",
+                    "context_length": 4096,
+                    "max_output_tokens": 128,
+                    "thinking_levels": ["low"]
+                }]
+            }))
             .unwrap();
+            let (app, models) = managed_models(&[provider]).await;
+            components::model_budget::install(&app, 4).await.unwrap();
+            let model = &models["responses/local"];
             let (tx, mut rx) = tokio::sync::mpsc::channel(8);
             model
                 .generate(
@@ -497,9 +503,16 @@ async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
                 .unwrap();
             assert!(rx.recv().await.is_some());
             server.await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }
-#[path = "support/managed_http.rs"]
-mod managed_http;
-use managed_http::{HttpModel, ResponsesModel};
+async fn managed_models(providers: &[ProviderConfig]) -> (Application, Models) {
+    let app = Application::new();
+    app.start().await.unwrap();
+    components::adapter::install_builtin(&app).await.unwrap();
+    let models = components::providers::install(&app, providers)
+        .await
+        .unwrap();
+    (app, models)
+}

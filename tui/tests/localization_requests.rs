@@ -65,7 +65,8 @@ async fn check_requests() {
         api_key: None,
         timeouts: ModelTimeouts::default(),
     })
-    .unwrap();
+    .unwrap()
+    .with_thinking_levels(vec![serde_json::from_str("\"high\"").unwrap()]);
     let mut config = magumu_orchestration::AgentSettings::demo();
     config.runtime_time = Some(std::time::UNIX_EPOCH);
     let client = start_in_application(

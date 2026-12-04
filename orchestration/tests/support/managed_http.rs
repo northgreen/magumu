@@ -13,6 +13,8 @@ pub struct HttpModel {
     application: Option<Application>,
     parameters: serde_json::Value,
     options: serde_json::Value,
+    /// 构造时声明的模型能力；None保留未知能力拒绝行为。
+    thinking_levels: Option<Vec<thinking::Thinking>>,
     images: bool,
     attachments: Option<AttachmentStore>,
 }
@@ -32,6 +34,7 @@ impl HttpModel {
             application: None,
             parameters: serde_json::json!({}),
             options: serde_json::json!({}),
+            thinking_levels: None,
             images: false,
             attachments: None,
         })
@@ -40,6 +43,15 @@ impl HttpModel {
         self.application = Some(application);
         self
     }
+    /// 显式声明fixture实现的推理等级，与每次请求内容独立。
+    pub fn with_thinking_levels(
+        mut self,
+        levels: Vec<thinking::Thinking>,
+    ) -> Self {
+        self.thinking_levels = Some(levels);
+        self
+    }
+
     pub fn with_image_input(mut self, value: bool) -> Self {
         self.images = value;
         self
@@ -134,6 +146,10 @@ impl HttpModel {
             });
             let mut provider: ProviderConfig = serde_json::from_value(value)?;
             provider.adapter_version = major;
+            // 显式声明覆盖能力；其余模型继续使用原有目录继承结果。
+            if let Some(levels) = &self.thinking_levels {
+                provider.models[0].thinking_levels = Some(levels.clone());
+            }
             let service = factory
                 .open(components::adapter::OpenRequest {
                     model: provider.models[0].clone(),

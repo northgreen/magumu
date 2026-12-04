@@ -180,13 +180,23 @@ async fn boot_with_config(
                 api_key: None,
                 timeouts: Default::default(),
             })
-            .unwrap();
+            .unwrap()
+            // 本回环fixture实现Chat Completions所映射的全部推理等级。
+            .with_thinking_levels(vec![
+                magumu_knowledge::Thinking::Off,
+                magumu_knowledge::Thinking::Minimal,
+                magumu_knowledge::Thinking::Low,
+                magumu_knowledge::Thinking::Medium,
+                magumu_knowledge::Thinking::High,
+            ]);
             (alias, Rc::new(model) as Rc<dyn Model>)
         })
         .collect();
     let (journal, _) = Journal::open(&root.join("history.jsonl")).unwrap();
     let app = Application::new();
     app.start().await.unwrap();
+    // 条件HEAD使用本宿主的中立审计域；模型夹具自有的宿主不能代替它。
+    magumu_model::network_audit::ensure(&app).await.unwrap();
     let client = start_with_knowledge(
         app,
         config.agent,

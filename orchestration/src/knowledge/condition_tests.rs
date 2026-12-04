@@ -11,6 +11,10 @@ async fn file_repository_and_restricted_http_conditions_observe_real_signals() {
         let root = tempfile::tempdir().unwrap();
         let application = Application::new();
         application.start().await.unwrap();
+        // HEAD受管调用依赖中立审计服务，使用隔离的内存装配。
+        magumu_model::network_audit::ensure(&application)
+            .await
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let checker = super::conditions::Conditions { application: application.clone(), root: root.path().into(),

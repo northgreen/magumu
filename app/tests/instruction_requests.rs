@@ -187,7 +187,7 @@ async fn default_request() {
     let tools = Tools::in_application(app.clone());
     let _registrations = tools.builtins().unwrap();
     let http = HttpModel::new(&HttpModelSettings {
-        name: "default-provider/coding".into(),
+        name: "default-provider".into(),
         endpoint,
         model: "gpt-4.1".into(),
         api_key_env: None,
@@ -227,10 +227,27 @@ async fn default_request() {
         .request
         .unwrap();
     let turn = send_message(&client, agent, "默认角色的运行数据").await;
-    let request = tokio::time::timeout(Duration::from_secs(15), received)
-        .await
-        .unwrap()
-        .unwrap();
+    // 保留原等待预算，超时仅补充最后可观测状态。
+    let request = tokio::time::timeout(Duration::from_secs(15), received).await;
+    let request = match request {
+        Ok(received) => received.unwrap(),
+        Err(error) => {
+            let server_finished = server.is_finished();
+            let snapshot = client.snapshot().await;
+            match snapshot {
+                Ok(snapshot) => panic!(
+                    "HTTP request timeout: {error}; turn={turn}; \
+                     server_finished={server_finished}; execution={:#?}",
+                    snapshot.turns.get(&turn).map(|turn| &turn.execution)
+                ),
+                Err(snapshot_error) => panic!(
+                    "HTTP request timeout: {error}; turn={turn}; \
+                     server_finished={server_finished}; \
+                     snapshot_error={snapshot_error:?}"
+                ),
+            }
+        }
+    };
     let body = request["messages"][0]["content"].as_str().unwrap();
     assert_eq!(body, preview.messages[0].content);
     assert!(body.starts_with(RUNTIME_RULES));

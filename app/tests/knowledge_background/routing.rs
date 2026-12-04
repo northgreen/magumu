@@ -1,7 +1,50 @@
 //! 各付费工作实际HTTP路由与每次fallback的持久费用预留。
 use super::*;
+use futures_util::FutureExt;
 use magumu_knowledge::{TaskModel, Thinking};
 use tokio::net::TcpListener;
+
+/// 测试失败或等待取消后仍回收本用例拥有的server。
+/// 成功路径先有界排空；panic保留原payload，回收也有独立上限。
+async fn with_server(
+    mut server: tokio::task::JoinHandle<()>,
+    work: impl std::future::Future<Output = ()>,
+) {
+    let limit = std::time::Duration::from_secs(15);
+    let outcome = tokio::time::timeout(
+        limit,
+        std::panic::AssertUnwindSafe(work).catch_unwind(),
+    )
+    .await;
+    // 超时会丢弃work future，随后显式取消并等待server任务退出。
+    let completed = if matches!(&outcome, Ok(Ok(()))) {
+        tokio::time::timeout(limit, &mut server).await.ok()
+    } else {
+        None
+    };
+    let drained = completed.is_some();
+    let cleanup = match completed {
+        Some(result) => Ok(result),
+        None => {
+            server.abort();
+            tokio::time::timeout(limit, &mut server).await
+        }
+    };
+    match outcome {
+        Ok(Err(payload)) => {
+            assert!(cleanup.is_ok(), "失败后server回收超时");
+            std::panic::resume_unwind(payload);
+        }
+        Err(error) => {
+            assert!(cleanup.is_ok(), "取消后server回收超时");
+            panic!("维护等待超时: {error}");
+        }
+        Ok(Ok(())) => {
+            assert!(drained, "server排空超时，已取消回收");
+            cleanup.expect("server回收超时").unwrap();
+        }
+    }
+}
 
 fn route(model: &str, thinking: Thinking) -> TaskModel {
     TaskModel {
@@ -73,6 +116,7 @@ async fn task_overrides_dreamer_inheritance_and_fallback_reach_real_http() {
                     }
                 }
             });
+            let work = async {
             let config = routed_config();
             let (client, runtime) = boot_with_config(root.path(), url, config.clone()).await;
             client.durable_snapshot().await.unwrap();
@@ -86,7 +130,8 @@ async fn task_overrides_dreamer_inheritance_and_fallback_reach_real_http() {
             .unwrap();
             seed_paid_jobs(&runtime);
             until(&client, |_| {
-                runtime
+                runtime.maintenance_error().is_some()
+                    || runtime
                     .store
                     .publications("maintenance")
                     .unwrap()
@@ -96,7 +141,6 @@ async fn task_overrides_dreamer_inheritance_and_fallback_reach_real_http() {
                     == 4
             })
             .await;
-            server.await.unwrap();
             assert!(runtime.maintenance_error().is_none());
             let publications = runtime.store.publications("maintenance").unwrap();
             let verify = publications
@@ -111,6 +155,8 @@ async fn task_overrides_dreamer_inheritance_and_fallback_reach_real_http() {
             );
             background.shutdown().await.unwrap();
             client.shutdown().await.unwrap();
+            };
+            with_server(server, work).await;
         })
         .await;
 }
@@ -142,7 +188,27 @@ async fn blocked_fallback(status: u16, quota: bool) {
     .await
     .unwrap();
     seed_paid_jobs(&runtime);
-    let (mut socket, _) = listener.accept().await.unwrap();
+    // 首个HTTP也竞争后台typed失败，保持fixture原15秒时限。
+    // 此路径的listener/socket为局部拥有，失败展开时直接释放。
+    let cancelled = client.application().cancellation();
+    let accepted =
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            tokio::select! {
+                result = listener.accept() => result.unwrap(),
+                _ = until(&client, |_| {
+                    runtime.maintenance_error().is_some()
+                }) => panic!(
+                    "HTTP前维护失败: {:?}",
+                    runtime.maintenance_error(),
+                ),
+                _ = cancelled.cancelled() => {
+                    panic!("首个维护HTTP前应用已取消");
+                }
+            }
+        })
+        .await
+        .expect("首个维护HTTP未到达");
+    let (mut socket, _) = accepted;
     assert_eq!(read(&mut socket).await["model"], "verify");
     fail(&mut socket, status).await;
     until(&client, |_| runtime.maintenance_error().is_some()).await;
