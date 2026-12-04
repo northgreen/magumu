@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import tomllib
 import fcntl
 import pyte
 from model_fixture import scripted_model
@@ -21,6 +22,40 @@ from model_fixture import scripted_model
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
+
+
+def inherit_component_lock(package, name, pump):
+    """继承根锁的依赖身份；完整解析仅裁剪无关包并加入顶层包。"""
+    root_lock = ROOT / "Cargo.lock"
+    shutil.copyfile(root_lock, package / "Cargo.lock")
+    # 解析写回独立包的锁；等待期间继续驱动宿主终端。
+    with tempfile.TemporaryFile() as log:
+        metadata = subprocess.Popen(
+            [
+                "cargo", "metadata", "--offline",
+                "--format-version", "1", "--manifest-path",
+                str(package / "Cargo.toml"),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+            env={**os.environ, "CARGO_TARGET_DIR": str(TARGET)},
+        )
+        while metadata.poll() is None:
+            pump()
+        log.seek(0)
+        assert metadata.returncode == 0, log.read().decode(errors="replace")
+    identities = []
+    for lock in (root_lock, package / "Cargo.lock"):
+        with lock.open("rb") as stream:
+            packages = tomllib.load(stream)["package"]
+        identities.append({
+            (p["name"], p["version"], p.get("source"), p.get("checksum"))
+            for p in packages
+        })
+    added = identities[1] - identities[0]
+    assert added == {(name, "0.1.0", None, None)}, (
+        "fixture dependency identity differs from root lock", added
+    )
 
 
 def digest():
@@ -227,11 +262,13 @@ def main():
                     + "\n"
                 )
             (package / "lib.rs").write_text(source)
+            inherit_component_lock(package, "app_late_" + kind, pump)
             # Cargo日志直接写临时文件；等待期间持续驱动终端，避免管道背压。
             with tempfile.TemporaryFile() as log:
                 build = subprocess.Popen(
                     [
-                        "cargo", "build", "--offline", "--manifest-path",
+                        "cargo", "build", "--offline", "--locked",
+                        "--manifest-path",
                         str(package / "Cargo.toml"),
                         "--target-dir", str(TARGET),
                     ],

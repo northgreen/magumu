@@ -52,7 +52,7 @@
 
 - Rust 1.90 或更新版本
 - C 编译工具链，内置 LuaJIT 需要
-- Python 3 与 pyte，真实 PTY 回归需要
+- Python 3.11 或更新版本与 pyte，真实 PTY 回归需要
 
 ### 第一次运行
 
