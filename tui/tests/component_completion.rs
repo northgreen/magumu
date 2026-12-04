@@ -92,16 +92,24 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
             )))
             .await
             .unwrap();
-        assert!(
-            desktop
-                .inspect()
-                .await
-                .unwrap()
-                .buffers
-                .iter()
-                .any(|buffer| buffer.text == "/help "),
-            "普通Tab实际使用替换后的Lua候选策略"
-        );
+        let mut changes = desktop.subscribe();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if desktop
+                    .inspect()
+                    .await
+                    .unwrap()
+                    .buffers
+                    .iter()
+                    .any(|buffer| buffer.text == "/help ")
+                {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("普通Tab实际使用替换后的Lua候选策略");
         assert!(client.snapshot().await.unwrap().tasks.is_empty());
         desktop
             .dispatch(InputAction::Key(KeyEvent::new(

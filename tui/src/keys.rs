@@ -83,8 +83,9 @@ fn resolve_context(
     let transient = if output_active {
         Some("output_visual".into())
     } else if kind == BufferKind::Editor {
+        let pending = crate::components::completion::pending(ui);
         let pane = ui.pane();
-        (!pane.completion.candidates(&pane.editor).is_empty())
+        (pending || !pane.completion.candidates(&pane.editor).is_empty())
             .then(|| "candidates".into())
     } else {
         None
@@ -118,11 +119,20 @@ fn resolve_context(
                     }
                 };
             }
-            if action == "candidate.submit" {
+            if action == "candidate.submit"
+                && !crate::components::completion::pending(ui)
+            {
                 let pane = ui.pane();
                 if !pane.completion.intercept_enter(&pane.editor) {
                     action = "edit.submit".into();
                 }
+            }
+            // 候选等待共用瞬态键位；先处理语义，再交给 Vim 编辑策略。
+            if action == "candidate.dismiss" {
+                crate::components::completion::dismiss(ui);
+            }
+            if crate::components::completion::defer_key(ui, &action, key) {
+                return None;
             }
             if crate::vim::route(ui, key, Some(&action)) {
                 let key = crate::components::editor::semantic_event(

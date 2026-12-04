@@ -318,6 +318,7 @@ impl Control {
         };
         if let Some(key) = safety {
             let response = self.key(key).await;
+            super::completion::invalidate(&mut self.state.borrow_mut());
             super::desktop::touch(&self.changes);
             return Ok(response);
         }
@@ -336,10 +337,11 @@ impl Control {
                 | InputAction::Prepare { .. }
                 | InputAction::Mouse(_)
         ) {
-            super::completion::refresh(
+            super::completion::schedule(
                 &self.application,
                 &self.root,
                 &self.state,
+                &self.changes,
             )
             .await
             .map_err(foreign)?;
@@ -379,6 +381,14 @@ impl Control {
                 super::desktop::dispatch(&mut self.state.borrow_mut(), input)
             }
         };
+        super::completion::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        )
+        .await
+        .map_err(foreign)?;
         if notify {
             if let (Some(action), Err(error)) = (failure_action, &output) {
                 let mut ui = self.state.borrow_mut();
@@ -426,7 +436,7 @@ impl Control {
     }
 }
 impl Control {
-    async fn key(
+    pub(super) async fn key(
         &self,
         key: crossterm::event::KeyEvent,
     ) -> magumu_orchestration::Result<InputReply> {

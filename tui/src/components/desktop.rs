@@ -589,6 +589,7 @@ impl DesktopSession {
             std::mem::take(&mut self.state.borrow_mut().notifications);
         notifications.shutdown().await;
         self.configure_terminal(Default::default()).await?;
+        super::completion::drain(&self.state).await?;
         super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;

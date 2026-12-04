@@ -128,6 +128,7 @@ pub struct Ui {
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) native_completion: Option<composition_core::BindingId>,
+    pub(crate) completion_refresh: crate::components::completion::Refresh,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     /// 最近同步的业务权威副本，布局操作不创建业务Run
     pub snapshot: Snapshot,
@@ -646,6 +647,7 @@ impl Ui {
             block_layouts: Default::default(),
             completion_owner: None,
             native_completion: None,
+            completion_refresh: Default::default(),
             commands: vec![],
             snapshot,
             selected_agent: 0,
