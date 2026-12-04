@@ -74,13 +74,18 @@ impl Parser {
                 | "response.reasoning_text.delta"
                 | "response.reasoning_text.done",
             ) => {}
+            // response.* 扩展仅作旁路通知；成功仍由 completed 校验，
+            // EOF、正式错误终态与已知事件的结构错误保留原有失败语义。
+            Some(kind) if extension_event(kind) => {}
             Some(_) => {
                 return Err(Error::Protocol(
-                    "Responses收到未知事件类型".into(),
+                    "Responses事件type格式或命名空间无效".into(),
                 ));
             }
             None => {
-                return Err(Error::Protocol("Responses事件缺少type".into()));
+                return Err(Error::Protocol(
+                    "Responses事件type须为非空字符串".into(),
+                ));
             }
         }
         Ok(false)
@@ -211,6 +216,20 @@ impl Parser {
         }
         Ok(())
     }
+}
+/// 仅接收 Responses 命名空间的有界扩展标识，拒绝正文或控制字符。
+fn extension_event(kind: &str) -> bool {
+    kind.len() <= 128
+        && kind.strip_prefix("response.").is_some_and(|suffix| {
+            suffix.split('.').all(|part| {
+                !part.is_empty()
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || byte == b'_'
+                    })
+            })
+        })
 }
 fn index(value: &Value, key: &str) -> Result<u64> {
     value[key]
