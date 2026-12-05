@@ -39,7 +39,7 @@
 - [ARCHITECTURE.md](overview/ARCHITECTURE.md)：分层、进程模型、一次请求的生命周期、
   状态与调用边界、改动入口。
 - [CONCEPTS.md](overview/CONCEPTS.md)：组件、作用域、代次、任务、上下文等术语。
-- [REPO_MAP.md](overview/REPO_MAP.md)：33 个工作区成员的职责、入口、文档和验证命令。
+- [REPO_MAP.md](overview/REPO_MAP.md)：32 个工作区成员的职责、入口、文档和验证命令。
 
 ## 源码所有者与验证入口
 

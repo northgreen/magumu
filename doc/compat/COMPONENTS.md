@@ -13,10 +13,10 @@
 完整可运行例子：
 
 ```sh
-cargo run -p example --bin components
+cargo run -p core --example components
 ```
 
-源码：[example/src/bin/components.rs](../../example/src/bin/components.rs)
+源码：[core/examples/components.rs](../../core/examples/components.rs)
 
 ## 1. 声明组件与接口
 
@@ -228,7 +228,7 @@ Journal策略保留稳定单写者；未知领域自行提供版本化状态合�
 | 依赖绑定与客户端能力 | `compat/src/binding.rs` |
 | 派生字段、输入及初始化生成 | `compat-macros/src/assembly.rs` |
 | 装配准备、安装及动态桥接 | `host/src/assembly.rs` |
-| 两个互相调用的最小组件 | `example/src/bin/components.rs` |
+| 两个互相调用的最小组件 | `core/examples/components.rs` |
 | 基础服务 | `orchestration/src/components/journal.rs`、`catalog.rs`、`workspace.rs` |
 | 动态模型、工具与 Provider | `orchestration/src/components/model.rs`、`tool.rs`、`providers.rs` |
 | 管理命令依赖注入 | `app/src/components/commands.rs` |

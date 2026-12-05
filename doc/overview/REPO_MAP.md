@@ -1,7 +1,7 @@
 # 仓库地图
 
 读者：需要定位代码、判断改动影响面或寻找验证入口的人。
-本表覆盖 `Cargo.toml` 的全部 33 个成员，职责基准为 2026-12-03；非成员目录列在文末。
+本表覆盖 `Cargo.toml` 的全部 32 个成员，职责基准为 2026-12-05；非成员目录列在文末。
 
 ## 怎么用
 
@@ -69,7 +69,6 @@
 
 | 目录 | 包名 | 职责 | 关键入口 | 文档 | 主要验证 |
 |---|---|---|---|---|---|
-| `example/` | `example` | 通过公开 API 使用组合内核的可执行示例 | `src/main.rs`、`src/bin/` | [README](../../example/README.md) | `cargo run -p example` |
 | `dual-components/` | `composition_dual_components` | 同一业务组件的内置与原生双部署示例 | `src/deployment.rs` | [双部署](../compat/PORTABLE.md) | `cargo test -p composition_dual_components` |
 
 ### 动态构建目标

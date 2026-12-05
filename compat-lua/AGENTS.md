@@ -47,7 +47,7 @@ ctx:integer/record/variant允许脚本主动构造值；
 
 后端不是沙箱或抢占式调度器。准确说明数值精度及 nil、容器处理。共享依赖和原生 LuaJIT 解析结果放在根 Cargo.toml、Cargo.lock
 
-验证：`cargo test -p composition_lua`、`cargo run -p example --bin lua` 及工作区严格 Clippy
+验证：`cargo test -p composition_lua`、`cargo run -p core --example lua` 及工作区严格 Clippy
 
 BoundedLuaJit 是独立的可信工具配置：关闭 JIT、限制内存、移除危险全局项，
 由 mlua 异步协程继承全局指令 hook。不得把 set_global_hook 改成 set_hook，

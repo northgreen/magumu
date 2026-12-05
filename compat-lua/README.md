@@ -5,7 +5,7 @@
 ## 运行 Rust/Lua 协作
 
 ```sh
-cargo run -p example --bin lua
+cargo run -p core --example lua
 ```
 
 示例在一个 LocalSet 所属线程中执行：

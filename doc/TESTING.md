@@ -5,7 +5,7 @@
 | 改动范围 | 建议命令 |
 |---|---|
 | 任意代码 | `make check` |
-| `core/`、`compat/`、`host/` | `cargo test -p core -p composition_compat -p composition_host`，再跑 `cargo run -p example` |
+| `core/`、`compat/`、`host/` | `cargo test -p core -p composition_compat -p composition_host`，再跑 `cargo run -p core --example example` |
 | `agent/` 最小循环、事实与内存会话 | `cargo test -p magumu_agent`；`cargo run -p magumu_agent --example memory` |
 | `orchestration/` 任务与业务状态 | `cargo test -p magumu_orchestration --test task_publication --test task_execution` |
 | 中立模型与传输 | `cargo test -p magumu_model` |

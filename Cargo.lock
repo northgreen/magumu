@@ -655,7 +655,14 @@ dependencies = [
 name = "core"
 version = "0.1.0"
 dependencies = [
+ "composition_compat",
+ "composition_dual_components",
+ "composition_host",
+ "composition_lua",
+ "composition_native",
  "proptest",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
@@ -946,21 +953,6 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
  "pin-project-lite",
-]
-
-[[package]]
-name = "example"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "composition_dual_components",
- "composition_host",
- "composition_lua",
- "composition_native",
- "core",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

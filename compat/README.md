@@ -105,7 +105,7 @@ usize/isize 固定按 u64/i64 描述，解码时检查本机范围
 保留 undo。运行 `cargo test -p composition_compat -p composition_compat_macros` 可验证
 递归身份、非法派生属性、数值极值、能力拒绝及实际 Runtime 清理
 
-组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](../doc/compat/COMPONENTS.md)，可运行 `cargo run -p example --bin components`
+组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](../doc/compat/COMPONENTS.md)，可运行 `cargo run -p core --example components`
 
 业务装配使用composition_host重导出的derive(Component)：inject字段经ClientBinding生成唯一Dependency描述，install时自动声明并解析；input字段只接收宿主参数。接口宏仍只描述方法，不把依赖/安装/生命周期隐式混进对象调用协议
 
@@ -206,8 +206,8 @@ Endpoint 是引用计数的不透明能力，闭包留在所属执行器表中�
 ## 示例
 
 ```sh
-cargo run -p example --bin lua
+cargo run -p core --example lua
 cargo test -p composition_compat
 ```
 
-参阅 [LuaJIT 后端](../compat-lua/README.md) 和[协作示例](../example/src/bin/lua.rs)
+参阅 [LuaJIT 后端](../compat-lua/README.md) 和[协作示例](../core/examples/lua.rs)

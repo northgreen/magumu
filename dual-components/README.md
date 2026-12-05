@@ -15,7 +15,7 @@
 ## 内置
 
 ```sh
-cargo run -p example --bin dual_components -- builtin
+cargo run -p core --example dual_components -- builtin
 ```
 
 入口通过 `app.install::<Deployment>(inputs)` 安装，与直接分别安装 `Greeter`、`Echo` 使用同一业务工厂。只使用这个业务 crate 的宿主不需要依赖原生动态加载器
@@ -30,9 +30,12 @@ cargo run -p example --bin dual_components -- builtin
 Linux，在工作区根执行：
 
 ```sh
-cargo build -p composition_dual_components --example composition_dual_components_module
-cargo run -p example --features native --bin dual_components -- \
-  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so"
+cargo build -p composition_dual_components \
+  --example composition_dual_components_module
+modules="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
+library="$modules/libcomposition_dual_components_module.so"
+cargo run -p core --features native --example dual_components -- \
+  ffi "$library"
 ```
 
 macOS 使用 `libcomposition_dual_components_module.dylib`；Windows 使用 `composition_dual_components_module.dll`。这些是产物命名规则，实机验证平台见项目验收记录
@@ -50,9 +53,8 @@ macOS 使用 `libcomposition_dual_components_module.dylib`；Windows 使用 `com
 生成真实清单，显式传入已存在的模块路径和输出路径：
 
 ```sh
-cargo run -p example --bin dual_components -- manifest \
-  "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so" \
-  /tmp/dual-components.json
+cargo run -p core --example dual_components -- manifest \
+  "$library" /tmp/dual-components.json
 ```
 
 清单 `backend=native`、`target.kind=assembly`。完整 `AssemblyDefinition` 和每层 `inputs` 直接从同源 `PortableAssembly` 工厂取得，再通过正式 `AssemblyInstance` 序列化，包含完整契约、名义输入图与子图；不手写或删减描述。动态库路径写为已校验的绝对路径
@@ -73,10 +75,11 @@ cargo run -p example --bin dual_components -- manifest \
 ## 回归
 
 ```sh
-cargo test -p example --bin dual_components
+cargo test -p core --example dual_components
 cargo test -p composition_native --test shared
-cargo build -p example --features native --bin dual_components
-DUAL_COMPONENTS_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/dual_components" \
+cargo build -p core --features native --example dual_components
+modules="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
+DUAL_COMPONENTS_BIN="$modules/dual_components" \
   cargo test -p composition_native --test shared
 RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links' \
   cargo doc -p composition_dual_components --no-deps

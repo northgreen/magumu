@@ -12,3 +12,13 @@ name = "composition_core"
 
 [dev-dependencies]
 proptest.workspace = true
+composition_compat.workspace = true
+composition_host.workspace = true
+composition_lua.workspace = true
+composition_dual_components = { path = "../dual-components" }
+composition_native = { path = "../compat-native" }
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+native = []

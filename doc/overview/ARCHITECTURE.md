@@ -2,7 +2,7 @@
 
 读者：已经运行应用，准备理解执行链或做跨目录改动的人。
 本文说明各层拥有的状态、一次执行的确认边界和扩展位置。
-术语见 [CONCEPTS.md](CONCEPTS.md)，完整 33 包清单见 [REPO_MAP.md](REPO_MAP.md)。
+术语见 [CONCEPTS.md](CONCEPTS.md)，完整 32 包清单见 [REPO_MAP.md](REPO_MAP.md)。
 
 ## 1. 分层与所有者
 

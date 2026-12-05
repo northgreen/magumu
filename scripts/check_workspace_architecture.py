@@ -38,7 +38,6 @@ EXPECTED = {
     "magumu_document_reader",
     "magumu_document_formats",
     "magumu_vcs_provider",
-    "example",
     "composition_dual_components",
 }
 ALLOWED_LOCAL = {
@@ -172,7 +171,7 @@ def main():
     errors = inspect(json.loads(document))
     if errors:
         raise SystemExit("工作区边界校验失败：\n" + "\n".join(errors))
-    print("PASS: 33包、最小内核生产依赖与四个动态入口边界")
+    print("PASS: 32包、最小内核生产依赖与四个动态入口边界")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 //!
 //! 两种方式共用 Echo、Greeter 的接口和实现，各自在独立 Application 中运行。
 //! 差别只在装配：手动方式显式声明并解析依赖，声明式方式由 inject 生成。
-//! 运行 cargo run -p example --bin components；无网络、配置文件或用户数据。
+//! 运行 cargo run -p core --example components；无网络、配置文件或用户数据。
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, Object, Result,
     component_interface,

@@ -104,7 +104,11 @@ async fn external(path: &Path) -> Outcome {
 }
 #[cfg(not(feature = "native"))]
 async fn external(_: &Path) -> Outcome {
-    Err("ffi 模式需要 cargo run -p example --features native".into())
+    Err(concat!(
+        "ffi 模式需要 cargo run -p core --example dual_components ",
+        "--features native -- ffi LIBRARY",
+    )
+    .into())
 }
 
 /// 不包含任何部署分支的消费者

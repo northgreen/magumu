@@ -1,7 +1,7 @@
 //! 用内核公开 API 演示服务依赖、可逆监听注册、选择性退役与提供者替换
 //!
 //! Registry 保存真实回调，core 维护绑定与激活代次；Undo 撤销对应使用者的注册
-//! 从仓库根运行 cargo run -p example，断言回调数、代次及关闭后的空注册表
+//! 运行 cargo run -p core --example example，断言回调数、代次及关闭后的空注册表
 use composition_core::*;
 use std::{
     collections::BTreeMap,

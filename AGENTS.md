@@ -65,8 +65,8 @@
 ### 第一次运行
 
 ```sh
-cargo run -p example
-cargo run -p example --bin lua
+cargo run -p core --example example
+cargo run -p core --example lua
 cargo run -p magumu -- --memory
 ```
 
@@ -119,7 +119,7 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 - ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
 
 # 项目组成
-Cargo 工作区共有 33 个包，使用 Rust 2024，resolver 为 3。
+Cargo 工作区共有 32 个包，使用 Rust 2024，resolver 为 3。
 完整成员与包名见 `doc/overview/REPO_MAP.md`。
 
 ## 执行与领域边界
@@ -139,7 +139,7 @@ Cargo 工作区共有 33 个包，使用 Rust 2024，resolver 为 3。
   `module.rs`为`magumu_document_formats_module`独立cdylib example
 - `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
-- `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
+- `core/examples/`：仅通过公开 API 使用内核的可执行示例，依赖列入 core 的 dev-dependencies
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
 - `host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
 - `compat-macros/`：目标语言无关的ComponentValue派生及
@@ -183,8 +183,8 @@ Cargo 工作区共有 33 个包，使用 Rust 2024，resolver 为 3。
 在仓库根目录运行：
 
 ```sh
-cargo run -p example
-cargo run -p example --bin lua
+cargo run -p core --example example
+cargo run -p core --example lua
 cargo run -p magumu -- --memory
 cargo test --workspace
 cargo fmt --all --check
@@ -218,7 +218,7 @@ sgconfig.yml。默认warning扫描组件工厂/回调的大型内联分派和深
 显式--error可作失败门禁，不能用自动fix改资源清理。规则边界见
 rules/README.md
 
-不要引入成员级锁文件或者在 core 中复制可执行示例。根 README 面向
+不要引入成员级锁文件；可执行示例统一位于 core/examples。根 README 面向
 使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块
 
 源码和测试都必须正常分行。tracing!/select!/json!等宏内部不能因

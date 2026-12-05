@@ -7,10 +7,10 @@
 ## 运行示例
 
 ```sh
-cargo run -p example
+cargo run -p core --example example
 ```
 
-独立的 [`example` 工作区成员](../example/README.md) 注册两个真实事件回调；移除 A 后，B 保持原激活代次继续工作；替换提供者后，B 重新激活；关闭后监听器归零
+同包的 [`example` 可执行示例](examples/README.md) 注册两个真实事件回调；移除 A 后，B 保持原激活代次继续工作；替换提供者后，B 重新激活；关闭后监听器归零
 
 输出含义如下：
 
@@ -118,7 +118,7 @@ runtime.shutdown().await?;
 真实的非Send解释器对象、工厂与逆操作由
 [`composition_compat`](../compat/README.md)本地注册表保存。
 [LuaJIT后端](../compat-lua/README.md)和
-`cargo run -p example --bin lua`展示该路径
+`cargo run -p core --example lua`展示该路径
 
 本运行时不是沙箱或原生代码热加载器。已发消息、已提交事务和任意全局写入都不会回滚。任意 Rust 回调都可能绕过 Context；保证仅适用于具备有效逆操作、满足跨组件独立性要求的合作式操作。panic 恢复只能处理已知副作用，不能恢复未跟踪的外部修改
 

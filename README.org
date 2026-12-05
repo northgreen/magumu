@@ -146,7 +146,7 @@ MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib 
 
 * 架构地图
 
-工作区共有 33 个包，执行职责分为四个核心领域：
+工作区共有 32 个包，执行职责分为四个核心领域：
 
 - [[file:agent/AGENTS.md][agent]]（~magumu_agent~）：最小模型工具 Loop、Facts、事件、取消与 MemorySession
 - [[file:orchestration/AGENTS.md][orchestration]]（~magumu_orchestration~）：任务、角色、权限、上下文、历史与 Actor 调度
@@ -176,12 +176,12 @@ cargo test -p magumu_orchestration --test task_execution
 组合内核示例通过公开 API 展示组件装配、依赖注入、替换和跨语言调用：
 
 #+begin_src sh
-cargo run -p example
-cargo run -p example --bin components
-cargo run -p example --bin lua
+cargo run -p core --example example
+cargo run -p core --example components
+cargo run -p core --example lua
 #+end_src
 
-完整说明见[[file:example/README.md][可运行示例]]。
+完整说明见[[file:core/examples/README.md][可运行示例]]。
 
 验证按改动范围逐层执行，提交前至少运行 ~make check~。
 PTY 测试先构建应用与邻接 worker：

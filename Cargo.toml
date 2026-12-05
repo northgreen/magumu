@@ -17,7 +17,6 @@ members = [
     "tools-provider",
     "tui",
     "app",
-    "example",
     "knowledge",
     "diagram-worker",
     "diagram-protocol",

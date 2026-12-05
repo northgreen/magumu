@@ -86,7 +86,7 @@
   driver_tests按64组有界DAG及调用计数序列与完整固定点逐步比较快照和通知stamp。
   MAGUMU_PERF显式开启有界累计扫描计数，日志只含节点数量。
 - `tests/`：确定性并发场景和有界属性测试参考模型
-- `../example/src/main.rs`：监听器移除与提供者替换示例，属于独立工作区成员
+- `examples/example.rs`：监听器移除与提供者替换示例，使用公开 API
 
 ## 验证
 
@@ -100,7 +100,7 @@
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p example
+cargo run -p core --example example
 ```
 
 通过 Notify、通道或 Barrier 建立测试顺序。超时只限制观察，不能根据等待时间推断清理完成。早期测试保持内存执行，不引入外部服务。模型等价测试仅在有限、无环、无失败且提供完整的假设下成立

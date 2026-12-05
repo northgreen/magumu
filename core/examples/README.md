@@ -1,11 +1,11 @@
-# example
+# core 可执行示例
 
-通过工作区路径依赖使用 `composition_core` 的可执行 Rust 示例
+`core` 包通过公开库名 `composition_core` 编译的可执行 Rust 示例
 
 在仓库根目录运行：
 
 ```sh
-cargo run -p example
+cargo run -p core --example example
 ```
 
 执行流程：
@@ -19,15 +19,15 @@ cargo run -p example
 
 输出含义：移除 A 后剩余 1 个真实监听器，B 的激活代次仍为 1；替换提供者后 B 进入第 2 代；关闭后监听器为 0
 
-程序使用断言检查回调数量和激活身份。完整服务、操作、激活与运行时装配见 [`src/main.rs`](src/main.rs)，API 契约见[内核指南](../core/README.md)
+程序使用断言检查回调数量和激活身份。完整服务、操作、激活与运行时装配见 [`example.rs`](example.rs)，API 契约见[内核指南](../README.md)
 
 ## 声明接口并装配组件
 
 ```sh
-cargo run -p example --bin components
+cargo run -p core --example components
 ```
 
-[`src/bin/components.rs`](src/bin/components.rs) 依次运行两种装配方式，
+[`components.rs`](components.rs) 依次运行两种装配方式，
 共用同一组业务接口，但使用独立的应用，不会重复注册同名服务：
 
 ```text
@@ -76,37 +76,39 @@ Greeter 依赖 demo.echo/v1，提供 demo.greeter/v1
 程序只使用公开 API，不需要网络或用户配置。两种场景各有自动测试：
 
 ```sh
-cargo test -p example --bin components
+cargo test -p core --example components
 ```
 
 ## 同一业务内置／原生模块双部署
 
 ```sh
-cargo run -p example --bin dual_components -- builtin
-cargo build -p composition_dual_components --example composition_dual_components_module
-cargo run -p example --features native --bin dual_components -- \
-  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so"
-cargo run -p example --bin dual_components -- manifest \
-  "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/libcomposition_dual_components_module.so" \
-  /tmp/dual-components.json
+cargo run -p core --example dual_components -- builtin
+cargo build -p composition_dual_components \
+  --example composition_dual_components_module
+modules="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
+library="$modules/libcomposition_dual_components_module.so"
+cargo run -p core --features native --example dual_components -- \
+  ffi "$library"
+cargo run -p core --example dual_components -- manifest \
+  "$library" /tmp/dual-components.json
 ```
 
-独立入口 [`dual_components.rs`](src/bin/dual_components.rs) 复用正式共享业务
+独立入口 [`dual_components.rs`](dual_components.rs) 复用正式共享业务
 crate，两种部署共用同一个 `EchoClient` 消费者。Echo 依赖 Greeter，覆盖异步、
 回调、返回对象、多接口、子图与逆操作清理。`manifest` 从同源工厂生成包含
 完整声明与输入的 Manager 清单，随后可在 TUI 中执行
 `/component load /tmp/dual-components.json`。原 components 手动／声明式对照
-保持独立，完整指南见[共享双部署组件](../dual-components/README.md)
+保持独立，完整指南见[共享双部署组件](../../dual-components/README.md)
 
 ## Rust 与嵌入式 LuaJIT 同线程协作
 
 ```sh
-cargo run -p example --bin lua
+cargo run -p core --example lua
 ```
 
-[`src/bin/lua.rs`](src/bin/lua.rs) 注册 Rust 日志与事件服务，再通过语言无关的 Loader 在运行时加载 [`lua/greeter.lua`](lua/greeter.lua) 和 [`lua/listener.lua`](lua/listener.lua)。Rust 调用 Lua 问候函数，Lua 调用 Rust 日志，Rust 与 Lua 监听器共享事件服务
+[`lua.rs`](lua.rs) 注册 Rust 日志与事件服务，再通过语言无关的 Loader 在运行时加载 [`lua/greeter.lua`](lua/greeter.lua) 和 [`lua/listener.lua`](lua/listener.lua)。Rust 调用 Lua 问候函数，Lua 调用 Rust 日志，Rust 与 Lua 监听器共享事件服务
 
 示例断言精确的线程身份、选择性 Lua 监听器移除（Rust B 保持第 1 代）、Lua 提供者替换（B 进入第 2 代），以及关闭后监听器与端点归零。入口使用单线程 Tokio；自动回归还在多线程运行时中验证 LocalSet 线程约束
 
 运行前请备好本机 C 编译工具链；构建方式、脚本 API 和转换规则见
-[Lua 后端指南](../compat-lua/README.md)
+[Lua 后端指南](../../compat-lua/README.md)

@@ -1,7 +1,7 @@
 //! Rust/LuaJIT 双向调用与同线程资源回收示例
 //!
 //! LocalExecutor 拥有回调端点，core 拥有依赖和逆操作，脚本只获明确 inject 服务
-//! cargo run -p example --bin lua；先关闭 runtime，再关闭 executor 并断言归零
+//! cargo run -p core --example lua；先关闭 runtime，再关闭 executor 并断言归零
 use composition_compat::{
     Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
     Result, Value,
@@ -146,7 +146,7 @@ async fn demo() -> Result<()> {
     let greeter_definition = definition(
         "lua-greeter",
         "luajit",
-        include_str!("../../lua/greeter.lua"),
+        include_str!("lua/greeter.lua"),
         &[],
         &["demo.greeter/v1"],
     );
@@ -158,7 +158,7 @@ async fn demo() -> Result<()> {
             loader.load(definition(
                 "lua-A",
                 "luajit",
-                include_str!("../../lua/listener.lua"),
+                include_str!("lua/listener.lua"),
                 &["demo.events/v1", "demo.log/v1"],
                 &[],
             ))?,
@@ -238,7 +238,11 @@ async fn demo() -> Result<()> {
     executor.close().await?;
     assert_eq!(executor.live_endpoints(), 0);
     println!(
-        "same thread {owner:?}: Rust -> LuaJIT -> Rust; 0 listeners, 0 endpoints after shutdown"
+        concat!(
+            "same thread {:?}: Rust -> LuaJIT -> Rust; ",
+            "0 listeners, 0 endpoints after shutdown",
+        ),
+        owner
     );
     Ok(())
 }

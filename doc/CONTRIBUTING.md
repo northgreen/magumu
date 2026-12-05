@@ -11,8 +11,8 @@
 
 ```sh
 cargo build -p magumu -p magumu_diagram_worker --bins
-cargo run -p example
-cargo run -p example --bin lua
+cargo run -p core --example example
+cargo run -p core --example lua
 ```
 
 ## 2. 工作流
