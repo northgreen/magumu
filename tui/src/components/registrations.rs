@@ -3,8 +3,6 @@
 mod tests;
 use composition_compat::GuestContext;
 use composition_core::{BindingId, Publication};
-#[cfg(test)]
-use std::cell::RefMut;
 use std::{
     cell::{Ref, RefCell},
     collections::BTreeMap,
@@ -62,11 +60,6 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
     pub fn revision(&self) -> u64 {
         self.publish_ready();
         self.revision.get()
-    }
-    #[cfg(test)]
-    pub fn borrow_mut(&self) -> RefMut<'_, BTreeMap<K, E>> {
-        self.publish_ready();
-        self.entries.borrow_mut()
     }
     /// 只有未发布且明确替换当前owner的Publication能占用同键，不凭名称覆盖
     pub fn can_replace(&self, key: &K, caller: &GuestContext) -> bool {
