@@ -19,7 +19,9 @@ pub(crate) async fn configure(
     let mut transaction = application.0.execution_transaction.lock().await;
     if let Some(pending) = transaction.as_ref() {
         if pending.settings != settings {
-            return Err(Error::InvalidDefinition("执行预算配置事务正在进行".into()));
+            return Err(Error::InvalidDefinition(
+                "执行预算配置事务正在进行".into(),
+            ));
         }
     } else {
         let application = application.clone();
@@ -57,7 +59,8 @@ pub(crate) async fn finish(application: &Application) -> Result<()> {
 }
 
 async fn ensure_live(application: &Application) -> Result<()> {
-    if application.0.cancellation.is_cancelled() || application.0.closing.get() {
+    if application.0.cancellation.is_cancelled() || application.0.closing.get()
+    {
         return Err(Error::Closed);
     }
     application.root()?.validate_installed().await
@@ -86,12 +89,15 @@ async fn apply(
     if workers.is_some() {
         return Err(Error::InvalidDefinition("执行域候选仍待清理".into()));
     }
-    *workers = Some(WorkerPool::start(WorkerSettings {
-        workers: settings.workers,
-        queue_capacity: settings.queue_capacity,
-        max_waiters: settings.max_waiters,
-        max_payload_bytes: settings.max_payload_bytes,
-    }).await?);
+    *workers = Some(
+        WorkerPool::start(WorkerSettings {
+            workers: settings.workers,
+            queue_capacity: settings.queue_capacity,
+            max_waiters: settings.max_waiters,
+            max_payload_bytes: settings.max_payload_bytes,
+        })
+        .await?,
+    );
     let result = prepare_commit(application).await;
     if let Err(error) = result {
         workers.as_mut().expect("执行池候选已登记").close().await?;
@@ -100,8 +106,12 @@ async fn apply(
     }
     // 整个事务只有这一同步提交点；观察者Drop无法截断中间阶段。
     *application.0.domains.borrow_mut() = Some(
-        workers.as_ref().expect("执行池候选已登记")
-            .domains().cloned().collect(),
+        workers
+            .as_ref()
+            .expect("执行池候选已登记")
+            .domains()
+            .cloned()
+            .collect(),
     );
     *application.0.compute.borrow_mut() = compute;
     *application.0.execution_settings.borrow_mut() = Some(settings);

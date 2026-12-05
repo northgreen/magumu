@@ -26,50 +26,69 @@ fn assert_send_sync<T: Send + Sync>() {}
 
 #[tokio::test]
 async fn cancelled_observer_during_compute_drain_still_commits_configuration() {
-    tokio::task::LocalSet::new().run_until(async {
-        let settings = ExecutionSettings {
-            workers: 2, cpu_concurrency: 1, ..ExecutionSettings::default()
-        };
-        let app = Application::with_execution_settings(settings.clone())
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let settings = ExecutionSettings {
+                workers: 2,
+                cpu_concurrency: 1,
+                ..ExecutionSettings::default()
+            };
+            let app =
+                Application::with_execution_settings(settings.clone()).unwrap();
+            app.start().await.unwrap();
+            let old_compute = app.compute();
+            let (entered, started) = tokio::sync::oneshot::channel();
+            let (release, blocked) = std::sync::mpsc::channel();
+            let compute = old_compute.clone();
+            let running = tokio::task::spawn_local(async move {
+                compute
+                    .run(1, move || {
+                        entered.send(()).unwrap();
+                        let _ = blocked.recv();
+                    })
+                    .await
+            });
+            started.await.unwrap();
+            let compute = old_compute.clone();
+            let waiting =
+                tokio::task::spawn_local(
+                    async move { compute.run(1, || ()).await },
+                );
+            let owner = app.clone();
+            let candidate = settings.clone();
+            let observer = tokio::task::spawn_local(async move {
+                owner.configure_execution(candidate).await
+            });
+            // 旧池close关闭等待许可，这一真实通知精确锚定事务的排空阶段。
+            assert!(matches!(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    waiting,
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+                Err(Error::Closed)
+            ));
+            assert!(old_compute.status().closed);
+            assert!(app.workers().is_none());
+            observer.abort();
+            assert!(observer.await.unwrap_err().is_cancelled());
+            release.send(()).unwrap();
+            running.await.unwrap().unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                app.configure_execution(settings),
+            )
+            .await
+            .unwrap()
             .unwrap();
-        app.start().await.unwrap();
-        let old_compute = app.compute();
-        let (entered, started) = tokio::sync::oneshot::channel();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let compute = old_compute.clone();
-        let running = tokio::task::spawn_local(async move {
-            compute.run(1, move || {
-                entered.send(()).unwrap();
-                let _ = blocked.recv();
-            }).await
-        });
-        started.await.unwrap();
-        let compute = old_compute.clone();
-        let waiting = tokio::task::spawn_local(async move {
-            compute.run(1, || ()).await
-        });
-        let owner = app.clone();
-        let candidate = settings.clone();
-        let observer = tokio::task::spawn_local(async move {
-            owner.configure_execution(candidate).await
-        });
-        // 旧池close关闭等待许可，这一真实通知精确锚定事务的排空阶段。
-        assert!(matches!(tokio::time::timeout(
-            std::time::Duration::from_secs(5), waiting,
-        ).await.unwrap().unwrap(), Err(Error::Closed)));
-        assert!(old_compute.status().closed);
-        assert!(app.workers().is_none());
-        observer.abort();
-        assert!(observer.await.unwrap_err().is_cancelled());
-        release.send(()).unwrap();
-        running.await.unwrap().unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(5),
-            app.configure_execution(settings)).await.unwrap().unwrap();
-        assert_eq!(app.workers().unwrap().len(), 2);
-        assert!(!app.compute().status().closed);
-        app.compute().run(1, || 42).await.unwrap();
-        app.shutdown().await.unwrap();
-    }).await;
+            assert_eq!(app.workers().unwrap().len(), 2);
+            assert!(!app.compute().status().closed);
+            app.compute().run(1, || 42).await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 struct ThreadExit(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -280,14 +299,7 @@ async fn worker_uses_same_runtime_and_reclaims_call_receipts() {
                             .await
                             .unwrap();
                         let id = scope.id();
-                        assert!(
-                            host
-                                .status()
-                                .await
-                                .unwrap()
-                                .get(id)
-                                .is_some()
-                        );
+                        assert!(host.status().await.unwrap().get(id).is_some());
                         let object = scope.require(&interface).await.unwrap();
                         let stale = scope.context();
                         assert_eq!(
@@ -300,14 +312,7 @@ async fn worker_uses_same_runtime_and_reclaims_call_receipts() {
                             "shared"
                         );
                         scope.close().await.unwrap();
-                        assert!(
-                            host
-                                .status()
-                                .await
-                                .unwrap()
-                                .get(id)
-                                .is_none()
-                        );
+                        assert!(host.status().await.unwrap().get(id).is_none());
                         assert!(
                             object
                                 .invoke(&stale, "read", vec![])

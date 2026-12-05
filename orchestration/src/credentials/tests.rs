@@ -206,7 +206,9 @@ async fn credentials_cancel_timeout_reap_process_group() {
                         Err(error)
                             if error.kind() == std::io::ErrorKind::NotFound
                                 || error.raw_os_error()
-                                    == Some(nix::errno::Errno::ESRCH as i32) =>
+                                    == Some(
+                                        nix::errno::Errno::ESRCH as i32,
+                                    ) =>
                         {
                             break;
                         }
