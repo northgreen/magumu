@@ -152,6 +152,10 @@ where
     let bridge = components::AgentBridge::mount(&ui, &client).await?;
     startup_stage("bridge", started);
     let mut events = bridge.subscribe();
+    // 订阅后获取首屏快照，覆盖初始化期间已确认的更新。
+    let snapshot = bridge.snapshot().await?;
+    ui.apply_prepared_snapshot(snapshot).await?;
+    startup_stage("snapshot", started);
     let terminal = components::TerminalClient::mount(&ui).await?;
     startup_stage("terminal", started);
     let mut graphics = terminal.subscribe();

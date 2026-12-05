@@ -90,6 +90,10 @@ def scenario(binary, case):
                 else:
                     (root / "release").touch()
                     until(lambda: "MAGUMU" in visible(), "real frame")
+                    if case == "snapshot-gap":
+                        expected = (root / "expected-agent").read_text()
+                        until(lambda: expected in visible(),
+                              "setup change visible without a later event")
                     frame_ms = round((time.monotonic() - started) * 1000)
                     os.write(master, b"STARTUP_INPUT")
                     until(lambda: "STARTUP_INPUT" in visible(), "input rendered")
@@ -108,7 +112,8 @@ def scenario(binary, case):
             os.close(slave)
 
 
-for case in ("cancel", "failure", "initialize-failure", "legacy"):
+cases = ("cancel", "failure", "initialize-failure", "legacy", "snapshot-gap")
+for case in cases:
     scenario(sys.argv[1], case)
 print(
     "PTY PASS: complete setup before input, cancellation, failures, endpoints=0"

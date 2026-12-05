@@ -48,7 +48,7 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
   提交，避免再次把完整快照转换为Value树。旧快照及取消后遗留数据由后台释放，
   对应代码租约保留至实际释放完成。
 - `run_with_setup` 在 Terminal 创建前完成可信 setup，冻结图片、语言及全部提供者，
-  然后进入收键循环；初始化期间没有部分业务首屏或后台模块发布分支。
+  建立业务订阅并回读首屏快照后进入收键循环；初始化期间没有部分业务首屏或后台模块发布分支。
   任意初始化或循环错误都先释放 setup future 和事件任务，再关闭 Desktop 所有权根。
   `tests/startup_lifecycle.rs` 通过真实 PTY 验证输入、取消、失败、旧入口顺序和端点归零
 - `components/terminal/backend.rs` 在实际差异迭代器为空时跳过后端绘制，

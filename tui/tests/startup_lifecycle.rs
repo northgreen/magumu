@@ -1,7 +1,7 @@
 //! 真实 PTY 验证完整装配首屏、初始化取消、错误回收及旧入口顺序。
 use magumu_orchestration::{
-    Application, Command, DemoModel, Error, Journal, Model, Snapshot, Tools,
-    start_in_application,
+    Application, Client, Command, DemoModel, Error, Journal, Model, Snapshot,
+    Tools, start_in_application,
 };
 use magumu_tui::{Bindings, components::DesktopSession};
 use std::{
@@ -57,6 +57,7 @@ async fn setup(
     case: String,
     dropped: Rc<Cell<bool>>,
     completed: Rc<Cell<bool>>,
+    client: Client,
 ) -> magumu_orchestration::Result<()> {
     let _pending = PendingSetup(dropped);
     let mut settings = magumu_tui::configuration::ImageSettings {
@@ -72,6 +73,20 @@ async fn setup(
     std::fs::write(directory.join("setup-started"), "ready").unwrap();
     marker(directory.join("release")).await;
     assert!(!ui.inspect().await?.buffers.is_empty());
+    if case == "snapshot-gap" {
+        // 临时目录名提供本次专属身份；更新发生在初始快照之后、桥接订阅之前。
+        let suffix = directory.file_name().unwrap().to_str().unwrap();
+        let name = format!("gap-{}", suffix.rsplit('-').next().unwrap());
+        client
+            .command(Command::CreateAgent {
+                name: name.clone(),
+                role: "reviewer".into(),
+                model: "demo".into(),
+                workspace: directory.clone(),
+            })
+            .await?;
+        std::fs::write(directory.join("expected-agent"), name).unwrap();
+    }
     completed.set(true);
     if case == "failure" {
         Err(Error::Configuration("startup fixture failure".into()))
@@ -85,6 +100,14 @@ async fn scenario(case: String) {
         PathBuf::from(std::env::var_os("MAGUMU_STARTUP_ROOT").unwrap());
     let application = Application::new();
     application.start().await.unwrap();
+    application
+        .configure_execution(composition_host::ExecutionSettings {
+            workers: 1,
+            cpu_concurrency: 1,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let executor = application.executor();
     let models =
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
@@ -113,7 +136,8 @@ async fn scenario(case: String) {
         let case = case.clone();
         let dropped = dropped.clone();
         let completed = completed.clone();
-        move |ui| setup(ui, directory, case, dropped, completed)
+        let client = client.clone();
+        move |ui| setup(ui, directory, case, dropped, completed, client)
     };
     let run = magumu_tui::run_with_setup(
         client.clone(),
@@ -149,7 +173,7 @@ async fn scenario(case: String) {
             assert!(dropped.get());
             client.snapshot().await.unwrap();
         }
-        "legacy" => {
+        "legacy" | "snapshot-gap" => {
             result.unwrap();
             assert!(completed.get());
         }
