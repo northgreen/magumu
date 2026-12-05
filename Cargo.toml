@@ -96,13 +96,13 @@ git = "https://github.com/Mootikins/figurehead-rs"
 rev = "ba20125c6dde3b263f4d2d40377a6173563098ff"
 
 [profile.dev]
-# 共享 target 控制磁盘占用；开发与测试均不保留调试符号或增量缓存
+# 开发与测试复用crate内增量结果；共享target并关闭调试符号控制磁盘占用。
 debug = 0
-incremental = false
+incremental = true
 
 [profile.test]
 debug = 0
-incremental = false
+incremental = true
 
 # 官方模块在 dlopen 前完整核对冻结映像；仅优化摘要压缩内核，
 # 避免开发包把逐字节强校验放大成秒级启动阻塞。
@@ -113,7 +113,7 @@ opt-level = 3
 opt-level = 3
 
 # 首屏采样命中完整 Schema/契约校验与受管调度；仅优化这些 CPU 内核，
-# 保留所有检查、错误与 owner/回执顺序，并继续关闭 debug/incremental。
+# 保留所有检查、错误与owner/回执顺序，关闭debug并启用增量编译。
 [profile.dev.package.composition_compat]
 opt-level = 1
 

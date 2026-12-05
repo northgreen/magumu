@@ -30,4 +30,7 @@ SQLite连接和能力为LocalSet内Rc资源；各进程使用独立连接。所�
 
 MaintenanceModel和ConditionChecker不继承前台管理权限，显式空tool_allowlist。停用和丢弃future必须停止真实工作，先取消Runner/serve再退役组件。历史闭合前缀由context分支提供；这里的发布记录仅是持久交接，不能在此直接改context投影或提前隐藏原文
 
-测试仅用临时库与脚本模型，不读真实用户库/配置，不调用付费服务。先运行本crate测试与Clippy；`processes.rs`父测试实际执行被ignore的辅助子进程。根Cargo.lock是唯一锁文件，沿用共享target且dev/test不启用debug/incremental
+测试仅用临时库与脚本模型，保持真实用户库、配置和付费服务隔离。
+先运行本crate测试与Clippy；`processes.rs`父测试实际执行被ignore的辅助
+子进程。根Cargo.lock是唯一锁文件，沿用共享target及根dev/test增量配置，
+debug关闭

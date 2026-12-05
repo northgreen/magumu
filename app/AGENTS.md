@@ -115,7 +115,11 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 `tui_startup_stage` 分开记录 Desktop、setup、Terminal、首帧及首输入，
 `official_startup_stage` 和 `native_image_stage` 仅记录阶段、身份、字节数与耗时
 
-`python3 app/tests/pty_components.py`先固定并启动app，再单独编译未知原生模型及面板，验证主请求链、命令、同路径重编译替换、卸载、宿主SHA256与终端恢复。模块fixture复用公开agent/TUI DTO和MessagePack ABI v2，不把模块实现链接到宿主；临时构建清单/目录会清理，复用根target且不开debug/incremental
+`python3 app/tests/pty_components.py`先固定并启动app，再单独编译未知原生
+模型及面板，验证主请求链、命令、同路径重编译替换、卸载、宿主SHA256与
+终端恢复。模块fixture复用公开agent/TUI DTO和MessagePack ABI v2，模块
+实现保持动态装配；临时构建清单与目录会清理。复用根target且关闭debug，
+日常增量编译沿用根profile，夹具独立profile按测量要求配置
 
 PTY组件测试在宿主进程退出后回收app_late_*包的库、depfile、deps和fingerprint，不清理共享依赖；固定宿主hash验收期间不得并行运行会重新链接app的cargo test/build
 
