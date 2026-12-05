@@ -1,6 +1,8 @@
 //! 显式运行的真实 HTTP 工具续接探针，预热与正式样本分列。
 //! 分别记录 Provider 完成 flush 到下一连接 accept、完整正文解析完成。
 //! 该边界覆盖工具、调度、持久化及请求续接，归因需后续阶段事件。
+#[path = "tool_latency_probe/archive.rs"]
+mod archive;
 #[path = "tool_latency_probe/history.rs"]
 mod history;
 #[path = "../../test-support/tool_provider.rs"]
@@ -24,6 +26,7 @@ struct Settings {
     output: PathBuf,
     perf: Option<String>,
     history: String,
+    archive_bytes: usize,
 }
 
 fn count(name: &str, default: usize, min: usize) -> ProbeResult<usize> {
@@ -65,6 +68,7 @@ fn settings() -> ProbeResult<Settings> {
         output: output.keep(),
         perf: std::env::var("MAGUMU_PERF").ok(),
         history: history::prepare()?,
+        archive_bytes: archive::configured_bytes()?,
     })
 }
 
@@ -175,7 +179,8 @@ async fn exercise(
     root: &Path,
     settings: &Settings,
     expected: String,
-) -> ProbeResult<(Vec<Sample>, Snapshot)> {
+    mut archive: Option<&mut archive::Archive>,
+) -> ProbeResult<(Vec<Sample>, Snapshot, Option<usize>)> {
     tool_provider::install(app, root).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -198,8 +203,16 @@ async fn exercise(
     let _registrations = tools
         .builtins_with_attachments(store)
         .map_err(|e| format!("tools.install: {e}"))?;
-    let (journal, snapshot) = Journal::open(&root.join("history.jsonl"))
-        .map_err(|e| format!("journal.open: {e}"))?;
+    let (mut journal, mut snapshot) =
+        Journal::open(&root.join("history.jsonl"))
+            .map_err(|e| format!("journal.open: {e}"))?;
+    if let Some(archive) = archive.as_deref_mut() {
+        archive.seed(&mut snapshot, &mut journal)?;
+        let seed = serde_json::to_vec_pretty(&archive.metadata())
+            .map_err(|e| format!("archive.metadata: {e}"))?;
+        std::fs::write(settings.output.join("archive-seed.json"), seed)
+            .map_err(|e| format!("archive.metadata.write: {e}"))?;
+    }
     let client = start_in_application(
         app.clone(),
         config,
@@ -209,7 +222,21 @@ async fn exercise(
         snapshot,
     )
     .map_err(|e| format!("client.start: {e}"))?;
-    let result = exchange(&client, root, listener, expected, settings).await;
+    let result = async {
+        let startup_bytes = if let Some(archive) = archive.as_deref() {
+            let snapshot = client
+                .snapshot()
+                .await
+                .map_err(|e| format!("archive.startup.snapshot: {e}"))?;
+            Some(archive.verify(&snapshot, "startup")?)
+        } else {
+            None
+        };
+        let (samples, snapshot) =
+            exchange(&client, root, listener, expected, settings).await?;
+        Ok((samples, snapshot, startup_bytes))
+    }
+    .await;
     let shutdown =
         tokio::time::timeout(Duration::from_secs(60), client.shutdown())
             .await
@@ -283,15 +310,18 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
     let file_bytes = expected.len();
     std::fs::write(root.path().join("probe.txt"), &expected)
         .map_err(|e| format!("fixture.write: {e}"))?;
+    let mut archive = archive::Archive::prepare(settings.archive_bytes)?;
+    let _watch = archive.as_ref().map(archive::Archive::watch_requests);
     let app = Application::new();
     app.start().await.map_err(|e| format!("app.start: {e}"))?;
-    let result = exercise(&app, root.path(), settings, expected).await;
+    let result =
+        exercise(&app, root.path(), settings, expected, archive.as_mut()).await;
     tokio::time::timeout(Duration::from_secs(60), app.shutdown())
         .await
         .map_err(|_| "app.shutdown: timeout_60s".to_string())?
         .map_err(|e| format!("app.shutdown: {e}"))?;
     drop(app);
-    let (mut samples, snapshot) = result?;
+    let (mut samples, snapshot, startup_bytes) = result?;
     let (_journal, restored) =
         Journal::open(&root.path().join("history.jsonl"))
             .map_err(|e| format!("journal.reopen: {e}"))?;
@@ -308,7 +338,7 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
     for sample in &mut samples {
         sample.turn_status = "completed";
     }
-    Ok(json!({
+    let mut report = json!({
         "schema": "magumu.http_tool_latency/2", "date": "2026-12-02",
         "history_bytes": settings.history.len(), "file_bytes": file_bytes,
         "journal_final_bytes": journal_bytes,
@@ -337,7 +367,17 @@ async fn run(settings: &Settings) -> ProbeResult<Value> {
         },
         "samples": samples,
         "journal": "reopened_exact_messages", "cleanup": "closed"
-    }))
+    });
+    if let Some(archive) = archive {
+        let mut metadata = archive.metadata();
+        metadata["startup_actual_bytes"] = json!(startup_bytes);
+        metadata["final_actual_bytes"] =
+            json!(archive.verify(&snapshot, "final")?);
+        metadata["reopened_actual_bytes"] =
+            json!(archive.verify(&restored, "reopen")?);
+        report["archive"] = metadata;
+    }
+    Ok(report)
 }
 
 /// 通过显式环境输出目录与 --ignored 单独启用，常规 CI 跳过。
@@ -367,6 +407,11 @@ async fn real_http_tool_latency_probe() {
             "subscriber": "scoped_debug_json"
         }),
     };
+    let mut report = report;
+    if settings.archive_bytes > 0 && report.get("stage").is_some() {
+        report["archive_requested_bytes"] = json!(settings.archive_bytes);
+        report["archive_seed_metadata"] = json!("archive-seed.json");
+    }
     let path = settings.output.join("report.json");
     std::fs::write(&path, serde_json::to_vec_pretty(&report).unwrap())
         .expect("output.write");

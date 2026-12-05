@@ -78,6 +78,7 @@ fn contains_prior(value: &Value, prior: &str) -> bool {
 
 /// 每次真实请求都应保留完整先验；压缩导致变化时明确拒绝样本。
 pub(super) fn verify_request(payload: &Value, prior: &str) -> ProbeResult<()> {
+    super::archive::verify_request(payload)?;
     if prior.is_empty() || contains_prior(&payload["input"], prior) {
         return Ok(());
     }
