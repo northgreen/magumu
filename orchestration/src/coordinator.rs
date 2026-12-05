@@ -382,7 +382,7 @@ pub(crate) struct Engine {
     pub client: Client,
     /// 事件广播发送端。
     pub events: broadcast::Sender<Event>,
-    /// 活动 Run 的控制状态，按 agent ID 索引。
+    /// 活动 Run 的控制状态，按 Run ID 索引。
     pub controls: BTreeMap<Id, Control>,
     /// 等待用户回答的请求，按请求 ID 索引。
     pub answers: BTreeMap<
