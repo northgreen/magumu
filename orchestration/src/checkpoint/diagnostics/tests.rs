@@ -17,6 +17,65 @@ impl Write for Capture {
 
 proptest! {
     #[test]
+    fn diagnostic_switch_accepts_only_exact_one(value in ".{0,16}") {
+        prop_assert_eq!(
+            perf_enabled(Some(std::ffi::OsStr::new(&value))),
+            value == "1",
+        );
+        prop_assert!(!perf_enabled(None));
+        prop_assert!(perf_enabled(Some(std::ffi::OsStr::new("1"))));
+    }
+
+    #[test]
+    fn journal_terminal_timing_reports_only_kind_and_measurement(
+        sequence in any::<u64>(),
+        failed in any::<bool>(),
+    ) {
+        let output = Capture::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_target(false)
+            .with_level(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let timing = Timing::with_enabled(
+                true,
+                sequence,
+                "storage_append",
+            ).unwrap();
+            let error = failed.then(|| Error::Io("secret-path-body".into()));
+            timing.finish("returned", error.as_ref());
+        });
+        let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        prop_assert_eq!(text.lines().count(), 1);
+        for field in text.split_whitespace() {
+            let name = field.split('=').next().unwrap();
+            prop_assert!([
+                "event",
+                "sequence",
+                "phase",
+                "outcome",
+                "error_kind",
+                "monotonic_us",
+                "elapsed_us",
+            ].contains(&name));
+        }
+        let sequence_field = format!("sequence={sequence}");
+        prop_assert!(text.contains(&sequence_field));
+        prop_assert!(text.contains("storage_append"));
+        prop_assert!(text.contains("returned"));
+        prop_assert_eq!(text.contains("error_kind="), failed);
+        if failed {
+            prop_assert!(text.contains(Error::Io(String::new()).kind()));
+        }
+        prop_assert!(!text.contains("secret-path-body"));
+    }
+
+    #[test]
     fn checkpoint_timing_sequence_and_terminal_are_private(
         sequence in any::<u64>()
     ) {
@@ -53,6 +112,17 @@ proptest! {
             < text.find("confirmation_received"));
         prop_assert!(!text.contains("secret-path"));
     }
+}
+
+#[test]
+fn diagnostic_switch_requires_debug_subscriber() {
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(!enabled());
+        assert!(Timing::new(1, "encode").is_none());
+    });
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! 文件与独占锁属于稳定存储权威；agent.journal是可替换的检查点策略门面
+use crate::checkpoint::{Timing, timing_enabled};
 use crate::*;
 #[cfg(test)]
 #[path = "task_fault_tests/mod.rs"]
@@ -54,13 +55,33 @@ impl JournalService {
         snapshot: Snapshot,
     ) -> composition_compat::Result<Result<()>> {
         let journal = self.journal.clone();
+        let dispatch = timing_enabled()
+            .then(|| tracing::dispatcher::get_default(Clone::clone));
         let result = tokio::task::spawn_blocking(move || {
-            let mut storage = journal
-                .lock()
-                .map_err(|_| Error::Io("Journal写入锁损坏".into()))?;
-            storage.journal.append(&snapshot)?;
-            storage.sequence = snapshot.sequence;
-            Ok(())
+            let append = || {
+                let timing = Timing::new(snapshot.sequence, "lock_wait");
+                let result = journal
+                    .lock()
+                    .map_err(|_| Error::Io("Journal写入锁损坏".into()));
+                if let Some(timing) = timing {
+                    timing.finish("returned", result.as_ref().err());
+                }
+                let mut storage = result?;
+                let timing = Timing::new(snapshot.sequence, "storage_append");
+                let result = storage.journal.append(&snapshot);
+                if let Some(timing) = timing {
+                    timing.finish("returned", result.as_ref().err());
+                }
+                result?;
+                storage.sequence = snapshot.sequence;
+                Ok(())
+            };
+            match dispatch {
+                Some(dispatch) => {
+                    tracing::dispatcher::with_default(&dispatch, append)
+                }
+                None => append(),
+            }
         })
         .await
         .map_err(|error| Error::Io(error.to_string()))
@@ -177,6 +198,7 @@ impl JournalClient {
             return self.append_cleanup(snapshot).await;
         }
         let cancellation = self.application.cancellation();
+        let timing = Timing::new(snapshot.sequence, "prepare_scope");
         // 取消必须覆盖整个发现/建Scope阶段，不能只在第一个await之前检查。
         // 此阶段尚未调用策略，可以安全地把同一检查点交给清理上下文。
         let prepared = tokio::select! {
@@ -184,6 +206,16 @@ impl JournalClient {
             _ = cancellation.cancelled() => None,
             result = self.prepare_append() => Some(result),
         };
+        if let Some(timing) = timing {
+            let error =
+                prepared.as_ref().and_then(|result| result.as_ref().err());
+            let outcome = if cancellation.is_cancelled() || prepared.is_none() {
+                "cancelled"
+            } else {
+                "returned"
+            };
+            timing.finish(outcome, error);
+        }
         let prepared = match prepared {
             Some(Ok(prepared)) if !cancellation.is_cancelled() => prepared,
             Some(Err(error)) if !cancellation.is_cancelled() => {
@@ -191,7 +223,12 @@ impl JournalClient {
             }
             other => {
                 if let Some(Ok((_, _, scope))) = other {
-                    scope.close().await.map_err(bridge)?;
+                    let timing = Timing::new(snapshot.sequence, "scope_close");
+                    let result = scope.close().await.map_err(bridge);
+                    if let Some(timing) = timing {
+                        timing.finish("returned", result.as_ref().err());
+                    }
+                    result?;
                 }
                 return self.append_cleanup(snapshot).await;
             }
@@ -200,8 +237,25 @@ impl JournalClient {
         let client = JournalServiceClient::new(object, scope.context())
             .map_err(bridge)?;
         // 从这里起append已提交给core；即使根取消也必须排空原调用，禁止重放。
-        let result = client.append(snapshot.clone()).await.map_err(bridge);
+        let timing = Timing::new(snapshot.sequence, "snapshot_clone");
+        let cloned = snapshot.clone();
+        if let Some(timing) = timing {
+            timing.finish("returned", None);
+        }
+        let timing = Timing::new(snapshot.sequence, "component_call");
+        let result = client.append(cloned).await.map_err(bridge);
+        if let Some(timing) = timing {
+            let error = match &result {
+                Ok(result) => result.as_ref().err(),
+                Err(error) => Some(error),
+            };
+            timing.finish("returned", error);
+        }
+        let timing = Timing::new(snapshot.sequence, "scope_close");
         let cleanup = scope.close().await.map_err(bridge);
+        if let Some(timing) = timing {
+            timing.finish("returned", cleanup.as_ref().err());
+        }
         drop(client);
         drop(lease);
         result?.and(cleanup)

@@ -1,16 +1,20 @@
-//! 私有检查点观测；append_wall包含编码、组件调用和IO的完整等待。
+//! 私有检查点观测；所有阶段均为inclusive，嵌套耗时不可相加。
+//! append_wall包含编码、组件调用和IO的完整等待。
 use crate::{Error, runner::WorkerEvent};
 use std::{sync::OnceLock, time::Instant};
 
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     tracing::enabled!(tracing::Level::DEBUG)
-        && std::env::var_os("MAGUMU_PERF").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
+        && perf_enabled(std::env::var_os("MAGUMU_PERF").as_deref())
 }
 
-pub(super) struct Timing {
+fn perf_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value == Some(std::ffi::OsStr::new("1"))
+}
+
+pub(crate) struct Timing {
     sequence: u64,
     started: Instant,
     phase: &'static str,
@@ -19,7 +23,7 @@ pub(super) struct Timing {
 }
 
 impl Timing {
-    pub(super) fn new(sequence: u64, phase: &'static str) -> Option<Self> {
+    pub(crate) fn new(sequence: u64, phase: &'static str) -> Option<Self> {
         Self::with_enabled(enabled(), sequence, phase)
     }
 
@@ -64,7 +68,7 @@ impl Timing {
         );
     }
 
-    pub(super) fn finish(
+    pub(crate) fn finish(
         mut self,
         outcome: &'static str,
         error: Option<&Error>,

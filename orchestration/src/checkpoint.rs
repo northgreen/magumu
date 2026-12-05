@@ -3,7 +3,8 @@ use crate::coordinator::{Engine, Input};
 use crate::*;
 use tokio::sync::{mpsc, oneshot};
 mod diagnostics;
-use diagnostics::Timing;
+pub(crate) use diagnostics::Timing;
+pub(crate) use diagnostics::enabled as timing_enabled;
 pub(crate) use diagnostics::gate as observe_gate;
 #[cfg(test)]
 mod tests;

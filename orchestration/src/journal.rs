@@ -2,6 +2,7 @@
 //!
 //! 恢复只接受完整行，末尾撕裂可截去，已提交行损坏必须报错。
 //! 未完成Run恢复为中断；不能仅凭恢复到某个任务状态就重执行文件写入或进程
+use crate::checkpoint::Timing;
 use crate::{Result, RunState, Snapshot, TaskState};
 use std::{
     fs::{File, OpenOptions},
@@ -218,7 +219,7 @@ impl Journal {
         }
         let file = self.file.as_mut().expect("checked file journal");
         write_snapshot(&mut *file, snapshot)?;
-        file.sync_data()?;
+        measure(snapshot.sequence, "sync_data", || Ok(file.sync_data()?))?;
         if self.baseline_bytes == 0 {
             self.baseline_bytes = file.metadata()?.len();
         } else {
@@ -238,7 +239,7 @@ impl Journal {
         }
         let mut file = options.open(&temporary)?;
         write_snapshot(&mut file, snapshot)?;
-        file.sync_all()?;
+        measure(snapshot.sequence, "sync_all", || Ok(file.sync_all()?))?;
         drop(file);
         self.file.take();
         std::fs::rename(&temporary, path)?;
@@ -257,11 +258,29 @@ impl Journal {
 /// JSON转义会把长正文切成大量小片段；合并写入，避免每个换行一次系统调用。
 /// 显式flush后调用者才能sync文件并确认检查点，不能依赖Drop忽略写入错误。
 fn write_snapshot(writer: impl Write, snapshot: &Snapshot) -> Result<()> {
-    let mut writer = BufWriter::new(writer);
-    serde_json::to_writer(&mut writer, snapshot)?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    Ok(())
+    // BufWriter在编码时也可能写入；write_flush包含encode，耗时不可相加。
+    measure(snapshot.sequence, "write_flush", || {
+        let mut writer = BufWriter::new(writer);
+        measure(snapshot.sequence, "encode", || {
+            Ok(serde_json::to_writer(&mut writer, snapshot)?)
+        })?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+        Ok(())
+    })
+}
+
+fn measure<T>(
+    sequence: u64,
+    phase: &'static str,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let timing = Timing::new(sequence, phase);
+    let result = operation();
+    if let Some(timing) = timing {
+        timing.finish("returned", result.as_ref().err());
+    }
+    result
 }
 
 #[cfg(test)]
@@ -271,6 +290,50 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn small_records_keep_exact_bytes_and_recover(
+            content in "[a-z\"\\\\\n中]{0,128}",
+            sequence in 1u64..1000,
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("session.jsonl");
+            let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+            snapshot.sequence = sequence;
+            snapshot.notices.push(content);
+            let mut expected = serde_json::to_vec(&snapshot).unwrap();
+            expected.push(b'\n');
+            journal.checkpoint(&snapshot).unwrap();
+            prop_assert_eq!(std::fs::read(&path).unwrap(), expected.clone());
+            journal.append(&snapshot).unwrap();
+            let appended = [expected.as_slice(), expected.as_slice()].concat();
+            prop_assert_eq!(std::fs::read(&path).unwrap(), appended);
+            drop(journal);
+            let (_, restored) = Journal::open(&path).unwrap();
+            prop_assert_eq!(restored.sequence, sequence);
+            prop_assert_eq!(restored.notices, snapshot.notices);
+        }
+
+        #[test]
+        fn measured_write_preserves_flush_and_write_failures(
+            content in "[a-z\"\\\\\n中]{0,128}",
+            fail_flush in any::<bool>(),
+        ) {
+            let mut snapshot = Snapshot::default();
+            snapshot.notices.push(content);
+            let mut writer = ObservedWriter {
+                fail_flush,
+                fail_write: !fail_flush,
+                ..ObservedWriter::default()
+            };
+            let error = write_snapshot(&mut writer, &snapshot).unwrap_err();
+            prop_assert!(matches!(error, crate::Error::Io(_)));
+            if fail_flush {
+                let mut expected = serde_json::to_vec(&snapshot).unwrap();
+                expected.push(b'\n');
+                prop_assert_eq!(writer.bytes, expected);
+            }
+        }
 
         #[test]
         fn growth_budget_excludes_large_baseline_and_recovers_latest(
@@ -368,9 +431,13 @@ mod tests {
         bytes: Vec<u8>,
         writes: usize,
         fail_flush: bool,
+        fail_write: bool,
     }
     impl Write for ObservedWriter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.fail_write {
+                return Err(std::io::Error::other("write failed"));
+            }
             self.writes += 1;
             self.bytes.extend_from_slice(bytes);
             Ok(bytes.len())
