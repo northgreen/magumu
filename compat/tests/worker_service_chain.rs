@@ -63,112 +63,7 @@ async fn provider(
 ) -> composition_core::Component {
     let value = builder
         .execute(domain.dispatcher(), move |executor| {
-            Box::pin(async move {
-                let factory = executor.clone();
-                let endpoint = executor.endpoint(move |owner, _| {
-                    let (executor, evidence) =
-                        (factory.clone(), evidence.clone());
-                    Box::pin(async move {
-                        let expected_thread = executor.owner_thread();
-                        let called = evidence.clone();
-                        let endpoint =
-                            executor.endpoint(move |caller, value| {
-                                let evidence = called.clone();
-                                Box::pin(async move {
-                                    assert_eq!(
-                                        std::thread::current().id(),
-                                        expected_thread
-                                    );
-                                    evidence
-                                        .calls
-                                        .fetch_add(1, Ordering::SeqCst);
-                                    let Value::Integer(step) = value else {
-                                        return Err(Error::ValueType("step"));
-                                    };
-                                    if step == 0 {
-                                        return Ok(Effect::read(
-                                            Value::Integer(42),
-                                        ));
-                                    }
-                                    let next = if name == A {
-                                        evidence.entered.notify_one();
-                                        evidence.release.notified().await;
-                                        // 新Tokio任务没有私有调用链，公开in_context也只投影上下文。
-                                        let spawned = caller.clone();
-                                        let result = tokio::task::spawn_local(
-                                            async move {
-                                                in_context(
-                                                    spawned.clone(),
-                                                    spawned.call(
-                                                        B,
-                                                        Value::Integer(0),
-                                                    ),
-                                                )
-                                                .await
-                                            },
-                                        )
-                                        .await
-                                        .unwrap();
-                                        assert_eq!(
-                                            result.unwrap_err(),
-                                            Error::Closed
-                                        );
-                                        evidence
-                                            .spawned_root_rejected
-                                            .fetch_add(1, Ordering::SeqCst);
-                                        B
-                                    } else {
-                                        A
-                                    };
-                                    let value = caller
-                                        .call(next, Value::Integer(step - 1))
-                                        .await?;
-                                    Ok(Effect::new(
-                                        value,
-                                        Box::new(move |cleanup| {
-                                            Box::pin(async move {
-                                                assert!(cleanup.is_cleanup());
-                                                cleanup
-                                                    .call(A, Value::Integer(0))
-                                                    .await?;
-                                                assert_eq!(
-                                                    std::thread::current().id(),
-                                                    expected_thread
-                                                );
-                                                evidence.call_undos.fetch_add(
-                                                    1,
-                                                    Ordering::SeqCst,
-                                                );
-                                                Ok(())
-                                            })
-                                        }),
-                                    ))
-                                })
-                            })?;
-                        *evidence.endpoint.lock().unwrap() =
-                            Some(endpoint.clone());
-                        owner.provide(name, endpoint).await?;
-                        Ok(Effect::new(
-                            Value::Null,
-                            Box::new(move |cleanup| {
-                                Box::pin(async move {
-                                    assert!(cleanup.is_cleanup());
-                                    tokio::task::yield_now().await;
-                                    assert_eq!(
-                                        std::thread::current().id(),
-                                        expected_thread
-                                    );
-                                    evidence
-                                        .provider_undos
-                                        .fetch_add(1, Ordering::SeqCst);
-                                    Ok(())
-                                })
-                            }),
-                        ))
-                    })
-                })?;
-                Ok(Effect::read(Value::Handle(endpoint)))
-            })
+            Box::pin(provider_factory(executor, name, evidence))
         })
         .await
         .unwrap();
@@ -179,6 +74,122 @@ async fn provider(
         )
         .unwrap()
 }
+// 在所属执行域登记服务工厂。
+async fn provider_factory(
+    executor: LocalExecutor,
+    name: &'static str,
+    evidence: Evidence,
+) -> Result<Effect> {
+    let factory = executor.clone();
+    let endpoint = executor.endpoint(move |owner, _| {
+        Box::pin(activate_provider(
+            factory.clone(),
+            owner,
+            name,
+            evidence.clone(),
+        ))
+    })?;
+    Ok(Effect::read(Value::Handle(endpoint)))
+}
+
+// 发布服务端点并绑定提供者清理责任。
+async fn activate_provider(
+    executor: LocalExecutor,
+    owner: GuestContext,
+    name: &'static str,
+    evidence: Evidence,
+) -> Result<Effect> {
+    let expected_thread = executor.owner_thread();
+    let called = evidence.clone();
+    let endpoint = executor.endpoint(move |caller, value| {
+        Box::pin(handle_service_call(
+            caller,
+            value,
+            name,
+            expected_thread,
+            called.clone(),
+        ))
+    })?;
+    *evidence.endpoint.lock().unwrap() = Some(endpoint.clone());
+    owner.provide(name, endpoint).await?;
+    Ok(Effect::new(
+        Value::Null,
+        Box::new(move |cleanup| {
+            Box::pin(cleanup_provider(cleanup, expected_thread, evidence))
+        }),
+    ))
+}
+
+// 递归服务调用保留线程身份、调用链和逆操作。
+async fn handle_service_call(
+    caller: GuestContext,
+    value: Value,
+    name: &'static str,
+    expected_thread: std::thread::ThreadId,
+    evidence: Evidence,
+) -> Result<Effect> {
+    assert_eq!(std::thread::current().id(), expected_thread);
+    evidence.calls.fetch_add(1, Ordering::SeqCst);
+    let Value::Integer(step) = value else {
+        return Err(Error::ValueType("step"));
+    };
+    if step == 0 {
+        return Ok(Effect::read(Value::Integer(42)));
+    }
+    let next = if name == A {
+        evidence.entered.notify_one();
+        evidence.release.notified().await;
+        assert_spawned_root_rejected(caller.clone()).await;
+        evidence
+            .spawned_root_rejected
+            .fetch_add(1, Ordering::SeqCst);
+        B
+    } else {
+        A
+    };
+    let value = caller.call(next, Value::Integer(step - 1)).await?;
+    Ok(Effect::new(
+        value,
+        Box::new(move |cleanup| {
+            Box::pin(cleanup_call(cleanup, expected_thread, evidence))
+        }),
+    ))
+}
+
+// 新Tokio任务的公开上下文投影保持新根拒绝。
+async fn assert_spawned_root_rejected(spawned: GuestContext) {
+    let result = tokio::task::spawn_local(async move {
+        in_context(spawned.clone(), spawned.call(B, Value::Integer(0))).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap_err(), Error::Closed);
+}
+
+async fn cleanup_call(
+    cleanup: GuestContext,
+    expected_thread: std::thread::ThreadId,
+    evidence: Evidence,
+) -> Result<()> {
+    assert!(cleanup.is_cleanup());
+    cleanup.call(A, Value::Integer(0)).await?;
+    assert_eq!(std::thread::current().id(), expected_thread);
+    evidence.call_undos.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+async fn cleanup_provider(
+    cleanup: GuestContext,
+    expected_thread: std::thread::ThreadId,
+    evidence: Evidence,
+) -> Result<()> {
+    assert!(cleanup.is_cleanup());
+    tokio::task::yield_now().await;
+    assert_eq!(std::thread::current().id(), expected_thread);
+    evidence.provider_undos.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
 #[tokio::test]
 async fn stopping_service_roots_preserves_accepted_a_b_a_chain_and_cleanup() {
     tokio::task::LocalSet::new()

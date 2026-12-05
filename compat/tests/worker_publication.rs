@@ -96,84 +96,9 @@ async fn provider(
 ) -> composition_core::Component {
     let value = builder
         .execute(domain.dispatcher(), move |executor| {
-            Box::pin(async move {
-                assert_eq!(std::thread::current().id(), domain.thread_id());
-                let factory = executor.clone();
-                let endpoint = executor.endpoint(move |context, _| {
-                    let executor = factory.clone();
-                    let evidence = evidence.clone();
-                    Box::pin(async move {
-                        let owner_thread = executor.owner_thread();
-                        assert_eq!(std::thread::current().id(), owner_thread);
-                        evidence.activated.fetch_add(1, Ordering::SeqCst);
-                        let identity = context.identity();
-                        let called = evidence.clone();
-                        context
-                            .provide(
-                                SERVICE,
-                                executor.endpoint(move |_, _| {
-                                    let called = called.clone();
-                                    Box::pin(async move {
-                                        assert_eq!(
-                                            std::thread::current().id(),
-                                            owner_thread
-                                        );
-                                        if gated {
-                                            called.entered.notify_one();
-                                            called.release.notified().await;
-                                        }
-                                        Ok(Effect::new(
-                                            Value::List(vec![
-                                                Value::Integer(version),
-                                                Value::Unsigned(identity.epoch),
-                                            ]),
-                                            Box::new(move |context| {
-                                                Box::pin(async move {
-                                                    assert!(
-                                                        context.is_cleanup()
-                                                    );
-                                                    tokio::task::yield_now()
-                                                        .await;
-                                                    assert_eq!(
-                                                        std::thread::current()
-                                                            .id(),
-                                                        owner_thread
-                                                    );
-                                                    called
-                                                        .call_undos
-                                                        .fetch_add(
-                                                            1,
-                                                            Ordering::SeqCst,
-                                                        );
-                                                    Ok(())
-                                                })
-                                            }),
-                                        ))
-                                    })
-                                })?,
-                            )
-                            .await?;
-                        Ok(Effect::new(
-                            Value::Null,
-                            Box::new(move |context| {
-                                Box::pin(async move {
-                                    assert!(context.is_cleanup());
-                                    tokio::task::yield_now().await;
-                                    assert_eq!(
-                                        std::thread::current().id(),
-                                        owner_thread
-                                    );
-                                    evidence
-                                        .cleaned
-                                        .fetch_add(1, Ordering::SeqCst);
-                                    Ok(())
-                                })
-                            }),
-                        ))
-                    })
-                })?;
-                Ok(Effect::read(Value::Handle(endpoint)))
-            })
+            Box::pin(provider_factory(
+                executor, domain, version, gated, evidence,
+            ))
         })
         .await
         .unwrap();
@@ -184,6 +109,108 @@ async fn provider(
         )
         .unwrap()
 }
+// 在目标worker登记提供者工厂并核对执行域。
+async fn provider_factory(
+    executor: LocalExecutor,
+    domain: WorkerDomain,
+    version: i64,
+    gated: bool,
+    evidence: Evidence,
+) -> Result<Effect> {
+    assert_eq!(std::thread::current().id(), domain.thread_id());
+    let factory = executor.clone();
+    let endpoint = executor.endpoint(move |context, _| {
+        Box::pin(activate_provider(
+            factory.clone(),
+            context,
+            version,
+            gated,
+            evidence.clone(),
+        ))
+    })?;
+    Ok(Effect::read(Value::Handle(endpoint)))
+}
+
+// 发布携带原代次身份的服务并绑定提供者清理。
+async fn activate_provider(
+    executor: LocalExecutor,
+    context: GuestContext,
+    version: i64,
+    gated: bool,
+    evidence: Evidence,
+) -> Result<Effect> {
+    let owner_thread = executor.owner_thread();
+    assert_eq!(std::thread::current().id(), owner_thread);
+    evidence.activated.fetch_add(1, Ordering::SeqCst);
+    let identity = context.identity();
+    let called = evidence.clone();
+    context
+        .provide(
+            SERVICE,
+            executor.endpoint(move |_, _| {
+                Box::pin(handle_service_call(
+                    version,
+                    identity.epoch,
+                    gated,
+                    owner_thread,
+                    called.clone(),
+                ))
+            })?,
+        )
+        .await?;
+    Ok(Effect::new(
+        Value::Null,
+        Box::new(move |context| {
+            Box::pin(cleanup_provider(context, owner_thread, evidence))
+        }),
+    ))
+}
+
+// 等待受控调用放行，返回版本与代次并绑定调用清理。
+async fn handle_service_call(
+    version: i64,
+    epoch: u64,
+    gated: bool,
+    owner_thread: std::thread::ThreadId,
+    called: Evidence,
+) -> Result<Effect> {
+    assert_eq!(std::thread::current().id(), owner_thread);
+    if gated {
+        called.entered.notify_one();
+        called.release.notified().await;
+    }
+    Ok(Effect::new(
+        Value::List(vec![Value::Integer(version), Value::Unsigned(epoch)]),
+        Box::new(move |context| {
+            Box::pin(cleanup_call(context, owner_thread, called))
+        }),
+    ))
+}
+
+async fn cleanup_call(
+    context: GuestContext,
+    owner_thread: std::thread::ThreadId,
+    called: Evidence,
+) -> Result<()> {
+    assert!(context.is_cleanup());
+    tokio::task::yield_now().await;
+    assert_eq!(std::thread::current().id(), owner_thread);
+    called.call_undos.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+async fn cleanup_provider(
+    context: GuestContext,
+    owner_thread: std::thread::ThreadId,
+    evidence: Evidence,
+) -> Result<()> {
+    assert!(context.is_cleanup());
+    tokio::task::yield_now().await;
+    assert_eq!(std::thread::current().id(), owner_thread);
+    evidence.cleaned.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
 fn change(
     key: composition_core::ServiceKey,
     old: BindingId,
@@ -200,10 +227,11 @@ fn result(value: Value, version: i64, epoch: u64) {
     let Value::List(values) = value else {
         panic!("versioned result expected")
     };
-    assert!(
-        matches!(values.as_slice(), [Value::Integer(actual), Value::Unsigned(actual_epoch)]
-        if *actual == version && *actual_epoch == epoch)
-    );
+    assert!(matches!(
+        values.as_slice(),
+        [Value::Integer(actual), Value::Unsigned(actual_epoch)]
+            if *actual == version && *actual_epoch == epoch
+    ));
 }
 #[tokio::test]
 async fn cross_worker_cutover_preserves_old_inflight_generation_and_undo_affinity()
