@@ -66,27 +66,12 @@ impl Definition {
         if let Some(compiled) = crate::compilation::find(&id, &fingerprint) {
             return Ok(compiled);
         }
-        documentation::check_structure(&id, &json)?;
-        let patterns = jsonschema::PatternCache::new();
-        let validator = jsonschema::draft7::options()
-            .should_validate_formats(true)
-            .with_pattern_cache(patterns.clone())
-            .build(&json)
-            .map_err(|_| {
-                Error::at(
-                    ErrorKind::InvalidSchema,
-                    &id,
-                    "",
-                    "schema-compilation",
-                )
-            })?;
-        documentation::check_examples(&id, &json, patterns)?;
-        let compiled = CompiledDefinition {
-            id,
-            schema: Arc::new(json),
-            validator: Arc::new(validator),
-            fingerprint,
-        };
+        let compiled = crate::startup_compilation::compile(
+            &id,
+            &fingerprint,
+            bytes.len(),
+            || compile_schema(id.clone(), json, fingerprint.clone()),
+        )?;
         crate::compilation::insert(bytes.len(), &compiled);
         Ok(compiled)
     }
@@ -95,16 +80,21 @@ impl Definition {
 /// 通过注册检查的不可变定义；可在多个快照中共享编译结果。
 #[derive(Clone)]
 pub struct CompiledDefinition {
-    id: String,
+    pub(super) id: String,
+    pub(super) program: Arc<CompiledSchema>,
+}
+
+/// 与定义身份无关的完整、受检 Schema 及其纯校验程序。
+pub(super) struct CompiledSchema {
     schema: Arc<Value>,
-    validator: Arc<jsonschema::Validator>,
-    fingerprint: String,
+    validator: jsonschema::Validator,
+    pub(super) fingerprint: String,
 }
 impl CompiledDefinition {
     /// 从当前冻结Schema取得文件层合成策略，不重新编译或复制整个Schema。
     pub fn merge_policy(&self) -> crate::MergePolicy {
         crate::MergePolicy {
-            schema: self.schema.clone(),
+            schema: self.program.schema.clone(),
         }
     }
     /// 返回声明名称，不含配置实例值。
@@ -113,15 +103,15 @@ impl CompiledDefinition {
     }
     /// 同一声明的内容指纹包含文档，改变说明也会使导出缓存失效。
     pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
+        &self.program.fingerprint
     }
     /// 原始Schema供离线导出和文档视图使用，不导出当前配置值。
     pub fn schema(&self) -> &Value {
-        &self.schema
+        &self.program.schema
     }
     /// 校验实例，错误只包含指针和约束位置，不格式化原始值。
     pub fn validate(&self, value: &Value) -> Result<()> {
-        if let Some(error) = self.validator.iter_errors(value).next() {
+        if let Some(error) = self.program.validator.iter_errors(value).next() {
             let mut pointer = error.instance_path().to_string();
             // additionalProperties 的实例位置是父对象，文本诊断应指向实际未知键。
             if let jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } =
@@ -163,4 +153,30 @@ impl CompiledDefinition {
             Error::at(ErrorKind::InvalidValue, &self.id, "", "typed-decode")
         })
     }
+}
+
+/// 冷编译完整 Schema，成功检查说明、默认值与示例后才发布纯程序。
+fn compile_schema(
+    id: String,
+    json: Value,
+    fingerprint: String,
+) -> Result<CompiledDefinition> {
+    documentation::check_structure(&id, &json)?;
+    let patterns = jsonschema::PatternCache::new();
+    let validator = jsonschema::draft7::options()
+        .should_validate_formats(true)
+        .with_pattern_cache(patterns.clone())
+        .build(&json)
+        .map_err(|_| {
+            Error::at(ErrorKind::InvalidSchema, &id, "", "schema-compilation")
+        })?;
+    documentation::check_examples(&id, &json, patterns)?;
+    Ok(CompiledDefinition {
+        id,
+        program: Arc::new(CompiledSchema {
+            schema: Arc::new(json),
+            validator,
+            fingerprint,
+        }),
+    })
 }

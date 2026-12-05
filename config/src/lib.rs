@@ -5,6 +5,8 @@
 mod binding;
 mod compilation;
 pub use compilation::CompilationScope;
+mod startup_compilation;
+pub use startup_compilation::StartupCompilationScope;
 mod document;
 mod documentation;
 /// Serde 与严格 JSON 的递归重复键边界。

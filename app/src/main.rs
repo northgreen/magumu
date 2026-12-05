@@ -13,6 +13,7 @@ use magumu_orchestration::*;
 mod components;
 mod logging;
 mod presentation;
+mod startup_timing;
 use magumu_tui::project_trust::Decision;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
@@ -384,6 +385,9 @@ fn print_help() {
 
 /// 装配前的用户目录、项目信任与冻结配置
 struct Startup {
+    timings: startup_timing::StartupTiming,
+    compilation:
+        std::cell::RefCell<Option<composition_config::StartupCompilationScope>>,
     directories: UserDirectories,
     bindings: magumu_tui::Bindings,
     project: ProjectScope,
@@ -441,6 +445,7 @@ impl Startup {
                 &review.changes,
             )?
         };
+        let timings = startup_timing::StartupTiming::new();
         let trust_project = decision != Decision::Restricted;
         review.bind_persistent(decision == Decision::Remember);
         if cli.review_project && !trust_project {
@@ -469,7 +474,11 @@ impl Startup {
             project_trusted: trust_project,
         };
         let compilation = composition_config::CompilationScope::enter();
+        let startup_compilation =
+            composition_config::StartupCompilationScope::enter();
+        timings.record("trust.sources_verified");
         let loaded = sources::load_config(&selection)?;
+        timings.record("configuration.sources_loaded");
         if trust_project {
             review.verify(&project)?;
         }
@@ -479,6 +488,7 @@ impl Startup {
             .compile()?
             .validate(&loaded.document)
             .map_err(|error| Error::Configuration(error.to_string()))?;
+        timings.record("configuration.catalog_validated");
         drop(compilation);
         if cli.config_sources {
             println!(
@@ -490,6 +500,8 @@ impl Startup {
             }
         }
         Ok(Some(Self {
+            timings,
+            compilation: std::cell::RefCell::new(Some(startup_compilation)),
             directories,
             bindings,
             project,
@@ -536,6 +548,8 @@ impl Startup {
             diagnostics_enabled = diagnostics.directory.is_some(),
             "应用启动"
         );
+        self.timings.diagnostics_ready();
+        self.timings.record("diagnostics.ready");
         Ok(diagnostics)
     }
 }
@@ -662,8 +676,10 @@ async fn install_runtime(
         .start()
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
+    startup.timings.record("application.started");
     let configuration =
         configuration::install(application, &startup.loaded.document).await?;
+    startup.timings.record("configuration.registered");
     let document_settings = configuration.documents().await?;
     let Some((reader, instructions)) = install_instruction_sources(
         application,
@@ -676,6 +692,7 @@ async fn install_runtime(
     else {
         return Ok(None);
     };
+    startup.timings.record("instructions.installed");
     let model_prompts = sources::model_prompts::ModelPrompts::new(
         startup.directories.config.clone(),
         startup.project.clone(),
@@ -719,6 +736,7 @@ async fn install_runtime(
     )
     .await?;
     sources::prompts::service::install(application, prompts).await?;
+    startup.timings.record("skills_and_prompts.installed");
     let localization = configuration.localization().await?;
     sources::context::install_with_runtime(
         application,
@@ -730,12 +748,15 @@ async fn install_runtime(
     let mut config = configuration
         .bootstrap(startup.loaded.config.clone())
         .await?;
-        config.agent.runtime_time.get_or_insert(runtime_time);
-        config.validate()?;
-        application
-            .configure_execution(config.execution.clone())
-            .await
-            .map_err(|error| Error::Configuration(error.to_string()))?;
+    // 值仍逐次验证；配置Reader就绪后释放跨线程编译批次的缓存强引用。
+    drop(startup.compilation.borrow_mut().take());
+    startup.timings.record("configuration.bootstrapped");
+    config.agent.runtime_time.get_or_insert(runtime_time);
+    config.validate()?;
+    application
+        .configure_execution(config.execution.clone())
+        .await
+        .map_err(|error| Error::Configuration(error.to_string()))?;
     if cli.external_agent.is_some() && cli.requested_model.is_some() {
         return Err(Error::Configuration(
             "外部Agent的模型由其会话管理，不能使用--model".into(),
@@ -753,6 +774,7 @@ async fn install_runtime(
             Some(tooling) => tooling,
             None => return Ok(None),
         };
+    startup.timings.record("tooling_and_providers.installed");
     let mcp_settings = configuration.mcp().await?;
     Ok(Some(ToolRuntime {
         config,
@@ -1099,6 +1121,7 @@ async fn start_agent_runtime(
         snapshot,
     )
     .await?;
+    startup.timings.record("agents.ready");
     Ok(Running {
         client,
         background,

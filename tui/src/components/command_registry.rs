@@ -9,6 +9,11 @@ use magumu_orchestration::{Application, Error, Result};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
+mod batch;
+#[cfg(test)]
+mod batch_tests;
+mod entries;
+pub use batch::Registration;
 mod completer;
 pub use completer::{
     ArgumentCompleter, ArgumentCompleterClient, CompleteArgument,
@@ -93,6 +98,19 @@ pub struct CommandControl {
 }
 #[component_interface(namespace = "ui", name = "command_control", version = 3)]
 impl CommandControl {
+    /// 原子登记同owner可信命令批次；完整校验后统一通知，回执精确撤回原代次。
+    pub async fn register_batch(
+        &self,
+        caller: GuestContext,
+        registrations: Vec<Registration>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        typed_registration(
+            self.registry
+                .clone()
+                .register_batch(caller, registrations, true, true)
+                .await?,
+        )
+    }
     /// 撤回调用 owner 的动态命令；其他 owner 的注册保持原样。
     pub async fn unregister(
         &self,
@@ -249,6 +267,13 @@ mod contract_tests {
             .methods
             .insert("register_completed".into(), completed);
         control.methods.insert(
+            "register_batch".into(),
+            Method {
+                arguments: vec![Vec::<Registration>::shape(&mut control.types)],
+                output: Shape::Null,
+            },
+        );
+        control.methods.insert(
             "unregister".into(),
             Method {
                 arguments: vec![Shape::String],
@@ -324,7 +349,7 @@ mod contract_tests {
                 let registry = Registry {
                     desktop: RefCell::new(None),
                     entries:
-                        crate::components::registrations::Registrations::from(
+                        entries::Entries::from(
                             BTreeMap::from([(
                                 "/spoof".into(),
                                 Entry {
@@ -404,26 +429,23 @@ mod contract_tests {
                 let (changes, _) = tokio::sync::watch::channel(0);
                 let registry = Rc::new(Registry {
                     desktop: RefCell::new(None),
-                    entries:
-                        crate::components::registrations::Registrations::from(
-                            BTreeMap::from([(
-                                "/late".into(),
-                                Entry {
-                                    spec: SlashCommand {
-                                        name: "/late".into(),
-                                        usage: String::new(),
-                                        syntax: Default::default(),
-                                        description: "迟到回调".into(),
-                                        shortcut: None,
-                                        generation: 1,
-                                    },
-                                    owner: owner.core_owner(),
-                                    callback,
-                                    completer: None,
-                                    trusted: false,
-                                },
-                            )]),
-                        ),
+                    entries: entries::Entries::from(BTreeMap::from([(
+                        "/late".into(),
+                        Entry {
+                            spec: SlashCommand {
+                                name: "/late".into(),
+                                usage: String::new(),
+                                syntax: Default::default(),
+                                description: "迟到回调".into(),
+                                shortcut: None,
+                                generation: 1,
+                            },
+                            owner: owner.core_owner(),
+                            callback,
+                            completer: None,
+                            trusted: false,
+                        },
+                    )])),
                     next: std::cell::Cell::new(2),
                     runtime: app.runtime(),
                     changes,
@@ -483,11 +505,6 @@ struct Entry {
     callback: Object,
     completer: Option<Object>,
     trusted: bool,
-}
-impl super::registrations::OwnedRegistration for Entry {
-    fn identity(&self) -> composition_core::BindingId {
-        self.owner.identity()
-    }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -564,7 +581,7 @@ mod execution_layout_tests {
 }
 struct Registry {
     desktop: RefCell<Option<super::control::ControlClient>>,
-    entries: super::registrations::Registrations<String, Entry>,
+    entries: entries::Entries,
     next: std::cell::Cell<u64>,
     runtime: composition_core::Runtime,
     changes: tokio::sync::watch::Sender<u64>,
@@ -705,7 +722,7 @@ impl Registry {
     async fn register(
         self: Rc<Self>,
         caller: GuestContext,
-        mut spec: SlashCommand,
+        spec: SlashCommand,
         callback: Object,
         completer: Option<Object>,
         trusted: bool,
@@ -713,147 +730,17 @@ impl Registry {
         if self.entries.borrow().len() >= 256 {
             return Err(foreign("命令目录最多256项"));
         }
-        validate(&spec).map_err(foreign)?;
-        if let Some(completer) = &completer
-            && (completer.fingerprint()
-                != ArgumentCompleter::contract().fingerprint()?
-                || !completer.originates_from(&self.runtime, caller.identity()))
-        {
-            return Err(foreign("参数提供者契约或owner无效"));
-        }
-        if !trusted
-            && spec.syntax.routes.iter().any(|route| {
-                route
-                    .arguments
-                    .iter()
-                    .chain(route.options.iter().filter_map(|o| o.value.as_ref()))
-                    .any(|arg| {
-                        matches!(arg.kind,
-                            crate::command_syntax::ArgumentKind::Path { ref base, .. }
-                            if *base != crate::command_syntax::PathBase::Configuration
-                        )
-                    })
-            })
-        {
-            return Err(foreign("公共命令不能授予宿主文件系统候选源"));
-        }
-        if completer.is_none()
-            && spec.syntax.routes.iter().any(|route| {
-                route
-                    .arguments
-                    .iter()
-                    .chain(
-                        route
-                            .options
-                            .iter()
-                            .filter_map(|option| option.value.as_ref()),
-                    )
-                    .any(|argument| {
-                        matches!(
-                        argument.kind,
-                        crate::command_syntax::ArgumentKind::Path {
-                            base:
-                                crate::command_syntax::PathBase::Configuration,
-                            ..
-                        }
-                    )
-                    })
-            })
-        {
-            return Err(foreign("配置相对路径必须由命令自有补全器提供候选"));
-        }
-        if callback.fingerprint() != handler_contract().fingerprint()? {
-            return Err(composition_compat::Error::ContractMismatch(
-                "ui.command_handler/v2".into(),
-            ));
-        }
-        let previous = self.entries.borrow().get(&spec.name).cloned();
-        if let Some(previous) = previous
-            && previous.owner.pin_live().await.is_ok()
-            && !self.entries.can_replace(&spec.name, &caller)
-        {
-            return Err(foreign("命令名已注册"));
-        }
-        let status = self.runtime.status().await?;
-        if let Some(shortcut) = &spec.shortcut {
-            let key = parse_key(shortcut).map_err(foreign)?;
-            if self.entries.borrow().values().any(|entry| {
-                entry
-                    .spec
-                    .shortcut
-                    .as_deref()
-                    .and_then(|key| parse_key(key).ok())
-                    .is_some_and(|existing| {
-                        existing.code == key.code
-                            && existing.modifiers == key.modifiers
-                    })
-                    && status.get(entry.owner.identity().fiber).is_some_and(
-                        |fiber| {
-                            !fiber.retired
-                                && fiber.epoch == entry.owner.identity().epoch
-                        },
-                    )
-                    && !caller.view().publication().is_some_and(|publication| {
-                        !publication.is_visible()
-                            && publication.replaces(entry.owner.identity())
-                    })
-            }) {
-                return Err(foreign("扩展快捷键重复"));
-            }
-        }
-        let generation = self.next.get();
-        self.next.set(
-            generation
-                .checked_add(1)
-                .ok_or_else(|| foreign("命令generation耗尽"))?,
-        );
-        spec.generation = generation;
-        let desktop = self.desktop.borrow().clone();
-        let name = spec.name.clone();
-        let identity = caller.identity();
-        self.entries.insert(
-            name.clone(),
-            Entry {
+        self.register_batch(
+            caller,
+            vec![Registration {
                 spec,
-                owner: caller.core_owner(),
-                callback,
-                completer,
-                trusted,
-            },
-            &caller,
-        )?;
-        // 先发布再失效缓存；即使通知失败也必须返回注册回执供调用方清理
-        let notification = if let Some(desktop) = desktop {
-            desktop
-                .in_context(caller.clone())
-                .commands_dirty()
-                .await
-                .map(|_| Wire::Null)
-        } else {
-            Ok(Wire::Null)
-        };
-        super::desktop::touch(&self.changes);
-        let mut effect = Effect::new(
-            Wire::Null,
-            Box::new(move |context| {
-                Box::pin(async move {
-                    let remove = self.entries.remove_owned(&name, identity);
-                    if remove {
-                        super::desktop::touch(&self.changes);
-                        let desktop = self.desktop.borrow().clone();
-                        if let Some(desktop) = desktop {
-                            desktop
-                                .in_context(context)
-                                .commands_changed(name, generation)
-                                .await?;
-                        }
-                    }
-                    Ok(())
-                })
-            }),
-        );
-        effect.value = notification;
-        Ok(effect)
+                callback: ObjectRef::new(callback)?,
+                completer: completer.map(ObjectRef::new).transpose()?,
+            }],
+            trusted,
+            false,
+        )
+        .await
     }
     async fn execute(
         &self,

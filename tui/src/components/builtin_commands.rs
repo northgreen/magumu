@@ -210,25 +210,19 @@ async fn activate(
         theme: instance.theme.clone(),
     })
     .export(&executor, owner.clone())?;
+    let callback = ObjectRef::new(handler)?;
+    let completer = ObjectRef::new(completer)?;
+    let mut registrations = Vec::new();
     for spec in crate::commands::builtins() {
         if matches!(spec.name.as_str(), "/yolo" | "/approve" | "/permission") {
             continue;
         }
-        if spec.name == "/theme" {
-            instance
-                .directory
-                .register_completed(
-                    spec,
-                    ObjectRef::new(handler.clone())?,
-                    ObjectRef::new(completer.clone())?,
-                )
-                .await?;
-            continue;
-        }
-        instance
-            .directory
-            .register(spec, ObjectRef::new(handler.clone())?)
-            .await?;
+        let theme = spec.name == "/theme";
+        registrations.push(registry::Registration {
+            spec,
+            callback: callback.clone(),
+            completer: theme.then(|| completer.clone()),
+        });
     }
     for descriptor in instance.permission.commands().await? {
         let spec = crate::commands::SlashCommand {
@@ -239,11 +233,13 @@ async fn activate(
             shortcut: None,
             generation: 0,
         };
-        instance
-            .directory
-            .register(spec, ObjectRef::new(handler.clone())?)
-            .await?;
+        registrations.push(registry::Registration {
+            spec,
+            callback: callback.clone(),
+            completer: None,
+        });
     }
+    instance.directory.register_batch(registrations).await?;
     Ok(instance)
 }
 

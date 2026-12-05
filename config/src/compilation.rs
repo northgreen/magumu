@@ -2,8 +2,8 @@
 use crate::CompiledDefinition;
 use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
-const MAX_ENTRIES: usize = 16;
-const MAX_SCHEMA_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_ENTRIES: usize = 16;
+pub(super) const MAX_SCHEMA_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
 struct Cache {

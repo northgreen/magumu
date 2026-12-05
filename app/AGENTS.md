@@ -7,6 +7,11 @@
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
 透传参数位于--后，使用共享target，退出回收装配目录。
 
+Startup从信任选择结束开始记录`app_startup_stage`；`elapsed_ms`为累计值，
+`duration_ms`为相邻检查点差值。诊断前只缓存阶段名和数值，日志仍在严格配置
+校验后创建，再回填早期阶段。来源加载至配置bootstrap共用有界跨线程Schema
+编译批次，Reader就绪后释放缓存；配置值与授权仍沿原调用边界逐次校验。
+
 Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 路径按参数原样传递，编译并发由Cargo协调。两入口按发行规格构建应用、worker、
 官方模块及完整资源，再校验独立装配目录。worker平台实现及实测边界见

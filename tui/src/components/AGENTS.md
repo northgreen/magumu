@@ -91,6 +91,10 @@ provider保留v2/v3快照路径：provider模式下v2只在身份变化/显式re
 
 命令目录最多256项。名称/描述/参数/快捷键严格校验，扩展不能抢占安全入口、普通文字或模态范围；旧异步失败只取消原输入generation，不干预新Hydra
 
+受限command_control支持同owner批量登记，内置命令与权限描述一次提交。
+整批检查通过后同步发布，目录失效通知合并一次；候选仍由core Publication
+决定可见性，撤回精确匹配owner及每项generation。原单条登记沿用同一实现。
+
 ## 文档与验证
 
 Document最多8层、4096块、65536源行，工具嵌套预留宿主一层；表格最多32列/4096行。样式只引用语义组；foreground/background任意非空值均拒绝，不能利用命名色绕过主题。add仅转为text.*语义效果，非零remove拒绝。旧原生颜色适配只转用途组，不发布legacy颜色名组
