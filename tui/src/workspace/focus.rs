@@ -49,6 +49,7 @@ impl Ui {
             pane.completion.selected = w.viewport.selection;
         }
         match buffer.kind {
+            BufferKind::Agents => self.selected_agent = w.viewport.selection,
             BufferKind::Tasks => self.selected_task = w.viewport.selection,
             BufferKind::Inbox => {
                 self.selected_interaction = w.viewport.selection
@@ -135,54 +136,75 @@ impl Ui {
         );
         Ok(())
     }
-    /// 在有效agent索引内移动，重绑相关输入/会话视图并恢复其独立视口
+    /// 在有效索引内移动；目录更新默认会话，编辑和会话仅更新自身窗口。
     pub fn navigate_agent(&mut self, delta: isize) {
         if self.snapshot.agents.is_empty() {
             return;
         }
-        self.save_cursor();
-        if let Some(current) = self.focused_agent().and_then(|agent| {
-            self.snapshot.agents.keys().position(|id| *id == agent)
-        }) {
-            self.selected_agent = current;
+        let directory = self.focused_kind() == Some(BufferKind::Agents);
+        let current = if directory {
+            self.desktop
+                .focused()
+                .and_then(|id| self.desktop.window(id))
+                .map_or(self.selected_agent, |window| window.viewport.selection)
+        } else {
+            self.focused_agent()
+                .and_then(|agent| {
+                    self.snapshot.agents.keys().position(|id| *id == agent)
+                })
+                .unwrap_or(self.selected_agent)
+        };
+        let index = current
+            .saturating_add_signed(delta)
+            .min(self.snapshot.agents.len() - 1);
+        if let Err(error) = self.select_agent(index, directory) {
+            self.message = error.to_string();
         }
-        self.selected_agent = (self.selected_agent as isize + delta)
-            .clamp(0, self.snapshot.agents.len().saturating_sub(1) as isize)
-            as usize;
-        let agent = *self
-            .snapshot
-            .agents
-            .keys()
-            .nth(self.selected_agent)
-            .unwrap();
+    }
+    /// 统一提交Agent选择；绑定成功后同步目录，保留其他窗口身份。
+    pub(crate) fn select_agent(
+        &mut self,
+        index: usize,
+        directory: bool,
+    ) -> Result<()> {
+        let Some(agent) = self.snapshot.agents.keys().nth(index).copied()
+        else {
+            return Ok(());
+        };
+        let target = if directory {
+            let window = self
+                .default_view_window
+                .filter(|id| self.desktop.window(*id).is_some())
+                .ok_or_else(|| {
+                    Error::InvalidTransition(
+                        "默认业务视图窗口已关闭或缺失".into(),
+                    )
+                })?;
+            Some((window, BufferKind::Conversation))
+        } else {
+            self.desktop.focused().and_then(|id| {
+                let kind = self.focused_kind()?;
+                matches!(kind, BufferKind::Conversation | BufferKind::Editor)
+                    .then_some((id, kind))
+            })
+        };
+        if let Some((id, _)) = target {
+            self.desktop
+                .check_bind(id, self.desktop.window(id).unwrap().buffer)
+                .map_err(framework_error)?;
+        }
+        self.save_cursor();
         self.ensure_agent_buffers(agent);
         let b = self.agent_buffers[&agent];
-        if let Some(id) = self.desktop.focused()
-            && self
-                .desktop
-                .window(id)
-                .and_then(|w| self.desktop.buffer(w.buffer))
-                .is_some_and(|b| {
-                    matches!(
-                        b.content.kind,
-                        BufferKind::Conversation | BufferKind::Editor
-                    )
-                })
-        {
-            let kind = self
-                .desktop
-                .buffer(self.desktop.window(id).unwrap().buffer)
-                .unwrap()
-                .content
-                .kind;
-            let _ = self.bind_window(
+        if let Some((id, kind)) = target {
+            self.bind_window(
                 id,
                 if kind == BufferKind::Editor {
                     b.editor
                 } else {
                     b.conversation
                 },
-            );
+            )?;
         }
         self.desktop
             .buffer_mut(b.editor)
@@ -192,6 +214,8 @@ impl Ui {
             .as_mut()
             .unwrap()
             .unread = 0;
+        self.sync_focus();
+        self.selected_agent = index;
         let rails = self
             .desktop
             .windows()
@@ -203,10 +227,9 @@ impl Ui {
             .map(|w| w.id)
             .collect::<Vec<_>>();
         for id in rails {
-            self.desktop.viewport_mut(id).unwrap().selection =
-                self.selected_agent;
+            self.desktop.viewport_mut(id).unwrap().selection = index;
         }
-        self.sync_focus();
+        Ok(())
     }
     /// 聚焦当前agent输入；模态内新建更高层输入浮窗，无活动Tab返回InvalidTransition
     pub fn focus_editor(&mut self) -> Result<()> {

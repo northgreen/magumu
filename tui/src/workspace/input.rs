@@ -162,6 +162,16 @@ impl Ui {
         };
         let window = self.desktop.window(id).unwrap().clone();
         let kind = self.desktop.buffer(window.buffer).unwrap().content.kind;
+        if kind == BufferKind::Agents {
+            // 按当前换行索引与视口定位真实条目，标题和空白处保持选择。
+            if let Some(index) = self.agent_row_at(id, x, y) {
+                self.select_agent(index, true)?;
+                if window.focusable {
+                    self.focus_window(id)?;
+                }
+            }
+            return Ok(());
+        }
         if kind == BufferKind::Candidates {
             let placement = self
                 .desktop
@@ -235,6 +245,43 @@ impl Ui {
         }
         Ok(())
     }
+    /// 将目录内容坐标映射为条目索引，复用正文准备的屏幕行映射。
+    fn agent_row_at(&self, id: WindowId, x: u16, y: u16) -> Option<usize> {
+        let window = self.desktop.window(id)?;
+        let buffer = self.desktop.buffer(window.buffer)?;
+        let placement = self
+            .desktop
+            .arrange(self.last_area)
+            .into_iter()
+            .find(|p| p.window == id)?;
+        let inner = window.content_rect(placement.area);
+        if !inner.contains((x, y).into()) {
+            return None;
+        }
+        let layouts = self.wrap_cache.borrow();
+        let layout = layouts.get(&(
+            window.buffer,
+            inner.width.max(1),
+            window.viewport.selection,
+        ))?;
+        if !layout.current(buffer.revision) {
+            return None;
+        }
+        let screen =
+            usize::from(window.viewport.scroll) + usize::from(y - inner.y);
+        if screen >= layout.count() {
+            return None;
+        }
+        let mut row = layout.logical_line(screen);
+        buffer.content.items.iter().position(|item| {
+            let height = item.text.split('\n').count();
+            if row < height {
+                return true;
+            }
+            row -= height;
+            false
+        })
+    }
     /// 滚动命中窗口最内层Scroll或列表选择；delta为有符号行/条目增量
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
@@ -257,6 +304,17 @@ impl Ui {
             }
             let window = self.desktop.window(id).unwrap();
             let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
+            if buffer.kind == BufferKind::Agents {
+                let index = window
+                    .viewport
+                    .selection
+                    .saturating_add_signed(delta as isize)
+                    .min(self.snapshot.agents.len().saturating_sub(1));
+                if let Err(error) = self.select_agent(index, true) {
+                    self.message = error.to_string();
+                }
+                return;
+            }
             let count = match buffer.kind {
                 BufferKind::Agents
                 | BufferKind::Tasks
