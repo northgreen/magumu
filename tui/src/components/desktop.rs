@@ -10,6 +10,10 @@ use std::{cell::RefCell, rc::Rc};
 const INPUT: &str = "ui.input/v2";
 
 #[cfg(test)]
+#[path = "desktop_discovery_tests.rs"]
+mod discovery_tests;
+
+#[cfg(test)]
 mod prepared_snapshot_tests {
     use super::*;
     #[tokio::test]
@@ -269,6 +273,7 @@ pub struct DesktopSession {
     changed: tokio::sync::watch::Receiver<u64>,
     state: Rc<RefCell<Ui>>,
     services: Rc<RefCell<DesktopServices>>,
+    refresh: Rc<tokio::sync::Mutex<()>>,
     root: Scope,
 }
 /// 只读派生缓存计量；共享正文与业务快照分开，字节数为保守容量上界。
@@ -288,6 +293,9 @@ pub struct CacheUsage {
     pub wrapped_partitions: usize,
 }
 struct DesktopServices {
+    discovery: tokio::sync::watch::Receiver<u64>,
+    refresh_pending: bool,
+    retiring: Vec<Scope>,
     scope: Scope,
     input: super::input::InputServiceClient,
     control: super::control::ControlClient,
@@ -297,12 +305,27 @@ struct DesktopServices {
         Option<composition_core::BindingId>,
     ),
 }
+impl DesktopServices {
+    fn begin_refresh(&mut self, force: bool, revoked: bool) -> bool {
+        if !force
+            && !revoked
+            && !self.refresh_pending
+            && matches!(self.discovery.has_changed(), Ok(false))
+        {
+            return false;
+        }
+        // 只消费查询开始前的通知；等待期间发布的新图留给下一轮。
+        self.discovery.borrow_and_update();
+        self.refresh_pending = true;
+        true
+    }
+}
 impl DesktopSession {
     pub(crate) async fn apply_prepared_snapshot(
         &self,
         snapshot: Snapshot,
     ) -> Result<InputReply> {
-        self.refresh_services().await?;
+        self.refresh_services(false).await?;
         let (control, caller, object) = {
             let services = self.services.borrow();
             (
@@ -587,6 +610,8 @@ impl DesktopSession {
             .map_err(bridge)?;
         state.borrow_mut().diagram_provider = diagram_provider;
 
+        // 先订阅再读取权威身份，装配与查询期间的变化保持未读。
+        let discovery = application.runtime().subscribe_discovery();
         let scope = application
             .scope_in(
                 &root.context(),
@@ -613,6 +638,9 @@ impl DesktopSession {
             changed,
             state,
             services: Rc::new(RefCell::new(DesktopServices {
+                discovery,
+                refresh_pending: false,
+                retiring: Vec::new(),
                 scope,
                 input,
                 control,
@@ -625,6 +653,7 @@ impl DesktopSession {
                         .map_err(bridge)?,
                 ),
             })),
+            refresh: Rc::new(tokio::sync::Mutex::new(())),
             root,
         })
     }
@@ -632,14 +661,14 @@ impl DesktopSession {
     ///
     /// 不跨await持Ui或服务表借用，其他错误原样转交为业务/Protocol错误
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
-        self.refresh_services().await?;
+        self.refresh_services(false).await?;
         let input = self.services.borrow().input.clone();
         match input.dispatch(action.clone()).await {
             Err(composition_compat::Error::Core(
                 composition_core::Error::StaleActivation
                 | composition_core::Error::TargetChanged,
             )) => {
-                self.refresh_services().await?;
+                self.refresh_services(true).await?;
                 let input = self.services.borrow().input.clone();
                 input.dispatch(action).await.map_err(bridge)?
             }
@@ -652,16 +681,22 @@ impl DesktopSession {
     }
     /// 通过受限控制面读取布局/内容快照，不在公开Desktop能力中暴露
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
-        self.refresh_services().await?;
+        self.refresh_services(false).await?;
         let control = self.services.borrow().control.clone();
         control.snapshot().await.map_err(bridge)
     }
-    async fn refresh_services(&self) -> Result<()> {
+    async fn refresh_services(&self, force: bool) -> Result<()> {
+        // 克隆会话共用刷新锁，旧Scope真实排空前禁止下一次派发越过。
+        let _refresh = self.refresh.lock().await;
+        self.drain_retiring_services().await?;
         let app = self.application();
         let revoked = matches!(
             self.services.borrow().control_object.check_grants(),
             Err(composition_compat::Error::CapabilityRevoked)
         );
+        if !self.services.borrow_mut().begin_refresh(force, revoked) {
+            return Ok(());
+        }
         if revoked {
             app.recover_revoked_authority("desktop", super::control::INTERFACE)
                 .await
@@ -674,6 +709,7 @@ impl DesktopSession {
                 .map_err(bridge)?,
         );
         if self.services.borrow().providers == providers {
+            self.services.borrow_mut().refresh_pending = false;
             return Ok(());
         }
         let scope = app
@@ -698,14 +734,41 @@ impl DesktopSession {
             scope.context(),
         )
         .map_err(bridge)?;
-        let old = self.services.replace(DesktopServices {
+        // 先释放共享表的借用，再替换；所有Session克隆共用此状态。
+        let (discovery, mut retiring, previous) = {
+            let services = self.services.borrow();
+            (
+                services.discovery.clone(),
+                services.retiring.clone(),
+                services.scope.clone(),
+            )
+        };
+        retiring.push(previous);
+        self.services.replace(DesktopServices {
+            discovery,
+            refresh_pending: true,
+            retiring,
             scope,
             input,
             control,
             control_object,
             providers,
         });
-        old.scope.close().await.map_err(bridge)
+        self.drain_retiring_services().await?;
+        self.services.borrow_mut().refresh_pending = false;
+        Ok(())
+    }
+    async fn drain_retiring_services(&self) -> Result<()> {
+        loop {
+            let next = self.services.borrow().retiring.first().cloned();
+            let Some(scope) = next else {
+                return Ok(());
+            };
+            // 原项留在共享表，取消观察或清理失败后由下一克隆继续等待。
+            self.services.borrow_mut().refresh_pending = true;
+            scope.close().await.map_err(bridge)?;
+            self.services.borrow_mut().retiring.remove(0);
+        }
     }
     /// 同步只读绘制已准备单元格，不发现服务、解析内容或等待后台任务
     pub fn draw(&self, frame: &mut Frame) {
@@ -807,6 +870,8 @@ impl DesktopSession {
         self.configure_terminal(Default::default()).await?;
         super::completion::drain(&self.state).await?;
         super::argument_completion::drain(&self.state).await?;
+        let _refresh = self.refresh.lock().await;
+        self.drain_retiring_services().await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
         let result = self.root.close().await.map_err(bridge);

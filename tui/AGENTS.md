@@ -18,6 +18,9 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 
 - `framework/`：与业务无关的 Desktop、Buffer、Window、Tab、分割树、锚定浮窗、层级、模态、焦点与命中；契约见该目录 AGENTS.md
 - `components/`：与agent共用Application的Desktop/Terminal/Input/Bridge、编辑、内容与命令能力；公开/受限Desktop接口属于同一core组件，约束见该目录AGENTS.md
+- `DesktopSession`先订阅core发现通知再读取输入/控制提供者，服务图稳定时复用
+  已有绑定，调用继续经过core。克隆共享刷新互斥及待退Scope；关闭成功才出队，
+  取消观察保留待退项。撤权与陈旧代次触发权威重查，查询中到达的通知留待下轮。
 - `../tool-presenter/`：真实只读工具展示、拥有型Document协议与代码着色的共享实现；内置与FFI共用同一生成客户端，TUI保留宿主原生转换与权限目录。`../tool-presenter-module/`只导出完整组件工厂
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
