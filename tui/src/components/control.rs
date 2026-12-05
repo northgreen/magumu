@@ -445,6 +445,12 @@ impl Control {
             return Ok(reply(&self.state.borrow(), None));
         };
         if action == "ui.cancel" {
+            if super::editor::clipboard::cancel(&self.state) {
+                let mut ui = self.state.borrow_mut();
+                ui.message =
+                    "已取消动作等待；已开始的操作按调用租约收尾".into();
+                return Ok(reply(&ui, None));
+            }
             let ui = self.state.borrow();
             if !ui.focused_editable()
                 || ui
@@ -477,13 +483,13 @@ impl Control {
             }
         }
         if matches!(action.as_str(), "edit.copy" | "edit.paste") {
-            return super::editor::clipboard::invoke(
+            return super::editor::clipboard::schedule(
                 &self.application,
                 &self.root,
                 &self.state,
+                &self.changes,
                 action == "edit.paste",
-            )
-            .await;
+            );
         }
         if action.starts_with("edit.") && self.state.borrow().external_editor {
             return super::editor::external_key(

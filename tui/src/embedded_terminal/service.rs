@@ -10,6 +10,7 @@ use composition_compat::{
 use magumu_orchestration::{Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 type Sessions = Rc<RefCell<BTreeMap<BufferId, Session>>>;
+type Reaping = Rc<RefCell<tokio::task::JoinSet<Result<()>>>>;
 #[derive(composition_host::Component)]
 #[component(initialize = activate)]
 pub(crate) struct TerminalService {
@@ -21,6 +22,8 @@ pub(crate) struct TerminalService {
     changes: tokio::sync::watch::Sender<u64>,
     #[input]
     sessions: Sessions,
+    #[input]
+    reaping: Reaping,
 }
 #[component_interface(namespace = "ui", name = "guest_terminal", version = 1)]
 impl TerminalService {
@@ -30,7 +33,7 @@ impl TerminalService {
     ) -> composition_compat::Result<Result<()>> {
         let result = match action.as_str() {
             "ui.terminal.open" => self.open(),
-            "ui.terminal.close" => self.close().await,
+            "ui.terminal.close" => self.close(),
             "ui.terminal.enter" => {
                 self.state.borrow_mut().embedded_terminal.capture = true;
                 Ok(())
@@ -48,14 +51,16 @@ impl TerminalService {
         &self,
         event: InputAction,
     ) -> composition_compat::Result<Result<bool>> {
-        if let Err(error) = self.reap_closed_sessions().await {
+        if let Err(error) = self.reap_closed_sessions() {
             return Ok(Err(error));
         }
         Ok(self.route(event))
     }
     /// 合并主进程退出与最后引用关闭；切换Buffer沿原会话继续运行。
     pub async fn reap_closed(&self) -> composition_compat::Result<Result<()>> {
-        Ok(self.reap_closed_sessions().await)
+        let result = self.reap_closed_sessions();
+        let drained = drain_reaping(&self.reaping).await;
+        Ok(result.and(drained))
     }
 }
 impl TerminalService {
@@ -103,7 +108,7 @@ impl TerminalService {
         self.sessions.borrow_mut().insert(id, session);
         Ok(())
     }
-    async fn close(&self) -> Result<()> {
+    fn close(&self) -> Result<()> {
         let id = super::focused(&self.state.borrow()).ok_or_else(|| {
             Error::InvalidTransition("focus a terminal first".into())
         })?;
@@ -112,11 +117,13 @@ impl TerminalService {
         let views = detach_views(&mut self.state.borrow_mut(), id);
         self.state.borrow_mut().message = "正在关闭终端并回收内部进程…".into();
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
-        shutdown_sessions(session.into_iter().collect()).await?;
-        self.state.borrow_mut().message = "终端进程已结束".into();
+        self.queue_reaping(session.into_iter().collect());
         views
     }
-    async fn reap_closed_sessions(&self) -> Result<()> {
+    fn reap_closed_sessions(&self) -> Result<()> {
+        while let Some(result) = self.reaping.borrow_mut().try_join_next() {
+            cleanup_result(result)?;
+        }
         let mut ids = {
             let mut ui = self.state.borrow_mut();
             ui.desktop
@@ -157,9 +164,25 @@ impl TerminalService {
             }
         }
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
-        let shutdown = shutdown_sessions(sessions).await;
-        self.state.borrow_mut().message = "终端进程已结束".into();
-        first_error.map_or(shutdown, Err)
+        self.queue_reaping(sessions);
+        first_error.map_or(Ok(()), Err)
+    }
+    fn queue_reaping(&self, sessions: Vec<Session>) {
+        if sessions.is_empty() {
+            return;
+        }
+        let changes = self.changes.clone();
+        let state = self.state.clone();
+        // The component's cleanup effect owns and drains this task set.
+        self.reaping.borrow_mut().spawn_local(async move {
+            let result = shutdown_sessions(sessions).await;
+            let mut ui = state.borrow_mut();
+            if ui.message == "正在关闭终端并回收内部进程…" {
+                ui.message = "终端进程已结束".into();
+            }
+            changes.send_modify(|v| *v = v.wrapping_add(1));
+            result
+        });
     }
     fn route(&self, event: InputAction) -> Result<bool> {
         if let InputAction::Prepare { width, height } = event {
@@ -299,23 +322,26 @@ async fn activate(
 ) -> composition_compat::Result<TerminalService> {
     let sessions = instance.sessions.clone();
     let state = instance.state.clone();
+    let reaping = instance.reaping.clone();
     let cleanup = executor.endpoint(move |_, _| {
         let sessions = sessions.clone();
         let state = state.clone();
+        let reaping = reaping.clone();
         Box::pin(async move {
             Ok(Effect::new(
                 Value::Null,
                 Box::new(move |_| {
                     let sessions = sessions.clone();
                     let state = state.clone();
+                    let reaping = reaping.clone();
                     Box::pin(async move {
-                        cleanup_terminal(sessions, state).await.map_err(
-                            |error| {
-                                composition_compat::Error::InvalidOperation(
-                                    error.to_string(),
-                                )
-                            },
-                        )?;
+                        let cleanup = cleanup_terminal(sessions, state).await;
+                        let drained = drain_reaping(&reaping).await;
+                        cleanup.and(drained).map_err(|error| {
+                            composition_compat::Error::InvalidOperation(
+                                error.to_string(),
+                            )
+                        })?;
                         Ok(())
                     })
                 }),
@@ -343,6 +369,7 @@ pub(crate) async fn install(
                 state: state.clone(),
                 changes,
                 sessions: Rc::new(RefCell::new(BTreeMap::new())),
+                reaping: Rc::new(RefCell::new(tokio::task::JoinSet::new())),
             },
         )
         .await?;
@@ -410,4 +437,49 @@ async fn shutdown_sessions(sessions: Vec<Session>) -> Result<()> {
                 "terminal cleanup worker: {error}"
             ))
         })
+}
+fn cleanup_result(
+    result: std::result::Result<Result<()>, tokio::task::JoinError>,
+) -> Result<()> {
+    result.map_err(|error| {
+        Error::InvalidTransition(format!("terminal cleanup task: {error}"))
+    })?
+}
+async fn drain_reaping(reaping: &Reaping) -> Result<()> {
+    // Keep ownership in the component even if this caller is cancelled.
+    let mut first_error = None;
+    while let Some(result) =
+        std::future::poll_fn(|cx| reaping.borrow_mut().poll_join_next(cx)).await
+    {
+        if let Err(error) = cleanup_result(result) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+#[cfg(test)]
+mod reaping_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelled_waiter_keeps_cleanup_owned_until_shutdown() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let tasks = Rc::new(RefCell::new(tokio::task::JoinSet::new()));
+                let (release, blocked) = tokio::sync::oneshot::channel();
+                tasks.borrow_mut().spawn_local(async move {
+                    blocked.await.map_err(|_| Error::Cancelled)?;
+                    Ok(())
+                });
+                let mut waiting = Box::pin(drain_reaping(&tasks));
+                assert!(futures_util::poll!(&mut waiting).is_pending());
+                drop(waiting);
+                assert_eq!(tasks.borrow().len(), 1);
+                release.send(()).unwrap();
+                drain_reaping(&tasks).await.unwrap();
+                assert!(tasks.borrow().is_empty());
+            })
+            .await;
+    }
 }

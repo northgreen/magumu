@@ -48,7 +48,28 @@ pub(crate) fn describe(
     rows.join("\n\n")
 }
 
+#[cfg(test)]
 pub(crate) fn restore(ui: &mut Ui, snapshot: &Snapshot, id: Id) -> Result<()> {
+    restore_inner(ui, snapshot, id, None)
+}
+
+pub(crate) fn restore_checked(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    id: Id,
+    targets: &std::collections::BTreeMap<Id, crate::framework::BufferId>,
+) -> Result<()> {
+    restore_inner(ui, snapshot, id, Some(targets))
+}
+
+fn restore_inner(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    id: Id,
+    targets: Option<
+        &std::collections::BTreeMap<Id, crate::framework::BufferId>,
+    >,
+) -> Result<()> {
     let (agent, text, blocks) = if let Some(item) = snapshot
         .interjections
         .iter()
@@ -73,6 +94,10 @@ pub(crate) fn restore(ui: &mut Ui, snapshot: &Snapshot, id: Id) -> Result<()> {
         .get(&agent)
         .ok_or_else(|| Error::InvalidTransition("原输入 Buffer 已关闭".into()))?
         .editor;
+    // BufferId is allocated monotonically; a replacement gets a fresh identity.
+    if targets.is_some_and(|targets| targets.get(&agent) != Some(&buffer)) {
+        return Err(Error::InvalidTransition("原输入 Buffer 已更换".into()));
+    }
     let pane = ui
         .desktop
         .buffer_mut(buffer)

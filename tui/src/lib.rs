@@ -177,11 +177,45 @@ where
     let mut deltas = Vec::new();
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
     let mut pending = tokio::task::JoinSet::new();
+    let mut maintenance = tokio::task::JoinSet::new();
+    let (resolved, mut resolutions) = tokio::sync::mpsc::channel(16);
+    let mut resolving = tokio::task::JoinSet::new();
+    let reply_bridge = bridge.clone();
+    let reply_ui = ui.clone();
+    // One worker preserves the original reply / withdrawal restoration order.
+    resolving.spawn_local(async move {
+        while let Some(reply) = replies.recv().await {
+            let targets = reply_ui
+                .state()
+                .borrow()
+                .agent_buffers
+                .iter()
+                .map(|(agent, buffers)| (*agent, buffers.editor))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let (reply, snapshot) =
+                resolve_command_reply(reply, || reply_bridge.snapshot()).await;
+            if resolved.send((reply, snapshot, targets)).await.is_err() {
+                break;
+            }
+        }
+    });
     let mut quitting = false;
     let mut first_frame = true;
     let mut first_input = true;
     while !quitting {
         tokio::select! {
+            Some(result) = maintenance.join_next(), if !maintenance.is_empty() => {
+                result.map_err(|error| {
+                    Error::Protocol(format!("终端回收任务失败：{error}"))
+                })??;
+                dirty = true;
+                needs_prepare = true;
+            }
+            Some(result) = resolving.join_next(), if !resolving.is_empty() => {
+                result.map_err(|error| {
+                    Error::Protocol(format!("撤回快照任务失败：{error}"))
+                })?;
+            }
             _ = graphics.changed() => {
                 dirty = true;
             }
@@ -315,13 +349,17 @@ where
                     _ => {},
                 }
             },
-            Some(result) = replies.recv() => {
+            Some((result, snapshot, targets)) = resolutions.recv() => {
                 let notice = match result {
                     Ok((id, withdrawn)) => {
                         if withdrawn {
-                            let snapshot = bridge.snapshot().await?;
-                            input_queue::restore(&mut ui.state().borrow_mut(),
-                                &snapshot, id)?;
+                            let snapshot = snapshot.ok_or_else(|| {
+                                Error::Protocol("撤回快照缺失".into())
+                            })??;
+                            input_queue::restore_checked(
+                                &mut ui.state().borrow_mut(),
+                                &snapshot, id, &targets,
+                            )?;
                         }
                         format!("Confirmed #{id}")
                     },
@@ -337,7 +375,12 @@ where
                 dirty = true;
             }
             _ = heartbeat.tick() => {
-                embedded_terminal::poll_exit(&ui.state()).await?;
+                if maintenance.is_empty() {
+                    let state = ui.state();
+                    maintenance.spawn_local(async move {
+                        embedded_terminal::poll_exit(&state).await
+                    });
+                }
                 if ui.poll_notifications() {
                     dirty = true;
                     needs_prepare = true;
@@ -479,6 +522,13 @@ where
     while preparing.join_next().await.is_some() {}
     syncing.abort_all();
     while syncing.join_next().await.is_some() {}
+    resolving.abort_all();
+    while resolving.join_next().await.is_some() {}
+    while let Some(result) = maintenance.join_next().await {
+        result.map_err(|error| {
+            Error::Protocol(format!("终端回收任务失败：{error}"))
+        })??;
+    }
     ui.dispatch(components::InputAction::Notice(
         "Stopping agents and collecting in-flight operations…".into(),
     ))
@@ -488,7 +538,7 @@ where
     if quitting {
         client.application().request_shutdown();
     }
-    drop(replies);
+    drop(resolutions);
     while pending.join_next().await.is_some() {}
     bridge.close().await?;
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
@@ -503,6 +553,25 @@ fn display_needs_refresh(
     // 新的已知事件可以已被权威快照覆盖；只有真实序号欠账才继续同步。
     // 丢事件和命令确认没有可靠序号，因此始终保留独立的不确定票据。
     current.1 != captured.1 || (current.0 != captured.0 && sequence < observed)
+}
+
+async fn resolve_command_reply<F, Fut>(
+    reply: Result<(magumu_orchestration::Id, bool)>,
+    snapshot: F,
+) -> (
+    Result<(magumu_orchestration::Id, bool)>,
+    Option<Result<magumu_orchestration::Snapshot>>,
+)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<magumu_orchestration::Snapshot>>,
+{
+    let restored = if matches!(&reply, Ok((_, true))) {
+        Some(snapshot().await)
+    } else {
+        None
+    };
+    (reply, restored)
 }
 
 /// 两个输入入口共用同一提交路径；后台任务由主循环在退出时统一回收
@@ -548,6 +617,61 @@ async fn submit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn suspended_withdrawal_keeps_input_drawing_and_cancel_ready() {
+        tokio::task::LocalSet::new().run_until(async {
+            let (release, blocked) = tokio::sync::oneshot::channel();
+            let (started, observing) = tokio::sync::oneshot::channel();
+            let mut resolving = tokio::task::JoinSet::new();
+            resolving.spawn_local(resolve_command_reply(Ok((42, true)), || async {
+                started.send(()).unwrap();
+                blocked.await.unwrap();
+                Ok(magumu_orchestration::Snapshot::default())
+            }));
+            observing.await.unwrap();
+            let mut initial = magumu_orchestration::Snapshot::default();
+            initial.agents.insert(1, magumu_orchestration::Agent {
+                backend: None,
+                id: 1,
+                name: "held-service".into(),
+                role: "reviewer".into(),
+                model: "demo".into(),
+                workspace: ".".into(),
+                session: 1,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            });
+            let mut ui = Ui::new(initial);
+            ui.focus_editor().unwrap();
+            let mut terminal = Terminal::new(
+                ratatui::backend::TestBackend::new(80, 24),
+            ).unwrap();
+            // A ready input/frame branch must win while the service is held.
+            tokio::select! {
+                biased;
+                _ = resolving.join_next() => panic!("snapshot completed early"),
+                _ = std::future::ready(()) => {
+                    press(&mut ui, KeyCode::Char('x'));
+                    prepare(&mut ui, terminal.get_frame().area());
+                    terminal.draw(|frame| render(frame, &ui)).unwrap();
+                    let text = terminal.backend().buffer().content.iter()
+                        .map(|cell| cell.symbol()).collect::<String>();
+                    assert!(text.contains('x'));
+                    ui.pane().editor.take();
+                    assert!(matches!(key_action(&mut ui,
+                        crossterm::event::KeyEvent::new(
+                            KeyCode::Char('c'), KeyModifiers::CONTROL,
+                        )).unwrap(), Some(Command::CancelCurrent { .. })));
+                }
+            }
+            release.send(()).unwrap();
+            let (reply, snapshot) = resolving.join_next().await.unwrap().unwrap();
+            assert_eq!(reply.unwrap(), (42, true));
+            snapshot.unwrap().unwrap();
+        }).await;
+    }
     #[test]
     fn authoritative_snapshot_covers_known_events_but_keeps_unknown_gaps() {
         assert!(!display_needs_refresh((1, 0), (50, 0), 150, 150));

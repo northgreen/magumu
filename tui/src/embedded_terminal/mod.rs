@@ -116,9 +116,6 @@ pub(crate) use paint::draw;
 pub(crate) async fn poll_exit(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
 ) -> magumu_orchestration::Result<()> {
-    if ui.borrow().embedded_terminal.screens.is_empty() {
-        return Ok(());
-    }
     reconcile_closed(ui).await
 }
 /// Await last-view process cleanup through the installed core capability.

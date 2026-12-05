@@ -63,6 +63,10 @@ core发现通知也覆盖非ui服务的Publication提交；候选命令注册时
 
 完整快照同步及Prepare由独立JoinSet监管，退出取消并回收；等待期间新事件由refresh_ticket保留。CPU解析、长内容校验、Markdown/工具预览、布局与着色在计算池执行，不能用spawn_local冒充卸载CPU负载。异步扩展等待期间不持Ui RefCell借用，Scope始终显式清理
 
+Vim复制/粘贴复用动作任务目录，输入只排队；取消停止编辑回填，平台调用继续持有
+core租约直到Scope清理完成。回填核对Window、Buffer、revision、cursor、选区和模式。
+平台及清理失败由平台任务独立反馈，等待者取消后仍可观察，草稿与焦点保持原状。
+
 内置内容仍实际经过core租约，以请求source对象身份与提供者BindingId验证一次性NativeSlot，避免反复映射整份文档。槽由Drop回收，取消/超时无残留；只有真实槽交付时Option<Document>::None才合法，外部空结果拒绝。原生与外部结果保持同一字符清理、深度和单批预算；完整历史的范围规则见下段
 
 NativeSlot携带Markdown准备时的content_generation和Preparation ticket；内置提供者在实际读取Ui、构造稳定历史之前复核二者。core租约等待期间的新快照或renderer失效不能把ready的源码回退写入稳定历史。提交端同样拒绝过期批次，不把正常刷新标成提供者离线
