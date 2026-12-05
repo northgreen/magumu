@@ -2215,6 +2215,7 @@ dependencies = [
  "figurehead",
  "magumu_diagram_protocol",
  "magumu_tui",
+ "proptest",
  "tokio",
  "tokio-util",
  "tracing",

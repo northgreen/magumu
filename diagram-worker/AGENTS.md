@@ -17,6 +17,8 @@
 标签字节仍受8192源码上限约束，不能把显示说明的单词数当节点数。
 flowchart/graph额外限制不同候选标识符和subgraph嵌套，语法仍由后端校验。
 `diagnostics.rs`拒绝上游部分成功。TUI只装配组件、取消与进程生命周期；
+锁定的figurehead解析警告存储在线程局部容器，诊断订阅亦限定当前同步调用；
+`tests/warning_isolation.rs`以双线程屏障和属性身份验证警告归属与消费清空。
 `platform.rs`/`windows.rs`由宿主及worker共用，
 不在宿主执行worker_main或全局limits。隔离守卫不代替Child的kill+wait回收
 

@@ -18,6 +18,7 @@ name = "magumu-diagram-worker"
 path = "src/main.rs"
 
 [dev-dependencies]
+proptest.workspace = true
 magumu_tui.workspace = true
 composition_host.workspace = true
 tokio.workspace = true
