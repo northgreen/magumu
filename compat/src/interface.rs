@@ -315,6 +315,13 @@ impl Interfaces {
         self.descriptor(name)
             .map(|descriptor| descriptor.contract().clone())
     }
+    /// 共享已冻结的描述与指纹；只读取元数据，解析和调用仍需实际授权。
+    pub fn describe_descriptor(
+        &self,
+        name: &str,
+    ) -> Result<crate::ContractDescriptor> {
+        self.descriptor(name)
+    }
     fn descriptor(&self, name: &str) -> Result<crate::ContractDescriptor> {
         self.0
             .read()

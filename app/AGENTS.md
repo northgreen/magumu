@@ -189,6 +189,8 @@ reload对全部已发现作用域成功后一次发布，错误保留旧版；�
 Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局APPEND也计入每作用域8MiB。初次scoped准备超限不缓存候选，reload任一作用域超限返回TooLarge并保留所有旧Rc、generation和digest，不截断指令
 
 `sources/context.rs`装饰完整agent.context/v6，复用原恢复、检索、Historian、计数与压缩取消。
+装饰前在原受管来源中冻结指令、角色、模型、技能及语言；纯拥有型装饰交共享计算池，
+按分配容量计费，返回后沿原上下文服务继续投影。装饰期间保持来源快照代次一致。
 guidance与project共用decorate；前者服务外部完整Agent，后者服务实际生成和检视。
 Projection v4的workspace和可选role身份来自Coordinator冻结Prepare；独立投影可省略角色。
 PromptInstructions v3按公共规范、模型层、

@@ -3,6 +3,8 @@ use super::*;
 use crate::{ExecutionSubject, Message, TaskBudgetDimension};
 use magumu_agent::facts::Cursor;
 use std::collections::{BTreeSet, VecDeque};
+#[path = "turn_conversion.rs"]
+mod conversion;
 
 pub(super) struct Route {
     remaining: Option<usize>,
@@ -98,7 +100,8 @@ impl Adapter {
                 return Ok(k::NextTurn::Finish);
             }
             self.route.borrow_mut().begin(worker)?;
-            let next = worker.request(worker.prepare().await?).await?;
+            let prepared = worker.prepare().await?;
+            let next = worker.request(prepared).await?;
             self.route.borrow_mut().thinking = next.request.thinking.clone();
             next
         };
@@ -106,15 +109,22 @@ impl Adapter {
             .borrow_mut()
             .visited
             .insert(prepared.model_name.clone());
+        let (prepared, request, expected, definitions) = conversion::prepare(
+            worker.client.application().compute(),
+            prepared,
+            worker.run,
+            cursor.turn,
+        )
+        .await?;
+        if worker.cancel.is_cancelled() || worker.stop.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let prepared = Rc::new(prepared);
-        let request = convert::request(
-            format!("run:{}:turn:{}", worker.run, cursor.turn),
-            &prepared.request,
-        )?;
-        let model = self
-            .model(ctx, prepared.clone(), request.clone())
-            .map_err(convert::bridge)?;
-        let tools = self.bindings(ctx, prepared.clone())?;
+        let model = {
+            self.model(ctx, prepared.clone(), expected)
+                .map_err(convert::bridge)
+        }?;
+        let tools = { self.bindings(ctx, prepared.clone(), definitions) }?;
         self.prepared.replace(Some(prepared));
         Ok(k::NextTurn::Request(Box::new(k::PreparedTurn {
             request,

@@ -14,6 +14,9 @@ mod checkpoint;
 /// 命令提供者与UI适配共用的解析及补全语法。
 pub mod command_syntax;
 pub mod components;
+mod compute_error;
+mod compute_payload;
+pub use compute_error::ComputeError;
 mod config;
 mod input_queue;
 pub mod permission;
@@ -121,6 +124,8 @@ pub(crate) fn now_ms() -> u64 {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
+    /// 应用共享计算的准入或执行失败。
+    Compute(ComputeError),
     /// 凭据获取失败；固定分类隔离 argv、stdout、stderr 和密钥。
     Credential(credentials::CredentialFailure),
     /// LSP 连接、文档版本或服务器生命周期失败。
@@ -291,6 +296,7 @@ impl Error {
     /// 诊断日志仅记录稳定类型，不序列化可能包含提示词或工具数据的错误正文
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Compute(_) => "Compute",
             Self::Credential(_) => "Credential",
             Self::Lsp(_) => "Lsp",
             Self::TaskCompletionUnavailable(_) => "TaskCompletionUnavailable",

@@ -73,6 +73,12 @@ pub struct Projection {
     /// 共享配额的模型别名
     pub model: String,
 }
+impl Projection {
+    /// 计算纯投影输入的拥有型容量，保留容器预留空间。
+    pub fn compute_payload_bytes(&self) -> Result<usize> {
+        Ok(crate::compute_payload::capacity(self))
+    }
+}
 /// 构造完成的模型视图；发布前仍须核对 session/agent/lease 修订
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projected", version = 2)]

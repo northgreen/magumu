@@ -1,8 +1,11 @@
 //! 后端权威显式注入；调用、发布与清理都使用本次请求上下文
 use super::{
-    CallHandler, Callback, CallbackHandler, PortableExport, ServiceObject,
+    CallHandler, Callback, CallbackHandler, PortableExport, PreparedExport,
+    ServiceObject,
 };
-use crate::{ComponentValue, Contract, LocalFuture, Result, Value};
+use crate::{
+    ComponentValue, Contract, ContractDescriptor, LocalFuture, Result, Value,
+};
 use std::rc::Rc;
 
 /// 一次性清理，接收宿主签发的真实清理通道
@@ -58,6 +61,14 @@ pub trait CallBackend: 'static {
         contract: Contract,
         handler: CallHandler,
     ) -> Result<ServiceObject>;
+    /// 发布已冻结描述；旧后端默认沿用原契约发布实现。
+    fn publish_descriptor(
+        &self,
+        descriptor: ContractDescriptor,
+        handler: CallHandler,
+    ) -> Result<ServiceObject> {
+        self.publish(descriptor.contract().clone(), handler)
+    }
     /// 发布没有对象契约的单参数能力
     fn callback(&self, handler: CallbackHandler) -> Result<Callback>;
     /// 等待宿主计时器；不得阻塞SDK轮询
@@ -85,7 +96,20 @@ impl CallContext {
         &self,
         value: Rc<T>,
     ) -> Result<ServiceObject> {
-        self.publish_at(value, T::contract())
+        self.publish_prepared(value, &PreparedExport::new()?)
+    }
+    /// 复用类型化描述，仍由本次上下文独立发布端点和代码 owner。
+    pub fn publish_prepared<T: PortableExport>(
+        &self,
+        value: Rc<T>,
+        prepared: &PreparedExport<T>,
+    ) -> Result<ServiceObject> {
+        self.0.publish_descriptor(
+            prepared.descriptor.clone(),
+            Rc::new(move |context, method, args| {
+                value.clone().dispatch_shared(context, method, args)
+            }),
+        )
     }
     /// 多接口或动态根身份使用冻结的完整描述
     pub fn publish_at<T: PortableExport>(
@@ -114,6 +138,14 @@ impl CallContext {
         handler: CallHandler,
     ) -> Result<ServiceObject> {
         self.0.publish(contract, handler)
+    }
+    /// 可信回调适配器复用冻结描述；发布权仍由后端逐次检查。
+    pub fn publish_handler_descriptor(
+        &self,
+        descriptor: ContractDescriptor,
+        handler: CallHandler,
+    ) -> Result<ServiceObject> {
+        self.0.publish_descriptor(descriptor, handler)
     }
     pub(crate) fn callback(
         &self,

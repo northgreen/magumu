@@ -7,6 +7,43 @@ use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+#[test]
+fn registry_metadata_reuses_frozen_description_and_keeps_conflict_checks() {
+    use composition_compat::{Contract, InterfaceId, Interfaces, Method};
+    let interfaces = Interfaces::default();
+    let mut contract = Contract {
+        interface: InterfaceId {
+            namespace: "test".into(),
+            name: "frozen_registry".into(),
+            major: 1,
+        },
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "read".into(),
+            Method {
+                arguments: vec![],
+                output: Shape::String,
+            },
+        )]),
+    };
+    let name = interfaces.declare_contract(contract.clone()).unwrap();
+    let frozen = interfaces.describe_descriptor(&name).unwrap();
+    for _ in 0..8 {
+        let repeated = interfaces.describe_descriptor(&name).unwrap();
+        assert!(std::ptr::eq(frozen.contract(), repeated.contract()));
+        assert_eq!(frozen.fingerprint(), repeated.fingerprint());
+    }
+    contract.methods.get_mut("read").unwrap().output = Shape::Null;
+    assert!(matches!(
+        interfaces.declare_contract(contract),
+        Err(Error::ContractMismatch(_))
+    ));
+    assert_eq!(
+        interfaces.describe_descriptor(&name).unwrap().fingerprint(),
+        frozen.fingerprint(),
+    );
+}
 static SHAPES: AtomicUsize = AtomicUsize::new(0);
 struct Counted(u64);
 impl ComponentValue for Counted {

@@ -96,9 +96,13 @@ impl CatalogService {
     }
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
-    if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)?
-            != contract().fingerprint().map_err(bridge)?
+    if let Ok(previous) =
+        application.interfaces().describe_descriptor(INTERFACE)
+    {
+        if previous.fingerprint()
+            != CatalogService::contract_descriptor()
+                .map_err(bridge)?
+                .fingerprint()
         {
             return Err(Error::Configuration("工具目录契约不匹配".into()));
         }
@@ -124,10 +128,22 @@ pub(crate) async fn snapshot(
         let client = CatalogServiceClient::new(object, scope.context())
             .map_err(bridge)?;
         let specs = client.snapshot().await.map_err(bridge)?;
-        for spec in &specs {
-            crate::tools::validate_spec(spec)?;
-        }
-        Ok(specs)
+        let bytes = crate::compute_payload::capacity(&specs);
+        application
+            .compute()
+            .run(bytes, move || {
+                tracing::debug!(
+                    event = "tool_catalog_validation_compute",
+                    thread = ?std::thread::current().id(),
+                    "工具目录声明校验进入计算域"
+                );
+                for spec in &specs {
+                    crate::tools::validate_spec(spec)?;
+                }
+                Ok(specs)
+            })
+            .await
+            .map_err(crate::compute_error::map)?
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);

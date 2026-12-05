@@ -35,6 +35,10 @@ Object受管分派在输入校验后和输出校验前交还LocalSet调度权，
 大型Journal/Reader连续就绪调用须给快照与取消观察运行机会；
 代码租约及Effect.undo跨该边界保留，值校验仍完整执行
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
+PreparedExport由代码owner持有冻结描述，publish_prepared复用描述并逐次创建端点；
+token只证明类型与描述匹配，实时授权、caller、owner及undo继续沿原调用检查。
+LocalBackend使用Object::export_descriptor；其他后端默认沿原publish流程。
+动态publish_at继续核对完整方法及DTO指纹。验证入口为portable::prepared::tests。
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
 - `portable_value.rs`：PortableValue及容器传递证明，DTO用同名派生逐字段

@@ -25,7 +25,9 @@ impl Adapter {
         self: &Rc<Self>,
         ctx: &CallContext,
         prepared: Rc<Prepared>,
+        definitions: Vec<k::model::ToolDefinition>,
     ) -> Result<Vec<k::ToolBinding>> {
+        validate_definitions(&prepared.request.tools, &definitions)?;
         let state = self.clone();
         let frozen = prepared.clone();
         let executor =
@@ -42,25 +44,25 @@ impl Adapter {
                 })
             }));
         let executor = ServiceRef::new(
-            ctx.publish(Rc::new(executor)).map_err(convert::bridge)?,
+            ctx.publish_prepared(Rc::new(executor), &self.contracts.tools)
+                .map_err(convert::bridge)?,
         )
         .map_err(convert::bridge)?;
-        prepared
+        Ok(prepared
             .request
             .tools
             .iter()
-            .map(|spec| {
-                Ok(k::ToolBinding {
-                    definition: convert::definition(spec)?,
-                    generation: format!(
-                        "{}:{}",
-                        prepared.binding_revision, spec.generation
-                    ),
-                    serial: !spec.parallel,
-                    executor: executor.clone(),
-                })
+            .zip(definitions)
+            .map(|(spec, definition)| k::ToolBinding {
+                definition,
+                generation: format!(
+                    "{}:{}",
+                    prepared.binding_revision, spec.generation
+                ),
+                serial: !spec.parallel,
+                executor: executor.clone(),
             })
-            .collect()
+            .collect())
     }
     async fn prepare_call(
         self: &Rc<Self>,
@@ -180,3 +182,22 @@ impl Adapter {
             .await
     }
 }
+
+fn validate_definitions(
+    specs: &[ToolSpec],
+    definitions: &[k::model::ToolDefinition],
+) -> Result<()> {
+    if specs.len() != definitions.len()
+        || specs
+            .iter()
+            .zip(definitions)
+            .any(|(spec, definition)| spec.name != definition.name)
+    {
+        return Err(Error::Protocol("冻结工具定义与绑定元数据失配".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tool_definitions_tests.rs"]
+mod definition_tests;

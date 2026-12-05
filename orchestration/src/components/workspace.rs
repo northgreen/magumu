@@ -325,9 +325,13 @@ impl WorkspaceService {
     }
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
-    if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)?
-            != contract().fingerprint().map_err(bridge)?
+    if let Ok(previous) =
+        application.interfaces().describe_descriptor(INTERFACE)
+    {
+        if previous.fingerprint()
+            != WorkspaceService::contract_descriptor()
+                .map_err(bridge)?
+                .fingerprint()
         {
             return Err(Error::Configuration("工作区契约不匹配".into()));
         }

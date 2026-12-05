@@ -21,6 +21,7 @@ impl Adapter {
         expected: Request,
     ) -> composition_compat::Result<ServiceRef<k::Model>> {
         let state = self.clone();
+        let expected = Rc::new(expected);
         let model =
             k::Model(Rc::new(move |ctx, (request, observer, control)| {
                 let state = state.clone();
@@ -29,7 +30,7 @@ impl Adapter {
                 Box::pin(async move {
                     state.model_error.replace(None);
                     state.model_finish.replace(None);
-                    let result = if request != expected {
+                    let result = if request != *expected {
                         Err(Error::Protocol(
                             "冻结模型请求与受管调用失配".into(),
                         ))
@@ -41,7 +42,9 @@ impl Adapter {
                         .map_err(|error| state.failures.encode(error, None)))
                 })
             }));
-        ServiceRef::new(ctx.publish(Rc::new(model))?)
+        ServiceRef::new(
+            ctx.publish_prepared(Rc::new(model), &self.contracts.model)?,
+        )
     }
     async fn generate(
         &self,
@@ -84,7 +87,10 @@ impl Adapter {
                         Ok(true) => { cancel.cancel(); }
                         Ok(false) => {}
                         Err(error) => {
-                            retain_generation_failure(&mut failure, convert::bridge(error));
+                            retain_generation_failure(
+                                &mut failure,
+                                convert::bridge(error),
+                            );
                             cancel.cancel();
                         }
                     }

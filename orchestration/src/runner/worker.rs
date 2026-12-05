@@ -10,6 +10,8 @@ use crate::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+#[path = "worker_projection.rs"]
+mod projection_input;
 
 /// 计数与物化仅消费当前连接域的派生快照，原始会话交由 Journal 保留。
 fn projection_session(session: &Session, domain: Option<&str>) -> Session {
@@ -145,32 +147,24 @@ impl Worker {
     ) -> Result<Prepared> {
         crate::capability::service::snapshot(&self.client.application())
             .await?;
+        let catalog =
+            crate::components::catalog::snapshot(&self.client.application())
+                .await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
             model: model.map(str::to_owned),
             thinking,
-            catalog: crate::components::catalog::snapshot(
-                &self.client.application(),
-            )
-            .await?,
+            catalog,
             reply: tx,
         })
         .await?;
-        let mut prepared = rx.await.map_err(|_| Error::Interrupted)??;
-        let input = crate::components::context::Projection {
-            role: Some(prepared.role.clone()),
-            workspace: prepared.workspace.clone(),
-            session: projection_session(
-                &prepared.session,
-                prepared.replay_domain.as_deref(),
-            ),
-            builder: prepared.builder.clone(),
-            system: prepared.system.clone(),
-            live: prepared.live.clone(),
-            tools: prepared.request.tools.clone(),
-            model: prepared.model_name.clone(),
-        };
+        let prepared = rx.await.map_err(|_| Error::Interrupted)??;
+        let (mut prepared, input) = projection_input::prepare(
+            self.client.application().compute(),
+            prepared,
+        )
+        .await?;
         let projected = match crate::components::context::project(
             &self.client.application(),
             input,
@@ -201,57 +195,57 @@ impl Worker {
         prepared.instructions = projected.instructions;
         crate::capability::service::snapshot(&self.client.application())
             .await?;
+        let catalog =
+            crate::components::catalog::snapshot(&self.client.application())
+                .await?;
         let (tx, rx) = oneshot::channel();
-        self.send(WorkerEvent::ContextBuilt {
-            catalog: crate::components::catalog::snapshot(
-                &self.client.application(),
-            )
-            .await?,
-            tools: prepared.request.tools.clone(),
-            selection: prepared.selection.clone(),
-            materialization_epoch: prepared
-                .session
-                .recovery
-                .materialization_epoch,
-            run: self.run,
-            revision: prepared.session.context_revision,
-            binding_revision: prepared.binding_revision,
-            policy_revision: prepared.policy_revision,
-            prompt: messages[0].content.clone(),
-            tokens,
-            knowledge_visible: crate::knowledge::visible_entries(
-                &messages,
-                &prepared.session,
-            ),
-            materialization: projected.materialization.map(Box::new),
-            reply: tx,
-        })
-        .await?;
+        let commit = {
+            WorkerEvent::ContextBuilt {
+                catalog,
+                tools: prepared.request.tools.clone(),
+                selection: prepared.selection.clone(),
+                materialization_epoch: prepared
+                    .session
+                    .recovery
+                    .materialization_epoch,
+                run: self.run,
+                revision: prepared.session.context_revision,
+                binding_revision: prepared.binding_revision,
+                policy_revision: prepared.policy_revision,
+                prompt: messages[0].content.clone(),
+                tokens,
+                knowledge_visible: crate::knowledge::visible_entries(
+                    &messages,
+                    &prepared.session,
+                ),
+                materialization: projected.materialization.map(Box::new),
+                reply: tx,
+            }
+        };
+        self.send(commit).await?;
         rx.await.map_err(|_| Error::Interrupted)??;
-        prepared.request.messages = messages;
-        if let Some(domain) = &prepared.replay_domain {
-            crate::model_selection::failover::discard_foreign_replay(
-                &mut prepared.request.messages,
-                domain,
-            );
-        }
+        {
+            prepared.request.messages = messages;
+            if let Some(domain) = &prepared.replay_domain {
+                crate::model_selection::failover::discard_foreign_replay(
+                    &mut prepared.request.messages,
+                    domain,
+                );
+            }
+        };
         // 默认物化器按契约将实时状态追加在末尾；外部投影器不猜正文。
         let runtime = materialized
             .then(|| prepared.request.messages.len().checked_sub(1))
             .flatten();
-        prepared.context_usage = Some(crate::ContextUsage::attribute(
-            &prepared.request,
+        prepared = projection_input::attribute_usage(
+            self.client.application().compute(),
+            prepared,
             tokens,
-            prepared.builder.limit,
-            prepared.builder.output_reserve,
-            prepared.builder.budget()?,
-            crate::context_usage::UsageLayout {
-                materialized,
-                runtime,
-                run: Some(self.run),
-                draft: None,
-            },
-        ));
+            materialized,
+            runtime,
+            self.run,
+        )
+        .await?;
         prepared.over_budget = tokens > prepared.builder.budget()?;
         prepared.compress = compression_opportunity
             && tokens > prepared.builder.budget()? * 4 / 5;

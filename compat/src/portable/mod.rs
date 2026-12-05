@@ -4,9 +4,11 @@ mod context;
 pub mod factory;
 mod local;
 mod object;
+mod prepared;
 use crate::{Contract, ExportObject, LocalFuture, Result, Value};
 pub use context::{CallBackend, CallContext, CallEffect, CallUndo};
 pub use object::{Callback, ServiceObject, ServiceRef};
+pub use prepared::PreparedExport;
 use std::{rc::Rc, sync::Arc};
 /// 本地导出桥的代码代次；此Rust类型不穿过ABI
 pub type CodeOwner = composition_core::ActivationOwner;

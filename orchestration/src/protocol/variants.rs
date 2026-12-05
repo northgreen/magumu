@@ -62,7 +62,8 @@ tuples [Credential(reason: crate::credentials::CredentialFailure),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
     Protocol(message: String), Knowledge(error: magumu_knowledge::Error),
     PermissionRejected(denial: crate::permission::PermissionDenied),
-    Resource(error: crate::resources::ResourceError)],
+    Resource(error: crate::resources::ResourceError),
+    Compute(error: crate::ComputeError)],
 records [
     Conflict { expected: u64, actual: u64 },
     ThinkingUnsupported { model: String, level: magumu_knowledge::Thinking },
@@ -77,6 +78,7 @@ records [
     Language { backend: String, message: String },
 ]);
 identity_field!(FileFailure);
+identity_field!(crate::ComputeError);
 wire_enum!(command, Command, "agent.command", version = 9,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),

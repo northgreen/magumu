@@ -1,4 +1,5 @@
 //! 原生业务适配：策略在外围，模型工具调度唯一归最小Loop。
+mod contracts;
 pub(super) mod convert;
 #[cfg(test)]
 mod drain_tests;
@@ -11,16 +12,19 @@ mod pairing_tests;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod turn_dispatch;
 mod turns;
 
 use super::{Prepared, Worker, WorkerEvent};
 use crate::{Error, Result};
 use composition_compat::ComponentValue;
 use composition_compat::portable::{CallContext, ServiceRef};
+use contracts::PublishedContracts;
 use magumu_agent as k;
 use std::{cell::RefCell, rc::Rc};
 
 struct Adapter {
+    contracts: PublishedContracts,
     worker: Rc<Worker>,
     prepared: RefCell<Option<Rc<Prepared>>>,
     route: RefCell<turns::Route>,
@@ -51,14 +55,6 @@ impl Adapter {
         ctx: &CallContext,
     ) -> composition_compat::Result<k::Services> {
         let state = self.clone();
-        let turns = k::TurnSource(Rc::new(move |ctx, (cursor, _)| {
-            let state = state.clone();
-            Box::pin(async move {
-                let result = state.next(&ctx, cursor).await;
-                Ok(result.map_err(|error| state.failures.encode(error, None)))
-            })
-        }));
-        let state = self.clone();
         let record = Rc::new(move |_, fact| {
             let state = state.clone();
             Box::pin(async move { Ok(state.record(fact).await) })
@@ -79,11 +75,14 @@ impl Adapter {
             })
         }));
         Ok(k::Services {
-            turns: ServiceRef::new(ctx.publish(Rc::new(turns))?)?,
-            facts: ServiceRef::new(
-                ctx.publish(Rc::new(k::Facts { record, confirm }))?,
+            turns: turn_dispatch::publish(self.clone(), ctx)?,
+            facts: ServiceRef::new(ctx.publish_prepared(
+                Rc::new(k::Facts { record, confirm }),
+                &self.contracts.facts,
+            )?)?,
+            events: ServiceRef::new(
+                ctx.publish_prepared(Rc::new(events), &self.contracts.events)?,
             )?,
-            events: ServiceRef::new(ctx.publish(Rc::new(events))?)?,
         })
     }
     async fn event(&self, event: k::Event) -> Result<()> {
@@ -116,6 +115,14 @@ impl Adapter {
 
 pub(super) async fn run(worker: Rc<Worker>) -> Result<()> {
     let application = worker.client.application();
+    // 只生成有限静态描述；接受后的计算由应用预算和外层Run调用保活。
+    // 在创建子Scope前准备，失败时无需回收尚未创建的Scope。
+    let contracts = application
+        .compute()
+        .run(0, PublishedContracts::new)
+        .await
+        .map_err(crate::compute_error::map)?
+        .map_err(convert::bridge)?;
     let scope = application
         .scope("orchestration.kernel_adapter", vec![])
         .await
@@ -126,6 +133,7 @@ pub(super) async fn run(worker: Rc<Worker>) -> Result<()> {
         application.executor(),
     );
     let adapter = Rc::new(Adapter {
+        contracts,
         route: RefCell::new(turns::Route::new(worker.max_steps)),
         ledger: RefCell::new(facts::Ledger::new(&worker)),
         facts_gate: tokio::sync::Mutex::new(()),
@@ -144,7 +152,12 @@ pub(super) async fn run(worker: Rc<Worker>) -> Result<()> {
         };
         let control = k::Control {
             signal: ServiceRef::new(
-                context.publish(Rc::new(signal)).map_err(convert::bridge)?,
+                context
+                    .publish_prepared(
+                        Rc::new(signal),
+                        &adapter.contracts.signal,
+                    )
+                    .map_err(convert::bridge)?,
             )
             .map_err(convert::bridge)?,
         };

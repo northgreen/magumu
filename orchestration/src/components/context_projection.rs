@@ -7,7 +7,36 @@ pub(super) async fn project(
     input: Projection,
 ) -> Result<Projected> {
     let budget = input.builder.budget()?;
-    let mut projected = match materialize(&input.builder, &input, &DemoModel) {
+    let bytes = input.compute_payload_bytes()?;
+    let compute = application.compute();
+    let (mut stage, counting) = compute
+        .run(bytes, move || initial_projection(input))
+        .await
+        .map_err(crate::compute_error::map)??;
+    let mut tokens = measure(application, &stage.input.model, counting).await?;
+    // 校准偏低时同样重做软预算投影，避免公式提前裁剪可用正文。
+    if tokens != stage.projected.tokens
+        || stage.projected.materialization.budget != budget
+    {
+        let sizing = Sizing {
+            factor: tokens as f64 / stage.projected.tokens.max(1) as f64,
+        };
+        // 原候选的析构同样归计算任务，避免在主域释放长正文。
+        let (revised, counting) = compute
+            .run(stage.payload_bytes()?, move || stage.reproject(sizing))
+            .await
+            .map_err(crate::compute_error::map)??;
+        stage = revised;
+        tokens = measure(application, &stage.input.model, counting).await?;
+    }
+    compute
+        .run(stage.payload_bytes()?, move || stage.finish(tokens, budget))
+        .await
+        .map_err(crate::compute_error::map)?
+}
+
+fn initial_projection(input: Projection) -> Result<(Stage, TokenInput)> {
+    let projected = match materialize(&input.builder, &input, &DemoModel) {
         Ok(projected) => projected,
         Err(Error::ContextBudgetExceeded) => {
             // 公式超限仍给校准值一次准入机会；资源字节上限由原边界保留。
@@ -19,25 +48,49 @@ pub(super) async fn project(
         }
         Err(error) => return Err(error),
     };
-    let mut tokens = measure(application, &input, &projected.messages).await?;
-    // 校准偏低时同样重做软预算投影，避免公式提前裁剪可用正文。
-    if tokens != projected.tokens || projected.materialization.budget != budget
-    {
-        let sizing = Sizing {
-            factor: tokens as f64 / projected.tokens.max(1) as f64,
-        };
-        projected = materialize(&input.builder, &input, &sizing)?;
-        tokens = measure(application, &input, &projected.messages).await?;
+    let stage = Stage { input, projected };
+    let counting = stage.counting();
+    Ok((stage, counting))
+}
+
+struct Stage {
+    input: Projection,
+    projected: MaterializedProjection,
+}
+impl Stage {
+    fn payload_bytes(&self) -> Result<usize> {
+        Ok(self.input.compute_payload_bytes()?.saturating_add(
+            crate::compute_payload::capacity(&self.projected.messages)
+                .saturating_add(crate::compute_payload::capacity(
+                    &self.projected.materialization,
+                )),
+        ))
     }
-    if tokens > budget {
-        return Err(Error::ContextBudgetExceeded);
+    fn counting(&self) -> TokenInput {
+        TokenInput::Request {
+            messages: self.projected.messages.clone(),
+            tools: self.input.tools.clone(),
+        }
     }
-    Ok(Projected {
-        instructions: Some(input.system.inventory()),
-        materialization: Some(projected.materialization),
-        messages: projected.messages,
-        tokens,
-    })
+    fn reproject(self, sizing: Sizing) -> Result<(Self, TokenInput)> {
+        let Self { input, projected } = self;
+        drop(projected);
+        let projected = materialize(&input.builder, &input, &sizing)?;
+        let stage = Self { input, projected };
+        let counting = stage.counting();
+        Ok((stage, counting))
+    }
+    fn finish(self, tokens: usize, budget: usize) -> Result<Projected> {
+        if tokens > budget {
+            return Err(Error::ContextBudgetExceeded);
+        }
+        Ok(Projected {
+            instructions: Some(self.input.system.inventory()),
+            materialization: Some(self.projected.materialization),
+            messages: self.projected.messages,
+            tokens,
+        })
+    }
 }
 fn materialize(
     builder: &ContextBuilder,
@@ -55,18 +108,10 @@ fn materialize(
 }
 async fn measure(
     application: &Application,
-    input: &Projection,
-    messages: &[Message],
+    model: &str,
+    counting: TokenInput,
 ) -> Result<usize> {
-    crate::components::model::count(
-        application,
-        &input.model,
-        TokenInput::Request {
-            messages: messages.to_vec(),
-            tools: input.tools.clone(),
-        },
-    )
-    .await
+    crate::components::model::count(application, model, counting).await
 }
 /// 仅持有本次 core 查询比例；最终计数再次经原服务及作用域校验。
 struct Sizing {

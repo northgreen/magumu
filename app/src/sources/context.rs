@@ -16,6 +16,7 @@ use magumu_orchestration::{
     },
     *,
 };
+mod decoration;
 
 #[derive(composition_host::Component)]
 /// 完整 context/v6 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
@@ -35,10 +36,10 @@ impl InstructionContext {
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
     pub async fn project(
         &self,
-        mut input: Projection,
+        input: Projection,
     ) -> composition_compat::Result<Result<Projected>> {
-        let inventory = match self.decorate(&mut input).await? {
-            Ok(inventory) => inventory,
+        let (input, inventory) = match self.decorate(input).await? {
+            Ok(decorated) => decorated,
             Err(error) => return Ok(Err(error)),
         };
         Ok(self.native().project(input).await?.map(|mut output| {
@@ -50,10 +51,10 @@ impl InstructionContext {
     /// 外部 Agent 使用同一来源与槽位，但无需本地模型计数或生成。
     pub async fn guidance(
         &self,
-        mut input: Projection,
+        input: Projection,
     ) -> composition_compat::Result<Result<String>> {
-        match self.decorate(&mut input).await? {
-            Ok(_) => self.native().guidance(input),
+        match self.decorate(input).await? {
+            Ok((input, _)) => self.native().guidance(input),
             Err(error) => Ok(Err(error)),
         }
     }
@@ -97,9 +98,12 @@ impl InstructionContext {
 impl InstructionContext {
     async fn decorate(
         &self,
-        input: &mut Projection,
+        input: Projection,
     ) -> composition_compat::Result<
-        Result<magumu_orchestration::instructions::InstructionInventory>,
+        Result<(
+            Projection,
+            magumu_orchestration::instructions::InstructionInventory,
+        )>,
     > {
         // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
         let scope = magumu_orchestration::instructions::InstructionScope {
@@ -123,15 +127,6 @@ impl InstructionContext {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };
-        let snapshot = published.instructions;
-        if let Some(role) = published.role {
-            input.system.role = role;
-        }
-        let mut model_sources = Vec::new();
-        if let Some(selection) = published.model {
-            input.system.model = selection.section.into_iter().collect();
-            model_sources = selection.sources;
-        }
         // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
         // 真正的指令正文变化仍由物化器签名立即触发新代次。
         let skills =
@@ -139,30 +134,30 @@ impl InstructionContext {
                 Ok(skills) => skills,
                 Err(error) => return Ok(Err(error.into_agent_error())),
             };
-        snapshot.apply_to(&mut input.system);
-        let skill_text = skills.system();
-        input
-            .system
-            .skills
-            .push(magumu_orchestration::InstructionSection {
-                source: "app.skills:catalog".into(),
-                digest: super::configuration::digest(skill_text.as_bytes()),
-                text: skill_text,
-            });
-        if let Some(runtime) = &mut input.system.runtime {
-            runtime.language = self.effective_language().await?;
+        let language = if input.system.runtime.is_some() {
+            Some(self.effective_language().await?)
+        } else {
+            None
+        };
+        let work = decoration::Decoration {
+            input,
+            published,
+            skills,
+            language,
+        };
+        let bytes = match work.payload_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => return Ok(Err(error)),
+        };
+        let result = self
+            .application
+            .compute()
+            .run(bytes, move || Ok(work.apply()))
+            .await;
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Ok(Err(Error::Compute(error.into()))),
         }
-        let mut inventory = snapshot.inventory_for_prompt(&input.system);
-        if !model_sources.is_empty() {
-            let position = inventory
-                .sources
-                .iter()
-                .position(|source| source.scope == "model")
-                .unwrap_or(input.system.host.len());
-            inventory.sources.retain(|source| source.scope != "model");
-            inventory.sources.splice(position..position, model_sources);
-        }
-        Ok(Ok(inventory))
     }
     fn native(&self) -> ContextService {
         ContextService::new(self.application.clone())

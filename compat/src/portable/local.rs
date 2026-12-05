@@ -91,15 +91,28 @@ impl CallBackend for LocalBackend {
         contract: Contract,
         handler: CallHandler,
     ) -> Result<ServiceObject> {
+        self.executor.as_ref().ok_or_else(|| {
+            Error::InvalidOperation("调用上下文未授予代码发布权".into())
+        })?;
+        self.publish_descriptor(
+            crate::ContractDescriptor::new(contract)?,
+            handler,
+        )
+    }
+    fn publish_descriptor(
+        &self,
+        descriptor: crate::ContractDescriptor,
+        handler: CallHandler,
+    ) -> Result<ServiceObject> {
         let executor = self.executor.clone().ok_or_else(|| {
             Error::InvalidOperation("调用上下文未授予代码发布权".into())
         })?;
         let local = executor.clone();
         let owner = self.owner.clone();
-        Object::export_owner(
+        Object::export_descriptor(
             &executor,
             owner.clone(),
-            contract,
+            descriptor,
             move |caller, method, args| {
                 let context = CallContext::local_owned(
                     caller,
