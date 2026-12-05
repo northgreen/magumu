@@ -55,11 +55,34 @@ impl Adapter {
     ) -> Result<()> {
         let observer = k::ObserverClient::new(observer.object, ctx.clone())
             .map_err(convert::bridge)?;
-        let subscription =
-            control.subscribe(ctx).await.map_err(convert::bridge)?;
+        let cancel = self.worker.cancel.child_token();
+        self.worker
+            .request_control(|reply| crate::request_control::Operation::Begin {
+                lease: self.worker.lease,
+                index: prepared.request_index,
+                cancel: cancel.clone(),
+                reply,
+            })
+            .await?;
+        let subscription = match control.subscribe(ctx).await {
+            Ok(subscription) => subscription,
+            Err(error) => {
+                // 生成尚未开始也须交还Actor登记，保留最初的订阅错误。
+                let _ = self
+                    .worker
+                    .request_control(|reply| {
+                        crate::request_control::Operation::End {
+                            lease: self.worker.lease,
+                            index: prepared.request_index,
+                            reply,
+                        }
+                    })
+                    .await;
+                return Err(convert::bridge(error));
+            }
+        };
         let waiting = subscription.wait();
         tokio::pin!(waiting);
-        let cancel = self.worker.cancel.child_token();
         let mut request = prepared.request.clone();
         request.audit = Some(self.worker.audit(&prepared.session));
         let (tx, mut rx) = mpsc::channel(32);
@@ -99,8 +122,9 @@ impl Adapter {
                 event = batch.recv(&mut rx) => event,
             };
             let Some(event) = event else { break };
-            if let Err(error) =
-                self.forward(&observer, &mut stream, event).await
+            if let Err(error) = self
+                .forward(&observer, &mut stream, prepared.request_index, event)
+                .await
             {
                 retain_generation_failure(&mut failure, error);
                 cancel.cancel();
@@ -121,6 +145,29 @@ impl Adapter {
         }
         if let Err(error) = released {
             retain_generation_failure(&mut failure, error);
+        }
+        // 结束登记在模型任务和所有已接收事件真实排空之后，旧身份不能清新槽。
+        let ended = self
+            .worker
+            .request_control(|reply| crate::request_control::Operation::End {
+                lease: self.worker.lease,
+                index: prepared.request_index,
+                reply,
+            })
+            .await;
+        let interrupted = match ended {
+            Ok(interrupted) => interrupted,
+            Err(error) => {
+                retain_generation_failure(&mut failure, error);
+                false
+            }
+        };
+        if interrupted
+            && !self.worker.cancel.is_cancelled()
+            && !self.worker.stop.is_cancelled()
+            && (failure.is_none() || matches!(failure, Some(Error::Cancelled)))
+        {
+            failure = Some(Error::RequestInterrupted);
         }
         if failure.is_none() && !stream.finished {
             failure = Some(Error::Protocol(
@@ -153,7 +200,9 @@ impl Adapter {
         self.model_finish.replace(Some(finish.clone()));
         let mut neutral_finish = convert::finish(&finish);
         // 历史保存供应商原值，中立终态显式表达本次交付内容。
-        if domain_error.is_none() {
+        if domain_error.is_none()
+            || matches!(failure, Some(Error::RequestInterrupted))
+        {
             neutral_finish.reason = if stream.calls == 0 {
                 k::model::StopReason::Stop
             } else {
@@ -172,6 +221,7 @@ impl Adapter {
         &self,
         observer: &k::ObserverClient,
         stream: &mut Stream,
+        index: usize,
         event: ModelEvent,
     ) -> Result<()> {
         let event = match event {
@@ -213,6 +263,10 @@ impl Adapter {
                 self.worker
                     .send(WorkerEvent::Usage {
                         run: self.worker.run,
+                        request: crate::request_control::Identity {
+                            lease: self.worker.lease,
+                            index,
+                        },
                         input,
                         output,
                     })
@@ -228,6 +282,10 @@ impl Adapter {
                 self.worker
                     .send(WorkerEvent::UsageDetails {
                         run: self.worker.run,
+                        request: crate::request_control::Identity {
+                            lease: self.worker.lease,
+                            index,
+                        },
                         usage: usage.clone(),
                     })
                     .await?;

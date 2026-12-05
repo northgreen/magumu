@@ -1,9 +1,81 @@
 //! 测试显式装配工具提供者；附件根由调用方的临时目录拥有。
 #![allow(dead_code)]
+use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
 use composition_host::Application;
+use magumu_tools_provider::capabilities::{Executor, ExecutorClient};
 use magumu_tools_provider::{hosting::Factory, runtime::AttachmentStore};
-use std::{path::Path, rc::Rc};
+use std::{cell::Cell, path::Path, rc::Rc};
+use tokio::sync::Notify;
+
+struct Gate {
+    entered: Rc<Notify>,
+    release: Rc<Notify>,
+    used: Cell<bool>,
+}
+
+impl Gate {
+    async fn wait(
+        &self,
+        ctx: &CallContext,
+        control: &magumu_agent::Control,
+    ) -> composition_compat::Result<()> {
+        let subscription = control.subscribe(ctx).await?;
+        let waiting = subscription.wait();
+        tokio::pin!(waiting);
+        self.entered.notify_one();
+        tokio::select! {
+            result = &mut waiting => {
+                result?;
+                subscription.release().await?;
+            }
+            _ = self.release.notified() => {
+                subscription.release().await?;
+                waiting.await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn gated_factory(mut factory: Factory, gate: Rc<Gate>) -> Factory {
+    let builtin = factory.builtin.clone();
+    factory.builtin = Rc::new(move |ctx, input| {
+        let operation = builtin(ctx.clone(), input);
+        let gate = gate.clone();
+        Box::pin(async move {
+            let mut result = operation.await?;
+            let Ok(binding) = &mut result else {
+                return Ok(result);
+            };
+            if binding.spec.name != "fs.list" {
+                return Ok(result);
+            }
+            let original = binding.executor.clone();
+            let executor =
+                Executor(Rc::new(move |ctx, (call, capabilities)| {
+                    let original = original.clone();
+                    let gate = gate.clone();
+                    Box::pin(async move {
+                        let control = capabilities.control.clone();
+                        let client = ExecutorClient::new(
+                            original.object.clone(),
+                            ctx.clone(),
+                        )?;
+                        let result = client.execute(call, capabilities).await;
+                        if !gate.used.replace(true) {
+                            gate.wait(&ctx, &control).await?;
+                        }
+                        result
+                    })
+                }));
+            binding.executor =
+                ServiceRef::new(ctx.publish(Rc::new(executor))?)?;
+            Ok(result)
+        })
+    });
+    factory
+}
 
 #[derive(composition_host::Component)]
 #[component(contracts = contracts(), exports = export)]
@@ -12,6 +84,8 @@ struct Provider {
     application: Application,
     #[input]
     store: AttachmentStore,
+    #[input]
+    gate: Option<Rc<Gate>>,
 }
 fn contracts() -> Vec<composition_compat::Contract> {
     vec![
@@ -31,6 +105,10 @@ fn export(
         provider.store.clone(),
     )
     .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    let factory = match &provider.gate {
+        Some(gate) => gated_factory(factory, gate.clone()),
+        None => factory,
+    };
     Ok(vec![
         Rc::new(factory).export(&executor, owner.clone())?,
         Rc::new(provider.store.reader()).export(&executor, owner.clone())?,
@@ -43,6 +121,29 @@ pub async fn install(
     application: &Application,
     root: &Path,
 ) -> magumu_orchestration::AttachmentStore {
+    install_provider(application, root, None).await
+}
+
+/// 在首个 fs.list 的真实结果返回前等待调用方释放。
+pub async fn install_with_gate(
+    application: &Application,
+    root: &Path,
+    entered: Rc<Notify>,
+    release: Rc<Notify>,
+) -> magumu_orchestration::AttachmentStore {
+    let gate = Rc::new(Gate {
+        entered,
+        release,
+        used: Cell::new(false),
+    });
+    install_provider(application, root, Some(gate)).await
+}
+
+async fn install_provider(
+    application: &Application,
+    root: &Path,
+    gate: Option<Rc<Gate>>,
+) -> magumu_orchestration::AttachmentStore {
     let root = root.join("attachments");
     let client = magumu_orchestration::AttachmentStore::new(root.clone());
     client.attach(application).unwrap();
@@ -50,6 +151,7 @@ pub async fn install(
         .install::<Provider>(ProviderInputs {
             application: application.clone(),
             store: AttachmentStore::new(root),
+            gate,
         })
         .await
         .unwrap();

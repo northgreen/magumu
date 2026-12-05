@@ -206,6 +206,10 @@ impl Adapter {
     }
     async fn project_model(&self, model: &ModelCompleted) -> Result<()> {
         let worker = &self.worker;
+        let request = crate::request_control::Identity {
+            lease: worker.lease,
+            index: self.prepared()?.request_index,
+        };
         let finish =
             self.model_finish.borrow().clone().or_else(|| {
                 model.message.finish.as_ref().map(convert::old_finish)
@@ -214,6 +218,7 @@ impl Adapter {
             worker
                 .send(WorkerEvent::Finish {
                     run: worker.run,
+                    request,
                     finish: finish.clone(),
                 })
                 .await?;
@@ -262,6 +267,7 @@ impl Adapter {
             worker
                 .send(WorkerEvent::RequestFailed {
                     run: worker.run,
+                    request,
                     error: self.model_failure(error),
                 })
                 .await?;

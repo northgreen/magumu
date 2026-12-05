@@ -58,6 +58,7 @@ impl fmt::Debug for Error {
             | Self::NetworkAuditAfterSend
             | Self::ContextBudgetExceeded
             | Self::Cancelled
+            | Self::RequestInterrupted
             | Self::Interrupted => f.write_str(self.kind()),
             Self::Conflict { expected, actual } => f
                 .debug_struct(self.kind())

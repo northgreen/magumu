@@ -18,7 +18,7 @@ pub struct InvocationId(pub String);
 
 /// 保留传输层分类，领域补充数据保存在 payload 中。
 #[derive(Clone, Debug, PartialEq, ComponentValue, PortableValue)]
-#[component_value(name = "agent.kernel.failure_kind", version = 1)]
+#[component_value(name = "agent.kernel.failure_kind", version = 2)]
 pub enum FailureKind {
     /// 受管调用所需的能力授权已撤销。
     CapabilityRevoked,
@@ -26,6 +26,8 @@ pub enum FailureKind {
     Closed,
     /// 执行被取消，或调用所依赖的激活已失效。
     Cancelled,
+    /// 当前请求被新输入中断，执行可在事实确认后继续下一轮。
+    Interrupted,
     /// 事件顺序、模型终态或结果配对违反协议。
     Protocol,
     /// 工具绑定、接口或输入值违反声明的契约。

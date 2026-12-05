@@ -26,7 +26,7 @@ struct PreviousRequest {
     version: u32,
     mode: Mode,
     content_version: String,
-    execution: ToolExecution,
+    execution: magumu_orchestration::ToolExecution1,
 }
 
 #[test]
@@ -48,12 +48,14 @@ fn legacy_contract_preserves_original_business_shapes_and_fingerprint() {
     );
     assert!(current.types.contains_key("agent.tool_execution/v1"));
     assert!(current.types.contains_key("agent.error/v8"));
+    assert!(!current.types.contains_key("agent.error/v9"));
     assert!(!current.types.contains_key("ui.execution_view/v1"));
     let neutral = magumu_tool_presenter::ToolPresenter::contract();
     assert!(neutral.types.contains_key("ui.execution_view/v1"));
     assert!(neutral.types.contains_key("ui.display_failure/v1"));
     assert!(!neutral.types.contains_key("agent.tool_execution/v1"));
     assert!(!neutral.types.contains_key("agent.error/v8"));
+    assert!(!neutral.types.contains_key("agent.error/v9"));
     assert_ne!(current.interface, neutral.interface);
     assert!(matches!(
         PreviousRequest::shape(&mut BTreeMap::new()),
@@ -121,6 +123,15 @@ fn projection_preserves_binding_images_progress_and_all_error_labels() {
         assert_eq!(view.error.as_ref().unwrap().kind, error.kind());
         assert_eq!(view.error.as_ref().unwrap().message, error.to_string());
         assert_eq!(serde_json::to_value(&source).unwrap(), before);
+        let original = Request {
+            version: 2,
+            mode: Mode::Detail,
+            content_version: error.kind().into(),
+            execution: source.clone(),
+        };
+        let decoded =
+            Request::from_value(original.into_value().unwrap()).unwrap();
+        assert_eq!(decoded.execution, source);
     }
 }
 
@@ -172,6 +183,145 @@ fn legacy_wire_keeps_original_record_and_error_nominal_identities() {
     assert!(matches!(projected.execution.into_value().unwrap(),
         Value::Record { type_name, .. }
         if type_name == "ui.execution_view/v1"));
+}
+
+struct CountingLegacy {
+    calls: Rc<std::cell::Cell<usize>>,
+}
+
+#[component_interface(
+    namespace = "ui",
+    name = "tool_presenter",
+    version = 2,
+    portable
+)]
+impl CountingLegacy {
+    /// 仅记录已通过旧协议解码的实际调用。
+    pub async fn project(
+        &self,
+        _request: Request,
+    ) -> composition_compat::Result<Document> {
+        self.calls.set(self.calls.get() + 1);
+        Ok(Document::default())
+    }
+}
+
+#[tokio::test]
+async fn new_error_kinds_never_reach_frozen_handlers_and_keep_neutral_labels() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            app.start().await.unwrap();
+            let scope = app
+                .scope_root("presenter.frozen.errors", vec![])
+                .await
+                .unwrap();
+            let calls = Rc::new(std::cell::Cell::new(0));
+            let object = Rc::new(CountingLegacy {
+                calls: calls.clone(),
+            })
+            .export(&app.executor(), scope.context())
+            .unwrap();
+            let client =
+                ToolPresenterClient::new(object.clone(), scope.context())
+                    .unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let business = magumu_orchestration::start_in_application(
+                app.clone(),
+                magumu_orchestration::AgentSettings::demo(),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(magumu_orchestration::DemoModel)
+                        as Rc<dyn magumu_orchestration::Model>,
+                )]),
+                magumu_orchestration::Tools::in_application(app.clone()),
+                magumu_orchestration::Journal::memory(),
+                Default::default(),
+            )
+            .unwrap();
+            let agent = business
+                .command(magumu_orchestration::Command::CreateAgent {
+                    name: root
+                        .path()
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into(),
+                    role: "reviewer".into(),
+                    model: "demo".into(),
+                    workspace: root.path().into(),
+                })
+                .await
+                .unwrap();
+            let mut ui = crate::Ui::new(business.snapshot().await.unwrap());
+            ui.last_area = ratatui::layout::Rect::new(0, 0, 120, 35);
+            ui.tool_presenters
+                .entries
+                .insert(
+                    ("fs.read".into(), 72),
+                    Entry {
+                        owner: scope.context().core_owner(),
+                        tool: scope.context().identity(),
+                        handler: object,
+                    },
+                    &scope.context(),
+                )
+                .unwrap();
+            let state = Rc::new(RefCell::new(ui));
+            let changes = watch::channel(0).0;
+            // 已有协议确实可调用，避免用不可访问的对象制造零调用假象。
+            client
+                .project(Request {
+                    version: 2,
+                    mode: Mode::Detail,
+                    content_version: "known-error".into(),
+                    execution: source(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(calls.get(), 1);
+            for error in [
+                Error::Compute(magumu_orchestration::ComputeError::Busy),
+                Error::RequestInterrupted,
+            ] {
+                let mut execution = source();
+                execution.agent = agent;
+                execution.tool_session = Some(app.instance_id().into());
+                execution.error = Some(error.clone());
+                let original = execution.clone();
+                let request = Request {
+                    version: 2,
+                    mode: Mode::Detail,
+                    content_version: error.kind().into(),
+                    execution,
+                };
+                let neutral = request.presentation().unwrap();
+                let failure = neutral.execution.error.as_ref().unwrap();
+                assert_eq!(failure.kind, error.kind());
+                assert_eq!(failure.message, error.to_string());
+                assert_eq!(request.execution, original);
+                assert!(client.project(request).await.is_err());
+                assert_eq!(calls.get(), 1);
+                state.borrow_mut().snapshot.tools = vec![original.clone()];
+                preparation::prepare(&app, &scope.context(), &state, &changes)
+                    .await
+                    .unwrap();
+                {
+                    let state = state.borrow();
+                    let view =
+                        &state.tool_views[&(original.run, original.id.clone())];
+                    assert_eq!(view.source, original);
+                    assert!(view.error.is_some());
+                    assert!(!view.blocks.as_ref().unwrap().is_empty());
+                }
+                assert_eq!(calls.get(), 1, "新错误走原宿主后备展示");
+            }
+            business.shutdown().await.unwrap();
+            scope.close().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
 }
 
 proptest::proptest! {

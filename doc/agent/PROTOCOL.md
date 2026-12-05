@@ -150,11 +150,16 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
-- `agent.error/v8`包含Credential与Lsp的类型化失败，以及PermissionRejected的脱敏类型化权限分类、
+- `agent.error/v9`包含RequestInterrupted请求插话分类、Credential与Lsp的类型化失败，
+  以及PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual；显式任务错误包含TaskBudgetExceeded、
   TaskCompletionRejected与TaskCompletionUnavailable，分别携带dimension、reason与model。
-  旧v3名义身份明确拒绝
+   旧v3名义身份明确拒绝
+- 当前工具记录使用`agent.tool_execution/v2`并引用`agent.error/v9`。
+  旧工具展示器v2固定使用`ToolExecution1`的`agent.tool_execution/v1`
+  和`agent.error/v8`；旧合同无法表达的新错误保留在当前业务记录，
+  由宿主的中立展示路径处理。
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
 - `agent.retry_policy/v4`携带有序 rules、failover 及可空尝试上限；

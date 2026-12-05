@@ -458,6 +458,8 @@ impl Engine {
         self.controls.insert(
             run,
             Control {
+                request: None,
+                input_closed: false,
                 completion: None,
                 generations: Default::default(),
                 selection: Default::default(),

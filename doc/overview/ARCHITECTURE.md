@@ -121,8 +121,9 @@ HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存
 
 `orchestration/src/model_bridge/service.rs` 调用 Factory，投影旧请求、Observer、取消与错误；
 Adapter 桥连接旧应用合同与中立服务。费用准入和业务身份归外围，传输、重试与审计执行归 model。
-既有 `agent.model_request/v3`、`api.model_client/v6`、Adapter/v8、agent.error/v8
-等 wire 身份和指纹保持原合同；源码包名与协议命名空间分别管理。
+`agent.model_request/v3`、`api.model_client/v6`及Adapter/v8保持各自合同；
+`agent.error/v9`表达请求插话，内核`agent.kernel.failure_kind/v2`区分
+当前请求中断与执行取消。源码包名与协议命名空间分别管理。
 
 `model/src/calculation.rs` 提供同步 `input`、`weights`、`text_tokens` 与 `Snapshot`；
 `calculation/calibration.rs` 唯一实现实际输入用量校准，状态随模型服务代次释放。

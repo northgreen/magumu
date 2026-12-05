@@ -37,7 +37,7 @@ fn portable_tool_execution_uses_mapped_wire_fields() {
     let Value::Record { type_name, fields } = &value else {
         panic!("tool execution must keep its nominal record")
     };
-    assert_eq!(type_name, "agent.tool_execution/v1");
+    assert_eq!(type_name, "agent.tool_execution/v2");
     assert!(matches!(fields["arguments"], Value::Map(_)));
     assert_eq!(ToolExecution::from_value(value).unwrap(), original);
 }
@@ -110,7 +110,7 @@ fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
     let Value::Variant { type_name, .. } = &mut value else {
         panic!("错误须使用名义Variant");
     };
-    assert_eq!(type_name, "agent.error/v8");
+    assert_eq!(type_name, "agent.error/v9");
     *type_name = "agent.error/v3".into();
     assert!(Error::from_value(value).is_err());
 }

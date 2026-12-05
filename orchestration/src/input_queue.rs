@@ -6,7 +6,10 @@ impl Engine {
     pub(crate) fn active_input_run(&self, agent: Id) -> Option<Id> {
         let task = self.snapshot.agents.get(&agent)?.current?;
         let run = *self.snapshot.execution(task)?.attempts.last()?;
-        self.controls.contains_key(&run).then_some(run)
+        self.controls
+            .get(&run)
+            .is_some_and(|control| !control.input_closed)
+            .then_some(run)
     }
 
     fn pending_input(&self, agent: Id, requested: Option<Id>) -> Result<Id> {

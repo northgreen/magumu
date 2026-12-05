@@ -112,7 +112,8 @@ wire_struct!(interaction, Interaction, "agent.interaction", {
 wire_struct!(mail, Mail, "agent.mail", {
     id: Id, from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>, text: String,
 });
-wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
+wire_struct!(tool_execution, ToolExecution, "agent.tool_execution",
+    version = 2, {
     tool_session: Option<String>, tool_generation: u64,
     approval: Option<ApprovalSource>, id: String, run: Id, agent: Id, name: String,
     arguments: serde_json::Value, state: String, output: Option<serde_json::Value>,

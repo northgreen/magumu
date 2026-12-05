@@ -9,6 +9,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    RequestControl {
+        run: Id,
+        operation: crate::request_control::Operation,
+    },
     CheckpointBarrier {
         run: Id,
         lease: u64,
@@ -50,6 +54,7 @@ pub(crate) enum WorkerEvent {
     },
     Finish {
         run: Id,
+        request: crate::request_control::Identity,
         finish: ModelFinish,
     },
     Phase {
@@ -62,11 +67,13 @@ pub(crate) enum WorkerEvent {
     },
     Usage {
         run: Id,
+        request: crate::request_control::Identity,
         input: u64,
         output: u64,
     },
     UsageDetails {
         run: Id,
+        request: crate::request_control::Identity,
         usage: crate::ModelUsage,
     },
     Prepare {
@@ -78,6 +85,7 @@ pub(crate) enum WorkerEvent {
     },
     RequestFailed {
         run: Id,
+        request: crate::request_control::Identity,
         error: Error,
     },
     ContextBuilt {
@@ -273,6 +281,9 @@ impl Engine {
     /// 按事件种类转入对应的提交方法。
     fn worker_dispatch(&mut self, event: WorkerEvent) {
         match event {
+            WorkerEvent::RequestControl { run, operation } => {
+                self.request_control(run, operation)
+            }
             WorkerEvent::CheckpointBarrier {
                 run,
                 lease,
@@ -311,19 +322,26 @@ impl Engine {
             } => {
                 self.worker_compartments(session, revision, generation, result)
             }
-            WorkerEvent::Finish { run, finish } => {
-                self.worker_finish(run, finish)
-            }
+            WorkerEvent::Finish {
+                run,
+                request,
+                finish,
+            } => self.worker_finish(run, request, finish),
             WorkerEvent::Phase { run, state } => self.worker_phase(run, state),
             WorkerEvent::Request { run, record } => {
                 self.worker_request(run, record)
             }
-            WorkerEvent::Usage { run, input, output } => {
-                self.worker_usage(run, input, output)
-            }
-            WorkerEvent::UsageDetails { run, usage } => {
-                self.worker_usage_details(run, usage)
-            }
+            WorkerEvent::Usage {
+                run,
+                request,
+                input,
+                output,
+            } => self.worker_usage(run, request, input, output),
+            WorkerEvent::UsageDetails {
+                run,
+                request,
+                usage,
+            } => self.worker_usage_details(run, request, usage),
             WorkerEvent::Prepare {
                 run,
                 model,
@@ -331,9 +349,11 @@ impl Engine {
                 catalog,
                 reply,
             } => self.worker_prepare(run, model, thinking, catalog, reply),
-            WorkerEvent::RequestFailed { run, error } => {
-                self.worker_request_failed(run, error)
-            }
+            WorkerEvent::RequestFailed {
+                run,
+                request,
+                error,
+            } => self.worker_request_failed(run, request, error),
             WorkerEvent::ExternalPrepare { run, reply } => {
                 self.worker_external_prepare(run, reply)
             }
@@ -501,9 +521,18 @@ impl Engine {
     }
 
     /// 记录模型终态并刷新恢复保护。
-    fn worker_finish(&mut self, run: Id, finish: ModelFinish) {
+    fn worker_finish(
+        &mut self,
+        run: Id,
+        request: crate::request_control::Identity,
+        finish: ModelFinish,
+    ) {
+        if !self.valid_request(run, request) {
+            return;
+        }
         if finish.error().is_none()
             && let Some(execution) = self.snapshot.runs.get(&run)
+            && request.index + 1 == execution.requests.len()
         {
             // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
             let session =
@@ -528,7 +557,7 @@ impl Engine {
             .snapshot
             .runs
             .get_mut(&run)
-            .and_then(|run| run.requests.last_mut())
+            .and_then(|run| run.requests.get_mut(request.index))
         {
             record.finish = Some(finish);
         }
@@ -553,11 +582,20 @@ impl Engine {
     }
 
     /// 累加本次请求的 token 用量。
-    fn worker_usage(&mut self, run: Id, input: u64, output: u64) {
+    fn worker_usage(
+        &mut self,
+        run: Id,
+        identity: crate::request_control::Identity,
+        input: u64,
+        output: u64,
+    ) {
+        if !self.valid_request(run, identity) {
+            return;
+        }
         if let Some(r) = self.snapshot.runs.get_mut(&run) {
             r.input_tokens = r.input_tokens.saturating_add(input);
             r.output_tokens = r.output_tokens.saturating_add(output);
-            if let Some(request) = r.requests.last_mut() {
+            if let Some(request) = r.requests.get_mut(identity.index) {
                 // 旧增量事件也须留下本请求快照，随后绝对用量才能替换它。
                 let usage = request.usage.get_or_insert(crate::ModelUsage {
                     input: 0,
@@ -574,9 +612,17 @@ impl Engine {
     }
 
     /// 以绝对快照替换最近请求的分项用量。
-    fn worker_usage_details(&mut self, run: Id, usage: crate::ModelUsage) {
+    fn worker_usage_details(
+        &mut self,
+        run: Id,
+        identity: crate::request_control::Identity,
+        usage: crate::ModelUsage,
+    ) {
+        if !self.valid_request(run, identity) {
+            return;
+        }
         if let Some(r) = self.snapshot.runs.get_mut(&run)
-            && let Some(request) = r.requests.last_mut()
+            && let Some(request) = r.requests.get_mut(identity.index)
         {
             // SSE用量是本次请求的绝对快照；重复或更新帧替换旧事实。
             let previous = request.usage.replace(usage.clone());
@@ -607,12 +653,20 @@ impl Engine {
     }
 
     /// 记录最近请求的失败事实。
-    fn worker_request_failed(&mut self, run: Id, error: Error) {
+    fn worker_request_failed(
+        &mut self,
+        run: Id,
+        request: crate::request_control::Identity,
+        error: Error,
+    ) {
+        if !self.valid_request(run, request) {
+            return;
+        }
         if let Some(record) = self
             .snapshot
             .runs
             .get_mut(&run)
-            .and_then(|run| run.requests.last_mut())
+            .and_then(|run| run.requests.get_mut(request.index))
         {
             record.failure = Some(error);
         }

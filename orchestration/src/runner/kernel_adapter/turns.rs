@@ -82,7 +82,10 @@ impl Adapter {
             .previous_model
             .as_ref()
             .and_then(|model| model.failure.as_ref());
-        let prepared = if let Some(failure) = failed {
+        let interrupted = failed.is_some_and(|failure| {
+            failure.kind == magumu_agent::FailureKind::Interrupted
+        });
+        let prepared = if let Some(failure) = failed.filter(|_| !interrupted) {
             let error = self.model_failure(failure);
             let previous = self.prepared()?;
             let (target, thinking) = {
@@ -96,7 +99,7 @@ impl Adapter {
             }
             next
         } else {
-            if self.finished(&cursor).await? {
+            if !interrupted && self.finished(&cursor).await? {
                 return Ok(k::NextTurn::Finish);
             }
             self.route.borrow_mut().begin(worker)?;
@@ -156,7 +159,13 @@ impl Adapter {
             return Err(Error::Protocol("模型调用缺少完整批次回执".into()));
         }
         if !matches!(self.worker.subject, ExecutionSubject::Task(_)) {
-            return Ok(true);
+            let pending = self
+                .worker
+                .request_control(|reply| {
+                    crate::request_control::Operation::Pending { reply }
+                })
+                .await?;
+            return Ok(!pending);
         }
         let prepared = self.prepared()?;
         let exit = if prepared

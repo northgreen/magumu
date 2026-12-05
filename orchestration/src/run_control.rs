@@ -179,7 +179,11 @@ impl Engine {
             .current
             .and_then(|task| self.snapshot.execution(task)?.attempts.last())
             .copied()
-            .filter(|run| self.controls.contains_key(run));
+            .filter(|run| {
+                self.controls
+                    .get(run)
+                    .is_some_and(|control| !control.input_closed)
+            });
         let id = self.id();
         self.snapshot.interjections.push(Interjection {
             withdrawn: false,
@@ -191,6 +195,12 @@ impl Engine {
             delivered: false,
             text,
         });
+        if let Some(control) = run.and_then(|run| self.controls.get_mut(&run))
+            && let Some(request) = &mut control.request
+        {
+            request.interrupted = true;
+            request.cancel.cancel();
+        }
         self.publish(EventKind::Changed);
         Ok(id)
     }

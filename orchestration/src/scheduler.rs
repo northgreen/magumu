@@ -181,6 +181,8 @@ impl Engine {
         self.controls.insert(
             id,
             Control {
+                request: None,
+                input_closed: false,
                 completion: None,
                 generations: Default::default(),
                 selection: Default::default(),

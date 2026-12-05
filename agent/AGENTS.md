@@ -27,6 +27,8 @@
 用量分项保留未知与零的区别；后到事件替换绝对快照。图片引用只
 携带元数据，`source` 为展示标签。Replay 的 Debug 隐藏载荷。
 业务运行身份与 `ExecutionId` 分开，由外围映射。
+`agent.kernel.failure_kind/v2`的Interrupted表示当前请求中断，事实确认后
+继续由TurnSource选择下一轮；Cancelled保持整次执行终止含义。
 
 ## 验证
 

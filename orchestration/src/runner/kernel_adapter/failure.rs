@@ -16,6 +16,7 @@ impl Failures {
     ) -> CallFailure {
         let kind = match &error {
             Error::Cancelled => FailureKind::Cancelled,
+            Error::RequestInterrupted => FailureKind::Interrupted,
             Error::ModelHttp { status, .. } => FailureKind::Http {
                 status: u64::from(*status),
             },

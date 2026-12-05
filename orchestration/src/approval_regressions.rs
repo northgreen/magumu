@@ -156,6 +156,8 @@ pub(crate) fn fixture(
         controls: BTreeMap::from([(
             3,
             Control {
+                request: None,
+                input_closed: false,
                 completion: None,
                 stop: CancellationToken::new(),
                 generations: Default::default(),

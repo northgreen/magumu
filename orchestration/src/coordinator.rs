@@ -307,6 +307,10 @@ fn assign_execution_domain(
 #[path = "execution_placement_tests.rs"]
 mod execution_placement_tests;
 pub(crate) struct Control {
+    /// 当前模型请求的独立取消登记，工具继续沿Run原信号。
+    pub request: Option<crate::request_control::ActiveRequest>,
+    /// 结束许可已签发，后到输入以新会话轮次排队。
+    pub input_closed: bool,
     /// Run 结束后的终态结果；运行中为空。
     pub completion: Option<Result<()>>,
     /// Run已见工具身份，只允许同一generation继续出现，首次出现的新工具另行冻结。

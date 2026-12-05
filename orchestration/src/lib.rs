@@ -65,7 +65,9 @@ pub mod thinking;
 pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
+pub use protocol::tool_presenter_v2::ToolExecution1;
 pub mod json_order;
+mod request_control;
 mod role_updates;
 mod runner;
 mod scheduler;
@@ -176,6 +178,8 @@ pub enum Error {
     ContextBudgetExceeded,
     /// 执行取消；已发生外部副作用不由此撤销
     Cancelled,
+    /// 用户插话中断当前模型请求；所属Run继续处理待发输入。
+    RequestInterrupted,
     /// 非结构化模型能力失败
     Model(String),
     /// 模型提前终止，保留部分正文但不执行工具或发布摘要
@@ -318,6 +322,7 @@ impl Error {
             Self::InvalidOutput(_) => "InvalidOutput",
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Cancelled => "Cancelled",
+            Self::RequestInterrupted => "RequestInterrupted",
             Self::Model(_) => "Model",
             Self::ModelIncomplete { .. } => "ModelIncomplete",
             Self::ModelTransport { .. } => "ModelTransport",

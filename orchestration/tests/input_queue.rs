@@ -9,7 +9,8 @@ use tokio_util::sync::CancellationToken;
 struct Delayed {
     tool_boundary: bool,
     entered: Rc<tokio::sync::Notify>,
-    release: Rc<tokio::sync::Notify>,
+    cancel_seen: Rc<tokio::sync::Notify>,
+    drain_release: Rc<tokio::sync::Notify>,
     requests: Rc<RefCell<Vec<ModelRequest>>>,
 }
 impl Model for Delayed {
@@ -22,15 +23,20 @@ impl Model for Delayed {
         let first = self.requests.borrow().is_empty();
         self.requests.borrow_mut().push(request);
         let entered = self.entered.clone();
-        let release = self.release.clone();
+        let cancel_seen = self.cancel_seen.clone();
+        let drain_release = self.drain_release.clone();
         let tool_boundary = self.tool_boundary;
         Box::pin(async move {
-            if first {
+            if first && !tool_boundary {
+                events
+                    .send(ModelEvent::Text("完成".into()))
+                    .await
+                    .map_err(|_| Error::Cancelled)?;
                 entered.notify_one();
-                tokio::select! {
-                    _ = release.notified() => {},
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                }
+                cancel.cancelled().await;
+                cancel_seen.notify_one();
+                drain_release.notified().await;
+                return Err(Error::Cancelled);
             }
             if first && tool_boundary {
                 events
@@ -41,6 +47,10 @@ impl Model for Delayed {
                     }))
                     .await
                     .map_err(|_| Error::Cancelled)?;
+                return events
+                    .send(ModelEvent::Finished)
+                    .await
+                    .map_err(|_| Error::Cancelled);
             }
             events
                 .send(ModelEvent::Text("完成".into()))
@@ -79,11 +89,13 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     let (journal, snapshot) = Journal::open(&path).unwrap();
     let entered = Rc::new(tokio::sync::Notify::new());
     let release = Rc::new(tokio::sync::Notify::new());
+    let cancel_seen = Rc::new(tokio::sync::Notify::new());
     let requests = Rc::new(RefCell::new(vec![]));
     let model: Rc<dyn Model> = Rc::new(Delayed {
         tool_boundary,
         entered: entered.clone(),
-        release: release.clone(),
+        cancel_seen: cancel_seen.clone(),
+        drain_release: release.clone(),
         requests: requests.clone(),
     });
     let mut config = AgentSettings::demo();
@@ -92,7 +104,13 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     // 先创建应用根作用域，再安装工具提供者。
     app.start().await.unwrap();
     if tool_boundary {
-        tool_provider::install(&app, root.path()).await;
+        tool_provider::install_with_gate(
+            &app,
+            root.path(),
+            entered.clone(),
+            release.clone(),
+        )
+        .await;
     }
     let tools = Tools::in_application(app.clone());
     let _builtins = tools
@@ -137,6 +155,14 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
                 .await
                 .unwrap(),
         );
+        if index == 0 && !tool_boundary {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                cancel_seen.notified(),
+            )
+            .await
+            .unwrap();
+        }
     }
     let last = client
         .command(Command::WithdrawInput { agent, id: None })
@@ -202,7 +228,7 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     let mut expected = vec![format!("{prefix}主线"), format!("{prefix}修改")];
     expected.extend((1..count - 1).map(|index| format!("{prefix}{index}")));
     assert_eq!(users, expected);
-    let turn_count = if tool_boundary { 1 } else { count };
+    let turn_count = 1;
     assert_eq!(snapshot.turns.len(), turn_count);
     if tool_boundary {
         let tool = snapshot

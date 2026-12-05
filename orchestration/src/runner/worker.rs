@@ -516,6 +516,21 @@ impl Worker {
         })
         .await
     }
+    /// 请求登记与插话接受在Actor串行排序；回执等待原持久确认。
+    async fn request_control(
+        &self,
+        make: impl FnOnce(
+            oneshot::Sender<Result<bool>>,
+        ) -> crate::request_control::Operation,
+    ) -> Result<bool> {
+        let (reply, receiver) = oneshot::channel();
+        self.send(WorkerEvent::RequestControl {
+            run: self.run,
+            operation: make(reply),
+        })
+        .await?;
+        receiver.await.map_err(|_| Error::Interrupted)?
+    }
     async fn record_result(
         &self,
         call: ToolCall,
