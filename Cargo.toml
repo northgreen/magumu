@@ -130,3 +130,30 @@ opt-level = 1
 
 [profile.test.package.core]
 opt-level = 1
+
+# 完整检查点逐次经过原策略和同步确认；字符串编码的泛型实现随调用方生成，
+# 同时优化序列化库与业务调用方，避免大历史在每次工具准入前重复慢速编码。
+# 仅调整优化级别，debug assertions、溢出检查和现有调试符号设置保持原值。
+[profile.dev.package.serde]
+opt-level = 3
+
+[profile.test.package.serde]
+opt-level = 3
+
+[profile.dev.package.serde_core]
+opt-level = 3
+
+[profile.test.package.serde_core]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.test.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.magumu_orchestration]
+opt-level = 3
+
+[profile.test.package.magumu_orchestration]
+opt-level = 3
