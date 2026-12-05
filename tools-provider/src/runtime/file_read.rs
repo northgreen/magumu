@@ -13,6 +13,9 @@ use unicode_segmentation::UnicodeSegmentation;
 #[path = "file_read_tests.rs"]
 mod tests;
 
+#[path = "file_read_timing.rs"]
+mod timing;
+
 const DEFAULT_LINES: u64 = 200;
 const MAX_LINES: u64 = 2000;
 const MAX_BYTES: usize = 65536;
@@ -88,43 +91,76 @@ pub(super) async fn read(
     index: Rc<RefCell<LineIndex>>,
     compute: ComputePool,
 ) -> Result<ToolOutput> {
-    let options = parse(args)?;
-    let path = ctx.resolve(options.path.clone(), false).await?;
-    let meta = tokio::fs::metadata(&path).await?;
-    if !meta.is_file() {
-        return Err(super::paths::file_error(
-            &path,
-            crate::FileFailure::NotRegular,
-        ));
-    }
-    let mut file = tokio::fs::File::open(&path).await?;
-    let initial = file.metadata().await?;
-    let mut signature = [0; 16];
-    let count = file.read(&mut signature).await?;
-    if super::attachment_store::decoding::is_image(&signature[..count]) {
-        return image(ctx, options, &path, store, &compute).await;
-    }
-    let stamp = version(&initial);
-    let position = locate(
-        &ctx,
-        &mut file,
-        &initial,
-        &options,
-        (&path, &stamp),
-        &index,
-        &compute,
-    )
-    .await?;
-    let output = page(&ctx, &mut file, &initial, &options, position).await?;
-    let current = version(&file.metadata().await?);
-    if current != stamp || version(&tokio::fs::metadata(&path).await?) != stamp
-    {
-        return Err(Error::SourceChanged {
-            expected: stamp,
-            actual: current,
-        });
-    }
-    ToolContext::output(output)
+    let timing = timing::Identity::new(&ctx.invocation);
+    timing::measure(timing.as_ref(), "read", async {
+        let options = parse(args)?;
+        let path = timing::measure(
+            timing.as_ref(),
+            "resolve",
+            ctx.resolve(options.path.clone(), false),
+        )
+        .await?;
+        let (mut file, initial, signature, count) =
+            timing::measure(timing.as_ref(), "metadata_open", async {
+                let meta = tokio::fs::metadata(&path).await?;
+                if !meta.is_file() {
+                    return Err(super::paths::file_error(
+                        &path,
+                        crate::FileFailure::NotRegular,
+                    ));
+                }
+                let mut file = tokio::fs::File::open(&path).await?;
+                let initial = file.metadata().await?;
+                let mut signature = [0; 16];
+                let count = file.read(&mut signature).await?;
+                Ok((file, initial, signature, count))
+            })
+            .await?;
+        if super::attachment_store::decoding::is_image(&signature[..count]) {
+            return timing::measure(
+                timing.as_ref(),
+                "page_read",
+                image(ctx, options, &path, store, &compute),
+            )
+            .await;
+        }
+        let stamp = version(&initial);
+        let position = timing::measure(
+            timing.as_ref(),
+            "locate",
+            locate(
+                &ctx,
+                &mut file,
+                &initial,
+                &options,
+                (&path, &stamp),
+                &index,
+                &compute,
+            ),
+        )
+        .await?;
+        let output = timing::measure(
+            timing.as_ref(),
+            "page_read",
+            page(&ctx, &mut file, &initial, &options, position),
+        )
+        .await?;
+        timing::measure(timing.as_ref(), "version_check", async {
+            let current = version(&file.metadata().await?);
+            if current != stamp
+                || version(&tokio::fs::metadata(&path).await?) != stamp
+            {
+                return Err(Error::SourceChanged {
+                    expected: stamp,
+                    actual: current,
+                });
+            }
+            Ok(())
+        })
+        .await?;
+        ToolContext::output(output)
+    })
+    .await
 }
 async fn image(
     ctx: ToolContext,
