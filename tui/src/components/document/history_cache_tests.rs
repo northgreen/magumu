@@ -42,6 +42,74 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
+    fn appended_blocks_only_check_new_bodies(
+        bodies in prop::collection::vec("[a-z 中]{1,100}", 1..64),
+        suffix in "[a-z 中]{1,100}",
+    ) {
+        let token = CancellationToken::new();
+        let mut projection = history(0);
+        projection.blocks = bodies.iter().map(|body| NativeBlock {
+            lines: vec![Line::raw(body.clone())].into(),
+            ..Default::default()
+        }).collect();
+        let mut cache = HistoryCache::default();
+        cache.capture(copy_projection(&projection), &token).unwrap();
+        let checked = cache.checked_blocks;
+        projection.blocks.push(NativeBlock {
+            lines: vec![Line::raw(suffix)].into(),
+            ..Default::default()
+        });
+        cache.capture(copy_projection(&projection), &token).unwrap();
+        prop_assert_eq!(cache.checked_blocks, checked + 1);
+        prop_assert_eq!(cache.checked_lines, bodies.len() as u64 + 1);
+        prop_assert_eq!(cache.reused_blocks, bodies.len() as u64);
+
+        // A new authoritative body always gets checked, even at the same slot.
+        projection.blocks[0].lines =
+            vec![Line::raw(format!("{}\u{1b}", bodies[0]))].into();
+        let output = cache.capture(copy_projection(&projection), &token).unwrap();
+        prop_assert_eq!(cache.checked_blocks, checked + 2);
+        prop_assert_eq!(cache.checked_lines, bodies.len() as u64 + 2);
+        prop_assert!(
+            !output.blocks[0].lines[0].to_string().contains('\u{1b}'),
+            "受检正文须清理控制字符"
+        );
+    }
+
+    #[test]
+    fn structural_certificates_reject_mutated_children_and_metadata(
+        body in "[a-z 中]{1,100}",
+        padding in 5u16..u16::MAX,
+    ) {
+        let token = CancellationToken::new();
+        let mut projection = history(0);
+        projection.blocks[0].card = Some((Style::default(), 1));
+        projection.blocks[0].children = vec![NativeBlock {
+            lines: vec![Line::raw(body.clone())].into(),
+            ..Default::default()
+        }].into();
+        let mut cache = HistoryCache::default();
+        cache.capture(copy_projection(&projection), &token).unwrap();
+        let checked = cache.checked_blocks;
+        cache.capture(copy_projection(&projection), &token).unwrap();
+        prop_assert_eq!(cache.checked_blocks, checked);
+
+        let mut changed = copy_projection(&projection);
+        Arc::make_mut(&mut changed.blocks[0].children)[0].lines =
+            vec![Line::raw(format!("{body}\u{1b}"))].into();
+        let actual = cache.capture(copy_projection(&changed), &token).unwrap();
+        let fresh = HistoryCache::default().capture(changed, &token).unwrap();
+        prop_assert_eq!(actual.blocks, fresh.blocks);
+        projection.blocks[0].card = Some((Style::default(), padding));
+        prop_assert!(matches!(cache.capture(projection, &token),
+            Err(Error::InvalidOutput(_))));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
     fn cancelled_prefix_resumes_and_mutation_checks_again(
         body in "[a-z 中]{1,80}",
         count in 16usize..128,

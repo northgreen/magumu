@@ -11,12 +11,17 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
+mod checked_block;
+use checked_block::CheckedBlock;
 
 /// 只签发给实际检查过的不可变行来源；Weak防止地址复用或写时修改冒充命中。
 #[derive(Default)]
 pub(crate) struct HistoryCache {
     entries: BTreeMap<usize, CheckedLines>,
     partials: BTreeMap<usize, CheckedPrefix>,
+    blocks: BTreeMap<usize, CheckedBlock>,
+    checked_blocks: u64,
+    reused_blocks: u64,
     #[cfg(test)]
     after_checked: Option<fn(usize, &CancellationToken)>,
     retained_bytes: usize,
@@ -52,7 +57,10 @@ impl HistoryCache {
             .retain(|_, entry| entry.source.strong_count() > 0);
         self.partials
             .retain(|_, entry| entry.source.strong_count() > 0);
-        self.retained_bytes = self.entries.values().map(|e| e.bytes).sum();
+        self.blocks.retain(|_, entry| entry.alive());
+        self.retained_bytes = self.blocks.values().map(|e| e.bytes).sum();
+        self.retained_bytes +=
+            self.entries.values().map(|e| e.bytes).sum::<usize>();
         self.retained_bytes +=
             self.partials.values().map(|e| e.bytes).sum::<usize>();
         for block in &mut projection.blocks {
@@ -60,6 +68,8 @@ impl HistoryCache {
         }
         tracing::debug!(
             target: "magumu_perf",
+            checked_blocks = self.checked_blocks,
+            reused_blocks = self.reused_blocks,
             checked_lines = self.checked_lines,
             reused_lines = self.reused_lines,
             retained_bytes = self.retained_bytes,
@@ -81,6 +91,19 @@ impl HistoryCache {
         cancel: &CancellationToken,
     ) -> Result<()> {
         check_cancel(cancel)?;
+        let key = Arc::as_ptr(&block.lines) as usize;
+        if let Some(entry) = self.blocks.get(&key)
+            && entry.reuse(block, depth)
+        {
+            self.reused_blocks += 1;
+            self.reused_lines += block.lines.len() as u64;
+            return Ok(());
+        }
+        if let Some(entry) = self.blocks.remove(&key) {
+            self.retained_bytes -= entry.bytes;
+        }
+        let original = block.clone();
+        self.checked_blocks += 1;
         if depth > 8 || !block.valid_shape() {
             return Err(Error::InvalidOutput("历史块结构或嵌套无效".into()));
         }
@@ -102,8 +125,42 @@ impl HistoryCache {
             wrapper.sanitize();
             *table = wrapper.table.expect("table retained");
         }
-        for child in Arc::make_mut(&mut block.children) {
-            self.block(child, depth + 1, cancel)?;
+        if !block.children.is_empty() {
+            for child in Arc::make_mut(&mut block.children) {
+                self.block(child, depth + 1, cancel)?;
+            }
+            // Checks preserve the original immutable identity when unchanged.
+            if block.children.iter().zip(original.children.iter()).all(
+                |(a, b)| {
+                    Arc::ptr_eq(&a.lines, &b.lines)
+                        && Arc::ptr_eq(&a.children, &b.children)
+                        && match (&a.table, &b.table) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                            _ => false,
+                        }
+                },
+            ) {
+                block.children = original.children.clone();
+            }
+        }
+        let metadata = Projection {
+            blocks: vec![NativeBlock {
+                card: block.card.clone(),
+                tool: block.tool.clone(),
+                image: block.image.clone(),
+                table: block.table.clone(),
+                ..Default::default()
+            }],
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+        };
+        let bytes = sizing::projection_size(&metadata)
+            + std::mem::size_of::<CheckedBlock>();
+        if self.reserve(bytes) {
+            self.blocks
+                .insert(key, CheckedBlock::new(&original, block, depth, bytes));
         }
         Ok(())
     }
@@ -224,10 +281,12 @@ impl HistoryCache {
             return false;
         }
         if self.retained_bytes + bytes > CACHE_BYTES
-            || self.entries.len() + self.partials.len() >= 4096
+            || self.entries.len() + self.partials.len() + self.blocks.len()
+                >= 4096
         {
             self.entries.clear();
             self.partials.clear();
+            self.blocks.clear();
             self.retained_bytes = 0;
         }
         self.retained_bytes += bytes;

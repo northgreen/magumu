@@ -4,6 +4,56 @@ use proptest::prelude::*;
 
 proptest! {
     #[test]
+    fn cached_tool_lookup_survives_progress_and_rebuilds_after_replacement(
+        progress in "[a-z 中]{0,100}",
+        replacement_run in 8u64..1000,
+    ) {
+        let mut ui = Ui::new(Default::default());
+        ui.snapshot.tools.push(source("Executing"));
+        let first = ToolIndex::cached(&ui, 1, 42).lookup.clone();
+        ui.snapshot.tools[0].progress = progress.clone();
+        let next = ToolIndex::cached(&ui, 1, 42);
+        prop_assert!(std::sync::Arc::ptr_eq(&first, &next.lookup));
+        prop_assert_eq!(&next.find(Some(7), "same", None).unwrap().progress,
+            &progress);
+
+        let mut replacement = ui.snapshot.clone();
+        replacement.tools[0].run = replacement_run;
+        reconcile_history(&ui, &replacement);
+        ui.snapshot = replacement;
+        let index = ToolIndex::cached(&ui, 1, 42);
+        prop_assert!(!std::sync::Arc::ptr_eq(&first, &index.lookup));
+        prop_assert!(index.find(Some(7), "same", None).is_none());
+        prop_assert_eq!(index.find(None, "same", None).unwrap().run,
+            replacement_run);
+    }
+
+    #[test]
+    fn live_tool_cards_reuse_lines_and_refresh_changed_progress(
+        progress in "[a-z 中]{1,100}",
+    ) {
+        let mut ui = Ui::new(Default::default());
+        let mut tool = source("Executing");
+        let reference = ToolRef { run: tool.run, call: tool.id.clone() };
+        ui.tool_views.insert((tool.run, tool.id.clone()),
+            crate::components::tool_presenters::View {
+                source: tool.clone(), owner: None,
+                blocks: Some(vec![text(vec![Line::raw(progress.clone())])]),
+                error: None, raw: Default::default(),
+            });
+        let before = tool_card(&ui, reference.clone(), Default::default(), Some(&tool));
+        let repeated = tool_card(&ui, reference.clone(), Default::default(), Some(&tool));
+        prop_assert!(std::sync::Arc::ptr_eq(&before.lines, &repeated.lines));
+        prop_assert!(std::sync::Arc::ptr_eq(&before.children, &repeated.children));
+        tool.progress = format!("new-{progress}");
+        let changed = tool_card(&ui, reference, Default::default(), Some(&tool));
+        prop_assert!(!std::sync::Arc::ptr_eq(&before.lines, &changed.lines));
+        prop_assert!(changed.lines.iter().any(|line| {
+            line.to_string() == tool.progress
+        }), "工具卡须显示当前进度");
+    }
+
+    #[test]
     fn completed_duration_is_frozen_in_the_card(
         start in 0u64..1_000_000,
         elapsed in 0u64..100_000,

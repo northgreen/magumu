@@ -12,9 +12,18 @@ use crate::{
 use magumu_orchestration::{Error, Result};
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+#[derive(Clone)]
+struct SceneIdentity(Arc<()>);
+impl PartialEq for SceneIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for SceneIdentity {}
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Key {
     buffer: BufferId,
+    scene: SceneIdentity,
     revision: u64,
     area: Rect,
     offsets: Vec<(u64, Offset)>,
@@ -46,6 +55,7 @@ impl Job {
             .unwrap_or_default();
         let reuse = self.previous.as_ref().filter(|cache| {
             cache.key.buffer == self.key.buffer
+                && cache.key.scene == self.key.scene
                 && cache.key.revision == self.key.revision
                 && cache.key.area == self.key.area
                 && cache.key.offsets == self.key.offsets
@@ -97,7 +107,8 @@ fn key(ui: &Ui, window: WindowId, area: Rect) -> Option<Key> {
         .unwrap_or_default();
     Some(Key {
         buffer: window.buffer,
-        revision: buffer.revision,
+        scene: SceneIdentity(scene.tree.identity.clone()),
+        revision: scene.tree.revision(),
         area,
         offsets,
         theme: ui.appearance.as_ref()?.theme().revision,
@@ -149,6 +160,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                 let key = key(&ui, window.id, rect)?;
                 if ui.scene_failures.get(&window.id).is_some_and(|failed| {
                     failed.buffer == key.buffer
+                        && failed.scene == key.scene
                         && failed.revision == key.revision
                         && failed.area == key.area
                 }) || ui
@@ -244,6 +256,7 @@ pub(crate) fn current_layout(ui: &Ui, window: WindowId) -> Option<Arc<Layout>> {
         .find(|p| p.window == window)?;
     let current = key(ui, window, view.content_rect(placement.area))?;
     if current.buffer != cached.key.buffer
+        || current.scene != cached.key.scene
         || current.revision != cached.key.revision
         || current.area != cached.key.area
     {

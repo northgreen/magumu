@@ -11,15 +11,8 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             "Create an agent with /agent NAME ROLE",
         ))];
     };
-    let index = ToolIndex::new(ui, agent.id);
+    let index = ToolIndex::cached(ui, agent.id, agent.session);
     let mut blocks = history(ui, agent.session, &index);
-    // 调用占位保留在首次出现的位置，结果、进度和展示器都填入同一张卡片
-    for block in &mut blocks {
-        if let Some(reference) = block.tool.clone() {
-            let source = index.find(Some(reference.run), &reference.call, None);
-            *block = tool_card(ui, reference, block.lines.clone(), source);
-        }
-    }
     let latest = ui.snapshot.runs.values().rev().find(|run| {
         run.agent == agent.id
             && ui
@@ -70,10 +63,8 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         ))));
     }
     // 只有未进入消息历史的在途调用才临时附在尾部，避免状态列表与历史重复
-    let seen = blocks
-        .iter()
-        .filter_map(|block| block.tool.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let histories = ui.history_lines.borrow();
+    let seen = histories.get(&agent.session).map(|history| &history.seen);
     for execution in ui
         .snapshot
         .tools
@@ -84,7 +75,9 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             run: execution.run,
             call: execution.id.clone(),
         };
-        if execution.finished_ms.is_none() && !seen.contains(&reference) {
+        if execution.finished_ms.is_none()
+            && seen.is_none_or(|seen| !seen.contains(&reference))
+        {
             blocks.push(tool_card(
                 ui,
                 reference,
@@ -171,31 +164,44 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     cache.retain(|id, _| ui.snapshot.sessions.contains_key(id));
     let history = cache.entry(session_id).or_default();
     let common = history.ends.len();
-    let paired = if common < session.messages.len() {
-        session
-            .messages
-            .iter()
-            .filter(|message| message.role == "assistant")
-            .flat_map(|message| {
-                message.calls.iter().filter_map(|call| {
-                    index.find(message.run, &call.id, Some(&call.name))
+    if common < session.messages.len() {
+        history.paired.extend(
+            session.messages[history.paired_messages..]
+                .iter()
+                .filter(|message| message.role == "assistant")
+                .flat_map(|message| {
+                    message.calls.iter().filter_map(|call| {
+                        index.find(message.run, &call.id, Some(&call.name))
+                    })
                 })
-            })
-            .map(|source| (source.run, source.id.as_str()))
-            .collect::<std::collections::BTreeSet<_>>()
-    } else {
-        Default::default()
-    };
+                .map(|source| (source.run, source.id.clone())),
+        );
+        history.paired_messages = session.messages.len();
+    }
     for message in &session.messages[common..] {
+        let start = history.blocks.len();
         history.blocks.extend(message_blocks(
             message,
             index,
-            &paired,
+            &history.paired,
             ui.diagram_cache_owner,
         ));
+        for slot in start..history.blocks.len() {
+            if let Some(reference) = &history.blocks[slot].tool {
+                history.seen.insert(reference.clone());
+                history.tool_slots.push(slot);
+            }
+        }
         history.ends.push(history.blocks.len());
     }
     let mut blocks = history.blocks.clone();
+    // Only indexed placeholders need tool state projection; text stays shared.
+    for &slot in &history.tool_slots {
+        let block = &mut blocks[slot];
+        let reference = block.tool.clone().expect("indexed tool placeholder");
+        let source = index.find(Some(reference.run), &reference.call, None);
+        *block = tool_card(ui, reference, block.lines.clone(), source);
+    }
     if !session.summaries.is_empty() {
         blocks.push(text(vec![Line::styled(
             format!(
@@ -214,7 +220,7 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
 fn message_blocks(
     message: &Message,
     index: &ToolIndex<'_>,
-    paired: &std::collections::BTreeSet<(Id, &str)>,
+    paired: &std::collections::BTreeSet<(Id, String)>,
     cache_owner: u64,
 ) -> Vec<NativeBlock> {
     if message.role == "tool"
@@ -223,7 +229,7 @@ fn message_blocks(
             .as_deref()
             .and_then(|id| index.find(message.run, id, None))
             .is_some_and(|source| {
-                paired.contains(&(source.run, source.id.as_str()))
+                paired.contains(&(source.run, source.id.clone()))
             })
     {
         return vec![];
@@ -320,26 +326,62 @@ fn message_blocks(
 }
 /// 一次建立索引，避免每张历史卡片再扫描所有调用。旧记录只能使用唯一call_id
 struct ToolIndex<'a> {
-    exact: std::collections::BTreeMap<(Id, &'a str), &'a ToolExecution>,
-    legacy: std::collections::BTreeMap<&'a str, Option<&'a ToolExecution>>,
+    sources: &'a [ToolExecution],
+    lookup: std::sync::Arc<ToolLookup>,
+}
+#[derive(Default)]
+pub(super) struct ToolLookup {
+    agent: Id,
+    length: usize,
+    exact: std::collections::BTreeMap<(Id, String), usize>,
+    legacy: std::collections::BTreeMap<String, Option<usize>>,
 }
 impl<'a> ToolIndex<'a> {
     fn new(ui: &'a Ui, agent: Id) -> Self {
         let mut exact = std::collections::BTreeMap::new();
         let mut legacy = std::collections::BTreeMap::new();
-        for source in ui
+        for (position, source) in ui
             .snapshot
             .tools
             .iter()
-            .filter(|source| source.agent == agent)
+            .enumerate()
+            .filter(|(_, source)| source.agent == agent)
         {
-            exact.insert((source.run, source.id.as_str()), source);
+            exact.insert((source.run, source.id.clone()), position);
             legacy
-                .entry(source.id.as_str())
+                .entry(source.id.clone())
                 .and_modify(|entry| *entry = None)
-                .or_insert(Some(source));
+                .or_insert(Some(position));
         }
-        Self { exact, legacy }
+        Self {
+            sources: &ui.snapshot.tools,
+            lookup: std::sync::Arc::new(ToolLookup {
+                agent,
+                length: ui.snapshot.tools.len(),
+                exact,
+                legacy,
+            }),
+        }
+    }
+    fn cached(ui: &'a Ui, agent: Id, session: Id) -> Self {
+        let mut histories = ui.history_lines.borrow_mut();
+        let history = histories.entry(session).or_default();
+        // Incremental events only edit execution fields. Full snapshots reset
+        // this index in reconcile_history, including same-sequence replacement.
+        if let Some(lookup) = &history.tools
+            && lookup.agent == agent
+            && lookup.length == ui.snapshot.tools.len()
+        {
+            return Self {
+                sources: &ui.snapshot.tools,
+                lookup: lookup.clone(),
+            };
+        }
+        let index = Self::new(ui, agent);
+        history.paired.clear();
+        history.paired_messages = 0;
+        history.tools = Some(index.lookup.clone());
+        index
     }
     fn find(
         &self,
@@ -347,11 +389,15 @@ impl<'a> ToolIndex<'a> {
         id: &str,
         name: Option<&str>,
     ) -> Option<&'a ToolExecution> {
-        let source = if let Some(run) = run {
-            self.exact.get(&(run, id)).copied()
+        let position = if let Some(run) = run {
+            self.lookup.exact.get(&(run, id.to_owned())).copied()
         } else {
-            self.legacy.get(id).copied().flatten()
+            self.lookup.legacy.get(id).copied().flatten()
         }?;
+        let source = self.sources.get(position)?;
+        if source.id != id || run.is_some_and(|run| source.run != run) {
+            return None;
+        }
         name.is_none_or(|name| name == source.name)
             .then_some(source)
     }
@@ -362,7 +408,18 @@ fn tool_card(
     fallback: std::sync::Arc<Vec<Line<'static>>>,
     source: Option<&ToolExecution>,
 ) -> NativeBlock {
-    if let Some(block) = ui.tool_cards.borrow().get(&reference) {
+    let current_view = source.and_then(|source| {
+        ui.tool_views
+            .get(&(source.run, source.id.clone()))
+            .filter(|view| view.source == *source)
+    });
+    if (current_view.is_some()
+        || source.is_some_and(|s| {
+            s.finished_ms.is_some()
+                && !ui.tool_views.contains_key(&(s.run, s.id.clone()))
+        }))
+        && let Some(block) = ui.tool_cards.borrow().get(&reference)
+    {
         return block.clone();
     }
     let Some(source) = source else {
@@ -468,7 +525,7 @@ fn tool_card(
     if !images.is_empty() {
         std::sync::Arc::make_mut(&mut block.children).extend(images);
     }
-    if source.finished_ms.is_some() && view.is_some() {
+    if view.is_some() {
         ui.tool_cards.borrow_mut().insert(reference, block.clone());
     }
     block
