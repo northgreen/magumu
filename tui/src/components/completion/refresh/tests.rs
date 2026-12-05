@@ -97,6 +97,7 @@ impl Fixture {
         let control = super::super::super::control::Control {
             application: app,
             root: root.context(),
+            code_owner: root.context().core_owner(),
             state: Rc::new(RefCell::new(ui)),
             changes: watch::channel(0).0,
         };

@@ -43,6 +43,7 @@ async fn check_wheel() {
     let control = Control {
         application: app.clone(),
         root: root.context(),
+        code_owner: root.context().core_owner(),
         state: state.clone(),
         changes,
     };

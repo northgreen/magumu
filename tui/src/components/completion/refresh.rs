@@ -137,6 +137,7 @@ pub(crate) async fn schedule(
     let control = super::super::control::Control {
         application: app.clone(),
         root: root.clone(),
+        code_owner: root.core_owner(),
         state: state.clone(),
         changes: changes.clone(),
     };

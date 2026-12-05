@@ -252,6 +252,7 @@ async fn queued_clipboard_keeps_input_and_cancel_live_until_cleanup() {
                     let control = crate::components::control::Control {
                         application: app.clone(),
                         root: root.context(),
+                        code_owner: root.context().core_owner(),
                         state: state.clone(),
                         changes: changes.clone(),
                     };

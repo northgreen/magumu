@@ -220,6 +220,7 @@ fn export_desktop(
     let control = Control {
         application: instance.application.clone(),
         root: instance.root.clone(),
+        code_owner: owner.core_owner(),
         state: instance.desktop.state.clone(),
         changes: instance.desktop.changes.clone(),
     };

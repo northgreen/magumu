@@ -180,6 +180,8 @@ pub(super) struct CommandInput {
 pub(super) struct Control {
     pub application: Application,
     pub root: GuestContext,
+    /// 当前代码归属；导出时固定到真实服务代次，独立于调用者身份。
+    pub code_owner: composition_core::ActivationOwner,
     pub state: Rc<RefCell<Ui>>,
     pub changes: watch::Sender<u64>,
 }
@@ -201,6 +203,11 @@ impl Control {
             &self.changes,
         );
         self.refresh_commands().await?;
+        let lease = self
+            .code_owner
+            .pin()
+            .await
+            .map_err(composition_compat::Error::from)?;
         let snapshot = match self
             .state
             .borrow_mut()
@@ -211,7 +218,7 @@ impl Control {
             Err(error) => return Ok(Err(error)),
         };
         let retired = self.state.borrow_mut().replace_snapshot(snapshot);
-        let output = retire_snapshot(retired)
+        let output = retire_snapshot(retired, lease)
             .await
             .map(|()| reply(&self.state.borrow(), None));
         super::completion::schedule(
@@ -422,9 +429,14 @@ impl Control {
             .await
             .map(|_| reply(&self.state.borrow(), None)),
             InputAction::Snapshot(snapshot) => {
+                let lease = self
+                    .code_owner
+                    .pin()
+                    .await
+                    .map_err(composition_compat::Error::from)?;
                 let retired =
                     self.state.borrow_mut().replace_snapshot(*snapshot);
-                retire_snapshot(retired)
+                retire_snapshot(retired, lease)
                     .await
                     .map(|()| reply(&self.state.borrow(), None))
             }
@@ -646,16 +658,24 @@ impl Control {
         owner: GuestContext,
         executor: &LocalExecutor,
     ) -> composition_compat::Result<Object> {
-        ExportObject::export(Rc::new(self), executor, owner)
+        let bound = Self {
+            code_owner: owner.core_owner(),
+            ..self
+        };
+        ExportObject::export(Rc::new(bound), executor, owner)
     }
 }
-/// 旧快照的深层释放由当前受管调用持有；等待期间不占用UI线程。
+/// 后台释放持有独立代码租约；取消观察后仍先析构数据再交还租约。
 async fn retire_snapshot(
     snapshot: impl Send + 'static,
+    lease: impl Send + 'static,
 ) -> magumu_orchestration::Result<()> {
-    tokio::task::spawn_blocking(move || drop(snapshot))
-        .await
-        .map_err(|error| Error::Protocol(format!("快照回收任务失败：{error}")))
+    tokio::task::spawn_blocking(move || {
+        drop(snapshot);
+        drop(lease);
+    })
+    .await
+    .map_err(|error| Error::Protocol(format!("快照回收任务失败：{error}")))
 }
 
 #[cfg(test)]
@@ -688,11 +708,13 @@ mod snapshot_retirement_tests {
                 let ui_thread = std::thread::current().id();
                 let (started, entered) = tokio::sync::oneshot::channel();
                 let (release, held) = std::sync::mpsc::channel();
-                let pending =
-                    tokio::task::spawn_local(retire_snapshot(WaitingDrop {
+                let pending = tokio::task::spawn_local(retire_snapshot(
+                    WaitingDrop {
                         started: Some(started),
                         release: held,
-                    }));
+                    },
+                    (),
+                ));
                 assert_ne!(entered.await.unwrap(), ui_thread);
                 tokio::time::timeout(
                     std::time::Duration::from_millis(100),
@@ -703,6 +725,74 @@ mod snapshot_retirement_tests {
                 assert!(!pending.is_finished());
                 release.send(()).unwrap();
                 pending.await.unwrap().unwrap();
+            })
+            .await;
+    }
+
+    struct HeldDrop {
+        entered: Option<tokio::sync::oneshot::Sender<()>>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+    impl Drop for HeldDrop {
+        fn drop(&mut self) {
+            // Sender断开亦可退出，断言失败时后台释放不会挂住测试运行时。
+            let _ = self.entered.take().unwrap().send(());
+            let _ = self.release.recv();
+        }
+    }
+
+    struct LeaseWitness {
+        lease: Option<composition_core::CallLease>,
+        released: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        completed: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+    impl Drop for LeaseWitness {
+        fn drop(&mut self) {
+            drop(self.lease.take());
+            self.released
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = self.completed.take().unwrap().send(());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_wait_keeps_real_lease_until_snapshot_drop_finishes() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use std::sync::{
+                    Arc,
+                    atomic::{AtomicBool, Ordering},
+                };
+                let app = composition_host::Application::new();
+                app.start().await.unwrap();
+                let scope =
+                    app.scope_root("snapshot.drop", vec![]).await.unwrap();
+                let lease = scope.context().pin_installed().await.unwrap();
+                let released = Arc::new(AtomicBool::new(false));
+                let (entered, started) = tokio::sync::oneshot::channel();
+                let (release, held) = std::sync::mpsc::channel();
+                let (completed, done) = tokio::sync::oneshot::channel();
+                let pending = tokio::task::spawn_local(retire_snapshot(
+                    HeldDrop {
+                        entered: Some(entered),
+                        release: held,
+                    },
+                    LeaseWitness {
+                        lease: Some(lease),
+                        released: released.clone(),
+                        completed: Some(completed),
+                    },
+                ));
+                started.await.unwrap();
+                pending.abort();
+                assert!(pending.await.unwrap_err().is_cancelled());
+                assert!(!released.load(Ordering::SeqCst));
+                release.send(()).unwrap();
+                done.await.unwrap();
+                assert!(released.load(Ordering::SeqCst));
+                scope.close().await.unwrap();
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
             })
             .await;
     }
