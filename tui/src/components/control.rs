@@ -149,6 +149,15 @@ mod contract_tests {
             magumu_orchestration::Result::<InputReply>::shape(
                 &mut previous.types,
             );
+        previous.methods.insert(
+            "snapshot_ready".into(),
+            Method {
+                arguments: vec![u64::shape(&mut previous.types)],
+                output: magumu_orchestration::Result::<InputReply>::shape(
+                    &mut previous.types,
+                ),
+            },
+        );
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -179,6 +188,43 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 }
 #[component_interface(namespace = "ui", name = "desktop_control", version = 3)]
 impl Control {
+    pub async fn snapshot_ready(
+        &self,
+        caller: GuestContext,
+        ticket: u64,
+    ) -> composition_compat::Result<magumu_orchestration::Result<InputReply>>
+    {
+        super::argument_completion::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        );
+        self.refresh_commands().await?;
+        let snapshot = match self
+            .state
+            .borrow_mut()
+            .prepared_snapshots
+            .take(ticket, caller.identity())
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Ok(Err(error)),
+        };
+        let retired = self.state.borrow_mut().replace_snapshot(snapshot);
+        let output = retire_snapshot(retired)
+            .await
+            .map(|()| reply(&self.state.borrow(), None));
+        super::completion::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        )
+        .await
+        .map_err(foreign)?;
+        super::desktop::touch(&self.changes);
+        Ok(output)
+    }
     pub fn commands_dirty(&self) -> composition_compat::Result<()> {
         self.state.borrow_mut().commands_dirty = true;
         Ok(())
@@ -375,6 +421,13 @@ impl Control {
             )
             .await
             .map(|_| reply(&self.state.borrow(), None)),
+            InputAction::Snapshot(snapshot) => {
+                let retired =
+                    self.state.borrow_mut().replace_snapshot(*snapshot);
+                retire_snapshot(retired)
+                    .await
+                    .map(|()| reply(&self.state.borrow(), None))
+            }
             InputAction::Key(key) => self.key(key).await,
             InputAction::Mouse(event) => mouse(self, event),
             input => {
@@ -596,6 +649,65 @@ impl Control {
         ExportObject::export(Rc::new(self), executor, owner)
     }
 }
+/// 旧快照的深层释放由当前受管调用持有；等待期间不占用UI线程。
+async fn retire_snapshot(
+    snapshot: impl Send + 'static,
+) -> magumu_orchestration::Result<()> {
+    tokio::task::spawn_blocking(move || drop(snapshot))
+        .await
+        .map_err(|error| Error::Protocol(format!("快照回收任务失败：{error}")))
+}
+
+#[cfg(test)]
+mod snapshot_retirement_tests {
+    use super::retire_snapshot;
+
+    struct WaitingDrop {
+        started: Option<tokio::sync::oneshot::Sender<std::thread::ThreadId>>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Drop for WaitingDrop {
+        fn drop(&mut self) {
+            self.started
+                .take()
+                .unwrap()
+                .send(std::thread::current().id())
+                .unwrap();
+            // 误回归为主域释放时由超时解除，避免测试自身永久挂起。
+            let _ = self
+                .release
+                .recv_timeout(std::time::Duration::from_millis(500));
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_retirement_keeps_ui_localset_responsive() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let ui_thread = std::thread::current().id();
+                let (started, entered) = tokio::sync::oneshot::channel();
+                let (release, held) = std::sync::mpsc::channel();
+                let pending =
+                    tokio::task::spawn_local(retire_snapshot(WaitingDrop {
+                        started: Some(started),
+                        release: held,
+                    }));
+                assert_ne!(entered.await.unwrap(), ui_thread);
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    tokio::time::sleep(std::time::Duration::from_millis(1)),
+                )
+                .await
+                .unwrap();
+                assert!(!pending.is_finished());
+                release.send(()).unwrap();
+                pending.await.unwrap().unwrap();
+            })
+            .await;
+    }
+}
+
 fn mouse(
     control: &Control,
     event: crossterm::event::MouseEvent,

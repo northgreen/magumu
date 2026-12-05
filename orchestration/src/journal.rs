@@ -14,6 +14,8 @@ pub struct Journal {
     path: Option<PathBuf>,
     file: Option<File>,
     _lock: Option<File>,
+    baseline_bytes: u64,
+    appended_records: usize,
 }
 impl Journal {
     /// 创建无文件的离线日志，不加锁也不产生持久化确认
@@ -22,6 +24,8 @@ impl Journal {
             path: None,
             file: None,
             _lock: None,
+            baseline_bytes: 0,
+            appended_records: 0,
         }
     }
     /// 先取得旁路lock文件的独占锁，再恢复最近完整快照并标记中断执行
@@ -44,6 +48,8 @@ impl Journal {
         })?;
         let file = options.open(path)?;
         let mut snapshot = Snapshot::default();
+        let mut baseline_bytes = 0;
+        let mut records = 0usize;
         if path.exists() {
             let bytes = std::fs::read(path)?;
             let complete = bytes
@@ -55,8 +61,13 @@ impl Journal {
                 let line = line?;
                 if !line.is_empty() {
                     snapshot = serde_json::from_str(&line)?;
+                    records += 1;
                 }
             }
+            baseline_bytes = bytes[..complete]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(0, |index| (index + 1) as u64);
             if complete < bytes.len() {
                 OpenOptions::new()
                     .write(true)
@@ -166,6 +177,8 @@ impl Journal {
             path: Some(path.into()),
             file: Some(file),
             _lock: Some(lock),
+            baseline_bytes,
+            appended_records: records.saturating_sub(1),
         };
         journal.append(&snapshot)?;
         Ok((journal, snapshot))
@@ -174,6 +187,25 @@ impl Journal {
     ///
     /// 不重放外部副作用；序列化/写入失败返回错误，调用者不能盲目重复追加
     pub fn append(&mut self, snapshot: &Snapshot) -> Result<()> {
+        self.append_with_limit(snapshot, 32 * 1024 * 1024)
+    }
+    fn append_with_limit(
+        &mut self,
+        snapshot: &Snapshot,
+        growth_limit: u64,
+    ) -> Result<()> {
+        if self.path.is_none() {
+            return Ok(());
+        }
+        let file = self.file.as_ref().ok_or_else(|| {
+            crate::Error::Io(
+                "journal file unavailable after checkpoint failure".into(),
+            )
+        })?;
+        // 单条基线可大于阈值；至少积累两条新增记录后才压实。
+        let compact = self.appended_records >= 2
+            && file.metadata()?.len().saturating_sub(self.baseline_bytes)
+                >= growth_limit;
         // core身份只在当前进程有效，不将组件epoch/句柄写入业务恢复记录
         let persisted = (!snapshot.components.is_empty()).then(|| {
             let mut persisted = snapshot.clone();
@@ -181,16 +213,16 @@ impl Journal {
             persisted
         });
         let snapshot = persisted.as_ref().unwrap_or(snapshot);
-        if let Some(file) = &mut self.file {
-            write_snapshot(&mut *file, snapshot)?;
-            file.sync_data()?;
+        if compact {
+            return self.checkpoint(snapshot);
         }
-        if self.file.as_ref().is_some_and(|f| {
-            f.metadata()
-                .map(|m| m.len() > 32 * 1024 * 1024)
-                .unwrap_or(false)
-        }) {
-            self.checkpoint(snapshot)?;
+        let file = self.file.as_mut().expect("checked file journal");
+        write_snapshot(&mut *file, snapshot)?;
+        file.sync_data()?;
+        if self.baseline_bytes == 0 {
+            self.baseline_bytes = file.metadata()?.len();
+        } else {
+            self.appended_records += 1;
         }
         Ok(())
     }
@@ -212,6 +244,8 @@ impl Journal {
         std::fs::rename(&temporary, path)?;
         self.file =
             Some(OpenOptions::new().read(true).append(true).open(path)?);
+        self.baseline_bytes = self.file.as_ref().unwrap().metadata()?.len();
+        self.appended_records = 0;
         Ok(())
     }
     /// 返回文件来源；内存 Journal 为 None，不向模型授予该路径访问能力
@@ -233,6 +267,102 @@ fn write_snapshot(writer: impl Write, snapshot: &Snapshot) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn growth_budget_excludes_large_baseline_and_recovers_latest(
+            content in "[a-z\"\\\\\n中]{512,1024}",
+            budget_records in 1u64..6,
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("session.jsonl");
+            let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+            snapshot.notices.push(content);
+            journal.checkpoint(&snapshot).unwrap();
+            let baseline = journal.baseline_bytes;
+            let limit = baseline * budget_records;
+            let cycle = budget_records.max(2) + 1;
+
+            for sequence in 1..=9 {
+                snapshot.sequence = sequence;
+                journal.append_with_limit(&snapshot, limit).unwrap();
+                let records = sequence % cycle;
+                prop_assert_eq!(journal.appended_records, records as usize);
+                let bytes = std::fs::read(&path).unwrap();
+                prop_assert_eq!(
+                    bytes.iter().filter(|byte| **byte == b'\n').count(),
+                    records as usize + 1,
+                );
+                let latest = bytes.split(|byte| *byte == b'\n')
+                    .filter(|line| !line.is_empty()).next_back().unwrap();
+                let restored: Snapshot = serde_json::from_slice(latest).unwrap();
+                prop_assert_eq!(restored.sequence, sequence);
+                prop_assert_eq!(&restored.notices, &snapshot.notices);
+            }
+
+            let appended = journal.appended_records;
+            drop(journal);
+            let (journal, restored) = Journal::open(&path).unwrap();
+            prop_assert_eq!(restored.sequence, snapshot.sequence);
+            prop_assert_eq!(restored.notices, snapshot.notices);
+            prop_assert_eq!(journal.baseline_bytes, baseline);
+            prop_assert_eq!(journal.appended_records, appended + 1);
+        }
+    }
+
+    #[test]
+    fn compaction_failure_preserves_previous_record_and_reports_io() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+        for sequence in 1..=2 {
+            snapshot.sequence = sequence;
+            journal.append_with_limit(&snapshot, 1).unwrap();
+        }
+        let committed = std::fs::read(&path).unwrap();
+        let temporary = path.with_extension("checkpoint.tmp");
+        std::fs::create_dir(&temporary).unwrap();
+        snapshot.sequence = 3;
+        assert!(matches!(
+            journal.append_with_limit(&snapshot, 1),
+            Err(crate::Error::Io(_))
+        ));
+        // 压实失败前没有先追加当前快照，亦未推进累计记录。
+        assert_eq!(std::fs::read(&path).unwrap(), committed);
+        assert_eq!(journal.appended_records, 2);
+        std::fs::remove_dir(temporary).unwrap();
+        journal.append_with_limit(&snapshot, 1).unwrap();
+        assert_eq!(journal.appended_records, 0);
+        drop(journal);
+        let (_, restored) = Journal::open(&path).unwrap();
+        assert_eq!(restored.sequence, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_checkpoint_rename_keeps_subsequent_appends_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, snapshot) = Journal::open(&path).unwrap();
+        for _ in 0..2 {
+            journal.append_with_limit(&snapshot, 1).unwrap();
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            journal.append_with_limit(&snapshot, 1),
+            Err(crate::Error::Io(_))
+        ));
+        assert!(journal.file.is_none());
+        assert!(matches!(
+            journal.append(&snapshot),
+            Err(crate::Error::Io(_))
+        ));
+    }
+
     #[derive(Default)]
     struct ObservedWriter {
         bytes: Vec<u8>,

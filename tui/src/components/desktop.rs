@@ -9,6 +9,195 @@ use std::{cell::RefCell, rc::Rc};
 
 const INPUT: &str = "ui.input/v2";
 
+#[cfg(test)]
+mod prepared_snapshot_tests {
+    use super::*;
+    #[tokio::test]
+    async fn mounted_desktop_moves_snapshot_and_cleans_cancelled_tickets() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use magumu_orchestration::*;
+                let app = Application::new();
+                let client = start_in_application(
+                    app.clone(),
+                    AgentSettings::demo(),
+                    std::collections::BTreeMap::from([(
+                        "demo".into(),
+                        Rc::new(DemoModel) as Rc<dyn Model>,
+                    )]),
+                    Tools::in_application(app.clone()),
+                    Journal::memory(),
+                    Snapshot::default(),
+                )
+                .unwrap();
+                let desktop =
+                    DesktopSession::mount(&client, Bindings::default())
+                        .await
+                        .unwrap();
+                let snapshot = Snapshot {
+                    notices: vec!["owned native snapshot".repeat(65536)],
+                    ..Default::default()
+                };
+                let source_allocation = snapshot.notices[0].as_ptr() as usize;
+                desktop.apply_prepared_snapshot(snapshot).await.unwrap();
+                assert_eq!(
+                    desktop.state.borrow().snapshot.notices[0].as_ptr()
+                        as usize,
+                    source_allocation
+                );
+                let caller =
+                    desktop.services.borrow().scope.context().identity();
+                let ticket = desktop
+                    .state
+                    .borrow_mut()
+                    .prepared_snapshots
+                    .reserve(Snapshot::default(), caller)
+                    .unwrap();
+                let object = desktop.services.borrow().control_object.clone();
+                let lease = object.pin_live_owner().await.unwrap();
+                let pending = PendingSnapshot {
+                    state: Rc::downgrade(&desktop.state),
+                    ticket,
+                    lease: Some(lease),
+                };
+                let (entered, started) = tokio::sync::oneshot::channel();
+                let task = tokio::task::spawn_local(async move {
+                    let _pending = pending;
+                    entered.send(()).unwrap();
+                    std::future::pending::<()>().await;
+                });
+                started.await.unwrap();
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+                assert!(
+                    desktop.state.borrow().prepared_snapshots.pending.is_none()
+                );
+                let newer = desktop
+                    .state
+                    .borrow_mut()
+                    .prepared_snapshots
+                    .reserve(Snapshot::default(), caller)
+                    .unwrap();
+                assert!(newer > ticket);
+                let object = desktop.services.borrow().control_object.clone();
+                let lease = object.pin_live_owner().await.unwrap();
+                let pending = PendingSnapshot {
+                    state: Rc::downgrade(&desktop.state),
+                    ticket: newer,
+                    lease: Some(lease),
+                };
+                let control = desktop.services.borrow().control.clone();
+                assert!(control.snapshot_ready(ticket).await.unwrap().is_err());
+                assert_eq!(
+                    desktop
+                        .state
+                        .borrow()
+                        .prepared_snapshots
+                        .pending
+                        .as_ref()
+                        .unwrap()
+                        .0,
+                    newer
+                );
+                assert!(
+                    desktop
+                        .state
+                        .borrow_mut()
+                        .prepared_snapshots
+                        .take(newer, desktop.root.context().identity())
+                        .is_err()
+                );
+                drop(pending);
+                desktop
+                    .apply_prepared_snapshot(Snapshot::default())
+                    .await
+                    .unwrap();
+                let contract = super::super::control::contract();
+                assert_eq!(
+                    contract.methods["snapshot_ready"].arguments.len(),
+                    1
+                );
+                assert!(matches!(
+                    contract.methods["snapshot_ready"].arguments[0],
+                    composition_compat::Shape::Integer {
+                        signed: false,
+                        bits: 64
+                    }
+                ));
+                app.shutdown().await.unwrap();
+            })
+            .await;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PreparedSnapshots {
+    next: u64,
+    pending: Option<(u64, composition_core::BindingId, Snapshot)>,
+}
+impl PreparedSnapshots {
+    fn reserve(
+        &mut self,
+        snapshot: Snapshot,
+        caller: composition_core::BindingId,
+    ) -> Result<u64> {
+        if self.pending.is_some() {
+            return Err(Error::InvalidTransition("快照提交槽正在使用".into()));
+        }
+        let ticket = self.next.checked_add(1).ok_or_else(|| {
+            Error::InvalidTransition("快照提交票据已耗尽".into())
+        })?;
+        self.next = ticket;
+        self.pending = Some((ticket, caller, snapshot));
+        Ok(ticket)
+    }
+    pub(super) fn take(
+        &mut self,
+        ticket: u64,
+        caller: composition_core::BindingId,
+    ) -> Result<Snapshot> {
+        if !self.pending.as_ref().is_some_and(|(current, owner, _)| {
+            *current == ticket && *owner == caller
+        }) {
+            return Err(Error::InvalidTransition("快照提交票据已失效".into()));
+        }
+        Ok(self.pending.take().unwrap().2)
+    }
+}
+
+struct PendingSnapshot {
+    state: std::rc::Weak<RefCell<Ui>>,
+    ticket: u64,
+    lease: Option<composition_core::CallLease>,
+}
+impl Drop for PendingSnapshot {
+    fn drop(&mut self) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        if state
+            .prepared_snapshots
+            .pending
+            .as_ref()
+            .is_some_and(|(ticket, _, _)| *ticket == self.ticket)
+        {
+            let snapshot = state.prepared_snapshots.pending.take().unwrap().2;
+            let lease = self.lease.take();
+            // 取消仅撤销票据，数据释放与代码保活交给后台实际任务。
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn_blocking(move || {
+                    drop(snapshot);
+                    drop(lease);
+                });
+            } else {
+                drop(snapshot);
+                drop(lease);
+            }
+        }
+    }
+}
+
 /// 公开扩展Desktop契约，不包含宿主快照、输入或清理控制面
 pub fn desktop_contract() -> Contract {
     super::desktop_service::contract()
@@ -109,6 +298,33 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    pub(crate) async fn apply_prepared_snapshot(
+        &self,
+        snapshot: Snapshot,
+    ) -> Result<InputReply> {
+        self.refresh_services().await?;
+        let (control, caller, object) = {
+            let services = self.services.borrow();
+            (
+                services.control.clone(),
+                services.scope.context().identity(),
+                services.control_object.clone(),
+            )
+        };
+        object.check_grants().map_err(bridge)?;
+        let lease = object.pin_live_owner().await.map_err(bridge)?;
+        let ticket = self
+            .state
+            .borrow_mut()
+            .prepared_snapshots
+            .reserve(snapshot, caller)?;
+        let _pending = PendingSnapshot {
+            state: Rc::downgrade(&self.state),
+            ticket,
+            lease: Some(lease),
+        };
+        control.snapshot_ready(ticket).await.map_err(bridge)?
+    }
     /// 显式装配或退役交互终端；禁用时同步回收全部PTY及内部进程。
     pub async fn configure_terminal(
         &self,

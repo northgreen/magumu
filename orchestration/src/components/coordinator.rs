@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 mod read_session;
+mod worker_snapshot;
 pub(crate) use read_session::SnapshotReader;
 
 /// 可信管理门面的固定接口身份
@@ -34,6 +35,18 @@ pub struct CoordinatorService {
 }
 #[component_interface(namespace = "agent", name = "coordinator", version = 5)]
 impl CoordinatorService {
+    /// 为受管只读快照刷新能力目录，保留原协调器调用授权。
+    pub async fn prepare_snapshot_read(
+        &self,
+    ) -> composition_compat::Result<Result<()>> {
+        Ok(async {
+            self.client.wait_ready().await?;
+            crate::capability::service::snapshot(&self.client.application())
+                .await?;
+            Ok(())
+        }
+        .await)
+    }
     /// 当前真实 Run 的费用准入；Task 默认及租约由 Actor 权威读取。
     pub async fn admit_model(
         &self,
@@ -118,11 +131,12 @@ pub(crate) async fn install(
         .map_err(bridge)?;
 
     let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
-    let source = export_coordinator(
-        &application.executor(),
+    let source = worker_snapshot::source(
+        application,
         owner.clone(),
         state_client.clone(),
     )
+    .await
     .map_err(bridge)?;
     let authority = composition_host::authority::Authority::new_typed::<
         Snapshot,
@@ -139,7 +153,12 @@ pub(crate) async fn install(
     })
     .map_err(bridge)?;
     authority
-        .install_facade(application, &owner, "coordinator", vec![ENGINE.into()])
+        .install_facade(
+            application,
+            &owner,
+            "coordinator",
+            vec![ENGINE.into(), super::catalog::INTERFACE.into()],
+        )
         .await
         .map_err(bridge)?;
     Ok(owner)

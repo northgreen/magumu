@@ -107,6 +107,8 @@ pub struct Ui {
     >,
     pub(crate) native_documents:
         BTreeMap<u64, crate::components::content::NativeSlot>,
+    pub(crate) prepared_snapshots:
+        crate::components::desktop::PreparedSnapshots,
     pub(crate) projection_cache: BTreeMap<
         crate::framework::BufferId,
         (u64, composition_core::BindingId, String),
@@ -638,6 +640,7 @@ impl Ui {
             diagram_cache_owner: crate::render::markdown::new_owner(),
             history_lines: Default::default(),
             native_documents: BTreeMap::new(),
+            prepared_snapshots: Default::default(),
             projection_cache: BTreeMap::new(),
             wrap_cache: Default::default(),
             scroll_bounds: Default::default(),
@@ -732,6 +735,11 @@ impl Ui {
     }
     /// 应用完整权威快照并失效派生投影；同sequence仍允许正文被权威替换
     pub fn update(&mut self, snapshot: Snapshot) {
+        drop(self.replace_snapshot(snapshot));
+    }
+
+    /// 提交新快照并交还旧数据，受管异步入口在计算线程完成旧数据释放。
+    pub(crate) fn replace_snapshot(&mut self, snapshot: Snapshot) -> Snapshot {
         let selected_task = self.task().map(|task| task.id);
         let task_windows = self
             .desktop
@@ -804,7 +812,7 @@ impl Ui {
             })
             .map(|(_, run)| run.agent)
             .collect::<Vec<_>>();
-        self.snapshot = snapshot;
+        let retired = std::mem::replace(&mut self.snapshot, snapshot);
         if let Some(index) = selected_task.and_then(|id| {
             self.snapshot.tasks.keys().position(|key| *key == id)
         }) {
@@ -862,6 +870,7 @@ impl Ui {
             let view = self.desktop.viewport_mut(id).unwrap();
             view.selection = view.selection.min(len.saturating_sub(1));
         }
+        retired
     }
     /// 在当前业务视图中移动选择，保持在有效记录范围
     pub fn navigate(&mut self, delta: isize) {

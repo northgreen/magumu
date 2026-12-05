@@ -430,9 +430,7 @@ where
                         syncing.spawn_local(async move {
                             let result = async {
                                 let snapshot = bridge.snapshot().await?;
-                                ui.dispatch(components::InputAction::Snapshot(
-                                    Box::new(snapshot),
-                                )).await?;
+                                ui.apply_prepared_snapshot(snapshot).await?;
                                 Ok::<_, Error>(())
                             }.await;
                             (ticket, unknown, result)

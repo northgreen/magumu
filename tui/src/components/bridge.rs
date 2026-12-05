@@ -4,11 +4,16 @@ use composition_compat::{
     Effect, GuestContext, LocalExecutor, Object, Value as Wire,
     component_interface,
 };
+use magumu_orchestration::components::coordinator::INTERFACE as SNAPSHOT_INTERFACE;
 use magumu_orchestration::components::coordinator::{
     CoordinatorServiceClient, EventStreamClient,
 };
 use magumu_orchestration::{
     Application, Client, Command, Error, Event, Result, Snapshot,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::broadcast;
@@ -176,11 +181,20 @@ pub struct AgentBridge {
     client: BridgeServiceClient,
     events: broadcast::Sender<Event>,
     service: composition_host::Service,
+    snapshots: Rc<WorkerSnapshotReader>,
 }
 impl AgentBridge {
     /// 在Desktop根下安装桥接，先建立受管订阅再提供快照/命令入口
     pub async fn mount(desktop: &DesktopSession, _: &Client) -> Result<Self> {
         let application = desktop.application();
+        if application
+            .workers()
+            .is_none_or(|workers| workers.is_empty())
+        {
+            return Err(Error::Configuration(
+                "UI快照读取需要已配置的worker域".into(),
+            ));
+        }
         let (events, _) = broadcast::channel(256);
         let service = application
             .install_in::<BridgeService>(
@@ -204,11 +218,16 @@ impl AgentBridge {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = BridgeServiceClient::new(object, scope.context())
             .map_err(bridge)?;
+        let snapshots =
+            WorkerSnapshotReader::mount(&application, &desktop.root_context())
+                .await
+                .map_err(bridge)?;
         Ok(Self {
             scope,
             client,
             events,
             service,
+            snapshots: Rc::new(snapshots),
         })
     }
     /// 订阅有界事件广播；Lagged后调用者须读取权威快照重新同步
@@ -217,7 +236,7 @@ impl AgentBridge {
     }
     /// 读取协调器权威快照；组件边界错误转Protocol，业务错误保留
     pub async fn snapshot(&self) -> Result<Snapshot> {
-        self.client.snapshot().await.map_err(bridge)?
+        self.snapshots.snapshot().await
     }
     /// 转交业务命令并等待协调器确认，返回业务身份，不乐观修改UI副本
     pub async fn command(
@@ -228,8 +247,196 @@ impl AgentBridge {
     }
     /// 先关闭客户端Scope再退役桥接服务，关闭事件泵，不关闭agent运行时
     pub async fn close(self) -> Result<()> {
+        self.snapshots.close().await?;
         self.scope.close().await.map_err(bridge)?;
         self.service.retire().await.map_err(bridge)
+    }
+}
+
+struct WorkerSnapshotReader {
+    scope: composition_host::Scope,
+    dispatcher: composition_compat::LocalDispatcher,
+    reading: std::sync::Arc<tokio::sync::Mutex<()>>,
+    handle: composition_host::ExecutionHandle,
+    session: Arc<tokio::sync::Mutex<Option<WorkerSession>>>,
+    closed: Arc<AtomicBool>,
+}
+
+struct WorkerSession {
+    scope: composition_host::ExecutionScope,
+    object: Object,
+    service: CoordinatorServiceClient,
+}
+
+fn stale_session(error: &composition_compat::Error) -> bool {
+    matches!(
+        error,
+        composition_compat::Error::Core(
+            composition_core::Error::StaleActivation
+                | composition_core::Error::TargetChanged
+        )
+    )
+}
+
+impl WorkerSession {
+    async fn open(
+        host: &composition_host::LocalHost,
+        parent: &GuestContext,
+    ) -> composition_compat::Result<Self> {
+        let scope = host
+            .scope_in(
+                parent,
+                "ui.agent.snapshot.session",
+                vec![SNAPSHOT_INTERFACE.into()],
+            )
+            .await?;
+        let bound = async {
+            let object = scope.require(SNAPSHOT_INTERFACE).await?;
+            let service =
+                CoordinatorServiceClient::new(object.clone(), scope.context())?;
+            Ok::<_, composition_compat::Error>((object, service))
+        }
+        .await;
+        match bound {
+            Ok((object, service)) => Ok(Self {
+                scope,
+                object,
+                service,
+            }),
+            Err(error) => {
+                scope.close().await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn check(&self) -> composition_compat::Result<()> {
+        self.object.check_grants()?;
+        let _caller = self.scope.context().core_owner().pin_live().await?;
+        let _target = self.object.pin_live_owner().await?;
+        Ok(())
+    }
+
+    async fn close(self) -> composition_compat::Result<()> {
+        let Self {
+            scope,
+            object,
+            service,
+        } = self;
+        drop(service);
+        drop(object);
+        scope.close().await
+    }
+}
+
+async fn read_worker_session(
+    host: &composition_host::LocalHost,
+    parent: &GuestContext,
+    session: &tokio::sync::Mutex<Option<WorkerSession>>,
+    closed: &AtomicBool,
+) -> composition_compat::Result<Result<Snapshot>> {
+    let mut session = session.lock().await;
+    for attempt in 0..2 {
+        if closed.load(Ordering::Acquire) {
+            return Err(composition_compat::Error::Closed);
+        }
+        if session.is_none() {
+            *session = Some(WorkerSession::open(host, parent).await?);
+        }
+        let current = session.as_ref().unwrap();
+        let result = match current.check().await {
+            Ok(()) => current.service.snapshot().await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Err(error) if attempt == 0 && stale_session(&error) => {
+                session.take().unwrap().close().await?;
+            }
+            result => return result,
+        }
+    }
+    unreachable!("只读会话最多执行两次")
+}
+
+impl WorkerSnapshotReader {
+    async fn mount(
+        application: &Application,
+        parent: &GuestContext,
+    ) -> composition_compat::Result<Self> {
+        fn assert_send<T: Send>() {}
+        assert_send::<Snapshot>();
+        assert_send::<WorkerSession>();
+        let domain = application
+            .workers()
+            .and_then(|domains| domains.into_iter().next())
+            .ok_or(composition_compat::Error::Closed)?;
+        let scope = application
+            .scope_in(parent, "ui.agent.worker_snapshot", vec![])
+            .await?;
+        Ok(Self {
+            scope,
+            dispatcher: domain.dispatcher(),
+            reading: Default::default(),
+            handle: application.execution_handle()?,
+            session: Default::default(),
+            closed: Default::default(),
+        })
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(bridge(composition_compat::Error::Closed));
+        }
+        let reading = self.reading.clone().lock_owned().await;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let caller = self.scope.context();
+        let worker_caller = caller.clone();
+        let handle = self.handle.clone();
+        let session = self.session.clone();
+        let closed = self.closed.clone();
+        caller
+            .execute(self.dispatcher.clone(), move |executor| {
+                Box::pin(async move {
+                    // 已接受工厂持有许可；UI观察者取消后仍维持单次在途读取。
+                    let _reading = reading;
+                    let host = handle.local(executor);
+                    let result = read_worker_session(
+                        &host,
+                        &worker_caller,
+                        &session,
+                        &closed,
+                    )
+                    .await;
+                    // DTO只通过拥有型通道交回UI，core回执保持常量大小。
+                    let _ = send.send(result);
+                    Ok(Effect::read(Wire::Null))
+                })
+            })
+            .await
+            .map_err(bridge)?;
+        receive
+            .await
+            .map_err(|_| Error::Interrupted)?
+            .map_err(bridge)?
+    }
+
+    async fn close(&self) -> Result<()> {
+        self.closed.store(true, Ordering::Release);
+        let session = self.session.clone();
+        self.scope
+            .context()
+            .execute(self.dispatcher.clone(), move |_| {
+                Box::pin(async move {
+                    let current = session.lock().await.take();
+                    if let Some(current) = current {
+                        current.close().await?;
+                    }
+                    Ok(Effect::read(Wire::Null))
+                })
+            })
+            .await
+            .map_err(bridge)?;
+        self.scope.clone().close().await.map_err(bridge)
     }
 }
 async fn activate(
@@ -252,6 +459,233 @@ mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
+
+    async fn provide_snapshot(
+        application: &Application,
+        sequence: u64,
+    ) -> composition_host::Service {
+        use composition_compat::ComponentValue;
+        use magumu_orchestration::components::coordinator::CoordinatorService;
+        let domain = application.workers().unwrap().remove(0);
+        application
+            .provide_on(
+                &domain,
+                CoordinatorService::contract(),
+                vec![],
+                move |owner, executor| {
+                    Box::pin(async move {
+                        Object::export(
+                            &executor,
+                            owner,
+                            CoordinatorService::contract(),
+                            move |_, method, _| {
+                                Box::pin(async move {
+                                    assert_eq!(method, "snapshot");
+                                    Ok(Effect::read(
+                                        Result::<Snapshot>::Ok(Snapshot {
+                                            sequence,
+                                            ..Default::default()
+                                        })
+                                        .into_value()?,
+                                    ))
+                                })
+                            },
+                        )
+                    })
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn same_worker_reader_rebinds_after_replace_and_stays_closed() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let application = Application::new();
+                application.start().await.unwrap();
+                application
+                    .configure_execution(composition_host::ExecutionSettings {
+                        workers: 1,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let service = provide_snapshot(&application, 17).await;
+                let parent = application
+                    .scope("reader.test.parent", vec![])
+                    .await
+                    .unwrap();
+                let reader = WorkerSnapshotReader::mount(
+                    &application,
+                    &parent.context(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(reader.snapshot().await.unwrap().sequence, 17);
+                let old_session =
+                    reader.session.lock().await.as_ref().unwrap().scope.id();
+                service.retire().await.unwrap();
+                let replacement = provide_snapshot(&application, 29).await;
+                assert_eq!(reader.snapshot().await.unwrap().sequence, 29);
+                assert_ne!(
+                    reader.session.lock().await.as_ref().unwrap().scope.id(),
+                    old_session
+                );
+                reader.close().await.unwrap();
+                assert!(reader.closed.load(Ordering::Acquire));
+                assert!(reader.session.lock().await.is_none());
+                assert!(matches!(
+                    reader.snapshot().await,
+                    Err(Error::Protocol(_))
+                ));
+                assert!(reader.session.lock().await.is_none());
+                replacement.retire().await.unwrap();
+                parent.close().await.unwrap();
+                application.shutdown().await.unwrap();
+            })
+            .await;
+    }
+    #[tokio::test]
+    async fn worker_snapshot_decodes_off_ui_and_pending_read_keeps_ui_running()
+    {
+        use composition_compat::ComponentValue;
+        use magumu_orchestration::components::coordinator::CoordinatorService;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let application = Application::new();
+                application.start().await.unwrap();
+                application
+                    .configure_execution(composition_host::ExecutionSettings {
+                        workers: 1,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let domain = application.workers().unwrap().remove(0);
+                let ui_thread = std::thread::current().id();
+                let worker_thread = domain.thread_id();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                let (release, blocked) = tokio::sync::oneshot::channel();
+                let gate =
+                    Arc::new(tokio::sync::Mutex::new(Some((entered, blocked))));
+                let factory_gate = gate.clone();
+                let finished = Arc::new(AtomicBool::new(false));
+                let completed = finished.clone();
+                let service = application
+                    .provide_on(
+                        &domain,
+                        CoordinatorService::contract(),
+                        vec![],
+                        move |owner, executor| {
+                            let gate = factory_gate.clone();
+                            let completed = completed.clone();
+                            Box::pin(async move {
+                                Object::export(
+                                    &executor,
+                                    owner,
+                                    CoordinatorService::contract(),
+                                    move |_, method, _| {
+                                        let gate = gate.clone();
+                                        let completed = completed.clone();
+                                        Box::pin(async move {
+                                            assert_eq!(method, "snapshot");
+                                            assert_eq!(
+                                                std::thread::current().id(),
+                                                worker_thread
+                                            );
+                                            assert_ne!(
+                                                std::thread::current().id(),
+                                                ui_thread
+                                            );
+                                            let (entered, blocked) = gate
+                                                .lock()
+                                                .await
+                                                .take()
+                                                .unwrap();
+                                            let _ = entered.send(());
+                                            blocked.await.unwrap();
+                                            completed
+                                                .store(true, Ordering::Release);
+                                            let snapshot = Snapshot {
+                                                sequence: 73,
+                                                ..Default::default()
+                                            };
+                                            Ok(Effect::read(
+                                                Result::<Snapshot>::Ok(
+                                                    snapshot,
+                                                )
+                                                .into_value()?,
+                                            ))
+                                        })
+                                    },
+                                )
+                            })
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let scope =
+                    application.scope("snapshot.test", vec![]).await.unwrap();
+                let reader = Rc::new(WorkerSnapshotReader {
+                    scope: scope.clone(),
+                    dispatcher: domain.dispatcher(),
+                    reading: Default::default(),
+                    handle: application.execution_handle().unwrap(),
+                    session: Default::default(),
+                    closed: Default::default(),
+                });
+                let observer = reader.clone();
+                let reading = tokio::task::spawn_local(async move {
+                    observer.snapshot().await
+                });
+                started.await.unwrap();
+                let input_and_draw = tokio::task::spawn_local(async move {
+                    tokio::task::yield_now().await;
+                    assert_eq!(std::thread::current().id(), ui_thread);
+                    2
+                });
+                assert_eq!(input_and_draw.await.unwrap(), 2);
+                assert!(!reading.is_finished());
+                assert!(!finished.load(Ordering::Acquire));
+                release.send(()).unwrap();
+                assert_eq!(reading.await.unwrap().unwrap().sequence, 73);
+                assert!(finished.load(Ordering::Acquire));
+                finished.store(false, Ordering::Release);
+                let (entered, started) = tokio::sync::oneshot::channel();
+                let (release, blocked) = tokio::sync::oneshot::channel();
+                *gate.lock().await = Some((entered, blocked));
+                let observer = reader.clone();
+                let cancelled = tokio::task::spawn_local(async move {
+                    observer.snapshot().await
+                });
+                started.await.unwrap();
+                cancelled.abort();
+                assert!(cancelled.await.unwrap_err().is_cancelled());
+                let closing_reader = reader.clone();
+                let closing = tokio::task::spawn_local(async move {
+                    closing_reader.close().await
+                });
+                tokio::task::yield_now().await;
+                assert!(!closing.is_finished());
+                assert!(!finished.load(Ordering::Acquire));
+                release.send(()).unwrap();
+                closing.await.unwrap().unwrap();
+                assert!(finished.load(Ordering::Acquire));
+                assert!(matches!(
+                    reader.snapshot().await,
+                    Err(Error::Protocol(_))
+                ));
+                assert!(reader.session.lock().await.is_none());
+                service.retire().await.unwrap();
+                application.shutdown().await.unwrap();
+            })
+            .await;
+    }
     #[test]
     fn generated_bridge_keeps_previous_wire_contract() {
         let mut previous = Contract {
