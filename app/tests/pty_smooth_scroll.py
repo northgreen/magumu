@@ -166,6 +166,8 @@ def run_case(binary, reduced, parent):
             screen.overflows.clear()
             os.write(master, b"scroll trajectory\r")
             until(lambda: "SCROLL_END" in visible(), "local model body")
+            # 最终Delta先于完成快照；等待终态后再冻结滚动基线。
+            until(lambda: "已完成 local/test" in visible(), "model settled")
             wait(0.3)
             baseline = top()
             assert baseline is not None

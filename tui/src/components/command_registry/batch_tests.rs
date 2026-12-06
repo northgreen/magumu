@@ -147,7 +147,8 @@ proptest! {
     #[test]
     fn snapshot_before_new_owner_rejects_name_and_shortcut(
         id in any::<u16>(),
-        function_key in 1u8..13,
+        // F1到F4默认空闲，避免生成已被内置动作占用的快捷键。
+        function_key in 1u8..5,
     ) {
         run(async {
             let app = Application::new();
