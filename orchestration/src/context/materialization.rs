@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 mod build;
 #[cfg(test)]
 mod tests;
-// 固定公式 3.2（中文 UTF-8 / 4.5）使旧字节预算缓存重新物化。
-const FORMAT_VERSION: u32 = 2;
+// 指纹格式同时约束投影算法和模型可见工具定义的编码。
+const FORMAT_VERSION: u32 = 3;
 
 /// 可观察的物化决策；固定枚举也保证扩展不能通过诊断原因写入任意正文。
 #[derive(
@@ -129,9 +129,9 @@ pub struct ContextMaterialization {
     pub project: String,
     /// 实际可信规则的内容签名，不含运行数据。
     pub system_digest: u64,
-    /// 当前工具描述签名，包含权限过滤后的完整集合。
+    /// 模型可见工具定义的有序签名，包含名称、说明与输入Schema。
     pub tools_digest: u64,
-    /// 工具选择来源修订摘要，同集合改来源仍须重建前缀。
+    /// 最近投影的工具选择来源摘要；执行准入独立复核实时来源。
     #[serde(default)]
     pub selection_digest: u64,
     /// 物化时的输入硬预算。
@@ -196,6 +196,14 @@ fn fingerprint(value: &(impl Serialize + ?Sized)) -> Result<u64> {
         .fold(0xcbf29ce484222325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         }))
+}
+/// 与模型工具定义保持同一字段集及顺序，宿主元数据留在执行准入中。
+fn tools_digest(tools: &[ToolSpec]) -> Result<u64> {
+    let definitions: Vec<_> = tools
+        .iter()
+        .map(|tool| (&tool.name, &tool.description, &tool.input))
+        .collect();
+    fingerprint(&definitions)
 }
 fn sources_digest(session: &Session, count: usize) -> Result<u64> {
     if session.recovery.sources.len() < count {
@@ -327,6 +335,8 @@ impl ContextBuilder {
         let cached = session.recovery.materialized.as_ref().unwrap();
         let mut materialization = cached.clone();
         materialization.reason = MaterializationReason::PrefixReplay;
+        materialization.selection_digest =
+            fingerprint(&session.recovery.tool_selection)?;
         let mut history = self.replay_history(session, tools, cached);
         let summary_changed =
             summaries_digest(session)? != cached.summaries_digest;
@@ -425,10 +435,7 @@ impl ContextBuilder {
             Some(ProjectChanged)
         } else if cached.system_digest != fingerprint(&system)? {
             Some(SystemChanged)
-        } else if cached.tools_digest != fingerprint(&tools)?
-            || cached.selection_digest
-                != fingerprint(&session.recovery.tool_selection)?
-        {
+        } else if cached.tools_digest != tools_digest(tools)? {
             Some(ToolsChanged)
         } else if cached.budget != self.budget()? {
             Some(BudgetChanged)

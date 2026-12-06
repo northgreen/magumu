@@ -72,7 +72,7 @@ impl ContextBuilder {
             model: input.model_name.into(),
             project: input.session.recovery.project.id.clone(),
             system_digest: fingerprint(&input.system)?,
-            tools_digest: fingerprint(&input.tools)?,
+            tools_digest: tools_digest(input.tools)?,
             selection_digest: fingerprint(
                 &input.session.recovery.tool_selection,
             )?,

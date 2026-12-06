@@ -89,4 +89,6 @@ ACP外部Agent是执行主体，不参与普通本地工具组展开。
 
 RequestRecord.selection持久保存冻结来源，tools.capabilities只解释当前主体声明，
 tools.list只公布角色/任务过滤后的工具。tool_selections是展示投影，不是执行凭证。
-相同工具集合的来源修订变化也使物化前缀以ToolsChanged重建；稳定来源继续复用前缀。
+物化以前缀中的工具名称、说明、输入Schema及顺序识别ToolsChanged。
+仅来源修订或注册代次变化时继续复用前缀，最新来源摘要随投影更新；
+候选提交和执行仍复核各自冻结的来源及代次。

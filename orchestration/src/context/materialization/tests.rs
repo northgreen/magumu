@@ -1,6 +1,8 @@
 //! 物化必须稳定实际消息前缀，不能仅证明保存了相同缓存键。
 use super::*;
 
+mod tool_cache;
+
 fn fixture() -> (ContextBuilder, Session) {
     let builder = ContextBuilder {
         limit: 100_000,
@@ -218,7 +220,7 @@ fn model_rules_budget_idle_and_explicit_rebuild_do_not_reuse_old_epoch() {
 }
 
 #[test]
-fn source_revision_changes_tools_prefix_even_when_tool_specs_are_identical() {
+fn source_revision_preserves_prefix_when_tool_definitions_are_identical() {
     let (builder, mut session) = fixture();
     let next = prepare(&builder, &session, "Run 1");
     commit(&mut session, next);
@@ -237,10 +239,26 @@ fn source_revision_changes_tools_prefix_even_when_tool_specs_are_identical() {
             }]],
         },
     );
-    let changed = prepare(&builder, &session, "Run 3");
+    let refreshed = prepare(&builder, &session, "Run 3");
     assert_eq!(
-        changed.materialization.reason,
-        MaterializationReason::ToolsChanged
+        refreshed.materialization.reason,
+        MaterializationReason::PrefixReplay
+    );
+    assert_eq!(
+        refreshed.materialization.epoch,
+        stable.materialization.epoch
+    );
+    assert_ne!(
+        refreshed.materialization.selection_digest,
+        stable.materialization.selection_digest
+    );
+    assert_eq!(
+        serde_json::to_value(
+            &refreshed.messages[..refreshed.messages.len() - 1]
+        )
+        .unwrap(),
+        serde_json::to_value(&stable.messages[..stable.messages.len() - 1])
+            .unwrap()
     );
 }
 
@@ -417,6 +435,7 @@ proptest::proptest! {
     #[test]
     fn journal_restore_recounts_projection_and_preserves_request_facts(
         size in 20usize..1000, old_input in 10000usize..100000,
+        old_format in 1u32..FORMAT_VERSION,
     ) {
         use crate::{ContextUsage, Journal, Run, RunState, Snapshot};
         let directory = tempfile::tempdir().unwrap();
@@ -427,7 +446,7 @@ proptest::proptest! {
         let candidate = prepare(&builder, &session, "Run 1");
         commit(&mut session, candidate);
         let cache = session.recovery.materialized.as_mut().unwrap();
-        cache.format_version = 1;
+        cache.format_version = old_format;
         cache.folded_tokens = old_input;
         session.context_tokens = old_input;
         let raw = serde_json::to_value(&session.messages).unwrap();
@@ -466,7 +485,8 @@ proptest::proptest! {
         let recounted = prepare(&builder, restored_session, "Run 2");
         proptest::prop_assert_eq!(recounted.materialization.reason,
             MaterializationReason::RendererChanged);
-        proptest::prop_assert_eq!(recounted.materialization.format_version, 2);
+        proptest::prop_assert_eq!(
+            recounted.materialization.format_version, FORMAT_VERSION);
         proptest::prop_assert_eq!(recounted.tokens,
             crate::DemoModel.input_tokens(&recounted.messages, &[]).unwrap());
         proptest::prop_assert_eq!(serde_json::to_value(

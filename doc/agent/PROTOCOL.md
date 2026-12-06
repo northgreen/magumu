@@ -235,8 +235,11 @@ summary独立于最终正文，Debug隐藏内容；Worker按实际请求目标�
 `agent.recovery_state/v3`携带物化候选、单调代次与工具选择来源；context_projected/v2返回
 可空materialization。候选提交复核revision、lease、取消与持久化约束。
 来源坐标、规则/工具/可见性签名和MaterializationReason为结构化字段。
-`agent.context_materialization/v2`以selection_digest识别同工具集合的来源修订变化，
-该变化归类ToolsChanged。能力目录协议与MCP接入见CAPABILITIES.md。
+`agent.context_materialization/v2`的tools_digest只编码模型可见的工具名称、说明、
+输入Schema及工具顺序；selection_digest记录最近投影的来源修订。
+仅来源或注册代次变化时重放前缀，候选提交和执行仍复核实时来源与代次。
+本地format_version为3，旧指纹格式在下次请求重新物化。
+能力目录协议与MCP接入见CAPABILITIES.md。
 
 错误保留Conflict.expected/actual、ModelTimeout.phase/timeout_ms、
 ModelHttp.status/code/message/retry_after_ms、CommandFailed的输出和truncated、

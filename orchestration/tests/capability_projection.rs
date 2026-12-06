@@ -31,7 +31,8 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
  {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for dynamic in [false, true] {
+            for update_members in [None, Some(false), Some(true)] {
+                let dynamic = update_members.is_some();
                 tokio::time::timeout(std::time::Duration::from_secs(10), async {
                     let app = Application::new();
                     app.start().await.unwrap();
@@ -141,7 +142,14 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
                         .unwrap();
                     started.notified().await;
                     let revision = if let Some(owner) = &owner {
-                        let revision = register_projection(owner, &["fs.read", "fs.list"]).await;
+                        // 同集合的新来源也必须拒绝投影中的旧候选。
+                        let members: &[&str] = if update_members == Some(true) {
+                            &["fs.read", "fs.list"]
+                        } else {
+                            &["fs.read"]
+                        };
+                        let revision = register_projection(owner, members)
+                            .await;
                         client
                             .command(Command::ApproveCapability {
                                 name: "mcp.projection".into(),
@@ -175,7 +183,15 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
                     assert!(calls.get() >= 2);
                     let selected = &snapshot.runs.values().next().unwrap().requests[0].selection;
                     if let Some(revision) = revision {
-                        assert_eq!(*captured.borrow(), vec![vec!["fs.read", "fs.list"]]);
+                        let expected = if update_members == Some(true) {
+                            vec!["fs.read", "fs.list"]
+                        } else {
+                            vec!["fs.read"]
+                        };
+                        let names: Vec<_> = selected.tools.iter()
+                            .map(|tool| tool.name.as_str()).collect();
+                        assert_eq!(names, expected);
+                        assert_eq!(*captured.borrow(), vec![expected]);
                         assert!(
                             selected
                                 .tools
