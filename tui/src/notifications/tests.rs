@@ -182,7 +182,16 @@ proptest! {
         let focus = ui.desktop.focused();
         terminal.draw(|frame| ui.render_notifications(frame)).unwrap();
         prop_assert_eq!(ui.desktop.focused(), focus);
-        prop_assert!(ui.notification_click(99, 0));
+        let popup = ui.notification_rect();
+        let screen = terminal.backend().buffer();
+        prop_assert_eq!(screen[(popup.x, popup.y)].symbol(), "╭");
+        prop_assert_eq!(screen[(popup.right() - 1, popup.y)].symbol(), "╮");
+        prop_assert_eq!(
+            screen[(popup.x, popup.bottom() - 1)].symbol(), "╰");
+        prop_assert_eq!(
+            screen[(popup.right() - 1, popup.bottom() - 1)].symbol(), "╯");
+        prop_assert!(!ui.notification_click(popup.x, popup.y));
+        prop_assert!(ui.notification_click(popup.right() - 2, popup.y + 1));
         prop_assert_eq!(ui.desktop.focused(), focus);
         ui.close_window(target).unwrap();
         prop_assert!(matches!(

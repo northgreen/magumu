@@ -38,6 +38,8 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
 - `render/palette.rs`：Action 面板顶部为带边框的单行输入框，下方为候选面板；所有宽度均上下排列，输入焦点和执行仍归 command_panel
 - `feedback.rs`：单调时钟驱动六点盲文帧和工具耗时，执行时按约10fps绘制输入上沿，等待及终态保持静态反馈；动画沿只读绘制路径更新
+- `notifications.rs`：提醒在右上角留一格间距的圆角边框浮层中显示，
+  最多三条；内容行保留原导航，边框点击保持焦点。
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - 运行期心跳的终端轮询与撤回输入后的快照获取由独立任务推进，主循环接收完成事件；
   撤回按确认顺序回填并核对原Agent/Buffer身份，等待期间新增草稿继续保留。

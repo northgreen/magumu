@@ -257,29 +257,30 @@ impl Ui {
         Ok(())
     }
     fn notification_rect(&self) -> ratatui::layout::Rect {
-        let area = self.last_area;
-        let width = area.width.min(42);
+        use ratatui::layout::{Margin, Rect};
+        let area = self.last_area.inner(Margin::new(1, 1));
         let extra = usize::from(matches!(
             self.desktop_notification_status(),
             DesktopStatus::Unavailable(_)
         ));
-        let height = ((self.notifications.visible().count().min(3) + extra)
-            as u16)
-            .min(area.height);
-        ratatui::layout::Rect::new(
-            area.right().saturating_sub(width),
-            area.y,
-            width,
-            height,
-        )
+        let count = self.notifications.visible().count().min(3) + extra;
+        if count == 0 || area.width < 4 || area.height < 3 {
+            return Rect::default();
+        }
+        let width = area.width.min(44);
+        let height = (count as u16 + 2).min(area.height);
+        Rect::new(area.right().saturating_sub(width), area.y, width, height)
     }
     pub(crate) fn notification_click(&mut self, x: u16, y: u16) -> bool {
-        let rect = self.notification_rect();
+        // 边框只展示，点击内容行才导航到对应通知。
+        let rect =
+            ratatui::widgets::Block::bordered().inner(self.notification_rect());
         if !rect.contains((x, y).into()) || self.desktop.modal().is_some() {
             return false;
         }
         let index = (y - rect.y) as usize;
-        let Some(entry) = self.notifications.visible().rev().nth(index) else {
+        let Some(entry) = self.notifications.visible().rev().take(3).nth(index)
+        else {
             return false;
         };
         let target = entry.target;
@@ -289,29 +290,38 @@ impl Ui {
         true
     }
     pub(crate) fn render_notifications(&self, frame: &mut ratatui::Frame) {
-        use ratatui::widgets::{Clear, Paragraph};
+        use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
         if self.desktop.modal().is_some() {
             return;
         }
         let area = self.notification_rect();
+        if area.is_empty() {
+            return;
+        }
         let theme = crate::render::theme(self);
         let mut text = self
             .notifications
             .visible()
             .rev()
             .take(3)
-            .map(|e| ratatui::text::Line::raw(format!(" ● {}", e.label)))
+            .map(|e| ratatui::text::Line::raw(format!("● {}", e.label)))
             .collect::<Vec<_>>();
         if let DesktopStatus::Unavailable(_) =
             self.desktop_notification_status()
         {
             text.push(ratatui::text::Line::raw(
-                " ● 桌面通知服务不可用；TUI 提醒继续",
+                "● 桌面通知服务不可用；TUI 提醒继续",
             ));
         }
         frame.render_widget(Clear, area);
         frame.render_widget(
-            Paragraph::new(text).style(theme.style("ui.accent")),
+            Paragraph::new(text).block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(theme.style("ui.accent"))
+                    .style(theme.style("ui.surface"))
+                    .padding(Padding::horizontal(1)),
+            ),
             area,
         );
     }
