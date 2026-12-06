@@ -1,5 +1,7 @@
 //! 人工注入 Pending 许可，固定 Actor 对结束许可与输入的归属排序。
 //! 模型仍在首请求内等待；这里仅验证原子排序，真实 Done 全链另测。
+#[path = "request_settlement_tests.rs"]
+mod settlement;
 use crate::*;
 use crate::{
     coordinator::Input, request_control::Operation, runner::WorkerEvent,

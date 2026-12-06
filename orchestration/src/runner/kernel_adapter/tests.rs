@@ -88,6 +88,39 @@ proptest! {
         prop_assert_eq!(failures.decode(&wire), original);
         wire.invocation = Some(k::InvocationId(format!("{invocation}-other")));
         prop_assert!(matches!(failures.decode(&wire), Error::Protocol(_)));
+        wire.invocation = None;
+        prop_assert!(matches!(failures.decode(&wire), Error::Protocol(_)));
+        wire.invocation = Some(k::InvocationId(invocation));
+        if let composition_compat::Data::Map(fields) = wire.payload.as_mut() {
+            fields.insert("token".into(),
+                composition_compat::Data::Unsigned(u64::MAX));
+        }
+        prop_assert!(matches!(failures.decode(&wire), Error::Protocol(_)));
+    }
+
+    #[test]
+    fn model_scope_failure_tokens_reject_call_scope_retagging(
+        invocation in "[a-z]{1,32}", timeout_ms in 1u64..100_000,
+    ) {
+        let failures = failure::Failures::default();
+        for original in [
+            Error::RequestInterrupted,
+            Error::ModelTimeout {
+                phase: ModelTimeoutPhase::ResponseBody,
+                timeout_ms,
+            },
+        ] {
+            let wire = failures.encode(original.clone(), None);
+            prop_assert_eq!(failures.decode(&wire), original);
+            for index in 0..2 {
+                let tagged = wire.clone().for_call(k::InvocationId(
+                    format!("{invocation}-{index}"),
+                ));
+                // 执行级模型错误由Adapter显式还原，底层令牌仍严格绑定。
+                prop_assert!(matches!(failures.decode(&tagged),
+                    Error::Protocol(_)));
+            }
+        }
     }
 
     #[test]

@@ -10,6 +10,8 @@ use tokio_util::sync::CancellationToken;
 struct InterruptedRequest {
     partial: String,
     completion: String,
+    replay: Option<ModelReplay>,
+    calls: Vec<ToolCall>,
     path: PathBuf,
     entered: Rc<Notify>,
     cancelled: Rc<Notify>,
@@ -29,6 +31,8 @@ impl Model for InterruptedRequest {
         self.requests.borrow_mut().push(request);
         let partial = self.partial.clone();
         let completion = self.completion.clone();
+        let replay = self.replay.clone();
+        let calls = self.calls.clone();
         let entered = self.entered.clone();
         let cancelled = self.cancelled.clone();
         let path = self.path.clone();
@@ -37,6 +41,12 @@ impl Model for InterruptedRequest {
         Box::pin(async move {
             if first {
                 emit(&events, ModelEvent::Text(partial)).await?;
+                for call in calls {
+                    emit(&events, ModelEvent::Call(call)).await?;
+                }
+                if let Some(replay) = replay {
+                    emit(&events, ModelEvent::Replay(replay)).await?;
+                }
                 entered.notify_one();
                 cancel.cancelled().await;
                 cancelled.notify_one();
@@ -129,7 +139,123 @@ async fn observe(
     }
 }
 
-fn assert_history(snapshot: &Snapshot, seen: &Observation, prefix: &str) {
+fn payload_calls(prefix: &str, with_payload: bool) -> Vec<ToolCall> {
+    if !with_payload {
+        return vec![];
+    }
+    (0..2)
+        .map(|index| ToolCall {
+            id: format!("{prefix}-call-{index}"),
+            name: "tools.list".into(),
+            arguments: serde_json::json!({}),
+        })
+        .collect()
+}
+
+fn payload_replay(prefix: &str, with_payload: bool) -> Option<ModelReplay> {
+    with_payload.then(|| ModelReplay {
+        domain: format!("{prefix}-domain"),
+        items: vec![serde_json::json!({
+            "type": "reasoning",
+            "prefix": prefix,
+        })],
+        summary: vec![format!("{prefix}推理摘要")],
+    })
+}
+
+fn original_content(message: &Message) -> &str {
+    match message.content.split_once('\n') {
+        Some((source, body))
+            if source.starts_with("[source session=")
+                && source.ends_with(']') =>
+        {
+            body
+        }
+        _ => &message.content,
+    }
+}
+
+fn assert_message_payload(
+    messages: &[Message],
+    prefix: &str,
+    with_payload: bool,
+) {
+    let calls = payload_calls(prefix, with_payload);
+    let assistant = messages
+        .iter()
+        .find(|message| {
+            message.role == "assistant"
+                && original_content(message) == format!("{prefix}部分正文")
+        })
+        .expect("原部分助手消息须保留");
+    assert_eq!(assistant.calls, calls, "完整调用须保持原序和参数");
+    assert_eq!(assistant.replay, payload_replay(prefix, with_payload));
+    for message in messages
+        .iter()
+        .filter(|message| message.role == "assistant" && message != &assistant)
+    {
+        assert!(message.calls.is_empty());
+        assert!(message.replay.is_none());
+    }
+    let replies = messages
+        .iter()
+        .filter(|message| message.role == "tool")
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), calls.len());
+    let error_reply = serde_json::to_string(&serde_json::json!({
+        "ok": false,
+        "error": Error::RequestInterrupted,
+    }))
+    .expect("中断回执可序列化");
+    for (reply, call) in replies.iter().zip(&calls) {
+        assert_eq!(reply.call_id.as_deref(), Some(call.id.as_str()));
+        assert_eq!(
+            replies
+                .iter()
+                .filter(|other| other.call_id == reply.call_id)
+                .count(),
+            1,
+            "每个调用须有唯一回执"
+        );
+        assert_eq!(original_content(reply), error_reply);
+        assert!(reply.blocks.is_empty(), "中断工具须没有成功附件输出");
+        assert!(reply.calls.is_empty());
+        assert!(reply.replay.is_none());
+    }
+}
+
+fn assert_payload(
+    snapshot: &Snapshot,
+    seen: &Observation,
+    prefix: &str,
+    with_payload: bool,
+) {
+    let session = snapshot.agents[&seen.agent].session;
+    let messages = &snapshot.sessions[&session].messages;
+    assert_message_payload(messages, prefix, with_payload);
+    let calls = payload_calls(prefix, with_payload);
+    assert_eq!(snapshot.tools.len(), calls.len());
+    for (tool, call) in snapshot.tools.iter().zip(&calls) {
+        assert_eq!(tool.id, call.id);
+        assert_eq!(tool.run, seen.run);
+        assert_eq!(tool.agent, seen.agent);
+        assert_eq!(tool.name, call.name);
+        assert_eq!(tool.arguments, call.arguments);
+        assert_eq!(tool.error, Some(Error::RequestInterrupted));
+        assert!(tool.output.is_none(), "原工具须没有实际成功输出");
+    }
+    for reply in messages.iter().filter(|message| message.role == "tool") {
+        assert_eq!(reply.run, Some(seen.run));
+    }
+}
+
+fn assert_history(
+    snapshot: &Snapshot,
+    seen: &Observation,
+    prefix: &str,
+    with_payload: bool,
+) {
+    assert_payload(snapshot, seen, prefix, with_payload);
     assert_eq!(snapshot.runs.len(), 1, "插话须沿用原 Run");
     assert_eq!(snapshot.turns.len(), 1, "插话须沿用原会话轮次");
     let run = &snapshot.runs[&seen.run];
@@ -243,7 +369,7 @@ async fn restart_and_observe(
         .expect("恢复调度观察成功")
 }
 
-async fn scenario(prefix: String) {
+async fn scenario(prefix: String, with_payload: bool) {
     // 首轮观察十秒、排空七秒，真实恢复观察及排空另限三秒。
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let root = tempfile::tempdir().expect("创建隔离目录");
@@ -263,6 +389,8 @@ async fn scenario(prefix: String) {
     let model: Rc<dyn Model> = Rc::new(InterruptedRequest {
         partial: format!("{prefix}部分正文"),
         completion: format!("{prefix}完成"),
+        replay: payload_replay(&prefix, with_payload),
+        calls: payload_calls(&prefix, with_payload),
         path: path.clone(),
         entered: entered.clone(),
         cancelled: cancelled.clone(),
@@ -353,11 +481,12 @@ async fn scenario(prefix: String) {
         cancelled_cleanup.expect("失败后须明确取消当前 Run");
     }
     let seen = observation.expect("插话须取消本次请求并在原 Run 继续");
-    assert_history(&seen.snapshot, &seen, &prefix);
+    assert_history(&seen.snapshot, &seen, &prefix, with_payload);
     let session = seen.snapshot.agents[&seen.agent].session;
     let count = {
         let sent = requests.borrow();
         assert_eq!(sent.len(), 2, "仅发送原请求与同 Run 续请求");
+        assert!(sent[0].tools.iter().any(|tool| tool.name == "tools.list"));
         assert_eq!(
             sent[0]
                 .messages
@@ -372,6 +501,9 @@ async fn scenario(prefix: String) {
         let continuation = sent[1]
             .messages
             .iter()
+            .filter(|message| {
+                matches!(message.role.as_str(), "user" | "assistant")
+            })
             .filter_map(|message| {
                 // 请求还含运行时提示；原文投影由来源头明确标识，正文逐字核对。
                 let (source, body) = message.content.split_once('\n')?;
@@ -388,12 +520,30 @@ async fn scenario(prefix: String) {
                 ("user".into(), format!("{prefix}插话")),
             ]
         );
+        assert_message_payload(&sent[1].messages, &prefix, with_payload);
         let durable_snapshot = checkpoint.borrow().clone();
         let durable =
             durable_snapshot.as_ref().expect("续请求前须有持久检查点");
         let run = &durable.runs[&seen.run];
         assert_eq!(durable.runs.len(), 1);
         assert_eq!(durable.turns.len(), 1);
+        assert_eq!(run.requests.len(), 2);
+        assert_eq!(run.requests[0].failure, Some(Error::RequestInterrupted));
+        assert_payload(durable, &seen, &prefix, with_payload);
+        let payload_messages = |snapshot: &Snapshot| {
+            snapshot.sessions[&session]
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.role == "tool"
+                        || (message.role == "assistant"
+                            && message.content == format!("{prefix}部分正文"))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(payload_messages(durable), payload_messages(&seen.snapshot));
+        assert_eq!(durable.tools, seen.snapshot.tools);
         assert_eq!(run.requests[0].usage.as_ref(), Some(&usage));
         assert_eq!(run.input_tokens, usage.input);
         assert_eq!(run.output_tokens, usage.output);
@@ -409,7 +559,8 @@ async fn scenario(prefix: String) {
     };
     let (journal, recovered) =
         Journal::open(&path).expect("关闭后重开 Journal");
-    assert_history(&recovered, &seen, &prefix);
+    assert_history(&recovered, &seen, &prefix, with_payload);
+    assert_eq!(recovered.tools, seen.snapshot.tools);
     assert_eq!(
         recovered.sessions[&session].messages,
         seen.snapshot.sessions[&session].messages
@@ -419,7 +570,8 @@ async fn scenario(prefix: String) {
         Some(&usage)
     );
     let resumed = restart_and_observe(journal, recovered, config, model).await;
-    assert_history(&resumed, &seen, &prefix);
+    assert_history(&resumed, &seen, &prefix, with_payload);
+    assert_eq!(resumed.tools, seen.snapshot.tools);
     assert_eq!(
         resumed.sessions[&session].messages,
         seen.snapshot.sessions[&session].messages
@@ -430,7 +582,8 @@ async fn scenario(prefix: String) {
     );
     let (_journal, reopened) =
         Journal::open(&path).expect("恢复应用关闭后再次重开 Journal");
-    assert_history(&reopened, &seen, &prefix);
+    assert_history(&reopened, &seen, &prefix, with_payload);
+    assert_eq!(reopened.tools, seen.snapshot.tools);
     assert_eq!(
         reopened.sessions[&session].messages,
         seen.snapshot.sessions[&session].messages
@@ -450,8 +603,13 @@ proptest! {
     ) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all().build().expect("创建本地运行时");
-        runtime.block_on(tokio::task::LocalSet::new().run_until(
-            scenario(prefix),
-        ));
+        runtime.block_on(tokio::task::LocalSet::new().run_until(async {
+            tokio::time::timeout(Duration::from_secs(40), async {
+                scenario(prefix.clone(), false).await;
+                scenario(prefix, true).await;
+            })
+            .await
+            .expect("两个场景须在四十秒内完成");
+        }));
     }
 }
