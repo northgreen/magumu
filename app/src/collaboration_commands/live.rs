@@ -27,6 +27,23 @@ impl Drop for Installing {
     }
 }
 
+type Pending = Rc<RefCell<Option<tokio::task::JoinHandle<()>>>>;
+
+/// 清理先取消订阅，再等待任务真实退出；同步借用在await前结束。
+async fn stop_task(
+    task: Pending,
+    stop: CancellationToken,
+) -> composition_compat::Result<()> {
+    stop.cancel();
+    let pending = task.borrow_mut().take();
+    if let Some(pending) = pending {
+        pending.await.map_err(|error| {
+            composition_compat::Error::Script(error.to_string())
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) async fn install(
     handler: Rc<Handler>,
     owner: &GuestContext,
@@ -39,8 +56,7 @@ pub(super) async fn install(
     };
     // 订阅先于任务启动，避免安装后首个变化落入空档。
     let events = handler.client.subscribe();
-    let task: Rc<RefCell<Option<tokio::task::JoinHandle<()>>>> =
-        Rc::new(RefCell::new(None));
+    let task: Pending = Rc::new(RefCell::new(None));
     let cleanup_task = task.clone();
     let cleanup_stop = stop.clone();
     let cleanup = executor.endpoint(move |_, _| {
@@ -49,20 +65,7 @@ pub(super) async fn install(
         Box::pin(async move {
             Ok(Effect::new(
                 Value::Null,
-                Box::new(move |_| {
-                    Box::pin(async move {
-                        stop.cancel();
-                        let pending = task.borrow_mut().take();
-                        if let Some(pending) = pending {
-                            pending.await.map_err(|error| {
-                                composition_compat::Error::Script(
-                                    error.to_string(),
-                                )
-                            })?;
-                        }
-                        Ok(())
-                    })
-                }),
+                Box::new(move |_| Box::pin(stop_task(task, stop))),
             ))
         })
     })?;
