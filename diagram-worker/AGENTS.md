@@ -38,4 +38,4 @@ CC_aarch64_apple_darwin=clang cargo check -p magumu_diagram_worker \
     --bin magumu-diagram-worker --target aarch64-apple-darwin
 ```
 
-跨目标check只验证编译，不宣称链接或实机运行。上游psm需要目标汇编编译器，Linux交叉检查macOS可使用已安装clang，不安装SDK或放宽预算。用户指南统一见`doc/tui/MERMAID.md`
+跨目标check只验证编译，不宣称链接或实机运行。上游psm需要目标汇编编译器，Linux交叉检查macOS可使用已安装clang，不安装SDK或放宽预算。用户指南统一见`doc/tui/MERMAID.org`

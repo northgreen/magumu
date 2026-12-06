@@ -4,26 +4,26 @@
 
 ## 使用导航
 
-- [交互工作流](../doc/app/WORKFLOW.md)：角色、模型与思考等级、插话、两级 Esc、
+- [交互工作流](../doc/app/WORKFLOW.org)：角色、模型与思考等级、插话、两级 Esc、
   内部子任务、清理会话、Keymap、外部编辑器和预设。
-- [配置与 Schema](../doc/app/CONFIGURATION.md)：无版本 JSONC、分层与严格来源校验。
-- [VCS 工作区](../doc/agent/VCS.md)：Git/JJ 提供者、授权与回收边界。
-- [能力组](../doc/agent/CAPABILITIES.md)与[工具权限](../doc/agent/PERMISSIONS.md)。
-- [提示词预设](../doc/app/PROMPT_PRESETS.md)与[界面语言](../doc/app/LOCALIZATION.md)。
+- [配置与 Schema](../doc/app/CONFIGURATION.org)：无版本 JSONC、分层与严格来源校验。
+- [VCS 工作区](../doc/agent/VCS.org)：Git/JJ 提供者、授权与回收边界。
+- [能力组](../doc/agent/CAPABILITIES.org)与[工具权限](../doc/agent/PERMISSIONS.org)。
+- [提示词预设](../doc/app/PROMPT_PRESETS.org)与[界面语言](../doc/app/LOCALIZATION.org)。
 - [动态组件](components/README.md)与[Lua 语言支持](../language-lua/README.md)。
 
 安装及 `make install` 入口见[项目说明](../README.org)。
 可选协议模块的安装细节由对应模块指南维护。
 
 界面默认中文，提交 `/language en-US` 切换英文，`/language zh-CN` 切回。
-消息覆盖、交互显示范围和模型原文边界见[界面语言](../doc/app/LOCALIZATION.md)
+消息覆盖、交互显示范围和模型原文边界见[界面语言](../doc/app/LOCALIZATION.org)
 
 独立网络审计默认保存脱敏生命周期元数据到用户状态目录`network-audit/`，
 与`--no-log`分离。用户JSONC配置字段`network_audit`支持`mode`（默认
 `best_effort`，可选`required`）、`max_records`（默认1024，1..4096）与
 `retention_ms`（默认86400000，1..604800000）。required模式在开始记录
 保存失败时拒绝发送请求；best_effort继续业务并累计可查询缺口。
-审计接口与准确覆盖边界见[网络审计](../doc/agent/NETWORK_AUDIT.md)。
+审计接口与准确覆盖边界见[网络审计](../doc/agent/NETWORK_AUDIT.org)。
 `capture.enabled`显式开启后，`mode=body`保存脱敏普通正文和完整工具参数，
 `mode=structure`只保留字段形状；`purposes`必须限定用途。默认关闭内容采集。
 `/inspect network`列请求，`body ID PART`分页读取，`export ID /绝对路径`
@@ -56,7 +56,7 @@ pwsh -File app/package.ps1 -Destination 'C:\Apps\magumu'
 两个入口都构建并安装应用、worker、官方模块、推荐配置、Schema和配置参考文档。
 默认使用release；设置`MAGUMU_PROFILE=dev`选择开发构建，产物位于
 根`target/debug/`。worker缺失会明确错误并显示图表原文；更新时须同时
-替换应用与worker，协议和可信路径要求见[图表指南](../doc/tui/MERMAID.md#构建与使用)
+替换应用与worker，协议和可信路径要求见[图表指南](../doc/tui/MERMAID.org#构建与使用)
 
 ### 发行构建目标
 
@@ -91,17 +91,17 @@ Echo/Greeter采用相同rlib/example布局，构建与运行见
 cargo run -p magumu -- --memory
 ```
 
-此命令打开调度台；无模型时保留配置引导，生成返回 `NoAvailableModel`。接入方式见[模型目录](../doc/app/MODELS.md)，`--memory` 仅表示使用内存历史
+此命令打开调度台；无模型时保留配置引导，生成返回 `NoAvailableModel`。接入方式见[模型目录](../doc/app/MODELS.org)，`--memory` 仅表示使用内存历史
 
 使用`/agent 审查员 reviewer`创建第二个agent；Alt+2查看任务，Alt+3处理授权，
 Alt+1返回agent视图，Alt+4查看运行时，Alt+x/F9打开全局Action面板。
 Browse下冒号也可进入；Tab补全、Enter执行。默认保留F1～F4空闲。
 `/task 目标|验收标准`创建显式任务；`/inputs`查看忙时FIFO待发项，
 `/withdraw`撤回最新项；活动主Run中`/btw 问题`创建只读快照支线。
-`/quit`沿正常关闭链退出。完整操作见[工作流](../doc/app/WORKFLOW.md)。
+`/quit`沿正常关闭链退出。完整操作见[工作流](../doc/app/WORKFLOW.org)。
 
 模型超时故障转移、`/thinking`、插话、Esc、内部子任务及 `/clear` 的
-行为与配置见[模型与运行控制](../doc/app/RUN_CONTROL.md)
+行为与配置见[模型与运行控制](../doc/app/RUN_CONTROL.org)
 
 布局由 Buffer、Window 和 Tab 管理。Ctrl+W 后接 v/s 分割共享内容，w 切焦点，f 切平铺/浮动，c 关闭视图，t 创建 Tab，n/p 切 Tab，i 回到输入，m 打开模态收件箱。窗口可以展示任意已注册 Buffer；共享文本不共享滚动和光标。详见 [窗口操作](../tui/README.md#窗口与-tab)
 
@@ -113,11 +113,11 @@ cargo run -p magumu -- --config app/config.example.json
 
 默认按工作区在用户状态目录保存 JSONL 历史。`--journal /path/session.jsonl` 指定文件，`--memory` 禁用持久化。同一日志不能被两个进程同时打开
 
-项目事实、note、primer与会话原文检索使用独立SQLite；后台模型维护默认关闭，必须显式配置开启。工具白名单、项目权限、费用准入与`/knowledge-status`见[项目知识与维护](../doc/app/KNOWLEDGE.md)
+项目事实、note、primer与会话原文检索使用独立SQLite；后台模型维护默认关闭，必须显式配置开启。工具白名单、项目权限、费用准入与`/knowledge-status`见[项目知识与维护](../doc/app/KNOWLEDGE.org)
 
 ## 自动授权
 
-所有工具调用统一检查权限；默认需要确认的操作保持人工批准。可信用户可配置字段允许/拒绝，或开启YOLO和Legacy正则自动批准。明确拒绝先于YOLO，角色、任务、工作区及代次硬边界保持。完整字段格式、默认/null/regex语义与转换示例见[统一工具权限](../doc/agent/PERMISSIONS.md)
+所有工具调用统一检查权限；默认需要确认的操作保持人工批准。可信用户可配置字段允许/拒绝，或开启YOLO和Legacy正则自动批准。明确拒绝先于YOLO，角色、任务、工作区及代次硬边界保持。完整字段格式、默认/null/regex语义与转换示例见[统一工具权限](../doc/agent/PERMISSIONS.org)
 
 ```text
 /yolo                       查看当前agent状态
@@ -172,7 +172,7 @@ cargo run -p magumu -- --config app/config.example.json
 }
 ```
 
-把endpoint换成完整接口地址，model换成供应商实际模型ID，在配置之外设置对应环境变量。agent通过`provider/fast`选择模型。Adapter是组件发布的API type，不是宿主协议枚举；Provider管理连接/鉴权/超时/重试/配额，Model管理身份、上下文和输出预算。完整严格配置、动态Adapter接入和重试边界见[Provider指南](../doc/app/PROVIDERS.md)
+把endpoint换成完整接口地址，model换成供应商实际模型ID，在配置之外设置对应环境变量。agent通过`provider/fast`选择模型。Adapter是组件发布的API type，不是宿主协议枚举；Provider管理连接/鉴权/超时/重试/配额，Model管理身份、上下文和输出预算。完整严格配置、动态Adapter接入和重试边界见[Provider指南](../doc/app/PROVIDERS.org)
 
 timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS建连；response_headers_ms限制从发起请求到收到响应头的等待（含建连，所以两个限制可能先后触发）；read_idle_ms限制收到响应头后等待下一个数据块的空闲时间，每次收到数据重新计时，不包含本地消费/绘制耗时。没有固定请求总时限，持续流式输出不会因为总耗时超过三分钟而中断
 
@@ -180,7 +180,7 @@ timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS
 
 内置 Adapter 支持 OpenAI 兼容 Chat Completions 和 Responses 流式接口；
 其他协议通过 Adapter 组件接入。准确名称、参数及输出预算见
-[Provider 指南](../doc/app/PROVIDERS.md)。
+[Provider 指南](../doc/app/PROVIDERS.org)。
 
 授权写入和命令工具前，先以小型只读任务验证供应商的工具调用及流式兼容性。自动测试使用本地模拟 HTTP 服务器，不请求付费服务
 
@@ -194,19 +194,19 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 
 ## 配置规则
 
-全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](../doc/app/CONFIGURATION.md)
+全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](../doc/app/CONFIGURATION.org)
 
 用户配置使用无版本 JSONC，支持行块注释和尾随逗号，严格拒绝嵌套重复键、
 未知字段与非法 null；模型预算在 Provider 内的 Model 定义中指定。
 未知字段、重复键、重复角色/Provider/模型或工具、缺失提示词和非法限额均报错。
-字段类型、默认值及约束以[配置 Schema](../doc/app/CONFIGURATION.md#schema与编辑器文档)
+字段类型、默认值及约束以[配置 Schema](../doc/app/CONFIGURATION.org#schema与编辑器文档)
 为准。
 
 根`tool_retention`按精确工具名配置最近保留调用数，例如`{"fs.read":2,"ctx_expand":1}`。
 省略为空表，值只接受`0..1024`整数；Prepare与Historian共用策略，整批工具弧保护，
-不扩大硬预算。严格格式和pending/applied语义见[项目知识指南](../doc/app/KNOWLEDGE.md#每工具投影保留策略)
+不扩大硬预算。严格格式和pending/applied语义见[项目知识指南](../doc/app/KNOWLEDGE.org#每工具投影保留策略)
 
-根`theme`字段采用严格结构`{"theme":"frappe","color_mode":"auto","overrides":{}}`。默认使用宿主内置Frappe；官方theme-module激活后向ui.theme_registry/v1注册latte/mocha/macchiato/legacy，列表、补全与选择共用宿主注册表。主题名称接受1～128字节ASCII字母、数字或`_.-`，实际可用性在运行时校验；保留名provider显式选择v2/v3实时提供者。全局/可信项目分层保留来源，同名高亮assignment整体替换。当前注册主题随组件退役时，宿主保留覆盖与颜色模式，经编译和CAS复核回到frappe。颜色能力、palette/groups覆盖、注册回执与重载语义见[主题指南](../doc/tui/THEMES.md)。Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../doc/tui/MERMAID.md)
+根`theme`字段采用严格结构`{"theme":"frappe","color_mode":"auto","overrides":{}}`。默认使用宿主内置Frappe；官方theme-module激活后向ui.theme_registry/v1注册latte/mocha/macchiato/legacy，列表、补全与选择共用宿主注册表。主题名称接受1～128字节ASCII字母、数字或`_.-`，实际可用性在运行时校验；保留名provider显式选择v2/v3实时提供者。全局/可信项目分层保留来源，同名高亮assignment整体替换。当前注册主题随组件退役时，宿主保留覆盖与颜色模式，经编译和CAS复核回到frappe。颜色能力、palette/groups覆盖、注册回执与重载语义见[主题指南](../doc/tui/THEMES.org)。Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../doc/tui/MERMAID.org)
 
 角色在 `system_prompt` 和 `system_prompt_file` 中选择一项。相对提示词路径以配置文件为基准；TUI `/role ROLE.json` 以角色文件为基准。工具列表是精确白名单，write、execute、manage 标志进一步限制能力
 
@@ -230,7 +230,7 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 
 使用 `tracing`、`tracing-subscriber` 和 `tracing-appender`，与用于会话恢复的业务 Journal 分开。默认记录 info 及以上级别，后台写入 JSONL 文件，不向 TUI 的 stdout/stderr 输出诊断事件
 
-默认路径是系统状态目录下的 `logs/diagnostic.jsonl`；Linux 使用 XDG_STATE_HOME，macOS/Windows 使用各自系统目录，详见[目录表](../doc/app/CONFIGURATION.md#系统目录)。Linux 常见位置为：
+默认路径是系统状态目录下的 `logs/diagnostic.jsonl`；Linux 使用 XDG_STATE_HOME，macOS/Windows 使用各自系统目录，详见[目录表](../doc/app/CONFIGURATION.org#系统目录)。Linux 常见位置为：
 
 ```text
 ~/.local/state/magumu/logs/diagnostic.jsonl

@@ -3,8 +3,9 @@
 //! 声明由Interfaces映射到唯一服务槽，Loader准备工厂，GuestContext受管调用。
 //! 真实!Send对象留在LocalSet；跨边界仅传值和能力句柄，不隐式迁移业务状态
 #![doc = include_str!("../README.md")]
-#![doc = include_str!("../../doc/compat/PORTABLE.md")]
 #![doc = include_str!("../../compat-macros/README.md")]
+#[cfg(doctest)]
+mod portable_examples;
 extern crate self as composition_compat;
 pub mod assembly;
 mod binding;

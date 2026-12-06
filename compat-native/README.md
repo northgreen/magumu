@@ -22,7 +22,7 @@ cargo build --offline --manifest-path compat-native/examples/module/Cargo.toml -
 
 共享业务crate使用`component_interface(..., portable)`和
 `#[component(portable)]`，只声明一次业务方法、输入与依赖。
-详见[中立接口与输入边界](../doc/compat/PORTABLE.md)
+详见[中立接口与输入边界](../doc/compat/PORTABLE.org)
 
 cdylib薄入口仅选择共享组件；以下摘录中的`shared`是业务crate：
 
@@ -154,7 +154,7 @@ ABI v2 只接受 MessagePack，不探测或回退 JSON。旧 `composition_module
 
 ### 二进制消息规范
 
-帧为 MessagePack 二元数组 `[2, payload]`，固定前缀字节 `92 02`，不接受另一种整数宽度的版本编码。payload 使用命名字段 Map，字段键都是 UTF-8 字符串；枚举使用显式字符串标签，不使用 Rust 枚举序号。完整规范见 [WIRE.md](../doc/compat-native/WIRE.md)
+帧为 MessagePack 二元数组 `[2, payload]`，固定前缀字节 `92 02`，不接受另一种整数宽度的版本编码。payload 使用命名字段 Map，字段键都是 UTF-8 字符串；枚举使用显式字符串标签，不使用 Rust 枚举序号。完整规范见 [WIRE.org](../doc/compat-native/WIRE.org)
 
 解码先进行不构建值树的完整帧校验，再进入 Serde。
 限制：帧 16 MiB、嵌套深度 64、单容器 65,536 项、值节点 262,144、

@@ -46,11 +46,11 @@ cargo run -p magumu -- --config app/config.example.json
 #+end_src
 
 Provider 定义连接、鉴权、超时与重试，模型定义身份、预算和模态。
-具体字段见[[file:doc/app/MODELS.md][模型目录]]和[[file:doc/app/PROVIDERS.md][Provider 配置]]。
+具体字段见[[file:doc/app/MODELS.org][模型目录]]和[[file:doc/app/PROVIDERS.org][Provider 配置]]。
 
 应用默认根据机器资源配置少量共享工作线程。线程数量独立于 agent 数量，
 可通过 ~execution~ 段调整线程与排队预算，见
-[[file:doc/app/CONFIGURATION.md][配置说明]]。
+[[file:doc/app/CONFIGURATION.org][配置说明]]。
 
 ** 无界面运行
 
@@ -71,11 +71,11 @@ cargo run -p magumu -- --config app/config.example.json --memory \
 
 同一 Buffer 可以在多个 Window 中展示，Tab 组织窗口布局。
 按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、
-t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/KEYMAP.md][按键指南]]。
+t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/KEYMAP.org][按键指南]]。
 
 可选交互终端以 ~terminal.enabled~ 开启。Alt+t 打开终端，
 Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
-见[[file:tui/README.md][TUI 指南]]。任务验收和交接见[[file:doc/app/WORKFLOW.md][交互工作流]]。
+见[[file:tui/README.md][TUI 指南]]。任务验收和交接见[[file:doc/app/WORKFLOW.org][交互工作流]]。
 
 * 配置与诊断
 
@@ -88,9 +88,9 @@ Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
 ~--review-project~ 重新审查，~--restrict-project~ 撤销并保持受限。
 
 角色默认继承内置 Object 根，可用 extends 与 merge/replace 覆盖。
-LSP、凭据来源和只读 btw 开关见[[file:doc/app/CONFIGURATION.md][配置指南]]。
-技能目录与 ~/skill use~ 见[[file:doc/app/SKILLS.md][Skills 使用说明]]；
-显式刷新 ~/v1/models~ 待配置候选见[[file:doc/app/MODEL_DISCOVERY.md][模型发现]]。
+LSP、凭据来源和只读 btw 开关见[[file:doc/app/CONFIGURATION.org][配置指南]]。
+技能目录与 ~/skill use~ 见[[file:doc/app/SKILLS.org][Skills 使用说明]]；
+显式刷新 ~/v1/models~ 待配置候选见[[file:doc/app/MODEL_DISCOVERY.org][模型发现]]。
 
 运行诊断默认写入平台用户状态目录。Linux 路径为
 =~/.local/state/magumu/logs/diagnostic.jsonl=，可由 XDG 状态目录覆盖。
@@ -124,7 +124,7 @@ cargo run -p magumu -- config check --config app/config.example.json
 #+end_src
 
 导出和校验在本地完成。关联 JSONLS 后可获得字段补全、悬浮说明和诊断。
-第三方配置、离线发布物与读取授权见[[file:doc/app/CONFIGURATION.md][配置指南]]。
+第三方配置、离线发布物与读取授权见[[file:doc/app/CONFIGURATION.org][配置指南]]。
 
 * 组件与扩展
 
@@ -138,7 +138,7 @@ cargo run -p magumu -- config check --config app/config.example.json
 
 MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib example。
 构建时使用业务包名选择 example，安装后的模块名称及 ~modules/~ 路径保持固定；
-完整命令见[[file:doc/overview/REPO_MAP.md][仓库地图]]。
+完整命令见[[file:doc/overview/REPO_MAP.org][仓库地图]]。
 
 独立项目知识组件提供 SQLite 事实、意图、primer 和授权检索，后台维护
 默认关闭，宿主按配置显式装配。使用与清理边界见[[file:knowledge/README.md][项目知识指南]]。
@@ -159,7 +159,7 @@ MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib 
 [[file:compat/README.md][compat]] 定义语言无关合同与可移植值。
 
 每个目录的 ~AGENTS.md~ 说明修改边界。完整分层、术语与仓库地图见
-[[file:doc/README.md][文档索引]]。专题文档继续使用 ~doc/agent/~ 等现有路径。
+[[file:doc/README.org][文档索引]]。专题文档继续使用 ~doc/agent/~ 等现有路径。
 
 * 开发与示例
 
@@ -194,5 +194,5 @@ python3 app/tests/pty_smoke.py
 
 测试使用脚本模型、内存服务和本地 HTTP，凭据与历史位于隔离临时目录。
 全量 ~cargo test --workspace~ 代价很高，日常按所属包和受影响接口选择。
-开发流程见[[file:doc/CONTRIBUTING.md][贡献指南]]，测试与发行入口见
-[[file:doc/TESTING.md][测试指南]]和[[file:doc/RELEASE.md][发布指南]]。
+开发流程见[[file:doc/CONTRIBUTING.org][贡献指南]]，测试与发行入口见
+[[file:doc/TESTING.org][测试指南]]和[[file:doc/RELEASE.org][发布指南]]。

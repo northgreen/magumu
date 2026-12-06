@@ -8,7 +8,7 @@ NativeLibrary::downgrade提供WeakNativeLibrary观察句柄；管理清单保存
 
 - abi.rs：版本2函数表、composition_module_v2入口、临时字节writer及不透明实例；旧v1入口仅用于加载时明确拒绝，不调用
 - wire.rs：严格Serde协议，显式字符串标签、值、能力、请求和响应；Bytes只用MessagePack bin
-- codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见doc/compat-native/WIRE.md
+- codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见doc/compat-native/WIRE.org
 - codec/strict/：原生边界的map-only读取器。
   ProtocolDecode根及嵌套Capability/Contract/Shape/匿名变体载荷都必须显式走map读取，
   防止Serde缓冲枚举内容后恢复位置数组；共享契约Serde定义变化时同步这里的

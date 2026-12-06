@@ -22,6 +22,6 @@ describe及cache load/source查询仅检查静态声明，首次真实HTTP发送
 秘密表256项/1MiB、来源表256项/2MiB；达到任一上限返回
 Credential(RegistryFull)，旧值保留以继续保护迟到日志，已有来源仍可复用。
 大量切换来源达到上限后须重启。完整格式、命令信任和错误分类见
-[Provider说明](../../../doc/app/PROVIDERS.md#凭据来源与首次请求)。
+[Provider说明](../../../doc/app/PROVIDERS.org#凭据来源与首次请求)。
 
 实际验收：`model_discovery`（HTTP边界）、`discovery_budget`（发现与生成共享配额/排队取消）、`discovery_dynamic`（固定宿主晚编译未知发现组件）、app 的 `model_discovery_cli`（真实CLI及凭据/缓存）。动态 fixture 复用共享 target，只回收自身包产物

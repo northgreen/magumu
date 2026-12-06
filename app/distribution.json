@@ -79,7 +79,7 @@
   ],
   "documents": [
     "README.org", "app/README.md", "app/AGENTS.md",
-    "doc/app/*.md", "tui/README.md", "tui/AGENTS.md", "doc/tui/*.md",
+    "doc/app/*.org", "tui/README.md", "tui/AGENTS.md", "doc/tui/*.org",
     "language-lua/README.md", "tool-presenter/README.md",
     "document-formats/README.md"
   ],

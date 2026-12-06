@@ -7,12 +7,12 @@
 
 ## 文档导航
 
-- [交互工作流](../doc/app/WORKFLOW.md)：角色、模型、思考等级、故障转移、
+- [交互工作流](../doc/app/WORKFLOW.org)：角色、模型、思考等级、故障转移、
   插话、两级 Esc、内部子任务及 `/clear`。
-- [能力组](../doc/agent/CAPABILITIES.md)与[工具权限](../doc/agent/PERMISSIONS.md)：工具选择和实时授权。
-- [VCS 工作区](../doc/agent/VCS.md)：Git/JJ 服务、隔离工作区及回收约束。
-- [上下文](../doc/agent/CONTEXT.md)、[结构化协议](../doc/agent/PROTOCOL.md)与
-  [应用配置](../doc/app/CONFIGURATION.md)。
+- [能力组](../doc/agent/CAPABILITIES.org)与[工具权限](../doc/agent/PERMISSIONS.org)：工具选择和实时授权。
+- [VCS 工作区](../doc/agent/VCS.org)：Git/JJ 服务、隔离工作区及回收约束。
+- [上下文](../doc/agent/CONTEXT.org)、[结构化协议](../doc/agent/PROTOCOL.org)与
+  [应用配置](../doc/app/CONFIGURATION.org)。
 - [动态组件](../app/components/README.md)与
   [Lua 语言支持](../language-lua/README.md)。
 
@@ -25,7 +25,7 @@ cargo run -p magumu -- --config app/config.example.json
 ```
 
 未配置模型时保留配置引导；生成返回 `NoAvailableModel`，不会构造模拟回复。
-配置字段说明与模型目录接入见[模型目录](../doc/app/MODELS.md)
+配置字段说明与模型目录接入见[模型目录](../doc/app/MODELS.org)
 
 ## 运行时 API
 
@@ -49,7 +49,7 @@ client.shutdown().await?;
 
 必须在 LocalSet 内创建运行时。客户端命令和订阅均有界；先订阅再读取初始快照，忽略序号不大于快照的事件。接收者落后时重新获取快照。只有一个协调器持有权威状态，UI 不自行决定任务完成
 
-组件扩展使用[结构化协议](../doc/agent/PROTOCOL.md)，直接传递有类型的请求、图片块、
+组件扩展使用[结构化协议](../doc/agent/PROTOCOL.org)，直接传递有类型的请求、图片块、
 结果、事件和错误。各接口契约以协议文档为准。
 用户配置使用无版本 JSONC，支持行块注释和尾随逗号，嵌套对象严格拒绝重复键。
 未知字段、非法 null、根 version 和 Provider.adapter_version 在加载时拒绝。
@@ -88,7 +88,7 @@ Run 与 lease 绑定完成事实。检查点确认、真实回执交付及工具
 
 模型声明 `tools=false` 或使用外部 backend 时，显式 Task 在付费生成前返回
 `TaskCompletionUnavailable`；外部 backend 的显式完成通道尚未实现。
-语法与操作见[运行控制](../doc/app/RUN_CONTROL.md)。暂停、取消和交接等待在途工作排空；
+语法与操作见[运行控制](../doc/app/RUN_CONTROL.org)。暂停、取消和交接等待在途工作排空；
 旧 Run 停止后才转移执行权，旧交互仅对原租约有效。
 
 暂停以合作式方式结束当前尝试。恢复时利用已记录对话和工具结果开启新尝试，不恢复任意挂起的原生调用栈或自动重放工具。后提交的显式取消会覆盖待处理的暂停或交接意图
@@ -145,7 +145,7 @@ Run 与 lease 绑定完成事实。检查点确认、真实回执交付及工具
 
 默认请求使用稳定前缀物化：系统规则、M0历史基线、M1增量、会话尾部，
 最后追加实时任务状态。普通轮次不重新缩减已经发送的旧片段。
-物化、回收边界与诊断见[上下文指南](../doc/agent/CONTEXT.md)
+物化、回收边界与诊断见[上下文指南](../doc/agent/CONTEXT.org)
 
 `/inspect context`只读展示下一次统一上下文候选；可用`-- 临时正文`模拟追加，
 `--page N`检视大上下文。不会生成摘要、创建任务或提交回收，
@@ -192,7 +192,7 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal；默
 回收只替换正文为恢复锚点，不删除调用/结果骨架。
 刚恢复原文保护到完整响应，失败、截断或取消不消费保护
 
-`session.recovery.stats` 区分原文、受保护、pending和applied的保守UTF-8字节量，并提供实际project输入计数、硬预算、投影revision和重建原因。Applied内容量不等于净省token，锚点也计入模型输入。`ctx_search` 组合会话原文与独立项目知识FTS；显式配置`retrieval`可使用embedding/rerank、Git提交档案及条件组件，默认不发语义HTTP。类型、来源授权、note作用域与当前投影已可见条目在候选截断和远端调用前过滤，更新revision或回收对应结果后可再次检索。配置和费用合同见[知识指南](../doc/app/KNOWLEDGE.md)
+`session.recovery.stats` 区分原文、受保护、pending和applied的保守UTF-8字节量，并提供实际project输入计数、硬预算、投影revision和重建原因。Applied内容量不等于净省token，锚点也计入模型输入。`ctx_search` 组合会话原文与独立项目知识FTS；显式配置`retrieval`可使用embedding/rerank、Git提交档案及条件组件，默认不发语义HTTP。类型、来源授权、note作用域与当前投影已可见条目在候选截断和远端调用前过滤，更新revision或回收对应结果后可再次检索。配置和费用合同见[知识指南](../doc/app/KNOWLEDGE.org)
 
 显式压缩命令在Actor外运行两层Historian，无工具、共用模型配额，并沿应用取消。`HistorianPlan/generate_compartments` 支持1..4层和独立层预算，所有层直接引用原文范围。发布重新检查source revision、完整工具弧、digest、generation和预算；全部层、摘要来源和对应pending操作一起发布。失败/截断/取消不推进覆盖范围。不会自动启动付费后台定时维护
 
@@ -207,11 +207,11 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal；默
 当前时间、规范工作区、有效语言、实际模型和 Provider 身份进入请求尾部 runtime
 数据段，稳定 system 与 M0/M1 前缀沿用冻结内容。模型模板按真实远端模型 ID
 精确选择，Provider 名称与本地别名独立于模板选择。
-来源、覆盖与尾部时刻规则见[模型提示词](../doc/app/MODEL_PROMPTS.md)。
+来源、覆盖与尾部时刻规则见[模型提示词](../doc/app/MODEL_PROMPTS.org)。
 
 `HttpModel` 支持 OpenAI 兼容 **Chat Completions SSE**：分片 UTF-8、工具参数增量、usage、协议错误及取消。在线传输时，工具名无冲突映射为供应商允许的名称
 
-配置使用Provider/Model结构：Provider选择组件提供的Adapter并配置端点、鉴权、超时和重试；Model定义远端ID、上下文和输出预算。agent以provider/model寻址，切换时预算同步变化。密钥从环境读取。内置API type实现Chat Completions与Responses，第三方协议通过Adapter组件接入；配置与扩展契约见[Provider指南](../doc/app/PROVIDERS.md)
+配置使用Provider/Model结构：Provider选择组件提供的Adapter并配置端点、鉴权、超时和重试；Model定义远端ID、上下文和输出预算。agent以provider/model寻址，切换时预算同步变化。密钥从环境读取。内置API type实现Chat Completions与Responses，第三方协议通过Adapter组件接入；配置与扩展契约见[Provider指南](../doc/app/PROVIDERS.org)
 
 测试使用本地回环模拟服务器。真实付费调用需要用户配置，测试套件不会发起
 

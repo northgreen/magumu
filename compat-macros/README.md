@@ -50,4 +50,4 @@ ASCII 字母/数字/`._-`，版本是无后缀非零 u32；未知选项、字段
 显式 `portable` 接口的参数和输出必须实现 `PortableValue`。
 业务 DTO 同时派生 `ComponentValue, PortableValue`，逐字段检查别名和容器，
 能力使用 `Callback` / `ServiceRef`。普通本地 `ComponentValue` 不受此约束。
-完整双部署示例见 [Rust 组件双部署](../doc/compat/PORTABLE.md)
+完整双部署示例见 [Rust 组件双部署](../doc/compat/PORTABLE.org)

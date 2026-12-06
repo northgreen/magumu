@@ -49,7 +49,7 @@ LocalBackend使用Object::export_descriptor；其他后端默认沿原publish流
   表示实例能力，宿主ABI解码必须恢复Object/Endpoint，数据输入及Lua/缓存拒绝裸标识。
   业务能力接口必须完整生成，不能用portable_contract的纯数据子集冒充。
   客户端只换实际caller，派生代码仍归原owner；无隐藏Runtime或全目录解析。
-  用法见doc/compat/PORTABLE.md，同源运行验收见compat-native/tests/shared.rs
+  用法见doc/compat/PORTABLE.org，同源运行验收见compat-native/tests/shared.rs
 - `data.rs`：公开Data受限动态数据树及Bytes字段包装；逐分支直接转Value，Data拒绝所有能力/名义值、非有限浮点及超过64层嵌套。from_json/into_json仅为显式外部JSON边界，Bytes转JSON报错，不作隐式编码
 - `path.rs`：原平台路径的无损值与转换，保留 `agent.path/v1` 名义身份；Unix 字节及 Windows UTF-16 分别传递，外平台表示明确拒绝。文件访问与授权由消费侧拥有；属性测试见 `tests/path_wire.rs`
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
@@ -111,7 +111,7 @@ core 的清理故障保持 Faulted。WorkerPool 成功 close 会 join 全部线�
 Drop 仅保全代码映像，显式 close 才能确认回收。
 原生/Lua 的既有线程隔离及代码租约规则继续适用。
 
-宿主装配步骤见 [执行域指南](../doc/compat/PORTABLE.md#固定工作域装配)。
+宿主装配步骤见 [执行域指南](../doc/compat/PORTABLE.org#固定工作域装配)。
 
 只有内核接管的操作可以直接调用端点。使用 GuestContext::invoke/call 保证取消安全的逆操作登记。资源获取后输出转换失败，必须用保留逆操作的 Effect::failed，不能直接返回 Err 丢失清理责任
 
@@ -138,3 +138,5 @@ ForeignActivation读取continue分支后保存下一Endpoint并返回Step::Conti
 公开文档使用`RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links'`
 及`cargo doc -p composition_compat --no-deps`验证；README的完整Rust例子纳入文档测试。
 COMPONENTS中的摘录明确标记text并链接可执行example，不用ignore隐藏未定义上下文
+
+用户双部署指南位于`../doc/compat/PORTABLE.org`；Rustdoc类型示例位于`src/portable_examples.rs`，普通示例和compile_fail继续参与`cargo test --doc`。

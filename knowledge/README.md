@@ -30,7 +30,7 @@
 
 可显式注入`Embedding`和`Reranker`。没有注入时没有embedding/rerank请求、下载或模型依赖。向量隔离model/dimensions/generation，必须有限、非零、维度一致；正文或状态变化同步失效旧向量。FTS与语义排名使用倒数排名融合。Reranker只接收已授权候选
 
-应用生产入口和可运行配置见[项目知识指南](../doc/app/KNOWLEDGE.md)。`search_vector_async`将至多64行、2MiB编码的向量页复制到计算线程，LocalSet在页间让出执行；最多保留500项分数，不把整个向量索引常驻内存。最终再次核对正文revision和授权；同步`search`保留给离线小规模调用。正文候选先排序再逐项授权读取，不加载全部500个FTS候选
+应用生产入口和可运行配置见[项目知识指南](../doc/app/KNOWLEDGE.org)。`search_vector_async`将至多64行、2MiB编码的向量页复制到计算线程，LocalSet在页间让出执行；最多保留500项分数，不把整个向量索引常驻内存。最终再次核对正文revision和授权；同步`search`保留给离线小规模调用。正文候选先排序再逐项授权读取，不加载全部500个FTS候选
 
 可信宿主可显式调用`storage_metrics`采样当前连接的SQLite缓存、schema和语句实际字节，以及数据库已分配页与向量编码占用。缓存字节来自`sqlite3_db_status`，不把PRAGMA缓存容量设置冒充实际内存，也不把编码或页大小当作RSS；该查询不在draw/收键路径自动执行
 

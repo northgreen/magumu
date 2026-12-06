@@ -11,4 +11,4 @@ Buffer共享定义，Window保存每个Buffer视图的活动模式；切焦点�
 palette与keymap/buffers搜索模式均独立消费文本，不继承browse的i/v/j等普通字母
 快捷键；筛选显示与提交目标共用本地化说明投影，原命令身份及generation保持不变
 
-用户指南见doc/tui/KEYMAP.md；纯匹配测试keymap.rs，实际组件测试component_keymap.rs/action_lifecycle.rs，PTY见app/tests/pty_keymap.py。默认保留Alt+↑↓切agent，Ctrl+p/n为编辑历史；ui.editor/v2只在外部策略边界传规范语义事件。Config/Mode/Hydra/Binding等直接映射稳定名义协议，wire.rs处理受限动态args，sizing.rs按外部无版本JSON编码计数。Binding.version仍是动作协议引用
+用户指南见doc/tui/KEYMAP.org；纯匹配测试keymap.rs，实际组件测试component_keymap.rs/action_lifecycle.rs，PTY见app/tests/pty_keymap.py。默认保留Alt+↑↓切agent，Ctrl+p/n为编辑历史；ui.editor/v2只在外部策略边界传规范语义事件。Config/Mode/Hydra/Binding等直接映射稳定名义协议，wire.rs处理受限动态args，sizing.rs按外部无版本JSON编码计数。Binding.version仍是动作协议引用
