@@ -606,6 +606,9 @@ fn dispatch_future(
 #[cfg(test)]
 #[path = "executor_close_tests.rs"]
 mod close_tests;
+#[cfg(test)]
+#[path = "executor_cooperative_tests.rs"]
+mod cooperative_tests;
 fn undo(state: Rc<State>, id: u64, context: GuestContext, reply: Reply<()>) {
     let Some(inverse) = state.undos.borrow_mut().remove(&id) else {
         let _ = reply.send(Err(Error::Closed));

@@ -26,6 +26,7 @@ pub(crate) struct CallChain(Arc<Link>);
 struct Link {
     _activity: Arc<Activity>,
     _parent: Option<CallChain>,
+    budget: Arc<AtomicUsize>,
 }
 tokio::task_local! { static CHAIN: CallChain; }
 impl CallChain {
@@ -35,11 +36,37 @@ impl CallChain {
         activity: Arc<Activity>,
         future: F,
     ) -> F::Output {
+        let budget = parent
+            .as_ref()
+            .map(|chain| chain.0.budget.clone())
+            .unwrap_or_else(|| Arc::new(AtomicUsize::new(0)));
         let chain = Self(Arc::new(Link {
             _activity: activity,
             _parent: parent,
+            budget,
         }));
         CHAIN.scope(chain, future).await
+    }
+    /// 嵌套分派共享操作额度，spawn及等待均不刷新额度。
+    pub(crate) async fn checkpoint() {
+        const CHECKPOINTS_PER_YIELD: usize = 64;
+        let exhausted = CHAIN
+            .try_with(|chain| {
+                chain
+                    .0
+                    .budget
+                    .fetch_update(
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                        |used| Some((used + 1) % CHECKPOINTS_PER_YIELD),
+                    )
+                    .expect("cooperative counter update")
+                    == CHECKPOINTS_PER_YIELD - 1
+            })
+            .expect("object dispatch requires managed call chain");
+        if exhausted {
+            tokio::task::yield_now().await;
+        }
     }
     fn capture() -> Option<Self> {
         CHAIN.try_with(|chain| Self(chain.0.clone())).ok()

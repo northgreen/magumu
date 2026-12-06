@@ -31,9 +31,11 @@ ServiceObject沿用本地Object的同一冻结Descriptor，传输能力在恢复
 生成接口复用固定DTO描述；动态身份各自生成完整描述，最多缓存64项。
 描述缓存不含Object、owner、caller、目录或CallLease；
 可变Contract的公开check方法仍每次验证描述
-Object受管分派在输入校验后和输出校验前交还LocalSet调度权，
-大型Journal/Reader连续就绪调用须给快照与取消观察运行机会；
-代码租约及Effect.undo跨该边界保留，值校验仍完整执行
+Object受管分派在输入校验后和处理器成功返回后消耗调用链共享额度，
+每64个检查点交还LocalSet调度权；嵌套spawn继承额度，等待时间保持额度。
+独立根调用另建额度，经原core命令、执行任务与回复路径推进。
+代码租约及Effect.undo沿原顺序保留，值校验完整执行。
+验证入口为executor_chain_tests及executor_cooperative_tests，覆盖嵌套公平性与逆操作回收
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
 PreparedExport由代码owner持有冻结描述，publish_prepared复用描述并逐次创建端点；
 token只证明类型与描述匹配，实时授权、caller、owner及undo继续沿原调用检查。

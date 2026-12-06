@@ -5,7 +5,7 @@ use composition_core::{Runtime, View};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
-async fn harness() -> (LocalExecutor, Runtime, GuestContext) {
+pub(super) async fn harness() -> (LocalExecutor, Runtime, GuestContext) {
     let executor = LocalExecutor::new();
     let slot = Rc::new(RefCell::new(None));
     let saved = slot.clone();
