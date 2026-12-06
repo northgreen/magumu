@@ -9,7 +9,7 @@ import time
 
 
 @contextmanager
-def scripted_model(directory):
+def scripted_model(directory, observations=None):
     """真实工具调用之后逐词返回结果，保留取消与终端流式观测窗口。"""
 
     class Handler(BaseHTTPRequestHandler):
@@ -18,6 +18,9 @@ def scripted_model(directory):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if observations is not None:
+                # 测试调用者持有原始回环请求，恢复验证可独立统计HTTP次数。
+                observations.append(request)
             tools = {
                 tool["function"]["name"]: tool["function"]["name"]
                 for tool in request.get("tools", [])

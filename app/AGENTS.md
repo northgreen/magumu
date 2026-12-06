@@ -40,6 +40,10 @@ cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 
 `tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
+`tests/pty_collaboration.py`使用真实PTY、pyte与临时回环模型验证群命令、
+去重投递、角色来源及恢复画面。恢复同时比较Journal与HTTP请求计数，
+正常退出检查termios及进程组；`MAGUMU_BIN`可指定完整安装的宿主。
+
 `presentation.rs`将严格Config.theme转交Desktop唯一Appearance。根ThemeConfig与
 ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录来源。
 构建及安装须同时包含同目录magumu-diagram-worker，由magumu_diagram_worker
