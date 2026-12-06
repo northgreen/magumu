@@ -43,6 +43,10 @@ cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 `tests/pty_collaboration.py`使用真实PTY、pyte与临时回环模型验证群命令、
 去重投递、角色来源及恢复画面。恢复同时比较Journal与HTTP请求计数，
 正常退出检查termios及进程组；`MAGUMU_BIN`可指定完整安装的宿主。
+`tests/pty_interruption.py`在真实SSE生成期间插话，比较同Run续接、
+部分正文、收到用量及原消息顺序，并独立观察恢复期HTTP零新增。
+`tests/pty_interruption_tools.py`以真实双进程工具和临时文件闸门验证
+工具执行期间插话，保完整批次原序回执确认及随后同Run续接。
 
 `presentation.rs`将严格Config.theme转交Desktop唯一Appearance。根ThemeConfig与
 ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录来源。
