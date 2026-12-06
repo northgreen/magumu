@@ -160,6 +160,40 @@ fn format_group(page: &mut Page, group: &Group) {
             member.interests
         );
     }
+    for source in &group.automatic_sources {
+        if page.full {
+            break;
+        }
+        let _ = writeln!(page, "参与来源：{source:?}");
+    }
+    for rule in &group.automatic_rules {
+        if page.full {
+            break;
+        }
+        let _ = writeln!(page, "角色兴趣：{} {:?}", rule.role, rule.interests);
+    }
+}
+
+/// 路由决定贴在原消息旁，双修订和真实来源保持可核对。
+fn format_routes(page: &mut Page, state: &State, message: &GroupMessage) {
+    let mut revision = 0;
+    for route in state.routes.iter().filter(|route| {
+        route.group == message.group && route.message == message.id
+    }) {
+        revision = route.routing_revision + 1;
+        if page.full {
+            break;
+        }
+        let _ = writeln!(
+            page,
+            "路由 {} 来源={:?} 群修订={} 接收者={:?}",
+            route.routing_revision,
+            route.source,
+            route.revision,
+            route.recipients,
+        );
+    }
+    let _ = writeln!(page, "当前消息路由修订：{revision}");
 }
 
 fn format_delivery(page: &mut Page, message: &GroupMessage) {
@@ -219,6 +253,7 @@ fn format_page(state: &State, selected: Option<Id>) -> Result<String> {
                 break;
             }
             format_message(&mut page, message);
+            format_routes(&mut page, state, message);
         }
         return Ok(page.finish());
     }
@@ -681,6 +716,47 @@ mod tests {
                 Ok(Request::Show(actual)) => prop_assert_eq!(actual, id),
                 _ => prop_assert!(false, "十进制群 ID 解析失败"),
             }
+        }
+
+        #[test]
+        fn route_receipts_show_original_source_and_current_revision(
+            base in 1u64..1_000_000, text in "[一-龥a-z]{1,32}",
+        ) {
+            use magumu_orchestration::collaboration::{
+                Budget, Delivery, DeliveryState, GroupMessage,
+                Mention, Principal, RoutingDecision,
+            };
+            let mut state = State::default();
+            state.create(base, text.clone(), base + 1, vec![base + 2],
+                Budget::default(), &Principal::User).unwrap();
+            let message = GroupMessage {
+                id: base + 3, group: base, author: Principal::User,
+                text, blocks: vec![], reply_to: None,
+                root: base + 3, hops: 0, created_ms: 0,
+                deliveries: vec![Delivery {
+                    agent: base + 1, session: base + 4, input: base + 5,
+                    state: DeliveryState::Queued,
+                }],
+            };
+            state.insert_post(message.clone()).unwrap();
+            let source = Principal::Agent { agent: base + 1, run: base + 6 };
+            let recipients = state.route_recipients(base, message.id, 0, 0,
+                &[Mention::Agent { agent: base + 2 }], &source).unwrap();
+            state.commit_route(RoutingDecision {
+                group: base, message: message.id, source: source.clone(),
+                revision: 0, routing_revision: 0, recipients, created_ms: 0,
+            }, vec![Delivery {
+                agent: base + 2, session: base + 7, input: base + 8,
+                state: DeliveryState::Queued,
+            }]).unwrap();
+            let before = state.clone();
+            let page = format_page(&state, Some(base)).unwrap();
+            let original_label = format!("消息 {} author=User", message.id);
+            let route_label = format!("来源={source:?}");
+            prop_assert!(page.contains(&original_label));
+            prop_assert!(page.contains(&route_label));
+            prop_assert!(page.contains("当前消息路由修订：1"));
+            prop_assert_eq!(state, before);
         }
 
         #[test]
