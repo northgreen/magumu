@@ -384,6 +384,19 @@ pub struct Origin {
 #[component_value(name = "agent.collaboration.action", version = 1)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Action {
+    /// 协调者为当前原消息显式选择新的接收者。
+    Route {
+        /// 所属群。
+        group: Id,
+        /// 原消息身份。
+        message: Id,
+        /// 选择接收者时观察到的群修订。
+        revision: u64,
+        /// 当前消息的路由修订，防止先前候选覆盖后续人工决定。
+        routing_revision: u64,
+        /// 明确接收者或具名成员组，提交时展开。
+        mentions: Vec<Mention>,
+    },
     /// 从明确群消息建立唯一Task，开始许可由调用者显式提供。
     CreateTask {
         /// 所属群。
@@ -537,6 +550,34 @@ pub struct TaskLink {
     pub source: Id,
     /// 创建时的真实来源。
     pub author: Principal,
+}
+
+/// 原消息的结构化路由事实，来源由实际受管调用签发。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
+#[component_value(name = "agent.collaboration.routing_decision", version = 1)]
+pub struct RoutingDecision {
+    /// 本消息提交前的路由修订。
+    pub routing_revision: u64,
+    /// 所属群。
+    pub group: Id,
+    /// 原消息。
+    pub message: Id,
+    /// 实际协调者运行或可信用户。
+    pub source: Principal,
+    /// 提交时验证的群修订。
+    pub revision: u64,
+    /// 本次新增的接收者，稳定投递记录归原消息。
+    pub recipients: Vec<Id>,
+    /// 实际接受时间。
+    pub created_ms: u64,
 }
 
 /// 显式管理动作复用Task原有修订与租约控制。

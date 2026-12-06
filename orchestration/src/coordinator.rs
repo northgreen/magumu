@@ -653,6 +653,22 @@ fn prepare_snapshot(
         }
     }
     snapshot.validate_collaboration_tasks()?;
+    snapshot.collaboration.validate_routes()?;
+    for route in &snapshot.collaboration.routes {
+        if let crate::collaboration::Principal::Agent { agent, run } =
+            route.source
+            && (snapshot
+                .runs
+                .get(&run)
+                .is_none_or(|record| record.agent != agent)
+                || snapshot.collaboration_cause(route.group, run)
+                    != Some(route.message))
+        {
+            return Err(Error::Configuration(
+                "路由决定缺少实际运行来源".into(),
+            ));
+        }
+    }
     Ok(capabilities)
 }
 

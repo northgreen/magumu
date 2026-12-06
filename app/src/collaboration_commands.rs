@@ -86,7 +86,8 @@ fn action_group(action: &Action) -> Option<Id> {
         | Action::Post { group, .. }
         | Action::Read { group, .. }
         | Action::Acknowledge { group, .. } => Some(*group),
-        Action::SetAutomaticRoles { group, .. }
+        Action::Route { group, .. }
+        | Action::SetAutomaticRoles { group, .. }
         | Action::Retry { group, .. }
         | Action::CreateTask { group, .. }
         | Action::ControlTask { group, .. } => Some(*group),

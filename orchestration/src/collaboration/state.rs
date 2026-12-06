@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 #[component_value(name = "agent.collaboration.state", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    /// 已接受的协调者路由，原消息和投递身份保持唯一。
+    #[serde(default)]
+    pub routes: Vec<RoutingDecision>,
     /// 群任务关联，Task状态保持由外围唯一目录拥有。
     #[serde(default)]
     pub tasks: Vec<TaskLink>,
@@ -360,7 +363,11 @@ impl State {
         Ok(agents.into_iter().collect())
     }
 
-    fn message(&self, group: Id, id: Id) -> Result<&GroupMessage, Failure> {
+    pub(super) fn message(
+        &self,
+        group: Id,
+        id: Id,
+    ) -> Result<&GroupMessage, Failure> {
         self.messages
             .iter()
             .find(|message| message.id == id && message.group == group)

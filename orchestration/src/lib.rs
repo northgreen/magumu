@@ -74,6 +74,7 @@ pub mod collaboration;
 mod collaboration_automatic;
 mod collaboration_delivery;
 mod collaboration_engine;
+mod collaboration_routing;
 mod collaboration_runtime;
 mod collaboration_tasks;
 mod collaboration_tools;

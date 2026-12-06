@@ -42,6 +42,13 @@ fn reply(
     run: Option<Id>,
 ) -> Option<Id> {
     let run = run?;
+    if let Some(record) = snapshot.runs.get(&run)
+        && record.agent == agent.id
+        && let Some(link) = snapshot.collaboration_task_link(record.task)
+        && link.group == group
+    {
+        return Some(link.source);
+    }
     snapshot
         .collaboration
         .origins
@@ -184,6 +191,32 @@ fn render(snapshot: &Snapshot, agent: &Agent, run: Option<Id>) -> String {
             .filter(|m| m.effective())
             .take(64)
             .collect();
+        if group.coordinator == agent.id
+            && let Some(message) = reply(snapshot, agent, group.id, run)
+            && let Some(target) =
+                members.iter().find(|member| member.agent != agent.id)
+        {
+            append(
+                &mut out,
+                "group.send",
+                Action::Route {
+                    group: group.id,
+                    message,
+                    revision: group.revision,
+                    routing_revision: snapshot
+                        .collaboration
+                        .routes
+                        .iter()
+                        .filter(|route| {
+                            route.group == group.id && route.message == message
+                        })
+                        .count() as u64,
+                    mentions: vec![Mention::Agent {
+                        agent: target.agent,
+                    }],
+                },
+            );
+        }
         for member in &members {
             if let Some(owner) = snapshot.agents.get(&member.agent) {
                 append(

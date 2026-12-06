@@ -19,6 +19,20 @@ impl Engine {
         action: Action,
     ) -> Result<Value> {
         match action {
+            Action::Route {
+                group,
+                message,
+                revision,
+                routing_revision,
+                mentions,
+            } => self.collaboration_route(
+                principal,
+                group,
+                message,
+                revision,
+                routing_revision,
+                mentions,
+            ),
             Action::SetAutomaticRoles {
                 group,
                 revision,
@@ -151,6 +165,8 @@ impl Engine {
                     }).collect::<Vec<_>>();
                 Ok(json!({"id": group,
                     "group": self.snapshot.collaboration.group(group)?,
+                    "routes": self.snapshot.collaboration.routes.iter()
+                        .filter(|route| route.group == group).collect::<Vec<_>>(),
                     "messages": messages, "tasks": tasks}))
             }
             Action::Acknowledge { group, message } => {
@@ -173,28 +189,7 @@ impl Engine {
         reply_to: Option<Id>,
         recipients: Vec<Id>,
     ) -> Result<Value> {
-        // 所有接收者先预检，避免一半入队后才发现成员或容量错误。
-        for agent in &recipients {
-            let owner = self.agent_of(*agent)?;
-            self.session_of(owner.session)?;
-            if self.active_input_run(*agent).is_some() {
-                let queued = self
-                    .snapshot
-                    .interjections
-                    .iter()
-                    .filter(|input| {
-                        input.agent == *agent
-                            && !input.delivered
-                            && !input.withdrawn
-                    })
-                    .count();
-                if queued >= 128 {
-                    return Err(Error::InvalidTransition(
-                        "接收者待发输入已达128条".into(),
-                    ));
-                }
-            }
-        }
+        self.check_collaboration_recipients(&recipients)?;
         let id = self.id();
         let cause = match &author {
             Principal::Agent { run, .. } => {

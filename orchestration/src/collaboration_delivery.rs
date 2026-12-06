@@ -189,29 +189,7 @@ impl Engine {
     }
 
     pub(crate) fn collaboration_cause(&self, group: Id, run: Id) -> Option<Id> {
-        if let Some(task) = self.snapshot.runs.get(&run).map(|run| run.task)
-            && let Some(link) = self.snapshot.collaboration_task_link(task)
-            && link.group == group
-        {
-            return Some(link.source);
-        }
-        self.snapshot
-            .collaboration
-            .origins
-            .iter()
-            .rev()
-            .find(|origin| {
-                origin.group == group
-                    && self
-                        .snapshot
-                        .sessions
-                        .get(&origin.session)
-                        .and_then(|session| {
-                            session.messages.get(origin.ordinal)
-                        })
-                        .is_some_and(|message| message.run == Some(run))
-            })
-            .map(|origin| origin.message)
+        self.snapshot.collaboration_cause(group, run)
     }
 
     pub(crate) fn collaboration_source_allowed(

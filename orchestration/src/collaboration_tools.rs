@@ -54,7 +54,9 @@ pub(crate) fn parse(name: &str, args: Value) -> Result<Action> {
         ("group.read", Action::Read { .. })
             | (
                 "group.send",
-                Action::Post { .. } | Action::Acknowledge { .. }
+                Action::Post { .. }
+                    | Action::Acknowledge { .. }
+                    | Action::Route { .. }
             )
             | (
                 "group.manage",
@@ -136,6 +138,13 @@ fn read_schema() -> Value {
 
 fn send_schema() -> Value {
     json!({"type": "object", "oneOf": [
+        variant("Route", json!({
+            "group": id_schema(),
+            "message": id_schema(),
+            "revision": revision_schema(),
+            "routing_revision": revision_schema(),
+            "mentions": array(mention_schema())
+        })),
         variant("Post", json!({
             "group": id_schema(),
             "text": {"type": "string", "maxLength": 1_048_576},
