@@ -169,13 +169,13 @@ inspect-compression = A summary may precede sending; inspection has not called a
 inspect-request = Output limit  { $limit } tokens
     Cache identity  { $cache }
 
-    Messages ({ $count }, in request order)
+    Messages ({ $count })
 inspect-provider-limit = Provider default
 inspect-cache-known = Determined; key hidden
 inspect-cache-unknown = Undetermined or unused
 inspect-tools = Tool definitions ({ $count })
 inspect-no-candidate = No candidate passed projection validation; original context and requests are preserved
 inspect-instructions = Instruction sources (audit metadata; system text preserved)
-inspect-header = Read-only unified context preview (before Adapter; control characters escaped)
-    Page { $page }/{ $pages } · { $bytes } bytes; no generation or reduction committed
-    Esc close; /inspect context --page N (freezes a new snapshot; check revision)
+inspect-header = Read-only unified context preview
+    Page { $page }/{ $pages } · { $bytes } bytes
+    Esc close; /inspect context --page N

@@ -169,13 +169,13 @@ inspect-compression = 实际发送前可能先摘要；检视没有调用摘要�
 inspect-request = 输出上限  { $limit } tokens
     缓存身份  { $cache }
 
-    消息（{ $count }条，按实际顺序）
+    消息（{ $count }条）
 inspect-provider-limit = 由供应商决定
 inspect-cache-known = 已确定，不展示键
 inspect-cache-unknown = 尚未确定或不使用
 inspect-tools = 工具定义（{ $count }个）
 inspect-no-candidate = 没有通过投影校验的可发送候选；原始上下文和旧请求保持原样
 inspect-instructions = 指令来源（审计元数据，保持system原文）
-inspect-header = 只读统一上下文预览（Adapter之前，控制字符转义显示）
-    第 { $page }/{ $pages } 页 · 共 { $bytes } 字节；没有发送生成请求或提交回收
-    Esc关闭；/inspect context --page N 翻页（重新冻结快照，请核对修订）
+inspect-header = 只读统一上下文预览
+    第 { $page }/{ $pages } 页 · 共 { $bytes } 字节
+    Esc关闭；/inspect context --page N 翻页

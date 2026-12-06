@@ -165,13 +165,8 @@ async fn project_copy(
     draft: Option<String>,
 ) -> Result<ContextInspection> {
     let mut session = seed.session.clone();
-    let mut warnings =
-        vec!["只读快照；实际发送前仍会重新检查规则、权限和预算".into()];
-    if seed.task.is_none() {
-        warnings.push(
-            "当前无活动任务；未来Task/lease/Run ID尚未创建，不猜测其值".into(),
-        );
-    } else {
+    let mut warnings = Vec::new();
+    if seed.task.is_some() {
         warnings.push(
             "使用当前活动任务；尚未提交的流式正文和在途工具结果不在历史中"
                 .into(),
