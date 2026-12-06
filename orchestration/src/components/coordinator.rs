@@ -15,7 +15,7 @@ pub(crate) use read_session::SnapshotReader;
 /// 可信管理门面的固定接口身份
 pub const INTERFACE: &str = "agent.coordinator/v5";
 const ENGINE: &str = "agent.coordinator_engine/v5";
-type Completion = watch::Receiver<Option<Result<()>>>;
+type Completion = watch::Receiver<Option<crate::coordinator::ActorCompletion>>;
 
 /// 返回管理命令、快照和有界事件流契约
 pub fn contract() -> Contract {
@@ -249,10 +249,49 @@ async fn shutdown_actor(
             done.changed().await.map_err(foreign)?;
         }
     }
-    done.borrow()
-        .clone()
-        .ok_or(composition_compat::Error::Closed)?
-        .map_err(foreign)
+    actor_cleanup_result(
+        done.borrow()
+            .clone()
+            .ok_or(composition_compat::Error::Closed)?,
+    )
+}
+
+fn actor_cleanup_result(
+    done: crate::coordinator::ActorCompletion,
+) -> composition_compat::Result<()> {
+    done.cleanup_result.map_err(foreign)
+}
+
+#[cfg(test)]
+mod completion_result_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn business_failure_does_not_mask_real_cleanup_outcome(
+            message in "[a-z一-龥]{1,32}",
+        ) {
+            let error = Error::Io(message);
+            prop_assert!(actor_cleanup_result(
+                crate::coordinator::ActorCompletion {
+                    outcome: Err(error.clone()),
+                    cleanup_result: Ok(()),
+                },
+            ).is_ok(), "业务错误不能替代资源收尾结果");
+            for outcome in [Ok(()), Err(error.clone())] {
+                let rejected = actor_cleanup_result(
+                    crate::coordinator::ActorCompletion {
+                        outcome,
+                        cleanup_result: Err(error.clone()),
+                    },
+                );
+                prop_assert!(matches!(rejected,
+                    Err(composition_compat::Error::Script(message))
+                        if message == error.to_string()));
+            }
+        }
+    }
 }
 
 fn export_coordinator(

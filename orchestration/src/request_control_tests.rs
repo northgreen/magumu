@@ -225,6 +225,9 @@ async fn scenario(prefix: String, order: ActorOrder) {
             .map_err(|error| Error::Protocol(error.to_string()))?;
         let mut config = AgentSettings::demo();
         config.context_limit = 1_000_000;
+        // 精确历史断言隔离临时盘余量提醒，资源服务继续正常运行。
+        config.resources.filesystem_floor_bytes =
+            std::num::NonZeroU64::new(1).unwrap();
         let started = start_in_application(
             app.clone(),
             config,
@@ -302,6 +305,15 @@ fn assert_held(seen: &Observation, order: ActorOrder) {
 }
 
 fn assert_completed(seen: &Observation, prefix: &str, order: ActorOrder) {
+    assert_completed_with_history(seen, prefix, order, &[]);
+}
+
+fn assert_completed_with_history(
+    seen: &Observation,
+    prefix: &str,
+    order: ActorOrder,
+    before: &[Message],
+) {
     let snapshot = &seen.completed;
     let count = match order {
         ActorOrder::MessageFirst => 1,
@@ -340,16 +352,17 @@ fn assert_completed(seen: &Observation, prefix: &str, order: ActorOrder) {
         .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
         .map(|message| (message.role.as_str(), message.content.clone()))
         .collect::<Vec<_>>();
-    assert_eq!(
-        dialogue,
-        vec![
-            ("user", format!("{prefix}主线")),
-            ("assistant", format!("{prefix}部分正文")),
-            ("user", format!("{prefix}后续输入")),
-            ("assistant", format!("{prefix}完成")),
-        ],
-        "每条会话消息须按顺序恰好出现一次",
-    );
+    let mut expected = before
+        .iter()
+        .map(|message| (message.role.as_str(), message.content.clone()))
+        .collect::<Vec<_>>();
+    expected.extend([
+        ("user", format!("{prefix}主线")),
+        ("assistant", format!("{prefix}部分正文")),
+        ("user", format!("{prefix}后续输入")),
+        ("assistant", format!("{prefix}完成")),
+    ]);
+    assert_eq!(dialogue, expected, "每条会话消息须按顺序恰好出现一次",);
     for message in messages
         .iter()
         .filter(|message| message.role == "assistant")

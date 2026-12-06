@@ -136,6 +136,12 @@ impl Adapter {
             .map_err(|error| Error::Model(error.to_string()))
             .and_then(|result| result);
         if let Err(error) = generated {
+            let error = if matches!(error, Error::RequestInterrupted) {
+                // 请求中断权威由Actor登记签发，提供者的错误值不能伪造此信号。
+                Error::Protocol("模型返回了宿主保留的请求中断分类".into())
+            } else {
+                error
+            };
             retain_generation_failure(&mut failure, error);
         }
         // 已接受的Control等待也由其拥有者release并排空。

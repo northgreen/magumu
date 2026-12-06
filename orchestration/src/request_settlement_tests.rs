@@ -2,6 +2,10 @@
 use super::*;
 use crate::request_control::Identity;
 
+#[path = "request_restored_fixture.rs"]
+mod restored_fixture;
+use restored_fixture::RestoredFixture;
+
 #[derive(Default)]
 struct SettlementGates {
     first_entered: Notify,
@@ -138,20 +142,12 @@ async fn inject_settlement_usage(
 
 async fn observe_settlement(
     client: &Client,
-    root: &Path,
+    agent: Id,
     prefix: &str,
     gates: &SettlementGates,
     usage: &ModelUsage,
 ) -> Result<SettlementObservation> {
     let mut events = client.subscribe();
-    let agent = client
-        .command(Command::CreateAgent {
-            name: prefix.into(),
-            role: "implementer".into(),
-            model: "test".into(),
-            workspace: root.into(),
-        })
-        .await?;
     let turn = client.command(send_message(agent, prefix, "主线")).await?;
     gates.first_entered.notified().await;
     let started = wait_snapshot(client, &mut events, |snapshot| {
@@ -232,7 +228,7 @@ async fn observe_settlement(
     )
     .await?;
     let routed = client.snapshot().await?;
-    // 此处仅检验记录路由；未覆盖非空 recovery.restored 的保护。
+    // 非空恢复保护在真实最新请求成功前须保留。
     controls.push(settlement_control(client, run, old, false).await?);
     controls.push(settlement_control(client, run, old, true).await?);
     controls.push(settlement_control(client, run, current, true).await?);
@@ -270,7 +266,11 @@ fn assert_settlement(
     seen: &SettlementObservation,
     prefix: &str,
     usage: &ModelUsage,
+    fixture: &RestoredFixture,
 ) {
+    fixture.assert_snapshot(&seen.in_flight, true);
+    fixture.assert_snapshot(&seen.routed, true);
+    fixture.assert_snapshot(&seen.completed, false);
     assert!(seen.cancelled, "坏回执后原请求仍须收到真实插话取消");
     for (index, result) in seen.controls.iter().enumerate() {
         if matches!(index, 0 | 2) {
@@ -302,7 +302,7 @@ fn assert_settlement(
     assert_eq!(routed[1].finish, None);
     assert!(routed[1].failure.is_none());
     assert_settlement_usage(&seen.completed, seen.run, usage);
-    assert_completed(
+    assert_completed_with_history(
         &Observation {
             held: seen.in_flight.clone(),
             completed: seen.completed.clone(),
@@ -315,6 +315,7 @@ fn assert_settlement(
         },
         prefix,
         ActorOrder::MessageFirst,
+        std::slice::from_ref(&fixture.history),
     );
 }
 
@@ -330,22 +331,29 @@ pub(super) async fn property_scenario(prefix: String, input: u64, output: u64) {
     let app = Application::new();
     let usage = settlement_usage(input, output);
     let mut client = None;
-    let observed = tokio::time::timeout(Duration::from_secs(12), async {
+    let mut fixture = None;
+    let seeded = restored_fixture::seed(root.path(), &prefix).await;
+    let observed = tokio::time::timeout(Duration::from_secs(10), async {
+        fixture = Some(seeded?);
+        let seed = fixture.as_ref().unwrap();
         app.start()
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?;
         let mut config = AgentSettings::demo();
         config.context_limit = 1_000_000;
+        // 用量清算只观察本夹具事件，磁盘提醒在资源回归独立验证。
+        config.resources.filesystem_floor_bytes =
+            std::num::NonZeroU64::new(1).unwrap();
         let started = start_in_application(
             app.clone(),
             config,
             BTreeMap::from([("test".into(), model)]),
             Tools::in_application(app.clone()),
             Journal::memory(),
-            Snapshot::default(),
+            seed.snapshot.clone(),
         )?;
         client = Some(started.clone());
-        observe_settlement(&started, root.path(), &prefix, &gates, &usage).await
+        observe_settlement(&started, seed.agent, &prefix, &gates, &usage).await
     })
     .await;
 
@@ -373,9 +381,10 @@ pub(super) async fn property_scenario(prefix: String, input: u64, output: u64) {
     }
     assert_eq!(app.executor().live_endpoints(), 0);
     let seen = observed
-        .expect("结算观察须在十二秒内完成")
+        .expect("结算观察须在十秒内完成")
         .expect("结算观察成功");
-    assert_settlement(&seen, &prefix, &usage);
+    let fixture = fixture.expect("真实恢复来源已生成");
+    assert_settlement(&seen, &prefix, &usage, &fixture);
     assert_eq!(requests.borrow().len(), 2, "恰好两次真实模型请求");
 }
 

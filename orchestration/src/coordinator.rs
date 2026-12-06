@@ -80,7 +80,7 @@ pub struct Client {
     capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
-    completion: watch::Receiver<Option<Result<()>>>,
+    completion: watch::Receiver<Option<ActorCompletion>>,
     application: Application,
     pub(crate) tx: mpsc::Sender<Input>,
     events: broadcast::Sender<Event>,
@@ -103,7 +103,10 @@ impl Client {
     /// 原 Actor 的最终排空回执；None 表示尚未完成，失败保留原错误。
     /// 只观察真实 Run、Journal writer 与语言资源收尾，不提交关闭请求。
     pub fn shutdown_result(&self) -> Option<Result<()>> {
-        self.completion.borrow().clone()
+        self.completion
+            .borrow()
+            .as_ref()
+            .map(|done| done.outcome.clone())
     }
     /// 可信宿主的候选发布权威；此句柄从未导出给模型或扩展组件。
     pub fn capabilities(&self) -> crate::capability::Directory {
@@ -520,8 +523,8 @@ struct PreparedHost {
     client: Client,
     rx: mpsc::Receiver<Input>,
     ready: watch::Sender<Option<Result<()>>>,
-    done: watch::Sender<Option<Result<()>>>,
-    completion: watch::Receiver<Option<Result<()>>>,
+    done: watch::Sender<Option<ActorCompletion>>,
+    completion: watch::Receiver<Option<ActorCompletion>>,
     engine: Engine,
 }
 
@@ -530,8 +533,8 @@ struct ClientChannels {
     client: Client,
     rx: mpsc::Receiver<Input>,
     ready: watch::Sender<Option<Result<()>>>,
-    done: watch::Sender<Option<Result<()>>>,
-    completion: watch::Receiver<Option<Result<()>>>,
+    done: watch::Sender<Option<ActorCompletion>>,
+    completion: watch::Receiver<Option<ActorCompletion>>,
     events: broadcast::Sender<Event>,
 }
 
@@ -998,7 +1001,7 @@ async fn start_tool_services(
 async fn start_coordinator_services(
     engine: &mut Engine,
     application: &Application,
-    completion: watch::Receiver<Option<Result<()>>>,
+    completion: watch::Receiver<Option<ActorCompletion>>,
 ) -> Option<Error> {
     if !engine.stopping {
         match crate::components::coordinator::install(
@@ -1081,7 +1084,7 @@ async fn start_components(
     engine: &mut Engine,
     application: &Application,
     journal: Journal,
-    completion: watch::Receiver<Option<Result<()>>>,
+    completion: watch::Receiver<Option<ActorCompletion>>,
     ready: &watch::Sender<Option<Result<()>>>,
 ) -> bool {
     let mut journal = Some(journal);
@@ -1327,7 +1330,7 @@ async fn dispatch_input(
 async fn settle_actor(
     engine: &mut Engine,
     application: &Application,
-) -> Option<Result<()>> {
+) -> Option<ActorCompletion> {
     engine.persist();
     if engine.commits.is_empty()
         && engine.checkpoints.is_empty()
@@ -1356,17 +1359,24 @@ async fn settle_actor(
         engine.persist();
         return None;
     }
-    let result = if let Some(error) = &engine.storage_error {
+    let business = if let Some(error) = &engine.storage_error {
         Err(error.clone())
     } else {
         Ok(())
-    }
-    .and(engine.lua.close().await);
+    };
+    let mut cleanup_result = engine.lua.close().await;
     engine.writer.take();
-    if let Some(task) = engine.writer_task.take() {
-        let _ = task.await;
+    if let Some(task) = engine.writer_task.take()
+        && let Err(error) = task.await
+    {
+        cleanup_result = cleanup_result.and(Err(Error::Protocol(format!(
+            "Journal写入任务收尾失败：{error}",
+        ))));
     }
-    Some(result)
+    Some(ActorCompletion {
+        outcome: business.and(cleanup_result.clone()),
+        cleanup_result,
+    })
 }
 
 /// Actor 主循环：等待输入、分派处理并在停止条件满足时退出。
@@ -1391,7 +1401,10 @@ async fn run_host(
     if !start_components(&mut engine, &application, journal, completion, &ready)
         .await
     {
-        lifetime.outcome = Some(Ok(()));
+        lifetime.outcome = Some(ActorCompletion {
+            outcome: Ok(()),
+            cleanup_result: Ok(()),
+        });
         return;
     }
     let root_cancel = application.cancellation();
@@ -1413,24 +1426,35 @@ async fn run_host(
         lifetime.outcome = Some(result.clone());
         tracing::info!(
             event = "shutdown_completed",
-            success = result.is_ok(),
+            success = result.outcome.is_ok(),
             "协调器收尾完成"
         );
         for reply in engine.stop_waiters.drain(..) {
-            let _ = reply.send(result.clone());
+            let _ = reply.send(result.outcome.clone());
         }
         break;
     }
 }
 
+/// 业务失败与真实资源收尾分别拥有结果，宿主逆操作只消费后者。
+#[derive(Clone)]
+pub(crate) struct ActorCompletion {
+    pub outcome: Result<()>,
+    pub cleanup_result: Result<()>,
+}
+
 struct ActorLifetime {
-    done: watch::Sender<Option<Result<()>>>,
-    outcome: Option<Result<()>>,
+    done: watch::Sender<Option<ActorCompletion>>,
+    outcome: Option<ActorCompletion>,
 }
 impl Drop for ActorLifetime {
     fn drop(&mut self) {
         let result = self.outcome.take().unwrap_or_else(|| {
-            Err(Error::Protocol("协调器任务非正常终止".into()))
+            let error = Error::Protocol("协调器任务非正常终止".into());
+            ActorCompletion {
+                outcome: Err(error.clone()),
+                cleanup_result: Err(error),
+            }
         });
         let _ = self.done.send(Some(result));
     }

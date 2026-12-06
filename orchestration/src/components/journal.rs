@@ -2,6 +2,9 @@
 use crate::checkpoint::{Timing, timing_enabled};
 use crate::*;
 #[cfg(test)]
+#[path = "journal_interruption_tests/mod.rs"]
+mod interruption_fault_tests;
+#[cfg(test)]
 #[path = "task_fault_tests/mod.rs"]
 mod task_fault_tests;
 use composition_compat::{
