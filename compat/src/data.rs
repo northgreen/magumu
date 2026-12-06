@@ -2,6 +2,13 @@
 use crate::{ComponentValue, Error, Result, Shape, Value};
 use std::collections::BTreeMap;
 
+#[path = "data_json.rs"]
+mod json;
+
+#[cfg(test)]
+#[path = "json_data_tests.rs"]
+mod json_tests;
+
 /// 只含数据的动态值。所有转换边界校验有限浮点与最多 64 层嵌套
 ///
 /// Map 的内容不解释为协议标签，不能构造 Record、Variant、Object 或 Handle。
@@ -29,6 +36,27 @@ pub enum Data {
 }
 
 impl Data {
+    /// 显式 JSON 边缘的一次遍历转换，省去中间数据树。
+    ///
+    /// 严格等价于 `Data::from_json(value)?.into_value()`，
+    /// 保留数值种类、排序、有限浮点及 64 层深度检查。
+    pub fn json_into_value(value: serde_json::Value) -> Result<Value> {
+        json::into_value(value, 0)
+    }
+
+    /// 显式 JSON 边缘的一次遍历转换，省去中间数据树。
+    ///
+    /// 严格等价于 `Data::from_value(value)?.into_json()`。
+    /// 字节错误延后至全树的数据检查成功后返回，保留原错误次序。
+    pub fn json_from_value(value: Value) -> Result<serde_json::Value> {
+        let mut has_bytes = false;
+        let output = json::from_value(value, 0, &mut has_bytes)?;
+        if has_bytes {
+            return Err(Error::ValueType("JSON has no bytes type"));
+        }
+        Ok(output)
+    }
+
     /// 外部 HTTP/配置 JSON 的显式边界，不经过文本或 serde DTO 中转
     ///
     /// JSON 非负整数归为 Unsigned，负整数归为 Integer；JSON 本身不保留整数符号种类。

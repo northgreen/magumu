@@ -114,10 +114,18 @@ opt-level = 3
 # 首屏采样命中完整 Schema/契约校验与受管调度；仅优化这些 CPU 内核，
 # 保留所有检查、错误与owner/回执顺序，关闭debug并启用增量编译。
 [profile.dev.package.composition_compat]
-opt-level = 1
+opt-level = 3
 
 [profile.test.package.composition_compat]
-opt-level = 1
+opt-level = 3
+
+# 工具Schema显式JSON边缘在检查点与受管调用中重复编解码。
+# 保持原字段、完整校验和默认调试检查，仅优化热点调用方。
+[profile.dev.package.magumu_tools_provider]
+opt-level = 3
+
+[profile.test.package.magumu_tools_provider]
+opt-level = 3
 
 [profile.dev.package.composition_config]
 opt-level = 1

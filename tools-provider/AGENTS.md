@@ -9,6 +9,8 @@
 消费者按实际用途显式选择 feature。
 
 - `spec`、`permission`：ToolSpec、权限数据和工具默认规则的唯一声明。
+  ToolSpec的Schema经兼容层显式JSON融合转换传输，保持原Dynamic形状、
+  完整合同和跨字段错误次序；生成性质以原两遍转换作为对照。
 - `workspace`、`vcs`、`lsp`、`lua`、`attachments`：领域合同、错误与设置。
 - `capabilities`、`hosting`、`resources`：执行、工厂、生命周期和资源记账合同。
 - `runtime`：真实工具目录、注册与运行实现。

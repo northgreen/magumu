@@ -53,6 +53,8 @@ LocalBackend使用Object::export_descriptor；其他后端默认沿原publish流
   客户端只换实际caller，派生代码仍归原owner；无隐藏Runtime或全目录解析。
   用法见doc/compat/PORTABLE.org，同源运行验收见compat-native/tests/shared.rs
 - `data.rs`：公开Data受限动态数据树及Bytes字段包装；逐分支直接转Value，Data拒绝所有能力/名义值、非有限浮点及超过64层嵌套。from_json/into_json仅为显式外部JSON边界，Bytes转JSON报错，不作隐式编码
+  显式JSON边缘可用`json_into_value/json_from_value`直接构造目标树，
+  保持排序、数值种类及原错误次序；字节错误等待全树数据检查完成后返回。
 - `path.rs`：原平台路径的无损值与转换，保留 `agent.path/v1` 名义身份；Unix 字节及 Windows UTF-16 分别传递，外平台表示明确拒绝。文件访问与授权由消费侧拥有；属性测试见 `tests/path_wire.rs`
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定

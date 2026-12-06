@@ -59,14 +59,63 @@ fn default_parallel() -> bool {
 }
 
 /// Schema经纯数据树跨语言传递，JSON转换集中在此边界。
+#[derive(Clone)]
+enum JsonData {
+    Json(Value),
+    // Data阶段接受Bytes，JSON阶段在全部wire字段解码后才拒绝。
+    Bytes,
+}
+
+impl JsonData {
+    fn into_json(self) -> composition_compat::Result<Value> {
+        match self {
+            Self::Json(value) => Ok(value),
+            Self::Bytes => Err(composition_compat::Error::ValueType(
+                "JSON has no bytes type",
+            )),
+        }
+    }
+}
+
+impl ComponentValue for JsonData {
+    fn shape(
+        types: &mut std::collections::BTreeMap<
+            String,
+            composition_compat::Shape,
+        >,
+    ) -> composition_compat::Shape {
+        Data::shape(types)
+    }
+
+    fn into_value(
+        self,
+    ) -> composition_compat::Result<composition_compat::Value> {
+        Data::json_into_value(self.into_json()?)
+    }
+
+    fn from_value(
+        value: composition_compat::Value,
+    ) -> composition_compat::Result<Self> {
+        match Data::json_from_value(value) {
+            Ok(value) => Ok(Self::Json(value)),
+            Err(composition_compat::Error::ValueType(
+                "JSON has no bytes type",
+            )) => Ok(Self::Bytes),
+            Err(error) => Err(error),
+        }
+    }
+}
+impl PortableValue for JsonData {}
+
+/// 字段、类型名及Dynamic形状保持固定ToolSpec合同。
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "agent.tool_spec", version = 2)]
 struct WireSpec {
     default_policy: Option<Vec<Rule>>,
     name: String,
     description: String,
-    input: Data,
-    output: Data,
+    input: JsonData,
+    output: JsonData,
     generation: u64,
     permission: ToolCategory,
     parallel: bool,
@@ -87,8 +136,8 @@ impl ComponentValue for ToolSpec {
             default_policy: self.default_policy,
             name: self.name,
             description: self.description,
-            input: Data::from_json(self.input)?,
-            output: Data::from_json(self.output)?,
+            input: JsonData::Json(self.input),
+            output: JsonData::Json(self.output),
             generation: self.generation,
             permission: self.permission,
             parallel: self.parallel,
@@ -112,3 +161,7 @@ impl ComponentValue for ToolSpec {
     }
 }
 impl PortableValue for ToolSpec {}
+
+#[cfg(test)]
+#[path = "spec_json_tests.rs"]
+mod json_tests;
