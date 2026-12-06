@@ -15,10 +15,6 @@ Magumu 是一个面向真实工作区的多 agent 编码运行时。模型、工
 - 受管权限：角色限制可见工具，实时规则约束实际执行
 - 原始历史：保留原文，用带来源的摘要组织模型上下文
 - 可组合组件：Rust、Lua 和原生动态模块共用受管接口
-- 两种入口：全屏 TUI 与无界面 headless
-
-本文面向使用者，先介绍启动和日常操作，再介绍扩展与开发。
-架构与目录说明以 2026-12-03 的职责边界为基准。
 
 * 五分钟跑起来
 
@@ -49,15 +45,7 @@ Provider 定义连接、鉴权、超时与重试，模型定义身份、预算�
 具体字段见[[file:doc/app/MODELS.org][模型目录]]和[[file:doc/app/PROVIDERS.org][Provider 配置]]。
 
 应用默认根据机器资源配置少量共享工作线程。线程数量独立于 agent 数量，
-可通过 ~execution~ 段调整线程与排队预算，见
-[[file:doc/app/CONFIGURATION.org][配置说明]]。
-
-** 无界面运行
-
-#+begin_src sh
-cargo run -p magumu -- --config app/config.example.json --memory \
-  --headless --prompt "检查当前工作区"
-#+end_src
+可通过 ~execution~ 段调整线程与排队预算，见[[file:doc/app/CONFIGURATION.org][配置说明]]。
 
 * 日常操作
 
@@ -73,24 +61,10 @@ cargo run -p magumu -- --config app/config.example.json --memory \
 按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、
 t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/KEYMAP.org][按键指南]]。
 
-可选交互终端以 ~terminal.enabled~ 开启。Alt+t 打开终端，
-Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
-见[[file:tui/README.md][TUI 指南]]。任务验收和交接见[[file:doc/app/WORKFLOW.org][交互工作流]]。
-
 * 配置与诊断
 
-应用与独立 Keymap 使用无版本 JSONC，支持注释和尾随逗号。
-配置严格校验重复键、未知字段和非法 null；根 ~version~ 与
-~Provider.adapter_version~ 会被拒绝。机器发布物、HTTP 与 ABI 使用严格 JSON。
-
-项目来源在装配前选择仅本次批准、记住当前 worktree 或保持受限。
-目录身份与来源变化会要求重新审查，运行期变化沿受管关闭链退出。
-~--review-project~ 重新审查，~--restrict-project~ 撤销并保持受限。
-
-角色默认继承内置 Object 根，可用 extends 与 merge/replace 覆盖。
-LSP、凭据来源和只读 btw 开关见[[file:doc/app/CONFIGURATION.org][配置指南]]。
-技能目录与 ~/skill use~ 见[[file:doc/app/SKILLS.org][Skills 使用说明]]；
-显式刷新 ~/v1/models~ 待配置候选见[[file:doc/app/MODEL_DISCOVERY.org][模型发现]]。
+应用与独立 Keymap 可以使用 JSONC或者JSON
+启动的时候会严格校验重复键、未知字段和非法 null
 
 运行诊断默认写入平台用户状态目录。Linux 路径为
 =~/.local/state/magumu/logs/diagnostic.jsonl=，可由 XDG 状态目录覆盖。
@@ -105,8 +79,7 @@ LSP、凭据来源和只读 btw 开关见[[file:doc/app/CONFIGURATION.org][配�
 #+begin_src sh
 scripts/dev-run --list
 scripts/dev-run --all -- --memory
-scripts/dev-run --component mcp --profile dev -- \
-  --config app/config.example.json
+scripts/dev-run --component mcp --profile dev -- --config app/config.example.json
 scripts/dev-run --all --no-build --profile release -- --memory
 #+end_src
 
@@ -123,81 +96,6 @@ cargo run -p magumu -- config docs --out dist/reference
 cargo run -p magumu -- config check --config app/config.example.json
 #+end_src
 
-导出和校验在本地完成。关联 JSONLS 后可获得字段补全、悬浮说明和诊断。
+导出和校验在本地完成。
 第三方配置、离线发布物与读取授权见[[file:doc/app/CONFIGURATION.org][配置指南]]。
 
-* 组件与扩展
-
-组件经同一个 Application 的受管接口调用，生命周期、调用作用域和
-授权随能力一起传递。Rust、Lua 与原生模块共用自描述契约和类型化值。
-原生动态库使用稳定 C ABI，卸载等待代码租约排空。
-
-宿主通过 ~composition_language_lua~ backend 目标装配 Lua 解释器。
-替换语言发现入口保持现有脚本状态，显式重载业务组件创建新状态。
-动态装配与运行操作见[[file:app/components/README.md][动态组件指南]]。
-
-MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib example。
-构建时使用业务包名选择 example，安装后的模块名称及 ~modules/~ 路径保持固定；
-完整命令见[[file:doc/overview/REPO_MAP.org][仓库地图]]。
-
-独立项目知识组件提供 SQLite 事实、意图、primer 和授权检索，后台维护
-默认关闭，宿主按配置显式装配。使用与清理边界见[[file:knowledge/README.md][项目知识指南]]。
-组件和工具运行可信代码，外部副作用采用各自的错误与恢复契约。
-
-* 架构地图
-
-工作区共有 32 个包，执行职责分为四个核心领域：
-
-- [[file:agent/AGENTS.md][agent]]（~magumu_agent~）：最小模型工具 Loop、Facts、事件、取消与 MemorySession
-- [[file:doc/agent/PROTOCOL.org][session-api]]（~magumu_session_api~）：会话数据、公开错误、协议与受管客户端
-- [[file:doc/agent/CONTEXT.org][context]]（~magumu_context~）：历史投影、物化、恢复与压缩算法
-- [[file:doc/agent/TASKS.org][tasks]]（~magumu_tasks~）：任务图、预算、完成与审查规则
-- [[file:doc/overview/ARCHITECTURE.org][collaboration]]（~magumu_collaboration~）：成员、路由、可见性与投递规则
-- [[file:run-controller/AGENTS.md][run-controller]]（~magumu_run_controller~）：Run 准入、租约、取消、排空与原子提交
-- [[file:model/AGENTS.md][model]]（~magumu_model~）：中立受管模型服务、Provider/Model 设置、凭据与 HTTP 传输
-- [[file:tools-provider/AGENTS.md][tools-provider]]（~magumu_tools_provider~）：默认工具合同，~runtime~ feature 提供运行实现
-
-[[file:app/README.md][app]] 聚合完整 Config、来源信任和应用装配；
-[[file:tui/README.md][tui]] 拥有窗口、主题、平台剪贴板和渲染。
-[[file:core/README.md][core]] 管理组件生命周期，[[file:host/README.md][host]] 提供共享 Application，
-[[file:compat/README.md][compat]] 定义语言无关合同与可移植值。
-
-每个目录的 ~AGENTS.md~ 说明修改边界。完整分层、术语与仓库地图见
-[[file:doc/README.org][文档索引]]。专题文档继续使用 ~doc/agent/~ 等现有路径。
-
-* 开发与示例
-
-先读根 ~AGENTS.md~ 和目标目录的 ~AGENTS.md~，按职责选择包与测试。
-最小内核可以独立使用内存服务运行：
-
-#+begin_src sh
-cargo run -p magumu_agent --example memory
-cargo test -p magumu_agent
-cargo test -p magumu_tasks --lib
-cargo test -p magumu_run_controller --test task_publication
-cargo test -p magumu_run_controller --test task_execution
-#+end_src
-
-组合内核示例通过公开 API 展示组件装配、依赖注入、替换和跨语言调用：
-
-#+begin_src sh
-cargo run -p core --example example
-cargo run -p core --example components
-cargo run -p core --example lua
-#+end_src
-
-完整说明见[[file:core/examples/README.md][可运行示例]]。
-
-验证按改动范围逐层执行，提交前至少运行 ~make check~。
-PTY 测试先构建应用与邻接 worker：
-
-#+begin_src sh
-make check
-cargo build -p magumu -p magumu_diagram_worker --bins
-python3 app/tests/pty_smoke.py
-#+end_src
-
-测试使用脚本模型、内存服务和本地 HTTP，凭据与历史位于隔离临时目录。
-全量 ~cargo test --workspace~ 代价很高，日常按所属包和受影响接口选择。
-开发流程见[[file:doc/CONTRIBUTING.org][贡献指南]]，测试与发行入口见
-[[file:doc/TESTING.org][测试指南]]和[[file:doc/RELEASE.org][发布指南]]。
