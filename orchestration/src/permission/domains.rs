@@ -36,6 +36,19 @@ impl Engine {
         agent: Id,
         task: Id,
     ) -> Result<Vec<Domain<'_>>> {
+        self.permission_domains_once(agent, task, &mut Default::default())
+    }
+
+    /// 同一主体和执行域只展开一次，保留各域原有确认上下文。
+    fn permission_domains_once(
+        &self,
+        agent: Id,
+        task: Id,
+        visited: &mut std::collections::BTreeSet<(Id, Id)>,
+    ) -> Result<Vec<Domain<'_>>> {
+        if !visited.insert((agent, task)) {
+            return Ok(Vec::new());
+        }
         let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
         let mut domains = vec![Domain {
             agent,
@@ -43,8 +56,52 @@ impl Engine {
             frozen: false,
             context: None,
         }];
+        if let Some(grant) = self.snapshot.created_agents.get(&agent) {
+            if grant.creator >= agent {
+                return Err(Error::PermissionDenied(
+                    "创建授权链身份顺序失配".into(),
+                ));
+            }
+            domains.push(Domain {
+                agent: grant.creator,
+                role: &grant.ceiling,
+                frozen: true,
+                context: Some((grant.source_execution, None)),
+            });
+            domains.extend(self.permission_domains_once(
+                grant.creator,
+                grant.source_execution,
+                visited,
+            )?);
+        }
         let mut current = Some(task);
         while let Some(id) = current {
+            if id != task && !visited.insert((agent, id)) {
+                break;
+            }
+            if let Some(crate::collaboration::TaskLink {
+                author: crate::collaboration::Principal::Agent { agent, run },
+                ..
+            }) = self
+                .snapshot
+                .collaboration
+                .tasks
+                .iter()
+                .find(|link| link.task == id)
+            {
+                let source =
+                    self.snapshot.runs.get(run).ok_or(Error::Cancelled)?;
+                if source.agent != *agent || source.task >= id {
+                    return Err(Error::PermissionDenied(
+                        "群任务来源授权身份失配".into(),
+                    ));
+                }
+                domains.extend(self.permission_domains_once(
+                    *agent,
+                    source.task,
+                    visited,
+                )?);
+            }
             let task = self.snapshot.execution(id).ok_or(Error::Cancelled)?;
             let parent = self.permission_parent(id);
             for (run, role) in &task.handoff_ceilings {

@@ -66,6 +66,17 @@ pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 pub use protocol::tool_presenter_v2::ToolExecution1;
+/// 独立Agent的角色选择与持久创建授权。
+pub mod agent_creation;
+mod agent_creation_engine;
+/// 群成员、结构化提及、消息和稳定投递事实。
+pub mod collaboration;
+mod collaboration_delivery;
+mod collaboration_engine;
+mod collaboration_runtime;
+mod collaboration_tasks;
+mod collaboration_tools;
+mod collaboration_visibility;
 pub mod json_order;
 mod request_control;
 mod role_updates;
@@ -180,6 +191,8 @@ pub enum Error {
     Cancelled,
     /// 用户插话中断当前模型请求；所属Run继续处理待发输入。
     RequestInterrupted,
+    /// 群协作的成员权限、修订和投递校验失败。
+    Collaboration(collaboration::Failure),
     /// 非结构化模型能力失败
     Model(String),
     /// 模型提前终止，保留部分正文但不执行工具或发布摘要
@@ -323,6 +336,7 @@ impl Error {
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Cancelled => "Cancelled",
             Self::RequestInterrupted => "RequestInterrupted",
+            Self::Collaboration(_) => "Collaboration",
             Self::Model(_) => "Model",
             Self::ModelIncomplete { .. } => "ModelIncomplete",
             Self::ModelTransport { .. } => "ModelTransport",

@@ -162,6 +162,9 @@ impl Engine {
         session: Id,
         ordinal: usize,
     ) -> bool {
+        if !self.collaboration_source_allowed(agent.id, session, ordinal) {
+            return false;
+        }
         if session == agent.session {
             return true;
         }

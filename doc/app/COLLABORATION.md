@@ -1,0 +1,94 @@
+# 群协作
+
+每个Agent保留自己的工作会话。群保存共同消息和投递记录，显式提及的成员在各自会话处理收到的内容。
+
+## 创建群和发送消息
+
+在输入框执行`/group`查看群目录，`/group 组ID`打开单群历史及投递状态。
+管理操作接受严格JSON，字段拼写及重复键都经过检查。
+先用已有Agent身份创建群：
+
+```text
+/group {"kind":"Create","value":{"name":"协作","coordinator":2,"members":[2,6],"budget":{"max_hops":8,"max_deliveries":64}}}
+```
+
+创建结果会显示实际群ID。将下面的`9`替换为该ID，`6`替换为实际接收者ID：
+
+```text
+/group {"kind":"Post","value":{"group":9,"text":"请核对测试结果","blocks":[],"mentions":[{"kind":"Agent","value":{"agent":6}}],"reply_to":null}}
+```
+
+同一条消息中的重复个人提及、具名组提及会合并去重。消息来源由宿主记录，正文中的身份文字仅作为数据。
+用户发言省略提及时进入该群协调者的工作会话；Agent发言省略提及时按群成员的显式兴趣词匹配。
+匹配采用区分大小写的逐字包含规则，未命中时保留群消息而不新增投递。
+
+## 成员和具名组
+
+修改操作携带目录中显示的最新`revision`。例如建立具名集合：
+
+```text
+/group {"kind":"SetMemberGroup","value":{"group":9,"revision":0,"name":"实现组","agents":[2,6]}}
+```
+
+随后通过`{"kind":"MemberGroup","value":{"name":"实现组"}}`提及集合。
+`UpsertMember`同时记录显式成员来源、自动来源、管理资格和兴趣词：
+
+```text
+/group {"kind":"UpsertMember","value":{"group":9,"revision":1,"member":{"agent":6,"manager":false,"explicit":true,"automatic":false,"interests":["测试"]}}}
+```
+
+群协调者保持管理资格；其他成员按当前授权判断读取、发送和管理操作。
+撤员使用`RemoveMember`。原文持续保存，后续模型请求和历史检索重新核对成员资格。
+
+## 投递和处理
+
+目录显示每个接收者的工作会话和稳定输入身份：
+
+- `Queued`：已接受，等待进入工作历史
+- `Inserted`：原文已进入工作历史，附实际序号
+- `Processed`：接收Agent通过`Acknowledge`明确提交处理回执
+- `Blocked`：成员移除、接收者禁用或会话变化等原因阻止当前投递
+
+写盘确认后，消息及初始投递身份一同保存。工作历史追加与`Inserted`标记在同一检查点确认。
+生成期间的新消息沿当前请求中断和同Run续接流程处理；工具执行期间等待完整批次收尾。
+普通群消息保持会话语义。
+
+禁用成员重新启用后，可用管理员的显式`Retry`重新提交受阻投递：
+
+```text
+/group {"kind":"Retry","value":{"group":9,"message":10,"agent":6}}
+```
+
+已经插入或处理的投递拒绝重复发送。明确清理工作会话后，原记录显示会话变化，重试绑定新的工作会话，旧历史仍保留。
+
+## 群任务
+
+群消息可以显式关联Task。创建动作给出正文、验收条件、来源消息、依赖和预算。
+`start`明确选择创建后是否立即开始；`assignee`留空时须保持`start: false`。
+`reviewer`可指定另一名有效群成员独立审查，留空时由用户人工验收。
+
+```text
+/group {"kind":"CreateTask","value":{"group":9,"source":10,"title":"复现实际故障","acceptance":"提供复现、修复和恢复结果","budget":{"max_model_requests":12},"dependencies":[],"assignee":6,"reviewer":null,"start":false}}
+```
+
+先分配后开始时，用当前Task的ID和修订提交独立动作：
+
+```text
+/group {"kind":"ControlTask","value":{"group":9,"task":11,"revision":1,"operation":{"kind":"Start"}}}
+```
+
+`operation`也支持`Assign`、`Pause`、`Resume`、`Cancel`和用户的`Accept`。
+分配动作写作`{"kind":"Assign","value":{"agent":6}}`。
+群视图显示原Task目录中的状态、租约、预算和验收事实，普通提及继续保留消息语义。
+
+## 模型工具
+
+- `group.read`：读取当前有效成员可见的群历史
+- `group.send`：发布结构化消息或明确提交处理回执
+- `group.manage`：创建群、管理成员和具名组、暂停及重试
+
+工具参数与`/group`使用同一`kind`和`value`结构；来源Agent和Run由实际受管调用签发。
+角色工具权限和群内成员权限分别检查。管理能力继续经过既有批准流程。
+传播默认最多8跳，同一根消息累计最多64份投递，群创建时可明确设置预算。
+
+本页中的ID仅用于解释命令结构，实际操作以当前目录和确认结果为准。

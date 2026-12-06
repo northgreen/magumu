@@ -195,6 +195,18 @@ impl Engine {
             ));
         }
         match command {
+            Command::CreateIndependentAgent(request) => {
+                self.create_independent_agent(request, None)
+            }
+            Command::Collaborate(action) => {
+                let value = self.collaborate(
+                    crate::collaboration::Principal::User,
+                    action,
+                )?;
+                value["id"].as_u64().ok_or_else(|| {
+                    Error::Protocol("群操作缺少稳定结果身份".into())
+                })
+            }
             command @ (Command::AssignTask { .. }
             | Command::StartAssignedTask { .. }
             | Command::SetTaskDependencies { .. }
@@ -668,7 +680,7 @@ impl Engine {
     /// 创建新的 Agent、会话和可选模型选择记录。
     ///
     /// 角色、名称、工作区和模型都校验完成后再写入快照并发布。
-    fn command_create_agent(
+    pub(crate) fn command_create_agent(
         &mut self,
         name: String,
         role: String,

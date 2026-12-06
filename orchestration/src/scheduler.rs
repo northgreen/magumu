@@ -152,6 +152,8 @@ impl Engine {
         message.recorded_at_ms = Some(crate::now_ms());
         session.messages.push(message);
         session.context_revision += 1;
+        let ordinal = session.messages.len() - 1;
+        self.collaboration_inserted(a.session, task, ordinal);
         let Some(owner) = self.snapshot.agents.get_mut(&agent) else {
             return;
         };

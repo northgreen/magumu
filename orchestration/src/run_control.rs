@@ -131,6 +131,7 @@ impl Engine {
         self.snapshot.notices.push(format!(
             "会话已切换为 {session}；原文保留于 {old}，清理 {removed} 条待发插话；草稿与草稿附件保留"
         ));
+        self.collaboration_session_changed(agent, old);
         self.publish(EventKind::Changed);
         Ok(session)
     }
@@ -146,6 +147,16 @@ impl Engine {
         agent: Id,
         text: String,
         blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        self.interject_with_id(agent, text, blocks, None)
+    }
+
+    pub(crate) fn interject_with_id(
+        &mut self,
+        agent: Id,
+        text: String,
+        blocks: Vec<ContentBlock>,
+        accepted: Option<Id>,
     ) -> Result<Id> {
         if (text.trim().is_empty() && blocks.is_empty())
             || text.len() > 2_097_152
@@ -184,7 +195,7 @@ impl Engine {
                     .get(run)
                     .is_some_and(|control| !control.input_closed)
             });
-        let id = self.id();
+        let id = accepted.unwrap_or_else(|| self.id());
         self.snapshot.interjections.push(Interjection {
             withdrawn: false,
             blocks,
@@ -316,6 +327,7 @@ impl Engine {
         }
         let session = self.snapshot.subject(execution.agent).unwrap().session;
         let state = self.snapshot.sessions.get_mut(&session).unwrap();
+        let mut inserted = Vec::new();
         for item in &mut self.snapshot.interjections {
             if item.run != Some(run)
                 || item.session != session
@@ -330,7 +342,11 @@ impl Engine {
             message.recorded_at_ms = Some(crate::now_ms());
             state.messages.push(message);
             state.context_revision += 1;
+            inserted.push((item.id, state.messages.len() - 1));
             item.delivered = true;
+        }
+        for (input, ordinal) in inserted {
+            self.collaboration_inserted(session, input, ordinal);
         }
         Ok(())
     }

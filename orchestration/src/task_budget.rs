@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
     Clone,
     Debug,
     Default,
+    PartialEq,
     Serialize,
     Deserialize,
     schemars::JsonSchema,

@@ -49,11 +49,12 @@ wire_enum!(timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
     units [Connect, ResponseHeaders, ResponseBody], tuples [], records []);
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
-wire_enum!(error, Error, "agent.error", version = 9,
+wire_enum!(error, Error, "agent.error", version = 10,
 units [ContextBudgetExceeded, Cancelled, RequestInterrupted, Interrupted,
     NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
-tuples [Credential(reason: crate::credentials::CredentialFailure),
+tuples [Collaboration(reason: crate::collaboration::Failure),
+    Credential(reason: crate::credentials::CredentialFailure),
     Lsp(reason: crate::lsp::Failure),
     TaskCompletionUnavailable(model: String),
     TaskBudgetExceeded(dimension: TaskBudgetDimension),
@@ -80,8 +81,10 @@ records [
 ]);
 identity_field!(FileFailure);
 identity_field!(crate::ComputeError);
-wire_enum!(command, Command, "agent.command", version = 9,
-units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
+wire_enum!(command, Command, "agent.command", version = 10,
+units [], tuples [Collaborate(action: crate::collaboration::Action),
+    CreateIndependentAgent(request: crate::agent_creation::CreateAgentRequest),
+    RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [

@@ -50,9 +50,11 @@ impl Engine {
             .values()
             .filter(|task| {
                 task.state == TaskState::AwaitingReview
-                    && task
-                        .assigned
-                        .is_some_and(|agent| self.snapshot.approval.yolo(agent))
+                    && (task.assigned.is_some_and(|agent| {
+                        self.snapshot.approval.yolo(agent)
+                    }) || self.snapshot.collaboration.tasks.iter().any(
+                        |link| link.task == task.id && link.reviewer.is_some(),
+                    ))
                     && self.snapshot.task_metadata(task.id).is_none_or(|m| {
                         m.review_of.is_none()
                             && m.review_task.is_none()
@@ -86,16 +88,44 @@ impl Engine {
         let completion = target.completion.as_ref().ok_or_else(|| {
             Error::InvalidTransition("缺少受管完成事实".into())
         })?;
-        if !self.snapshot.roles.contains_key("reviewer") {
-            return Err(Error::Unknown("reviewer role".into()));
-        }
-        self.task_model_ready(executor, None)?;
-        let reviewer = self.command_internal(Command::CreateAgent {
-            name: format!("Task {task} reviewer"),
-            role: "reviewer".into(),
-            model: owner.model,
-            workspace: owner.workspace,
-        })?;
+        let group_link = self
+            .snapshot
+            .collaboration
+            .tasks
+            .iter()
+            .find(|link| link.task == task)
+            .cloned();
+        let reviewer = if let Some(reviewer) =
+            group_link.as_ref().and_then(|link| link.reviewer)
+        {
+            self.collaboration_task_member(
+                group_link.as_ref().unwrap().group,
+                reviewer,
+            )?;
+            if reviewer == executor {
+                return Err(Error::InvalidArguments(
+                    "执行者无法审查自己".into(),
+                ));
+            }
+            self.task_model_ready(reviewer, None)?;
+            reviewer
+        } else {
+            if group_link.is_some() {
+                return Err(Error::InvalidTransition(
+                    "群Task自动审查需要明确的独立审查成员".into(),
+                ));
+            }
+            if !self.snapshot.roles.contains_key("reviewer") {
+                return Err(Error::Unknown("reviewer role".into()));
+            }
+            self.task_model_ready(executor, None)?;
+            self.command_internal(Command::CreateAgent {
+                name: format!("Task {task} reviewer"),
+                role: "reviewer".into(),
+                model: owner.model,
+                workspace: owner.workspace,
+            })?
+        };
         let shadow = self
             .snapshot
             .task_metadata(task)
@@ -130,10 +160,26 @@ impl Engine {
         });
         self.snapshot
             .task_metadata
+            .get_mut(&review)
+            .unwrap()
+            .started = true;
+        self.snapshot
+            .task_metadata
             .entry(task)
             .or_default()
             .review_task = Some(review);
         self.assign(review, reviewer);
+        if let Some(link) = group_link {
+            self.snapshot.collaboration.tasks.push(
+                crate::collaboration::TaskLink {
+                    group: link.group,
+                    task: review,
+                    source: link.source,
+                    author: crate::collaboration::Principal::User,
+                    reviewer: None,
+                },
+            );
+        }
         self.publish(EventKind::Changed);
         Ok(())
     }

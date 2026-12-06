@@ -33,6 +33,11 @@ macro_rules! frozen_error {
 
             fn try_from(value: crate::Error) -> crate::Result<Self> {
                 match value {
+                    crate::Error::Collaboration(reason) => {
+                        Err(crate::Error::Protocol(format!(
+                            "旧展示协议无法表达群协作错误：{reason}",
+                        )))
+                    }
                     crate::Error::Compute(_) => Err(crate::Error::Protocol(
                         "旧展示协议无法表达原kind Compute".into(),
                     )),

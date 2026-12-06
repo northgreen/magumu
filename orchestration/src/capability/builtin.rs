@@ -10,6 +10,9 @@ pub(super) fn definitions() -> Vec<Definition> {
             "多主体协作",
             vec![
                 "agent.send",
+                "group.read",
+                "group.send",
+                "group.manage",
                 "agent.ask",
                 "agent.create",
                 "agent.delegate",

@@ -247,9 +247,28 @@ impl Snapshot {
                         self.tasks.get(&binding.task).is_some_and(|target| {
                             target.state == TaskState::AwaitingReview
                                 && target.lease == binding.artifact
-                                && target.assigned.is_some_and(|agent| {
+                                && (target.assigned.is_some_and(|agent| {
                                     self.approval.yolo(agent)
-                                })
+                                }) || self.collaboration.tasks.iter().any(
+                                    |link| {
+                                        link.task == binding.task
+                                            && link.reviewer.is_some()
+                                            && link.reviewer == task.assigned
+                                            && self
+                                                .collaboration
+                                                .group(link.group)
+                                                .is_ok_and(|group| {
+                                                    group.members.iter().any(
+                                                        |member| {
+                                                            Some(member.agent)
+                                                                == link.reviewer
+                                                                && member
+                                                                    .effective()
+                                                        },
+                                                    )
+                                                })
+                                    },
+                                ))
                         })
                     })
                 });

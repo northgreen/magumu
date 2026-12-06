@@ -174,6 +174,7 @@ impl Engine {
                         "普通会话；执行身份将在发送时确定".into()
                     })
             });
+        let groups = self.collaboration_runtime(agent.id, run);
         let run = run.map_or_else(
             || "尚未创建，实际发送时确定".into(),
             |id| id.to_string(),
@@ -197,6 +198,7 @@ impl Engine {
             task,
             format!("Current Run ID: {run}"),
             format!("Incoming messages:\n{mail}"),
+            groups,
         ]
         .join("\n")
     }

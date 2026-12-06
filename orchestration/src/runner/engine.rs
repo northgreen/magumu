@@ -1246,6 +1246,7 @@ impl Engine {
             Some(run),
         );
         let mut session = self.session_of(a.session)?.clone();
+        self.collaboration_project(a.id, &mut session);
         session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);
         let output_limit = self.context_output_limit(model_name);

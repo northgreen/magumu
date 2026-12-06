@@ -6,6 +6,9 @@ mod background;
 mod condition_tests;
 pub mod conditions;
 pub mod git;
+#[cfg(test)]
+#[path = "knowledge/group_visibility_tests.rs"]
+mod group_visibility_tests;
 mod model;
 mod search;
 mod settings;
@@ -286,6 +289,30 @@ impl KnowledgeRuntime {
     /// 每个业务发布同步重算许可，撤销不等待下次模型请求或后台tick。
     /// current 明确是 Task ID；没有当前任务时才取最新 assigned 任务
     /// 共享证据只加到 facts 主体，不能把可读事实转换为其来源全文读取权
+    fn group_source_allowed(
+        &self,
+        snapshot: &Snapshot,
+        agent: Id,
+        source: &knowledge::SourceRef,
+    ) -> bool {
+        let Ok(source) = self.agent_source(source) else {
+            // 仓库与其他已授权来源维持原权限路径。
+            return true;
+        };
+        let Some(session) = snapshot.sessions.get(&source.session) else {
+            return false;
+        };
+        let Some(entry) = session
+            .recovery
+            .sources
+            .iter()
+            .find(|entry| entry.reference.message == source.message)
+        else {
+            return false;
+        };
+        snapshot.collaboration_source_allowed(agent, session.id, entry.ordinal)
+    }
+
     pub(crate) fn refresh(&self, snapshot: &Snapshot) {
         let directory = self.capabilities.borrow();
         let mut grants = BTreeMap::new();
@@ -341,6 +368,9 @@ impl KnowledgeRuntime {
                         || original.task.as_ref()
                             == Some(&owner(&agent.workspace, task.id))
                 })
+                .filter(|(source, _)| {
+                    self.group_source_allowed(snapshot, agent.id, source)
+                })
                 .map(|(key, _)| key.clone())
                 .collect();
             let mut allowed: BTreeSet<knowledge::SourceRef> = allowed;
@@ -359,7 +389,16 @@ impl KnowledgeRuntime {
                         .map(|(key, _)| key.clone()),
                 );
                 let mut facts = allowed.clone();
-                facts.extend(shared.iter().cloned());
+                facts.extend(
+                    shared
+                        .iter()
+                        .filter(|source| {
+                            self.group_source_allowed(
+                                snapshot, agent.id, source,
+                            )
+                        })
+                        .cloned(),
+                );
                 grants.insert(fact_principal(agent, task), facts);
             }
             grants.insert(principal(agent, task), allowed);

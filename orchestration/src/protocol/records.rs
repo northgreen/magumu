@@ -135,7 +135,10 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 3, {
     max_steps: Option<usize>,
 });
 identity_field!(TaskMetadata, TaskSplitNode, TaskExit);
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 6, {
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 7, {
+    created_agents: BTreeMap<Id, crate::agent_creation::CreatedAgentGrant>,
+    dedicated_roles: Vec<crate::agent_creation::DedicatedRole>,
+    collaboration: crate::collaboration::State,
     task_metadata: BTreeMap<Id, TaskMetadata>,
     internal_executions: BTreeMap<Id, Execution>,
     turns: BTreeMap<Id, ConversationTurn>,
@@ -159,6 +162,16 @@ wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 6, {
     catalog: Vec<ToolSpec>, lua_tools: Vec<LuaToolDefinition>,
     components: Vec<ComponentStatus>,
 });
+identity_field!(
+    crate::collaboration::State,
+    crate::collaboration::Action,
+    crate::collaboration::Failure
+);
+identity_field!(
+    crate::agent_creation::CreateAgentRequest,
+    crate::agent_creation::CreatedAgentGrant,
+    crate::agent_creation::DedicatedRole
+);
 wire_struct!(component_status, ComponentStatus, "agent.component_status", {
     requires: Vec<String>, provides: Vec<String>, id: String, parent: Option<String>,
     retired: bool, dependencies: Vec<ComponentDependency>, pending_effects: usize,

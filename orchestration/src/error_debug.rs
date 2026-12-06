@@ -4,6 +4,9 @@ use std::fmt;
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Collaboration(reason) => {
+                f.debug_tuple(self.kind()).field(reason).finish()
+            }
             Self::Compute(reason) => {
                 f.debug_tuple(self.kind()).field(reason).finish()
             }

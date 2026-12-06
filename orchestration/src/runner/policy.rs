@@ -403,7 +403,7 @@ impl Engine {
                 return self.start_subagent(state.run, call).map(Some);
             }
             "component.load" | "component.retire" | "agent.create"
-            | "agent.delegate" | "agent.handoff"
+            | "agent.delegate" | "agent.handoff" | "group.manage"
                 if !state.approved =>
             {
                 return self.defer_approval(state, spec, call).map(Some);
@@ -459,6 +459,20 @@ impl Engine {
             }
             "agent.send" => {
                 return self.authorize_agent_send(state, call).map(Some);
+            }
+            "group.read" | "group.send" | "group.manage" => {
+                let action = crate::collaboration_tools::parse(
+                    &spec.name,
+                    call.arguments.clone(),
+                )?;
+                let result = self.collaborate(
+                    crate::collaboration::Principal::Agent {
+                        agent: state.agent.id,
+                        run: state.run,
+                    },
+                    action,
+                )?;
+                return Ok(Some(Authorization::Special(result)));
             }
             "agent.delegate" => {
                 return self.authorize_agent_delegate(state, call).map(Some);
@@ -727,40 +741,27 @@ impl Engine {
         state: &AuthorizeState,
         call: &ToolCall,
     ) -> Result<Authorization> {
-        let name = call.arguments["role"].as_str().unwrap_or("");
-        let target = self
-            .snapshot
-            .roles
-            .get(name)
-            .ok_or_else(|| Error::Unknown("role".into()))?;
-        if self
-            .capabilities
-            .resolve(target)?
-            .names()
-            .iter()
-            .any(|tool| {
-                !self
-                    .capabilities
-                    .resolve(&state.role)
-                    .is_ok_and(|s| s.contains(tool))
-            })
-            || (target.write && !state.role.write)
-            || (target.execute && !state.role.execute)
-            || (target.manage && !state.role.manage)
-        {
-            return Err(crate::permission::PermissionDenied::error(
-                crate::permission::DenialKind::HardBoundary,
-                self.snapshot.approval.revision,
-            ));
-        }
-        let id = self.command_internal(Command::CreateAgent {
-            name: call.arguments["name"].as_str().unwrap_or("").into(),
-            role: name.into(),
-            model: call.arguments["model"].as_str().unwrap_or("").into(),
-            workspace: std::path::PathBuf::from(
-                call.arguments["workspace"].as_str().unwrap_or(""),
-            ),
-        })?;
+        let request =
+            crate::agent_creation::parse_tool(call.arguments.clone())?;
+        let mut ceiling = state.role.clone();
+        ceiling.tools = self
+            .context_tools(
+                &state.agent,
+                Some(&state.task),
+                self.snapshot.catalog.clone(),
+            )?
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        ceiling.capabilities.clear();
+        let id = self.create_independent_agent(
+            request,
+            Some(crate::agent_creation::CreatedAgentGrant {
+                creator: state.agent.id,
+                source_execution: state.task.id,
+                ceiling,
+            }),
+        )?;
         Ok(Authorization::Special(json!({"agent":id})))
     }
     /// 委派创建子任务；分配失败时标记失败并保留原错误。
@@ -902,17 +903,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
         (
             "agent.create",
             Permission::Manage,
-            json!({
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "role": {"type": "string"},
-                    "model": {"type": "string"},
-                    "workspace": {"type": "string"}
-                },
-                "required": ["name", "role", "model", "workspace"],
-                "additionalProperties": false
-            }),
+            crate::agent_creation::tool_schema(),
         ),
         (
             "history.read",
@@ -982,6 +973,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     })
     .chain(super::context_tools::specs())
     .chain(crate::knowledge::tools::specs())
+    .chain(crate::collaboration_tools::specs())
     .collect::<Vec<_>>();
     specs.push(crate::subagent::spec());
     specs.push(crate::task_tools::management_spec());

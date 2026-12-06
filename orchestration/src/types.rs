@@ -515,6 +515,15 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 独立Agent的创建授权，父Run结束后仍参与实时权限求交。
+    #[serde(default)]
+    pub created_agents: BTreeMap<Id, crate::agent_creation::CreatedAgentGrant>,
+    /// 动态专属角色；恢复时与当前配置角色分别核对。
+    #[serde(default)]
+    pub dedicated_roles: Vec<crate::agent_creation::DedicatedRole>,
+    /// 群消息、成员及每个接收者的稳定交付身份。
+    #[serde(default)]
+    pub collaboration: crate::collaboration::State,
     /// 显式任务生命周期扩展，旧存档缺失时保持旧调度规则。
     #[serde(default)]
     pub task_metadata: BTreeMap<Id, crate::TaskMetadata>,
@@ -686,6 +695,10 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 可信用户原子创建现有或专属角色的独立Agent。
+    CreateIndependentAgent(crate::agent_creation::CreateAgentRequest),
+    /// 可信用户的群协作操作；模型来源在受管工具处单独签发。
+    Collaborate(crate::collaboration::Action),
     /// 仅分配执行者，等待显式开始。
     AssignTask {
         /// 待分配的显式业务 Task ID。
@@ -1052,6 +1065,8 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::CreateIndependentAgent(_) => "CreateIndependentAgent",
+            Self::Collaborate(_) => "Collaborate",
             Self::AssignTask { .. } => "AssignTask",
             Self::StartAssignedTask { .. } => "StartAssignedTask",
             Self::SetTaskDependencies { .. } => "SetTaskDependencies",

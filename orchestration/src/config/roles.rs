@@ -143,6 +143,8 @@ pub fn root_role() -> Role {
     role.system_prompt = "协作完成任务，使用工具核验上下文与执行结果。".into();
     role.tools = [
         "agent.send",
+        "group.read",
+        "group.send",
         "agent.ask",
         "history.read",
         "tools.list",

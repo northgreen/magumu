@@ -594,6 +594,28 @@ fn prepare_snapshot(
     for role in &config.roles {
         snapshot.roles.insert(role.name.clone(), role.clone());
     }
+    for dedicated in &snapshot.dedicated_roles {
+        dedicated.role.validate()?;
+        capabilities.resolve(&dedicated.role)?;
+        if snapshot.roles.contains_key(&dedicated.role.name) {
+            return Err(Error::Configuration(
+                "专属角色与当前配置角色重名".into(),
+            ));
+        }
+        snapshot
+            .roles
+            .insert(dedicated.role.name.clone(), dedicated.role.clone());
+    }
+    for (agent, grant) in &snapshot.created_agents {
+        grant.ceiling.validate()?;
+        if grant.creator >= *agent
+            || !snapshot.agents.contains_key(&grant.creator)
+            || !snapshot.agents.contains_key(agent)
+            || snapshot.execution(grant.source_execution).is_none()
+        {
+            return Err(Error::Configuration("创建授权来源缺失".into()));
+        }
+    }
     for agent in snapshot.agents.values() {
         if !snapshot.roles.contains_key(&agent.role)
             || !snapshot.sessions.contains_key(&agent.session)
@@ -628,6 +650,7 @@ fn prepare_snapshot(
             ));
         }
     }
+    snapshot.validate_collaboration_tasks()?;
     Ok(capabilities)
 }
 
@@ -1443,6 +1466,9 @@ impl Engine {
                 return false;
             }
             if let Some(agent) = t.assigned {
+                if !self.created_agent_allows(agent, name, permission) {
+                    return false;
+                }
                 if name == "subagent"
                     && self.snapshot.supervisors.contains(&agent)
                 {

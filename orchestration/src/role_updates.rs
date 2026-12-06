@@ -65,6 +65,11 @@ impl Engine {
                 .entry(name.clone())
                 .or_insert_with(|| crate::PromptInstructions::for_role(role));
         }
+        for dedicated in &mut self.snapshot.dedicated_roles {
+            if let Some(role) = self.snapshot.roles.get(&dedicated.role.name) {
+                dedicated.role = role.clone();
+            }
+        }
         Ok(0)
     }
 }
