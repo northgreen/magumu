@@ -52,10 +52,15 @@ impl Runtime {
         let mut result = Ok(());
         for server in &self.servers {
             let mut session = server.session.lock().await;
-            if let Some(mut current) = session.take()
-                && let Err(error) = current.transport.close(&ctx).await
-            {
-                result = Err(error);
+            if let Some(current) = session.as_mut() {
+                match current.transport.close(&ctx).await {
+                    Ok(()) => {
+                        session.take();
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                    }
+                }
             }
         }
         Ok(result)
@@ -181,6 +186,12 @@ impl Tool for LspTool {
                 return Err(fail(Failure::Retired));
             }
             context.cancelled()?;
+            if let Some(current) = session.as_mut()
+                && current.transport.is_closing()
+            {
+                current.transport.close(&context.caller).await?;
+                session.take();
+            }
             if session.is_none() {
                 let mut settings = server.settings.clone();
                 settings.workspace = root;
@@ -194,6 +205,15 @@ impl Tool for LspTool {
                 *session = Some(session::Session::new(transport));
             }
             let current = session.as_mut().expect("刚建立会话");
+            // 先保存回收责任；登记失败与核销失败均保留同一Transport。
+            // 登记受理阶段整体排空，随后才观察协议请求的取消。
+            if let Err(error) =
+                current.transport.register(&context.caller).await
+            {
+                current.transport.close(&context.caller).await?;
+                session.take();
+                return Err(error);
+            }
             let pending = async {
                 if !current.initialized {
                     current.initialize(&server.settings).await?;
@@ -217,10 +237,11 @@ impl Tool for LspTool {
                 ) => result.unwrap_or_else(|_| Err(fail(Failure::Timeout))),
             };
             if outcome.is_err()
-                && let Some(mut retired) = session.take()
+                && let Some(retired) = session.as_mut()
             {
                 // 半帧、旧响应及初始化失败统一关闭连接并真实reap。
                 retired.transport.close(&context.caller).await?;
+                session.take();
             }
             ToolContext::output(outcome?)
         })

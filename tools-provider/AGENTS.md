@@ -31,6 +31,9 @@ Lua 准备完成后再次复核，撤权唤醒等待者。进程使用 program/a
 
 LSP 协议连接、文档版本与诊断缓存归 `runtime/lsp`。`transport.rs` 创建进程后调用
 宿主签发的 `Accounting`；关闭依次终止进程树、读取终态 CPU、等待真实 reap，再核销登记。
+回收后保存原PID及CPU终态，核销失败保留会话供同事实重试；确认成功后才移除。
+工厂在实际调用Scope登记可移植清理回执，持有Runtime及代码owner至回收完成，
+丢弃会话观察者继续沿core清理链排空。
 外围 `orchestration/src/lsp/state.rs` 持有应用级 root Scope 和记账能力，跨 Run 复用会话；
 Run 结束只冻结资源观测关联。PID 出生身份、CPU 基线与采样 gate 归外围 `resources/session_*`，
 工具领域只调用记账合同。长期作用域须覆盖最终 reap 和核销。

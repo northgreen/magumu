@@ -113,6 +113,8 @@ impl State {
             .map(Into::into)
             .collect();
         let result = factory
+            // 会话清理回执归长期owner；发现Scope只负责取得工厂能力。
+            .in_context(context)
             .lsp(servers, self.trusted, accounting)
             .await
             .map_err(provider::bridge)

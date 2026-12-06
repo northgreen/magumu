@@ -10,6 +10,8 @@ use std::{path::PathBuf, rc::Rc};
 
 type Managed<T> = composition_compat::Result<Result<T>>;
 
+mod lsp_cleanup;
+
 /// app在已有受管组件中发布工厂，并传入同一个附件存储实例。
 pub fn factory(
     application: Application,
@@ -110,6 +112,8 @@ async fn lsp(
         Ok(runtime) => Rc::new(runtime),
         Err(error) => return Ok(Err(error)),
     };
+    // 工具尚未启动进程；先让原调用Scope接管回执，再发布会话能力。
+    lsp_cleanup::register(&ctx, runtime.clone()).await?;
     let bindings = directory
         .snapshot()
         .into_iter()

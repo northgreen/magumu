@@ -105,6 +105,8 @@ agent.error/v10保留RequestInterrupted及群协作的明确领域失败。
 工具领域的生命周期接口完成进程终止、真实 reap 和核销后，外围关闭 root Scope。
 `tools/provider/capabilities::session_accounting` 经 `session_bridge` 调用同一应用的 core 接口，
 应用级 owner 持续拥有进程，Run 只拥有资源观测关联。
+LSP工厂客户端使用长期owner的实际调用上下文；发现Scope只取得工厂能力，
+会话清理回执归长期Scope，退出时先确认进程核销再完成其退役。
 
 `session_ledger` 以 PID 和出生身份登记进程；关联 Run 时记录累计 CPU 基线，
 观测投影为关联后的 CPU 增量，RSS 只投影给活动关联。release 冻结 CPU 与完整性标记，保留审计事实。

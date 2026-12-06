@@ -1,7 +1,7 @@
 //! 有界Content-Length帧及真实进程回收，记账能力由宿主签发。
 use super::{Failure, Server, fail};
 use crate::resources::Accounting;
-use crate::{Error, Result, resources::AccountingClient};
+use crate::{Result, resources::AccountingClient};
 use composition_compat::portable::{CallContext, ServiceRef};
 use serde_json::{Value, json};
 use std::process::Stdio;
@@ -11,23 +11,31 @@ use tokio::{
 };
 const LIMIT: usize = 4 * 1024 * 1024;
 
+#[derive(Clone, Copy)]
+enum Closing {
+    Open,
+    Reaping { pid: Option<u32> },
+    Reaped { pid: Option<u32>, cpu: Option<u64> },
+    Confirmed,
+}
+
 pub(super) struct Transport {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     next_id: u64,
     accounting: ServiceRef<Accounting>,
-    closed: bool,
+    registered: bool,
+    closing: Closing,
 }
 impl Transport {
-    /// 创建及登记按整体排空，调用方在保存Transport后开始可取消握手。
+    /// 创建后立即转交会话保存，再整体排空登记，最后开始可取消握手。
     pub async fn spawn(
         settings: &Server,
         ctx: &CallContext,
         accounting: ServiceRef<Accounting>,
     ) -> Result<Self> {
-        let client =
-            AccountingClient::new(accounting.object.clone(), ctx.clone())?;
+        AccountingClient::new(accounting.object.clone(), ctx.clone())?;
         let mut command = Command::new(&settings.program);
         command
             .args(&settings.args)
@@ -50,21 +58,6 @@ impl Transport {
         #[cfg(unix)]
         command.process_group(0);
         let mut child = command.spawn().map_err(|_| fail(Failure::Spawn))?;
-        let pid = child.id().expect("刚启动进程拥有PID");
-        let registered = client
-            .child(pid)
-            .await
-            .map_err(Error::from)
-            .and_then(|result| result);
-        if let Err(error) = registered {
-            super::super::process::terminate_group(pid).await;
-            let _ = child.start_kill();
-            let cpu = super::super::sampling::terminal_cpu(pid).await;
-            if child.wait().await.is_ok() {
-                client.finish(pid, cpu).await??;
-            }
-            return Err(error);
-        }
         // 两个管道由上面的Stdio声明保证；所有后续错误经close回收。
         let input = child.stdin.take().expect("已请求stdin管道");
         let output = child.stdout.take().expect("已请求stdout管道");
@@ -74,8 +67,21 @@ impl Transport {
             output: BufReader::new(output),
             next_id: 0,
             accounting,
-            closed: false,
+            registered: false,
+            closing: Closing::Open,
         })
+    }
+    /// 调用方持有会话锁，登记受理后排空原调用再处理取消。
+    pub async fn register(&mut self, ctx: &CallContext) -> Result<()> {
+        if self.registered {
+            return Ok(());
+        }
+        let pid = self.child.id().ok_or_else(|| fail(Failure::Shutdown))?;
+        AccountingClient::new(self.accounting.object.clone(), ctx.clone())?
+            .child(pid)
+            .await??;
+        self.registered = true;
+        Ok(())
     }
     pub async fn send(&mut self, value: Value) -> Result<()> {
         let bytes =
@@ -168,34 +174,45 @@ impl Transport {
     }
     /// 先杀进程树、采终态、reap，再以当前真实上下文完成登记核销。
     pub async fn close(&mut self, ctx: &CallContext) -> Result<()> {
-        if self.closed {
+        if matches!(self.closing, Closing::Confirmed) {
             return Ok(());
         }
-        let pid = self.child.id();
-        if let Some(pid) = pid {
-            super::super::process::terminate_group(pid).await;
+        if matches!(self.closing, Closing::Open) {
+            self.closing = Closing::Reaping {
+                pid: self.child.id(),
+            };
         }
-        let _ = self.child.start_kill();
-        let cpu = match pid {
-            Some(pid) => super::super::sampling::terminal_cpu(pid).await,
-            None => None,
-        };
-        self.child
-            .wait()
-            .await
-            .map_err(|_| fail(Failure::Shutdown))?;
-        self.closed = true;
-        match pid {
-            Some(pid) => {
-                AccountingClient::new(
-                    self.accounting.object.clone(),
-                    ctx.clone(),
-                )?
-                .finish(pid, cpu)
-                .await?
+        if let Closing::Reaping { pid } = self.closing {
+            if let Some(pid) = pid {
+                super::super::process::terminate_group(pid).await;
             }
-            None => Ok(()),
+            let _ = self.child.start_kill();
+            let cpu = match pid {
+                Some(pid) => super::super::sampling::terminal_cpu(pid).await,
+                None => None,
+            };
+            self.child
+                .wait()
+                .await
+                .map_err(|_| fail(Failure::Shutdown))?;
+            // reap后PID可能复用；后续重试只提交这一份终态事实。
+            self.closing = Closing::Reaped { pid, cpu };
         }
+        if let Closing::Reaped {
+            pid: Some(pid),
+            cpu,
+        } = self.closing
+        {
+            AccountingClient::new(self.accounting.object.clone(), ctx.clone())?
+                .finish(pid, cpu)
+                .await??;
+        }
+        self.closing = Closing::Confirmed;
+        Ok(())
+    }
+
+    pub fn is_closing(&self) -> bool {
+        !matches!(self.closing, Closing::Open)
     }
 }
 impl Drop for Transport {
@@ -208,7 +225,7 @@ impl Drop for Transport {
                 nix::sys::signal::Signal::SIGKILL,
             );
         }
-        if !self.closed {
+        if !matches!(self.closing, Closing::Confirmed) {
             let _ = self.child.start_kill();
         }
     }

@@ -16,6 +16,7 @@ pub struct Binding {
 }
 
 /// LSP所有者持有此对象，关闭时撤销登记并排空服务器。
+/// 创建者把回收责任登记到实际调用Scope；关闭能力等待核销确认，重复关闭幂等。
 #[derive(Clone, ComponentValue, PortableValue)]
 #[component_value(name = "tools.lsp_session", version = 1)]
 pub struct LspSession {
