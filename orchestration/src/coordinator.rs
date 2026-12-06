@@ -656,6 +656,7 @@ fn prepare_snapshot(
         }
     }
     snapshot.validate_collaboration_tasks()?;
+    snapshot.validate_collaboration_acknowledgements()?;
     snapshot.collaboration.validate_routes()?;
     for route in &snapshot.collaboration.routes {
         if let crate::collaboration::Principal::Agent { agent, run } =

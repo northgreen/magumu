@@ -4,6 +4,29 @@ use crate::coordinator::Engine;
 use crate::*;
 use std::collections::BTreeSet;
 
+impl Snapshot {
+    /// 处理回执绑定接收者的真实执行与投递会话，恢复沿用相同身份关系。
+    pub(crate) fn validate_collaboration_acknowledgements(&self) -> Result<()> {
+        for message in &self.collaboration.messages {
+            for delivery in &message.deliveries {
+                let DeliveryState::Processed { run } = delivery.state else {
+                    continue;
+                };
+                if self.runs.get(&run).is_none_or(|record| {
+                    record.agent != delivery.agent
+                        || self.run_sessions.get(&run)
+                            != Some(&delivery.session)
+                }) {
+                    return Err(Error::Configuration(
+                        "处理回执缺少对应接收者及会话的实际运行来源".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Engine {
     pub(crate) fn collaboration_session_changed(&mut self, agent: Id, old: Id) {
         for message in &mut self.snapshot.collaboration.messages {

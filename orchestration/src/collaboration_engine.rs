@@ -288,6 +288,15 @@ impl Engine {
                 "消息尚未进入工作历史".into(),
             ));
         }
+        if self.snapshot.runs.get(&run).is_none_or(|record| {
+            record.agent != agent
+                || self.snapshot.run_sessions.get(&run)
+                    != Some(&delivery.session)
+        }) {
+            return Err(Error::InvalidTransition(
+                "处理回执的执行来源与投递会话不一致".into(),
+            ));
+        }
         delivery.state = DeliveryState::Processed { run };
         self.publish(EventKind::Changed);
         Ok(json!({"id": message}))

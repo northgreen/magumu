@@ -497,5 +497,17 @@ async fn exercise(
         assert_eq!(facts(&settled), facts(&recovered.snapshot().await?));
         assert_eq!(model.requests.get(), 3);
     }
+    check_closed(host.close().await);
+    let mut wrong_session = settled.clone();
+    wrong_session.collaboration.messages[0].deliveries[0].state =
+        DeliveryState::Processed { run: old_run };
+    let rejected = host
+        .start(root, model, Journal::memory(), wrong_session)
+        .await;
+    assert!(
+        matches!(rejected, Err(Error::Configuration(_))),
+        "处理回执须在恢复时核对实际Run所属Session"
+    );
+    check_closed(host.close().await);
     Ok(())
 }

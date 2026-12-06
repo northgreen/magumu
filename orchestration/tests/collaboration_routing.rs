@@ -179,6 +179,9 @@ impl Host {
         )?;
         let mut config = AgentSettings::demo();
         config.context_limit = 1_000_000;
+        // 路由消息断言独立于临时盘的余量提醒，生产默认保持原样。
+        config.resources.filesystem_floor_bytes =
+            std::num::NonZeroU64::new(1).unwrap();
         let registry = BTreeMap::from([
             ("coordinator".into(), models[0].clone() as Rc<dyn Model>),
             ("worker".into(), models[1].clone() as Rc<dyn Model>),
