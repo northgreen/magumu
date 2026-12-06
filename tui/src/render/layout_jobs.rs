@@ -3,6 +3,9 @@ use super::*;
 use crate::components::document::NativeBlock;
 use crate::scene::text::Line;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
+mod budget;
+#[cfg(test)]
+mod tests;
 type Key = (crate::framework::BufferId, u16, usize);
 type Geometry =
     Vec<(WindowId, Rect, Option<(crate::framework::BufferId, usize)>)>;
@@ -30,22 +33,26 @@ struct Job {
     revision: u64,
     source: Arc<Vec<Line<'static>>>,
     blocks: Vec<NativeBlock>,
-    wrapped: wrapped::WrappedLines,
-    block_layout: blocks::BlockLayout,
+    wrapped: Arc<wrapped::WrappedLines>,
+    block_layout: Arc<blocks::BlockLayout>,
     tasks: Option<Vec<content::ContentItem>>,
 }
 impl Job {
+    fn payload_bytes(&self) -> usize {
+        budget::payload_bytes(self)
+    }
     fn run(mut self) -> magumu_orchestration::Result<Self> {
         let started = std::time::Instant::now();
         if let Some(items) = &self.tasks {
             let graph =
                 crate::task_graph::layout(items, self.key.2, self.key.1);
             self.source = Arc::new(graph.lines);
-            self.wrapped.task_selection = Some(graph.selected);
-            self.wrapped.task_nodes = Arc::new(graph.nodes);
+            Arc::make_mut(&mut self.wrapped).task_selection =
+                Some(graph.selected);
+            Arc::make_mut(&mut self.wrapped).task_nodes = Arc::new(graph.nodes);
         } else {
-            self.wrapped.task_selection = None;
-            self.wrapped.task_nodes = Arc::default();
+            Arc::make_mut(&mut self.wrapped).task_selection = None;
+            Arc::make_mut(&mut self.wrapped).task_nodes = Arc::default();
         }
         let lines = if self.blocks.is_empty() {
             self.source
@@ -55,12 +62,18 @@ impl Job {
                 .collect::<Vec<_>>()
                 .into()
         } else {
-            self.block_layout
-                .update(self.revision, self.key.1, &self.blocks)
+            Arc::make_mut(&mut self.block_layout).update(
+                self.revision,
+                self.key.1,
+                &self.blocks,
+            )
         };
         let blocks_us = started.elapsed().as_micros() as u64;
-        self.wrapped
-            .update_shared(self.revision, self.key.1, &lines)?;
+        Arc::make_mut(&mut self.wrapped).update_shared(
+            self.revision,
+            self.key.1,
+            &lines,
+        )?;
         tracing::debug!(
             target: "magumu_perf",
             buffer = self.key.0.0,
@@ -133,6 +146,7 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
 }
 /// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
 pub(crate) async fn prepare(
+    compute: &composition_host::compute::ComputePool,
     state: &Rc<RefCell<Ui>>,
     area: Rect,
 ) -> magumu_orchestration::Result<()> {
@@ -140,22 +154,42 @@ pub(crate) async fn prepare(
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
     if !jobs.is_empty() {
-        let jobs = tokio::task::spawn_blocking(move || {
-            jobs.into_iter().map(run_job).collect::<Vec<_>>()
-        })
-        .await
-        .map_err(|error| {
-            magumu_orchestration::Error::Protocol(format!(
-                "排版计算任务失败：{error}"
-            ))
-        })?;
-        let mut ui = state.borrow_mut();
-        // 分割/切Tab/另一个宽度准备已改变几何时，连缓存也不能提交，否则会丢掉旧阅读锚点
-        if geometry(&ui, ui.last_area) != before {
-            return Ok(());
-        }
         let mut stale = false;
-        for (key, revision, job) in jobs {
+        for job in jobs {
+            let attempt = (job.key, job.revision);
+            let result =
+                compute.run(job.payload_bytes(), move || run_job(job)).await;
+            let (key, revision, job) = match result {
+                Ok(result) => result,
+                Err(composition_compat::Error::Busy) => {
+                    let mut ui = state.borrow_mut();
+                    ui.layout_retry_pending = true;
+                    ui.message =
+                        "排版计算暂缓（保留上次画面）：计算池繁忙".into();
+                    continue;
+                }
+                Err(error) => (
+                    attempt.0,
+                    attempt.1,
+                    Err(magumu_orchestration::Error::Protocol(format!(
+                        "排版计算失败：{error}"
+                    ))),
+                ),
+            };
+            let mut ui = state.borrow_mut();
+            // 每项完成即提交；下一项等待许可时，已成功窗口可以使用新索引。
+            if geometry(&ui, ui.last_area) != before {
+                return Ok(());
+            }
+            // 错误候选同样复核来源版本，避免旧任务污染新正文的负缓存。
+            if ui
+                .desktop
+                .buffer(key.0)
+                .is_none_or(|buffer| buffer.revision != revision)
+            {
+                stale = true;
+                continue;
+            }
             let job = match job {
                 Ok(job) => job,
                 Err(error) => {
@@ -165,14 +199,6 @@ pub(crate) async fn prepare(
                     continue;
                 }
             };
-            if ui
-                .desktop
-                .buffer(job.key.0)
-                .is_none_or(|buffer| buffer.revision != job.revision)
-            {
-                stale = true;
-                continue;
-            }
             restore_readers(
                 &mut ui,
                 job.key,
@@ -185,6 +211,7 @@ pub(crate) async fn prepare(
             ui.block_layouts
                 .borrow_mut()
                 .insert((job.key.0, job.key.1), job.block_layout);
+            finish_prepare(&mut ui, area);
         }
         if stale {
             return Ok(());

@@ -143,10 +143,10 @@ fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
         .unwrap();
     ui.wrap_cache
         .borrow_mut()
-        .insert((buffer.id, width, 0), wrapped);
+        .insert((buffer.id, width, 0), wrapped.into());
     ui.block_layouts
         .borrow_mut()
-        .insert((buffer.id, width), blocks);
+        .insert((buffer.id, width), blocks.into());
     output::reconcile(ui);
 }
 #[test]

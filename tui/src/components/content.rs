@@ -834,8 +834,10 @@ pub(super) async fn prepare(
             Err(error) => offline(state, changes, buffer, &error.to_string()),
         }
     }
-    crate::render::layout_jobs::prepare(state, area).await?;
-    crate::render::scene_jobs::prepare(state, area).await?;
+    crate::render::layout_jobs::prepare(&application.compute(), state, area)
+        .await?;
+    crate::render::scene_jobs::prepare(&application.compute(), state, area)
+        .await?;
     Ok(())
 }
 fn offline(

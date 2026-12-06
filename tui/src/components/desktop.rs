@@ -675,6 +675,25 @@ impl DesktopSession {
             result => result.map_err(bridge)?,
         }
     }
+    pub(crate) fn is_quit_key(&self, key: KeyEvent) -> bool {
+        crate::keys::safety(&self.state.borrow(), key)
+            .is_some_and(|(action, _)| action == "ui.quit")
+    }
+    /// 退出通过已装配的受限控制能力执行，可取消输入发现等待。
+    /// core 继续校验该能力的当前授权。
+    pub(crate) async fn dispatch_quit(
+        &self,
+        key: KeyEvent,
+    ) -> Result<InputReply> {
+        if !self.is_quit_key(key) {
+            return Err(Error::InvalidTransition("退出键位已更新".into()));
+        }
+        let control = self.services.borrow().control.clone();
+        control
+            .dispatch(InputAction::Key(key))
+            .await
+            .map_err(bridge)?
+    }
     /// 订阅合并失效通知；通知版本不是业务Snapshot.sequence
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.clone()
@@ -801,6 +820,10 @@ impl DesktopSession {
     pub(crate) fn poll_notifications(&self) -> bool {
         self.state.borrow_mut().poll_notifications()
     }
+    /// 消费布局计算池 Busy 留下的重试请求，由心跳重新调度 Prepare。
+    pub(crate) fn take_layout_retry(&self) -> bool {
+        std::mem::take(&mut self.state.borrow_mut().layout_retry_pending)
+    }
     /// 将宿主命令失败投影到统一提醒，原错误仍由调用者返回。
     pub fn notify_action_failure(
         &self,
@@ -808,6 +831,16 @@ impl DesktopSession {
         error: &magumu_orchestration::Error,
     ) {
         self.state.borrow_mut().notify_action_failure(action, error);
+        self.state
+            .borrow()
+            .viewport_changes
+            .send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+    }
+    /// 服务发现等待期间，宿主状态提示仍可同步更新。
+    pub(crate) fn input_notice(&self, message: String) {
+        self.state.borrow_mut().message = message;
         self.state
             .borrow()
             .viewport_changes
@@ -854,7 +887,12 @@ impl DesktopSession {
     /// 只重绘已缓存正文；动画不会重新请求内容组件或解析历史。
     pub(crate) async fn prepare_scroll(&self) -> Result<()> {
         let area = self.state.borrow().last_area;
-        crate::render::scene_jobs::prepare(&self.state, area).await?;
+        crate::render::scene_jobs::prepare(
+            &self.application().compute(),
+            &self.state,
+            area,
+        )
+        .await?;
         crate::render::finish_prepare(&mut self.state.borrow_mut(), area);
         Ok(())
     }

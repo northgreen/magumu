@@ -9,9 +9,12 @@ use crate::{
         paint,
     },
 };
-use magumu_orchestration::{Error, Result};
+use magumu_orchestration::Result;
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+mod budget;
+#[cfg(test)]
+mod tests;
 #[derive(Clone)]
 struct SceneIdentity(Arc<()>);
 impl PartialEq for SceneIdentity {
@@ -35,7 +38,7 @@ pub(crate) struct Cached {
     key: Key,
     engine: Arc<Engine>,
     layout: Arc<Layout>,
-    pub cells: Buffer,
+    pub cells: Arc<Buffer>,
 }
 struct Job {
     window: WindowId,
@@ -45,6 +48,10 @@ struct Job {
     previous: Option<Cached>,
 }
 impl Job {
+    // 共享来源按本次持有的载荷计费；读取长度，不复制正文或单元格。
+    fn payload_bytes(&self) -> usize {
+        budget::payload_bytes(self)
+    }
     // 主题/焦点不进入几何复用条件；只有真正重排才Arc::make_mut复制Engine。
     // 工作线程只持拥有型Tree/Theme/缓存，不访问Ui，也不借用LocalSet状态。
     fn run(self) -> Result<(WindowId, Cached)> {
@@ -81,7 +88,7 @@ impl Job {
                 key: self.key,
                 engine,
                 layout,
-                cells,
+                cells: Arc::new(cells),
             },
         ))
     }
@@ -116,7 +123,11 @@ fn key(ui: &Ui, window: WindowId, area: Rect) -> Option<Key> {
     })
 }
 /// 为可见窗口收集拥有型任务；结果在当前完整key匹配后才更新画面或负缓存
-pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
+pub(crate) async fn prepare(
+    compute: &composition_host::compute::ComputePool,
+    state: &Rc<RefCell<Ui>>,
+    area: Rect,
+) -> Result<()> {
     {
         let mut ui = state.borrow_mut();
         let windows = ui
@@ -187,25 +198,39 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
     if jobs.is_empty() {
         return Ok(());
     }
-    let results = tokio::task::spawn_blocking(move || {
-        jobs.into_iter()
-            .map(|job| {
+    for job in jobs {
+        let attempt = (job.window, job.key.clone());
+        let result = compute
+            .run(job.payload_bytes(), move || {
                 let window = job.window;
                 let key = job.key.clone();
                 (window, key, job.run())
             })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|error| Error::Protocol(format!("显示树排版任务失败：{error}")))?;
-    let mut ui = state.borrow_mut();
-    let geometry = ui
-        .desktop
-        .arrange(ui.last_area)
-        .into_iter()
-        .map(|p| (p.window, p.area))
-        .collect::<BTreeMap<_, _>>();
-    for (window, attempt, result) in results {
+            .await;
+        let (window, attempt, result) = match result {
+            Ok(result) => result,
+            Err(composition_compat::Error::Busy) => {
+                let mut ui = state.borrow_mut();
+                ui.layout_retry_pending = true;
+                ui.message =
+                    "显示树排版暂缓（保留上次画面）：计算池繁忙".into();
+                continue;
+            }
+            Err(error) => (
+                attempt.0,
+                attempt.1,
+                Err(magumu_orchestration::Error::Protocol(format!(
+                    "显示树排版计算失败：{error}"
+                ))),
+            ),
+        };
+        let mut ui = state.borrow_mut();
+        let geometry = ui
+            .desktop
+            .arrange(ui.last_area)
+            .into_iter()
+            .map(|p| (p.window, p.area))
+            .collect::<BTreeMap<_, _>>();
         let Some(view) = ui.desktop.window(window) else {
             continue;
         };

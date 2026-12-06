@@ -96,13 +96,19 @@ pub(crate) struct HistoryLines {
     seen: std::collections::BTreeSet<crate::components::document::ToolRef>,
     paired: std::collections::BTreeSet<(Id, String)>,
     paired_messages: usize,
+    #[cfg(test)]
+    paired_scans: usize,
+    #[cfg(test)]
+    projected_messages: usize,
 }
 impl HistoryLines {
     /// 快照替换前按旧/新原文比较后缀边界，缓存只持共享块和位置。
     pub(crate) fn truncate(&mut self, common: usize) {
+        if common >= self.ends.len() {
+            return;
+        }
         self.ends.truncate(common);
         self.blocks.truncate(self.ends.last().copied().unwrap_or(0));
-        self.tools = None;
         self.paired.clear();
         self.paired_messages = 0;
         self.tool_slots.retain(|slot| *slot < self.blocks.len());
@@ -128,6 +134,15 @@ pub(crate) fn reconcile_history(
 ) {
     // Authoritative replacement may change tools at the same sequence/length.
     ui.tool_cards.borrow_mut().clear();
+    // Ordered identity determines lookup positions and legacy ambiguity.
+    // Progress/output updates can keep the existing index and pairing set.
+    let same_tools = ui.snapshot.tools.len() == next.tools.len()
+        && ui.snapshot.tools.iter().zip(&next.tools).all(|(old, new)| {
+            old.agent == new.agent
+                && old.run == new.run
+                && old.id == new.id
+                && old.name == new.name
+        });
     let mut cache = ui.history_lines.borrow_mut();
     cache.retain(|id, history| {
         let Some(session) = next.sessions.get(id) else {
@@ -137,9 +152,15 @@ pub(crate) fn reconcile_history(
             old.messages
                 .iter()
                 .zip(&session.messages)
+                .take(history.ends.len())
                 .take_while(|(old, new)| old == new)
                 .count()
         });
+        let common = if same_tools {
+            common
+        } else {
+            conversation::tool_common_prefix(ui, next, session, history, common)
+        };
         history.truncate(common);
         true
     });

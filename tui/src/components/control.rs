@@ -324,6 +324,20 @@ impl Control {
         input: InputAction,
     ) -> composition_compat::Result<magumu_orchestration::Result<InputReply>>
     {
+        // 输入提供者或内嵌终端等待期间，全局退出键仍由同一键位表解析。
+        let quit_key = match &input {
+            InputAction::Key(key) => {
+                crate::keys::safety(&self.state.borrow(), *key)
+                    .filter(|(action, _)| action == "ui.quit")
+                    .map(|_| *key)
+            }
+            _ => None,
+        };
+        if let Some(key) = quit_key {
+            let response = self.key(key).await;
+            super::desktop::touch(&self.changes);
+            return Ok(response);
+        }
         // 滚轮不改草稿、命令或正文，避开目录查询及完整内容准备通知。
         match crate::embedded_terminal::dispatch(&self.state, input.clone())
             .await

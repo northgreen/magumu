@@ -16,6 +16,8 @@ Mermaid阴性结果属于同一正文版本的Entry，沿用其容量预算与�
 - `blocks/table.rs`：Table保留列/单元格语义，按各Window宽度分列与换行，过窄转字段列表；不能先拼成含分隔符的一条文本后裁剪。Card.children共享一个宿主卡片背景，严格校验后才能进入布局
 - `wrapped.rs`：按最多64个左对齐源行构造保留式Text页，保存真实Tree/Engine/Layout和源行前缀索引；稳定页共享节点与文本流。窗口滚动只裁切已有Layout并调用scene::paint，不再使用Paragraph正文旁路；主题只影响单元格帧，不进入内容/几何缓存键
 - `layout_jobs.rs`：只把拥有型正文、索引和几何键送计算池。后台完成后核对Buffer revision和窗口/分页几何，迟到任务不能同步重算新内容或覆盖新视口
+- `layout_jobs.rs`与`scene_jobs.rs`共用Application计算预算；旧布局与单元格
+  使用Arc共享，修改副本在工作任务内完成。资源准入失败保留旧画面。
 - `scene_jobs.rs`：Surface树的布局与着色在计算池完成，前台只复制已准备单元格。主题版本独立，只有主题变化时复用原Layout；几何、内容或窗口视口变化才重新布局。失败保留最后画面并按内容/几何负缓存，不因滚动重复尝试坏树；后台错误不能直接终止主UI。缓存随不可见窗口回收，不能无限积累大画面
 
 DocumentFrame和Surface单元格key包含Window焦点，几何复用判断不包含焦点；ui.selected在paint时选择focused/unfocused组，边框使用ui.border.focused/unfocused。主题/焦点变化不能重建正文或Buffer/tree revision

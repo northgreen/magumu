@@ -35,6 +35,7 @@ pub mod framework;
 mod help_lifecycle_tests;
 pub mod scene;
 pub use bindings::Bindings;
+mod input_dispatch;
 mod input_queue;
 mod render;
 mod scroll_motion;
@@ -162,11 +163,16 @@ where
     let mut changes = ui.subscribe();
     let mut viewport_changes = ui.subscribe_viewport();
     let mut input = EventStream::new();
+    let mut dispatching = input_dispatch::InputDispatch::default();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(34));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut heartbeat =
         tokio::time::interval(std::time::Duration::from_secs(1));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 仅有等待中的输入或排版才启用短周期重试，静止画面沿用维护心跳。
+    let mut retry_tick =
+        tokio::time::interval(std::time::Duration::from_millis(250));
+    retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
     let mut needs_prepare = true;
     let mut needs_viewport = false;
@@ -178,6 +184,8 @@ where
     let mut unknown_ticket = 0u64;
     let mut observed_sequence = ui.sequence();
     let mut syncing = tokio::task::JoinSet::new();
+    let mut updating =
+        tokio::task::JoinSet::<(Result<components::InputReply>, bool)>::new();
     let mut deltas = Vec::new();
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
     let mut pending = tokio::task::JoinSet::new();
@@ -204,10 +212,47 @@ where
         }
     });
     let mut quitting = false;
+    let mut quit_requested = false;
     let mut first_frame = true;
     let mut first_input = true;
     while !quitting {
         tokio::select! {
+            Some(result) = updating.join_next(), if !updating.is_empty() => {
+                let (result, changed) = result.map_err(|error| {
+                    Error::Protocol(format!("进度更新任务失败：{error}"))
+                })?;
+                if result.is_err() {
+                    refresh = true;
+                    refresh_ticket = refresh_ticket.wrapping_add(1);
+                }
+                dirty |= changed;
+                needs_prepare |= changed;
+            }
+            completion = dispatching.next(), if !dispatching.is_empty() => {
+                quit_requested = false;
+                match completion.result {
+                    Ok(response) => {
+                        quitting = response.quitting;
+                        if let Some(command) = response.command {
+                            ui.input_notice("Request pending…".into());
+                            queue_command(
+                                &mut pending, &bridge, &completed,
+                                command, response.auto_assign,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        ui.notify_action_failure("input.dispatch", &error);
+                        ui.input_notice(error.to_string());
+                    }
+                }
+                dirty = true;
+                if completion.viewport {
+                    needs_viewport = true;
+                } else {
+                    needs_prepare = true;
+                }
+            }
             Some(result) = maintenance.join_next(), if !maintenance.is_empty() => {
                 result.map_err(|error| {
                     Error::Protocol(format!("终端回收任务失败：{error}"))
@@ -251,31 +296,12 @@ where
                 dirty = true;
                 needs_prepare = true;
             },
-            event = input.next() => match event {
+            event = input.next(), if !quit_requested => match event {
                 Some(Ok(Event::Key(key)))
                     if key.kind == KeyEventKind::Press => {
-                    match ui.dispatch(components::InputAction::Key(key)).await {
-                        Ok(response) => {
-                            quitting = response.quitting;
-                            if let Some(command) = response.command {
-                                ui.dispatch(components::InputAction::Notice(
-                                    "Request pending…".into(),
-                                )).await?;
-                                queue_command(
-                                    &mut pending,
-                                    &bridge,
-                                    &completed,
-                                    command,
-                                    response.auto_assign,
-                                );
-                            }
-                        }
-                        Err(error) => {
-                            ui.dispatch(components::InputAction::Notice(
-                                error.to_string(),
-                            )).await?;
-                        }
-                    }
+                    quit_requested = ui.is_quit_key(key);
+                    enqueue_input(&mut dispatching, &ui,
+                        components::InputAction::Key(key));
                     if first_input {
                         startup_stage("first_input", started);
                         first_input = false;
@@ -284,27 +310,15 @@ where
                     needs_prepare = true;
                 },
                 Some(Ok(Event::Paste(text))) => {
-                    ui.dispatch(components::InputAction::Paste(text)).await?;
+                    enqueue_input(&mut dispatching, &ui,
+                        components::InputAction::Paste(text));
                     dirty = true;
                     needs_prepare = true;
                 }
                 Some(Ok(Event::Mouse(event))) => {
-                    let viewport = matches!(event.kind,
-                        crossterm::event::MouseEventKind::ScrollUp
-                            | crossterm::event::MouseEventKind::ScrollDown)
-                        && ui.wheel_viewport_only(event.column, event.row);
-                    let action = components::InputAction::Mouse(event);
-                    if let Err(error) = ui.dispatch(action).await {
-                        ui.dispatch(components::InputAction::Notice(
-                            error.to_string(),
-                        )).await?;
-                    }
+                    enqueue_input(&mut dispatching, &ui,
+                        components::InputAction::Mouse(event));
                     dirty = true;
-                    if viewport {
-                        needs_viewport = true;
-                    } else {
-                        needs_prepare = true;
-                    }
                 }
                 Some(Ok(Event::Resize(..))) => {
                     dirty = true;
@@ -372,12 +386,23 @@ where
                         error.to_string()
                     }
                 };
-                ui.dispatch(components::InputAction::Notice(notice)).await?;
+                ui.input_notice(notice);
                 refresh = true;
                 refresh_ticket = refresh_ticket.wrapping_add(1);
                 unknown_ticket = unknown_ticket.wrapping_add(1);
                 dirty = true;
             }
+            _ = retry_tick.tick(), if !dispatching.is_empty()
+                || ui.state().borrow().layout_retry_pending => {
+                if ui.take_layout_retry() {
+                    dirty = true;
+                    needs_prepare = true;
+                }
+                if let Some(notice) = dispatching.waiting_notice() {
+                    ui.input_notice(notice);
+                    dirty = true;
+                }
+            },
             _ = heartbeat.tick() => {
                 if maintenance.is_empty() {
                     let state = ui.state();
@@ -400,6 +425,8 @@ where
                     needs_viewport = true;
                 }
                 if needs_viewport && preparing.is_empty() && syncing.is_empty()
+                    && updating.is_empty()
+                    && dispatching.is_empty()
                     && !needs_prepare && !refresh {
                     let ui = ui.clone();
                     preparing.spawn_local(async move {
@@ -421,12 +448,13 @@ where
                         quitting = true;
                     }
                 }
-                if ui.expire_input() {
+                if dispatching.is_empty() && ui.expire_input() {
                     dirty = true;
                     needs_prepare = true;
                 }
                 if refresh {
-                    if syncing.is_empty() && preparing.is_empty() {
+                    if syncing.is_empty() && preparing.is_empty()
+                        && updating.is_empty() {
                         let (bridge, ui, ticket, unknown) = (
                             bridge.clone(), ui.clone(),
                             refresh_ticket, unknown_ticket,
@@ -440,26 +468,25 @@ where
                             (ticket, unknown, result)
                         });
                     }
-                } else if !deltas.is_empty() && preparing.is_empty() {
+                } else if !deltas.is_empty() && preparing.is_empty()
+                    && updating.is_empty() {
                     // 展示副本在本次准备期间冻结，业务Actor继续完整消费。
                     // 增量邮箱保持原事件/字节上限；准备完成后一次应用最新批次，
                     // 避免25Hz正文不断使同一计算过期，导致纯流窗口永久饥饿。
-                    let generation = ui.content_generation();
                     let update = components::InputAction::TextDeltas(
                         std::mem::take(&mut deltas),
                     );
-                    if ui.dispatch(update).await.is_err() {
-                        refresh = true;
-                        refresh_ticket = refresh_ticket.wrapping_add(1);
-                    }
-                    if generation != ui.content_generation() {
-                        dirty = true;
-                        needs_prepare = true;
-                    }
+                    let ui = ui.clone();
+                    updating.spawn_local(async move {
+                        let generation = ui.content_generation();
+                        let result = ui.dispatch(update).await;
+                        (result, generation != ui.content_generation())
+                    });
                 }
                 if dirty {
                     if needs_prepare && preparing.is_empty()
-                        && syncing.is_empty() && !refresh
+                        && dispatching.is_empty()
+                        && syncing.is_empty() && updating.is_empty() && !refresh
                     {
                         let (width, height) = terminal.size().await?;
                         let ui = ui.clone();
@@ -510,16 +537,17 @@ where
                 ),
                 Ok(None) => {}
                 Err(error) => {
-                    ui.dispatch(components::InputAction::Notice(
-                        error.to_string(),
-                    ))
-                    .await?;
+                    ui.input_notice(error.to_string());
                 }
             }
             dirty = true;
             needs_prepare = true;
         }
     }
+    // 关闭组件作用域之前，先释放输入调用的观察者。
+    dispatching.clear();
+    updating.abort_all();
+    while updating.join_next().await.is_some() {}
     preparing.abort_all();
     while preparing.join_next().await.is_some() {}
     syncing.abort_all();
@@ -531,10 +559,9 @@ where
             Error::Protocol(format!("终端回收任务失败：{error}"))
         })??;
     }
-    ui.dispatch(components::InputAction::Notice(
+    ui.input_notice(
         "Stopping agents and collecting in-flight operations…".into(),
-    ))
-    .await?;
+    );
     terminal.draw().await?;
     terminal.close().await?;
     if quitting {
@@ -546,6 +573,17 @@ where
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
+fn enqueue_input(
+    dispatching: &mut input_dispatch::InputDispatch,
+    ui: &components::DesktopSession,
+    action: components::InputAction,
+) {
+    if let Err(error) = dispatching.enqueue(ui, action) {
+        ui.notify_action_failure("input.queue", &error);
+        ui.input_notice(error.to_string());
+    }
+}
+
 fn display_needs_refresh(
     captured: (u64, u64),
     current: (u64, u64),

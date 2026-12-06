@@ -36,11 +36,11 @@ fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
             .unwrap();
         ui.block_layouts
             .borrow_mut()
-            .insert((buffer, width), blocks);
+            .insert((buffer, width), blocks.into());
     }
     ui.wrap_cache
         .borrow_mut()
-        .insert((buffer, width, 0), layout);
+        .insert((buffer, width, 0), layout.into());
     reconcile(ui);
 }
 #[test]

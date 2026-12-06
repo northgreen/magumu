@@ -8,6 +8,11 @@ use std::{
 };
 use tokio::sync::{Notify, watch};
 
+#[path = "desktop_input_latency_tests.rs"]
+mod input_latency_tests;
+#[path = "desktop_input_quit_tests.rs"]
+mod input_quit_tests;
+
 struct Fixture {
     app: Application,
     client: Client,
@@ -126,6 +131,10 @@ async fn stable_graph_dispatch_inspect_and_snapshot_share_live_services() {
 struct Probe {
     failure: Cell<u8>,
     calls: Cell<usize>,
+    key_calls: Cell<usize>,
+    clock: RefCell<Option<watch::Receiver<u64>>>,
+    deadline: Cell<u64>,
+    entered: Notify,
 }
 struct ProbeInput {
     probe: Rc<Probe>,
@@ -139,6 +148,20 @@ impl ProbeInput {
         action: InputAction,
     ) -> composition_compat::Result<Result<InputReply>> {
         self.probe.calls.set(self.probe.calls.get() + 1);
+        if matches!(&action, InputAction::Key(_)) {
+            self.probe.key_calls.set(self.probe.key_calls.get() + 1);
+        }
+        self.probe.entered.notify_one();
+        let clock = self.probe.clock.borrow().clone();
+        if let Some(mut clock) = clock {
+            while *clock.borrow_and_update() < self.probe.deadline.get() {
+                clock.changed().await.map_err(|error| {
+                    composition_compat::Error::InvalidOperation(
+                        error.to_string(),
+                    )
+                })?;
+            }
+        }
         let error = match self.probe.failure.replace(0) {
             1 => Some(composition_core::Error::StaleActivation),
             2 => Some(composition_core::Error::TargetChanged),

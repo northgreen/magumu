@@ -138,6 +138,10 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         else {
             continue;
         };
+        // 其他窗口仍在准备时，旧索引只能保留原版本画面。
+        if !layout.current(buffer.revision) {
+            continue;
+        }
         let theme = theme(ui)
             .with_focus(ui.desktop.focused() == Some(placement.window));
         let mut cells =
@@ -186,6 +190,22 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
         .retain(|id, _| ui.desktop.window(*id).is_some());
     for placement in ui.desktop.arrange(area) {
         if placement.area.width > 0 && placement.area.height > 0 {
+            let window = ui.desktop.window(placement.window).unwrap();
+            let buffer = ui.desktop.buffer(window.buffer).unwrap();
+            let width = window.content_rect(placement.area).width.max(1);
+            // 新宽度或正文的排版仍在等待时，保留最后成功视口及其坐标空间。
+            // 缺失索引若被当成空正文，会把 scroll 清零并重新开启尾部跟随。
+            if buffer.content.pane.is_none()
+                && buffer.content.scene.is_none()
+                && buffer.content.kind != BufferKind::Candidates
+                && !ui
+                    .wrap_cache
+                    .borrow()
+                    .get(&(window.buffer, width, window.viewport.selection))
+                    .is_some_and(|layout| layout.current(buffer.revision))
+            {
+                continue;
+            }
             let viewport =
                 prepared_viewport(ui, placement.window, placement.area);
             let previous =
@@ -230,6 +250,20 @@ pub(crate) fn tool_at(
         .find(|place| place.window == id)?;
     let inner = window.content_rect(place.area);
     if !inner.contains((x, y).into()) {
+        return None;
+    }
+    let displayed = ui.document_frames.get(&id)?;
+    let key = (
+        window.buffer,
+        buffer.revision,
+        inner,
+        window.viewport.scroll,
+        window.viewport.horizontal,
+        window.viewport.selection,
+        theme(ui).revision,
+        ui.desktop.focused() == Some(id),
+    );
+    if displayed.key != key || displayed.owner != buffer.content.provider {
         return None;
     }
     let width = inner.width.max(1);
@@ -435,7 +469,7 @@ fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
         .wrap_cache
         .borrow()
         .get(&(window.buffer, width, view.selection))
-        .map_or(0, wrapped::WrappedLines::count);
+        .map_or(0, |layout| layout.count());
     count
         .saturating_sub(inner.height as usize)
         .min(u16::MAX as usize) as u16

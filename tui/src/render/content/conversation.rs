@@ -165,6 +165,11 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     let history = cache.entry(session_id).or_default();
     let common = history.ends.len();
     if common < session.messages.len() {
+        #[cfg(test)]
+        {
+            history.paired_scans +=
+                session.messages.len() - history.paired_messages;
+        }
         history.paired.extend(
             session.messages[history.paired_messages..]
                 .iter()
@@ -179,6 +184,10 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
         history.paired_messages = session.messages.len();
     }
     for message in &session.messages[common..] {
+        #[cfg(test)]
+        {
+            history.projected_messages += 1;
+        }
         let start = history.blocks.len();
         history.blocks.extend(message_blocks(
             message,
@@ -329,6 +338,30 @@ struct ToolIndex<'a> {
     sources: &'a [ToolExecution],
     lookup: std::sync::Arc<ToolLookup>,
 }
+/// Existing blocks depend on resolved call identity, not lookup positions.
+/// Appending an unrelated execution keeps their shared lines and pairings.
+pub(super) fn tool_common_prefix(
+    ui: &Ui,
+    next: &magumu_orchestration::Snapshot,
+    session: &magumu_orchestration::Session,
+    history: &mut HistoryLines,
+    common: usize,
+) -> usize {
+    let Some(lookup) = &history.tools else {
+        return 0;
+    };
+    let old = ToolIndex {
+        sources: &ui.snapshot.tools,
+        lookup: lookup.clone(),
+    };
+    let new = ToolIndex::from_snapshot(next, lookup.agent);
+    let common = session.messages[..common]
+        .iter()
+        .position(|message| !old.same_binding(&new, message))
+        .unwrap_or(common);
+    history.tools = Some(new.lookup);
+    common
+}
 #[derive(Default)]
 pub(super) struct ToolLookup {
     agent: Id,
@@ -338,10 +371,15 @@ pub(super) struct ToolLookup {
 }
 impl<'a> ToolIndex<'a> {
     fn new(ui: &'a Ui, agent: Id) -> Self {
+        Self::from_snapshot(&ui.snapshot, agent)
+    }
+    fn from_snapshot(
+        snapshot: &'a magumu_orchestration::Snapshot,
+        agent: Id,
+    ) -> Self {
         let mut exact = std::collections::BTreeMap::new();
         let mut legacy = std::collections::BTreeMap::new();
-        for (position, source) in ui
-            .snapshot
+        for (position, source) in snapshot
             .tools
             .iter()
             .enumerate()
@@ -354,10 +392,10 @@ impl<'a> ToolIndex<'a> {
                 .or_insert(Some(position));
         }
         Self {
-            sources: &ui.snapshot.tools,
+            sources: &snapshot.tools,
             lookup: std::sync::Arc::new(ToolLookup {
                 agent,
-                length: ui.snapshot.tools.len(),
+                length: snapshot.tools.len(),
                 exact,
                 legacy,
             }),
@@ -366,8 +404,8 @@ impl<'a> ToolIndex<'a> {
     fn cached(ui: &'a Ui, agent: Id, session: Id) -> Self {
         let mut histories = ui.history_lines.borrow_mut();
         let history = histories.entry(session).or_default();
-        // Incremental events only edit execution fields. Full snapshots reset
-        // this index in reconcile_history, including same-sequence replacement.
+        // Events edit execution fields; authoritative replacement checks
+        // ordered identity in reconcile_history, even at the same sequence.
         if let Some(lookup) = &history.tools
             && lookup.agent == agent
             && lookup.length == ui.snapshot.tools.len()
@@ -378,8 +416,9 @@ impl<'a> ToolIndex<'a> {
             };
         }
         let index = Self::new(ui, agent);
-        history.paired.clear();
-        history.paired_messages = 0;
+        if history.tools.as_ref().is_some_and(|old| old.agent != agent) {
+            history.truncate(0);
+        }
         history.tools = Some(index.lookup.clone());
         index
     }
@@ -400,6 +439,28 @@ impl<'a> ToolIndex<'a> {
         }
         name.is_none_or(|name| name == source.name)
             .then_some(source)
+    }
+    fn binding(
+        &self,
+        run: Option<Id>,
+        id: &str,
+        name: Option<&str>,
+    ) -> Option<(Id, &'a str, &'a str)> {
+        self.find(run, id, name).map(|source| {
+            (source.run, source.id.as_str(), source.name.as_str())
+        })
+    }
+    fn same_binding(&self, other: &ToolIndex<'_>, message: &Message) -> bool {
+        let same = |id: &str, name: Option<&str>| {
+            self.binding(message.run, id, name)
+                == other.binding(message.run, id, name)
+        };
+        message
+            .calls
+            .iter()
+            .all(|call| same(&call.id, Some(&call.name)))
+            && (message.role != "tool"
+                || message.call_id.as_deref().is_none_or(|id| same(id, None)))
     }
 }
 fn tool_card(

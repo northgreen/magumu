@@ -92,6 +92,8 @@ pub struct Ui {
         BTreeMap<crate::framework::WindowId, crate::render::DocumentFrame>,
     pub(crate) document_failures:
         BTreeMap<(crate::framework::BufferId, u16, usize), u64>,
+    /// 排版池繁忙时由心跳安排下一轮准备；新一轮完整准备开始时清零。
+    pub(crate) layout_retry_pending: bool,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
     pub(crate) content_resume: Option<crate::framework::BufferId>,
@@ -116,7 +118,7 @@ pub struct Ui {
     pub(crate) wrap_cache: std::cell::RefCell<
         BTreeMap<
             (crate::framework::BufferId, u16, usize),
-            crate::render::wrapped::WrappedLines,
+            std::sync::Arc<crate::render::wrapped::WrappedLines>,
         >,
     >,
     pub(crate) scroll_bounds: BTreeMap<
@@ -126,7 +128,7 @@ pub struct Ui {
     pub(crate) block_layouts: std::cell::RefCell<
         BTreeMap<
             (crate::framework::BufferId, u16),
-            crate::render::blocks::BlockLayout,
+            std::sync::Arc<crate::render::blocks::BlockLayout>,
         >,
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
@@ -631,6 +633,7 @@ impl Ui {
             input_state: Default::default(),
             document_frames: BTreeMap::new(),
             document_failures: BTreeMap::new(),
+            layout_retry_pending: false,
             commands_dirty: true,
             content_generation: 0,
             content_resume: None,
@@ -740,23 +743,31 @@ impl Ui {
 
     /// 提交新快照并交还旧数据，受管异步入口在计算线程完成旧数据释放。
     pub(crate) fn replace_snapshot(&mut self, snapshot: Snapshot) -> Snapshot {
-        let selected_task = self.task().map(|task| task.id);
-        let task_windows = self
-            .desktop
-            .windows()
-            .filter_map(|window| {
-                let buffer = self.desktop.buffer(window.buffer)?;
-                (buffer.content.kind == crate::BufferKind::Tasks).then(|| {
-                    let id = self
-                        .snapshot
-                        .tasks
-                        .keys()
-                        .nth(window.viewport.selection)
-                        .copied();
-                    (window.id, id)
-                })
+        // Task value changes preserve the ordered ID list. Only membership
+        // changes need selection remapping, with one index shared by windows.
+        let task_ids = (!self.snapshot.tasks.keys().eq(snapshot.tasks.keys()))
+            .then(|| self.snapshot.tasks.keys().copied().collect::<Vec<_>>());
+        let selected_task = task_ids
+            .as_ref()
+            .and_then(|ids| ids.get(self.selected_task).copied());
+        let task_windows = task_ids
+            .as_ref()
+            .map(|ids| {
+                self.desktop
+                    .windows()
+                    .filter_map(|window| {
+                        let buffer = self.desktop.buffer(window.buffer)?;
+                        (buffer.content.kind == crate::BufferKind::Tasks).then(
+                            || {
+                                let id =
+                                    ids.get(window.viewport.selection).copied();
+                                (window.id, id)
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         self.notifications.snapshot(&self.snapshot, &snapshot);
         crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
@@ -781,13 +792,11 @@ impl Ui {
                 );
             }
         }
+        let mut unread = Vec::new();
         for (id, run) in &snapshot.runs {
+            let previous = self.snapshot.runs.get(id);
             if run.state == RunState::Failed
-                && self
-                    .snapshot
-                    .runs
-                    .get(id)
-                    .is_none_or(|old| old.state != RunState::Failed)
+                && previous.is_none_or(|old| old.state != RunState::Failed)
             {
                 self.message = format!(
                     "agent {} 执行失败，任务 #{}：{}",
@@ -799,31 +808,31 @@ impl Ui {
                         .unwrap_or_else(|| "未知错误".into())
                 );
             }
-        }
-        let unread = snapshot
-            .runs
-            .iter()
-            .filter(|(id, run)| {
-                self.snapshot
-                    .runs
-                    .get(id)
-                    .is_none_or(|old| old.text != run.text)
-                    && Some(run.agent) != focused
-            })
-            .map(|(_, run)| run.agent)
-            .collect::<Vec<_>>();
-        let retired = std::mem::replace(&mut self.snapshot, snapshot);
-        if let Some(index) = selected_task.and_then(|id| {
-            self.snapshot.tasks.keys().position(|key| *key == id)
-        }) {
-            self.selected_task = index;
-        }
-        for (window, task) in task_windows {
-            if let Some(index) = task.and_then(|id| {
-                self.snapshot.tasks.keys().position(|key| *key == id)
-            }) && let Ok(view) = self.desktop.viewport_mut(window)
+            if Some(run.agent) != focused
+                && previous.is_none_or(|old| old.text != run.text)
             {
-                view.selection = index;
+                unread.push(run.agent);
+            }
+        }
+        let retired = std::mem::replace(&mut self.snapshot, snapshot);
+        if task_ids.is_some() {
+            let positions = self
+                .snapshot
+                .tasks
+                .keys()
+                .enumerate()
+                .map(|(index, id)| (*id, index))
+                .collect::<BTreeMap<_, _>>();
+            if let Some(index) = selected_task.and_then(|id| positions.get(&id))
+            {
+                self.selected_task = *index;
+            }
+            for (window, task) in task_windows {
+                if let Some(index) = task.and_then(|id| positions.get(&id))
+                    && let Ok(view) = self.desktop.viewport_mut(window)
+                {
+                    view.selection = *index;
+                }
             }
         }
         self.context_status = None;
