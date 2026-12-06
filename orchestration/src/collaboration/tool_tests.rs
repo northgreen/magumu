@@ -9,6 +9,10 @@ proptest! {
         id in 1u64..1_000_000, name in "[a-z]{1,24}",
     ) {
         let actions = [
+            ("group.manage", json!({"kind": "SetAutomaticRoles", "value": {
+                "group": id, "revision": 0,
+                "rules": [{"role": name, "interests": [name]}]
+            }})),
             ("group.manage", json!({"kind": "CreateTask", "value": {
                 "group": id, "source": id, "title": name,
                 "acceptance": name, "budget": {}, "dependencies": [],

@@ -704,6 +704,7 @@ impl Engine {
         };
         let session = self.id();
         let id = self.id();
+        let notices = self.snapshot.notices.len();
         if let Ok(choice) = choice {
             self.record_model_choice(id, choice);
         }
@@ -737,6 +738,13 @@ impl Engine {
                 enabled: true,
             },
         );
+        if let Err(error) = self.sync_collaboration_automatic() {
+            self.snapshot.agents.remove(&id);
+            self.snapshot.sessions.remove(&session);
+            self.snapshot.model_selections.remove(&id);
+            self.snapshot.notices.truncate(notices);
+            return Err(error);
+        }
         self.publish(EventKind::Changed);
         Ok(id)
     }

@@ -256,6 +256,15 @@ impl Engine {
     }
 
     pub(crate) fn collaboration_members_changed(&mut self, group: Id) {
+        self.collaboration_members_changed_unpublished(group);
+        self.publish(EventKind::Changed);
+    }
+
+    /// 成员事务的取消与撤回先完成，统一由调用方发布完整候选。
+    pub(crate) fn collaboration_members_changed_unpublished(
+        &mut self,
+        group: Id,
+    ) {
         let members = self
             .snapshot
             .collaboration
@@ -333,12 +342,11 @@ impl Engine {
             .map(|task| task.id)
             .collect::<Vec<_>>();
         for task in revoked_tasks {
-            if let Err(error) = self.cancel(task, true) {
+            if let Err(error) = self.cancel_pending_tree(task, true) {
                 self.snapshot
                     .notices
                     .push(format!("群撤员后任务{task}保持原终态：{error}",));
             }
         }
-        self.publish(EventKind::Changed);
     }
 }

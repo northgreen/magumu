@@ -64,6 +64,7 @@ pub(crate) fn parse(name: &str, args: Value) -> Result<Action> {
                     | Action::SetMemberGroup { .. }
                     | Action::Pause { .. }
                     | Action::Retry { .. }
+                    | Action::SetAutomaticRoles { .. }
                     | Action::CreateTask { .. }
                     | Action::ControlTask { .. }
             )
@@ -151,6 +152,14 @@ fn send_schema() -> Value {
 
 fn manage_schema() -> Value {
     json!({"type": "object", "oneOf": [
+        variant("SetAutomaticRoles", json!({
+            "group": id_schema(),
+            "revision": revision_schema(),
+            "rules": array(object(json!({
+                "role": name_schema(),
+                "interests": array(name_schema())
+            })))
+        })),
         variant("CreateTask", json!({
             "group": id_schema(),
             "source": id_schema(),

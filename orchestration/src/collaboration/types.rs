@@ -99,6 +99,52 @@ impl Member {
     }
 }
 
+/// 按精确角色名参与群组的自动规则。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
+#[component_value(name = "agent.collaboration.automatic_rule", version = 1)]
+#[serde(deny_unknown_fields)]
+pub struct AutomaticRule {
+    /// 宿主角色目录中的精确名称。
+    pub role: String,
+    /// 该角色成员参与字面路由的兴趣词。
+    pub interests: Vec<String>,
+}
+
+/// 自动参与的独立来源，角色来源始终保留角色身份。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
+)]
+#[component_value(name = "agent.collaboration.automatic_source", version = 1)]
+#[serde(tag = "kind", content = "value", deny_unknown_fields)]
+pub enum AutomaticSource {
+    /// 管理员显式设置的自动参与。
+    Managed {
+        /// 成员身份。
+        agent: Id,
+    },
+    /// 当前角色规则命中的自动参与。
+    Role {
+        /// 成员身份。
+        agent: Id,
+        /// 命中的精确角色名称。
+        role: String,
+    },
+}
+
 /// 组内可显式提及的具名成员集合。
 #[derive(
     Clone,
@@ -146,6 +192,15 @@ pub struct Group {
     /// 显式提及集合。
     #[serde(default)]
     pub member_groups: Vec<MemberGroup>,
+    /// 按角色自动参与的规则。
+    #[serde(default)]
+    pub automatic_rules: Vec<AutomaticRule>,
+    /// 分别记录管理设置和角色命中的来源。
+    #[serde(default)]
+    pub automatic_sources: Vec<AutomaticSource>,
+    /// 明确撤员后禁止自动重新加入的身份。
+    #[serde(default)]
+    pub automatic_exclusions: Vec<Id>,
     /// 当前暂停传播。
     pub paused: bool,
     /// 传播预算。
@@ -389,6 +444,15 @@ pub enum Action {
         revision: u64,
         /// 成员身份。
         agent: Id,
+    },
+    /// 替换按角色自动参与的规则。
+    SetAutomaticRoles {
+        /// 目标组。
+        group: Id,
+        /// 预期修订。
+        revision: u64,
+        /// 角色名称及其字面兴趣词。
+        rules: Vec<AutomaticRule>,
     },
     /// 设置具名成员集合。
     SetMemberGroup {

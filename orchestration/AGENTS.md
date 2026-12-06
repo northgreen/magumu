@@ -93,7 +93,7 @@ YOLO 只替代 Ask。公开 Client 是可信管理 API，模型通过获授工�
 同步计数通过 `magumu_model::calculation`；`model_bridge/token_estimate` 只适配旧 DTO，
 `components/model_calibration` 只适配 Usage 与终态。算法和快照结构由 model 唯一维护。
 agent.model_request/v3、api.model_client/v6及Adapter/v8保持各自合同；
-agent.error/v9以RequestInterrupted表达用户插话，仅中断当前请求。
+agent.error/v10保留RequestInterrupted及群协作的明确领域失败。
 当前工具记录为agent.tool_execution/v2；protocol/tool_presenter_v2提供
 固定Error8及ToolExecution1，旧展示接口使用拥有型转换维持完整合同。
 旧接口无法表达的新错误由宿主中立展示处理，业务原文保持当前错误类型。

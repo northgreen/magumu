@@ -625,6 +625,8 @@ fn prepare_snapshot(
             ));
         }
     }
+    let subjects = snapshot.collaboration_role_subjects();
+    snapshot.collaboration.sync_automatic_roles(&subjects)?;
     for task in snapshot.tasks.values() {
         for (run, role) in &task.handoff_ceilings {
             role.validate()?;
@@ -1654,6 +1656,15 @@ impl Engine {
                 TaskCompletionRejection::AlreadyCompleted,
             ));
         }
+        self.cancel_pending_tree(id, cascade)
+    }
+
+    /// 撤销尚未完成的任务树，保留已确认完成节点并继续遍历其后代。
+    pub(crate) fn cancel_pending_tree(
+        &mut self,
+        id: Id,
+        cascade: bool,
+    ) -> Result<()> {
         if cascade {
             let children = self
                 .snapshot
@@ -1663,8 +1674,16 @@ impl Engine {
                 .map(|t| t.id)
                 .collect::<Vec<_>>();
             for child in children {
-                self.cancel(child, true)?;
+                self.cancel_pending_tree(child, true)?;
             }
+        }
+        if self
+            .snapshot
+            .tasks
+            .get(&id)
+            .is_some_and(|task| task.completion.is_some())
+        {
+            return Ok(());
         }
         let t = self
             .snapshot
@@ -1691,6 +1710,9 @@ impl Engine {
         // 显式取消撤销暂停门控，终态仍保留拆分及停止证据。
         if let Some(metadata) = self.snapshot.task_metadata.get_mut(&id) {
             metadata.paused = false;
+        }
+        for agent in self.snapshot.agents.values_mut() {
+            agent.queue.retain(|queued| *queued != id);
         }
         Ok(())
     }

@@ -19,6 +19,13 @@ impl Engine {
         action: Action,
     ) -> Result<Value> {
         match action {
+            Action::SetAutomaticRoles {
+                group,
+                revision,
+                rules,
+            } => self.set_collaboration_automatic_roles(
+                principal, group, revision, rules,
+            ),
             Action::CreateTask {
                 group,
                 source,
@@ -75,14 +82,9 @@ impl Engine {
                 group,
                 revision,
                 member,
-            } => {
-                self.agent_of(member.agent)?;
-                self.snapshot
-                    .collaboration
-                    .update_member(group, revision, member, &principal)?;
-                self.collaboration_members_changed(group);
-                Ok(json!({"id": group}))
-            }
+            } => self.upsert_collaboration_member(
+                principal, group, revision, member,
+            ),
             Action::RemoveMember {
                 group,
                 revision,
@@ -147,7 +149,9 @@ impl Engine {
                             .map(|task| json!({"link": link, "task": task,
                                 "metadata": self.snapshot.task_metadata(task.id)}))
                     }).collect::<Vec<_>>();
-                Ok(json!({"id": group, "messages": messages, "tasks": tasks}))
+                Ok(json!({"id": group,
+                    "group": self.snapshot.collaboration.group(group)?,
+                    "messages": messages, "tasks": tasks}))
             }
             Action::Acknowledge { group, message } => {
                 self.collaboration_acknowledge(principal, group, message)

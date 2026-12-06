@@ -192,8 +192,22 @@ fn render(snapshot: &Snapshot, agent: &Agent, run: Option<Id>) -> String {
                     json!({
                         "agent": owner.id, "name": owner.name,
                         "manager": member.manager,
+                        "explicit": member.explicit,
+                        "automatic": member.automatic,
+                        "automatic_sources": group.automatic_sources.iter()
+                            .filter(|source| match source {
+                                crate::collaboration::AutomaticSource::Managed { agent }
+                                | crate::collaboration::AutomaticSource::Role { agent, .. } => {
+                                    *agent == member.agent
+                                }
+                            }).collect::<Vec<_>>(),
                     }),
                 );
+            }
+        }
+        for rule in group.automatic_rules.iter().take(32) {
+            if !append(&mut out, "role_rule", rule) {
+                break;
             }
         }
         for named in group.member_groups.iter().take(32) {

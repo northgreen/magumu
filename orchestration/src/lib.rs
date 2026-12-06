@@ -71,6 +71,7 @@ pub mod agent_creation;
 mod agent_creation_engine;
 /// 群成员、结构化提及、消息和稳定投递事实。
 pub mod collaboration;
+mod collaboration_automatic;
 mod collaboration_delivery;
 mod collaboration_engine;
 mod collaboration_runtime;

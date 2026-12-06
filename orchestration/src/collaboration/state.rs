@@ -33,13 +33,13 @@ pub struct State {
     pub origins: Vec<Origin>,
 }
 
-fn invalid(message: &str) -> Failure {
+pub(super) fn invalid(message: &str) -> Failure {
     Failure::Invalid {
         message: message.into(),
     }
 }
 
-fn validate_name(name: &str) -> Result<(), Failure> {
+pub(super) fn validate_name(name: &str) -> Result<(), Failure> {
     if !(1..=128).contains(&name.chars().count())
         || name.chars().any(char::is_control)
     {
@@ -52,7 +52,11 @@ fn effective_member(group: &Group, agent: Id) -> Result<&Member, Failure> {
     group
         .members
         .iter()
-        .find(|member| member.agent == agent && member.effective())
+        .find(|member| {
+            member.agent == agent
+                && member.effective()
+                && !group.automatic_exclusions.contains(&agent)
+        })
         .ok_or(Failure::UnknownMember { agent })
 }
 
@@ -113,7 +117,7 @@ impl State {
             .ok_or_else(|| invalid("群组修订已耗尽"))
     }
 
-    fn group_mut(&mut self, id: Id) -> &mut Group {
+    pub(super) fn group_mut(&mut self, id: Id) -> &mut Group {
         self.groups
             .iter_mut()
             .find(|group| group.id == id)
@@ -161,6 +165,9 @@ impl State {
             coordinator,
             members,
             member_groups: Vec::new(),
+            automatic_rules: Vec::new(),
+            automatic_sources: Vec::new(),
+            automatic_exclusions: Vec::new(),
             paused: false,
             budget,
         });
@@ -172,26 +179,48 @@ impl State {
         &mut self,
         group: Id,
         revision: u64,
-        member: Member,
+        mut member: Member,
         principal: &Principal,
     ) -> Result<(), Failure> {
         let next = self.management_revision(group, revision, principal)?;
         let current = self.group(group)?;
+        let mut candidate = current.clone();
+        candidate.validate_automatic()?;
+        candidate.preserve_legacy_automatic();
+        if member.explicit || member.automatic {
+            candidate
+                .automatic_exclusions
+                .retain(|id| *id != member.agent);
+        }
+        candidate.automatic_sources.retain(|source| {
+            !matches!(source, AutomaticSource::Managed { agent } if *agent == member.agent)
+        });
+        if member.automatic {
+            candidate.automatic_sources.push(AutomaticSource::Managed {
+                agent: member.agent,
+            });
+        }
+        member.automatic = candidate
+            .automatic_sources
+            .iter()
+            .any(|source| source.agent() == member.agent);
         if member.agent == current.coordinator
             && (!member.manager || !member.effective())
         {
             return Err(invalid("协调者须保持有效成员及管理资格"));
         }
-        let current = self.group_mut(group);
-        match current
+        match candidate
             .members
             .iter_mut()
             .find(|item| item.agent == member.agent)
         {
             Some(item) => *item = member,
-            None => current.members.push(member),
+            None => candidate.members.push(member),
         }
-        current.revision = next;
+        candidate.refresh_automatic_members();
+        candidate.validate_automatic()?;
+        candidate.revision = next;
+        *self.group_mut(group) = candidate;
         Ok(())
     }
 
@@ -212,7 +241,14 @@ impl State {
             return Err(Failure::UnknownMember { agent });
         }
         let current = self.group_mut(group);
+        current.preserve_legacy_automatic();
         current.members.retain(|member| member.agent != agent);
+        current
+            .automatic_sources
+            .retain(|source| source.agent() != agent);
+        if !current.automatic_exclusions.contains(&agent) {
+            current.automatic_exclusions.push(agent);
+        }
         for subgroup in &mut current.member_groups {
             subgroup.agents.retain(|item| *item != agent);
         }
@@ -311,12 +347,7 @@ impl State {
                 }
                 Principal::Agent { .. } => {
                     for member in &current.members {
-                        if member.effective()
-                            && member
-                                .interests
-                                .iter()
-                                .any(|interest| text.contains(interest))
-                        {
+                        if current.matches_interests(member, text) {
                             agents.insert(member.agent);
                         }
                     }
