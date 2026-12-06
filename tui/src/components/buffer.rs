@@ -272,6 +272,8 @@ impl BoundBuffer {
         }
         target.content.blocks = document.blocks;
         target.content.scene = None;
+        // 明确替换为正文时退出编辑投影，确保读取与绘制消费同一内容。
+        target.content.pane = None;
         target.content.lines = document.lines;
         target.content.items = document.items;
         target.content.pages = document.pages;

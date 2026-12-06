@@ -1,4 +1,7 @@
-//! 可信用户群命令；仅显式调用时读取快照并打开自有视图。
+//! 可信群命令与受管自有视图；显式打开后随业务事件更新。
+mod live;
+#[cfg(test)]
+mod live_tests;
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
@@ -40,6 +43,7 @@ impl CollaborationCommands {
 struct Handler {
     client: Client,
     buffer: BufferClient,
+    view: tokio::sync::Mutex<live::View>,
 }
 
 enum Request {
@@ -287,14 +291,29 @@ async fn refresh(
     handler: &Handler,
     selected: Option<Id>,
 ) -> composition_compat::Result<Result<()>> {
+    let mut view = handler.view.lock().await;
     let snapshot = match handler.client.snapshot().await {
         Ok(snapshot) => snapshot,
         Err(error) => return Ok(Err(error)),
     };
-    let text = match format_page(&snapshot.collaboration, selected) {
+    let text = match render_snapshot(&snapshot, selected) {
         Ok(text) => text,
         Err(error) => return Ok(Err(error)),
     };
+    let revision = handler.buffer.revision().await?;
+    let revision = handler.buffer.update(revision, text.clone()).await?;
+    handler.buffer.open(true).await?;
+    view.selected = Some(selected);
+    view.revision = Some(revision);
+    view.text = text;
+    Ok(Ok(()))
+}
+
+fn render_snapshot(
+    snapshot: &magumu_orchestration::Snapshot,
+    selected: Option<Id>,
+) -> Result<String> {
+    let text = format_page(&snapshot.collaboration, selected)?;
     let mut page = Page::new();
     let _ = page.write_str(&text);
     for link in snapshot
@@ -324,11 +343,7 @@ async fn refresh(
             break;
         }
     }
-    let text = page.finish();
-    let revision = handler.buffer.revision().await?;
-    handler.buffer.update(revision, text).await?;
-    handler.buffer.open(true).await?;
-    Ok(Ok(()))
+    Ok(page.finish())
 }
 
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
@@ -405,8 +420,10 @@ async fn activate(
     let handler = Rc::new(Handler {
         client: instance.client.clone(),
         buffer,
-    })
-    .export(&executor, owner)?;
+        view: tokio::sync::Mutex::new(live::View::default()),
+    });
+    live::install(handler.clone(), &owner, &executor).await?;
+    let handler = handler.export(&executor, owner)?;
     instance
         .registry
         .register(command(), ObjectRef::new(handler)?)
