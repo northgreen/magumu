@@ -70,6 +70,7 @@ class BuildFreshness:
         self.target = self.target.resolve()
         self.artifacts = self.target / profile
         self.marker = self.target / (".magumu-build-" + profile + ".json")
+        self.metadata = metadata
         self.packages = [
             Path(package["manifest_path"]).resolve().parent
             for package in metadata["packages"]
@@ -97,10 +98,11 @@ class BuildFreshness:
             str(path) + os.sep for path in self.cached_sources
         )
         self.target_prefix = str(self.target) + os.sep
+        self.package_directories = {str(path) for path in self.packages}
 
     def hash_input(self, path):
-        """Cargo缓存由依赖身份覆盖，target内容由产物stat覆盖。"""
-        resolved = str(path.resolve())
+        """输入已解析为绝对路径；Cargo缓存和target由身份及stat覆盖。"""
+        resolved = str(path)
         if resolved.startswith(self.target_prefix):
             return False
         # 前缀集合一次预计算，避免每个输入创建数百组Path父目录。
@@ -162,20 +164,79 @@ class BuildFreshness:
                     p if p.is_absolute() else self.root / p
                     for p in dep_inputs(path)
                 )
+        global_digest, package_digests = self.input_digests(inputs)
         return {
-            "format": 1, "root": str(self.root),
-            "inputs": content_digest(
-                p for p in set(inputs) if self.hash_input(p)
-            ),
+            "format": 2, "root": str(self.root),
+            "global": global_digest, "packages": package_digests,
             "artifacts": signature,
         }
 
-    def matches(self):
+    def input_digests(self, inputs):
+        global_inputs = []
+        package_inputs = {str(path): [] for path in self.packages}
+        for path in {path.resolve() for path in set(inputs)}:
+            if not self.hash_input(path):
+                continue
+            owner = self.input_owner(path)
+            if owner is None:
+                global_inputs.append(path)
+            else:
+                package_inputs[owner].append(path)
+        return content_digest(global_inputs), {
+            package: content_digest(paths)
+            for package, paths in sorted(package_inputs.items())
+        }
+
+    def input_owner(self, path):
+        """按最近manifest目录归属；共享Cargo配置和未知输入整组刷新。"""
+        if path.name in {
+            "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml",
+        } or ".cargo" in path.parts:
+            return None
+        directory = str(path.parent)
+        while directory not in self.package_directories:
+            parent = os.path.dirname(directory)
+            if parent == directory:
+                return None
+            directory = parent
+        return directory
+
+    def refresh_roots(self):
+        """仅同工作树、同产物且共享输入相同时，收窄到内容变化的包。"""
+        current = self.snapshot()
+        previous = self.previous_snapshot()
+        stable = (
+            isinstance(previous, dict)
+            and all(previous.get(key) == current[key] for key in (
+                "format", "root", "global", "artifacts",
+            ))
+            and isinstance(previous.get("packages"), dict)
+            and previous["packages"].keys() == current["packages"].keys()
+        )
+        changed = None if not stable else {
+            package for package, digest in current["packages"].items()
+            if previous["packages"][package] != digest
+        }
+        return sorted({
+            Path(target["src_path"])
+            for package in self.metadata["packages"]
+            if package.get("source") is None
+            and (changed is None or (
+                "manifest_path" in package
+                and str(Path(package["manifest_path"]).resolve().parent) in changed
+            ))
+            for target in package.get("targets", [])
+            if "src_path" in target
+        })
+
+    def previous_snapshot(self):
         try:
-            previous = json.loads(self.marker.read_text(encoding="utf-8"))
+            return json.loads(self.marker.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return False
-        return previous == self.snapshot()
+            return None
+
+    def matches(self):
+        return self.previous_snapshot() == self.snapshot()
 
     def save(self):
         snapshot = self.snapshot()

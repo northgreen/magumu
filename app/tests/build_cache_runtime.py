@@ -18,13 +18,22 @@ def create_workspace(root, marker):
     (root / "Cargo.toml").write_text(
         '[package]\nname="path_probe"\nversion="0.1.0"\n'
         'edition="2024"\n[profile.dev]\ndebug=0\nincremental=true\n'
+        '[workspace]\nmembers=["other"]\n'
     )
+    other = root / "other"
+    (other / "src").mkdir(parents=True)
+    (other / "Cargo.toml").write_text(
+        '[package]\nname="side_probe"\nversion="0.1.0"\nedition="2024"\n'
+    )
+    (other / "src/main.rs").write_text('fn main() { println!("side"); }\n')
+    os.utime(other / "src/main.rs", (1_000_000, 1_000_000))
     specification = {
         "format": 2,
         "build_targets": [
-            {"package": "path_probe", "kind": "bin", "name": "path_probe"}
+            {"package": "path_probe", "kind": "bin", "name": "path_probe"},
+            {"package": "side_probe", "kind": "bin", "name": "side_probe"},
         ],
-        "binaries": ["path_probe"],
+        "binaries": ["path_probe", "side_probe"],
         "modules": [],
         "module_manifests": [],
         "resources": [],
@@ -42,18 +51,39 @@ def replace_source(root, marker):
     os.utime(source, (1_000_000, 1_000_000))
 
 
-def check(root, target, marker, warm=False):
+def check(root, target, marker, warm=False, unchanged_other=False):
     """运行真实二进制，热构建额外断言入口mtime保持原值。"""
     source = root / "src/main.rs"
     before = source.stat().st_mtime_ns
+    other = root / "other/src/main.rs"
+    other_before = other.stat().st_mtime_ns
     build(root, "dev")
     suffix = ".exe" if os.name == "nt" else ""
     actual = subprocess.check_output(
         [str(target / "debug" / ("path_probe" + suffix))], text=True
     ).strip()
     assert actual == marker, (actual, marker)
+    side = subprocess.check_output(
+        [str(target / "debug" / ("side_probe" + suffix))], text=True
+    ).strip()
+    assert side == "side", side
     if warm:
         assert source.stat().st_mtime_ns == before
+    if warm or unchanged_other:
+        assert other.stat().st_mtime_ns == other_before
+
+
+def check_shared_configuration(root, target, marker):
+    sources = [root / "src/main.rs", root / "other/src/main.rs"]
+    before = [source.stat().st_mtime_ns for source in sources]
+    config = root / ".cargo/config.toml"
+    config.parent.mkdir()
+    config.write_text("[build]\njobs=1\n")
+    check(root, target, marker)
+    assert all(
+        source.stat().st_mtime_ns > timestamp
+        for source, timestamp in zip(sources, before)
+    )
 
 
 def main():
@@ -73,8 +103,9 @@ def main():
             check(roots[1], target, markers[1])
             check(roots[0], target, markers[0])
             replace_source(roots[0], markers[2])
-            check(roots[0], target, markers[2])
+            check(roots[0], target, markers[2], unchanged_other=True)
             check(roots[0], target, markers[2], warm=True)
+            check_shared_configuration(roots[0], target, markers[2])
             replace_source(roots[1], markers[3])
             (roots[1] / "src/main.rs").touch()
             subprocess.run(
@@ -87,7 +118,7 @@ def main():
                 os.environ.pop("CARGO_TARGET_DIR", None)
             else:
                 os.environ["CARGO_TARGET_DIR"] = previous
-    print("PASS: 工作区回切、旧mtime、外部Cargo与热缓存")
+    print("PASS: 双包选择刷新、共享配置、工作区回切、旧mtime、外部Cargo与热缓存")
 
 
 if __name__ == "__main__":

@@ -284,12 +284,8 @@ def build(root, profile, module_names=None):
     commands = build_commands(specification, profile, metadata)
     freshness = BuildFreshness(root, profile_directory(profile), metadata)
     with freshness.lock():
-        if not freshness.matches():
-            for package in metadata["packages"]:
-                if package.get("source") is not None:
-                    continue
-                for target in package["targets"]:
-                    Path(target["src_path"]).touch()
+        for source in freshness.refresh_roots():
+            source.touch()
         for command in commands:
             subprocess.run(command, cwd=root, check=True)
         freshness.save()

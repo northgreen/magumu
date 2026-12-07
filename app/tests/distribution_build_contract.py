@@ -439,6 +439,119 @@ class BuildSpecification(unittest.TestCase):
 
 
 class FreshnessContract(unittest.TestCase):
+    def local_packages(self, root, names=("a", "b")):
+        packages = []
+        for name in names:
+            directory = root / name
+            directory.mkdir(parents=True, exist_ok=True)
+            manifest = directory / "Cargo.toml"
+            manifest.write_text(name)
+            source = directory / "main.rs"
+            source.write_text(name)
+            packages.append({
+                "source": None, "manifest_path": str(manifest),
+                "targets": [{"name": name, "src_path": str(source)}],
+            })
+        return {"packages": packages}
+
+    def test_package_content_change_selects_only_its_target_roots(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            metadata = self.local_packages(root)
+            state = BuildFreshness(root, "debug", metadata)
+            state.save()
+            self.assertEqual(state.refresh_roots(), [])
+            source = root / "a/main.rs"
+            before = source.stat().st_mtime_ns
+            source.write_text("edited with old mtime")
+            os.utime(source, ns=(before, before))
+            self.assertEqual(state.refresh_roots(), [source])
+            self.assertEqual(state.snapshot()["format"], 2)
+            (root / "a/new-input.txt").write_text("added")
+            self.assertEqual(state.refresh_roots(), [source])
+            source.unlink()
+            self.assertEqual(state.refresh_roots(), [source])
+
+    def test_shared_inputs_and_package_set_changes_select_all_roots(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            metadata = self.local_packages(root)
+            state = BuildFreshness(root, "debug", metadata)
+            expected = [root / name / "main.rs" for name in ("a", "b")]
+            for relative in (
+                "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
+                "rust-toolchain.toml", "unknown-include.txt", "a/Cargo.toml",
+            ):
+                state.save()
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("changed shared input")
+                self.assertEqual(state.refresh_roots(), expected, relative)
+            state.save()
+            expanded = copy.deepcopy(metadata)
+            expanded["packages"] += self.local_packages(root, ("c",))["packages"]
+            added = BuildFreshness(root, "debug", expanded)
+            self.assertEqual(added.refresh_roots(), [*expected, root / "c/main.rs"])
+            added.save()
+            self.assertEqual(state.refresh_roots(), expected)
+
+    def test_unknown_external_input_and_artifact_changes_select_all_roots(self):
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            root = base / "workspace"
+            metadata = self.local_packages(root)
+            state = BuildFreshness(root, "debug", metadata)
+            state.artifacts.mkdir(parents=True)
+            included = base / "external.txt"
+            included.write_text("original")
+            (state.artifacts / "a.d").write_text(f"a: {included}\n")
+            expected = [root / name / "main.rs" for name in ("a", "b")]
+            state.save()
+            included.write_text("changed")
+            self.assertEqual(state.refresh_roots(), expected)
+            state.save()
+            (state.artifacts / "a").write_text("external Cargo output")
+            self.assertEqual(state.refresh_roots(), expected)
+            state.save()
+            other = base / "other"
+            other_metadata = self.local_packages(other)
+            other_metadata["target_directory"] = str(state.target)
+            self.assertEqual(
+                BuildFreshness(other, "debug", other_metadata).refresh_roots(),
+                [other / name / "main.rs" for name in ("a", "b")],
+            )
+            for malformed in ("null", "[]", '{"format":1}', "broken"):
+                state.marker.write_text(malformed)
+                self.assertEqual(state.refresh_roots(), expected)
+
+    def test_incremental_outputs_are_excluded_and_dep_inputs_deduplicated(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            metadata = self.local_packages(root)
+            state = BuildFreshness(root, "debug", metadata)
+            state.artifacts.mkdir(parents=True)
+            source = root / "a/main.rs"
+            for name in ("a.d", "a-0123456789abcdef.d"):
+                (state.artifacts / name).write_text(
+                    f"a: {source} {source}\n"
+                )
+            incremental = state.artifacts / "incremental"
+            incremental.mkdir()
+            (incremental / "cache.d").write_text("broken dep-info")
+            state.save()
+            (incremental / "cache.d").write_text("changed intermediate output")
+            self.assertEqual(state.refresh_roots(), [])
+            hashed = []
+
+            def capture(inputs):
+                hashed.extend(inputs)
+                return "captured"
+
+            with patch("distribution_freshness.content_digest", capture):
+                state.snapshot()
+            self.assertEqual(hashed.count(source), 1)
+            self.assertNotIn(incremental / "cache.d", hashed)
+
     def test_cached_and_generated_inputs_use_cargo_identity_and_stat(self):
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
@@ -610,7 +723,9 @@ with state.lock():
                 (root / "modified.rs").write_text("new input")
                 marker = root / "target/.magumu-build-debug.json"
                 previous = marker.read_bytes()
-                run.side_effect = subprocess.CalledProcessError(17, ["cargo"])
+                run.side_effect = [None] * (
+                    len(build_commands(specification, "dev", metadata)) - 1
+                ) + [subprocess.CalledProcessError(17, ["cargo"])]
                 with self.assertRaises(subprocess.CalledProcessError):
                     build(root, "dev")
                 self.assertEqual(marker.read_bytes(), previous)
