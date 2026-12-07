@@ -90,7 +90,7 @@ async fn check_kernel() {
     assert(jit==nil and os==nil and io==nil)
     c:call('test.sink/v1','child-start')
     return function(cleanup)cleanup:call('test.sink/v1','child-stop')end
-   end]=],{'test.sink/v1'},{})
+   end]=],{{target='test.sink/v1',presence='Required'}},{})
    ctx:call('test.sink/v1','wait-child');ctx:retire(child)
    local task=k:task(function(value,caller)caller:call('test.sink/v1','task');return value end,'task-value')
    assert(task:result()=='task-value')

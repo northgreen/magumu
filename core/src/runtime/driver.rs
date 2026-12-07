@@ -66,7 +66,8 @@ impl Work {
             | Command::Providers(..)
             | Command::Provider(..)
             | Command::Snapshot(_)
-            | Command::ServiceOwner(..) => Self::Read,
+            | Command::ServiceOwner(..)
+            | Command::OptionalServiceOwner(..) => Self::Read,
             Command::Pin(who, ..)
             | Command::Unpin(who)
             | Command::Call { who, .. } => Self::Owner(who.fiber),

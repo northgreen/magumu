@@ -5,6 +5,7 @@
 //! 不是安全沙箱。独立 cdylib 的显式 Kernel 代理实现在 portable 模块
 mod object;
 pub mod portable;
+mod requirements;
 mod value;
 use composition_compat::{
     Backend, ComponentValue, Definition, Effect, Endpoint, Error, GuestContext,
@@ -272,7 +273,7 @@ impl UserData for LuaContext {
              (name, source, inject, provide, view): (
                 String,
                 String,
-                Vec<String>,
+                mlua::Table,
                 Vec<String>,
                 Option<mlua::AnyUserData>,
             )| async move {
@@ -284,7 +285,7 @@ impl UserData for LuaContext {
                     name,
                     source,
                     backend: "lua".into(),
-                    inject,
+                    inject: requirements::parse(inject)?,
                     provide,
                 };
                 let budget =
@@ -392,6 +393,22 @@ impl UserData for LuaContext {
                     .await
                     .map_err(mlua::Error::external)?;
                 value::to_lua(&lua, Value::Object(object), &this, 0)
+            },
+        );
+        methods.add_async_method(
+            "optional",
+            |lua, this, name: String| async move {
+                let object = this
+                    .context
+                    .require_optional_object(&name)
+                    .await
+                    .map_err(mlua::Error::external)?;
+                match object {
+                    Some(object) => {
+                        value::to_lua(&lua, Value::Object(object), &this, 0)
+                    }
+                    None => Ok(mlua::Value::Nil),
+                }
             },
         );
         methods.add_method("capability", |lua, this, name: String| {

@@ -67,7 +67,7 @@ pub fn generate(parts: Parts<'_>) -> TokenStream {
                 provided: Vec<::composition_compat::Contract>,
                 context: ::composition_compat::portable::CallContext,
                 dependencies: Vec<
-                    ::composition_compat::portable::ServiceObject
+                    Option<::composition_compat::portable::ServiceObject>
                 >,
                 (#(#parameters,)*): (#(#parameter_types,)*),
             ) -> ::composition_compat::Result<

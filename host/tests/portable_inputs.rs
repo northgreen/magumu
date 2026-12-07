@@ -55,7 +55,7 @@ async fn preparation_rejects_capability_inputs_and_mismatched_grants() {
                 .publish(std::rc::Rc::new(Input { value: Value::Null }))
                 .unwrap();
             assert!(matches!(
-                prepared.activate(context.clone(), vec![object]).await,
+                prepared.activate(context.clone(), vec![Some(object)]).await,
                 Err(Error::InvalidDefinition(_))
             ));
             let mut missing_method = Input::contract();

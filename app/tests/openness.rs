@@ -546,7 +546,9 @@ async fn check_gated_journal(fail_import: bool) {
             Authority::contract("journal"),
         ],
     );
-    definition.requires = vec![GateControl::contract()];
+    definition.requires = vec![composition_compat::Requirement::required(
+        GateControl::contract(),
+    )];
     let revision = graph.define(0, definition).await.unwrap().unwrap();
     let candidate = graph
         .prepare(

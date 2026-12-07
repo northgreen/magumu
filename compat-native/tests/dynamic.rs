@@ -20,7 +20,7 @@ fn definition(
         name: name.into(),
         backend: "native-dynamic".into(),
         source: String::new(),
-        inject,
+        inject: inject.into_iter().map(Into::into).collect(),
         provide,
     }
 }

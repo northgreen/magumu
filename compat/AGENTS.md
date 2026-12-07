@@ -144,3 +144,12 @@ ForeignActivation读取continue分支后保存下一Endpoint并返回Step::Conti
 COMPONENTS中的摘录明确标记text并链接可执行example，不用ignore隐藏未定义上下文
 
 用户双部署指南位于`../doc/compat/PORTABLE.org`；Rustdoc类型示例位于`src/portable_examples.rs`，普通示例和compile_fail继续参与`cargo test --doc`。
+# 原生可选合同
+
+Requirement<T> 统一声明目标与 Presence，重复身份保留首次槽位且必需优先。
+Definition 为 v3，AssemblyDefinition/AssemblyInstance 为 v2，
+ComponentFactory/ComponentModule 为 v2，Kernel 上下文对象族为 v3。
+宏的 Option<Client> 使用 Dependency::resolve_optional；缺席只读取
+本代次已提交结果，撤权、策略、过期和指纹错误继续返回。
+portable 依赖为 Vec<Option<ServiceObject>>，缺席保留原槽位，
+必需空槽及错误指纹拒绝。C ABI 通用函数表保持 v2。

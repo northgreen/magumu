@@ -44,6 +44,12 @@ pub(crate) enum Command {
     Shutdown(Reply<Snapshot>),
     Pin(BindingId, bool, Reply<crate::CallLease>),
     ServiceOwner(BindingId, ErasedKey, bool, Reply<crate::ActivationOwner>),
+    OptionalServiceOwner(
+        BindingId,
+        ErasedKey,
+        bool,
+        Reply<Option<crate::ActivationOwner>>,
+    ),
     Unpin(BindingId),
     Provide(BindingId, ErasedKey, Value, Reply<()>),
     Withdraw(BindingId, ErasedKey, Reply<()>),

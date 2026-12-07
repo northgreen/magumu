@@ -102,8 +102,12 @@ impl FieldParts {
                 ::composition_config::protocol::ConfigurationBinderClient
             >::at(#identity)?;
         });
-        self.dependencies
-            .push(quote! { #binding.contract().clone() });
+        self.dependencies.push(quote! {
+            ::composition_compat::Requirement {
+                target: #binding.contract().clone(),
+                presence: ::composition_compat::Presence::Required,
+            }
+        });
         self.parameters.push(quote! { #binding });
         self.parameter_types.push(quote! {
             ::composition_compat::Dependency<
@@ -186,7 +190,12 @@ impl FieldParts {
             "inject只接受一个identity表达式",
         )?;
         let name = field.ident.as_ref().unwrap();
-        let ty = &field.ty;
+        let (ty, optional) = injection_type(&field.ty)?;
+        let presence = if optional {
+            quote! { ::composition_compat::Presence::Optional }
+        } else {
+            quote! { ::composition_compat::Presence::Required }
+        };
         let binding = format_ident!("__dependency_{index}");
         let resolved = format_ident!("__resolved_dependency_{index}");
         let create = match identity {
@@ -197,26 +206,66 @@ impl FieldParts {
         };
         // identity仅在prepare求值；声明和后续resolve共用此绑定。
         self.bindings.push(quote! { let #binding = #create; });
-        self.dependencies
-            .push(quote! { #binding.contract().clone() });
+        self.dependencies.push(quote! {
+            ::composition_compat::Requirement {
+                target: #binding.contract().clone(),
+                presence: #presence,
+            }
+        });
         self.parameters.push(quote! { #binding });
         self.parameter_types.push(quote! {
             ::composition_compat::Dependency<#ty>
         });
         self.arguments.push(quote! { #binding.clone() });
         self.resolve.push(if portable {
+            let helper = if optional {
+                format_ident!("optional_dependency")
+            } else {
+                format_ident!("dependency")
+            };
             quote! {
                 let #resolved =
-                    ::composition_compat::portable::assembly::dependency::<#ty>(
+                    ::composition_compat::portable::assembly::#helper::<#ty>(
                         &dependencies, context.clone(), #binding.contract(),
                     )?;
             }
+        } else if optional {
+            quote! { let #resolved = #binding.resolve_optional(&owner).await?; }
         } else {
             quote! { let #resolved = #binding.resolve(&owner).await?; }
         });
         self.construct.push(quote! { #name: #resolved });
         Ok(())
     }
+}
+
+fn injection_type(ty: &syn::Type) -> syn::Result<(&syn::Type, bool)> {
+    let syn::Type::Path(path) = ty else {
+        return Ok((ty, false));
+    };
+    let Some(segment) = path.path.segments.last() else {
+        return Ok((ty, false));
+    };
+    if segment.ident != "Option" {
+        return Ok((ty, false));
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
+    else {
+        return Err(syn::Error::new_spanned(ty, "inject需要Option<Client>"));
+    };
+    if arguments.args.len() != 1 {
+        return Err(syn::Error::new_spanned(ty, "inject需要Option<Client>"));
+    }
+    let syn::GenericArgument::Type(inner) = &arguments.args[0] else {
+        return Err(syn::Error::new_spanned(ty, "inject需要Option<Client>"));
+    };
+    if injection_type(inner)?.1 {
+        return Err(syn::Error::new_spanned(
+            ty,
+            "inject只接受一层Option<Client>",
+        ));
+    }
+    Ok((inner, true))
 }
 
 /// config字段只接受明确的ConfigRef<T>，不猜测别名或容器内部语义。

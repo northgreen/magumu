@@ -59,7 +59,7 @@ async fn exercise() {
     let definition = composition_compat::Definition {
         name: "lua-config-consumer".into(),
         backend: "lua".into(),
-        inject: vec![ConfigurationBinder::interface_id().key()],
+        inject: vec![ConfigurationBinder::interface_id().key().into()],
         provide: vec![],
         source: r#"return function(ctx)
             local binder = ctx:require('configuration.binder/v1')

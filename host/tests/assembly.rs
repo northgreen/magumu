@@ -57,7 +57,7 @@ async fn verify_reactivation() {
         Consumer::prepare(ConsumerInputs { suffix: "!".into() }).unwrap();
     assert_eq!(prepared.dependencies().len(), 1);
     assert_eq!(
-        prepared.dependencies()[0].interface.key(),
+        prepared.dependencies()[0].target.interface.key(),
         "assembly.echo/v1"
     );
     let consumer = app
@@ -258,7 +258,16 @@ fn conflicting_dependencies_and_duplicate_exports_are_rejected_before_mount() {
         composition_compat::Shape::Bool;
     let result = composition_host::PreparedAssembly::new(
         vec![Consumer::contract()],
-        vec![good.clone(), bad],
+        vec![
+            composition_compat::Requirement {
+                target: good.clone(),
+                presence: composition_compat::Presence::Optional,
+            },
+            composition_compat::Requirement {
+                target: bad,
+                presence: composition_compat::Presence::Required,
+            },
+        ],
         |_, _| Box::pin(async { Ok(vec![]) }),
     );
     assert!(matches!(

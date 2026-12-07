@@ -41,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         name: "script".into(),
                         backend: "lua".into(),
                         source,
-                        inject: vec![name],
+                        inject: vec![name.into()],
                         provide: vec![],
                     })?,
                     View::default(),

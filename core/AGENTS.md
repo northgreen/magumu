@@ -106,3 +106,12 @@ cargo run -p core --example example
 通过 Notify、通道或 Barrier 建立测试顺序。超时只限制观察，不能根据等待时间推断清理完成。早期测试保持内存执行，不引入外部服务。模型等价测试仅在有限、无环、无失败且提供完整的假设下成立
 
 不提交 `target/` 或会话本地 `.pi/` 状态。保持本契约、面向用户的 API 文档和实现一致
+# 原生可选依赖
+
+ComponentSpec 的 inject_optional/inject_optional_service 声明可选槽。
+缺席冻结为空绑定，提供者出现、撤销或换代沿原清理和排空链重新激活。
+同键声明必需优先。目标比较包含空绑定，清理读取旧 committed。
+optional_service_owner 在同一协调器步骤校验代次、View 及声明策略；
+仅 OptionalDependencyMissing 表示合法缺席，其他错误原样保留。
+可选环稳定报告 DependencyCycle；状态区分 required/optional，
+dependencies 只记录实际提供者。回归为 tests/optional*.rs。

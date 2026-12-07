@@ -5,8 +5,12 @@ use std::collections::BTreeMap;
 // 私有镜像只负责派生映射；公开领域类型保持原API与Serde外部格式。
 macro_rules! record {
     ($dto:ident, $domain:ident, $name:literal, {$($field:ident: $ty:ty),* $(,)?}) => {
+        record!($dto, $domain, $name, 2, {$($field: $ty),*});
+    };
+    ($dto:ident, $domain:ident, $name:literal, $version:literal,
+        {$($field:ident: $ty:ty),* $(,)?}) => {
         #[derive(ComponentValue)]
-        #[component_value(name = $name, version = 2)]
+        #[component_value(name = $name, version = $version)]
         struct $dto { $($field: $ty),* }
         impl ComponentValue for $domain {
             fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
@@ -37,11 +41,11 @@ record!(ContractDto, Contract, "composition.contract", {
     types: BTreeMap<String, Shape>,
     methods: BTreeMap<String, Method>,
 });
-record!(DefinitionDto, Definition, "composition.definition", {
+record!(DefinitionDto, Definition, "composition.definition", 3, {
     name: String,
     backend: String,
     source: String,
-    inject: Vec<String>,
+    inject: Vec<Requirement<String>>,
     provide: Vec<String>,
 });
 

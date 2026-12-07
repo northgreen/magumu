@@ -22,6 +22,8 @@ pub enum Error {
     UndeclaredAccess(&'static str),
     /// 依赖当前不可用于该调用
     InactiveAccess(&'static str),
+    /// 本代次已提交的可选依赖没有提供者；后续出现需等待重新激活
+    OptionalDependencyMissing(&'static str),
     /// 上下文或租约签发者的激活代次已失效
     StaleActivation,
     /// 获取开始前目标依赖已经变化

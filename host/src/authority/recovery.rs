@@ -99,7 +99,14 @@ impl Authority {
             .collect::<Vec<_>>();
         let dependencies = dependencies
             .iter()
-            .map(|name| app.interfaces().describe(name))
+            .map(|name| {
+                app.interfaces().describe(name).map(|target| {
+                    composition_compat::Requirement {
+                        target,
+                        presence: composition_compat::Presence::Required,
+                    }
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         let authority = self.clone();
         let assembly = crate::PreparedAssembly::new(

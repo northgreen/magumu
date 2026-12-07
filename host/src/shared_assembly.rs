@@ -1,8 +1,8 @@
 //! 同源Rust装配与完整模块工厂的宿主适配，始终使用Application原目录和core树
 use crate::{Application, ComponentAssembly, PreparedAssembly};
 use composition_compat::{
-    Effect, Error, GuestContext, LocalExecutor, LocalFuture, Object, Result,
-    Value,
+    Effect, Error, GuestContext, LocalExecutor, LocalFuture, Object, Presence,
+    Result, Value,
     assembly::AssemblyDefinition,
     portable::{
         CallContext, ServiceObject,
@@ -54,14 +54,26 @@ async fn activate_local(
 async fn resolve_dependencies(
     owner: &GuestContext,
     definition: &AssemblyDefinition,
-) -> Result<Vec<ServiceObject>> {
+) -> Result<Vec<Option<ServiceObject>>> {
     let mut objects = Vec::new();
-    for contract in &definition.requires {
-        let object = owner.require_object(&contract.interface.key()).await?;
-        if object.fingerprint() != contract.fingerprint()? {
+    for dependency in &definition.requires {
+        let contract = &dependency.target;
+        let object = match dependency.presence {
+            Presence::Required => {
+                Some(owner.require_object(&contract.interface.key()).await?)
+            }
+            Presence::Optional => {
+                owner
+                    .require_optional_object(&contract.interface.key())
+                    .await?
+            }
+        };
+        if let Some(object) = &object
+            && object.fingerprint() != contract.fingerprint()?
+        {
             return Err(Error::ContractMismatch(contract.interface.key()));
         }
-        objects.push(ServiceObject::from(object));
+        objects.push(object.map(ServiceObject::from));
     }
     Ok(objects)
 }
@@ -159,7 +171,7 @@ async fn activate_remote(
     let dependencies = resolve_dependencies(&owner, &definition).await?;
     let args = dependencies
         .into_iter()
-        .map(ServiceObject::into_value)
+        .map(|object| object.map(ServiceObject::into_value))
         .collect();
     let output = factory.in_context(owner.clone()).activate(args).await?;
     let output =
@@ -183,12 +195,17 @@ fn check_child(
     {
         return Err(Error::InvalidDefinition("子工厂形状与声明不匹配".into()));
     }
-    for (a, b) in actual
-        .requires
-        .iter()
-        .chain(&actual.provides)
-        .zip(expected.requires.iter().chain(&expected.provides))
-    {
+    for (a, b) in actual.requires.iter().zip(&expected.requires) {
+        if a.presence != b.presence {
+            return Err(Error::InvalidDefinition(
+                "子工厂依赖presence与声明不匹配".into(),
+            ));
+        }
+        if a.target.fingerprint()? != b.target.fingerprint()? {
+            return Err(Error::ContractMismatch(b.target.interface.key()));
+        }
+    }
+    for (a, b) in actual.provides.iter().zip(&expected.provides) {
         if a.fingerprint()? != b.fingerprint()? {
             return Err(Error::ContractMismatch(b.interface.key()));
         }
@@ -312,6 +329,26 @@ mod tests {
         changed.children[0].definition.factory.backend = "lua".into();
         assert!(matches!(
             check_child(&changed, &expected),
+            Err(Error::InvalidDefinition(_))
+        ));
+    }
+
+    #[test]
+    fn dependency_presence_is_part_of_the_frozen_child_tree() {
+        let mut contract = definition(Vec::new());
+        let target =
+            composition_compat::Dependency::<ComponentModuleClient>::new()
+                .unwrap()
+                .contract()
+                .clone();
+        contract
+            .requires
+            .push(composition_compat::Requirement::optional(target));
+        let expected = definition(vec![child(contract)]);
+        let mut actual = expected.clone();
+        actual.children[0].definition.requires[0].presence = Presence::Required;
+        assert!(matches!(
+            check_child(&actual, &expected),
             Err(Error::InvalidDefinition(_))
         ));
     }

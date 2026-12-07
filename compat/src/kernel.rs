@@ -14,7 +14,7 @@ fn id(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "composition".into(),
         name: name.into(),
-        major: 2,
+        major: 3,
     }
 }
 fn contract(name: &str, methods: Vec<(&str, Vec<Shape>, Shape)>) -> Contract {
@@ -82,6 +82,7 @@ impl Kernel {
                     Shape::Ref("composition.contract/v2".into()),
                 ),
                 ("require", vec![Shape::String], Shape::Dynamic),
+                ("get_optional", vec![Shape::String], Shape::Dynamic),
                 ("capability", vec![Shape::String], Shape::Dynamic),
                 ("call", vec![Shape::String, Shape::Dynamic], Shape::Dynamic),
                 (
@@ -168,6 +169,12 @@ impl Kernel {
             "require" => Ok(Effect::read(Value::Object(
                 ctx.require_object(&string(args.remove(0))?).await?,
             ))),
+            "get_optional" => Ok(Effect::read(
+                ctx.require_optional_object(&string(args.remove(0))?)
+                    .await?
+                    .map(Value::Object)
+                    .unwrap_or(Value::Null),
+            )),
             "capability" => Ok(Effect::read(Value::Object(
                 ctx.interfaces().capability(&string(args.remove(0))?)?,
             ))),
@@ -283,7 +290,7 @@ impl Kernel {
                 ),
                 (
                     "spawn",
-                    vec![Shape::Ref("composition.definition/v2".into())],
+                    vec![Shape::Ref("composition.definition/v3".into())],
                     Shape::Object(id("fiber")),
                 ),
                 ("update", vec![Shape::String, Shape::Dynamic], Shape::Null),

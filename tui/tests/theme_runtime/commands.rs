@@ -270,7 +270,7 @@ fn official_module_declares_the_host_registry() {
     let definition = prepared.definition();
     assert_eq!(definition.requires.len(), 1);
     assert_eq!(
-        definition.requires[0].fingerprint().unwrap(),
+        definition.requires[0].target.fingerprint().unwrap(),
         ThemeRegistry::contract().fingerprint().unwrap()
     );
     assert!(definition.types.contains_key(INPUTS));

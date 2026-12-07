@@ -64,7 +64,7 @@ impl State {
     }
     pub fn resolve(&self, id: FiberId) -> Option<Committed> {
         let f = &self.fibers[&id];
-        if f.retired || f.error.is_some() {
+        if f.retired || f.error.is_some() || self.optional_cycle(id) {
             return None;
         }
         f.component
@@ -72,53 +72,77 @@ impl State {
             .inject
             .keys()
             .map(|key| {
-                let slot = Slot(*key, f.view.realm(*key));
-                let provider = *self.reservations.get(&slot)?;
-                let source = &self.fibers[&provider];
-                if source.state != FiberState::Active {
+                let binding = self.resolve_binding(f, *key);
+                if binding.is_none() && !f.component.spec.optional.contains(key)
+                {
                     return None;
                 }
-                Some((
-                    *key,
-                    Binding {
-                        id: source.identity(provider),
-                        value: source
-                            .bindings
-                            .get(&Slot(*key, source.view.realm(*key)))?
-                            .clone(),
-                    },
-                ))
+                Some((*key, binding))
             })
             .collect()
     }
     pub fn target(&self, id: FiberId) -> Target {
-        self.resolve(id)
-            .map(|v| v.into_iter().map(|(k, b)| (k, b.id)).collect())
+        let fiber = &self.fibers[&id];
+        if fiber.retired || fiber.error.is_some() || self.optional_cycle(id) {
+            return None;
+        }
+        fiber
+            .component
+            .spec
+            .inject
+            .keys()
+            .map(|key| {
+                let identity =
+                    self.resolve_source(fiber, *key).map(|(id, _)| id);
+                if identity.is_none()
+                    && !fiber.component.spec.optional.contains(key)
+                {
+                    return None;
+                }
+                Some((*key, identity))
+            })
+            .collect()
+    }
+    fn resolve_source(
+        &self,
+        fiber: &Fiber,
+        key: ErasedKey,
+    ) -> Option<(BindingId, &Value)> {
+        let provider =
+            *self.reservations.get(&Slot(key, fiber.view.realm(key)))?;
+        let source = &self.fibers[&provider];
+        if source.retired || source.state != FiberState::Active {
+            return None;
+        }
+        Some((
+            source.identity(provider),
+            source.bindings.get(&Slot(key, source.view.realm(key)))?,
+        ))
+    }
+    fn resolve_binding(
+        &self,
+        fiber: &Fiber,
+        key: ErasedKey,
+    ) -> Option<Binding> {
+        let (id, value) = self.resolve_source(fiber, key)?;
+        Some(Binding {
+            id,
+            value: value.clone(),
+        })
     }
     /// 实时扫描原服务槽及Active身份；未变化时保留原目标，避免每次驱动分配两张表。
     pub fn target_is_current(&self, id: FiberId) -> bool {
         let fiber = &self.fibers[&id];
-        if fiber.retired || fiber.error.is_some() {
+        if fiber.retired || fiber.error.is_some() || self.optional_cycle(id) {
             return fiber.target.is_none();
         }
         let mut resolved = 0;
         for key in fiber.component.spec.inject.keys() {
-            let slot = Slot(*key, fiber.view.realm(*key));
-            let source = self.reservations.get(&slot).and_then(|id| {
-                self.fibers
-                    .get(id)
-                    .filter(|source| {
-                        source.state == FiberState::Active
-                            && source.bindings.contains_key(&Slot(
-                                *key,
-                                source.view.realm(*key),
-                            ))
-                    })
-                    .map(|source| source.identity(*id))
-            });
-            let Some(source) = source else {
+            let source = self.resolve_source(fiber, *key).map(|(id, _)| id);
+            if source.is_none() && !fiber.component.spec.optional.contains(key)
+            {
                 return fiber.target.is_none();
-            };
+            }
             if fiber.target.as_ref().and_then(|target| target.get(key))
                 == Some(&source)
             {
@@ -137,7 +161,7 @@ impl State {
             .filter_map(|(other, f)| {
                 (*other != id
                     && f.installed()
-                    && f.committed.values().any(|b| b.id.fiber == id))
+                    && f.committed.values().flatten().any(|b| b.id.fiber == id))
                 .then_some(*other)
             })
             .collect()
@@ -147,20 +171,17 @@ impl State {
         who: BindingId,
         key: ErasedKey,
     ) -> Result<(Value, Option<Policy>)> {
-        let original = self.fiber(who)?;
-        let outer = original.view.policy(key)?;
+        let policy = self.access_policy(who, key)?;
         let mut id = who.fiber;
         loop {
             let f = &self.fibers[&id];
-            if let Some(metadata) = f.component.spec.inject.get(&key) {
+            if f.component.spec.inject.contains_key(&key) {
                 let binding = f
                     .committed
                     .get(&key)
-                    .ok_or(Error::InactiveAccess(key.name))?;
-                let policy = match (metadata.clone(), outer) {
-                    (Some(a), Some(b)) => Some(a.combine(&b)?),
-                    (a, b) => a.or(b),
-                };
+                    .ok_or(Error::InactiveAccess(key.name))?
+                    .as_ref()
+                    .ok_or(Error::OptionalDependencyMissing(key.name))?;
                 return Ok((binding.value.clone(), policy));
             }
             if f.component.spec.provide.contains(&key) {
@@ -169,9 +190,42 @@ impl State {
                     .get(&Slot(key, f.view.realm(key)))
                     .cloned()
                     .ok_or(Error::InactiveAccess(key.name))?;
-                return Ok((value, outer));
+                return Ok((value, policy));
             }
             id = f.parent.ok_or(Error::UndeclaredAccess(key.name))?;
+        }
+    }
+    fn access_policy(
+        &self,
+        who: BindingId,
+        key: ErasedKey,
+    ) -> Result<Option<Policy>> {
+        let outer = self.fiber(who)?.view.policy(key)?;
+        let mut id = who.fiber;
+        loop {
+            let fiber = &self.fibers[&id];
+            if let Some(metadata) = fiber.component.spec.inject.get(&key) {
+                return match (metadata.clone(), outer) {
+                    (Some(a), Some(b)) => a.combine(&b).map(Some),
+                    (a, b) => Ok(a.or(b)),
+                };
+            }
+            if fiber.component.spec.provide.contains(&key) {
+                return Ok(outer);
+            }
+            id = fiber.parent.ok_or(Error::UndeclaredAccess(key.name))?;
+        }
+    }
+    pub fn optional_service_owner(
+        &self,
+        who: BindingId,
+        key: ErasedKey,
+    ) -> Result<Option<BindingId>> {
+        self.access_policy(who, key)?;
+        match self.service_owner(who, key) {
+            Ok(owner) => Ok(Some(owner)),
+            Err(Error::OptionalDependencyMissing(_)) => Ok(None),
+            Err(error) => Err(error),
         }
     }
     pub fn service_owner(
@@ -187,8 +241,10 @@ impl State {
                 return f
                     .committed
                     .get(&key)
+                    .ok_or(Error::InactiveAccess(key.name))?
+                    .as_ref()
                     .map(|b| b.id)
-                    .ok_or(Error::InactiveAccess(key.name));
+                    .ok_or(Error::OptionalDependencyMissing(key.name));
             }
             if f.component.spec.provide.contains(&key) {
                 if !f.bindings.contains_key(&Slot(key, f.view.realm(key))) {
@@ -209,6 +265,7 @@ impl State {
                 self.reservations
                     .get(&Slot(*key, f.view.realm(*key)))
                     .copied()
+                    .filter(|provider| !self.fibers[provider].retired)
             })
             .collect()
     }
@@ -221,6 +278,10 @@ impl State {
             }
         }
         seen
+    }
+    fn optional_cycle(&self, id: FiberId) -> bool {
+        !self.fibers[&id].component.spec.optional.is_empty()
+            && !self.cycle(id).is_empty()
     }
     /// 相互可达节点恰为此实例所在强连通分量，仅用于阻塞诊断
     pub fn cycle(&self, id: FiberId) -> Vec<FiberId> {
@@ -268,6 +329,7 @@ impl State {
                 .spec
                 .inject
                 .keys()
+                .filter(|key| !f.component.spec.optional.contains(key))
                 .filter(|key| {
                     let slot = Slot(**key, f.view.realm(**key));
                     self.reservations
@@ -293,6 +355,14 @@ impl State {
                 .spec
                 .inject
                 .keys()
+                .filter(|key| !f.component.spec.optional.contains(key))
+                .map(|key| crate::ServiceKey(*key))
+                .collect(),
+            optional: f
+                .component
+                .spec
+                .optional
+                .iter()
                 .map(|key| crate::ServiceKey(*key))
                 .collect(),
             provided: f
@@ -305,7 +375,11 @@ impl State {
             dependencies: f
                 .committed
                 .iter()
-                .map(|(key, binding)| (crate::ServiceKey(*key), binding.id))
+                .filter_map(|(key, binding)| {
+                    binding
+                        .as_ref()
+                        .map(|binding| (crate::ServiceKey(*key), binding.id))
+                })
                 .collect(),
             id,
             name: f.component.name.clone(),
@@ -316,7 +390,7 @@ impl State {
             committed: f
                 .committed
                 .iter()
-                .map(|(k, b)| (k.name, b.id))
+                .filter_map(|(k, b)| b.as_ref().map(|b| (k.name, b.id)))
                 .collect(),
             pending_effects: f.receipts.len(),
             failed_effect: f.failed_effect.clone(),

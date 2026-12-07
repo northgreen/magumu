@@ -97,6 +97,7 @@ impl LuaTools {
             .iter()
             .map(|fiber| ComponentStatus {
                 requires: fiber.required.iter().map(|key| name(*key)).collect(),
+                optional: fiber.optional.iter().map(|key| name(*key)).collect(),
                 provides: fiber.provided.iter().map(|key| name(*key)).collect(),
                 id: format!("{:?}", fiber.id),
                 parent: fiber.parent.map(|parent| format!("{parent:?}")),

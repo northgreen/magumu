@@ -185,8 +185,10 @@ identity_field!(
     crate::agent_creation::CreatedAgentGrant,
     crate::agent_creation::DedicatedRole
 );
-wire_struct!(component_status, ComponentStatus, "agent.component_status", {
-    requires: Vec<String>, provides: Vec<String>, id: String,
+wire_struct!(component_status, ComponentStatus,
+    "agent.component_status", version = 2, {
+    requires: Vec<String>, optional: Vec<String>,
+    provides: Vec<String>, id: String,
         parent: Option<String>,
     retired: bool, dependencies: Vec<ComponentDependency>,
         pending_effects: usize,

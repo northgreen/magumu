@@ -26,7 +26,9 @@ async fn lua_calls_fixed_owned_document_contract() {
             let definition = composition_compat::Definition {
                 name: "test.document-proxy".into(),
                 backend: "lua".into(),
-                inject: vec![DocumentReader::interface_id().key()],
+                inject: vec![composition_compat::Requirement::required(
+                    DocumentReader::interface_id().key(),
+                )],
                 provide: vec![Probe::interface_id().key()],
                 source: r#"
 return function(ctx)
@@ -43,7 +45,7 @@ end
                 .unwrap();
             let prepared = PreparedAssembly::new(
                 vec![Probe::contract()],
-                vec![DocumentReader::contract()],
+                vec![DocumentReader::contract().into()],
                 move |owner, _| {
                     let endpoint = endpoint.clone();
                     Box::pin(async move {

@@ -34,7 +34,7 @@ fn unique_backend_publication_resolves_actual_config_consumer() {
     assert_eq!(config.components[1].backend_version, 2);
     assert!(
         config.components[1]
-            .load_dependencies()
+            .required_load_dependencies()
             .iter()
             .any(|name| name.ends_with("/v2"))
     );

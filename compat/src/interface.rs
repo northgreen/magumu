@@ -447,8 +447,8 @@ pub struct Definition {
     pub backend: String,
     /// 由后端解释的源码或实现定位信息
     pub source: String,
-    /// 明确声明的版本化依赖名称，不允许重复
-    pub inject: Vec<String>,
+    /// 明确声明的版本化依赖；相同目标合并并优先采用必需声明。
+    pub inject: Vec<crate::Requirement<String>>,
     /// 需要预留的完整导出名称，不允许重复
     pub provide: Vec<String>,
 }
@@ -460,20 +460,19 @@ impl Definition {
             ));
         }
         let mut spec = ComponentSpec::new();
-        for (names, provision) in [(&self.inject, false), (&self.provide, true)]
-        {
-            let mut seen = BTreeSet::new();
-            for name in names {
-                if !seen.insert(name) {
-                    return Err(Error::Duplicate(name.clone()));
-                }
-                let key = interfaces.service_key(name)?;
-                spec = if provision {
-                    spec.provide_service(key)
-                } else {
-                    spec.inject_service(key)
-                };
+        for requirement in &self.inject {
+            let key = interfaces.service_key(&requirement.target)?;
+            spec = match requirement.presence {
+                crate::Presence::Required => spec.inject_service(key),
+                crate::Presence::Optional => spec.inject_optional_service(key),
+            };
+        }
+        let mut seen = BTreeSet::new();
+        for name in &self.provide {
+            if !seen.insert(name) {
+                return Err(Error::Duplicate(name.clone()));
             }
+            spec = spec.provide_service(interfaces.service_key(name)?);
         }
         Ok(spec)
     }
@@ -718,6 +717,19 @@ impl GuestContext {
             return Err(Error::ContractMismatch(interface.into()));
         }
         Ok(self.interfaces.guard_object(object))
+    }
+    /// 读取本代次已提交绑定；可选缺席返回 None，其余错误继续传递。
+    pub async fn require_optional_object(
+        &self,
+        interface: &str,
+    ) -> Result<Option<crate::Object>> {
+        self.interfaces.check_grants()?;
+        let key = self.interfaces.service_key(interface)?;
+        if self.core.optional_service_owner(key).await?.is_none() {
+            self.interfaces.check_grants()?;
+            return Ok(None);
+        }
+        self.require_object(interface).await.map(Some)
     }
     /// 在core记账范围投递Send工厂，真实对象由目标域创建。
     ///

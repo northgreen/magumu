@@ -10,7 +10,9 @@ pub(super) fn definition_names(
     let mut requires = BTreeSet::new();
     while let Some(definition) = pending.pop() {
         provides.extend(definition.provides.iter().map(|c| c.interface.key()));
-        requires.extend(definition.requires.iter().map(|c| c.interface.key()));
+        requires.extend(
+            definition.requires.iter().map(|c| c.target.interface.key()),
+        );
         pending
             .extend(definition.children.iter().map(|c| c.definition.as_ref()));
     }

@@ -2,7 +2,7 @@
 use crate::Application;
 use composition_compat::{
     Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader,
-    LocalExecutor, LocalFuture, Object, Result, Value,
+    LocalExecutor, LocalFuture, Object, Presence, Requirement, Result, Value,
 };
 use composition_core::FiberId;
 use std::{collections::BTreeMap, rc::Rc};
@@ -32,7 +32,7 @@ enum ActivationFactory {
 #[derive(Clone)]
 pub struct PreparedAssembly {
     contracts: Vec<Contract>,
-    dependencies: Vec<Contract>,
+    dependencies: Vec<Requirement<Contract>>,
     factory: ActivationFactory,
     children: Vec<PreparedAssembly>,
     retained: Vec<Rc<dyn std::any::Any>>,
@@ -43,7 +43,7 @@ impl PreparedAssembly {
     /// factory仅在激活时执行；部分初始化成功的资源仍须受管登记
     pub fn new<F>(
         contracts: Vec<Contract>,
-        dependencies: Vec<Contract>,
+        dependencies: Vec<Requirement<Contract>>,
         factory: F,
     ) -> Result<Self>
     where
@@ -64,16 +64,24 @@ impl PreparedAssembly {
                 ));
             }
         }
-        let mut required: BTreeMap<String, Contract> = BTreeMap::new();
-        for contract in dependencies {
+        let mut required: BTreeMap<String, Requirement<Contract>> =
+            BTreeMap::new();
+        for mut dependency in dependencies {
+            let contract = &dependency.target;
             contract.validate()?;
             let name = contract.interface.key();
             if let Some(previous) = required.get(&name)
-                && previous.fingerprint()? != contract.fingerprint()?
+                && previous.target.fingerprint()? != contract.fingerprint()?
             {
                 return Err(Error::ContractMismatch(name));
             }
-            required.insert(name, contract);
+            if required
+                .get(&name)
+                .is_some_and(|previous| previous.presence == Presence::Required)
+            {
+                dependency.presence = Presence::Required;
+            }
+            required.insert(name, dependency);
         }
         Ok(Self {
             contracts,
@@ -86,7 +94,7 @@ impl PreparedAssembly {
     /// 完整结果及初始化回执共用同一边界，输出失败仍交内核清理
     pub fn effects<F>(
         contracts: Vec<Contract>,
-        dependencies: Vec<Contract>,
+        dependencies: Vec<Requirement<Contract>>,
         factory: F,
     ) -> Result<Self>
     where
@@ -145,7 +153,7 @@ impl PreparedAssembly {
         &self,
         contracts: &mut BTreeMap<String, Contract>,
     ) -> Result<()> {
-        for contract in self.contracts.iter().chain(&self.dependencies) {
+        for contract in self.all_contracts() {
             let name = contract.interface.key();
             if let Some(previous) = contracts.get(&name)
                 && previous.fingerprint()? != contract.fingerprint()?
@@ -164,8 +172,15 @@ impl PreparedAssembly {
         &self.contracts
     }
     /// 去重并核对指纹后的依赖契约
-    pub fn dependencies(&self) -> &[Contract] {
+    pub fn dependencies(&self) -> &[Requirement<Contract>] {
         &self.dependencies
+    }
+    fn all_contracts(&self) -> impl Iterator<Item = &Contract> {
+        self.contracts.iter().chain(
+            self.dependencies
+                .iter()
+                .map(|dependency| &dependency.target),
+        )
     }
     /// 动态语言可能发布未知契约或返回Continue；保留Effect边界，不强制伪造Rust对象
     pub fn native<F>(
@@ -176,12 +191,30 @@ impl PreparedAssembly {
     where
         F: Fn(GuestContext, Value) -> LocalFuture<Result<Effect>> + 'static,
     {
-        let mut names = std::collections::BTreeSet::new();
-        definition.inject.retain(|name| names.insert(name.clone()));
+        let mut names = BTreeMap::<String, Presence>::new();
+        for dependency in &definition.inject {
+            names
+                .entry(dependency.target.clone())
+                .and_modify(|presence| {
+                    if dependency.presence == Presence::Required {
+                        *presence = Presence::Required;
+                    }
+                })
+                .or_insert(dependency.presence);
+        }
+        definition.inject = names
+            .into_iter()
+            .map(|(target, presence)| Requirement { target, presence })
+            .collect();
         let dependencies = definition
             .inject
             .iter()
-            .map(|name| interfaces.describe(name))
+            .map(|dependency| {
+                Ok(Requirement {
+                    target: interfaces.describe(&dependency.target)?,
+                    presence: dependency.presence,
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         let contracts = definition
             .provide
@@ -205,7 +238,7 @@ impl PreparedAssembly {
         executor: LocalExecutor,
         interfaces: Interfaces,
     ) -> Result<composition_core::Component> {
-        for contract in self.contracts.iter().chain(&self.dependencies) {
+        for contract in self.all_contracts() {
             interfaces.declare_contract(contract.clone())?;
         }
         let children = self
@@ -242,7 +275,10 @@ impl PreparedAssembly {
             inject: self
                 .dependencies
                 .iter()
-                .map(|c| c.interface.key())
+                .map(|dependency| Requirement {
+                    target: dependency.target.interface.key(),
+                    presence: dependency.presence,
+                })
                 .collect(),
             provide: self.contracts.iter().map(|c| c.interface.key()).collect(),
         }
@@ -323,8 +359,7 @@ impl Application {
             ));
         }
         // 先检查全部既有契约，再注册，避免一个坏依赖覆盖现有描述
-        for contract in prepared.contracts.iter().chain(&prepared.dependencies)
-        {
+        for contract in prepared.all_contracts() {
             if let Ok(previous) =
                 self.interfaces().describe(&contract.interface.key())
                 && previous.fingerprint()? != contract.fingerprint()?

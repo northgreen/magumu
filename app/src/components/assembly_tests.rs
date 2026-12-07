@@ -4,6 +4,7 @@ use composition_compat::assembly::{
     AssemblyDefinition, AssemblyFactory, AssemblyInstance,
 };
 use composition_compat::{InterfaceId, Method, Shape};
+use proptest::prelude::*;
 
 pub(super) fn contract(name: &str) -> Contract {
     Contract {
@@ -54,6 +55,159 @@ pub(super) fn instance(
         }),
         inputs: Wire::String(format!("input-{name}")),
     }
+}
+
+fn config(instance: AssemblyInstance) -> ComponentConfig {
+    #[derive(serde::Serialize)]
+    struct Input<'a>(
+        #[serde(with = "composition_compat::assembly::input_json")] &'a Wire,
+    );
+    serde_json::from_value(serde_json::json!({
+        "name": instance.definition.name,
+        "backend": "lua",
+        "backend_version": 2,
+        "path": "unused",
+        "target": {
+            "kind": "assembly",
+            "definition": instance.definition,
+            "inputs": Input(&instance.inputs),
+        },
+    }))
+    .unwrap()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn manager_dependency_presence_is_preserved(
+        present in any::<bool>(),
+        required in any::<bool>(),
+        value in "[a-z]{1,12}",
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(tokio::task::LocalSet::new().run_until(async move {
+            let application = Application::new();
+            application.start().await.unwrap();
+            test_language::install(&application).await;
+            let manager = Manager::install(application.clone(), Tools::default()).await.unwrap();
+            let mut consumer = instance("consumer", vec![]);
+            let dependency = contract("provider");
+            consumer.definition.requires = vec![composition_compat::Requirement {
+                target: dependency,
+                presence: if required { composition_compat::Presence::Required }
+                    else { composition_compat::Presence::Optional },
+            }];
+            consumer.definition.factory.source = r#"return function(ctx, input)
+                local provider = ctx:optional('fullassembly.provider/v1')
+                local value = provider and provider:get() or 'absent'
+                return ctx:object(ctx:describe('fullassembly.consumer/v1'), {
+                    get = function() return value end
+                })
+            end"#.into();
+            let mut manifests = Vec::new();
+            if present {
+                let mut provider = instance("provider", vec![]);
+                provider.inputs = Wire::String(value.clone());
+                manifests.push(config(provider));
+            }
+            manifests.push(config(consumer));
+            // 必需提供者放在消费者后面，验证 Manager 的真实拓扑排序。
+            if required { manifests.reverse(); }
+            let result = manager.install_many(manifests).await;
+            if required && !present {
+                assert!(matches!(result, Err(Error::ToolUnavailable(ref name))
+                    if name.contains("fullassembly.provider/v1")), "{result:?}");
+            } else {
+                result.unwrap();
+                let scope = application.scope_root("reader", vec!["fullassembly.consumer/v1".into()]).await.unwrap();
+                let consumer = scope.require("fullassembly.consumer/v1").await.unwrap();
+                let actual = consumer.invoke(&scope.context(), "get", vec![]).await.unwrap();
+                assert!(matches!(actual, Wire::String(ref actual) if actual == if present { &value } else { "absent" }));
+                scope.close().await.unwrap();
+            }
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        }));
+    }
+}
+
+#[tokio::test]
+async fn optional_dependency_does_not_authorize_an_undeclared_name() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            test_language::install(&application).await;
+            let manager =
+                Manager::install(application.clone(), Tools::default())
+                    .await
+                    .unwrap();
+            let mut consumer = instance("consumer", vec![]);
+            consumer.definition.requires =
+                vec![composition_compat::Requirement::optional(contract(
+                    "declared",
+                ))];
+            consumer.definition.factory.source = r#"return function(ctx, input)
+            ctx:optional('fullassembly.undeclared/v1')
+            return ctx:object(ctx:describe('fullassembly.consumer/v1'), {
+                get = function() return input end
+            })
+        end"#
+                .into();
+            assert!(manager.load(config(consumer), None).await.is_err());
+            assert!(
+                application
+                    .provider("fullassembly.consumer/v1")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn optional_provider_fingerprint_mismatch_is_reported() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            test_language::install(&application).await;
+            let manager =
+                Manager::install(application.clone(), Tools::default())
+                    .await
+                    .unwrap();
+            manager
+                .load(config(instance("provider", vec![])), None)
+                .await
+                .unwrap();
+            let mut consumer = instance("consumer", vec![]);
+            let mut incompatible = contract("provider");
+            incompatible.methods.get_mut("get").unwrap().output = Shape::Null;
+            consumer.definition.requires =
+                vec![composition_compat::Requirement::optional(incompatible)];
+            assert!(manager.load(config(consumer), None).await.is_err());
+            assert!(
+                application
+                    .provider("fullassembly.provider/v1")
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(
+                application
+                    .provider("fullassembly.consumer/v1")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
 }
 
 #[tokio::test]

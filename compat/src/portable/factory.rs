@@ -44,7 +44,7 @@ impl ComponentModule {
 #[component_interface(
     namespace = "composition",
     name = "component_module",
-    version = 1,
+    version = 2,
     portable
 )]
 impl ComponentModule {
@@ -79,7 +79,7 @@ impl ComponentFactory {
 #[component_interface(
     namespace = "composition",
     name = "component_factory",
-    version = 1,
+    version = 2,
     portable
 )]
 impl ComponentFactory {
@@ -105,11 +105,11 @@ impl ComponentFactory {
     pub async fn activate(
         &self,
         context: CallContext,
-        dependencies: Vec<Value>,
+        dependencies: Vec<Option<Value>>,
     ) -> Result<CallEffect<Value>> {
         let dependencies = dependencies
             .into_iter()
-            .map(ServiceObject::from_value)
+            .map(|value| value.map(ServiceObject::from_value).transpose())
             .collect::<Result<Vec<_>>>()?;
         self.prepared.activate(context, dependencies).await
     }
@@ -124,5 +124,5 @@ pub fn factory_client(
         context,
         <ComponentFactoryClient as PortableBinding>::interface_id(),
     )
-    .map_err(|_| Error::ContractMismatch("component factory/v1".into()))
+    .map_err(|_| Error::ContractMismatch("component factory/v2".into()))
 }

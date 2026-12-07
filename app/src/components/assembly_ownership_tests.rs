@@ -61,7 +61,7 @@ async fn check_replacement() {
         vec![instance("empty-middle", vec![instance("leaf", vec![])])],
     );
     root.definition.provides.clear();
-    root.definition.requires = vec![events_contract()];
+    root.definition.requires = vec![events_contract().into()];
     root.definition.factory.source = r#"return function(ctx)
         ctx:require('fullassembly.events/v1'):get()
         return function(cleanup)
@@ -72,7 +72,7 @@ async fn check_replacement() {
     let source = root.definition.factory.source.clone();
     let middle = root.definition.children[0].definition.as_mut();
     middle.provides.clear();
-    middle.requires = vec![events_contract()];
+    middle.requires = vec![events_contract().into()];
     middle.factory.source = source;
     let manifest = serde_json::json!({
         "name": "ownership-assembly",

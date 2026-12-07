@@ -48,11 +48,39 @@ impl Greeter {
 }
 #+end_src
 
-=echo= 只声明一次，宏会从 =EchoClient= 取得接口身份，生成 core 依赖列表，并在每次激活时取得和验证服务，再填入该字段。不再手写 =vec!["demo.echo/v1"]=、=require_object= 和 =EchoClient::new=
+=echo= 只声明一次，宏会从 =EchoClient= 取得接口身份，生成 core 依赖列表，并在每次激活时取得和验证服务，再填入该字段。宏统一生成依赖声明与客户端构造
 
-=prefix= 是宿主输入，不是服务依赖。它会进入生成的 =GreeterInputs=，不会被当成可从目录查找的服务
+=prefix= 是宿主输入，进入生成的 =GreeterInputs=，服务目录仅解析 =#[inject]= 字段
 
-每个字段必须明确标记 =inject= 或 =input=。没有标记、重复标记或未知选项会报错，不根据字段类型偷偷猜测权限
+每个字段必须明确标记 =inject= 或 =input=。没有标记、重复标记或未知选项会报错
+
+*** 可选注入与激活快照（2026）
+:PROPERTIES:
+:CUSTOM_ID: 可选注入与激活快照2026
+:END:
+Rust 原生可选注入使用明确标记的 =Option<Client>= 字段：
+
+#+begin_src text
+#[inject]
+echo: Option<EchoClient>,
+#+end_src
+
+=EchoClient= 对应 =Required=，=Option<EchoClient>= 对应 =Optional=。
+可选提供者缺席时，组件仍可激活，字段为 =None=；提供者存在时，验证完整契约后
+填入 =Some(client)=。=Some/None= 在每次 activation 内冻结，调用期间沿用本代次绑定。
+提供者出现、消失或换代时，core 先按原流程停止准入、排空调用、执行清理，
+再重新激活并生成新字段值；旧客户端继续受原代次和授权检查约束。
+
+依赖统一表示为 =Requirement<T> { target, presence }=，其中
+=presence= 为 =Presence::Required= 或 =Presence::Optional=。
+=Definition.inject= 使用 =Requirement<String>=，装配的 =requires= 使用
+=Requirement<Contract>=，存在性随完整声明传到 core。同身份合并时，
+完整指纹须一致，=Required= 优先；存在必需声明时，缺席仍等待提供者。
+
+只有已声明可选、且本次激活已提交的缺席绑定可得到 =None=。
+未声明访问、授权撤销、契约指纹冲突和过期代次均保留明确错误。
+Rust、Lua 与原生模块遵循同一生命周期和缺席规则；脚本通过 Kernel 的
+可选读取入口取得本次激活快照，缺席值映射为 =nil=。
 
 ** 2. 组装
 :PROPERTIES:
@@ -201,7 +229,11 @@ Rust、Lua 和原生模块仍调用同一份服务，不存在语言专属注册
 :CUSTOM_ID: 跨abi装配图与独立输入
 :END:
 =compat::assembly::AssemblyDefinition=声明=input: Shape=、名义=types=、完整
-=requires/provides: Vec<Contract>=和=children: Vec<AssemblyInstance>=。
+=requires: Vec<Requirement<Contract>>=、=provides: Vec<Contract>=和
+=children: Vec<AssemblyInstance>=。
+名义协议以 =compat/src/assembly.rs= 为准：
+=composition.assembly.definition/v2=、=composition.assembly.instance/v2=；
+=composition.assembly.factory/v1= 保持原身份。
 每个节点的=AssemblyFactory=指定开放Backend身份、版本、源码、执行限制和
 =backend_options=；实例=inputs=不会混入语言选项。所有节点的工厂在
 =Application::prepare_assembly(definition, inputs).await=期间冻结，不执行实例顶层

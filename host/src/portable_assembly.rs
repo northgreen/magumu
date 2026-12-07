@@ -150,6 +150,7 @@ impl PreparedGraph {
             .definition
             .requires
             .iter()
+            .map(|dependency| &dependency.target)
             .chain(&self.definition.provides)
             .map(|contract| contract.interface.key())
             .collect::<Vec<_>>();
@@ -379,7 +380,12 @@ fn check_tree_contracts(
     definition: &AssemblyDefinition,
     contracts: &mut BTreeMap<String, composition_compat::Contract>,
 ) -> Result<()> {
-    for contract in definition.requires.iter().chain(&definition.provides) {
+    for contract in definition
+        .requires
+        .iter()
+        .map(|dependency| &dependency.target)
+        .chain(&definition.provides)
+    {
         let name = contract.interface.key();
         if let Some(previous) = contracts.get(&name)
             && previous.fingerprint()? != contract.fingerprint()?

@@ -112,3 +112,11 @@ request_shutdown只发出根停止意图，不能替代shutdown。UI接收到明
 公开文档使用`RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links'`
 及`cargo doc -p composition_host --no-deps`验证；重点说明Scope与代码owner的区别，
 以及GraphReply内外层错误、候选取消和状态连续性的显式协议
+# 可选依赖装配
+
+派生组件的 #[inject] Option<Client> 在每次激活冻结 Some/None。
+变更只重激活实际消费者，原 Scope、逆操作和在途调用先排空。
+scope_in_with_requirements 接收完整 Requirement<String> 声明；
+原 scope_in 将字符串转换为 Required，复用同一内部构造。
+注册契约、去重和整树比较均保留 presence，可选缺席仍为 Active。
+回归入口为 assembly_optional 与 assembly_optional_portable。

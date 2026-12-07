@@ -229,7 +229,7 @@ async fn activate(
     dependency: &ServiceObject,
 ) -> ServiceObject {
     let effect = prepared
-        .activate(context.clone(), vec![dependency.clone()])
+        .activate(context.clone(), vec![Some(dependency.clone())])
         .await
         .unwrap();
     assert!(effect.undo.is_none());

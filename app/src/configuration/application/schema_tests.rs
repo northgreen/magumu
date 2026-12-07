@@ -235,6 +235,24 @@ fn open_backend_and_tagged_assembly_keep_original_encoding() {
     assert_eq!(envelope["$composition_input"]["value"]["kind"], "Null");
     assert_accepts(&schema, &encoded);
 
+    let requirement = json!({
+        "target": value["components"][0]["target"]["definition"]["provides"][0].clone(),
+        "presence": "Optional",
+    });
+    value["components"][0]["target"]["definition"]["requires"] =
+        json!([requirement]);
+    assert_accepts(&schema, &value);
+    let mut invalid = value.clone();
+    invalid["components"][0]["target"]["definition"]["requires"][0]["extra"] =
+        json!(true);
+    assert!(schema.validate(&invalid).is_err());
+    assert!(Config::parse(&invalid.to_string()).is_err());
+    invalid = value.clone();
+    invalid["components"][0]["target"]["definition"]["requires"][0]["presence"] =
+        json!("Maybe");
+    assert!(schema.validate(&invalid).is_err());
+    assert!(Config::parse(&invalid.to_string()).is_err());
+
     let factory =
         &mut value["components"][0]["target"]["definition"]["factory"];
     factory["backend_options"] = json!([]);

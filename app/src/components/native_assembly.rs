@@ -100,7 +100,7 @@ fn directory(
     capabilities: Vec<(String, Object)>,
 ) -> Result<Interfaces> {
     let mut names = config.interfaces();
-    names.extend(load_dependencies(config));
+    names.extend(config.all_declared_dependencies());
     let interfaces = app.interfaces().restricted(&names).map_err(bridge)?;
     let interfaces = match grant {
         Some(grant) => interfaces.guarded(grant).map_err(bridge)?,
@@ -118,30 +118,4 @@ fn directory(
         interfaces.grant_capability(name, object).map_err(bridge)?;
     }
     Ok(interfaces)
-}
-
-/// ComponentModule 是代码工厂；语言 Backend 走独立目标，rust-component 服务不在此虚构。
-pub(super) fn load_dependencies(config: &ComponentConfig) -> Vec<String> {
-    if config.backend != ComponentBackend::Native {
-        return config.load_dependencies();
-    }
-    let ComponentTarget::Assembly { definition, .. } = &config.target else {
-        return config.load_dependencies();
-    };
-    let mut names = std::collections::BTreeSet::new();
-    collect_dependencies(definition, &mut names);
-    for provided in config.interfaces() {
-        names.remove(&provided);
-    }
-    names.into_iter().collect()
-}
-
-fn collect_dependencies(
-    definition: &AssemblyDefinition,
-    names: &mut std::collections::BTreeSet<String>,
-) {
-    names.extend(definition.requires.iter().map(|c| c.interface.key()));
-    for child in &definition.children {
-        collect_dependencies(&child.definition, names);
-    }
 }

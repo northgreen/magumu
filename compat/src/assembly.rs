@@ -14,7 +14,7 @@ pub mod input_json;
     schemars::JsonSchema,
 )]
 #[serde(deny_unknown_fields)]
-#[component_value(name = "composition.assembly.definition", version = 1)]
+#[component_value(name = "composition.assembly.definition", version = 2)]
 pub struct AssemblyDefinition {
     /// 组件诊断名称
     pub name: String,
@@ -24,8 +24,8 @@ pub struct AssemblyDefinition {
     pub input: Shape,
     /// 输入引用的完整名义类型图
     pub types: BTreeMap<String, Shape>,
-    /// 激活前必须满足的完整依赖契约
-    pub requires: Vec<Contract>,
+    /// 激活时冻结存在性的完整依赖契约。
+    pub requires: Vec<Requirement<Contract>>,
     /// 工厂必须精确返回的完整导出契约
     pub provides: Vec<Contract>,
     /// 固定的子装配及其独立输入
@@ -70,7 +70,7 @@ pub struct AssemblyFactory {
     schemars::JsonSchema,
 )]
 #[serde(deny_unknown_fields)]
-#[component_value(name = "composition.assembly.instance", version = 1)]
+#[component_value(name = "composition.assembly.instance", version = 2)]
 pub struct AssemblyInstance {
     /// 子节点的完整定义
     pub definition: Box<AssemblyDefinition>,
@@ -82,6 +82,10 @@ pub struct AssemblyInstance {
 }
 
 impl AssemblyDefinition {
+    /// 合并相同依赖身份；完整指纹一致时优先采用必需声明。
+    pub fn requirements(&self) -> Result<Vec<Requirement<Contract>>> {
+        crate::requirement::merge_contracts(self.requires.clone())
+    }
     /// 检查输入、契约、全树唯一提供者及16层/256节点预算，不执行任何工厂
     pub fn validate(&self, inputs: &Value) -> Result<()> {
         let mut remaining = 256;
@@ -108,7 +112,7 @@ impl AssemblyDefinition {
         let schema = self.input_contract();
         schema.validate()?;
         schema.check_arguments("inputs", std::slice::from_ref(inputs))?;
-        check_contracts(&self.requires)?;
+        self.requirements()?;
         check_contracts(&self.provides)?;
         for contract in &self.provides {
             if !provided.insert(contract.interface.key()) {
@@ -161,7 +165,12 @@ impl AssemblyDefinition {
             name: self.name.clone(),
             backend: self.factory.backend.clone(),
             source: String::new(),
-            inject: self.requires.iter().map(|c| c.interface.key()).collect(),
+            inject: self
+                .requires
+                .iter()
+                .cloned()
+                .map(|r| r.map(|c| c.interface.key()))
+                .collect(),
             provide: self.provides.iter().map(|c| c.interface.key()).collect(),
         }
     }

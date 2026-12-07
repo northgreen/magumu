@@ -167,10 +167,22 @@ impl ComponentConfig {
         }
     }
     /// 返回加载顺序依赖，包含语言工厂；整图内部已提供的接口不作为外部依赖
-    pub fn load_dependencies(&self) -> Vec<String> {
+    pub fn required_load_dependencies(&self) -> Vec<String> {
+        self.declared_dependencies(true)
+    }
+    /// 返回所有声明的可访问接口，包含可选依赖。
+    pub fn all_declared_dependencies(&self) -> Vec<String> {
+        self.declared_dependencies(false)
+    }
+    fn declared_dependencies(&self, required_only: bool) -> Vec<String> {
         if let ComponentTarget::Assembly { definition, .. } = &self.target {
             let mut names = BTreeSet::new();
-            collect_dependencies(definition, &mut names);
+            collect_dependencies(
+                definition,
+                &mut names,
+                required_only,
+                self.backend != ComponentBackend::Native,
+            );
             for provided in self.interfaces() {
                 names.remove(&provided);
             }
@@ -563,7 +575,7 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
         let before = pending.len();
         pending.retain(|component| {
             component
-                .load_dependencies()
+                .required_load_dependencies()
                 .iter()
                 .any(|required| remaining.contains(required))
         });
@@ -595,7 +607,7 @@ fn assembly_requests_privileged(
     definition
         .requires
         .iter()
-        .any(|contract| privileged(&contract.interface.key()))
+        .any(|requirement| privileged(&requirement.target.interface.key()))
         || definition
             .children
             .iter()
@@ -605,22 +617,36 @@ fn assembly_requests_privileged(
 fn collect_dependencies(
     definition: &composition_compat::assembly::AssemblyDefinition,
     names: &mut BTreeSet<String>,
+    required_only: bool,
+    include_factories: bool,
 ) {
-    names.insert(
-        composition_compat::language::identity(
-            &definition.factory.backend,
-            definition.factory.version,
-        )
-        .key(),
-    );
+    if include_factories {
+        names.insert(
+            composition_compat::language::identity(
+                &definition.factory.backend,
+                definition.factory.version,
+            )
+            .key(),
+        );
+    }
     names.extend(
         definition
             .requires
             .iter()
-            .map(|contract| contract.interface.key()),
+            .filter(|requirement| {
+                !required_only
+                    || requirement.presence
+                        == composition_compat::Presence::Required
+            })
+            .map(|requirement| requirement.target.interface.key()),
     );
     for child in &definition.children {
-        collect_dependencies(&child.definition, names);
+        collect_dependencies(
+            &child.definition,
+            names,
+            required_only,
+            include_factories,
+        );
     }
 }
 

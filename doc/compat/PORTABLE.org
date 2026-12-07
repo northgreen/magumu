@@ -294,7 +294,8 @@ impl Greeter {
 - =#[state]=：激活时 =Default= 构造，不进入输入；
   =#[state(create = make_state)]= 调用具名 =fn(&Inputs) -> Result<State>=
 - =#[inject]=：使用生成 Client；动态 =identity= 只在 prepare 求值一次，
-  声明与激活绑定共用同一 =Dependency=，重复依赖按完整指纹去重
+  声明与激活绑定共用同一 =Dependency=。字段 =Client= 声明必需依赖，
+  =Option<Client>= 声明可选依赖；同身份要求完整指纹一致，合并时 =Required= 优先
 - =initialize=：具名异步 =fn(Self, CallContext) -> Result<CallEffect<Self>>=；
   已获取资源后失败应放进 =CallEffect.value=，不能先用 =?= 丢弃 undo
 - 多接口使用同一声明的 =contracts= / 同步 =exports= 具名函数。
@@ -302,6 +303,30 @@ impl Greeter {
   各门面应共享此 =Rc<Self>=，不可复制状态权威
 - =children=：prepare 表达式返回 =Vec<PreparedComponent>=；子节点始终由宿主
   core 所有权树挂载、等待和回收，模块不自行建立应用图
+
+*** 可选依赖与重激活（2026）
+:PROPERTIES:
+:CUSTOM_ID: 可选依赖与重激活2026
+:END:
+本地安装与独立原生模块复用 =#[inject] field: Option<Client>= 声明。
+共享 =Requirement<T> { target, presence }= 将 =Required/Optional= 传过
+=Definition.inject= 与 =AssemblyDefinition.requires=，保留完整目标及契约验证。
+动态身份仍在 prepare 时冻结，每次 activation 再固定该代次的 =Some/None=。
+
+portable 激活接收 =Vec<Option<ServiceObject>>=，按合并后的 =requires= 顺序
+保留每个槽位；可选缺席保留 =None=，后续槽位位置保持原样。
+必需槽位缺席返回错误，存在对象逐项验证完整指纹。
+只有已声明可选且已提交的缺席绑定可产生空值；未声明、撤权、指纹冲突和
+过期代次均保留明确错误，Lua 与原生模块采用相同规则。
+
+可选提供者出现、消失或换代后，core 按原顺序停止准入、排空在途调用、
+执行逆操作与清理，再重激活消费者。当前实例中的 =Option= 保持冻结，
+新实例重新构造状态并绑定新代次；清理失败继续保留 Faulted 和代码租约。
+
+装配名义类型使用 =composition.assembly.definition/v2= 与
+=composition.assembly.instance/v2=（=compat/src/assembly.rs=）；
+Kernel 上下文族使用 v3（=compat/src/kernel.rs=）。原生传输仍使用 C ABI v2
+（=compat-native/src/abi.rs= 的 =ABI_VERSION=），装配类型版本与 C ABI 版本分别校验。
 
 ** 同语义能力与回执
 :PROPERTIES:

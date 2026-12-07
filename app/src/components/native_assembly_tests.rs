@@ -419,7 +419,7 @@ async fn exercise(library: PathBuf, directory: &Path) {
     .unwrap();
     let mut denied = original.clone();
     if let ComponentTarget::Assembly { definition, .. } = &mut denied.target {
-        definition.requires = vec![service::ManagerService::contract()];
+        definition.requires = vec![service::ManagerService::contract().into()];
     }
     assert!(matches!(
         manager.load(denied, None).await,

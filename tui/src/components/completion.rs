@@ -157,6 +157,7 @@ pub(super) async fn install(
         .install_in::<CompletionPolicy>(root, CompletionPolicyInputs {})
         .await
         .map_err(bridge)?;
+    refresh::install(application, root).await?;
     Ok(())
 }
 pub(super) fn empty(state: &mut Ui, message: Option<&str>) {

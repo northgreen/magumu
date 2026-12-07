@@ -185,7 +185,7 @@ pub async fn check_product_contracts() {
         include_str!("openness_products.lua"),
         provides.clone(),
     );
-    definition.requires = vec![Audit::contract(), baseline];
+    definition.requires = vec![Audit::contract().into(), baseline.into()];
     let revision = graph.define(0, definition).await.unwrap().unwrap();
     let candidate = graph
         .prepare(revision, "actual-products".into(), Value::Null)

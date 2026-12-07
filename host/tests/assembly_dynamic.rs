@@ -83,7 +83,10 @@ fn malformed_dynamic_dependencies_are_rejected_before_running_a_factory() {
         name: "bad".into(),
         backend: "native".into(),
         source: String::new(),
-        inject: vec!["missing.service/v1".into()],
+        inject: vec![composition_compat::Requirement {
+            target: "missing.service/v1".into(),
+            presence: composition_compat::Presence::Required,
+        }],
         provide: vec![],
     };
     let result = PreparedAssembly::native(definition, &interfaces, |_, _| {

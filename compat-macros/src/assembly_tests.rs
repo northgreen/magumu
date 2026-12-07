@@ -7,6 +7,9 @@ fn rejects_ambiguous_fields_and_invalid_assembly_options() {
         parse_quote! {struct Bad{client:Client}},
         parse_quote! {struct Bad{#[inject]#[input]client:Client}},
         parse_quote! {struct Bad{#[inject(other=1)]client:Client}},
+        parse_quote! {struct Bad{#[inject]client:Option<Option<Client>>}},
+        parse_quote! {struct Bad{#[inject]client:Option<Client, Other>}},
+        parse_quote! {struct Bad{#[inject]client:Option<'static>}},
         parse_quote! {struct Bad{#[input(default)]value:String}},
         parse_quote! {struct Bad{settings:ConfigRef<Config>}},
         parse_quote! {struct Bad{#[config]settings:Option<ConfigRef<Config>>}},
@@ -31,6 +34,37 @@ fn rejects_ambiguous_fields_and_invalid_assembly_options() {
         parse_quote! {#[component(unknown=true)]struct Bad{}},
     ] {
         assert!(expand(input).is_err());
+    }
+}
+
+#[test]
+fn optional_injection_unwraps_clients_and_freezes_identity_once() {
+    for portable in [false, true] {
+        let mut input: syn::DeriveInput = parse_quote! {
+            struct Service {
+                #[inject(identity = choose_identity(&inputs))]
+                client: std::option::Option<Client>,
+                #[inject]
+                required: Client,
+            }
+        };
+        if portable {
+            input.attrs.push(parse_quote!(#[component(portable)]));
+        }
+        let tokens = expand(input).unwrap();
+        syn::parse2::<syn::File>(tokens.clone()).unwrap();
+        let output = tokens.to_string();
+        assert_eq!(output.matches("choose_identity").count(), 1);
+        assert!(output.contains("Dependency :: < Client >"));
+        assert!(output.contains("Presence :: Optional"));
+        assert!(output.contains("Presence :: Required"));
+        assert!(!output.contains("Dependency :: < std :: option :: Option"));
+        if portable {
+            assert!(output.contains("optional_dependency :: < Client >"));
+            assert!(output.contains("Option < :: composition_compat"));
+        } else {
+            assert!(output.contains("resolve_optional"));
+        }
     }
 }
 #[test]

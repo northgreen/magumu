@@ -95,7 +95,7 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
                         name: "policy-consumer".into(),
                         backend: "native".into(),
                         source: String::new(),
-                        inject: vec![name.clone()],
+                        inject: vec![name.clone().into()],
                         provide: vec![],
                     },
                     move |ctx, _| {
@@ -133,7 +133,7 @@ async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
                             name: "derived".into(),
                             backend: "native".into(),
                             source: String::new(),
-                            inject: vec![name],
+                            inject: vec![name.into()],
                             provide: vec![],
                         },
                         move |ctx, _| {
@@ -212,7 +212,7 @@ async fn existing_typed_key_is_not_duplicated_for_dynamic_consumers() {
                             name: "dynamic".into(),
                             backend: "native".into(),
                             source: String::new(),
-                            inject: vec![name.clone()],
+                            inject: vec![name.clone().into()],
                             provide: vec![],
                         },
                         move |ctx, _| {
@@ -308,7 +308,7 @@ async fn typed_and_dynamic_clients_resolve_the_same_registered_object() {
                         name: "consumer".into(),
                         backend: "native".into(),
                         source: String::new(),
-                        inject: vec![name],
+                        inject: vec![name.into()],
                         provide: vec![],
                     },
                     move |ctx, _| {

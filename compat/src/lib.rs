@@ -9,6 +9,8 @@ mod portable_examples;
 extern crate self as composition_compat;
 pub mod assembly;
 mod binding;
+mod requirement;
+pub use requirement::{Presence, Requirement};
 mod containers;
 mod contract;
 mod descriptor;

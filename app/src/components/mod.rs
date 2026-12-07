@@ -254,7 +254,8 @@ impl Manager {
             let position = pending
                 .iter()
                 .position(|manifest| {
-                    native_assembly::load_dependencies(manifest)
+                    manifest
+                        .required_load_dependencies()
                         .iter()
                         .all(|required| !interfaces.contains(required))
                 })
@@ -288,7 +289,7 @@ impl Manager {
             for module in manifests {
                 if module.interfaces().iter().any(|name| needed.contains(name))
                 {
-                    needed.extend(native_assembly::load_dependencies(module));
+                    needed.extend(module.required_load_dependencies());
                 }
             }
             if needed.len() == before {
@@ -526,7 +527,7 @@ impl Manager {
             .map(|record| record.prepared.config.clone())
             .collect::<Vec<_>>();
         languages::preflight(&self.application, &prepared, &instances).await?;
-        for required in native_assembly::load_dependencies(&prepared.config) {
+        for required in prepared.config.required_load_dependencies() {
             if self
                 .application
                 .provider(&required)

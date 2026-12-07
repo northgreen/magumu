@@ -3,6 +3,7 @@ use crate::{
     components::document::{DocumentLine, LineExt},
     scene::text::Line,
 };
+use composition_compat::ExportObject;
 #[cfg(test)]
 pub(super) use magumu_syntax_engine::configuration;
 use std::{
@@ -295,6 +296,10 @@ pub(crate) async fn prepare(
     use magumu_tool_presenter::syntax::{
         INTERFACE, MAX_SOURCE_BYTES, Request, SyntaxClient,
     };
+    application
+        .interfaces()
+        .declare_contract(magumu_tool_presenter::syntax::Syntax::contract())
+        .map_err(foreign)?;
     let provider = application.provider(INTERFACE).await.map_err(foreign)?;
     let owners: Vec<_> = sources
         .iter()
@@ -303,15 +308,30 @@ pub(crate) async fn prepare(
         .into_iter()
         .collect();
     let identity = format!("{}/{provider:?}", application.instance_id());
-    if provider.is_none() {
-        return Ok((identity, Arc::default()));
-    }
     let scope = application
-        .scope_in(parent, "ui.syntax.prepare", vec![INTERFACE.into()])
+        .scope_in_with_requirements(
+            parent,
+            "ui.syntax.prepare",
+            vec![composition_compat::Requirement::optional(
+                INTERFACE.to_owned(),
+            )],
+        )
         .await
         .map_err(foreign)?;
     let result = async {
-        let object = scope.require(INTERFACE).await.map_err(foreign)?;
+        let object = scope
+            .context()
+            .require_optional_object(INTERFACE)
+            .await
+            .map_err(foreign)?;
+        if application.provider(INTERFACE).await.map_err(foreign)? != provider {
+            return Err(magumu_session_api::Error::Protocol(
+                "语法提供者已替换，拒绝迟到依赖".into(),
+            ));
+        }
+        let Some(object) = object else {
+            return Ok(Arc::default());
+        };
         let client =
             SyntaxClient::new(object, scope.context()).map_err(foreign)?;
         let mut results = BTreeMap::new();
@@ -438,6 +458,60 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn optional_syntax_missing_appearing_and_withdrawn_preserves_source()
+    {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let app = composition_host::Application::new();
+                app.start().await.unwrap();
+                let root = app
+                    .scope_root("optional-syntax-test", vec![])
+                    .await
+                    .unwrap();
+                let owner = super::super::new_owner();
+                let sources = [super::super::Source {
+                    owner,
+                    text: "```rust\nfn main() {}\n```\n".into(),
+                    live: false,
+                    run: None,
+                }];
+                let (missing_identity, missing) =
+                    prepare(&app, &root.context(), &sources).await.unwrap();
+                assert!(missing.is_empty());
+                let syntax = app
+                    .install::<magumu_syntax_engine::Syntax>(
+                        magumu_syntax_engine::SyntaxInputs {},
+                    )
+                    .await
+                    .unwrap();
+                let (present_identity, present) =
+                    prepare(&app, &root.context(), &sources).await.unwrap();
+                assert_ne!(missing_identity, present_identity);
+                assert!(present.contains_key(&(
+                    "fn main() {}\n".into(),
+                    "rust".into(),
+                    false
+                )));
+                syntax.retire().await.unwrap();
+                let (withdrawn_identity, withdrawn) =
+                    prepare(&app, &root.context(), &sources).await.unwrap();
+                assert_eq!(missing_identity, withdrawn_identity);
+                assert!(withdrawn.is_empty());
+                assert_source_mapping(
+                    withdrawn,
+                    &sources[0].text,
+                    "fn main() {}\n",
+                    false,
+                );
+                release_owner(owner);
+                root.close().await.unwrap();
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
+            })
+            .await;
     }
 
     #[tokio::test]

@@ -46,6 +46,8 @@ pub enum Blocker {
 pub struct Status {
     /// 有效依赖声明，包含继承依赖
     pub required: Vec<crate::ServiceKey>,
+    /// 有效可选依赖声明，包含继承依赖；缺失仍允许激活
+    pub optional: Vec<crate::ServiceKey>,
     /// 该实例声明的完整服务导出集合
     pub provided: Vec<crate::ServiceKey>,
     /// 已提交服务键与真实提供者代次
@@ -100,8 +102,8 @@ pub(crate) struct Binding {
     pub id: BindingId,
     pub value: Value,
 }
-pub(crate) type Committed = BTreeMap<ErasedKey, Binding>;
-pub(crate) type Target = Option<BTreeMap<ErasedKey, BindingId>>;
+pub(crate) type Committed = BTreeMap<ErasedKey, Option<Binding>>;
+pub(crate) type Target = Option<BTreeMap<ErasedKey, Option<BindingId>>>;
 
 pub(crate) struct Fiber {
     /// 组件定义与工厂；每次激活从这里创建实例。
@@ -190,10 +192,12 @@ impl Fiber {
     pub fn target_matches_committed(&self) -> bool {
         self.target.as_ref().is_some_and(|target| {
             target.len() == self.committed.len()
-                && target.iter().eq(self
+                && target.iter().map(|(key, binding)| (key, *binding)).eq(self
                     .committed
                     .iter()
-                    .map(|(key, binding)| (key, &binding.id)))
+                    .map(|(key, binding)| {
+                        (key, binding.as_ref().map(|binding| binding.id))
+                    }))
         })
     }
 }

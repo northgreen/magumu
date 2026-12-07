@@ -98,7 +98,7 @@ impl Fixture {
                 source: super::support::lua(source),
                 inject: vec![
                     tool_presenters::INTERFACE.into(),
-                    self.binding_interface(),
+                    self.binding_interface().into(),
                 ],
                 provide: vec![],
             })

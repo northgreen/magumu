@@ -614,6 +614,9 @@ pub struct ComponentStatus {
     /// 声明依赖接口
     #[serde(default)]
     pub requires: Vec<String>,
+    /// 可选依赖接口；缺席仍允许激活。
+    #[serde(default)]
+    pub optional: Vec<String>,
     /// 声明导出接口
     #[serde(default)]
     pub provides: Vec<String>,

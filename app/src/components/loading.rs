@@ -126,7 +126,7 @@ pub(super) async fn prepare(
             .register_contracts(&application.interfaces())
             .map_err(bridge)?;
         let mut allowed = config.interfaces();
-        allowed.extend(native_assembly::load_dependencies(&config));
+        allowed.extend(config.all_declared_dependencies());
         let interfaces = application
             .interfaces()
             .restricted(&allowed)
@@ -269,7 +269,12 @@ pub(super) async fn prepare(
         name: format!("module:{}", config.name),
         backend: config.backend.as_str().into(),
         source: source.clone(),
-        inject: config.requires.clone(),
+        inject: config
+            .requires
+            .iter()
+            .cloned()
+            .map(composition_compat::Requirement::required)
+            .collect(),
         provide: vec![name.clone()],
     };
     let factory = if library.is_none() {

@@ -15,14 +15,21 @@ fn fiber(spec: ComponentSpec) -> Fiber {
 }
 #[test]
 fn borrowed_target_matches_allocating_reference_for_all_states() {
+    compare_targets(false);
+    compare_targets(true);
+}
+fn compare_targets(optional: bool) {
     let key = Key::<u64>::unique("test.target");
     let caller = FiberId(1);
     let provider = FiberId(2);
     let slot = Slot(key.erased(), View::default().realm(key.erased()));
     let mut state = State::default();
-    state
-        .fibers
-        .insert(caller, fiber(ComponentSpec::new().inject(key)));
+    let spec = if optional {
+        ComponentSpec::new().inject_optional(key)
+    } else {
+        ComponentSpec::new().inject(key)
+    };
+    state.fibers.insert(caller, fiber(spec));
     state
         .fibers
         .insert(provider, fiber(ComponentSpec::new().provide(key)));
@@ -51,19 +58,20 @@ fn borrowed_target_matches_allocating_reference_for_all_states() {
                         for target in [
                             None,
                             Some(BTreeMap::new()),
+                            Some(BTreeMap::from([(key.erased(), None)])),
                             Some(BTreeMap::from([(
                                 key.erased(),
-                                BindingId {
+                                Some(BindingId {
                                     fiber: provider,
                                     epoch: 0,
-                                },
+                                }),
                             )])),
                             Some(BTreeMap::from([(
                                 key.erased(),
-                                BindingId {
+                                Some(BindingId {
                                     fiber: provider,
                                     epoch: 9,
-                                },
+                                }),
                             )])),
                         ] {
                             let fiber = state.fibers.get_mut(&caller).unwrap();

@@ -95,6 +95,24 @@ impl Context {
             .await
     }
 
+    /// 求值View与声明策略后查询已提交可选绑定；仅合法缺失转为None。
+    /// 清理期间仍读取原绑定，不重新发现未来提供者。
+    pub async fn optional_service_owner(
+        &self,
+        key: crate::ServiceKey,
+    ) -> Result<Option<ActivationOwner>> {
+        self.runtime
+            .request(|reply| {
+                Command::OptionalServiceOwner(
+                    self.who,
+                    key.0,
+                    self.cleanup,
+                    reply,
+                )
+            })
+            .await
+    }
+
     /// 当前调用记账所属的实例与激活代次
     pub fn identity(&self) -> BindingId {
         self.who

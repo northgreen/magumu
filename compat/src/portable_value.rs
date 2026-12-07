@@ -57,6 +57,9 @@ scalars!(
     crate::assembly::AssemblyFactory,
     crate::assembly::AssemblyInstance,
     crate::language::Limits,
+    crate::Presence,
+    crate::Requirement<String>,
+    crate::Requirement<crate::Contract>,
 );
 impl<T: PortableExport> PortableValue for ServiceRef<T> {}
 impl<T: PortableValue> PortableValue for Vec<T> {}

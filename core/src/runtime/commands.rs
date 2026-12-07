@@ -134,6 +134,19 @@ impl Driver {
                     });
                 let _ = reply.send(result);
             }
+            Command::OptionalServiceOwner(who, key, cleanup, reply) => {
+                let result = self
+                    .state
+                    .check(who, cleanup)
+                    .and_then(|_| self.state.optional_service_owner(who, key))
+                    .map(|owner| {
+                        owner.map(|who| crate::ActivationOwner {
+                            runtime: self.runtime.clone(),
+                            who,
+                        })
+                    });
+                let _ = reply.send(result);
+            }
             Command::Pin(who, live, reply) => {
                 let result = if live {
                     self.state.check(who, false)
@@ -240,8 +253,17 @@ impl Driver {
             // 不能仅靠父节点的依赖边推断子资源已经排空
             let inherited =
                 self.state.fiber(who)?.component.spec.inject.clone();
+            let inherited_optional =
+                self.state.fiber(who)?.component.spec.optional.clone();
             for (key, metadata) in inherited {
                 if !component.spec.provide.contains(&key) {
+                    if inherited_optional.contains(&key) {
+                        if !component.spec.inject.contains_key(&key) {
+                            component.spec.optional.insert(key);
+                        }
+                    } else {
+                        component.spec.optional.remove(&key);
+                    }
                     component.spec.inject.entry(key).or_insert(metadata);
                 }
             }

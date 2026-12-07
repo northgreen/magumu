@@ -1,7 +1,9 @@
 //! 单名额候选任务；新草稿取消旧调用，Scope 排空后再读取最新请求。
 use super::{Choice, CompletionPolicyClient, INTERFACE, Request, bridge};
 use crate::{BufferKind, SlashCommand, Ui, commands::CandidateProjection};
-use composition_compat::GuestContext;
+use composition_compat::{
+    ExportObject, GuestContext, LocalExecutor, Object, component_interface,
+};
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
 use crossterm::event::KeyEvent;
@@ -10,6 +12,59 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use tokio::sync::watch;
 
 const TASK: &str = "host.command_completion";
+const QUERY_INTERFACE: &str = "ui.completion_query/v1";
+
+#[derive(composition_host::Component)]
+#[component(contracts = vec![CompletionQueryService::contract()], exports = export_query)]
+struct CompletionQuery {
+    #[inject]
+    policy: Option<CompletionPolicyClient>,
+}
+
+struct CompletionQueryService {
+    policy: Option<CompletionPolicyClient>,
+    owner: GuestContext,
+}
+
+fn export_query(
+    instance: Rc<CompletionQuery>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let service = Rc::new(CompletionQueryService {
+        policy: instance.policy.clone(),
+        owner: owner.clone(),
+    });
+    Ok(vec![service.export(&executor, owner)?])
+}
+
+#[component_interface(namespace = "ui", name = "completion_query", version = 1)]
+impl CompletionQueryService {
+    /// 本次激活冻结可选策略；返回前保持提供者存活检查。
+    pub async fn filter(
+        &self,
+        request: Request,
+    ) -> composition_compat::Result<Result<Vec<Choice>>> {
+        let Some(policy) = &self.policy else {
+            return Ok(Err(Error::Protocol("候选提供者离线".into())));
+        };
+        let owner: ActivationOwner =
+            self.owner.provider_owner(INTERFACE).await?;
+        let choices = policy.filter(request).await?;
+        let _pin = owner.pin_live().await?;
+        Ok(choices)
+    }
+}
+
+pub(super) async fn install(
+    app: &Application,
+    root: &GuestContext,
+) -> Result<()> {
+    app.install_in::<CompletionQuery>(root, CompletionQueryInputs {})
+        .await
+        .map_err(bridge)?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests;
 
@@ -297,15 +352,12 @@ async fn project(
     plan: &Plan,
     cancel: &mut watch::Receiver<u64>,
 ) -> Result<Vec<SlashCommand>> {
-    if plan.provider.is_none() {
-        return Err(Error::Protocol("候选提供者离线".into()));
-    }
     let scope = app
-        .scope_in(root, "ui.completion.request", vec![INTERFACE.into()])
+        .scope_in(root, "ui.completion.request", vec![QUERY_INTERFACE.into()])
         .await
         .map_err(bridge)?;
     // 取消只丢弃调用 Future；Scope 始终显式关闭并等待调用租约释放。
-    let query = query(&scope, plan);
+    let query = query(app, &scope, plan);
     let output = tokio::select! {
         biased;
         _ = cancel.changed() => Err(Error::Protocol("候选请求已更新".into())),
@@ -320,24 +372,17 @@ async fn project(
 }
 
 async fn query(
+    app: &Application,
     scope: &composition_host::Scope,
     plan: &Plan,
 ) -> Result<Vec<SlashCommand>> {
-    let owner: ActivationOwner = scope
-        .context()
-        .provider_owner(INTERFACE)
-        .await
+    let object = scope.require(QUERY_INTERFACE).await.map_err(bridge)?;
+    let client = CompletionQueryServiceClient::new(object, scope.context())
         .map_err(bridge)?;
-    if Some(owner.identity()) != plan.provider {
+    if app.provider(INTERFACE).await.map_err(bridge)? != plan.provider {
         return Err(Error::Protocol("候选提供者已更换".into()));
     }
-    let object = scope.require(INTERFACE).await.map_err(bridge)?;
-    let client =
-        CompletionPolicyClient::new(object, scope.context()).map_err(bridge)?;
     let choices = client.filter(plan.request()).await.map_err(bridge)??;
-    let _pin = owner.pin_live().await.map_err(|error| {
-        Error::Protocol(format!("候选提供者已退役：{error}"))
-    })?;
     validate(plan, choices)
 }
 

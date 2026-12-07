@@ -146,7 +146,7 @@ async fn exercise(library: &NativeLibrary, external: bool) {
         };
         assert_eq!(prepared.dependencies().len(), 1);
         assert_eq!(
-            prepared.dependencies()[0].interface,
+            prepared.dependencies()[0].target.interface,
             identity(&format!("{name}_binding"))
         );
         app.install_prepared(prepared).await.unwrap();

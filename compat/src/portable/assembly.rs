@@ -1,7 +1,8 @@
 //! 可部署装配的唯一准备描述；工厂只在宿主激活时构造业务状态
 use super::{CallContext, CallEffect, ServiceObject};
 use crate::{
-    ComponentValue, Contract, Error, LocalFuture, Result, Shape, Value,
+    ComponentValue, Contract, Error, LocalFuture, Presence, Requirement,
+    Result, Shape, Value,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -13,14 +14,18 @@ use std::{collections::BTreeMap, rc::Rc};
 /// #[derive(Component)]
 /// #[component(portable)]
 /// struct Invalid { #[input] file: std::fs::File }
-/// #[component_interface(namespace="demo", name="invalid", version=1, portable)]
+/// #[component_interface(
+///     namespace="demo", name="invalid", version=1, portable
+/// )]
 /// impl Invalid { pub fn ready(&self) -> Result<bool> { Ok(true) } }
 /// ```
 /// 宿主私有调用上下文和逆操作不伪装为可移植签名：
 /// ```compile_fail
 /// use composition_compat::{GuestContext, Result, component_interface};
 /// struct Invalid;
-/// #[component_interface(namespace="demo", name="invalid", version=1, portable)]
+/// #[component_interface(
+///     namespace="demo", name="invalid", version=1, portable
+/// )]
 /// impl Invalid {
 ///     pub fn run(&self, caller: GuestContext) -> Result<bool> { Ok(true) }
 /// }
@@ -28,16 +33,22 @@ use std::{collections::BTreeMap, rc::Rc};
 /// ```compile_fail
 /// use composition_compat::{TypedEffect, Result, component_interface};
 /// struct Invalid;
-/// #[component_interface(namespace="demo", name="invalid", version=1, portable)]
+/// #[component_interface(
+///     namespace="demo", name="invalid", version=1, portable
+/// )]
 /// impl Invalid {
-///     pub fn run(&self) -> Result<TypedEffect<bool>> { Ok(TypedEffect::read(true)) }
+///     pub fn run(&self) -> Result<TypedEffect<bool>> {
+///         Ok(TypedEffect::read(true))
+///     }
 /// }
 /// ```
 /// 已知能力不能使用本地端点签名越过中立边界：
 /// ```compile_fail
 /// use composition_compat::{Endpoint, Result, component_interface};
 /// struct Invalid;
-/// #[component_interface(namespace="demo", name="invalid", version=1, portable)]
+/// #[component_interface(
+///     namespace="demo", name="invalid", version=1, portable
+/// )]
 /// impl Invalid {
 ///     pub fn run(&self, callback: Endpoint) -> Result<bool> { Ok(true) }
 /// }
@@ -50,7 +61,7 @@ pub trait PortableAssembly: Sized + 'static {
 }
 type Factory = dyn Fn(
     CallContext,
-    Vec<ServiceObject>,
+    Vec<Option<ServiceObject>>,
 ) -> LocalFuture<Result<CallEffect<Value>>>;
 /// 冻结输入、契约与依赖的完整工厂；不含激活后的业务实例
 #[derive(Clone)]
@@ -80,11 +91,11 @@ impl PreparedComponent {
     pub fn new<I: ComponentValue>(
         inputs: I,
         provides: Vec<Contract>,
-        requires: Vec<Contract>,
+        requires: Vec<Requirement<Contract>>,
         children: Vec<Self>,
         factory: impl Fn(
             CallContext,
-            Vec<ServiceObject>,
+            Vec<Option<ServiceObject>>,
         ) -> LocalFuture<Result<CallEffect<Value>>>
         + 'static,
     ) -> Result<Self> {
@@ -103,7 +114,7 @@ impl PreparedComponent {
             },
             input,
             types,
-            requires: unique(requires)?,
+            requires: crate::requirement::merge_contracts(requires)?,
             provides,
             children: children
                 .iter()
@@ -128,14 +139,24 @@ impl PreparedComponent {
     pub async fn activate(
         &self,
         context: CallContext,
-        dependencies: Vec<ServiceObject>,
+        dependencies: Vec<Option<ServiceObject>>,
     ) -> Result<CallEffect<Value>> {
         if dependencies.len() != self.definition.requires.len() {
             return Err(Error::InvalidDefinition("授予依赖数目不匹配".into()));
         }
-        for (object, contract) in
+        for (object, requirement) in
             dependencies.iter().zip(&self.definition.requires)
         {
+            let contract = &requirement.target;
+            let Some(object) = object else {
+                if requirement.presence == Presence::Required {
+                    return Err(Error::InvalidDefinition(format!(
+                        "必需依赖缺席：{}",
+                        contract.interface.key()
+                    )));
+                }
+                continue;
+            };
             if object.contract().fingerprint()? != contract.fingerprint()? {
                 return Err(Error::ContractMismatch(contract.interface.key()));
             }
@@ -175,18 +196,6 @@ pub fn check_exports(value: Value, contracts: &[Contract]) -> Result<Value> {
     }
     Ok(value)
 }
-fn unique(contracts: Vec<Contract>) -> Result<Vec<Contract>> {
-    let mut found = BTreeMap::<String, Contract>::new();
-    for contract in contracts {
-        if let Some(old) = found.get(&contract.interface.key())
-            && old.fingerprint()? != contract.fingerprint()?
-        {
-            return Err(Error::ContractMismatch(contract.interface.key()));
-        }
-        found.insert(contract.interface.key(), contract);
-    }
-    Ok(found.into_values().collect())
-}
 fn check_data(value: &Value, depth: usize) -> Result<()> {
     if depth > 64 {
         return Err(Error::InvalidDefinition("输入超过64层".into()));
@@ -214,15 +223,31 @@ fn check_data(value: &Value, depth: usize) -> Result<()> {
 }
 /// 按冻结身份查找依赖，多个字段可绑定同一个被去重的能力
 pub fn dependency<T: super::PortableBinding>(
-    dependencies: &[ServiceObject],
+    dependencies: &[Option<ServiceObject>],
     context: CallContext,
     contract: &Contract,
 ) -> Result<T> {
     let object = dependencies
         .iter()
+        .flatten()
         .find(|object| object.contract().interface == contract.interface)
         .ok_or_else(|| Error::UnknownInterface(contract.interface.key()))?;
     T::bind_shared(object.clone(), context, contract.interface.clone())
+}
+/// 已通过槽位与指纹校验的依赖中，缺席槽位映射为 None。
+pub fn optional_dependency<T: super::PortableBinding>(
+    dependencies: &[Option<ServiceObject>],
+    context: CallContext,
+    contract: &Contract,
+) -> Result<Option<T>> {
+    dependencies
+        .iter()
+        .flatten()
+        .find(|object| object.contract().interface == contract.interface)
+        .map(|object| {
+            T::bind_shared(object.clone(), context, contract.interface.clone())
+        })
+        .transpose()
 }
 /// 常用输入形状辅助；公开以供编译失败测试确认资源没有隐式数据形状
 pub fn input_shape<T: ComponentValue>() -> Shape {

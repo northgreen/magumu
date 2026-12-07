@@ -15,11 +15,13 @@ use std::{
 #[derive(Clone, Default)]
 pub struct ComponentSpec {
     pub(crate) inject: BTreeMap<ErasedKey, Option<Policy>>,
+    pub(crate) optional: BTreeSet<ErasedKey>,
     pub(crate) provide: BTreeSet<ErasedKey>,
 }
 impl ComponentSpec {
     /// 声明不透明服务依赖，复用原服务槽
     pub fn inject_service(mut self, key: crate::ServiceKey) -> Self {
+        self.optional.remove(&key.0);
         self.inject.insert(key.0, None);
         self
     }
@@ -34,6 +36,7 @@ impl ComponentSpec {
     }
     /// 声明类型化依赖，使用默认元数据
     pub fn inject<S: Send + Sync + 'static>(mut self, key: Key<S>) -> Self {
+        self.optional.remove(&key.erased());
         self.inject.insert(key.erased(), None);
         self
     }
@@ -43,8 +46,42 @@ impl ComponentSpec {
         key: Key<S>,
         metadata: M,
     ) -> Self {
+        self.optional.remove(&key.erased());
         self.inject
             .insert(key.erased(), Some(Policy::new(metadata)));
+        self
+    }
+    /// 声明可选服务；缺失仍激活，提供者变化后排空并重新激活。
+    /// 同键必需声明优先，与声明顺序无关。
+    pub fn inject_optional_service(mut self, key: crate::ServiceKey) -> Self {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            self.inject.entry(key.0)
+        {
+            entry.insert(None);
+            self.optional.insert(key.0);
+        }
+        self
+    }
+    /// 声明类型化可选依赖；缺失访问返回OptionalDependencyMissing。
+    pub fn inject_optional<S: Send + Sync + 'static>(
+        self,
+        key: Key<S>,
+    ) -> Self {
+        self.inject_optional_service(crate::ServiceKey(key.erased()))
+    }
+    /// 声明可选依赖及调用策略；同键必需声明保留其策略。
+    pub fn inject_optional_with<S: Send + Sync + 'static, M: Metadata>(
+        mut self,
+        key: Key<S>,
+        metadata: M,
+    ) -> Self {
+        if !self.inject.contains_key(&key.erased())
+            || self.optional.contains(&key.erased())
+        {
+            self.inject
+                .insert(key.erased(), Some(Policy::new(metadata)));
+            self.optional.insert(key.erased());
+        }
         self
     }
     /// 预留类型化服务输出，激活时必须通过Context::provide填充

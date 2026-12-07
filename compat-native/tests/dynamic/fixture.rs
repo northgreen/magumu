@@ -82,6 +82,8 @@ incremental=false
             compat = root.join("compat"),
         );
         std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
+        std::fs::copy(root.join("Cargo.lock"), directory.join("Cargo.lock"))
+            .unwrap();
         std::fs::write(directory.join("module.rs"), source).unwrap();
         let output = Command::new("cargo")
             .args(["build", "--offline", "--manifest-path"])

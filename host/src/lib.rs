@@ -469,8 +469,30 @@ impl Application {
         name: impl Into<String>,
         dependencies: Vec<String>,
     ) -> Result<Scope> {
-        self.scope_in_view(parent, name, dependencies, parent.view())
-            .await
+        self.scope_in_with_requirements(
+            parent,
+            name,
+            dependencies
+                .into_iter()
+                .map(composition_compat::Requirement::required)
+                .collect(),
+        )
+        .await
+    }
+    /// 继承真实父代次和视图；可选依赖缺席仍激活，绑定冻结到本次激活。
+    pub async fn scope_in_with_requirements(
+        &self,
+        parent: &GuestContext,
+        name: impl Into<String>,
+        dependencies: Vec<composition_compat::Requirement<String>>,
+    ) -> Result<Scope> {
+        self.scope_in_view_with_requirements(
+            parent,
+            name,
+            dependencies,
+            parent.view(),
+        )
+        .await
     }
     /// 可信装配者检查隔离候选，Scope不改变原父节点的视图
     pub async fn scope_view(
@@ -492,6 +514,24 @@ impl Application {
         dependencies: Vec<String>,
         view: View,
     ) -> Result<Scope> {
+        self.scope_in_view_with_requirements(
+            parent,
+            name,
+            dependencies
+                .into_iter()
+                .map(composition_compat::Requirement::required)
+                .collect(),
+            view,
+        )
+        .await
+    }
+    async fn scope_in_view_with_requirements(
+        &self,
+        parent: &GuestContext,
+        name: impl Into<String>,
+        dependencies: Vec<composition_compat::Requirement<String>>,
+        view: View,
+    ) -> Result<Scope> {
         if !parent.belongs_to(&self.runtime()) {
             return Err(Error::InvalidDefinition(
                 "调用父作用域属于其他Runtime".into(),
@@ -501,7 +541,7 @@ impl Application {
         let save = slot.clone();
         let name = name.into();
         let component = self.0.loader.native(
-            definition(&name, dependencies, vec![]),
+            definition_with_requirements(&name, dependencies, vec![]),
             move |ctx, _| {
                 let save = save.clone();
                 Box::pin(async move {
@@ -673,6 +713,20 @@ fn owns(snapshot: &Snapshot, owner: FiberId, mut child: FiberId) -> bool {
 fn definition(
     name: &str,
     inject: Vec<String>,
+    provide: Vec<String>,
+) -> Definition {
+    definition_with_requirements(
+        name,
+        inject
+            .into_iter()
+            .map(composition_compat::Requirement::required)
+            .collect(),
+        provide,
+    )
+}
+fn definition_with_requirements(
+    name: &str,
+    inject: Vec<composition_compat::Requirement<String>>,
     provide: Vec<String>,
 ) -> Definition {
     Definition {

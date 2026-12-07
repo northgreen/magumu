@@ -76,14 +76,20 @@ fn check_component_export(
 ) -> Result<(), Error> {
     use composition_compat::ExportObject;
     let expected_requires = if module == "magumu_theme_module" {
-        vec![ThemeRegistry::contract()]
+        vec![composition_compat::Requirement::required(
+            ThemeRegistry::contract(),
+        )]
     } else {
         vec![]
     };
-    let fingerprints = |contracts: &[composition_compat::Contract]| {
+    let fingerprints = |contracts: &[composition_compat::Requirement<
+        composition_compat::Contract,
+    >]| {
         contracts
             .iter()
-            .map(|contract| contract.fingerprint())
+            .map(|requirement| {
+                Ok((requirement.presence, requirement.target.fingerprint()?))
+            })
             .collect::<composition_compat::Result<Vec<_>>>()
     };
     if fingerprints(&definition.requires).map_err(Error::Abi)?

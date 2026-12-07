@@ -66,9 +66,13 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_provider(true).await
+    }
+    async fn with_provider(publish: bool) -> Self {
         let app = Application::new();
         app.start().await.unwrap();
         let root = app.scope_root("completion.test", vec![]).await.unwrap();
+        install(&app, &root.context()).await.unwrap();
         let service = Rc::new(Provider {
             delay: Cell::new(Duration::from_millis(30)),
             output: Cell::new(Output::Choices),
@@ -76,14 +80,19 @@ impl Fixture {
             peak: Cell::new(0),
             started: Notify::new(),
         });
-        let published = service.clone();
-        let provider = app
-            .provide(Provider::contract(), move |owner, executor| {
-                let published = published.clone();
-                Box::pin(async move { published.export(&executor, owner) })
-            })
-            .await
-            .unwrap();
+        let provider = if publish {
+            let published = service.clone();
+            Some(
+                app.provide(Provider::contract(), move |owner, executor| {
+                    let published = published.clone();
+                    Box::pin(async move { published.export(&executor, owner) })
+                })
+                .await
+                .unwrap(),
+            )
+        } else {
+            None
+        };
         let mut ui = Ui::new(Default::default());
         ui.initialize_workspace();
         let mut content = crate::AppBuffer::extension();
@@ -104,7 +113,7 @@ impl Fixture {
         Self {
             control,
             root,
-            provider: Some(provider),
+            provider,
             service,
         }
     }
@@ -395,6 +404,97 @@ async fn delayed_tab_and_enter_only_fill_and_edits_cancel_queued_acceptance() {
                 assert_eq!(projection.text, "/hel");
                 assert_eq!(projection.commands[0].name, "/help");
             }
+            assert_eq!(f.service.peak.get(), 1);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn optional_policy_missing_appearing_and_withdrawn_keeps_the_same_draft()
+{
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::with_provider(false).await;
+            f.text("/hel").await;
+            f.settled().await;
+            assert_eq!(f.draft(), "/hel");
+            assert!(f.control.state.borrow().message.contains("离线"));
+            let (window, buffer, revision) = {
+                let ui = f.control.state.borrow();
+                let window = ui.desktop.focused().unwrap();
+                let buffer = ui.desktop.window(window).unwrap().buffer;
+                (window, buffer, ui.desktop.buffer(buffer).unwrap().revision)
+            };
+
+            let service = f.service.clone();
+            f.provider = Some(
+                f.control
+                    .application
+                    .provide(Provider::contract(), move |owner, executor| {
+                        let service = service.clone();
+                        Box::pin(
+                            async move { service.export(&executor, owner) },
+                        )
+                    })
+                    .await
+                    .unwrap(),
+            );
+            schedule(
+                &f.control.application,
+                &f.control.root,
+                &f.control.state,
+                &f.control.changes,
+            )
+            .await
+            .unwrap();
+            f.settled().await;
+            assert!(
+                !f.control
+                    .state
+                    .borrow()
+                    .pane_ref()
+                    .unwrap()
+                    .completion
+                    .projection
+                    .as_ref()
+                    .unwrap()
+                    .commands
+                    .is_empty()
+            );
+
+            f.provider.take().unwrap().retire().await.unwrap();
+            schedule(
+                &f.control.application,
+                &f.control.root,
+                &f.control.state,
+                &f.control.changes,
+            )
+            .await
+            .unwrap();
+            f.settled().await;
+            assert_eq!(f.draft(), "/hel");
+            {
+                let ui = f.control.state.borrow();
+                assert_eq!(ui.desktop.focused(), Some(window));
+                assert_eq!(ui.desktop.window(window).unwrap().buffer, buffer);
+                assert_eq!(
+                    ui.desktop.buffer(buffer).unwrap().revision,
+                    revision
+                );
+                assert!(ui.message.contains("离线"));
+                assert!(
+                    ui.pane_ref()
+                        .unwrap()
+                        .completion
+                        .projection
+                        .as_ref()
+                        .unwrap()
+                        .commands
+                        .is_empty()
+                );
+            }
+            assert_eq!(f.service.active.get(), 0);
             assert_eq!(f.service.peak.get(), 1);
             f.close().await;
         })

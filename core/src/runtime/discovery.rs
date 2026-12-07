@@ -52,6 +52,7 @@ impl Driver {
             if candidate
                 .committed
                 .values()
+                .flatten()
                 .any(|binding| displaced.contains(&binding.id.fiber))
             {
                 return Err(Error::TargetChanged);
@@ -86,6 +87,7 @@ impl Driver {
                 if owner
                     .committed
                     .values()
+                    .flatten()
                     .any(|binding| displaced.contains(&binding.id.fiber))
                 {
                     return Err(Error::TargetChanged);

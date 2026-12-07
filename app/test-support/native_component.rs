@@ -57,9 +57,9 @@ impl PortableAssembly for Panel {
         } else {
             vec![Self::prepare_portable(format!("child:{inputs}"))?]
         };
-        let mut dependencies = vec![Echo::contract()];
+        let mut dependencies = vec![Echo::contract().into()];
         if inputs.starts_with("child:") {
-            dependencies.push(Panel::contract());
+            dependencies.push(Panel::contract().into());
         }
         PreparedComponent::new(
             inputs.clone(),
@@ -81,7 +81,7 @@ fn panel_contract(input: &str) -> composition_compat::Contract {
 }
 async fn activate(
     context: CallContext,
-    dependencies: Vec<ServiceObject>,
+    dependencies: Vec<Option<ServiceObject>>,
     input: String,
 ) -> Result<CallEffect<Value>> {
     if input.starts_with("child:") {

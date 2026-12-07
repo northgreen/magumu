@@ -190,6 +190,20 @@ impl UserData for Bridge {
             },
         );
         methods.add_async_method(
+            "optional",
+            |lua, this, name: String| async move {
+                let value =
+                    this.call("get_optional", vec![Wire::String(name)]).await?;
+                match value {
+                    Wire::Null => Ok(mlua::Value::Nil),
+                    value @ (Wire::Host(_) | Wire::Guest(_)) => {
+                        values::to_lua(&lua, &this, value, 0)
+                    }
+                    _ => Err(mlua::Error::external("optional响应类型错误")),
+                }
+            },
+        );
+        methods.add_async_method(
             "call",
             |lua, this, (name, value): (String, mlua::Value)| async move {
                 let value = values::from_lua(&lua, &this, value, 0)?;
@@ -276,7 +290,7 @@ impl UserData for Bridge {
              (name, source, inject, provide, view): (
                 String,
                 String,
-                Vec<String>,
+                mlua::Table,
                 Vec<String>,
                 Option<mlua::AnyUserData>,
             )| async move {
@@ -296,7 +310,7 @@ impl UserData for Bridge {
                 let definition = composition_compat::Definition {
                     name,
                     source,
-                    inject,
+                    inject: crate::requirements::parse(inject)?,
                     provide,
                     backend: "lua".into(),
                 };
