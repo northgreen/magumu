@@ -1,6 +1,6 @@
 //! 虚拟单调时钟通过真实TestBackend核验易失反馈与正文修订隔离。
 use super::*;
-use magumu_orchestration::{Agent, ExecutionSubject, Run, Snapshot};
+use magumu_session_api::{Agent, ExecutionSubject, Run, Snapshot};
 use ratatui::{Terminal, backend::TestBackend};
 
 fn fixture() -> Ui {

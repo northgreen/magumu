@@ -1,6 +1,10 @@
 use composition_compat::{ComponentValue, Effect, Object};
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings, BufferKind,
     components::{DesktopSession, InputAction, content},
@@ -12,15 +16,12 @@ async fn typing_and_resize_reuse_content_but_snapshot_and_provider_changes_inval
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
-                app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-                Tools::in_application(app.clone()),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            magumu_run_controller::AgentSettings::demo(),
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            Tools::in_application(app.clone()),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let dir = tempfile::tempdir().unwrap();
             client
                 .command(Command::CreateAgent {

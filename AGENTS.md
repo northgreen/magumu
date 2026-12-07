@@ -108,9 +108,11 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 - 任务指南：`doc/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
 - 说明文档：`doc/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
 - 应用与配置：`app/AGENTS.md`、`doc/app/CONFIGURATION.org`
-- 最小执行内核：`agent/AGENTS.md`；任务与状态措施：`orchestration/AGENTS.md`
+- 最小执行内核：`agent/AGENTS.md`；Run 控制：`run-controller/AGENTS.md`
+- 会话数据与公共客户端：`session-api/src/`；上下文算法：`context/src/`
+- 任务规则：`tasks/src/`；协作规则：`collaboration/src/`
 - 模型与工具领域：`model/AGENTS.md`、`tools-provider/AGENTS.md`
-- 外围业务协议：`doc/agent/PROTOCOL.org`，源码所有者为 `orchestration/`
+- 会话协议：`doc/agent/PROTOCOL.org`，源码所有者为 `session-api/`
 - TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.org`
 - 任务图与审查操作：`doc/tui/TASKS.org`
 - 组合内核：`core/AGENTS.md`、`compat/README.md`、`doc/compat/COMPONENTS.org`
@@ -119,18 +121,22 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 - ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
 
 # 项目组成
-Cargo 工作区共有 32 个包，使用 Rust 2024，resolver 为 3。
+Cargo 工作区共有 36 个包，使用 Rust 2024，resolver 为 3。
 完整成员与包名见 `doc/overview/REPO_MAP.org`。
 
 ## 执行与领域边界
 
 - `magumu_agent` 只拥有消息、调用、事件、取消、受管 Loop、Facts 和 MemorySession。
-- `magumu_orchestration` 拥有任务、角色、权限求值、审批、上下文、历史、调度和 Actor；Actor 单写业务状态，耗时准备在 Actor 外完成。
+- `magumu_session_api` 拥有会话 DTO、Command/Event/Snapshot、公开 Error、协议与受管 Client。
+- `magumu_context` 拥有历史投影、物化、恢复、压缩与候选准备算法。
+- `magumu_tasks` 拥有任务图、预算、完成、审查和生命周期规则。
+- `magumu_collaboration` 拥有成员、路由、可见性、投递和协作任务规则。
+- `magumu_run_controller` 拥有 Run 准入、lease/revision、取消、排空及原子提交；私有 Actor 单写状态，提交前复核候选身份与实时授权，checkpoint 后确认。
 - `magumu_model` 拥有中立受管模型服务、Provider/Model 设置、凭据和 HTTP 传输；业务身份由外围转换为有界 `AuditLink`，每次尝试经显式准入能力。
 - `magumu_tools_provider` 默认提供工具合同；`runtime` feature 提供文件、进程、附件、LSP 与 Lua 运行实现。工具默认规则归该领域声明，实时策略求值归外围。
 - `app` 聚合完整 `Config` 并装配唯一附件存储；主题与平台剪贴板归 TUI。各领域设置、默认值、字段说明及 Schema 使用同一声明源。
 - 调用经 core/host 受管接口，保持 Scope、代次、授权及清理链。内核依赖方向见 `doc/overview/ARCHITECTURE.org`。
-- TODO：模型/工具受管桥和应用 Config 的最终接线须在源码冻结后复核；暂存桥与重导出具有明确清理归属，领域边界以本节为准。
+- `session-api` 与三个规则领域保持独立于运行控制实现；TUI 和协议消费者通过 API 访问受管服务。公开 Error/API 视图使用纯数据聚合，Actor 通道和执行器句柄归运行侧私有实现。
 
 ## 目录
 
@@ -154,7 +160,11 @@ Cargo 工作区共有 32 个包，使用 Rust 2024，resolver 为 3。
   包名composition_language_lua；app和agent正常依赖不链接解释器，
   须通过backend目标显式装配
 - `agent/`：最小模型工具循环、事实屏障及独立内存会话；包名 `magumu_agent`
-- `orchestration/`：任务、角色、权限、上下文、历史与 Actor 调度；包名 `magumu_orchestration`
+- `session-api/`：稳定会话数据、公开错误、协议与受管客户端；包名 `magumu_session_api`
+- `context/`：冻结输入上的上下文算法与候选；包名 `magumu_context`
+- `tasks/`：任务图、预算、完成、审查和生命周期规则；包名 `magumu_tasks`
+- `collaboration/`：成员、路由、投递和可见性规则；包名 `magumu_collaboration`
+- `run-controller/`：Run 生命周期、运行私有句柄、事实与候选原子提交；包名 `magumu_run_controller`
 - `model/`：中立模型服务、配置目录、凭据与 HTTP 传输；包名 `magumu_model`
 - `tools-provider/`：默认工具合同与可选 runtime 实现；包名 `magumu_tools_provider`
 - `mcp/`：官方SDK协议边缘、受管服务器会话、工具目录与显式
@@ -247,6 +257,6 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
 交互、角色和工具不变量见doc/app/WORKFLOW.org、doc/app/CONFIGURATION.org、
-orchestration/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
+run-controller/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去而不是处处设置障碍

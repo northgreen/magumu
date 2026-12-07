@@ -1,8 +1,12 @@
 //! 本地真实组件调用验证：超长历史、跨范围滚动、双窗口和容量故障恢复
+use composition_host::Application;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
 };
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -48,9 +52,12 @@ async fn long_history_is_continuous_and_provider_recovers_from_oversized_line()
 async fn verify_history() {
     // 准备真实组件及超过原容量阈值的完整历史
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

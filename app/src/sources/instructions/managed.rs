@@ -117,7 +117,7 @@ impl InstructionStore {
 
     pub(in crate::sources) async fn reload_with_role_snapshot(
         &self,
-        roles: Option<BTreeMap<String, magumu_orchestration::Role>>,
+        roles: Option<BTreeMap<String, magumu_run_controller::Role>>,
     ) -> SourceResult<Rc<InstructionSnapshot>> {
         let roles = self.freeze_roles(roles)?;
         let Some(reader) = &self.reader else {

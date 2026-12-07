@@ -13,11 +13,11 @@
 | 形态           | 适用                                         | 入口                                                                         |
 |----------------+----------------------------------------------+------------------------------------------------------------------------------|
 | 内置 Rust 工具 | 需要访问宿主能力、工作区、进程或附件         | =tools-provider/src/builtin.rs=、=tools-provider/src/runtime/=               |
-| 动态组件工具   | 通过 Lua/native 组件安装，运行时可加载或退役 | 外围 =agent.tools/v2= 契约与 =magumu_orchestration::Tools::register_service= |
+| 动态组件工具   | 通过 Lua/native 组件安装，运行时可加载或退役 | =agent.tools/v2= 契约与 =magumu_run_controller::Tools::register_service= |
 
 两条路径共用同一套 =ToolSpec=、权限检查、工作区锁和调用记录。
 =ToolSpec= 与默认规则数据由 =magumu_tools_provider= 声明，规则求值和角色授权归
-=magumu_orchestration=。实现侧显式开启 tools-provider 的 =runtime= feature，
+=magumu_run_controller=。实现侧显式开启 tools-provider 的 =runtime= feature，
 跨组件调用使用受管 Executor/Factory 合同。
 
 ** 2. 定义 ToolSpec
@@ -104,7 +104,7 @@ let registration = directory.register(spec, CountLines)?;
 - 同名重复注册返回 =duplicate tool=；替换工具产生新代次，旧快照不会重定向。
 - 实现目录为 =magumu_tools_provider::Directory=。内置声明位于
   =tools-provider/src/builtin.rs=，实现与工厂装配位于 =tools-provider/src/runtime/=；
-  app 签发工厂能力，外围在 =orchestration/src/tools.rs= 接入策略目录。
+  app 签发工厂能力，运行控制器在 =run-controller/src/tools.rs= 接入准入策略目录。
 - 动态工具继续使用 =agent.tools/v2= 的注册契约。
 
 ** 5. 让角色可见
@@ -126,7 +126,7 @@ let registration = directory.register(spec, CountLines)?;
 #+begin_src sh
 cargo check -p magumu_tools_provider --lib --no-default-features
 cargo test -p magumu_tools_provider --features runtime
-cargo test -p magumu_orchestration --test component_tools
+cargo test -p magumu_run_controller --test component_tools
 #+end_src
 
 覆盖：
@@ -144,7 +144,7 @@ cargo test -p magumu_orchestration --test component_tools
 :CUSTOM_ID: 同步文档
 :END:
 - 工具目录与权限说明：[[file:../app/TOOLS.org][doc/app/TOOLS.org]]
-- 工具实现与外围策略约束：=tools-provider/AGENTS.md=、=orchestration/AGENTS.md=
+- 工具实现与运行准入约束：=tools-provider/AGENTS.md=、=run-controller/AGENTS.md=
 - 用户可见行为变化：=doc/app/WORKFLOW.org= 或对应操作文档
 - 新增配置字段时走 [[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD]]
 

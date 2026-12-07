@@ -298,9 +298,9 @@ def main():
         "snapshot_deletion_semantics": "passed",
         "calibration_counter_schema": "passed; timing disabled",
         "journal_writer_contract": {
-            "path": "orchestration/src/journal.rs",
+            "path": "run-controller/src/journal.rs",
             "sha256": hashlib.sha256(
-                (ROOT / "orchestration/src/journal.rs").read_bytes()).hexdigest(),
+                (ROOT / "run-controller/src/journal.rs").read_bytes()).hexdigest(),
             "append": "open:32-45; append:156-178",
             "recovery_truncation": "open:48-65; torn tail only",
             "atomic_replace": "checkpoint:180-198",

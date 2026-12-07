@@ -6,7 +6,7 @@ use super::service::SourceServiceClient;
 use composition_compat::{
     ExportObject, GuestContext, ObjectRef, component_interface,
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     components::{
         context::{
             Compression, ContextService, HistorianWork, HistorySearch,
@@ -102,11 +102,11 @@ impl InstructionContext {
     ) -> composition_compat::Result<
         Result<(
             Projection,
-            magumu_orchestration::instructions::InstructionInventory,
+            magumu_run_controller::instructions::InstructionInventory,
         )>,
     > {
         // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
-        let scope = magumu_orchestration::instructions::InstructionScope {
+        let scope = magumu_run_controller::instructions::InstructionScope {
             active: input.workspace.clone(),
             workspace: input.workspace.clone(),
         };
@@ -203,7 +203,7 @@ pub async fn install_with_runtime(
 ) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
     if InstructionContext::contract()
-        != magumu_orchestration::components::context::contract()
+        != magumu_run_controller::components::context::contract()
     {
         return Err(Error::Configuration("指令上下文适配器契约不一致".into()));
     }
@@ -225,7 +225,7 @@ mod tests {
     fn instruction_adapter_keeps_complete_context_contract() {
         assert_eq!(
             InstructionContext::contract(),
-            magumu_orchestration::components::context::contract()
+            magumu_run_controller::components::context::contract()
         );
     }
 }

@@ -210,10 +210,10 @@ impl Catalog {
         name: &str,
         generation: u64,
         args: &str,
-    ) -> magumu_orchestration::Result<String> {
+    ) -> magumu_run_controller::Result<String> {
         let visible = self.snapshot_for(workspace).map_err(source_error)?;
         if visible.generation != generation {
-            return Err(magumu_orchestration::Error::InvalidTransition(
+            return Err(magumu_run_controller::Error::InvalidTransition(
                 "提示词目录已重载，候选失效".into(),
             ));
         }
@@ -222,7 +222,7 @@ impl Catalog {
             .iter()
             .find(|p| p.name == name)
             .ok_or_else(|| {
-                magumu_orchestration::Error::Unknown(format!("prompt:{name}"))
+                magumu_run_controller::Error::Unknown(format!("prompt:{name}"))
             })?;
         let path = Path::new(&metadata.location);
         let roots = self.roots(self.current.borrow().trusted);
@@ -240,7 +240,7 @@ impl Catalog {
             super::files::read_text(path, &root).map_err(source_error)?;
         let (actual, body) = parse(&text, &canonical).map_err(source_error)?;
         if &actual != metadata {
-            return Err(magumu_orchestration::Error::InvalidTransition(
+            return Err(magumu_run_controller::Error::InvalidTransition(
                 "提示词元数据已变化，请重载".into(),
             ));
         }
@@ -251,14 +251,14 @@ fn expand_arguments(
     metadata: &Metadata,
     body: &str,
     args: &str,
-) -> magumu_orchestration::Result<String> {
+) -> magumu_run_controller::Result<String> {
     let tokens = magumu_tui::command_syntax::tokenize(args);
     if tokens.len() > metadata.parameters.len()
         || tokens
             .iter()
             .any(|t| t.quote != magumu_tui::command_syntax::Quote::None)
     {
-        return Err(magumu_orchestration::Error::InvalidArguments(
+        return Err(magumu_run_controller::Error::InvalidArguments(
             "提示词参数数量错误或引号未闭合".into(),
         ));
     }
@@ -269,7 +269,7 @@ fn expand_arguments(
             .map(|t| t.value.clone())
             .or_else(|| parameter.default.clone())
             .ok_or_else(|| {
-                magumu_orchestration::Error::InvalidArguments(format!(
+                magumu_run_controller::Error::InvalidArguments(format!(
                     "提示词缺少参数：{}",
                     parameter.name
                 ))
@@ -373,14 +373,14 @@ fn identifier(value: &str) -> bool {
 fn invalid(path: &Path) -> SourceError {
     SourceError::new(SourceErrorKind::InvalidFrontmatter, path)
 }
-fn source_error(error: SourceError) -> magumu_orchestration::Error {
+fn source_error(error: SourceError) -> magumu_run_controller::Error {
     super::service::SourceFailure::from(error).into_agent_error()
 }
 /// Single pass: substituted values are literal data, never reparsed as templates.
 pub fn expand_template(
     body: &str,
     values: &BTreeMap<&str, String>,
-) -> magumu_orchestration::Result<String> {
+) -> magumu_run_controller::Result<String> {
     let mut output = String::with_capacity(body.len());
     let mut rest = body;
     while !rest.is_empty() {
@@ -392,13 +392,13 @@ pub fn expand_template(
             rest = tail;
         } else if let Some(tail) = rest.strip_prefix("{{") {
             let end = tail.find("}}").ok_or_else(|| {
-                magumu_orchestration::Error::InvalidArguments(
+                magumu_run_controller::Error::InvalidArguments(
                     "模板占位符未闭合".into(),
                 )
             })?;
             let name = &tail[..end];
             let value = values.get(name).ok_or_else(|| {
-                magumu_orchestration::Error::InvalidArguments(format!(
+                magumu_run_controller::Error::InvalidArguments(format!(
                     "模板参数未声明：{name}"
                 ))
             })?;
@@ -410,7 +410,7 @@ pub fn expand_template(
             rest = &rest[character.len_utf8()..];
         }
         if output.len() > 2 * 1024 * 1024 {
-            return Err(magumu_orchestration::Error::InvalidArguments(
+            return Err(magumu_run_controller::Error::InvalidArguments(
                 "展开提示词超过2MiB".into(),
             ));
         }

@@ -1,5 +1,5 @@
 //! 外部编辑器边界：argv选择、私有临时文件和修订比较提交。
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
@@ -237,7 +237,7 @@ pub(crate) enum Target {
         window: crate::framework::WindowId,
         buffer: crate::framework::BufferId,
         revision: u64,
-        original: magumu_orchestration::Role,
+        original: magumu_session_api::Role,
     },
 }
 impl crate::Ui {
@@ -307,7 +307,7 @@ impl crate::Ui {
         &mut self,
         target: Target,
         text: String,
-    ) -> Result<Option<magumu_orchestration::Command>> {
+    ) -> Result<Option<magumu_session_api::Command>> {
         let (window, buffer, revision) = match &target {
             Target::Draft {
                 window,
@@ -360,7 +360,7 @@ impl crate::Ui {
                 Ok(None)
             }
             Target::Role { original, .. } => {
-                Ok(Some(magumu_orchestration::Command::UpdateRolePrompt {
+                Ok(Some(magumu_session_api::Command::UpdateRolePrompt {
                     role: original.name.clone(),
                     expected: original,
                     prompt: text,

@@ -1,8 +1,12 @@
 //! 只读投影测试通过真实Desktop输入/绘制入口，特意复用供应商call_id以验证原Run身份
+use composition_host::Application;
 use crossterm::event::{
     KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -70,9 +74,12 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

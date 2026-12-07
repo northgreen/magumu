@@ -1,6 +1,6 @@
 //! 权限控制是真实core能力，describe与执行授予相互独立。
 use magumu::configuration::ComponentConfig;
-use magumu_orchestration::{components::policy::PermissionControlClient, *};
+use magumu_run_controller::{components::policy::PermissionControlClient, *};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[tokio::test]
@@ -9,8 +9,8 @@ async fn trusted_control_owns_commands_and_describe_never_grants_policy_write()
     tokio::task::LocalSet::new().run_until(async {
         let dir = tempfile::tempdir().unwrap();
         let application = Application::new();
-        let client = start_in_application(application.clone(), magumu_orchestration::AgentSettings::demo(), BTreeMap::from([("test".into(), Rc::new(ScriptedModel(RefCell::new(Default::default()))) as Rc<dyn Model>)]),
-        Tools::default(), Journal::memory(), Snapshot::default()).unwrap();
+        let client = start_in_application(application.clone(), magumu_run_controller::AgentSettings::demo(), BTreeMap::from([("test".into(), Rc::new(ScriptedModel(RefCell::new(Default::default()))) as Rc<dyn Model>)]),
+        Tools::default(), Journal::memory(), Snapshot::default()).map(|started| started.client).unwrap();
         let agent = client.command(Command::CreateAgent {
             name: "control".into(), role: "implementer".into(), model: "test".into(), workspace: dir.path().into(),
         }).await.unwrap();

@@ -1,6 +1,6 @@
 //! 协议字节仅证明本地编码与终端区域，不替代Kitty实机显示观察。
 use super::*;
-use magumu_orchestration::Application;
+use composition_host::Application;
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 #[path = "../../../../test-support/tool_provider.rs"]
 mod tool_provider;
@@ -12,7 +12,7 @@ async fn terminal_freezes_disabled_and_custom_image_budget_before_preparing() {
             let (_root, application, store, mut place) = fixture().await;
             place.area = Rect::new(0, 0, 40, 10);
             let mut ui =
-                crate::Ui::empty(magumu_orchestration::Snapshot::default());
+                crate::Ui::empty(magumu_session_api::Snapshot::default());
             ui.image_store = Some(store);
             ui.image_settings = ImageSettings {
                 protocol: ImageProtocol::Disabled,
@@ -161,7 +161,7 @@ async fn invalid_reference_and_missing_or_corrupt_bytes_are_display_failures() {
 #[test]
 fn extreme_terminal_geometry_cannot_overflow_cache_accounting() {
     let place = Placement {
-        image: magumu_orchestration::ImageRef {
+        image: magumu_session_api::ImageRef {
             digest: "0".repeat(64),
             mime: "image/png".into(),
             bytes: 1,

@@ -1,6 +1,6 @@
 //! 无版本配置的保留策略也是严格schema，动态工具名无需提前注册。
 use magumu::configuration::Config;
-use magumu_orchestration::Error;
+use magumu_run_controller::Error;
 use serde_json::{Value, json};
 
 fn document(retention: Value) -> String {

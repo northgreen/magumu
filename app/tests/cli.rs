@@ -51,11 +51,11 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_orchestration::ConversationTurn =
+    let turn: magumu_run_controller::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         turn.execution.state,
-        magumu_orchestration::TaskState::Completed
+        magumu_run_controller::TaskState::Completed
     );
     assert!(
         turn.execution
@@ -141,11 +141,11 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let turn: magumu_orchestration::ConversationTurn =
+    let turn: magumu_run_controller::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         turn.execution.state,
-        magumu_orchestration::TaskState::Completed
+        magumu_run_controller::TaskState::Completed
     );
     assert_eq!(
         turn.execution.result.as_deref(),

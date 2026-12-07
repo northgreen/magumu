@@ -65,7 +65,7 @@ pub(super) struct Draft {
     baseline: Topology,
     saved_views: RefCell<BTreeMap<(WindowId, BufferId), Viewport>>,
     completion_views: RefCell<BTreeMap<(WindowId, BufferId), Completion>>,
-    window_agents: RefCell<BTreeMap<WindowId, magumu_orchestration::Id>>,
+    window_agents: RefCell<BTreeMap<WindowId, magumu_session_api::Id>>,
     keymap_generation: u64,
     source_buffers: BTreeMap<BufferId, ExpectedBuffer>,
     buffers: RefCell<BTreeMap<BufferId, Option<ExpectedBuffer>>>,
@@ -114,7 +114,7 @@ impl Draft {
     ) -> Result<Rc<Self>> {
         let ui = live.borrow();
         // 候选不持业务Snapshot；只能访问获授的扩展Buffer和自己的附属能力。
-        let mut staged = Ui::empty(magumu_orchestration::Snapshot::default());
+        let mut staged = Ui::empty(magumu_session_api::Snapshot::default());
         staged.desktop = ui.desktop.clone();
         staged.appearance = ui.appearance.clone();
         staged.translation = ui.translation.clone();
@@ -290,7 +290,7 @@ impl Draft {
         live.commands_dirty = true;
         live.reconcile_input();
         // 发布后句柄改用live，立即释放候选复制的历史正文和布局，不延长缓存寿命。
-        *staged = Ui::empty(magumu_orchestration::Snapshot::default());
+        *staged = Ui::empty(magumu_session_api::Snapshot::default());
         self.saved_views.borrow_mut().clear();
         self.completion_views.borrow_mut().clear();
         self.window_agents.borrow_mut().clear();
@@ -343,28 +343,26 @@ mod tests {
     #[tokio::test]
     async fn staged_terminal_close_import_is_reaped_through_core() {
         use crate::components::{DesktopSession, desktop::InputAction};
-        use magumu_orchestration::{
-            Application, DemoModel, Journal, Model, Snapshot, Tools,
-            start_in_application,
+        use composition_host::Application;
+        use magumu_run_controller::{
+            DemoModel, Journal, Model, Tools, start_in_application,
         };
+        use magumu_session_api::Snapshot;
         tokio::task::LocalSet::new()
             .run_until(async {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(15),
                     async {
                         let app = Application::new();
-                        let client = start_in_application(
-                            app.clone(),
-                            magumu_orchestration::AgentSettings::demo(),
-                            BTreeMap::from([(
-                                "demo".into(),
-                                Rc::new(DemoModel) as Rc<dyn Model>,
-                            )]),
-                            Tools::in_application(app.clone()),
-                            Journal::memory(),
-                            Snapshot::default(),
-                        )
-                        .unwrap();
+                        let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+                        magumu_run_controller::AgentSettings::demo(),
+                        BTreeMap::from([(
+                            "demo".into(),
+                            Rc::new(DemoModel) as Rc<dyn Model>,
+                        )]),
+                        Tools::in_application(app.clone()),
+                        Journal::memory(),
+                        Snapshot::default(),).unwrap();
                         let desktop = DesktopSession::mount(
                             &client,
                             crate::Bindings::default(),

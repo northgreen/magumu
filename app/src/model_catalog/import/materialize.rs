@@ -1,6 +1,6 @@
 //! Pi原始字段到强类型目录记录的纯映射；错误只报字段名，不回显输入值。
 use super::{ImportedRow, invalid};
-use magumu_orchestration::{
+use magumu_run_controller::{
     Result,
     model_catalog::{Entry, Metadata, Price},
 };

@@ -2,7 +2,7 @@
 mod materialize;
 mod provenance;
 use super::{Discovery, read_json};
-use magumu_orchestration::{Error, Result, model_catalog::ModelCatalog};
+use magumu_run_controller::{Error, Result, model_catalog::ModelCatalog};
 use materialize::entry;
 use serde_json::Value;
 use std::{
@@ -112,10 +112,10 @@ impl Importer {
             return Ok(());
         }
         let id = value["id"].as_str().ok_or_else(|| invalid("模型缺少id"))?;
-        if !magumu_orchestration::model_catalog::valid_provider_id(provider) {
+        if !magumu_run_controller::model_catalog::valid_provider_id(provider) {
             return Err(invalid("Pi供应商身份无效"));
         }
-        magumu_orchestration::model_catalog::split_reference(&format!(
+        magumu_run_controller::model_catalog::split_reference(&format!(
             "{provider}/{id}"
         ))?;
         let mut clean = serde_json::Map::new();

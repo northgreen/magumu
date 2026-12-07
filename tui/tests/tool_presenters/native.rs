@@ -3,7 +3,7 @@ use super::fixture::Fixture;
 use composition_compat::{Object, Value};
 use composition_host::Scope;
 use composition_native::NativeLibrary;
-use magumu_orchestration::ToolSpec;
+use magumu_session_api::ToolSpec;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -103,7 +103,7 @@ composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
 magumu_tool_presenter={{path={:?}}}
 magumu_syntax_engine={{path={:?}}}
-magumu_orchestration={{path={:?}}}
+magumu_session_api={{path={:?}}}
 magumu_tui={{path={:?}}}
 serde={{version="1",features=["derive"]}}
 serde_json="1"
@@ -116,7 +116,7 @@ incremental=false
         root.join("compat"),
         root.join("tool-presenter"),
         root.join("syntax-engine"),
-        root.join("orchestration"),
+        root.join("session-api"),
         root.join("tui"),
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();

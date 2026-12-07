@@ -2,7 +2,7 @@
 use super::configuration_error;
 use super::{ComponentConfig, ComponentTarget};
 use composition_config::{CompiledDefinition, Definition, JsonSchema};
-use magumu_orchestration::Result;
+use magumu_run_controller::Result;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -64,7 +64,7 @@ impl Catalog {
             Some("execution"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_orchestration::lsp::Settings>("lsp")
+            Definition::typed::<magumu_run_controller::lsp::Settings>("lsp")
                 .map_err(configuration_error)?,
             Some("lsp"),
         )?;
@@ -113,7 +113,7 @@ impl Catalog {
         catalog.mount(
             Definition::new(
                 "agent",
-                magumu_orchestration::declarations::agent_schema(),
+                magumu_run_controller::declarations::agent_schema(),
             )
             .map_err(configuration_error)?,
             None,
@@ -140,7 +140,7 @@ impl Catalog {
             Some("knowledge"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_orchestration::network_audit::Settings>(
+            Definition::typed::<magumu_run_controller::network_audit::Settings>(
                 "network_audit",
             )
             .map_err(configuration_error)?,
@@ -162,7 +162,7 @@ impl Catalog {
                 .map_err(configuration_error)?,
         )?;
         for builtin in
-            magumu_orchestration::components::adapter::builtin_registry()
+            magumu_run_controller::components::adapter::builtin_registry()
         {
             let descriptor = (builtin.descriptor)();
             catalog.adapter(
@@ -214,7 +214,7 @@ impl Catalog {
     /// 独立文件声明只进入目录，与应用字段分开。
     pub fn standalone(&mut self, definition: Definition) -> Result<()> {
         if self.definitions.contains_key(&definition.id) {
-            return Err(magumu_orchestration::Error::Configuration(
+            return Err(magumu_run_controller::Error::Configuration(
                 "配置声明名称冲突".into(),
             ));
         }
@@ -280,7 +280,8 @@ impl Catalog {
         let names: Vec<_> = self.adapters.keys().map(|(api, _)| api).collect();
         let definitions = &mut root["definitions"]["agent"]["definitions"];
         // 编辑器候选跟随发布类型的Schema身份，避免生成空的旧名称定义。
-        let provider_name = magumu_orchestration::ProviderConfig::schema_name();
+        let provider_name =
+            magumu_run_controller::ProviderConfig::schema_name();
         let provider = &mut definitions[provider_name.as_ref()];
         provider["properties"]["adapter"]["anyOf"] = json!([
             {"enum": names},
@@ -346,7 +347,7 @@ impl Catalog {
             .keys()
             .any(|(name, major)| name == api && *major != version)
         {
-            return Err(magumu_orchestration::Error::Configuration(format!(
+            return Err(magumu_run_controller::Error::Configuration(format!(
                 "Adapter引用存在多个major，服务名称须唯一：{api}"
             )));
         }
@@ -437,7 +438,7 @@ impl Catalog {
     pub fn component(&mut self, name: &str, schema: Value) -> Result<()> {
         let id = format!("component.{name}");
         if self.definitions.contains_key(&id) {
-            return Err(magumu_orchestration::Error::Configuration(
+            return Err(magumu_run_controller::Error::Configuration(
                 "组件配置声明名称冲突".into(),
             ));
         }
@@ -518,7 +519,7 @@ mod candidate_tests {
     fn provider_candidates_keep_the_published_schema_identity() {
         let catalog = Catalog::builtin().unwrap();
         let schema = catalog.composed_schema();
-        let name = magumu_orchestration::ProviderConfig::schema_name();
+        let name = magumu_run_controller::ProviderConfig::schema_name();
         let definitions = &schema["definitions"]["agent"]["definitions"];
         let provider = definitions.get(name.as_ref()).unwrap();
         assert!(provider["properties"]["adapter"]["description"].is_string());

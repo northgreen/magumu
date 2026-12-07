@@ -7,7 +7,7 @@ pub type InspectionFuture<'a> = Pin<
     Box<
         dyn Future<
                 Output = composition_compat::Result<
-                    magumu_orchestration::Result<String>,
+                    magumu_session_api::Result<String>,
                 >,
             > + 'a,
     >,
@@ -35,7 +35,7 @@ impl InstructionInspector {
         &self,
         _caller: GuestContext,
         reload: bool,
-    ) -> composition_compat::Result<magumu_orchestration::Result<String>> {
+    ) -> composition_compat::Result<magumu_session_api::Result<String>> {
         self.handler.inspect(reload).await
     }
 }

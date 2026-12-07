@@ -7,12 +7,12 @@ mod provider;
 mod remote;
 mod transport;
 use composition_compat::{
-    ExportObject,
+    ExportObject, LocalFuture,
     portable::{CallContext, ServiceObject, ServiceRef},
 };
 use magumu_acp_protocol::{Acp, Protocol, Transport};
-use magumu_orchestration::{
-    LocalFuture, Result,
+use magumu_session_api::{
+    Result,
     components::{execution, execution_observer::Observer},
     module_capabilities::{
         attachments::AttachmentsClient,
@@ -54,7 +54,7 @@ impl Protocol for Implementation {
         context: CallContext,
         endpoint: ServiceRef<Transport>,
         session: ServiceRef<CoordinatorSession>,
-        workspace: magumu_orchestration::protocol::PathValue,
+        workspace: magumu_session_api::protocol::PathValue,
         role: String,
         model: String,
     ) -> LocalFuture<Result<()>> {
@@ -88,7 +88,7 @@ impl Protocol for Implementation {
                 io::pump(context, endpoint, pipe, lane.clone(), stop.clone());
             let logic = async {
                 let result = connection.await.map_err(|_| {
-                    magumu_orchestration::Error::Protocol(
+                    magumu_session_api::Error::Protocol(
                         "ACP服务连接结束".into(),
                     )
                 });

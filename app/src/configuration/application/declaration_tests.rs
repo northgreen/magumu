@@ -1,7 +1,7 @@
 //! 所有者声明与便利 DTO 共用字段、文档、默认及严格 JSON 边界。
 use super::Config;
 use composition_config::Definition;
-use magumu_orchestration::{
+use magumu_run_controller::{
     Error, ToolExecutionMode,
     declarations::{AgentSettings, agent_schema},
 };

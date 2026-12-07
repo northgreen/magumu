@@ -4,7 +4,7 @@ mod import;
 mod jsonc;
 pub use discovery::{Discovery, discover};
 pub use import::{ImportReport, import_pi};
-use magumu_orchestration::{Error, Result, model_catalog::ModelCatalog};
+use magumu_run_controller::{Error, Result, model_catalog::ModelCatalog};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -148,7 +148,7 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             if action == "show" {
                 let reference = reference.ok_or_else(usage)?;
                 let (provider, model) =
-                    magumu_orchestration::model_catalog::split_reference(
+                    magumu_run_controller::model_catalog::split_reference(
                         &reference,
                     )?;
                 let entry = catalog

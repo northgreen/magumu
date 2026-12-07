@@ -9,10 +9,12 @@
 - `transport/`、`edge.rs`：供应商协议编解码与传输边缘。
 - `calculation.rs`、`calculation/calibration.rs`：同步纯计算入口与校准算法；快照、文本计数和权重计算复用本领域实现。
 - `credentials/`、`network_audit/`：有界凭据生命周期及中立网络审计关联。
-- 依赖 agent 中立消息和模型合同、core/compat/host/config；禁止引入 orchestration、tools-provider 或 knowledge 实现依赖。
+- 依赖 agent 中立消息和模型合同、core/compat/host/config；禁止引入 run-controller、tools-provider 或 knowledge 实现依赖。
 
-任务、角色、Run、上下文策略与持久费用裁决由外围拥有。
-旧 `agent.model_request/v3`、`api.model_client/v6`、Adapter/Observer 和业务错误 wire 的映射归 `orchestration` 桥。
+会话 DTO、模型请求视图及公开错误 wire 归 `session-api`；上下文算法归 `context`，
+任务规则归 `tasks`，协作规则归 `collaboration`。Run 身份、实时准入与持久费用裁决
+归 `run-controller`。`agent.model_request/v3`、`api.model_client/v6` 和
+Adapter/Observer 保持原协议身份，受管工厂接线位于 `run-controller/src/model_bridge/`。
 
 ## 接口约束
 
@@ -42,7 +44,7 @@ Rule Schema 保留省略语义。生成及发现共用 CompiledPolicy 首条命�
 
 模型真实 Factory 及连接对象在选定 worker 内构造和复用；跨域传递受管
 ServiceRef 和拥有型 DTO，而非 Rc 或裸连接。外围
-`orchestration/src/model_bridge/factory.rs` 按实际 caller、Provider 名称和
+`run-controller/src/model_bridge/factory.rs` 按实际 caller、Provider 名称和
 endpoint 选择固定域；同一 Provider 在每个被使用的域内复用 Factory。
 FactoryPool 的构造与去重归外围桥，领域保持中立接口。
 
@@ -50,7 +52,7 @@ Provider 全局 quota 和重试裁决仍归外围 ProviderFactory；凭据缓存
 状态保持共享语义，增加 worker 数量保留原配额。域内 Factory
 复用同一 CalibrationStore，校准继续以实际输入 usage 为依据。
 
-`orchestration/src/model_bridge/factory_cache.rs` 将每个内置 Adapter 的连接
+`run-controller/src/model_bridge/factory_cache.rs` 将每个内置 Adapter 的连接
 身份缓存限制为 256 项、16MiB。字节预算覆盖连接 key 的拥有型容量与条目
 元数据；HTTP 池和活动代理另由原执行域生命周期管理。已有 key 合并创建
 等待者，逐出只释放缓存引用，活动代理继续持有原工厂。pending 条目保留，
@@ -65,8 +67,8 @@ Provider 全局 quota 和重试裁决仍归外围 ProviderFactory；凭据缓存
 
 ```sh
 cargo test -p magumu_model
-cargo test -p magumu_orchestration --lib model_bridge::dto_tests
-cargo test -p magumu_orchestration --lib components::model::calibration
+cargo test -p magumu_run_controller --lib model_bridge::dto_tests
+cargo test -p magumu_run_controller --lib components::model::calibration
 ```
 
 领域测试入口覆盖计算与校准；外围 DTO 和 Usage 适配分别核验快照一致性与事件转换。

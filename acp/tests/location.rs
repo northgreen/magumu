@@ -23,14 +23,14 @@ async fn changed_bytes_are_rejected_before_native_loading() {
             std::fs::write(&path, b"original-published-content").unwrap();
             let location = ModuleLocation::for_development(&path).unwrap();
             std::fs::write(&path, b"replaced-before-dlopen").unwrap();
-            let app = magumu_orchestration::Application::new();
+            let app = magumu_run_controller::Application::new();
             app.start().await.unwrap();
             let error = match Loaded::open(&app, &location).await {
                 Ok(_) => panic!("被替换的映像进入了模块加载"),
                 Err(error) => error,
             };
             assert!(
-                matches!(error, magumu_orchestration::Error::Protocol(message)
+                matches!(error, magumu_run_controller::Error::Protocol(message)
             if message.contains("冻结映像") && message.contains("摘要"))
             );
             app.shutdown().await.unwrap();

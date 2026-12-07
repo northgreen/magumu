@@ -1,7 +1,7 @@
 //! 权威任务快照的只读泳道图；顺序与业务选择通过 ID 索引关联。
 use crate::render::content::ContentItem;
 use crate::scene::text::{Line, Style};
-use magumu_orchestration::{Id, Snapshot, Task, TaskState};
+use magumu_session_api::{Id, Snapshot, Task, TaskState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;

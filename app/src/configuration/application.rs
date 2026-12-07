@@ -15,7 +15,7 @@ pub use components::{
     ComponentBackend, ComponentConfig, ComponentTarget,
     resolve_component_versions,
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     Error, ProviderConfig, Result, declarations::AgentSettings,
 };
 use magumu_tui::configuration::theme::ThemeConfig;
@@ -64,10 +64,10 @@ pub struct Config {
     pub skills: crate::sources::skills::Settings,
     /// 默认关闭的落盘文件 LSP；启动需要宿主项目信任批准。
     #[serde(default)]
-    pub lsp: magumu_orchestration::lsp::Settings,
+    pub lsp: magumu_run_controller::lsp::Settings,
     /// 独立网络审计；默认仅脱敏元数据，关闭日志仍保持审计。
     #[serde(default)]
-    pub network_audit: magumu_orchestration::network_audit::Settings,
+    pub network_audit: magumu_run_controller::network_audit::Settings,
     /// Agent 所有者定义的角色、模型与执行设置，共用原根字段布局。
     #[serde(flatten)]
     pub agent: AgentSettings,
@@ -307,8 +307,8 @@ impl Config {
     /// 将知识服务输入投影为独立领域设置。
     pub fn knowledge_settings(
         &self,
-    ) -> magumu_orchestration::knowledge::KnowledgeSettings {
-        magumu_orchestration::knowledge::KnowledgeSettings::new(
+    ) -> magumu_run_controller::knowledge::KnowledgeSettings {
+        magumu_run_controller::knowledge::KnowledgeSettings::new(
             self.knowledge.clone(),
             &self.agent,
         )

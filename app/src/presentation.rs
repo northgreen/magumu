@@ -1,7 +1,7 @@
 //! 生产展示装配：应用配置只进入Desktop所持有的唯一Appearance。
 //!
 //! 依赖 DesktopSession 的主题权威，以其当前 revision 提交，不另存主题副本
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use magumu_tui::components::DesktopSession;
 use magumu_tui::configuration::theme::ThemeConfig;
 

@@ -9,7 +9,9 @@ use magumu::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope,
     UserDirectories,
 };
-use magumu_orchestration::*;
+use magumu_context::InstructionSnapshotExt;
+use magumu_run_controller::*;
+use magumu_session_api::Client;
 mod components;
 mod logging;
 mod presentation;
@@ -280,7 +282,7 @@ impl Parser {
             "--model" => {
                 let value =
                     option_value(&mut self.args, "--model PROVIDER/MODEL")?;
-                magumu_orchestration::model_catalog::split_reference(&value)?;
+                magumu_run_controller::model_catalog::split_reference(&value)?;
                 self.cli.requested_model = Some(value);
             }
             "--config-sources" => self.cli.config_sources = true,
@@ -581,8 +583,9 @@ struct ToolRuntime {
 
 /// 前台分支需要的已装配状态；工具注册守卫保持到前台结束
 struct Running {
+    runtime: ActorClient,
     client: Client,
-    background: magumu_orchestration::knowledge::KnowledgeBackground,
+    background: magumu_run_controller::knowledge::KnowledgeBackground,
     snapshot: Snapshot,
     manager: Rc<components::Manager>,
     theme: magumu_tui::configuration::theme::ThemeConfig,
@@ -594,7 +597,7 @@ struct Running {
     manifests: Vec<ComponentConfig>,
     discovery_providers: Vec<ProviderConfig>,
     discovery_directory: PathBuf,
-    knowledge: magumu_orchestration::knowledge::KnowledgeRuntime,
+    knowledge: magumu_run_controller::knowledge::KnowledgeRuntime,
     mcp_available: bool,
     acp_module: Option<magumu_acp::ModuleLocation>,
     launch_agent: Option<Id>,
@@ -841,18 +844,18 @@ async fn install_tooling(
 ) -> Result<Option<Tooling>> {
     let mut models: Models = BTreeMap::new();
     let capabilities =
-        magumu_orchestration::capability::Directory::with_external(
+        magumu_run_controller::capability::Directory::with_external(
             &config.capabilities,
             &config.external_capabilities,
         )?;
-    magumu_orchestration::capability::service::install(
+    magumu_run_controller::capability::service::install(
         application,
         capabilities.clone(),
     )
     .await?;
     let attachments = magumu::tool_runtime::install_attachments(
         application,
-        magumu_orchestration::AttachmentStore::user()?,
+        magumu_run_controller::AttachmentStore::user()?,
     )
     .await?;
     let tools = Tools::in_application(application.clone())
@@ -880,18 +883,18 @@ async fn install_tooling(
         manager.approve_full_product(path).await?;
     }
     manager.protect_credentials_with(diagnostics.credential_protector());
-    magumu_orchestration::network_audit::install_with_secrets(
+    magumu_run_controller::network_audit::install_with_secrets(
         application,
         config.network_audit.clone(),
         Some(startup.directories.state.join("network-audit")),
         diagnostics.secret_registry(),
     )
     .await?;
-    magumu_orchestration::components::adapter::install_builtin_with_attachments(application, attachments)
+    magumu_run_controller::components::adapter::install_builtin_with_attachments(application, attachments)
         .await?;
     manager.install_prerequisites(&config.components).await?;
     models.extend(
-        magumu_orchestration::components::providers::install(
+        magumu_run_controller::components::providers::install(
             application,
             &config.providers,
         )
@@ -935,7 +938,7 @@ async fn open_agent_services(
     cli: &Cli,
     startup: &Startup,
     tool: &ToolRuntime,
-    lsp_runtime: &mut Option<magumu_orchestration::lsp::Runtime>,
+    lsp_runtime: &mut Option<magumu_run_controller::lsp::Runtime>,
     mcp_runtime: &mut Option<magumu::mcp::Runtime>,
 ) -> Result<AgentServices> {
     let config = &tool.config;
@@ -960,7 +963,7 @@ async fn open_agent_services(
     };
     let tool_registrations = tools.builtins()?;
     if startup.trust_project {
-        *lsp_runtime = Some(magumu_orchestration::lsp::install(
+        *lsp_runtime = Some(magumu_run_controller::lsp::install(
             application,
             tools,
             config.lsp.clone(),
@@ -1012,7 +1015,7 @@ async fn install_agent_runtime(
     cli: &Cli,
     startup: &Startup,
     tool: ToolRuntime,
-    lsp_runtime: &mut Option<magumu_orchestration::lsp::Runtime>,
+    lsp_runtime: &mut Option<magumu_run_controller::lsp::Runtime>,
     mcp_runtime: &mut Option<magumu::mcp::Runtime>,
 ) -> Result<Running> {
     let services = open_agent_services(
@@ -1062,7 +1065,7 @@ async fn start_agent_runtime(
         cli.memory,
     )?;
     let background_config = config.knowledge_settings();
-    let client = start_with_knowledge(
+    let StartedSession { runtime, client } = start_with_knowledge(
         application.clone(),
         config.agent,
         models,
@@ -1073,9 +1076,9 @@ async fn start_agent_runtime(
     )?;
     // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
     let background =
-        magumu_orchestration::knowledge::KnowledgeBackground::start(
+        magumu_run_controller::knowledge::KnowledgeBackground::start(
             knowledge.clone(),
-            client.clone(),
+            runtime.clone(),
             background_config,
             cli.workspace.clone(),
         )
@@ -1123,6 +1126,7 @@ async fn start_agent_runtime(
     .await?;
     startup.timings.record("agents.ready");
     Ok(Running {
+        runtime,
         client,
         background,
         snapshot,
@@ -1220,7 +1224,7 @@ struct TuiSetup {
     manifests: Vec<ComponentConfig>,
     discovery_providers: Vec<ProviderConfig>,
     discovery_directory: PathBuf,
-    knowledge: magumu_orchestration::knowledge::KnowledgeRuntime,
+    knowledge: magumu_run_controller::knowledge::KnowledgeRuntime,
     mcp_available: bool,
 }
 
@@ -1232,6 +1236,7 @@ async fn run_frontend(
     running: Running,
 ) -> Result<()> {
     let Running {
+        runtime,
         client,
         background,
         snapshot,
@@ -1256,7 +1261,7 @@ async fn run_frontend(
     } = running;
     let outcome = if cli.acp_stdio {
         run_acp(
-            client,
+            runtime,
             default_workspace,
             default_role,
             cli.requested_model.clone(),
@@ -1288,14 +1293,14 @@ async fn run_frontend(
 
 /// 在官方 ACP 模块上运行独占 stdio 会话
 async fn run_acp(
-    client: Client,
+    runtime: ActorClient,
     workspace: PathBuf,
     role: String,
     model: Option<String>,
     module: Option<magumu_acp::ModuleLocation>,
 ) -> Result<()> {
     magumu_acp::component::run_with_module(
-        client,
+        runtime,
         workspace,
         role,
         model.unwrap_or_default(),
@@ -1463,7 +1468,7 @@ async fn run_tui(
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行
 async fn shutdown_application(
     application: Application,
-    lsp_runtime: Option<magumu_orchestration::lsp::Runtime>,
+    lsp_runtime: Option<magumu_run_controller::lsp::Runtime>,
     mcp_runtime: Option<magumu::mcp::Runtime>,
     diagnostics: Rc<logging::Logging>,
     result: Result<()>,

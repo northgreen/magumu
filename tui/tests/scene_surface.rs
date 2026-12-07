@@ -1,6 +1,10 @@
 //! 走真实Buffer/Surface对象更新并检查实际终端单元格，不能只验证纯布局器
 use composition_compat::{ComponentValue, Value};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::scene::highlight::{Assignment, Declaration, Theme};
 use magumu_tui::scene::{
     Batch, Content, Edit, Geometry, Node, Overflow, Run, Size,
@@ -42,9 +46,12 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,
@@ -324,9 +331,12 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

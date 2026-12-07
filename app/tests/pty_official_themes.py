@@ -32,7 +32,7 @@ def build_module(terminal, directory, name):
     dependencies = {
         "composition_compat": ROOT / "compat",
         "composition_native": ROOT / "compat-native",
-        "magumu_orchestration": ROOT / "orchestration",
+        "magumu_run_controller": ROOT / "run-controller",
         "magumu_tui": ROOT / "tui",
         "magumu_theme_module": ROOT / "theme-module",
     }
@@ -58,7 +58,7 @@ def build_module(terminal, directory, name):
     )
     (package / "manifest.rs").write_text(
         "use composition_compat::portable::assembly::PortableAssembly;\n"
-        "use magumu_orchestration::{ComponentConfig, "
+        "use magumu_run_controller::{ComponentConfig, "
         "ComponentBackend, ComponentTarget};\n"
         "fn main() {\n"
         " let prepared = magumu_theme_module::OfficialThemes::prepare_portable(\n"

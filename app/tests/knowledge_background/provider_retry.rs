@@ -135,6 +135,7 @@ async fn scenario(allowed: bool, cancelled: bool) {
         snapshot,
         runtime.clone(),
     )
+    .map(|started| started.runtime)
     .unwrap();
     client.durable_snapshot().await.unwrap();
     let background = KnowledgeBackground::start(

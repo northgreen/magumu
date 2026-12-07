@@ -21,7 +21,7 @@ pub(crate) mod schema_reference;
 use crate::sources::{self, ConfigSelection, UserDirectories};
 pub use catalog::Catalog;
 use composition_config::CompiledDefinition;
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 pub use registration::{grant, install};
 use std::{
     io::Write,

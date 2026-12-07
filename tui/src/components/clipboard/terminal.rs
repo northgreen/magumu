@@ -36,12 +36,12 @@ fn failure(error: impl std::fmt::Display) -> ClipboardError {
 }
 /// 原生终端选择开关仍经过统一动作及受管Terminal调用。
 pub(crate) async fn toggle(
-    app: &magumu_orchestration::Application,
+    app: &composition_host::Application,
     root: &GuestContext,
     state: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let bridge = |error: composition_compat::Error| {
-        magumu_orchestration::Error::Protocol(format!("终端鼠标模式：{error}"))
+        magumu_session_api::Error::Protocol(format!("终端鼠标模式：{error}"))
     };
     let interface = crate::components::terminal::INTERFACE;
     let scope = app

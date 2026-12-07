@@ -1,6 +1,6 @@
 //! 原生动作只处理语义操作，不解析物理按键
 use crate::{BufferKind, Ui, View, framework};
-use magumu_orchestration::{Command, Error, Result};
+use magumu_session_api::{Command, Error, Result};
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Done(Option<Box<Command>>),
@@ -546,7 +546,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "agent.approval.allow" | "agent.approval.deny" => {
             if let Some(interaction) = ui.interaction() {
-                use magumu_orchestration::InteractionKind;
+                use magumu_session_api::InteractionKind;
                 let allow = id.ends_with("allow");
                 let answer = match &interaction.kind {
                     InteractionKind::Approval { .. } => {

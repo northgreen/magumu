@@ -3,7 +3,7 @@ use crate::keymap::{BindingEntry, BindingStatus, InputState};
 use crate::render::content::ContentItem;
 use crate::scene::text::{Line, Span, Style};
 use crate::{Ui, interaction_messages as messages};
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 
 #[derive(Default)]
 pub(crate) struct Browser {

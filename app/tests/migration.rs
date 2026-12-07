@@ -14,7 +14,7 @@ fn fixture(root: &Path) -> Entry {
         source.join("history.jsonl"),
         format!(
             "{}\nPARTIAL",
-            serde_json::to_string(&magumu_orchestration::Snapshot::default())
+            serde_json::to_string(&magumu_run_controller::Snapshot::default())
                 .unwrap()
         ),
     )

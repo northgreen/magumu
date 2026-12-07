@@ -1,4 +1,4 @@
-use magumu_orchestration::Snapshot;
+use magumu_session_api::Snapshot;
 use magumu_tui::keymap::{
     BindingStatus, Config, Context, InputState, Keymaps, Resolution, parse_key,
 };

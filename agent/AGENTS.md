@@ -13,8 +13,10 @@
   事实屏障与执行 Scope 排空
 - `memory`：内存消息会话和事实确认，供独立使用与示例装配
 
-任务、角色、授权、审批、上下文策略和历史持久化归
-`magumu_orchestration`。HTTP 与供应商策略归 `magumu_model`，
+会话 DTO、公开错误和受管控制客户端归 `magumu_session_api`；任务规则归
+`magumu_tasks`，上下文投影、压缩与恢复算法归 `magumu_context`，协作规则归
+`magumu_collaboration`。Run 准入、实时授权、审批、租约、取消、排空及
+checkpoint 原子提交归 `magumu_run_controller`。HTTP 与供应商策略归 `magumu_model`，
 文件、进程、附件存储及 LSP 实现归 `magumu_tools_provider`。
 这些实现通过受管契约接入内核。
 

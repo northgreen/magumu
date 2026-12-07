@@ -1,6 +1,6 @@
 //! 目录选择回归：预热正文后核对真实窗口身份、画面与布局保持。
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::{Agent, Error, Message, Session, Snapshot};
+use magumu_session_api::{Agent, Error, Message, Session, Snapshot};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};

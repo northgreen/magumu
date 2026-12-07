@@ -41,7 +41,7 @@ impl Job {
     fn payload_bytes(&self) -> usize {
         budget::payload_bytes(self)
     }
-    fn run(mut self) -> magumu_orchestration::Result<Self> {
+    fn run(mut self) -> magumu_session_api::Result<Self> {
         let started = std::time::Instant::now();
         if let Some(items) = &self.tasks {
             let graph =
@@ -149,7 +149,7 @@ pub(crate) async fn prepare(
     compute: &composition_host::compute::ComputePool,
     state: &Rc<RefCell<Ui>>,
     area: Rect,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
@@ -171,7 +171,7 @@ pub(crate) async fn prepare(
                 Err(error) => (
                     attempt.0,
                     attempt.1,
-                    Err(magumu_orchestration::Error::Protocol(format!(
+                    Err(magumu_session_api::Error::Protocol(format!(
                         "排版计算失败：{error}"
                     ))),
                 ),
@@ -254,7 +254,7 @@ pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
         }
     }
 }
-fn run_job(job: Job) -> (Key, u64, magumu_orchestration::Result<Job>) {
+fn run_job(job: Job) -> (Key, u64, magumu_session_api::Result<Job>) {
     (job.key, job.revision, job.run())
 }
 /// 已有索引同样需要切换坐标空间；缓存命中仅省排版，不能省阅读锚点恢复。

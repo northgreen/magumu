@@ -1,5 +1,9 @@
 //! 真实core能力调用验证图片只写入原owner的Buffer，测试存储与用户状态隔离。
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopClient, DesktopSession, ImageImportClient},
@@ -16,9 +20,12 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
             let application = Application::new();
             application.start().await.unwrap();
             tool_provider::install(&application, root.path()).await;
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 application.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

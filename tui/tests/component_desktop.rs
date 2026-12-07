@@ -1,6 +1,10 @@
 mod support;
 use composition_compat::{Definition, Loader, Value};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -14,9 +18,12 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
     async fn scenario() {
         let application = Application::new();
         application.start().await.unwrap();
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             application.clone(),
-            magumu_orchestration::AgentSettings::demo(),
+            magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 std::rc::Rc::new(DemoModel) as std::rc::Rc<dyn Model>,
@@ -132,9 +139,12 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
     async fn scenario() {
         let application = Application::new();
         application.start().await.unwrap();
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             application.clone(),
-            magumu_orchestration::AgentSettings::demo(),
+            magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 std::rc::Rc::new(DemoModel) as std::rc::Rc<dyn Model>,

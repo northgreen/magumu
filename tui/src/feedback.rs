@@ -1,6 +1,6 @@
 //! 执行反馈使用宿主单调时钟；动画帧只影响输入上沿，正文保持缓存。
 use crate::Ui;
-use magumu_orchestration::{Id, RunState, ToolExecution};
+use magumu_session_api::{Id, RunState, ToolExecution};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
@@ -71,7 +71,7 @@ pub(crate) fn active(ui: &Ui) -> bool {
         .any(|run| rotating(&run.state) && current_session(ui, run))
 }
 
-fn current_session(ui: &Ui, run: &magumu_orchestration::Run) -> bool {
+fn current_session(ui: &Ui, run: &magumu_session_api::Run) -> bool {
     ui.snapshot.agents.get(&run.agent).is_some_and(|agent| {
         ui.snapshot
             .run_sessions

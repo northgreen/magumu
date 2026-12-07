@@ -1,5 +1,5 @@
 use magumu::configuration::Config;
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use serde_json::json;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +17,7 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
             let store = tool_provider::install(&application, dir.path()).await;
             let tools = Tools::in_application(application.clone());
             let registrations = tools
-                .builtins_with_attachments(store)
+                .builtins_with_attachments(AttachmentStore::new(store.root().to_owned()))
                 .unwrap();
             let spec = tools
                 .snapshot()
@@ -27,7 +27,7 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
             std::fs::write(dir.path().join("a"), "original").unwrap();
             let (tx, _) = tokio::sync::mpsc::channel(4);
             let ctx = ToolContext {
-                subject: magumu_orchestration::ExecutionSubject::Task(1),
+                subject: magumu_run_controller::ExecutionSubject::Task(1),
                 agent: 1,
                 task: 1,
                 run: 1,
@@ -84,7 +84,7 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
                         tools.execute(
                             &spec,
                             ToolContext {
-                                subject: magumu_orchestration::ExecutionSubject::Task(1),
+                                subject: magumu_run_controller::ExecutionSubject::Task(1),
                                 agent: 1,
                                 task: 1,
                                 run: 2,
@@ -148,14 +148,11 @@ async fn malformed_summary_does_not_change_history_and_cancel_during_approval_ex
                 }),
                 ModelEvent::Finished,
             ])])));
-            let client = start(
-                AgentSettings::demo(),
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let client = start(AgentSettings::demo(),
+            BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),).map(|started| started.client).unwrap();
             let a = client
                 .command(Command::CreateAgent {
                     name: "a".into(),

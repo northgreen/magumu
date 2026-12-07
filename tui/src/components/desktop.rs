@@ -3,7 +3,7 @@ use crate::{Bindings, Ui, key_action};
 use composition_compat::Contract;
 use composition_host::Scope;
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
-use magumu_orchestration::{Client, Command, Error, Result, Snapshot};
+use magumu_session_api::{Client, Command, Error, Result, Snapshot};
 use ratatui::{Frame, layout::Rect};
 use std::{cell::RefCell, rc::Rc};
 
@@ -24,9 +24,17 @@ mod prepared_snapshot_tests {
     async fn mounted_desktop_moves_snapshot_and_cleans_cancelled_tickets() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                use magumu_orchestration::*;
+                use composition_host::Application;
+                use magumu_run_controller::{
+                    AgentSettings, DemoModel, Journal, Model, Tools,
+                    start_in_application,
+                };
+                use magumu_session_api::*;
                 let app = Application::new();
-                let client = start_in_application(
+                let magumu_run_controller::StartedSession {
+                    client,
+                    runtime: _runtime,
+                } = start_in_application(
                     app.clone(),
                     AgentSettings::demo(),
                     std::collections::BTreeMap::from([(
@@ -236,7 +244,7 @@ pub enum InputAction {
     /// 用权威快照重新同步本地业务副本
     Snapshot(Box<Snapshot>),
     /// 连续sequence正文增量；整批预检后才修改副本
-    TextDeltas(Vec<magumu_orchestration::Event>),
+    TextDeltas(Vec<magumu_session_api::Event>),
     /// 准备指定终端尺寸的可见内容，不直接paint
     Prepare {
         /// 终端列数
@@ -258,7 +266,7 @@ pub struct InputReply {
     /// 待转交agent协调器的命令
     pub command: Option<Command>,
     /// 可自动分配的目标agent身份
-    pub auto_assign: Option<magumu_orchestration::Id>,
+    pub auto_assign: Option<magumu_session_api::Id>,
     /// UI请求退出；是否关闭agent由外层宿主决定
     pub quitting: bool,
 }
@@ -424,7 +432,7 @@ impl DesktopSession {
     /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
     pub fn configure_attachment_store(
         &self,
-        store: magumu_orchestration::AttachmentStore,
+        store: magumu_session_api::AttachmentStore,
     ) {
         self.state.borrow_mut().image_store = Some(store);
     }
@@ -477,7 +485,7 @@ impl DesktopSession {
     pub fn owner_context(&self) -> composition_compat::GuestContext {
         self.root.context()
     }
-    pub(crate) fn application(&self) -> magumu_orchestration::Application {
+    pub(crate) fn application(&self) -> composition_host::Application {
         self.root.application()
     }
     /// 在Client的Application内装配UI及子作用域，等待agent初始快照后才安装
@@ -856,7 +864,7 @@ impl DesktopSession {
     pub fn notify_action_failure(
         &self,
         action: &str,
-        error: &magumu_orchestration::Error,
+        error: &magumu_session_api::Error,
     ) {
         self.state.borrow_mut().notify_action_failure(action, error);
         self.state
@@ -1037,11 +1045,9 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
                 }
                 crate::actions::Outcome::Complete => {}
                 crate::actions::Outcome::AcceptCandidate => {
-                    return Err(
-                        magumu_orchestration::Error::InvalidTransition(
-                            "异步候选需通过DesktopSession接受".into(),
-                        ),
-                    );
+                    return Err(magumu_session_api::Error::InvalidTransition(
+                        "异步候选需通过DesktopSession接受".into(),
+                    ));
                 }
             }
         }

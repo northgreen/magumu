@@ -1,6 +1,6 @@
 //! 临时旁路视图拥有窗口映射；只消费快照和桌面能力。
 use crate::{AppBuffer, BufferKind, framework::*};
-use magumu_orchestration::{Id, Snapshot};
+use magumu_session_api::{Id, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -172,7 +172,7 @@ fn bounded(text: &str) -> &str {
     &text[..end]
 }
 
-pub(crate) fn escape(ui: &crate::Ui) -> Option<magumu_orchestration::Command> {
+pub(crate) fn escape(ui: &crate::Ui) -> Option<magumu_session_api::Command> {
     let tab = ui.desktop.tab(ui.desktop.active_tab()?)?;
     let focused = ui.desktop.focused()?;
     let owner = ui.agent();
@@ -195,9 +195,7 @@ pub(crate) fn escape(ui: &crate::Ui) -> Option<magumu_orchestration::Command> {
                         }))
             })
         })
-        .map(|domain| magumu_orchestration::Command::CloseBtw {
-            run: domain.run,
-        })
+        .map(|domain| magumu_session_api::Command::CloseBtw { run: domain.run })
 }
 
 fn open(

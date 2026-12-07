@@ -1,6 +1,6 @@
 //! 模型专属层来源；Provider 只用于找到显式配置，自动文件名仅取远端 ID。
 use super::{files::read_text, *};
-use magumu_orchestration::{
+use magumu_run_controller::{
     InstructionSection, instructions::InstructionSource,
 };
 use std::{
@@ -84,7 +84,7 @@ impl ModelPrompts {
             });
         }
         let filename =
-            magumu_orchestration::runtime_prompt::model_filename(model);
+            magumu_run_controller::runtime_prompt::model_filename(model);
         let scope = ProjectScope::discover(workspace, workspace, false)?;
         let project_path =
             scope.root.join(".magumu/model-prompts").join(&filename);
@@ -114,7 +114,7 @@ impl ModelPrompts {
             sources.push(source);
         }
         if let Some(section) =
-            magumu_orchestration::runtime_prompt::model_section(model)
+            magumu_run_controller::runtime_prompt::model_section(model)
         {
             let mut source = candidate(Path::new(&section.source), "builtin");
             source.digest = section.digest.clone();

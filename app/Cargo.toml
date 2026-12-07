@@ -11,7 +11,10 @@ composition_config.workspace = true
 schemars.workspace = true
 tempfile.workspace = true
 magumu_knowledge = { path = "../knowledge" }
-magumu_orchestration.workspace = true
+magumu_run_controller.workspace = true
+magumu_session_api.workspace = true
+magumu_context.workspace = true
+magumu_collaboration.workspace = true
 magumu_agent.workspace = true
 magumu_tools_provider = { workspace = true, features = ["runtime"] }
 magumu_i18n.workspace = true

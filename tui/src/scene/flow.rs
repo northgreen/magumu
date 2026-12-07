@@ -1,6 +1,6 @@
 //! 文本流只计算字素、折行和高亮组引用，绝不把主题颜色烘焙进布局缓存
 use super::{Content, Node, Overflow, invalid};
-use magumu_orchestration::Result;
+use magumu_session_api::Result;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 #[derive(Clone, Debug, PartialEq, Eq)]

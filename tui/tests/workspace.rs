@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::{
+use magumu_session_api::{
     Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot,
 };
 use magumu_tui::framework::*;
@@ -27,7 +27,7 @@ fn ui() -> Ui {
         snapshot.sessions.insert(
             id,
             Session {
-                recovery: magumu_orchestration::RecoveryState::default(),
+                recovery: magumu_session_api::RecoveryState::default(),
                 id,
                 messages: vec![Message::text(
                     "assistant",

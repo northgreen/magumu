@@ -5,7 +5,7 @@ use super::{
     invalid,
     layout::{Layout, Region},
 };
-use magumu_orchestration::Result;
+use magumu_session_api::Result;
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;

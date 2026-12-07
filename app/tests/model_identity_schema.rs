@@ -1,7 +1,7 @@
 //! 身份和报价静态约束与真实配置Reader保持一致，包括JSONLS尾换行语义。
 use composition_config::Definition;
 use magumu::configuration::Config;
-use magumu_orchestration::{ModelConfig, ProviderConfig};
+use magumu_run_controller::{ModelConfig, ProviderConfig};
 use serde_json::{Value, json};
 fn document() -> Value {
     json!({"roles": [{

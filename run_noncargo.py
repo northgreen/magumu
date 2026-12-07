@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-RESULTS = Path("/tmp/magumu-remediation-results-20261202/fixtures")
+RESULTS = Path("/tmp/magumu-run-domains-results-20261207/fixtures")
 TARGET = Path("/home/ictye/Projects/next-agents/target")
 HELPERS = {
     "performance_fixture_selftest",
@@ -653,6 +653,14 @@ def self_test():
     assert "flock" not in document["dependency_evidence"]
     assert all("app/build_lock.py" not in row["safety"]["source_sha256"]
                for row in rows.values())
+    for name in ("distribution_build_contract", "dev_run_contract",
+                 "distribution_inventory", "package_paths"):
+        hashes = rows[name]["safety"]["source_sha256"]
+        assert hashes["app/distribution_freshness.py"] == digest(
+            ROOT / "app/distribution_freshness.py")
+    assert rows["run_external"]["path"] == "mcp-protocol/tests/run_external.py"
+    assert rows["run_external"]["command"][1] == str(
+        ROOT / "mcp-protocol/tests/run_external.py")
     report = {
         "syntax": "passed", "classification": "passed",
         "entries": len(rows), "binary_only_entries": len(binary),

@@ -7,7 +7,7 @@ use crate::{
 use composition_compat::{
     Effect, GuestContext, LocalExecutor, Value, component_interface,
 };
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 type Sessions = Rc<RefCell<BTreeMap<BufferId, Session>>>;
 type Reaping = Rc<RefCell<tokio::task::JoinSet<Result<()>>>>;
@@ -352,7 +352,7 @@ async fn activate(
     Ok(instance)
 }
 pub(crate) async fn install(
-    app: &magumu_orchestration::Application,
+    app: &composition_host::Application,
     owner: &GuestContext,
     state: Rc<RefCell<Ui>>,
     changes: tokio::sync::watch::Sender<u64>,

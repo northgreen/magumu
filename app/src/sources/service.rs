@@ -4,7 +4,8 @@
 //! component_interface 保留桥接错误与 SourceFailure 业务错误两层边界
 use super::{ConfigSnapshot, InstructionStore};
 use composition_compat::{ComponentValue, component_interface};
-use magumu_orchestration::instructions::{
+use magumu_context::InstructionSnapshotExt;
+use magumu_run_controller::instructions::{
     InstructionInventory, InstructionSnapshot,
 };
 
@@ -27,8 +28,8 @@ impl From<super::SourceError> for SourceFailure {
 }
 impl SourceFailure {
     /// 保留分类及展示路径，转换为协调器使用的 Configuration 错误
-    pub fn into_agent_error(self) -> magumu_orchestration::Error {
-        magumu_orchestration::Error::Configuration(format!(
+    pub fn into_agent_error(self) -> magumu_run_controller::Error {
+        magumu_run_controller::Error::Configuration(format!(
             "来源错误 {:?}: {}",
             self.kind, self.path
         ))
@@ -117,7 +118,7 @@ pub struct PromptSnapshot {
     /// 当前工作区的来源正文及审计代次。
     pub instructions: InstructionSnapshot,
     /// 显式角色身份匹配的已发布正文；无覆盖时沿用调用方快照。
-    pub role: Option<Vec<magumu_orchestration::InstructionSection>>,
+    pub role: Option<Vec<magumu_run_controller::InstructionSection>>,
     /// 同代次的目标模型选择，包含正文与完整来源元数据。
     pub model: Option<super::model_prompts::Selection>,
 }
@@ -146,7 +147,7 @@ impl SourceService {
     /// 路径表示、边界与预算失败在内层 SourceFailure 中返回，不发布部分结果
     pub async fn instruction_snapshot_for(
         &self,
-        scope: magumu_orchestration::instructions::InstructionScope,
+        scope: magumu_run_controller::instructions::InstructionScope,
     ) -> composition_compat::Result<Result<InstructionSnapshot, SourceFailure>>
     {
         let workspace = match std::path::PathBuf::try_from(scope.workspace) {
@@ -178,7 +179,7 @@ impl SourceService {
     /// Instructions, role and model are copied from one immutable publication.
     pub async fn prompt_snapshot_for(
         &self,
-        scope: magumu_orchestration::instructions::InstructionScope,
+        scope: magumu_run_controller::instructions::InstructionScope,
         role: Option<String>,
         target: Option<super::model_prompts::ModelTarget>,
     ) -> composition_compat::Result<Result<PromptSnapshot, SourceFailure>> {
@@ -226,9 +227,9 @@ impl SourceService {
     async fn current_roles(
         &self,
     ) -> composition_compat::Result<
-        Option<std::collections::BTreeMap<String, magumu_orchestration::Role>>,
+        Option<std::collections::BTreeMap<String, magumu_run_controller::Role>>,
     > {
-        use magumu_orchestration::components::coordinator::{
+        use magumu_run_controller::components::coordinator::{
             CoordinatorServiceClient, INTERFACE,
         };
         if self.application.provider(INTERFACE).await?.is_none() {
@@ -258,14 +259,14 @@ pub async fn install(
     app: &composition_host::Application,
     instructions: InstructionStore,
     configuration: ConfigInventory,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_run_controller::Result<()> {
     app.install::<SourceService>(SourceServiceInputs {
         application: app.clone(),
         instructions,
         configuration,
     })
     .await
-    .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?;
+    .map_err(|e| magumu_run_controller::Error::Protocol(e.to_string()))?;
     Ok(())
 }
 

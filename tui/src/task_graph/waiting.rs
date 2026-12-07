@@ -1,7 +1,8 @@
 //! 仅投影权威门控、队列与当前租约；准入细分缺失时明确等待调度。
-use magumu_orchestration::{
+use magumu_session_api::{
     ExecutionSubject, InteractionKind, RunState, Snapshot, Task, TaskState,
 };
+use magumu_tasks::TaskSnapshotExt;
 use std::collections::BTreeSet;
 
 pub(super) fn project(
@@ -61,7 +62,7 @@ fn gate(snapshot: &Snapshot, task: &Task) -> Option<(String, String)> {
             break;
         }
         let ancestor = snapshot.tasks.get(&id)?;
-        let meta = snapshot.task_metadata(id);
+        let meta = snapshot.task_metadata.get(&id);
         if meta.is_some_and(|m| m.paused)
             || matches!(ancestor.state, TaskState::Paused | TaskState::Pausing)
         {

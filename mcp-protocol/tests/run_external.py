@@ -105,7 +105,7 @@ def gates(env, log):
         ["cargo", "clippy", "-p", "magumu_mcp", "-p", "magumu_mcp_protocol",
           "--all-targets", "--", "-D", "warnings"],
         ["cargo", "clippy", "-p", "magumu", "--lib", "--tests", "--", "-D", "warnings"],
-        ["cargo", "clippy", "-p", "magumu_orchestration",
+        ["cargo", "clippy", "-p", "magumu_run_controller",
          "-p", "composition_native", "--lib", "--", "-D", "warnings"],
         ["cargo", "fmt", "--all", "--check"],
     ]

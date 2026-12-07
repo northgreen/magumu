@@ -2,7 +2,8 @@
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use magumu_tools_provider::vcs;
 use std::{
     cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration,
@@ -171,7 +172,7 @@ async fn query(
         let repository =
             vcs::RepositoryClient::new(repository.object, scope.context())
                 .map_err(bridge)?;
-        let (control, guard) = magumu_orchestration::vcs::control::export(
+        let (control, guard) = magumu_session_api::vcs::control::export(
             application,
             scope.context(),
             stop,

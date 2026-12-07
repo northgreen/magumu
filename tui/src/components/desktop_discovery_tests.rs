@@ -1,7 +1,8 @@
 //! 发现门保留在途通知，真实受管派发验证共享会话和服务重绑。
 use super::*;
 use composition_compat::{ExportObject, GuestContext, component_interface};
-use magumu_orchestration::{Application, DemoModel, Journal, Model, Tools};
+use composition_host::Application;
+use magumu_run_controller::{DemoModel, Journal, Model, Tools};
 use std::{
     cell::Cell, collections::BTreeMap, future::Future, pin::Pin, task::Poll,
     time::Duration,
@@ -21,9 +22,12 @@ struct Fixture {
 impl Fixture {
     async fn mount() -> Self {
         let app = Application::new();
-        let client = magumu_orchestration::start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = magumu_run_controller::start_in_application(
             app.clone(),
-            magumu_orchestration::AgentSettings::demo(),
+            magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 Rc::new(DemoModel) as Rc<dyn Model>,

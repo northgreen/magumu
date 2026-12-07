@@ -42,7 +42,7 @@ pub enum Transport {
     },
 }
 impl TryFrom<ServerSettings> for Declaration {
-    type Error = magumu_orchestration::Error;
+    type Error = magumu_session_api::Error;
     fn try_from(settings: ServerSettings) -> Result<Self, Self::Error> {
         let connection = match settings.connection {
             Connection::Stdio(settings) => Transport::Stdio {
@@ -101,6 +101,6 @@ impl From<Declaration> for ServerSettings {
         }
     }
 }
-fn path_error() -> magumu_orchestration::Error {
-    magumu_orchestration::Error::Configuration("MCP声明路径须为UTF-8".into())
+fn path_error() -> magumu_session_api::Error {
+    magumu_session_api::Error::Configuration("MCP声明路径须为UTF-8".into())
 }

@@ -287,7 +287,7 @@ pub(crate) fn task_at(
     id: WindowId,
     x: u16,
     y: u16,
-) -> Option<magumu_orchestration::Id> {
+) -> Option<magumu_session_api::Id> {
     let window = ui.desktop.window(id)?;
     let buffer = ui.desktop.buffer(window.buffer)?;
     let placement = ui
@@ -1019,7 +1019,7 @@ mod stable_frame_tests {
     #[test]
     fn pending_revision_reuses_successful_cells_without_repainting_old_layout()
     {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.select_view(crate::View::Tasks).unwrap();
         let area = Rect::new(0, 0, 120, 40);
         prepare(&mut ui, area);

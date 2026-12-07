@@ -1,8 +1,9 @@
 //! 外部Rust调用者通过生成客户端使用公开能力，不需要手写方法名、Value解构或内部Authority
-use magumu_orchestration::{
-    Application, DemoModel, Journal, Model, Snapshot, Tools,
-    start_in_application,
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
 };
+use magumu_session_api::Snapshot;
 use magumu_tui::{
     Bindings,
     components::{
@@ -25,9 +26,12 @@ async fn typed_desktop_roundtrip() {
     application.start().await.unwrap();
     let models =
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         models,
         Tools::in_application(application.clone()),
         Journal::memory(),

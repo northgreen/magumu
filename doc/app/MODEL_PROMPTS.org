@@ -3,14 +3,14 @@
 :CUSTOM_ID: 运行时提示词与模型层
 :END:
 交互请求由公共运行规范、模型专属规则、项目与角色规则共同组成
-=orchestration/prompts/runtime.md= 是内嵌公共规范，所有交互角色共用
+=context/prompts/runtime.md= 是内嵌公共规范，所有交互角色共用
 摘要、Historian 等后台生成沿用各自任务规则
 
 ** 当前请求的信息
 :PROPERTIES:
 :CUSTOM_ID: 当前请求的信息
 :END:
-=orchestration/prompts/runtime-context.md= 是统一内嵌数据模板，提供 UTC 日期、规范工作区、
+=context/prompts/runtime-context.md= 是统一内嵌数据模板，提供 UTC 日期、规范工作区、
 工具描述使用指南、有效语言、真实远端模型 ID 和本次 Provider 名称槽位
 具名 =RuntimePrompt= 按一次扫描渲染，槽位值以 JSON 字符串编码，花括号与控制符保留为字面数据
 
@@ -54,7 +54,7 @@ macOS 为 =~/Library/Application Support/magumu=，Windows 为 Roaming AppData �
 每份文件采用常规 UTF-8，受 2MiB 读取上限和批准根规范路径检查约束
 空文件、链接外逃与特殊文件分别返回明确来源错误
 
-文件名由公开函数 =magumu_orchestration::runtime_prompt::model_filename= 生成：
+文件名由公开函数 =magumu_context::runtime_prompt::model_filename= 生成：
 小写 ASCII 字母、数字、=-=、=_= 保留，其他 UTF-8 字节采用大写十六进制百分号编码
 大写字母采用编码以适配大小写折叠文件系统；Windows 保留设备名额外编码首字节
 超长编码保留前 160 字符并追加完整 SHA-256，保证单段文件名在常见 255 字节上限内

@@ -1,8 +1,9 @@
 //! 真实 PTY 验证完整装配首屏、初始化取消、错误回收及旧入口顺序。
-use magumu_orchestration::{
-    Application, Client, Command, DemoModel, Error, Journal, Model, Snapshot,
-    Tools, start_in_application,
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
 };
+use magumu_session_api::{Client, Command, Error, Snapshot};
 use magumu_tui::{Bindings, components::DesktopSession};
 use std::{
     cell::Cell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration,
@@ -58,7 +59,7 @@ async fn setup(
     dropped: Rc<Cell<bool>>,
     completed: Rc<Cell<bool>>,
     client: Client,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let _pending = PendingSetup(dropped);
     let mut settings = magumu_tui::configuration::ImageSettings {
         protocol: magumu_tui::configuration::ImageProtocol::Disabled,
@@ -111,9 +112,12 @@ async fn scenario(case: String) {
     let executor = application.executor();
     let models =
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         models,
         Tools::in_application(application.clone()),
         Journal::memory(),

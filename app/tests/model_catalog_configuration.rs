@@ -1,6 +1,6 @@
 //! 目录解析、Schema/Reader共用边界与缺省/null的行为对照。
 use magumu::configuration::Config;
-use magumu_orchestration::{Error, model_catalog::*};
+use magumu_run_controller::{Error, model_catalog::*};
 use serde_json::{Value, json};
 fn catalog() -> ModelCatalog {
     ModelCatalog::new(
@@ -58,7 +58,7 @@ fn metadata_inherits_without_changing_connection_or_remote_identity() {
     assert_eq!(metadata.metadata.reasoning, Some(true));
     assert_eq!(metadata.metadata.tools, None);
     assert_eq!(metadata.sources["context_length"], "fixture");
-    let reader: magumu_orchestration::declarations::AgentSettings =
+    let reader: magumu_run_controller::declarations::AgentSettings =
         serde_json::from_value({
             let mut value = document(&path);
             value.as_object_mut().unwrap().remove("version");
@@ -139,7 +139,7 @@ fn identity_and_selector_keep_slashes_and_declaration_order() {
         ("proxy", "org/model/v2")
     );
     let available = vec!["zeta/one".into(), "alpha/org/two".into()];
-    let selected = magumu_orchestration::model_selection::select(
+    let selected = magumu_run_controller::model_selection::select(
         Some("missing/model"),
         Some("alpha/org/two"),
         &available,
@@ -148,7 +148,7 @@ fn identity_and_selector_keep_slashes_and_declaration_order() {
     assert_eq!(selected.resolved, "alpha/org/two");
     assert_eq!(selected.reason, "default");
     assert_eq!(
-        magumu_orchestration::model_selection::select(
+        magumu_run_controller::model_selection::select(
             None,
             Some("missing/default"),
             &available
@@ -158,7 +158,7 @@ fn identity_and_selector_keep_slashes_and_declaration_order() {
         "zeta/one"
     );
     assert_eq!(
-        magumu_orchestration::model_selection::select(None, None, &[]),
+        magumu_run_controller::model_selection::select(None, None, &[]),
         Err(Error::NoAvailableModel)
     );
 }

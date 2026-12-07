@@ -8,9 +8,11 @@ use composition_compat::{
     Contract, ExportObject, GuestContext, LocalExecutor, Object,
     component_interface,
 };
-use magumu_orchestration::{Application, Error};
+use composition_host::Application;
+use magumu_session_api::Error;
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
+mod attachments;
 mod context_tools;
 mod inspection;
 mod network_audit;
@@ -24,7 +26,7 @@ mod contract_tests {
     use std::collections::BTreeMap;
     #[test]
     fn notice_can_change_focus_but_not_origin_binding_or_registration() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.initialize_workspace();
         let tab = ui.desktop.active_tab().unwrap();
         let original = ui.desktop.focused().unwrap();
@@ -140,20 +142,20 @@ mod contract_tests {
         previous.methods.get_mut("dispatch").unwrap().arguments =
             vec![InputAction::shape(&mut previous.types)];
         previous.methods.get_mut("dispatch").unwrap().output =
-            magumu_orchestration::Result::<InputReply>::shape(
+            magumu_session_api::Result::<InputReply>::shape(
                 &mut previous.types,
             );
         previous.methods.get_mut("command").unwrap().arguments =
             vec![CommandInput::shape(&mut previous.types)];
         previous.methods.get_mut("command").unwrap().output =
-            magumu_orchestration::Result::<InputReply>::shape(
+            magumu_session_api::Result::<InputReply>::shape(
                 &mut previous.types,
             );
         previous.methods.insert(
             "snapshot_ready".into(),
             Method {
                 arguments: vec![u64::shape(&mut previous.types)],
-                output: magumu_orchestration::Result::<InputReply>::shape(
+                output: magumu_session_api::Result::<InputReply>::shape(
                     &mut previous.types,
                 ),
             },
@@ -175,7 +177,7 @@ pub(super) struct CommandInput {
     pub buffer: Option<u64>,
     pub text: String,
     pub window: Option<u64>,
-    pub agent: Option<magumu_orchestration::Id>,
+    pub agent: Option<magumu_session_api::Id>,
 }
 pub(super) struct Control {
     pub application: Application,
@@ -194,7 +196,7 @@ impl Control {
         &self,
         caller: GuestContext,
         ticket: u64,
-    ) -> composition_compat::Result<magumu_orchestration::Result<InputReply>>
+    ) -> composition_compat::Result<magumu_session_api::Result<InputReply>>
     {
         super::argument_completion::schedule(
             &self.application,
@@ -297,7 +299,7 @@ impl Control {
     pub async fn command(
         &self,
         request: CommandInput,
-    ) -> composition_compat::Result<magumu_orchestration::Result<InputReply>>
+    ) -> composition_compat::Result<magumu_session_api::Result<InputReply>>
     {
         if let Err(error) =
             validate_input_target(&self.state.borrow(), &request)
@@ -313,16 +315,28 @@ impl Control {
         if request.text.split_whitespace().next() == Some("/ctx") {
             return Ok(context_tools::execute(self, request).await);
         }
+        let text = match attachments::prepare(
+            &self.application,
+            &self.root,
+            &self.state,
+            request.text.clone(),
+        )
+        .await
+        {
+            Ok(text) => text,
+            Err(error) => return Ok(Err(error)),
+        };
         let mut state = self.state.borrow_mut();
-        let output = state
-            .command(request.text)
-            .map(|command| reply(&state, command));
+        if let Err(error) = validate_input_target(&state, &request) {
+            return Ok(Err(error));
+        }
+        let output = state.command(text).map(|command| reply(&state, command));
         Ok(output)
     }
     pub async fn dispatch(
         &self,
         input: InputAction,
-    ) -> composition_compat::Result<magumu_orchestration::Result<InputReply>>
+    ) -> composition_compat::Result<magumu_session_api::Result<InputReply>>
     {
         // 输入提供者或内嵌终端等待期间，全局退出键仍由同一键位表解析。
         let quit_key = match &input {
@@ -518,7 +532,7 @@ impl Control {
     pub(super) async fn key(
         &self,
         key: crossterm::event::KeyEvent,
-    ) -> magumu_orchestration::Result<InputReply> {
+    ) -> magumu_session_api::Result<InputReply> {
         let plan = crate::keys::resolve(&mut self.state.borrow_mut(), key);
         let Some((action, args)) = plan else {
             return Ok(reply(&self.state.borrow(), None));
@@ -683,7 +697,7 @@ impl Control {
 async fn retire_snapshot(
     snapshot: impl Send + 'static,
     lease: impl Send + 'static,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     tokio::task::spawn_blocking(move || {
         drop(snapshot);
         drop(lease);
@@ -815,7 +829,7 @@ mod snapshot_retirement_tests {
 fn mouse(
     control: &Control,
     event: crossterm::event::MouseEvent,
-) -> magumu_orchestration::Result<InputReply> {
+) -> magumu_session_api::Result<InputReply> {
     use crossterm::event::{MouseButton, MouseEventKind};
     if event.kind == MouseEventKind::Down(MouseButton::Left)
         && control
@@ -840,7 +854,7 @@ fn mouse(
     )?;
     if let Some(click) = click {
         if !click.target.valid(&control.state.borrow()) {
-            return Err(magumu_orchestration::Error::InvalidTransition(
+            return Err(magumu_session_api::Error::InvalidTransition(
                 "节点目标已改变，未执行".into(),
             ));
         }
@@ -859,7 +873,7 @@ pub(super) async fn execute_text(
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,
     text: String,
-) -> magumu_orchestration::Result<InputReply> {
+) -> magumu_session_api::Result<InputReply> {
     if let Some(name) = text
         .split_whitespace()
         .next()
@@ -875,6 +889,7 @@ pub(super) async fn execute_text(
         ))
         .await
     } else {
+        let text = attachments::prepare(application, root, state, text).await?;
         let mut state = state.borrow_mut();
         let command = state.command(text)?;
         Ok(reply(&state, command))
@@ -885,11 +900,9 @@ pub(super) async fn execute_command(
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,
     text: String,
-) -> magumu_orchestration::Result<InputReply> {
+) -> magumu_session_api::Result<InputReply> {
     if !text.trim_start().starts_with('/') {
-        let mut state = state.borrow_mut();
-        let command = state.command(text)?;
-        return Ok(reply(&state, command));
+        return execute_text(application, root, state, text).await;
     }
     let request = capture_command(&state.borrow(), text)?;
     let output =
@@ -923,7 +936,7 @@ pub(super) async fn execute_command(
 fn validate_notice_target(
     state: &Ui,
     request: &super::command_registry::Invocation,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let name = request.text.split_whitespace().next().unwrap_or("");
     let same_command = state
         .commands
@@ -945,7 +958,7 @@ fn validate_notice_target(
 fn capture_command(
     state: &Ui,
     text: String,
-) -> magumu_orchestration::Result<super::command_registry::Invocation> {
+) -> magumu_session_api::Result<super::command_registry::Invocation> {
     let name = text.split_whitespace().next().unwrap_or("");
     let command = state
         .commands
@@ -969,7 +982,7 @@ fn capture_command(
 fn validate_command_target(
     state: &Ui,
     request: &super::command_registry::Invocation,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let window = state.desktop.focused();
     let buffer = window
         .and_then(|id| state.desktop.window(id).map(|view| view.buffer.0));
@@ -992,7 +1005,7 @@ fn validate_command_target(
 fn validate_input_target(
     state: &Ui,
     request: &CommandInput,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     if state.desktop.focused().map(|id| id.0) != request.window
         || state
             .desktop
@@ -1010,14 +1023,14 @@ fn validate_input_target(
 }
 pub(super) fn reply(
     state: &Ui,
-    command: Option<magumu_orchestration::Command>,
+    command: Option<magumu_session_api::Command>,
 ) -> InputReply {
     let auto_assign = if state.auto_assign
         && matches!(
             command,
             Some(
-                magumu_orchestration::Command::CreateTask { .. }
-                    | magumu_orchestration::Command::CreateTaskWithContent { .. }
+                magumu_session_api::Command::CreateTask { .. }
+                    | magumu_session_api::Command::CreateTaskWithContent { .. }
             )
         ) {
         state.agent().map(|agent| agent.id)

@@ -1,6 +1,7 @@
 //! 宿主拥有传输与进程责任；DLL 仅能交换有界字节及请求关闭。
 use magumu_acp_protocol::{ByteTransport, Packet};
-use magumu_orchestration::{Error, LocalFuture, Result};
+use magumu_run_controller::LocalFuture;
+use magumu_session_api::{Error, Result};
 use std::{pin::Pin, rc::Rc};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +18,7 @@ struct Io {
 }
 struct Child {
     process: tokio::process::Child,
-    lease: magumu_orchestration::resources::ExternalChild,
+    lease: magumu_run_controller::resources::ExternalChild,
     stderr: tokio::task::JoinHandle<()>,
     pid: u32,
 }
@@ -35,7 +36,7 @@ struct State {
 impl Endpoint {
     /// 注入可信宿主已拥有的管道；用于 stdio 与回环验收。
     pub fn streams(
-        app: &magumu_orchestration::Application,
+        app: &magumu_run_controller::Application,
         reader: Reader,
         writer: Writer,
     ) -> Rc<Self> {
@@ -51,7 +52,7 @@ impl Endpoint {
     /// Windows IO工作线程与字节端点共享同一受管关闭回执。
     #[cfg(windows)]
     pub(crate) fn streams_owned(
-        app: &magumu_orchestration::Application,
+        app: &magumu_run_controller::Application,
         reader: Reader,
         writer: Writer,
         owner: Rc<dyn IoOwner>,
@@ -66,9 +67,9 @@ impl Endpoint {
     }
     /// 仅消费受信 argv，登记真实 Run 的子进程责任。
     pub async fn spawn(
-        app: &magumu_orchestration::Application,
-        config: &magumu_orchestration::external::ExternalAgent,
-        input: &magumu_orchestration::components::execution::Input,
+        app: &magumu_run_controller::Application,
+        config: &magumu_run_controller::external::ExternalAgent,
+        input: &magumu_run_controller::components::execution::Input,
     ) -> Result<Rc<Self>> {
         use std::process::Stdio;
         let mut command = tokio::process::Command::new(&config.program);
@@ -95,7 +96,7 @@ impl Endpoint {
         let pid = process
             .id()
             .ok_or_else(|| Error::Protocol("子进程无PID".into()))?;
-        let lease = match magumu_orchestration::resources::external_child(
+        let lease = match magumu_run_controller::resources::external_child(
             app, input.run, pid,
         )
         .await

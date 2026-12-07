@@ -3,7 +3,7 @@ use crate::bridge::Bridge;
 use composition_compat::{
     Effect, GuestContext, LocalExecutor, Value, component_interface,
 };
-use magumu_orchestration::{Result, ToolSpec};
+use magumu_session_api::{Result, ToolSpec};
 use std::{cell::RefCell, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
@@ -55,14 +55,14 @@ impl McpService {
         let Some(settings) =
             self.settings.borrow().servers.get(&server).cloned()
         else {
-            return Ok(Err(magumu_orchestration::Error::Unknown(
+            return Ok(Err(magumu_run_controller::Error::Unknown(
                 "MCP服务器".into(),
             )));
         };
         if settings.oauth.is_some() {
             let crate::Connection::StreamableHttp(http) = &settings.connection
             else {
-                return Ok(Err(magumu_orchestration::Error::Configuration(
+                return Ok(Err(magumu_run_controller::Error::Configuration(
                     "OAuth仅适用于HTTP服务器".into(),
                 )));
             };
@@ -84,14 +84,14 @@ impl McpService {
     ) -> composition_compat::Result<Result<String>> {
         let settings = self.settings.borrow().servers.get(&server).cloned();
         let Some(settings) = settings else {
-            return Ok(Err(magumu_orchestration::Error::Unknown(
+            return Ok(Err(magumu_run_controller::Error::Unknown(
                 "MCP服务器".into(),
             )));
         };
         let (crate::Connection::StreamableHttp(http), Some(oauth)) =
             (settings.connection, settings.oauth)
         else {
-            return Ok(Err(magumu_orchestration::Error::Configuration(
+            return Ok(Err(magumu_run_controller::Error::Configuration(
                 "服务器须显式配置HTTP及OAuth".into(),
             )));
         };
@@ -127,7 +127,7 @@ impl McpService {
         input: crate::declaration::Declaration,
     ) -> composition_compat::Result<Result<Vec<ToolSpec>>> {
         if self.settings.borrow().servers.contains_key(&server) {
-            return Ok(Err(magumu_orchestration::Error::Configuration(
+            return Ok(Err(magumu_run_controller::Error::Configuration(
                 "MCP服务器声明已存在".into(),
             )));
         }
@@ -159,7 +159,7 @@ impl McpService {
             .get(&server)
             .cloned()
             .ok_or_else(|| {
-                magumu_orchestration::Error::Unknown("MCP服务器".into())
+                magumu_run_controller::Error::Unknown("MCP服务器".into())
             })
             .and_then(TryInto::try_into))
     }

@@ -5,7 +5,7 @@ use super::{
     resolve_component_versions,
 };
 use composition_config::Definition;
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

@@ -155,7 +155,7 @@ impl Ui {
             .ok_or_else(|| Error::Unknown(format!("task {task}")))?;
         let detail = serde_json::to_string_pretty(&serde_json::json!({
             "task": record,
-            "metadata": self.snapshot.task_metadata(task),
+            "metadata": self.snapshot.task_metadata.get(&task),
         }))?;
         self.help_document(
             253,

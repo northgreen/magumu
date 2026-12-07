@@ -1,6 +1,6 @@
 //! shadow 多终点子图的实际准入边与版本化审查标记。
 use super::*;
-use magumu_orchestration::{
+use magumu_session_api::{
     ReviewBinding, ReviewVerdict, TaskMetadata, TaskReview, TaskShadow,
 };
 use proptest::prelude::*;
@@ -169,3 +169,4 @@ proptest! {
         prop_assert_eq!(snapshot.task_ready(base + 3), !self_gate);
     }
 }
+use magumu_tasks::TaskSnapshotExt;

@@ -287,11 +287,11 @@ Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略�
 :PROPERTIES:
 :CUSTOM_ID: adapter公共契约
 :END:
-API type名称编码为=api.adapter_<UTF-8十六进制>/v<主版本>=，契约构造器见=magumu_orchestration::components::adapter::contract=。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
+API type名称编码为=api.adapter_<UTF-8十六进制>/v<主版本>=，契约构造器见=magumu_run_controller::components::adapter::contract=。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
 
 Provider/Model 设置的唯一声明位于 =model/src/settings/=，中立模型服务与 HTTP
 实现由 =magumu_model= 拥有。应用 Adapter、Observer 和业务 wire 投影位于
-=orchestration/src/components/=、=orchestration/src/model_bridge/= 和 =src/protocol/=，
+=run-controller/src/components/=、=run-controller/src/model_bridge/= 和 =session-api/src/protocol/=，
 下述既有 =api.*= / =agent.*= 身份保持原合同。
 
 - describe() → 结构化Descriptor，包含capabilities及options/parameters两份标准Schema。
@@ -322,7 +322,7 @@ ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保�
 :CUSTOM_ID: 验证
 :END:
 =cargo test -p magumu_model= 用于模型领域测试；
-=cargo test -p magumu_orchestration --test providers --test adapter_lua= 覆盖应用桥的
+=cargo test -p magumu_run_controller --test providers --test adapter_lua= 覆盖应用桥的
 重试边界、配额、参数、模型切换预算、Lua 单 Adapter 多 Provider 和严格配置。
 =python3 app/tests/pty_components.py= 在固定 app 启动后编译未知原生 API type，
 覆盖加载 Provider、执行任务、替换及坏 Schema 拒绝，并检查宿主哈希与 Run 重放边界。

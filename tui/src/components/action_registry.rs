@@ -3,7 +3,8 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Method,
     Object, ObjectRef, Shape, TypedEffect, Value, component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},

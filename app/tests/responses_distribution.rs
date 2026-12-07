@@ -1,8 +1,8 @@
 //! 同一交付样例与最终二进制Schema经正式来源加载后执行Responses综合回环。
-#[path = "../../orchestration/tests/responses_images.rs"]
+#[path = "../../run-controller/tests/responses_images.rs"]
 mod roundtrip;
 use magumu::sources::{ConfigSelection, UserDirectories, load_config};
-use magumu_orchestration::{AgentSettings, ProviderConfig};
+use magumu_run_controller::{AgentSettings, ProviderConfig};
 use std::{fs, path::Path, process::Command};
 
 #[tokio::test(flavor = "current_thread")]

@@ -3,8 +3,9 @@ use super::{Choice, CompletionPolicyClient, INTERFACE, Request, bridge};
 use crate::{BufferKind, SlashCommand, Ui, commands::CandidateProjection};
 use composition_compat::GuestContext;
 use composition_core::{ActivationOwner, BindingId};
+use composition_host::Application;
 use crossterm::event::KeyEvent;
-use magumu_orchestration::{Application, Error, Result};
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use tokio::sync::watch;
 

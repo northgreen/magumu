@@ -1,7 +1,8 @@
 //! 本地 HTTP 捕获真实请求和 Journal RequestRecord，包含在途重载与失败原子性。
 use magumu::configuration::Config;
 use magumu::sources::{self, *};
-use magumu_orchestration::*;
+use magumu_context::{PromptInstructionsExt, RUNTIME_RULES, RecoveryStateExt};
+use magumu_run_controller::*;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path, rc::Rc, time::Duration};
 use tokio::{
@@ -207,6 +208,7 @@ async fn default_request() {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     let agent = client
         .command(Command::CreateAgent {
@@ -427,6 +429,7 @@ async fn actual_requests(file_role: bool) {
         journal,
         initial,
     )
+    .map(|started| started.client)
     .unwrap();
     let agent = client
         .command(Command::CreateAgent {
@@ -881,6 +884,7 @@ async fn actual_requests(file_role: bool) {
         journal,
         restored,
     )
+    .map(|started| started.client)
     .unwrap();
     let restored_turn =
         send_message(&restored_client, agent, "RESTORED_DATA").await;
@@ -953,7 +957,7 @@ async fn verify_skill_revocation(
 
 /// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。
 async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
-    use magumu_orchestration::components::context::*;
+    use magumu_run_controller::components::context::*;
     let mut session = Session {
         id: 902,
         messages: vec![
@@ -975,7 +979,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
     session.recovery.rebuild(
         &session.messages,
         3,
-        &magumu_orchestration::ProjectionProtection {
+        &magumu_run_controller::ProjectionProtection {
             recent_tokens: 1,
             ..Default::default()
         },
@@ -1001,7 +1005,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
                 output_reserve: 4096,
                 margin: 512,
             },
-            system: "ROLE_SECTION".into(),
+            system: PromptInstructions::interactive("ROLE_SECTION"),
             live: "TASK_DATA_ONLY".into(),
             tools: vec![],
             model: "loopback/main".into(),
@@ -1040,6 +1044,6 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
     assert!(page.text.contains("OLD_RECOVERABLE_DATA"));
     scope.close().await.unwrap();
 }
-#[path = "../../orchestration/tests/support/managed_http.rs"]
+#[path = "../../run-controller/tests/support/managed_http.rs"]
 mod managed_http;
 use managed_http::HttpModel;

@@ -5,7 +5,7 @@ use composition_compat::ExportObject;
 use magumu_mcp_protocol::{
     Connection, Lifecycle, ServerSettings, Settings, StdioSettings,
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     Application, Error, Tools, capability, network_audit,
 };
 use std::{path::Path, time::Duration};
@@ -57,7 +57,7 @@ async fn application(root: &Path) -> (Application, Tools) {
     app.start().await.unwrap();
     crate::tool_runtime::install_attachments(
         &app,
-        magumu_orchestration::AttachmentStore::user().unwrap(),
+        magumu_run_controller::AttachmentStore::user().unwrap(),
     )
     .await
     .unwrap();
@@ -85,7 +85,7 @@ async fn application(root: &Path) -> (Application, Tools) {
 async fn commands(
     app: &Application,
     mcp: &McpServiceClient,
-    client: magumu_orchestration::Client,
+    client: magumu_session_api::Client,
 ) {
     let scope = app
         .scope_root("trusted.mcp.commands", vec![])
@@ -143,8 +143,8 @@ async fn contents(
         let result = tools
             .execute_content_checked(
                 &specs[0],
-                magumu_orchestration::ToolContext {
-                    subject: magumu_orchestration::ExecutionSubject::Task(22),
+                magumu_run_controller::ToolContext {
+                    subject: magumu_run_controller::ExecutionSubject::Task(22),
                     agent: 11,
                     task: 22,
                     run: 33,
@@ -158,13 +158,13 @@ async fn contents(
             .await;
         if mode == "image" {
             let output = result.unwrap();
-            let magumu_orchestration::ContentBlock::Image { image } =
+            let magumu_run_controller::ContentBlock::Image { image } =
                 &output.content[0]
             else {
                 panic!("图片必须通过唯一宿主附件库");
             };
             assert_eq!((image.width, image.height), (2, 1));
-            let store = magumu_orchestration::AttachmentStore::user().unwrap();
+            let store = magumu_run_controller::AttachmentStore::user().unwrap();
             store.attach(app).unwrap();
             assert_eq!(
                 store.read(image).await.unwrap(),

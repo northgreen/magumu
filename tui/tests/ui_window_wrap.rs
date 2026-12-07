@@ -1,5 +1,5 @@
 //! 通过Ui公开入口验证共享Buffer的独立宽度、分隔线、缓存与真实Markdown。
-use magumu_orchestration::{Agent, Message, Session, Snapshot};
+use magumu_session_api::{Agent, Message, Session, Snapshot};
 use magumu_tui::{
     BufferKind, Ui,
     framework::{

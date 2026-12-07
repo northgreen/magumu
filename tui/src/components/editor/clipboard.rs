@@ -4,7 +4,8 @@ use crate::{
     framework::{BufferId, WindowId},
 };
 use composition_compat::GuestContext;
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(PartialEq, Eq)]

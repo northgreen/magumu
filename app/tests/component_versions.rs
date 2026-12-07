@@ -5,7 +5,7 @@ use serde_json::json;
 #[test]
 fn default_adapter_target_major_matches_factory_contract() {
     use magumu::configuration::ComponentTarget;
-    use magumu_orchestration::components::adapter::{
+    use magumu_run_controller::components::adapter::{
         ADAPTER_PROTOCOL_MAJOR, OPENAI,
     };
     let target: ComponentTarget = serde_json::from_value(json!({

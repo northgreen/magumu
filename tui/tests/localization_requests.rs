@@ -1,7 +1,11 @@
 //! 同一Actor冻结上下文在语言切换前后，经受管模型组件发送到真实回环HTTP。
+use composition_host::Application;
 use magumu_i18n::Locale;
-use magumu_orchestration::*;
-#[path = "../../orchestration/tests/support/managed_http.rs"]
+use magumu_run_controller::{
+    HttpModelSettings, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
+#[path = "../../run-controller/tests/support/managed_http.rs"]
 mod managed_http;
 use magumu_tui::{
     Bindings,
@@ -63,13 +67,16 @@ async fn check_requests() {
         model: "fixture".into(),
         api_key_env: None,
         api_key: None,
-        timeouts: ModelTimeouts::default(),
+        timeouts: ModelTimeouts::default().into(),
     })
     .unwrap()
     .with_thinking_levels(vec![serde_json::from_str("\"high\"").unwrap()]);
-    let mut config = magumu_orchestration::AgentSettings::demo();
+    let mut config = magumu_run_controller::AgentSettings::demo();
     config.runtime_time = Some(std::time::UNIX_EPOCH);
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
         config,
         BTreeMap::from([("demo".into(), Rc::new(http) as Rc<dyn Model>)]),
@@ -121,7 +128,8 @@ async fn check_requests() {
         scope.context(),
     )
     .unwrap();
-    let model = components::model::client(app.clone(), "demo");
+    let model =
+        magumu_run_controller::components::model::client(app.clone(), "demo");
     for language in [Locale::Chinese, Locale::English] {
         let status = control.status().await.unwrap().unwrap();
         control

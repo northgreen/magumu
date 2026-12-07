@@ -1,5 +1,5 @@
 //! 将直接依赖、执行祖先门控及子图汇合投影为同一组实际前置边。
-use magumu_orchestration::{Id, Snapshot, Task};
+use magumu_session_api::{Id, Snapshot, Task};
 use std::collections::BTreeSet;
 
 pub(super) struct Dependencies {
@@ -11,7 +11,8 @@ pub(super) fn project(snapshot: &Snapshot, task: &Task) -> Dependencies {
     let direct: BTreeSet<_> = task.dependencies.iter().copied().collect();
     let inherited = inherited(snapshot, task.id);
     let joined: BTreeSet<_> = snapshot
-        .task_metadata(task.id)
+        .task_metadata
+        .get(&task.id)
         .map(|meta| meta.split_children.iter().copied().collect())
         .unwrap_or_default();
     let incoming = direct
@@ -57,7 +58,7 @@ fn inherited(snapshot: &Snapshot, id: Id) -> BTreeSet<Id> {
 }
 
 fn ancestor(snapshot: &Snapshot, id: Id) -> Option<Id> {
-    let metadata = snapshot.task_metadata(id)?;
+    let metadata = snapshot.task_metadata.get(&id)?;
     metadata
         .review_of
         .as_ref()

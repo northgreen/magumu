@@ -4,7 +4,7 @@ use composition_native::{
     sdk::{Module, NativeEffect},
     typed::NativeValue,
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     ModelEvent, ModelRequest, TokenInput, components::adapter,
 };
 
@@ -73,11 +73,11 @@ fn module() -> Module {
                                 let reply = host
                                     .call(observer.id, "push", vec![event.into_wire()?])
                                     .await?;
-                                Result::<(), magumu_orchestration::Error>::from_wire(reply)?
+                                Result::<(), magumu_run_controller::Error>::from_wire(reply)?
                                     .map_err(|error| error.to_string())?;
                             }
                             Ok(NativeEffect::read(
-                                Ok::<(), magumu_orchestration::Error>(()).into_wire()?,
+                                Ok::<(), magumu_run_controller::Error>(()).into_wire()?,
                             ))
                         })
                     })?;

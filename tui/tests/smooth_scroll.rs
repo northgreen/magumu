@@ -1,5 +1,5 @@
 //! 虚拟单调时钟验证窗口动画、锚点和原宽字边界。
-use magumu_orchestration::{Agent, Message, Session, Snapshot};
+use magumu_session_api::{Agent, Message, Session, Snapshot};
 use magumu_tui::{BufferKind, Ui, framework::Axis, prepare};
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};

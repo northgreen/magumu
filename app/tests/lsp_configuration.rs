@@ -1,7 +1,7 @@
 //! LSP 配置须经过真实应用目录与Reader，检查路径保持零服务器进程。
 use magumu::configuration;
 use magumu::configuration::Config;
-use magumu_orchestration::Application;
+use magumu_run_controller::Application;
 use serde_json::{Value, json};
 
 fn document(root: &std::path::Path) -> Value {

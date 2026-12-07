@@ -137,7 +137,7 @@ impl BlockLayout {
 
 #[derive(Clone)]
 pub(crate) struct ImagePlacement {
-    pub image: magumu_orchestration::ImageRef,
+    pub image: magumu_session_api::ImageRef,
     pub row: usize,
     pub x: u16,
     pub width: u16,

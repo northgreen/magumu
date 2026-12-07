@@ -5,11 +5,16 @@ mod live_tests;
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use magumu_orchestration::{
-    Application, Client, Command, ContentBlock, Error, Id, Result,
+use magumu_collaboration::CollaborationStateExt;
+use magumu_run_controller::TaskSnapshotExt;
+use magumu_run_controller::{
+    Application,
     collaboration::{Action, Group, GroupMessage, State},
-    command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Route},
 };
+use magumu_session_api::command_syntax::{
+    ArgumentKind, ArgumentSpec, CommandSyntax, Route,
+};
+use magumu_session_api::{Client, Command, ContentBlock, Error, Id, Result};
 use magumu_tui::components::{BufferClient, DesktopClient, command_registry};
 use std::{fmt::Write, rc::Rc};
 
@@ -310,7 +315,7 @@ async fn refresh(
 }
 
 fn render_snapshot(
-    snapshot: &magumu_orchestration::Snapshot,
+    snapshot: &magumu_run_controller::Snapshot,
     selected: Option<Id>,
 ) -> Result<String> {
     let text = format_page(&snapshot.collaboration, selected)?;
@@ -463,7 +468,7 @@ mod tests {
     async fn registered_group_command_opens_owned_buffer() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                use magumu_orchestration::{
+                use magumu_run_controller::{
                     AgentSettings, DemoModel, Journal, Model, Snapshot, Tools,
                     collaboration::Budget, start_in_application,
                 };
@@ -502,7 +507,8 @@ mod tests {
                         Tools::in_application(app.clone()),
                         Journal::memory(),
                         Snapshot::default(),
-                    )?;
+                    )
+                    .map(|started| started.client)?;
                     client_cleanup = Some(client.clone());
                     let agent = client
                         .command(Command::CreateAgent {
@@ -739,9 +745,13 @@ mod tests {
         fn route_receipts_show_original_source_and_current_revision(
             base in 1u64..1_000_000, text in "[一-龥a-z]{1,32}",
         ) {
-            use magumu_orchestration::collaboration::{
+            use magumu_run_controller::collaboration::{
                 Budget, Delivery, DeliveryState, GroupMessage,
                 Mention, Principal, RoutingDecision,
+            };
+            use magumu_collaboration::{
+                CollaborationMessagesExt, CollaborationRoutingExt,
+                CollaborationStateExt,
             };
             let mut state = State::default();
             state.create(base, text.clone(), base + 1, vec![base + 2],

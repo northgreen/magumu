@@ -1,5 +1,5 @@
 //! 从同一配置的明确后端发布与依赖引用解析省略的消费方 major。
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 

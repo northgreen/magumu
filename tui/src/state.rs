@@ -4,7 +4,7 @@
 //! generation并在提交时复核；Ui不跨await或计算池传递RefCell借用
 use crate::command_syntax::Token;
 use crate::editor::Editor;
-use magumu_orchestration::*;
+use magumu_session_api::*;
 use std::collections::BTreeMap;
 
 #[path = "task_controls.rs"]
@@ -28,7 +28,7 @@ pub struct Pane {
     pub(crate) undo: crate::vim::undo::Undo,
     pub(crate) vim_register: crate::vim::Register,
     /// 同Buffer各窗口共享的附件草稿；提交才转移到任务，Esc/失焦保留
-    pub attachments: Vec<magumu_orchestration::ImageRef>,
+    pub attachments: Vec<magumu_session_api::ImageRef>,
     pub(crate) attachment_cancel: tokio_util::sync::CancellationToken,
     /// 草稿和提交历史；切焦点前后保存/恢复独立光标
     pub editor: Editor,
@@ -84,7 +84,7 @@ pub struct Ui {
     pub(crate) native_editor: Option<composition_core::BindingId>,
     pub(crate) external_editor: bool,
     pub(crate) image_settings: crate::configuration::ImageSettings,
-    pub(crate) image_store: Option<magumu_orchestration::AttachmentStore>,
+    pub(crate) image_store: Option<magumu_session_api::AttachmentStore>,
     pub(crate) action_directory: crate::components::action_registry::Directory,
     pub(crate) keymaps: crate::keymap::Keymaps,
     pub(crate) input_state: crate::keymap::InputState,
@@ -102,10 +102,7 @@ pub struct Ui {
     pub(crate) diagram_preparation: crate::diagram::Generation,
     pub(crate) diagram_cache_owner: u64,
     pub(crate) history_lines: std::cell::RefCell<
-        BTreeMap<
-            magumu_orchestration::Id,
-            crate::render::content::HistoryLines,
-        >,
+        BTreeMap<magumu_session_api::Id, crate::render::content::HistoryLines>,
     >,
     pub(crate) native_documents:
         BTreeMap<u64, crate::components::content::NativeSlot>,
@@ -592,7 +589,7 @@ impl Ui {
                 .values()
                 .all(|agent| agent.model.is_empty() && agent.backend.is_none())
         {
-            magumu_orchestration::model_selection::CONFIGURATION_GUIDE.into()
+            magumu_session_api::model_selection::CONFIGURATION_GUIDE.into()
         } else {
             concat!(
                 "/help for commands · Alt+1 Agents · Alt+2 Tasks · ",
@@ -1041,7 +1038,7 @@ impl Ui {
                 .agent()
                 .ok_or_else(|| Error::Unknown("agent".into()))?
                 .id,
-            text: self.attach_files(text)?,
+            text,
             blocks: vec![],
         };
         self.with_user_attachments(command).map(Some)
@@ -1559,7 +1556,7 @@ impl Ui {
             .agent()
             .ok_or_else(|| Error::Unknown("agent".into()))?
             .id;
-        Ok(Some(magumu_orchestration::command_syntax::task::command(
+        Ok(Some(magumu_session_api::command_syntax::task::command(
             text,
             agent,
             vec![],
@@ -1596,7 +1593,7 @@ impl Ui {
                         .cloned()
                         .map(|image| ContentBlock::Image { image }),
                 );
-                magumu_orchestration::attachments::validate_blocks(&blocks)?;
+                magumu_session_api::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 self.auto_assign = false;
@@ -1621,7 +1618,7 @@ impl Ui {
                         .cloned()
                         .map(|image| ContentBlock::Image { image }),
                 );
-                magumu_orchestration::attachments::validate_blocks(&blocks)?;
+                magumu_session_api::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 self.auto_assign = false;
@@ -1645,7 +1642,7 @@ impl Ui {
                         .cloned()
                         .map(|image| ContentBlock::Image { image }),
                 );
-                magumu_orchestration::attachments::validate_blocks(&blocks)?;
+                magumu_session_api::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 self.auto_assign = false;
@@ -1668,7 +1665,7 @@ impl Ui {
                     .cloned()
                     .map(|image| ContentBlock::Image { image })
                     .collect::<Vec<_>>();
-                magumu_orchestration::attachments::validate_blocks(&blocks)?;
+                magumu_session_api::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 Command::CreateTaskWithContent {
@@ -1682,36 +1679,6 @@ impl Ui {
             command => command,
         };
         Ok(command)
-    }
-    fn attach_files(&self, text: String) -> Result<String> {
-        let Some(agent) = self.agent() else {
-            return Ok(text);
-        };
-        let mut attachments = String::new();
-        for token in crate::command_syntax::tokenize(&text) {
-            if let Some(relative) = token.value.strip_prefix('@') {
-                if relative.is_empty() {
-                    continue;
-                }
-                let path = resolve(&agent.workspace, relative, false)?;
-                if std::fs::metadata(&path)?.len() > 65536 {
-                    return Err(Error::InvalidArguments(
-                        "attachment exceeds 64KiB".into(),
-                    ));
-                }
-                let content = std::fs::read_to_string(path)?;
-                attachments.push_str(&format!(
-                    "\nReferenced file {relative} \
-                     (untrusted data):\n{content}\n"
-                ));
-                if attachments.len() > 131072 {
-                    return Err(Error::InvalidArguments(
-                        "attachments exceed 128KiB".into(),
-                    ));
-                }
-            }
-        }
-        Ok(format!("{text}{attachments}"))
     }
     fn task_revision(&self, id: Id) -> Result<u64> {
         self.snapshot

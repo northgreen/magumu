@@ -146,7 +146,7 @@ proptest! {
         for digit in ['1', '2', '3', '4'] {
             let error = key_action(&mut ui, KeyEvent::new(
                 KeyCode::Char(digit), KeyModifiers::ALT)).unwrap_err();
-            assert!(matches!(error, magumu_orchestration::Error::InvalidTransition(
+            assert!(matches!(error, magumu_session_api::Error::InvalidTransition(
                 ref message) if message.contains("默认业务视图窗口")));
             assert_eq!(ui.desktop.windows().cloned().collect::<Vec<_>>(),
                 windows);

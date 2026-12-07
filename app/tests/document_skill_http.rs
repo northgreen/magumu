@@ -4,7 +4,7 @@ use magumu::sources::{
     self, InstructionLoader, InstructionStore, ProjectScope,
 };
 use magumu_document_formats::{Formats, FormatsInputs};
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, command_registry as registry},
@@ -215,6 +215,7 @@ async fn exercise() {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     let agent = client
         .command(Command::CreateAgent {
@@ -351,6 +352,6 @@ async fn exercise() {
     server.await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
 }
-#[path = "../../orchestration/tests/support/managed_http.rs"]
+#[path = "../../run-controller/tests/support/managed_http.rs"]
 mod managed_http;
 use managed_http::HttpModel;

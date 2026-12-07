@@ -47,7 +47,7 @@
 - [[file:overview/ARCHITECTURE.org][ARCHITECTURE.md]]：分层、进程模型、一次请求的生命周期、
   状态与调用边界、改动入口。
 - [[file:overview/CONCEPTS.org][CONCEPTS.md]]：组件、作用域、代次、任务、上下文等术语。
-- [[file:overview/REPO_MAP.org][REPO_MAP.md]]：32 个工作区成员的职责、入口、文档和验证命令。
+- [[file:overview/REPO_MAP.org][REPO_MAP.md]]：36 个工作区成员的职责、入口、文档和验证命令。
 
 ** 源码所有者与验证入口
 :PROPERTIES:
@@ -56,20 +56,23 @@
 | 领域                                   | 当前入口                                                               | 基本命令                                                                                                                     |
 |----------------------------------------+------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------|
 | 最小循环、事实与内存会话               | [[../agent/AGENTS.md][agent/AGENTS.md]]                                | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                                   |
-| 任务、角色、权限、上下文、历史与 Actor | [[../orchestration/AGENTS.md][orchestration/AGENTS.md]]                | =cargo test -p magumu_orchestration --test task_publication --test task_execution=                                           |
-| 业务 wire 与应用模型桥                 | =orchestration/src/protocol/=、=orchestration/src/model_bridge/=       | =cargo test -p magumu_orchestration --test typed_protocol --test page_wire=                                                  |
+| Run 控制与原子提交                     | [[../run-controller/AGENTS.md][run-controller/AGENTS.md]] | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
+| 会话数据、公开 Error、wire 与 Client    | =session-api/src/= | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
+| 上下文算法                             | =context/src/= | =cargo test -p magumu_context --lib= |
+| 任务图、预算与审查规则                 | =tasks/src/= | =cargo test -p magumu_tasks --lib= |
+| 协作成员、路由与投递规则               | =collaboration/src/= | =cargo test -p magumu_collaboration --lib= |
 | 中立模型、Provider 设置与 HTTP         | [[../model/AGENTS.md][model/AGENTS.md]]                                | =cargo test -p magumu_model=                                                                                                 |
 | 工具合同与运行实现                     | [[../tools-provider/AGENTS.md][tools-provider/AGENTS.md]]              | =cargo check -p magumu_tools_provider --lib --no-default-features=；=cargo test -p magumu_tools_provider --features runtime= |
 | 完整 Config、Schema 聚合与来源         | =app/src/configuration/=、=app/src/sources/=                           | =cargo run -p magumu -- config check --config app/config.example.json=                                                       |
 | 主题、平台剪贴板与窗口                 | =tui/src/configuration/=、=tui/src/clipboard.rs=、=tui/src/framework/= | =cargo test -p magumu_tui=                                                                                                   |
 
 领域 Settings 是字段、默认值与 Schema 的唯一声明源，app 负责聚合。
-工具默认 Rule 数据归 tools-provider，实时策略求值归 orchestration。
-=doc/agent/= 中的权限、任务、上下文和历史协议由 orchestration 实现；
+工具默认 Rule 数据归 tools-provider，运行控制器在准入与提交时复核实时授权。
+=doc/agent/= 的公开协议归 session-api，任务规则归 tasks，上下文算法归 context，协作规则归 collaboration；
 公开 =agent.*= 协议身份沿用已有合同。
 
-模型/工具桥接和 Config 最终接线的 TODO 见
-[[file:overview/ARCHITECTURE.org][ARCHITECTURE.md]]。新增扩展按上述所有者落位。
+模型、工具与知识实现归各自领域，app 完成最终装配。
+依赖方向见 [[file:overview/ARCHITECTURE.org][ARCHITECTURE.org]]。新增扩展按上述所有者落位。
 
 ** 开发与发布
 :PROPERTIES:
@@ -97,7 +100,7 @@
 | 目录           | 入口                                                                  | 内容                                                                              |
 |----------------+-----------------------------------------------------------------------+-----------------------------------------------------------------------------------|
 | 应用           | [[file:app/][doc/app/]]                                               | 配置、工作流、Provider、模型、MCP、ACP、Skills、工具、资源                        |
-| 执行与编排专题 | [[file:agent/][doc/agent/]]                                           | 上下文、权限、业务协议、任务、VCS、能力组；实现归 orchestration，模型审计归 model |
+| 执行与领域专题 | [[file:agent/][doc/agent/]] | 上下文、权限、会话协议、任务、VCS、能力组；源码按 context/tasks/collaboration/session-api/run-controller 分工，模型网络记录归 model |
 | TUI            | [[file:tui/][doc/tui/]]                                               | 按键、场景、文档页、主题、协议、补全、任务图、Mermaid                             |
 | 组件           | [[file:compat/][doc/compat/]]                                         | 组件声明与装配、Rust 双部署、可移植值                                             |
 | 原生模块       | [[file:compat-native/WIRE.org][doc/compat-native/WIRE.org]]           | C ABI、消息格式与生命周期                                                         |
@@ -113,15 +116,14 @@
 :END:
 | 专题                             | 源码位置                                                                      |
 |----------------------------------+-------------------------------------------------------------------------------|
-| 工具扩展                         | =tools-provider/src/= 的合同与 runtime，=orchestration/src/= 的策略适配       |
-| Adapter 扩展                     | =model/src/= 的中立实现，=orchestration/src/components/adapter.rs= 的应用接口 |
+| 工具扩展                         | =tools-provider/src/= 的合同与 runtime，=run-controller/src/tools.rs= 的准入适配 |
+| Adapter 扩展                     | =model/src/= 的模型实现，=run-controller/src/components/adapter.rs= 的受管工厂接线 |
 | 配置字段                         | 对应领域 Settings，=app/src/configuration/= 聚合及 Catalog                    |
-| 业务协议演进                     | =orchestration/src/protocol/=                                                 |
-| 内置提示词                       | =orchestration/prompts/=                                                      |
+| 会话协议演进                     | =session-api/src/protocol/= |
+| 内置提示词                       | =context/prompts/= |
 | 原生 MCP/VCS/文档格式/双部署入口 | 对应业务包 =module.rs=，作为 cdylib example 构建                              |
 
-TODO：=guides/=、=CONTRIBUTING.md=、=TESTING.md= 及模型、权限、审计专题中的
-源码示例与定向测试命令须按最终源码冻结逐项复核；定位以本页和仓库地图为入口。
+协议、C ABI 和发布模块使用各自稳定身份；源码定位以本页与仓库地图为入口。
 
 ** 写作约定
 :PROPERTIES:

@@ -11,7 +11,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{
     cell::RefCell,

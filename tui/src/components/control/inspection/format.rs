@@ -1,6 +1,6 @@
 //! 面向人的上下文分页；仅保留选中页，不能为翻页重复复制整份大历史。
 use crate::scene::text::{Line, Span, Style};
-use magumu_orchestration::{ContextInspection, Error, Result};
+use magumu_session_api::{ContextInspection, Error, Result};
 use std::fmt::{self, Write};
 const PAGE_BYTES: usize = 65_536;
 const PAGE_BREAKS: usize = 4096;
@@ -290,10 +290,10 @@ pub(super) fn localized_page(
             writer.print(format_args!("\n"))?;
             for block in &message.blocks {
                 match block {
-                    magumu_orchestration::ContentBlock::Text { text } => {
+                    magumu_session_api::ContentBlock::Text { text } => {
                         writer.print(format_args!("附加文字：{text}\n"))?;
                     }
-                    magumu_orchestration::ContentBlock::Image { image } => {
+                    magumu_session_api::ContentBlock::Image { image } => {
                         writer.print(format_args!(
                             "图片 {} {}×{} · {}字节 · 来源 {} · 摘要 {}\n",
                             image.mime,

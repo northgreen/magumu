@@ -4,7 +4,7 @@ use composition_host::compute::ComputePool;
 use proptest::prelude::*;
 
 fn fixture(width: u16, text: String) -> (Rc<RefCell<Ui>>, Key, Rect) {
-    let mut ui = Ui::empty(magumu_orchestration::Snapshot::default());
+    let mut ui = Ui::empty(magumu_session_api::Snapshot::default());
     let area = Rect::new(0, 0, width + 2, 12);
     ui.last_area = area;
     let tab = ui.desktop.create_tab("layout-budget");

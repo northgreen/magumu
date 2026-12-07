@@ -1,5 +1,5 @@
 use magumu::configuration::{ComponentConfig, ComponentTarget, Config};
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 
 #[test]
 fn assembly_validates_exports_across_empty_ownership_ancestors() {
@@ -134,11 +134,11 @@ fn network_audit_requires_explicit_privileged_profile() {
         if publication {
             input["target"] = json!({
                 "kind": "service",
-                "interface": magumu_orchestration::network_audit::INTERFACE
+                "interface": magumu_run_controller::network_audit::INTERFACE
             });
         } else {
             input["requires"] =
-                json!([magumu_orchestration::network_audit::INTERFACE]);
+                json!([magumu_run_controller::network_audit::INTERFACE]);
         }
         let config = ComponentConfig::parse(
             &input.to_string(),

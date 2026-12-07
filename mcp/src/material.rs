@@ -3,7 +3,7 @@ use crate::bridge::{Bridge, protocol};
 pub use magumu_mcp_protocol::material::{
     Entry, Page, PromptMessage, ResourceContent,
 };
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use rmcp::model::{
     ContentBlock, GetPromptRequestParams, PaginatedRequestParams,
     ReadResourceRequestParams, ResourceContents,

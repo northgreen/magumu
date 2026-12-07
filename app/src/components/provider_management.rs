@@ -1,6 +1,6 @@
 //! Provider 配置目录与显式恢复入口；环境值只由认证边界读取。
 use super::*;
-use magumu_orchestration::components::providers::{self, Readiness};
+use magumu_run_controller::components::providers::{self, Readiness};
 
 impl Manager {
     /// 设置获胜 Provider 数组的配置来源；来源图中数组整体替换。
@@ -71,7 +71,7 @@ impl Manager {
             )));
         }
         let available =
-            magumu_orchestration::components::model_directory::snapshot(
+            magumu_run_controller::components::model_directory::snapshot(
                 &self.application,
             )
             .await?;

@@ -16,7 +16,7 @@ use std::{cell::RefCell, rc::Rc};
 #[component(initialize = activate)]
 struct Commands {
     #[input]
-    client: magumu_orchestration::Client,
+    client: magumu_session_api::Client,
     #[inject]
     skills: SkillServiceClient,
     #[inject]
@@ -32,7 +32,7 @@ impl Commands {
     }
 }
 struct Handler {
-    client: magumu_orchestration::Client,
+    client: magumu_session_api::Client,
     skills: SkillServiceClient,
     registry: registry::CommandControlClient,
     buffer: BufferClient,
@@ -52,7 +52,7 @@ impl Alias {
         &self,
         request: registry::Invocation,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         self.handler.execute(request, Some(self.generation)).await
     }
@@ -64,7 +64,7 @@ impl Handler {
         &self,
         request: registry::Invocation,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         self.execute(request, None).await
     }
@@ -83,7 +83,7 @@ impl Completer {
         &self,
         input: registry::CompleteInput,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<Vec<registry::CompleteValue>>,
+        magumu_run_controller::Result<Vec<registry::CompleteValue>>,
     > {
         let snapshot = self.skills.snapshot().await?;
         Ok(Ok(snapshot
@@ -106,11 +106,11 @@ impl Handler {
         request: registry::Invocation,
         generation: Option<u64>,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let snapshot = self.skills.snapshot().await?;
         if generation.is_some_and(|value| value != snapshot.generation) {
-            return Ok(Err(magumu_orchestration::Error::InvalidTransition(
+            return Ok(Err(magumu_run_controller::Error::InvalidTransition(
                 "技能目录已重载".into(),
             )));
         }
@@ -131,19 +131,19 @@ impl Handler {
     /// 目标工作区来自协调器，正文无法为自己指定读取身份。
     async fn expand_user(
         &self,
-        agent: Option<magumu_orchestration::Id>,
+        agent: Option<magumu_run_controller::Id>,
         name: String,
         generation: u64,
         args: String,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let state = match self.client.snapshot().await {
             Ok(state) => state,
             Err(error) => return Ok(Err(error)),
         };
         let Some(agent) = agent.and_then(|id| state.agents.get(&id)) else {
-            return Ok(Err(magumu_orchestration::Error::Unknown(
+            return Ok(Err(magumu_run_controller::Error::Unknown(
                 "agent".into(),
             )));
         };
@@ -158,7 +158,7 @@ impl Handler {
     async fn reload(
         &self,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let snapshot = match self.skills.reload().await? {
             Ok(snapshot) => snapshot,
@@ -177,7 +177,7 @@ impl Handler {
         snapshot: Snapshot,
         name: Option<String>,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let mut lines =
             vec![format!("技能目录 generation={}", snapshot.generation)];
@@ -195,7 +195,7 @@ impl Handler {
             ));
         }
         if name.is_some() && lines.len() == 1 {
-            return Ok(Err(magumu_orchestration::Error::InvalidArguments(
+            return Ok(Err(magumu_run_controller::Error::InvalidArguments(
                 "技能不存在".into(),
             )));
         }
@@ -219,10 +219,10 @@ pub enum Action {
     Use(String, String),
 }
 /// 两个入口共享一个解析器；仅消费分隔符及其后一个空白。
-pub fn parse(text: &str) -> magumu_orchestration::Result<Action> {
+pub fn parse(text: &str) -> magumu_run_controller::Result<Action> {
     let tokens = magumu_tui::command_syntax::tokenize(text);
     let invalid = || {
-        magumu_orchestration::Error::InvalidArguments(
+        magumu_run_controller::Error::InvalidArguments(
             "/skill list|show NAME|reload|use NAME -- args；/skill:NAME args"
                 .into(),
         )
@@ -400,14 +400,14 @@ impl Handler {
 }
 /// 在可信 UI owner 下安装技能命令，权限保持在宿主控制门面。
 pub async fn install(
-    app: &magumu_orchestration::Application,
+    app: &magumu_run_controller::Application,
     owner: &GuestContext,
-    client: magumu_orchestration::Client,
-) -> magumu_orchestration::Result<()> {
+    client: magumu_session_api::Client,
+) -> magumu_run_controller::Result<()> {
     app.install_in::<Commands>(owner, CommandsInputs { client })
         .await
         .map_err(|error| {
-            magumu_orchestration::Error::Protocol(error.to_string())
+            magumu_run_controller::Error::Protocol(error.to_string())
         })?;
     Ok(())
 }

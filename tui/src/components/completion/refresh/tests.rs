@@ -199,7 +199,7 @@ async fn pending_tab_escape_dismisses_without_stopping_the_active_run() {
                 let f = Fixture::new().await;
                 f.service.delay.set(Duration::from_millis(150));
                 {
-                    use magumu_orchestration::{
+                    use magumu_session_api::{
                         Agent, Execution, Session, Task, TaskState,
                     };
                     let mut ui = f.control.state.borrow_mut();

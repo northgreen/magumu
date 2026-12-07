@@ -4,7 +4,7 @@ use composition_compat::ExportObject;
 use magumu_mcp_protocol::service::{
     Management, ManagementClient, Request, Response,
 };
-use magumu_orchestration::{Application, Result};
+use magumu_run_controller::{Application, Result};
 #[cfg(test)]
 #[path = "lifetime_tests.rs"]
 mod tests;
@@ -52,7 +52,7 @@ impl Pumps {
             let result = task
                 .await
                 .map_err(|error| {
-                    magumu_orchestration::Error::Protocol(error.to_string())
+                    magumu_run_controller::Error::Protocol(error.to_string())
                 })
                 .and_then(|result| result.map_err(edge))
                 .and_then(|result| result);

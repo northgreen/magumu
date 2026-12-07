@@ -1,6 +1,7 @@
 //! 编译内嵌中文模板、严格默认角色引用及用户覆盖的独立回归。
 use magumu::configuration::Config;
-use magumu_orchestration::{Error, PromptInstructions, RUNTIME_RULES};
+use magumu_context::{PromptInstructionsExt, RUNTIME_RULES};
+use magumu_run_controller::{Error, PromptInstructions};
 use serde_json::json;
 
 #[test]

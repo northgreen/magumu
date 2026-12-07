@@ -45,17 +45,17 @@ pub(super) async fn preflight(
             object
         };
         if object.contract().fingerprint().map_err(bridge)?
-            != magumu_orchestration::components::adapter::contract(api_type, *version)
+            != magumu_run_controller::components::adapter::contract(api_type, *version)
                 .fingerprint()
                 .map_err(bridge)?
         {
             return Err(Error::Configuration("Adapter工厂契约不匹配".into()));
         }
         let factory =
-            magumu_orchestration::components::adapter::AdapterFactoryClient::new_at(
+            magumu_run_controller::components::adapter::AdapterFactoryClient::new_at(
                 object,
                 context.clone(),
-                magumu_orchestration::components::adapter::contract(api_type, *version)
+                magumu_run_controller::components::adapter::contract(api_type, *version)
                     .interface,
             )
             .map_err(bridge)?;
@@ -74,14 +74,14 @@ pub(super) async fn preflight(
                 && (provider.adapter_version == 0
                     || provider.adapter_version == *version)
         }) {
-            magumu_orchestration::components::adapter::validate(&descriptor, provider)?;
-            if magumu_orchestration::components::providers::readiness(provider)
-                != magumu_orchestration::components::providers::Readiness::Ready
+            magumu_run_controller::components::adapter::validate(&descriptor, provider)?;
+            if magumu_run_controller::components::providers::readiness(provider)
+                != magumu_run_controller::components::providers::Readiness::Ready
             {
                 continue;
             }
             for model in &provider.models {
-                let request = magumu_orchestration::components::adapter::OpenRequest {
+                let request = magumu_run_controller::components::adapter::OpenRequest {
                     provider: provider.clone(),
                     model: model.clone(),
                 };
@@ -102,7 +102,7 @@ pub(super) async fn preflight(
                     })??
                     .object;
                 if client.contract().fingerprint().map_err(bridge)?
-                    != magumu_orchestration::components::adapter::client_contract()
+                    != magumu_run_controller::components::adapter::client_contract()
                         .fingerprint()
                         .map_err(bridge)?
                 {

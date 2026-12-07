@@ -128,7 +128,7 @@ use ratatui::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use magumu_orchestration::{Agent, Snapshot};
+    use magumu_session_api::{Agent, Snapshot};
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]

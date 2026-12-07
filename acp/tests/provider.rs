@@ -2,7 +2,7 @@
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
 mod common;
-use magumu_orchestration::{ModelEvent, ScriptedModel};
+use magumu_run_controller::{ModelEvent, ScriptedModel};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -36,16 +36,17 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let app = magumu_orchestration::Application::new();
+            let app = magumu_run_controller::Application::new();
             app.start().await.unwrap();
-            let client = magumu_orchestration::start_in_application(
+            let client = magumu_run_controller::start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::new(),
-                magumu_orchestration::Tools::in_application(app.clone()),
-                magumu_orchestration::Journal::memory(),
-                magumu_orchestration::Snapshot::default(),
+                magumu_run_controller::Tools::in_application(app.clone()),
+                magumu_run_controller::Journal::memory(),
+                magumu_run_controller::Snapshot::default(),
             )
+            .map(|started| started.runtime)
             .unwrap();
             client.snapshot().await.unwrap();
             let ready = Arc::new(tokio::sync::Notify::new());
@@ -96,7 +97,7 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
 async fn overlapping_modules_keep_connection_local_publications() {
     let _modules = MODULE_PROCESS.lock().await;
     use magumu_acp_protocol::ByteTransport;
-    use magumu_orchestration::module_capabilities::coordinator::{
+    use magumu_run_controller::module_capabilities::coordinator::{
         self, CoordinatorClient,
     };
     use tokio_util::compat::{
@@ -105,16 +106,17 @@ async fn overlapping_modules_keep_connection_local_publications() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let app = magumu_orchestration::Application::new();
+            let app = magumu_run_controller::Application::new();
             app.start().await.unwrap();
-            let client = magumu_orchestration::start_in_application(
+            let client = magumu_run_controller::start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::new(),
-                magumu_orchestration::Tools::in_application(app.clone()),
-                magumu_orchestration::Journal::memory(),
-                magumu_orchestration::Snapshot::default(),
+                magumu_run_controller::Tools::in_application(app.clone()),
+                magumu_run_controller::Journal::memory(),
+                magumu_run_controller::Snapshot::default(),
             )
+            .map(|started| started.runtime)
             .unwrap();
             client.snapshot().await.unwrap();
             magumu_acp::backend::install(&app, &BTreeMap::new())
@@ -162,7 +164,8 @@ async fn overlapping_modules_keep_connection_local_publications() {
             );
             let served = b.client.serve(
                 b.transport(endpoint.clone()).unwrap(),
-                session,
+                composition_compat::portable::ServiceRef::new(session.object)
+                    .unwrap(),
                 root.path().to_owned().into(),
                 "implementer".into(),
                 "test".into(),
@@ -203,14 +206,14 @@ async fn scenario() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("proof.txt"), "local proof").unwrap();
-    let application = magumu_orchestration::Application::new();
+    let application = magumu_run_controller::Application::new();
     application.start().await.unwrap();
     let tools =
-        magumu_orchestration::Tools::in_application(application.clone());
+        magumu_run_controller::Tools::in_application(application.clone());
     let _registrations = tools.builtins().unwrap();
     let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
         Ok(vec![
-            ModelEvent::Call(magumu_orchestration::ToolCall {
+            ModelEvent::Call(magumu_run_controller::ToolCall {
                 id: "read".into(),
                 name: "fs.read".into(),
                 arguments: serde_json::json!({"path":"proof.txt"}),
@@ -221,18 +224,19 @@ async fn scenario() {
             ModelEvent::Text("ACP真实回复".into()),
             ModelEvent::Finished,
         ]),
-    ])))) as Rc<dyn magumu_orchestration::Model>;
+    ])))) as Rc<dyn magumu_run_controller::Model>;
     let journal_path = root.path().join("journal.jsonl");
     let (journal, snapshot) =
-        magumu_orchestration::Journal::open(&journal_path).unwrap();
-    let client = magumu_orchestration::start_in_application(
+        magumu_run_controller::Journal::open(&journal_path).unwrap();
+    let client = magumu_run_controller::start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("test".into(), model)]),
         tools,
         journal,
         snapshot,
     )
+    .map(|started| started.runtime)
     .unwrap();
     use tokio_util::compat::{
         TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt,
@@ -350,7 +354,7 @@ async fn scenario() {
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
     let (_journal, recovered) =
-        magumu_orchestration::Journal::open(&journal_path).unwrap();
+        magumu_run_controller::Journal::open(&journal_path).unwrap();
     assert_eq!(recovered.runs.len(), 1);
     assert!(recovered.sessions.values().any(|session| {
         session

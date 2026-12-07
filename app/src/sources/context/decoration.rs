@@ -1,6 +1,7 @@
 //! 冻结来源后的纯装饰；计算任务只持有本次请求的数据。
 use super::*;
-use magumu_orchestration::instructions::{
+use magumu_context::InstructionSnapshotExt;
+use magumu_run_controller::instructions::{
     InstructionInventory, InstructionSource,
 };
 
@@ -81,7 +82,7 @@ impl Decoration {
         input
             .system
             .skills
-            .push(magumu_orchestration::InstructionSection {
+            .push(magumu_run_controller::InstructionSection {
                 source: "app.skills:catalog".into(),
                 digest: super::super::configuration::digest(
                     skill_text.as_bytes(),
@@ -111,7 +112,7 @@ fn storage<T>(values: &Vec<T>) -> usize {
     values.capacity().saturating_mul(std::mem::size_of::<T>())
 }
 
-fn section_bytes(section: &magumu_orchestration::InstructionSection) -> usize {
+fn section_bytes(section: &magumu_run_controller::InstructionSection) -> usize {
     std::mem::size_of_val(section)
         .saturating_add(section.source.capacity())
         .saturating_add(section.digest.capacity())

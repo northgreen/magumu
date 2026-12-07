@@ -2,7 +2,8 @@
 use composition_compat::{
     Contract, ExportObject, GuestContext, component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, rc::Rc};
 /// 已编译键位定义的只读接口；文件配置仍为version1
 pub const INTERFACE: &str = "ui.keymaps/v2";

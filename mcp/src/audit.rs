@@ -1,15 +1,60 @@
 //! Send传输到宿主LocalSet的有界审计端口；确认begin后才准许网络发送。
-use magumu_orchestration::module_capabilities::audit::AuditSessionClient;
-use magumu_orchestration::{
+use magumu_run_controller::module_capabilities::audit::AuditSessionClient;
+use magumu_run_controller::{
     Application,
-    network_audit::{
-        self as audit, Correlation, Direction, NetworkAuditClient, Outcome,
-        Progress, Purpose, Start,
-    },
+    network_audit::{self as audit, NetworkAuditClient},
+};
+use magumu_session_api::network_audit::{
+    Correlation, Direction, Outcome, Progress, Purpose, Start,
 };
 use std::rc::Rc;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+
+fn host_direction(value: Direction) -> audit::Direction {
+    match value {
+        Direction::Request => audit::Direction::Request,
+        Direction::Response => audit::Direction::Response,
+    }
+}
+fn host_outcome(value: Outcome) -> audit::Outcome {
+    match value {
+        Outcome::Completed => audit::Outcome::Completed,
+        Outcome::HttpRejected => audit::Outcome::HttpRejected,
+        Outcome::Transport => audit::Outcome::Transport,
+        Outcome::Timeout => audit::Outcome::Timeout,
+        Outcome::Cancelled => audit::Outcome::Cancelled,
+        Outcome::Protocol => audit::Outcome::Protocol,
+        Outcome::Interrupted => audit::Outcome::Interrupted,
+    }
+}
+fn host_progress(value: Progress) -> audit::Progress {
+    audit::Progress {
+        send_invoked: value.send_invoked,
+        sent_bytes: value.sent_bytes,
+        status: value.status,
+        received_bytes: value.received_bytes,
+        chunks: value.chunks,
+        phase: value.phase,
+    }
+}
+fn host_start(value: Start) -> audit::Start {
+    let purpose = match value.purpose {
+        Purpose::Chat => audit::Purpose::Chat,
+        Purpose::Responses => audit::Purpose::Responses,
+        Purpose::Discovery => audit::Purpose::Discovery,
+        Purpose::Embedding => audit::Purpose::Embedding,
+        Purpose::Rerank => audit::Purpose::Rerank,
+        Purpose::Mcp => audit::Purpose::Mcp,
+        Purpose::OAuth => audit::Purpose::OAuth,
+    };
+    audit::Start {
+        purpose,
+        route: value.route,
+        correlation: value.correlation,
+        sent_bytes: value.sent_bytes,
+    }
+}
 
 #[derive(Clone)]
 enum Owner {
@@ -28,12 +73,13 @@ impl Client {
                     .native
                     .as_ref()
                     .unwrap()
-                    .capture(id, direction, bytes)
+                    .capture(id, host_direction(direction), bytes)
                     .await;
             }
             Owner::Module(client, lock) => {
                 let _guard = lock.lock().await;
-                let _ = client.capture(id, direction, bytes).await;
+                let _ =
+                    client.capture(id, host_direction(direction), bytes).await;
             }
         }
     }
@@ -62,12 +108,14 @@ impl Client {
                 self.native
                     .as_ref()
                     .unwrap()
-                    .finish(id, outcome, progress)
+                    .finish(id, host_outcome(outcome), host_progress(progress))
                     .await
             }
             Owner::Module(client, lock) => {
                 let _guard = lock.lock().await;
-                client.finish(id, outcome, progress).await
+                client
+                    .finish(id, host_outcome(outcome), host_progress(progress))
+                    .await
             }
         }
     }
@@ -379,13 +427,13 @@ async fn initialize(
     if let Owner::Module(client, lock) = owner {
         let _guard = lock.lock().await;
         let id = client
-            .begin(Start {
+            .begin(host_start(Start {
                 purpose: begin.purpose,
                 route: begin.route.clone(),
                 correlation: begin.correlation.clone(),
                 sent_bytes: (begin.purpose != Purpose::Mcp)
                     .then_some(begin.bytes),
-            })
+            }))
             .await
             .map_err(|_| crate::Error::Protocol)?
             .map_err(|_| crate::Error::Protocol)?;
@@ -413,13 +461,13 @@ async fn initialize(
         let client = NetworkAuditClient::new(object, scope.context())
             .map_err(|_| crate::Error::Protocol)?;
         let id = client
-            .begin(Start {
+            .begin(host_start(Start {
                 purpose: begin.purpose,
                 route: begin.route.clone(),
                 correlation: begin.correlation.clone(),
                 sent_bytes: (begin.purpose != Purpose::Mcp)
                     .then_some(begin.bytes),
-            })
+            }))
             .await
             .map_err(|_| crate::Error::Protocol)?
             .map_err(|_| crate::Error::Protocol)?;

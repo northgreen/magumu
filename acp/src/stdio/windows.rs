@@ -76,7 +76,7 @@ impl AsyncWrite for Writer {
 impl crate::endpoint::IoOwner for Owner {
     fn close(
         &self,
-    ) -> magumu_orchestration::LocalFuture<magumu_orchestration::Result<()>>
+    ) -> magumu_run_controller::LocalFuture<magumu_run_controller::Result<()>>
     {
         let input = self.input.clone();
         let output = self.output.clone();
@@ -103,14 +103,14 @@ async fn finish(worker: &Worker) -> io::Result<()> {
     }
 }
 pub(super) fn open(
-    app: &magumu_orchestration::Application,
-) -> magumu_orchestration::Result<Rc<crate::endpoint::Endpoint>> {
+    app: &magumu_run_controller::Application,
+) -> magumu_run_controller::Result<Rc<crate::endpoint::Endpoint>> {
     let input = Worker::standard(true)?;
     let output = Worker::standard(false)?;
     Ok(owned(app, input, output))
 }
 fn owned(
-    app: &magumu_orchestration::Application,
+    app: &magumu_run_controller::Application,
     input: Arc<Worker>,
     output: Arc<Worker>,
 ) -> Rc<crate::endpoint::Endpoint> {

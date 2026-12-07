@@ -1,5 +1,5 @@
 //! 仅在隔离显示服务器中显式运行，不改用户剪贴板
-use magumu_orchestration::AttachmentStore;
+use magumu_session_api::AttachmentStore;
 use magumu_tui::clipboard::ClipboardBackend;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -51,7 +51,7 @@ async fn real_linux_clipboard_bytes_and_cancel() {
             owner.stdin.take().unwrap().write_all(&bytes).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             let directory = tempfile::tempdir().unwrap();
-            let application = magumu_orchestration::Application::new();
+            let application = composition_host::Application::new();
             application.start().await.unwrap();
             tool_provider::install(&application, directory.path()).await;
             let store =
@@ -66,7 +66,7 @@ async fn real_linux_clipboard_bytes_and_cancel() {
             cancel.cancel();
             assert!(matches!(
                 backend.paste(store, cancel).await,
-                Err(magumu_orchestration::Error::Cancelled)
+                Err(magumu_session_api::Error::Cancelled)
             ));
             owner.kill().await.unwrap();
             owner.wait().await.unwrap();

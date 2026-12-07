@@ -1,5 +1,5 @@
 //! 可选装配契约。业务目标复用既有协议，新接口可由模块自行描述，不要求重复抄写类型绑定
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 mod versions;
 use composition_compat::{Contract, Shape};
 use serde::{Deserialize, Serialize};
@@ -110,7 +110,7 @@ fn adapter_version() -> u32 {
     1
 }
 fn default_adapter_major() -> u32 {
-    magumu_orchestration::components::adapter::ADAPTER_PROTOCOL_MAJOR
+    magumu_run_controller::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
 /// 严格组件清单；所有权、依赖和目标契约在装配前验证。
 /// 信任授权、native 的空选项/限制、Assembly 整图依赖/入口及工具代次，
@@ -208,18 +208,18 @@ impl ComponentConfig {
                 Some(composition_compat::language::contract(language, *version))
             }
             ComponentTarget::Adapter { api_type, version } => {
-                Some(magumu_orchestration::components::adapter::contract(
+                Some(magumu_run_controller::components::adapter::contract(
                     api_type, *version,
                 ))
             }
             ComponentTarget::Model { alias } => {
-                Some(magumu_orchestration::components::model::contract(alias))
+                Some(magumu_run_controller::components::model::contract(alias))
             }
             ComponentTarget::Context => {
-                Some(magumu_orchestration::components::context::contract())
+                Some(magumu_run_controller::components::context::contract())
             }
             ComponentTarget::Tool { spec } => {
-                Some(magumu_orchestration::components::tool::contract(spec))
+                Some(magumu_run_controller::components::tool::contract(spec))
             }
             ComponentTarget::Service { contract, .. } => contract.clone(),
         }
@@ -352,7 +352,7 @@ impl ComponentConfig {
                 }
             }
             ComponentTarget::Tool { spec } => {
-                magumu_orchestration::validate_tool_declaration(spec)?;
+                magumu_run_controller::validate_tool_declaration(spec)?;
                 if spec.generation != 0 {
                     return Err(Error::Configuration(
                         "工具组件不能指定运行时代次".into(),

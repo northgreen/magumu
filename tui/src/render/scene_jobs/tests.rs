@@ -60,7 +60,7 @@ async fn fixture(
     width: u16,
     text: String,
 ) -> (Rc<RefCell<Ui>>, WindowId, Rect) {
-    let mut ui = Ui::empty(magumu_orchestration::Snapshot::default());
+    let mut ui = Ui::empty(magumu_session_api::Snapshot::default());
     let (changes, _receiver) = tokio::sync::watch::channel(0);
     ui.appearance = Some(
         crate::components::appearance::install(application, parent, changes)

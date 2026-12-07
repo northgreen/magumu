@@ -2,7 +2,7 @@
 use crate::audit::{Port, Receipt};
 use futures_util::{StreamExt, stream::BoxStream};
 use http::{HeaderName, HeaderValue};
-use magumu_orchestration::network_audit::{Direction, Outcome};
+use magumu_session_api::network_audit::{Direction, Outcome};
 use rmcp::{
     model::ClientJsonRpcMessage,
     transport::streamable_http_client::{

@@ -1,8 +1,13 @@
 //! 各展示场景共享的实际agent/工具/UI装配；测试各自拥有运行时和执行记录
 use composition_compat::{Definition, Loader};
 use composition_core::{FiberId, View};
+use composition_host::Application;
 use composition_host::Scope;
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    AgentSettings, Journal, Model, ModelEvent, Registration, ScriptedModel,
+    Tool, ToolContext, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{
@@ -34,7 +39,10 @@ impl Fixture {
         let registration = tools.register(sample_spec(), Sample).unwrap();
         let spec = tools.snapshot().into_iter().next().unwrap();
         let models = BTreeMap::from([("demo".into(), scripted_model(&spec))]);
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             app.clone(),
             reviewer_config(&spec),
             models,
@@ -241,7 +249,7 @@ fn sample_spec() -> ToolSpec {
     }
 }
 fn reviewer_config(spec: &ToolSpec) -> AgentSettings {
-    let mut config = AgentSettings::demo();
+    let mut config = magumu_run_controller::AgentSettings::demo();
     config
         .roles
         .iter_mut()

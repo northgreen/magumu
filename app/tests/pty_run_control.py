@@ -93,6 +93,7 @@ def main():
         }
         process = subprocess.Popen([
             os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+            "--restrict-project",
             "--workspace", directory, "--journal", str(journal),
             "--config", str(path),
         ], stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup,

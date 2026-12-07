@@ -3,7 +3,7 @@
 :CUSTOM_ID: 仓库地图
 :END:
 读者：需要定位代码、判断改动影响面或寻找验证入口的人。
-本表覆盖 =Cargo.toml= 的全部 32 个成员，职责基准为 2026-12-05；非成员目录列在文末。
+本表覆盖 =Cargo.toml= 的全部 36 个成员，职责基准为 2026-12-07；非成员目录列在文末。
 
 ** 怎么用
 :PROPERTIES:
@@ -35,7 +35,11 @@
 | 目录              | 包名                    | 职责                                                    | 关键入口                                                              | 文档                                                                                | 主要验证                                                 |
 |-------------------+-------------------------+---------------------------------------------------------+-----------------------------------------------------------------------+-------------------------------------------------------------------------------------+----------------------------------------------------------|
 | =agent/=          | =magumu_agent=          | 最小 Loop、内容、事件、取消、Facts 与 MemorySession     | =src/engine.rs=、=src/interfaces.rs=、=src/facts.rs=、=src/memory.rs= | [[../../agent/AGENTS.md][AGENTS]]                                                   | =cargo test -p magumu_agent=                             |
-| =orchestration/=  | =magumu_orchestration=  | 任务、角色、权限、上下文、历史、调度与 Actor            | =src/coordinator.rs=、=src/runner/kernel_adapter/=、=src/protocol/=   | [[../../orchestration/AGENTS.md][AGENTS]]、[[file:../agent/PROTOCOL.org][业务协议]] | =cargo test -p magumu_orchestration=                     |
+| =session-api/=    | =magumu_session_api=    | 会话数据、公开 Error、wire 与受管 Client                | =src/lib.rs=、=src/control.rs=、=src/protocol/=                       | [[file:../agent/PROTOCOL.org][会话协议]] | =cargo test -p magumu_session_api= |
+| =context/=        | =magumu_context=        | 历史投影、物化、恢复、压缩和冻结候选准备                 | =src/lib.rs=、=src/prepare.rs=、=src/context/=                       | [[file:../agent/CONTEXT.org][上下文]] | =cargo test -p magumu_context --lib= |
+| =tasks/=          | =magumu_tasks=          | 任务图、预算、完成、审查和生命周期规则                   | =src/graph.rs=、=src/budget.rs=、=src/review.rs=                      | [[file:../agent/TASKS.org][任务]] | =cargo test -p magumu_tasks --lib= |
+| =collaboration/=  | =magumu_collaboration=  | 成员、路由、可见性、投递和协作任务规则                   | =src/membership.rs=、=src/routing.rs=、=src/delivery.rs=              | [[file:ARCHITECTURE.org][架构]] | =cargo test -p magumu_collaboration --lib= |
+| =run-controller/= | =magumu_run_controller= | Run 准入、租约、取消、排空和候选原子提交                 | =src/coordinator.rs=、=src/runner/kernel_adapter/=、=src/checkpoint/= | [[../../run-controller/AGENTS.md][AGENTS]] | =cargo test -p magumu_run_controller= |
 | =model/=          | =magumu_model=          | 中立模型服务、Provider/Model 设置、凭据与 HTTP 传输     | =src/service.rs=、=src/settings/=、=src/transport/=                   | [[../../model/AGENTS.md][AGENTS]]、[[file:../app/PROVIDERS.org][Provider]]          | =cargo test -p magumu_model=                             |
 | =tools-provider/= | =magumu_tools_provider= | 默认工具合同与可选 runtime 工具实现                     | =src/spec.rs=、=src/hosting.rs=、=src/runtime/=                       | [[../../tools-provider/AGENTS.md][AGENTS]]、[[file:../app/TOOLS.org][工具]]         | =cargo test -p magumu_tools_provider --features runtime= |
 | =knowledge/=      | =magumu_knowledge=      | SQLite 项目事实、note、primer、检索与默认关闭的维护任务 | =src/store.rs=、=src/component.rs=                                    | [[../../knowledge/README.md][README]]                                               | =cargo test -p magumu_knowledge=                         |
@@ -125,7 +129,8 @@ ACP、语法、主题与工具展示模块继续使用各自独立包。
 | =config/editor-tests/=                  | JSON Schema 编辑器互操作与诊断验证           |
 | =utils/=                                | 占位目录，目前只有 =.gitkeep=                |
 | =doc/=                                  | 说明文档；本文件所在目录                     |
-| =orchestration/prompts/=                | 外围内置提示词资源                           |
+| =context/prompts/=                      | 上下文运行规范与模型提示词资源               |
+| =run-controller/prompts/=               | 内置角色提示词资源                           |
 | =app/{roles,presets,tools,components}/= | 角色、预设、工具和组件清单资源               |
 
 ** 依赖方向
@@ -137,14 +142,21 @@ ACP、语法、主题与工具展示模块继续使用各自独立包。
 #+begin_src mermaid
 flowchart TD
     app --> tui
-    app --> orchestration
+    app --> run[run-controller]
     app --> model
     app --> tools[tools-provider]
-    tui --> orchestration
-    orchestration --> agent
-    orchestration --> model
-    orchestration --> tools
-    orchestration --> knowledge
+    tui --> api[session-api]
+    run --> api
+    run --> context
+    run --> tasks
+    run --> collaboration
+    context --> api
+    tasks --> api
+    collaboration --> api
+    run --> agent
+    run --> model
+    run --> tools
+    run --> knowledge
     model --> agent
     tools --> agent
     agent --> host
@@ -159,10 +171,12 @@ flowchart TD
 - =core= 不依赖任何工作区成员。
 - =compat= 依赖 =core= 与派生宏；=host= 组合 =core=、=compat=、=config=。
 - =agent= 只依赖 core/compat/host 与基础异步序列化库。
-- =model= 使用 agent 中立合同，保持独立于 orchestration、tools-provider、knowledge。
+- =model= 使用 agent 中立合同，保持独立于 run-controller、tools-provider、knowledge。
+- =session-api= 拥有纯数据与公共受管客户端，保持独立于 run-controller。
+- =context=、=tasks=、=collaboration= 消费 API 并输出领域候选，保持独立于 run-controller。
 - =tools-provider= 默认提供合同，runtime 独立启用实现；外围负责权限策略求值。
 - =knowledge= 独立于 agent，tool-presenter 以 compat 合同接收数据。
-- =tui= 消费外围业务服务；图形边界依赖 diagram-protocol，布局进程由 worker 实现。
+- =tui= 与协议消费者的生产依赖使用 session-api 等底层合同；运行私有 Actor 由 app 装配。图形协议归 diagram-protocol，布局进程由 worker 实现。
 - =app= 聚合完整 Config、装配领域服务与动态入口；各领域 Settings/Schema 是唯一声明源。
 - 独立 =*-module= 包保留部署边界，同包 example 入口按上表选择。
 
@@ -176,7 +190,11 @@ flowchart TD
 | =compat/=、=compat-macros/= | 组件接口指纹、portable 与 native 双部署、=doc/compat/=           |
 | =host/=                     | =agent=、=tui=、=app= 的装配与 Scope 测试                        |
 | =agent/=                    | Loop/Facts/MemorySession、模型和工具适配、外围事实确认           |
-| =orchestration/=            | 任务、权限、预算、上下文、历史、TUI 与业务 wire                  |
+| =session-api/=              | 字段、错误、协议指纹、受管客户端、TUI 与协议消费者              |
+| =context/=                  | 投影、压缩、恢复、候选来源与上下文集成                          |
+| =tasks/=                    | 任务图、预算、完成、审查与运行提交                              |
+| =collaboration/=            | 成员、路由、可见性、投递与运行提交                              |
+| =run-controller/=           | 准入、取消、租约、排空、checkpoint 与原子提交                    |
 | =model/=                    | 传输、准入、凭据、审计、外围桥与 app Schema                      |
 | =tools-provider/=           | 默认合同独立链接、runtime、外围权限与 app 工厂                   |
 | =tui/=                      | 按键、场景、协议文档与真实 PTY 脚本                              |
@@ -200,5 +218,5 @@ bin/lib/example 目标。发布 manifest 保持 format 1。编译并发由Cargo�
 复制、Schema/参考文档及清单核验使用本次独立装配目录。模块清单和安装细节见
 [[file:../RELEASE.org][RELEASE.md]]。
 
-TODO：模型/工具受管桥及 Config 接线在源码冻结后复核，具体边界见
-[[file:ARCHITECTURE.org][ARCHITECTURE.org]]。文档专题仍使用现有 =doc/agent/= 路径。
+模型、工具与知识能力分别由已有领域持有，app 完成最终装配。
+文档专题继续使用现有 =doc/agent/= 路径；公开 =agent.*= namespace、C ABI 和发布模块名称保持原合同。

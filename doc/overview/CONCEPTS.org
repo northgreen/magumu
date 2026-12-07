@@ -4,7 +4,7 @@
 :END:
 读者：第一次阅读深度文档的人。这里给每个词一个可操作的定义，并指向展开它的文档。
 顺序按“组合 → 最小循环 → 外围执行 → 模型 → 上下文 → 存储 → 来源”排列。
-术语基准：2026-12-03。源码所有者见 [[file:REPO_MAP.org][REPO_MAP.org]]，专题文档继续使用现有 =doc/= 路径。
+术语基准：2026-12-07。源码所有者见 [[file:REPO_MAP.org][REPO_MAP.org]]，专题文档继续使用现有 =doc/= 路径。
 
 ** 组合与生命周期
 :PROPERTIES:
@@ -21,7 +21,7 @@
 | =Scope=            | 一次调用或一段工作的资源记账域；关闭时排空并释放租约                             | [[../../host/README.md][host/README.md]]                   |
 | =Contract=         | 跨语言接口的命名空间、名称、主版本、类型表和方法签名；带 SHA-256 指纹            | [[../../compat/README.md][compat/README.md]]               |
 | =Object=           | 受管对象句柄，绑定真实 owner 和 origin；调用经 Scope 记账                        | [[../../host/README.md][host/README.md]]                   |
-| =Generation=       | 注册或激活代次；同名新注册产生新代次，旧快照保持原绑定                           | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]] |
+| =Generation=       | 注册或激活代次；同名新注册产生新代次，旧快照保持原绑定                           | [[../../core/README.md][core/README.md]] |
 | =Owner= / =Origin= | owner 持有代码存活与执行责任；origin 标识最初签发者                              | [[../../host/README.md][host/README.md]]                   |
 | =Cutover=          | 候选先在隔离域验证，成功后再原子切换服务发现                                     | [[../../host/README.md][host/README.md]]                   |
 | =Realm=            | 隔离的解析域，用于候选试运行；父视图保持不变                                     | [[../../core/README.md][core/README.md]]                   |
@@ -53,31 +53,32 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 :PROPERTIES:
 :CUSTOM_ID: agent-与任务
 :END:
-本节业务类型与策略归 =magumu_orchestration=。
+本节公开数据归 =magumu_session_api=。任务规则归 =magumu_tasks=，协作规则归
+=magumu_collaboration=；Run 生命周期、运行私有 Actor 和原子提交归 =magumu_run_controller=。
 
 | 术语               | 含义                                                            | 展开                                                           |
 |--------------------+-----------------------------------------------------------------+----------------------------------------------------------------|
-| Agent              | 选择角色、模型、工作区和独立会话的业务执行者                    | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
+| Agent              | 选择角色、模型、工作区和独立会话的业务执行者                    | [[file:../agent/PROTOCOL.org][会话协议]] |
 | Session            | agent 的长期对话容器，保存原始消息和会话状态                    | [[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]         |
-| =ConversationTurn= | 普通正文的一次执行主体；空闲时创建，忙时排队为插话              | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
+| =ConversationTurn= | 普通正文的一次执行主体；空闲时创建，忙时排队为插话              | [[file:../agent/PROTOCOL.org][会话协议]] |
 | Task               | 显式任务，带目标、验收说明、依赖、执行者和修订号                | [[file:../agent/TASKS.org][doc/agent/TASKS.org]]               |
-| Run                | 一次业务执行尝试，记录提示词、工具快照、文本、用量和终态        | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
-| Lease              | 执行权租约；旧 Run 排空后转移给新执行者                         | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
+| Run                | 一次业务执行尝试，记录提示词、工具快照、文本、用量和终态        | [[../../run-controller/AGENTS.md][Run 控制]] |
+| Lease              | 执行权租约；旧 Run 排空后转移给新执行者                         | [[../../run-controller/AGENTS.md][Run 控制]] |
 | =ExecutionSubject= | Run 的三种主体：会话轮次、显式 Task、内部子域                   | [[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]         |
 | Role               | 角色声明：模型、工具白名单、能力组、权限上限和提示词            | [[file:../app/CONFIGURATION.org][doc/app/CONFIGURATION.org]]   |
 | Permission         | 工具动作的四类能力：Read、Write、Execute、Manage                | [[file:../agent/PERMISSIONS.org][doc/agent/PERMISSIONS.org]]   |
 | Rule               | 工具领域声明的数据合同；外围按工具、effect 和类型化字段条件求值 | [[file:../agent/PERMISSIONS.org][doc/agent/PERMISSIONS.org]]   |
 | Capability         | 角色可选择的工具组或扩展能力目录；与单次授权分离                | [[file:../agent/CAPABILITIES.org][doc/agent/CAPABILITIES.org]] |
 | Approval           | 运行时向用户发起的授权询问；YOLO 只跳过询问                     | [[file:../agent/PERMISSIONS.org][doc/agent/PERMISSIONS.org]]   |
-| Mailbox            | 有结构的 agent 间消息，作为数据进入下一轮上下文                 | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
-| Actor              | Snapshot、审批、lease/revision、预算及候选提交的唯一业务写者    | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]]     |
+| Mailbox            | 有结构的 agent 间消息，作为数据进入下一轮上下文                 | [[file:../agent/PROTOCOL.org][会话协议]] |
+| Actor              | 运行私有状态及候选提交的单写者，持有通道、租约和执行句柄       | [[../../run-controller/AGENTS.md][Run 控制]] |
 
 ** 模型与 Provider
 :PROPERTIES:
 :CUSTOM_ID: 模型与-provider
 :END:
 中立模型服务、HTTP 传输与 Model/Provider 设置归 =magumu_model=；
-应用模型协议与业务身份映射由 =magumu_orchestration= 桥承接。
+应用模型数据视图归 =magumu_session_api=，Run 身份与费用准入由运行控制器复核。
 
 | 术语            | 含义                                                            | 展开                                                 |
 |-----------------+-----------------------------------------------------------------+------------------------------------------------------|
@@ -107,7 +108,8 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 :PROPERTIES:
 :CUSTOM_ID: 上下文与压缩
 :END:
-上下文策略、历史来源和候选提交属于外围编排，最小 Loop 只消费准备结果。
+上下文投影、历史来源、恢复和压缩算法归 =magumu_context=；输入与公开视图归
+=magumu_session_api=，候选由运行控制器复核并提交。最小 Loop 消费准备结果。
 
 | 术语                        | 含义                                               | 展开                                                   |
 |-----------------------------+----------------------------------------------------+--------------------------------------------------------|
@@ -126,7 +128,7 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 :END:
 | 术语           | 含义                                                            | 展开                                                       |
 |----------------+-----------------------------------------------------------------+------------------------------------------------------------|
-| Journal        | 外围拥有的 JSONL 业务日志，以检查点确认持久化并支持末行撕裂恢复 | [[../../orchestration/AGENTS.md][orchestration/AGENTS.md]] |
+| Journal        | 运行侧的 JSONL 日志，以检查点确认持久化并支持末行撕裂恢复       | [[../../run-controller/AGENTS.md][Run 控制]] |
 | Snapshot       | 协调器当前内存事实的快照，用于订阅者补齐和恢复                  | [[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]     |
 | Attachment     | 图片或工具输出的受管附件，按引用、摘要和上限存储                | [[file:../app/IMAGES.org][doc/app/IMAGES.org]]             |
 | Knowledge fact | 有来源、可检索的项目事实，经事务发布                            | [[file:../app/KNOWLEDGE.org][doc/app/KNOWLEDGE.org]]       |
@@ -140,7 +142,7 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 | 术语            | 含义                                                                          | 展开                                                             |
 |-----------------+-------------------------------------------------------------------------------+------------------------------------------------------------------|
 | Project source  | 工作区内的配置、指令、技能和预设来源；装配前经信任审查                        | [[file:../app/CONFIGURATION.org][doc/app/CONFIGURATION.org]]     |
-| Instruction     | 来源文档、角色提示词和模型层组成的指令栈；内置资源位于 orchestration/prompts/ | [[file:../app/MODEL_PROMPTS.org][doc/app/MODEL_PROMPTS.org]]     |
+| Instruction     | 来源文档、角色提示词和模型层组成的指令栈；内置资源位于 context/prompts/ | [[file:../app/MODEL_PROMPTS.org][doc/app/MODEL_PROMPTS.org]]     |
 | Skill           | 按需加载的技能目录，含元数据和参数                                            | [[file:../app/SKILLS.org][doc/app/SKILLS.org]]                   |
 | Preset          | 可复用的提示词或角色起点，放在 =presets/=                                     | [[file:../app/PROMPT_PRESETS.org][doc/app/PROMPT_PRESETS.org]]   |
 | Document format | 指令、技能和预设可选的文件格式，由 =document-formats= 解释                    | [[../../document-formats/README.md][document-formats/README.md]] |
@@ -174,5 +176,5 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 | Code lease            | 模块代码的存活租约；卸载等待真实排空                        | [[file:../compat-native/WIRE.org][doc/compat-native/WIRE.org]]           |
 | Redaction             | 日志、审计和错误出口的敏感值遮蔽                            | [[file:../app/PROVIDERS.org][doc/app/PROVIDERS.org]]                     |
 
-TODO：模型与工具受管桥、Config 最终接线在源码冻结后按
-[[file:ARCHITECTURE.org][架构边界]] 复核，保留已发布应用协议身份。
+公开 Error 与 Snapshot 聚合稳定数据视图；运行私有 Actor 的通道、权威和执行器由控制器持有。
+应用最终装配归 app，已发布协议身份、C ABI 与模块产物名称保持原合同。

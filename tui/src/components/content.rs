@@ -8,7 +8,8 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, InterfaceId, ObjectRef,
     Value as Wire, component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -278,7 +279,7 @@ pub fn interface(kind: BufferKind) -> String {
 /// 构造内置Buffer语义键；无agent使用0，不代表授权身份
 pub fn buffer_key(
     kind: BufferKind,
-    agent: Option<magumu_orchestration::Id>,
+    agent: Option<magumu_session_api::Id>,
 ) -> String {
     format!(
         "builtin.{}.{}",
@@ -309,7 +310,7 @@ pub struct ContentRequest {
     /// 原内容数值身份
     pub buffer: u64,
     /// 关联agent，None为共享内容
-    pub agent: Option<magumu_orchestration::Id>,
+    pub agent: Option<magumu_session_api::Id>,
     /// 请求起点的Buffer版本
     pub revision: u64,
     /// 内置内容类型
@@ -327,7 +328,7 @@ pub struct Read {
     /// 读取的数据集合
     pub section: Section,
     /// 集合所需的agent或Run身份
-    pub id: Option<magumu_orchestration::Id>,
+    pub id: Option<magumu_session_api::Id>,
     /// 零起点记录偏移，不是字节偏移
     pub offset: usize,
     /// 最大记录数，实际读取受该section上限约束
@@ -353,15 +354,15 @@ pub enum Section {
 /// 与Read.section对应的拥有型结果；不携带可变运行时能力
 pub enum ReadReply {
     /// 有限agent记录
-    Agents(Vec<magumu_orchestration::Agent>),
+    Agents(Vec<magumu_session_api::Agent>),
     /// 有限任务记录
-    Tasks(Vec<magumu_orchestration::Task>),
+    Tasks(Vec<magumu_session_api::Task>),
     /// 有限交互记录
-    Inbox(Vec<magumu_orchestration::Interaction>),
+    Inbox(Vec<magumu_session_api::Interaction>),
     /// 有限消息原文
-    Messages(Vec<magumu_orchestration::Message>),
+    Messages(Vec<magumu_session_api::Message>),
     /// 单个Run快照
-    Run(Box<magumu_orchestration::Run>),
+    Run(Box<magumu_session_api::Run>),
 }
 impl Default for Read {
     fn default() -> Self {

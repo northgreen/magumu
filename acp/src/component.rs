@@ -2,8 +2,8 @@
 use composition_compat::component_interface;
 use composition_host::Application;
 use magumu_acp_protocol::ByteTransport;
-use magumu_orchestration::{
-    Client, module_capabilities::coordinator::CoordinatorClient,
+use magumu_run_controller::{
+    ActorClient, module_capabilities::coordinator::CoordinatorClient,
 };
 use std::cell::Cell;
 
@@ -13,7 +13,7 @@ pub const INTERFACE: &str = "agent.acp_provider/v1";
 #[derive(composition_host::Component)]
 pub struct Provider {
     #[input]
-    client: Client,
+    client: ActorClient,
     #[input]
     taken: Cell<bool>,
     #[input]
@@ -27,12 +27,12 @@ impl Provider {
     pub async fn stdio(
         &self,
         context: composition_compat::GuestContext,
-        workspace: magumu_orchestration::protocol::PathValue,
+        workspace: magumu_session_api::protocol::PathValue,
         role: String,
         model: String,
-    ) -> composition_compat::Result<magumu_orchestration::Result<()>> {
+    ) -> composition_compat::Result<magumu_session_api::Result<()>> {
         if self.taken.replace(true) {
-            return Ok(Err(magumu_orchestration::Error::Protocol(
+            return Ok(Err(magumu_run_controller::Error::Protocol(
                 "ACP stdio入口已领取".into(),
             )));
         }
@@ -60,7 +60,10 @@ impl Provider {
                     .in_context(scope.context())
                     .serve(
                         loaded.transport(endpoint.clone())?,
-                        session,
+                        composition_compat::portable::ServiceRef::new(
+                            session.object,
+                        )
+                        .map_err(foreign)?,
                         workspace,
                         role,
                         model,
@@ -80,10 +83,10 @@ impl Provider {
 /// 原 Actor 是唯一业务协调器。
 pub async fn install(
     app: &Application,
-    client: Client,
+    client: ActorClient,
     module: crate::ModuleLocation,
 ) -> composition_compat::Result<()> {
-    magumu_orchestration::module_capabilities::coordinator::install(
+    magumu_run_controller::module_capabilities::coordinator::install(
         app,
         client.clone(),
     )
@@ -98,12 +101,12 @@ pub async fn install(
 }
 /// CLI 只访问可信入口，连接结束后显式关闭所属 Scope。
 pub async fn run_with_module(
-    client: Client,
+    client: ActorClient,
     workspace: std::path::PathBuf,
     role: String,
     model: String,
     module: crate::ModuleLocation,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_run_controller::Result<()> {
     let app = client.application();
     install(&app, client, module).await.map_err(foreign)?;
     let scope = app
@@ -124,6 +127,6 @@ pub async fn run_with_module(
     .await;
     result.and(scope.close().await.map_err(foreign))
 }
-fn foreign(error: impl std::fmt::Display) -> magumu_orchestration::Error {
-    magumu_orchestration::Error::Protocol(error.to_string())
+fn foreign(error: impl std::fmt::Display) -> magumu_run_controller::Error {
+    magumu_run_controller::Error::Protocol(error.to_string())
 }

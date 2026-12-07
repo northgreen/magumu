@@ -1,6 +1,6 @@
 use super::*;
 use composition_compat::GuestContext;
-use magumu_orchestration::{
+use magumu_run_controller::{
     AgentSettings, DemoModel, Journal, Model, Snapshot, Tools,
     collaboration::Budget, start_in_application,
 };
@@ -158,7 +158,8 @@ async fn live_group_preserves_focus_pauses_on_edit_and_stops_with_owner() {
                     Tools::in_application(app.clone()),
                     Journal::memory(),
                     Snapshot::default(),
-                )?;
+                )
+                .map(|started| started.client)?;
                 client_cleanup = Some(client.clone());
                 let agent = client
                     .command(Command::CreateAgent {

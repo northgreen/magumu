@@ -15,8 +15,8 @@ enum Action {
     Key(Key),
     Paste(String),
     Mouse(Mouse),
-    Snapshot(Box<magumu_orchestration::Snapshot>),
-    TextDeltas(Vec<magumu_orchestration::Event>),
+    Snapshot(Box<magumu_session_api::Snapshot>),
+    TextDeltas(Vec<magumu_session_api::Event>),
     Prepare { width: u16, height: u16 },
     Notice(String),
     State,
@@ -71,7 +71,7 @@ impl ComponentValue for InputAction {
 struct EditorRequestData {
     editor: crate::Editor,
     key: Key,
-    workspace: Option<magumu_orchestration::protocol::PathValue>,
+    workspace: Option<magumu_session_api::protocol::PathValue>,
     submit_on_enter: bool,
 }
 impl ComponentValue for super::editor::EditorRequest {

@@ -3,7 +3,7 @@ use magumu_mcp::{
     Connection, HttpSettings, Lifecycle, ServerSettings, Settings,
     bridge::Bridge, component::*, oauth,
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     Application, AttachmentStore, Tools, network_audit,
 };
 use serde_json::Value;
@@ -106,7 +106,7 @@ async fn user_oauth_control_plane_refresh_logout_and_audit_match_real_server() {
                     match client.authorize("local".into()).await.unwrap() {
                         Ok(()) => break,
                         Err(
-                            magumu_orchestration::Error::InvalidTransition(_),
+                            magumu_run_controller::Error::InvalidTransition(_),
                         ) => tokio::task::yield_now().await,
                         Err(error) => panic!("OAuth授权失败：{error:?}"),
                     }

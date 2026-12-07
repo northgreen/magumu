@@ -47,7 +47,7 @@ async fn reload_scenario() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = Application::new();
     app.start().await.unwrap();
-    magumu_orchestration::components::adapter::install_builtin(&app)
+    magumu_run_controller::components::adapter::install_builtin(&app)
         .await
         .unwrap();
     let tools = Tools::in_application(app.clone());
@@ -58,12 +58,13 @@ async fn reload_scenario() {
         format!("http://{}/chat", listener.local_addr().unwrap());
     let client = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         Models::new(),
         tools,
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     client.snapshot().await.unwrap();
     manager.set_client(client.clone(), &[]);
@@ -83,7 +84,7 @@ async fn reload_scenario() {
         inventory::ProviderState::Available
     );
     let interface =
-        magumu_orchestration::components::model::interface("reload/model");
+        magumu_run_controller::components::model::interface("reload/model");
     let original = app.provider(&interface).await.unwrap().unwrap();
     assert_missing_credential(&app, &listener).await;
     assert!(
@@ -243,7 +244,7 @@ async fn assert_missing_credential(
     assert!(matches!(
         generate(app).await,
         Err(Error::Credential(
-            magumu_orchestration::credentials::CredentialFailure::MissingEnvironment
+            magumu_session_api::credentials::CredentialFailure::MissingEnvironment
         ))
     ));
     assert!(
@@ -259,7 +260,7 @@ async fn assert_missing_credential(
 async fn generate(
     app: &Application,
 ) -> Result<tokio::sync::mpsc::Receiver<ModelEvent>> {
-    let model = magumu_orchestration::components::model::client(
+    let model = magumu_run_controller::components::model::client(
         app.clone(),
         "reload/model",
     );

@@ -1,4 +1,5 @@
 use magumu::sources::*;
+use magumu_context::InstructionSnapshotExt;
 use std::{fs, path::Path, rc::Rc};
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();

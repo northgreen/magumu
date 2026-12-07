@@ -28,7 +28,7 @@ pub(super) fn ready(source: &str) -> String {
 }
 pub(super) async fn prepare(
     sources: Vec<String>,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     if sources.is_empty() {
         return Ok(());
     }
@@ -56,7 +56,7 @@ pub(super) async fn prepare(
     })
     .await
     .map_err(|error| {
-        magumu_orchestration::Error::Protocol(format!(
+        magumu_session_api::Error::Protocol(format!(
             "工具摘要计算任务失败：{error}"
         ))
     })

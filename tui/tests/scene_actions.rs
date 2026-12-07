@@ -1,8 +1,12 @@
 //! 真实Lua组件注册动作并创建可点击节点；检查实际画面、原节点上下文与权限边界
 mod support;
 use composition_compat::{Definition, Loader};
+use composition_host::Application;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -18,9 +22,12 @@ async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity(
 async fn scenario() {
     // 准备真实Application与Lua动作；不调用外部模型或读取用户配置。
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

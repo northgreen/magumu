@@ -1,6 +1,12 @@
 //! 同名工具换代后，原始结果和历史展示仍绑定原代次；新展示器不能解释旧结果
 use composition_compat::{Effect, Object, Value};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    Journal, Model, ModelEvent, ScriptedModel, ToolCall, Tools,
+    start_in_application,
+};
+use magumu_run_controller::{Tool, ToolContext};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -105,7 +111,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                 .into_iter()
                 .find(|tool| tool.name == "sample.read")
                 .expect("原工具必须以精确名称登记");
-            let mut config = magumu_orchestration::AgentSettings::demo();
+            let mut config = magumu_run_controller::AgentSettings::demo();
             config
                 .roles
                 .iter_mut()
@@ -128,18 +134,15 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     ]
                 })
                 .collect::<VecDeque<_>>();
-            let client = start_in_application(
-                app.clone(),
-                config,
-                BTreeMap::from([(
-                    "demo".into(),
-                    Rc::new(ScriptedModel(RefCell::new(responses))) as Rc<dyn Model>,
-                )]),
-                tools.clone(),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            config,
+            BTreeMap::from([(
+                "demo".into(),
+                Rc::new(ScriptedModel(RefCell::new(responses))) as Rc<dyn Model>,
+            )]),
+            tools.clone(),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let directory = tempfile::tempdir().unwrap();
             let agent = client
                 .command(Command::CreateAgent {

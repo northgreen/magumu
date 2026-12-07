@@ -56,7 +56,7 @@ use crossterm::{
 };
 pub use editor::Editor;
 use futures_util::StreamExt;
-use magumu_orchestration::{Client, Command, Error, Result};
+use magumu_session_api::{Client, Command, Error, Result};
 #[cfg(test)]
 use ratatui::Terminal;
 pub use render::{prepare, render};
@@ -335,13 +335,13 @@ where
                             observed_sequence.max(event.sequence);
                         let previous = deltas.last()
                             .map_or(ui.sequence(),
-                                |event: &magumu_orchestration::Event| {
+                                |event: &magumu_session_api::Event| {
                                     event.sequence
                                 });
                         if !refresh
                             && matches!(event.kind,
-                                magumu_orchestration::EventKind::TextDelta { .. }
-                                | magumu_orchestration::EventKind::ToolProgress { .. })
+                                magumu_session_api::EventKind::TextDelta { .. }
+                                | magumu_session_api::EventKind::ToolProgress { .. })
                             && event.sequence == previous.saturating_add(1)
                             && deltas.len() < 4096
                         {
@@ -596,15 +596,15 @@ fn display_needs_refresh(
 }
 
 async fn resolve_command_reply<F, Fut>(
-    reply: Result<(magumu_orchestration::Id, bool)>,
+    reply: Result<(magumu_session_api::Id, bool)>,
     snapshot: F,
 ) -> (
-    Result<(magumu_orchestration::Id, bool)>,
-    Option<Result<magumu_orchestration::Snapshot>>,
+    Result<(magumu_session_api::Id, bool)>,
+    Option<Result<magumu_session_api::Snapshot>>,
 )
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<magumu_orchestration::Snapshot>>,
+    Fut: std::future::Future<Output = Result<magumu_session_api::Snapshot>>,
 {
     let restored = if matches!(&reply, Ok((_, true))) {
         Some(snapshot().await)
@@ -619,10 +619,10 @@ fn queue_command(
     pending: &mut tokio::task::JoinSet<()>,
     bridge: &components::AgentBridge,
     completed: &tokio::sync::mpsc::Sender<
-        Result<(magumu_orchestration::Id, bool)>,
+        Result<(magumu_session_api::Id, bool)>,
     >,
     command: Command,
-    agent: Option<magumu_orchestration::Id>,
+    agent: Option<magumu_session_api::Id>,
 ) {
     let bridge = bridge.clone();
     let completed = completed.clone();
@@ -639,8 +639,8 @@ fn queue_command(
 async fn submit(
     client: &components::AgentBridge,
     command: Command,
-    agent: Option<magumu_orchestration::Id>,
-) -> Result<magumu_orchestration::Id> {
+    agent: Option<magumu_session_api::Id>,
+) -> Result<magumu_session_api::Id> {
     let id = client.command(command).await?;
     if let Some(agent) = agent {
         client
@@ -666,11 +666,11 @@ mod tests {
             resolving.spawn_local(resolve_command_reply(Ok((42, true)), || async {
                 started.send(()).unwrap();
                 blocked.await.unwrap();
-                Ok(magumu_orchestration::Snapshot::default())
+                Ok(magumu_session_api::Snapshot::default())
             }));
             observing.await.unwrap();
-            let mut initial = magumu_orchestration::Snapshot::default();
-            initial.agents.insert(1, magumu_orchestration::Agent {
+            let mut initial = magumu_session_api::Snapshot::default();
+            initial.agents.insert(1, magumu_session_api::Agent {
                 backend: None,
                 id: 1,
                 name: "held-service".into(),
@@ -721,7 +721,7 @@ mod tests {
     }
     #[test]
     fn switching_tabs_keeps_bounded_layouts_and_last_successful_frames() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         let area = ratatui::layout::Rect::new(0, 0, 120, 40);
         prepare(&mut ui, area);
         let keys = ui.wrap_cache.borrow().keys().copied().collect::<Vec<_>>();
@@ -745,10 +745,10 @@ mod tests {
     #[test]
     fn long_wrapped_history_keeps_final_reply_and_terminal_status_in_view() {
         for (width, height) in [(80, 24), (110, 30), (60, 18)] {
-            let mut snapshot = magumu_orchestration::Snapshot::default();
+            let mut snapshot = magumu_session_api::Snapshot::default();
             snapshot.agents.insert(
                 1,
-                magumu_orchestration::Agent {
+                magumu_session_api::Agent {
                     backend: None,
                     id: 1,
                     name: "test".into(),
@@ -772,18 +772,15 @@ mod tests {
             );
             snapshot.sessions.insert(
                 1,
-                magumu_orchestration::Session {
-                    recovery: magumu_orchestration::RecoveryState::default(),
+                magumu_session_api::Session {
+                    recovery: magumu_session_api::RecoveryState::default(),
                     id: 1,
                     messages: vec![
-                        magumu_orchestration::Message::text(
+                        magumu_session_api::Message::text(
                             "tool",
                             tool_result.to_string(),
                         ),
-                        magumu_orchestration::Message::text(
-                            "assistant",
-                            answer,
-                        ),
+                        magumu_session_api::Message::text("assistant", answer),
                     ],
                     summaries: vec![],
                     context_tokens: 0,
@@ -792,15 +789,16 @@ mod tests {
             );
             snapshot.runs.insert(
                 2,
-                magumu_orchestration::Run {
+                magumu_session_api::Run {
                     id: 2,
                     agent: 1,
                     task: 3,
-                    subject: magumu_orchestration::ExecutionSubject::ConversationTurn(
-                        3,
-                    ),
+                    subject:
+                        magumu_session_api::ExecutionSubject::ConversationTurn(
+                            3,
+                        ),
                     lease: 1,
-                    state: magumu_orchestration::RunState::Completed,
+                    state: magumu_session_api::RunState::Completed,
                     prompt: String::new(),
                     tools: vec![],
                     text: String::new(),
@@ -843,10 +841,10 @@ mod tests {
     }
     #[test]
     fn model_failure_is_visible_without_a_tool_call_and_keeps_partial_text() {
-        let mut snapshot = magumu_orchestration::Snapshot::default();
+        let mut snapshot = magumu_session_api::Snapshot::default();
         snapshot.agents.insert(
             1,
-            magumu_orchestration::Agent {
+            magumu_session_api::Agent {
                 backend: None,
                 id: 1,
                 name: "test".into(),
@@ -863,17 +861,17 @@ mod tests {
         let mut ui = Ui::new(snapshot.clone());
         snapshot.runs.insert(
             2,
-            magumu_orchestration::Run {
+            magumu_session_api::Run {
                 id: 2,
                 agent: 1,
                 task: 3,
-                subject: magumu_orchestration::ExecutionSubject::Task(3),
+                subject: magumu_session_api::ExecutionSubject::Task(3),
                 lease: 1,
-                state: magumu_orchestration::RunState::Failed,
+                state: magumu_session_api::RunState::Failed,
                 prompt: String::new(),
                 tools: vec![],
                 text: "partial reply".into(),
-                error: Some(magumu_orchestration::Error::ModelHttp {
+                error: Some(magumu_session_api::Error::ModelHttp {
                     code: None,
                     retry_after_ms: None,
                     status: 400,
@@ -916,7 +914,7 @@ mod tests {
     }
     #[test]
     fn quit_command_completes_then_exits_through_action() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         assert!(ui.commands.iter().any(|entry| entry.name == "/quit"));
         assert!(crate::commands::builtin_syntax("/quit").is_some());
         assert!(ui.command("/quit unexpected".into()).is_err());
@@ -946,7 +944,7 @@ mod tests {
             "/window",
             "/agent-default",
         ];
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         let windows = ui.desktop.windows().count();
         let focused = ui.desktop.focused();
         for name in removed {
@@ -963,7 +961,7 @@ mod tests {
             pane.editor.take();
             assert!(matches!(
                 ui.command(name.into()),
-                Err(magumu_orchestration::Error::InvalidArguments(message))
+                Err(magumu_session_api::Error::InvalidArguments(message))
                     if message == format!("unknown command {name}")
             ));
             assert_eq!(ui.desktop.windows().count(), windows);
@@ -980,7 +978,7 @@ mod tests {
             explicit_role in "explicit_[a-z]{1,16}",
             model in "provider/[a-z]{1,16}",
         ) {
-            let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+            let mut ui = Ui::new(magumu_session_api::Snapshot::default());
             ui.default_role = Some(default_role.clone());
             let command = ui.command(format!("/agent {name}")).unwrap();
             proptest::prop_assert!(matches!(
@@ -1006,7 +1004,7 @@ mod tests {
     }
     #[test]
     fn slash_candidates_select_without_executing_and_escape_restores_history() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.pane().editor.insert("/task");
         assert!(press(&mut ui, KeyCode::Down).is_none());
         assert!(press(&mut ui, KeyCode::Enter).is_none());
@@ -1030,7 +1028,7 @@ mod tests {
         .unwrap();
         assert!(ui.quitting);
 
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.pane().editor.insert("older draft");
         ui.pane().editor.take();
         ui.pane().editor.insert("/mo");
@@ -1048,7 +1046,7 @@ mod tests {
                 ratatui::backend::TestBackend::new(width, height),
             )
             .unwrap();
-            let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+            let mut ui = Ui::new(magumu_session_api::Snapshot::default());
             ui.pane().editor.insert("/mo");
             {
                 let area = terminal.get_frame().area();
@@ -1079,7 +1077,7 @@ mod tests {
     }
     #[test]
     fn view_shortcuts_use_alt_digits_and_leave_function_keys_unbound() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.pane().editor.insert("未发送草稿");
         let original_tab = ui.desktop.active_tab();
         let original_window = ui.desktop.focused();
@@ -1158,11 +1156,11 @@ mod tests {
     }
     #[test]
     fn focus_preserves_drafts_and_cancel_uses_authoritative_agent_scope() {
-        let mut snapshot = magumu_orchestration::Snapshot::default();
+        let mut snapshot = magumu_session_api::Snapshot::default();
         for id in [1, 2] {
             snapshot.agents.insert(
                 id,
-                magumu_orchestration::Agent {
+                magumu_session_api::Agent {
                     backend: None,
                     id,
                     name: format!("agent{id}"),
@@ -1201,7 +1199,7 @@ mod tests {
         for (width, height) in [(30, 8), (100, 30)] {
             let backend = ratatui::backend::TestBackend::new(width, height);
             let mut terminal = Terminal::new(backend).unwrap();
-            let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+            let mut ui = Ui::new(magumu_session_api::Snapshot::default());
             {
                 let area = terminal.get_frame().area();
                 prepare(&mut ui, area);
@@ -1220,7 +1218,7 @@ mod tests {
     }
     #[test]
     fn drafts_are_independent_and_commands_are_revisioned() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         assert!(ui.command("/assign nonsense".into()).is_err());
         ui.pane().editor.insert("draft");
         let paste = "one\ntwo";

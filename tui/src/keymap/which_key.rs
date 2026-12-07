@@ -37,12 +37,12 @@ impl Default for WhichKeySettings {
     }
 }
 impl WhichKeySettings {
-    pub(super) fn validate(self) -> magumu_orchestration::Result<()> {
+    pub(super) fn validate(self) -> magumu_session_api::Result<()> {
         if self.delay_ms > 60_000
             || !(16..=240).contains(&self.width)
             || !(5..=80).contains(&self.height)
         {
-            return Err(magumu_orchestration::Error::Configuration(
+            return Err(magumu_session_api::Error::Configuration(
                 "which_key: delay_ms须为0–60000，width为16–240，height为5–80"
                     .into(),
             ));

@@ -3,7 +3,7 @@
 mod common;
 #[path = "../../test-support/tool_provider.rs"]
 mod tool_provider;
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]
@@ -48,9 +48,12 @@ async fn scenario(invalid: Option<&str>) {
         .import(&bytes, "自定义附件 owner".into())
         .await
         .unwrap();
-    module_capabilities::attachments::install(&application, store.clone())
-        .await
-        .unwrap();
+    module_capabilities::attachments::install(
+        &application,
+        AttachmentStore::new(store.root().to_owned()),
+    )
+    .await
+    .unwrap();
     let client = start_in_application(
         application.clone(),
         AgentSettings::demo(),
@@ -59,6 +62,7 @@ async fn scenario(invalid: Option<&str>) {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.runtime)
     .unwrap();
     client.snapshot().await.unwrap();
     let peer = std::env::current_exe()

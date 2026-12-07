@@ -4,7 +4,7 @@
 //! 先释放队列以取消调用观察。全局退出键可以撤销等待并优先执行。
 use crate::components::{DesktopSession, InputAction, InputReply};
 use futures_util::{FutureExt, future::LocalBoxFuture};
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use std::{collections::VecDeque, future::poll_fn, task::Poll, time::Instant};
 
 const MAX_EVENTS: usize = 256;

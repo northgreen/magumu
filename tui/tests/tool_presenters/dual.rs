@@ -101,7 +101,7 @@ async fn client(fixture: &Fixture) -> (Scope, ToolPresenterClient) {
     (scope, client)
 }
 fn request(
-    execution: magumu_orchestration::ToolExecution,
+    execution: magumu_session_api::ToolExecution,
     mode: Mode,
 ) -> Request {
     Request {

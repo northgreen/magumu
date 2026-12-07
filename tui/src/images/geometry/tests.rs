@@ -71,7 +71,7 @@ fn document_picture_uses_exact_wrapped_rows_and_partial_scroll_falls_back() {
     let mut ui = Ui::empty(Default::default());
     let mut content = AppBuffer::extension();
     content.blocks = crate::images::content_blocks(&[
-        magumu_orchestration::ContentBlock::Image { image: image() },
+        magumu_session_api::ContentBlock::Image { image: image() },
     ]);
     let buffer = ui.desktop.create_buffer("picture", content);
     let tab = ui.desktop.create_tab("pictures");

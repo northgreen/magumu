@@ -1,7 +1,11 @@
 //! Lua使用公开v3能力读写视觉选项，并验证旧v2名称不能取得新契约
 mod support;
 use composition_compat::{Definition, Loader};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{Bindings, components::DesktopSession};
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -12,9 +16,12 @@ async fn lua_round_trips_window_options_through_v3_only() {
 
 async fn scenario() {
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

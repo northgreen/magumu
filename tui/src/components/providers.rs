@@ -3,7 +3,8 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Value,
     component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 struct ProvidersReady;

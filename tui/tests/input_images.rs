@@ -1,5 +1,5 @@
 //! 图片草稿归编辑Buffer，不归窗口；纯文本粘贴不解析图片路径
-use magumu_orchestration::{Agent, Command, ContentBlock, ImageRef, Snapshot};
+use magumu_session_api::{Agent, Command, ContentBlock, ImageRef, Snapshot};
 use magumu_tui::{Ui, framework::Axis};
 
 fn ui() -> Ui {

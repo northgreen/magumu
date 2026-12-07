@@ -1,6 +1,6 @@
-//! 旧展示协议的外围边界；业务记录及错误的唯一所有者仍为 orchestration。
+//! 固定展示协议的类型投影；业务记录与错误合同由 session-api 声明。
 use composition_compat::{ComponentValue, PortableValue, Shape, Value};
-use magumu_orchestration::{Error, Result, ToolExecution};
+use magumu_session_api::{Error, Result, ToolExecution};
 use magumu_tool_presenter::{DisplayFailure, ExecutionView};
 pub use magumu_tool_presenter::{Mode, Registration};
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ struct WireRequest {
     version: u32,
     mode: Mode,
     content_version: String,
-    execution: magumu_orchestration::ToolExecution1,
+    execution: magumu_session_api::ToolExecution1,
 }
 
 impl ComponentValue for Request {

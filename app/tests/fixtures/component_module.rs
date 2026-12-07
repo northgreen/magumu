@@ -5,7 +5,7 @@ use composition_native::{
     sdk::{Host, Module, NativeEffect},
     typed::NativeValue,
 };
-use magumu_orchestration::{ModelEvent, TokenInput};
+use magumu_run_controller::{ModelEvent, TokenInput};
 use magumu_tui::{
     SlashCommand,
     components::{action_registry, command_registry},
@@ -155,7 +155,7 @@ async fn activate_panel(
             let reply = if keys {
                 Wire::String("NativeCommandComplete".into())
             } else {
-                Ok::<_, magumu_orchestration::Error>(
+                Ok::<_, magumu_run_controller::Error>(
                     command_registry::Execution::Notice(
                         "NativeCommandComplete".into(),
                     ),
@@ -244,7 +244,7 @@ async fn register_argument(
                     description: format!("晚编译 · {}", input.parameter),
                 }];
                 Ok(NativeEffect::read(
-                    Ok::<_, magumu_orchestration::Error>(values).into_wire()?,
+                    Ok::<_, magumu_run_controller::Error>(values).into_wire()?,
                 ))
             })
         },
@@ -260,7 +260,7 @@ async fn register_argument(
 fn module() -> Module {
     let model = std::env::var("FIXTURE_KIND").unwrap_or_default() == "model";
     let descriptor = if model {
-        magumu_orchestration::components::model::contract("demo")
+        magumu_run_controller::components::model::contract("demo")
     } else {
         Contract {
             interface: id("late", "panel", 1),
@@ -317,7 +317,7 @@ fn module() -> Module {
                 }
                 "generate" => {
                     let _request =
-                        magumu_orchestration::ModelRequest::from_wire(
+                        magumu_run_controller::ModelRequest::from_wire(
                             args.remove(0),
                         )?;
                     let observer = capability(args.remove(0))?;
@@ -328,13 +328,13 @@ fn module() -> Module {
                         let reply = host
                             .call(observer, "push", vec![event.into_wire()?])
                             .await?;
-                        Result::<(), magumu_orchestration::Error>::from_wire(
+                        Result::<(), magumu_run_controller::Error>::from_wire(
                             reply,
                         )?
                         .map_err(|error| error.to_string())?;
                     }
                     Ok(NativeEffect::read(
-                        Ok::<(), magumu_orchestration::Error>(())
+                        Ok::<(), magumu_run_controller::Error>(())
                             .into_wire()?,
                     ))
                 }

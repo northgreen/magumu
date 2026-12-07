@@ -15,7 +15,8 @@
 - `capabilities`、`hosting`、`resources`：执行、工厂、生命周期和资源记账合同。
 - `runtime`：真实工具目录、注册与运行实现。
 
-规则求值、角色授权、审批和 Run 租约归 `magumu_orchestration`。
+规则求值、实时角色授权、审批和 Run 租约由 `magumu_run_controller` 管理。
+会话 DTO 与公开错误视图归 `magumu_session_api`；任务、上下文和协作规则分别归各领域。
 工具实现通过受管能力请求授权和资源，app 持有最终装配权。
 依赖 agent 中立内容类型、compat/host/config 设施；领域实现保持独立于外围业务状态。
 
@@ -34,7 +35,7 @@ LSP 协议连接、文档版本与诊断缓存归 `runtime/lsp`。`transport.rs`
 回收后保存原PID及CPU终态，核销失败保留会话供同事实重试；确认成功后才移除。
 工厂在实际调用Scope登记可移植清理回执，持有Runtime及代码owner至回收完成，
 丢弃会话观察者继续沿core清理链排空。
-外围 `orchestration/src/lsp/state.rs` 持有应用级 root Scope 和记账能力，跨 Run 复用会话；
+运行侧 `run-controller/src/lsp/state.rs` 持有应用级 root Scope 和记账能力，跨 Run 复用会话；
 Run 结束只冻结资源观测关联。PID 出生身份、CPU 基线与采样 gate 归外围 `resources/session_*`，
 工具领域只调用记账合同。长期作用域须覆盖最终 reap 和核销。
 
@@ -51,7 +52,7 @@ Run 结束只冻结资源观测关联。PID 出生身份、CPU 基线与采样 g
 cargo check -p magumu_tools_provider --lib --no-default-features
 cargo test -p magumu_tools_provider --features runtime
 cargo test -p magumu_tools_provider --features runtime --test lsp
-cargo test -p magumu_orchestration --lib resources::session
+cargo test -p magumu_run_controller --lib resources::session
 ```
 
 默认合同与 runtime 分别验证。LSP 测试使用本地协议服务，核验握手/查询取消、重连、协议错误和真实回收；

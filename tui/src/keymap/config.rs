@@ -1,6 +1,6 @@
 //! 严格无版本键位定义与覆盖规则；合并后统一验证并编译发布
 use super::{key_name, parse_key};
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize)]

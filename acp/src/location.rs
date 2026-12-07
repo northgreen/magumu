@@ -1,5 +1,5 @@
 //! 可信宿主显式提供的模块路径与摘要；这里没有发布目录发现或环境后备。
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,

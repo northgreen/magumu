@@ -56,11 +56,11 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         workspace.canonicalize().unwrap().display()
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), feedback);
-    let turn: magumu_orchestration::ConversationTurn =
+    let turn: magumu_run_controller::ConversationTurn =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         turn.execution.state,
-        magumu_orchestration::TaskState::Completed
+        magumu_run_controller::TaskState::Completed
     );
     assert!(
         turn.execution

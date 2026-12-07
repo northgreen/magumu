@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 pub const BUILTINS: &[&str] = &["frappe"];
 
 /// 读取宿主最小 Frappe；扩展名称须由模块注册。
-pub fn builtin_theme(name: &str) -> magumu_orchestration::Result<Theme> {
+pub fn builtin_theme(name: &str) -> magumu_session_api::Result<Theme> {
     if name != "frappe" {
-        return Err(magumu_orchestration::Error::Configuration(format!(
+        return Err(magumu_session_api::Error::Configuration(format!(
             "OfficialThemeModuleRequired：{name} 须通过 ui.theme_registry/v1 注册",
         )));
     }

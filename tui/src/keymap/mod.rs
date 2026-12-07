@@ -11,7 +11,7 @@ pub use config::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 pub use matcher::{
     BindingEntry, BindingStatus, Context, Continuation, InputState, Keymaps,
     Resolution,

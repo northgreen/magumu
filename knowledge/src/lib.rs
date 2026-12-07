@@ -7,6 +7,8 @@ mod metrics;
 mod mutations;
 mod schema;
 mod search;
+/// 语义能力协议、HTTP编解码与纯知识校验。
+pub mod semantic;
 mod store;
 mod types;
 mod vector_async;

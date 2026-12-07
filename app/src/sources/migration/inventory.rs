@@ -174,8 +174,10 @@ pub(super) fn validate_history(root: &Path) -> Result<()> {
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                serde_json::from_slice::<magumu_orchestration::Snapshot>(&line)
-                    .map_err(|_| invalid("业务Journal完整行损坏；原件保留"))?;
+                serde_json::from_slice::<magumu_run_controller::Snapshot>(
+                    &line,
+                )
+                .map_err(|_| invalid("业务Journal完整行损坏；原件保留"))?;
             }
         }
     }

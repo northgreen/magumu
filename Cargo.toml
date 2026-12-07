@@ -12,7 +12,11 @@ members = [
     "compat-lua",
     "language-lua",
     "agent",
-    "orchestration",
+    "run-controller",
+    "session-api",
+    "context",
+    "tasks",
+    "collaboration",
     "model",
     "tools-provider",
     "tui",
@@ -51,7 +55,11 @@ composition_compat = { path = "compat" }
 composition_host = { path = "host" }
 composition_lua = { path = "compat-lua" }
 mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }
-magumu_orchestration = { path = "orchestration" }
+magumu_run_controller = { path = "run-controller" }
+magumu_session_api = { path = "session-api" }
+magumu_context = { path = "context" }
+magumu_tasks = { path = "tasks" }
+magumu_collaboration = { path = "collaboration" }
 magumu_agent = { path = "agent" }
 magumu_model = { path = "model" }
 magumu_tools_provider = { path = "tools-provider", default-features = false }
@@ -160,8 +168,8 @@ opt-level = 3
 [profile.test.package.serde_json]
 opt-level = 3
 
-[profile.dev.package.magumu_orchestration]
+[profile.dev.package.magumu_run_controller]
 opt-level = 3
 
-[profile.test.package.magumu_orchestration]
+[profile.test.package.magumu_run_controller]
 opt-level = 3

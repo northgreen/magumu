@@ -2,7 +2,7 @@
 pub(crate) mod geometry;
 pub(crate) mod terminal;
 use crate::components::document::NativeBlock;
-use magumu_orchestration::{ContentBlock, ImageRef, Snapshot, ToolExecution};
+use magumu_session_api::{ContentBlock, ImageRef, Snapshot, ToolExecution};
 
 pub(crate) const PREVIEW_ROWS: u16 = 6;
 

@@ -17,7 +17,7 @@ impl Model for CountModel {
         _: ModelRequest,
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         _: tokio_util::sync::CancellationToken,
-    ) -> magumu_orchestration::LocalFuture<Result<()>> {
+    ) -> magumu_run_controller::LocalFuture<Result<()>> {
         self.0.set(self.0.get() + 1);
         Box::pin(async move {
             events
@@ -124,7 +124,7 @@ async fn check_migration() {
     let tools = Tools::in_application(app.clone());
     let client = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([(
             "demo".into(),
             Rc::new(CountModel(calls.clone())) as Rc<dyn Model>,
@@ -133,6 +133,7 @@ async fn check_migration() {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     let manager = Manager::install(app.clone(), tools).await.unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -181,7 +182,7 @@ async fn check_migration() {
     assert!(before.tasks.is_empty());
     assert_eq!(
         before.execution_subject(turn),
-        Some(magumu_orchestration::ExecutionSubject::ConversationTurn(
+        Some(magumu_run_controller::ExecutionSubject::ConversationTurn(
             turn
         ))
     );
@@ -217,7 +218,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![magumu_orchestration::components::coordinator::contract()],
+            vec![magumu_run_controller::components::coordinator::contract()],
             true,
         )
         .to_string(),
@@ -238,7 +239,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![magumu_orchestration::components::coordinator::contract()],
+            vec![magumu_run_controller::components::coordinator::contract()],
             false,
         )
         .to_string(),

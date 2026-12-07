@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-magumu_orchestration.workspace = true
+magumu_session_api = { path = "../session-api" }
 composition_compat.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -12,6 +12,7 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+magumu_run_controller = { path = "../run-controller" }
 magumu_agent.workspace = true
 magumu_tools_provider = { workspace = true, features = ["runtime"] }
 composition_host.workspace = true

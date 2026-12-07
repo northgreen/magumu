@@ -1,7 +1,11 @@
 mod support;
 use composition_compat::{Definition, Loader};
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, completion},
@@ -15,9 +19,12 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
     async fn scenario() {
         let application = Application::new();
         application.start().await.unwrap();
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             application.clone(),
-            magumu_orchestration::AgentSettings::demo(),
+            magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 Rc::new(DemoModel) as Rc<dyn Model>,

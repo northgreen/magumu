@@ -1,6 +1,6 @@
 //! 真正的Coordinator四agent/四Run：本地Model保持生成，取消一项并正常完成其余三项
 use magumu::configuration::Config;
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use std::{
     cell::Cell, collections::BTreeMap, path::Path, rc::Rc, time::Duration,
 };
@@ -77,6 +77,7 @@ impl Agents {
             Journal::memory(),
             Snapshot::default(),
         )
+        .map(|started| started.client)
         .unwrap();
         let mut turns = Vec::new();
         for index in 0..4 {

@@ -58,7 +58,7 @@ fn default_role_resolves_after_layered_role_replacement_and_null_reset() {
 
 #[test]
 fn reviewer_example_preserves_read_only_knowledge_access() {
-    let role: magumu_orchestration::Role =
+    let role: magumu_run_controller::Role =
         serde_json::from_str(include_str!("../roles/reviewer.json")).unwrap();
     // 文件示例与内置角色共享只读边界，不通过写权限开放读取。
     let defaults = magumu::configuration::Config::demo();

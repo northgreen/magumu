@@ -4,13 +4,13 @@ use composition_compat::{
     portable::{CallContext, CallEffect},
 };
 use magumu_mcp_protocol::service::{Request, Response};
-use magumu_orchestration::module_capabilities::{
+use magumu_run_controller::module_capabilities::{
     attachments::AttachmentsClient,
     audit::{AuditClient, AuditSession, AuditSessionClient},
     capabilities::CandidatesClient,
     tools::ToolRegistryClient,
 };
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;

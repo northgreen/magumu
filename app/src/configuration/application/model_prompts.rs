@@ -1,6 +1,6 @@
 //! 显式单文件 Config::load 的模型层读取；自动来源发现仍由宿主管理。
 use super::{ProviderConfig, read_config_text};
-use magumu_orchestration::{Error, InstructionSection, Result};
+use magumu_run_controller::{Error, InstructionSection, Result};
 use std::{collections::BTreeMap, path::Path};
 
 pub(super) fn load(
@@ -39,7 +39,7 @@ fn read_section(path: &Path, root: &Path) -> Result<InstructionSection> {
                 Error::Configuration("模型提示词路径须为UTF-8".into())
             })?
             .to_owned(),
-        digest: magumu_orchestration::instructions::text_digest(&text),
+        digest: magumu_run_controller::instructions::text_digest(&text),
         text,
     })
 }

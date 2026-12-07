@@ -1,6 +1,6 @@
 //! 图详情阅读锚点与已展示画面的连续输入命中回归。
 use super::*;
-use magumu_orchestration::{Snapshot, Task};
+use magumu_session_api::{Snapshot, Task};
 use proptest::prelude::*;
 
 fn fixture(base: u64) -> (Ui, WindowId, Rect) {

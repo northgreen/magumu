@@ -60,7 +60,7 @@ fn fixture(root: &Path) -> Value {
 fn adapter_published_schemas_extend_offline_provider_validation_and_documentation()
  {
     let major =
-        magumu_orchestration::components::adapter::ADAPTER_PROTOCOL_MAJOR;
+        magumu_run_controller::components::adapter::ADAPTER_PROTOCOL_MAJOR;
     let directory = tempfile::tempdir().unwrap();
     let code = directory.path().join("adapter.module");
     let bytes = b"not executable; offline discovery must never load this file";
@@ -76,7 +76,7 @@ fn adapter_published_schemas_extend_offline_provider_validation_and_documentatio
     });
     std::fs::write(discovery::publication_path(&code), json!({
         "version":1, "backend":"native",
-        "interface":magumu_orchestration::components::adapter::interface("future", major),
+        "interface":magumu_run_controller::components::adapter::interface("future", major),
         "source_sha256":format!("{:x}", Sha256::digest(bytes)),
         "schema":{"description":"此Adapter不接受实例设置。", "type":"object", "additionalProperties":false},
         "adapter_options_schema":options, "model_parameters_schema":parameters,

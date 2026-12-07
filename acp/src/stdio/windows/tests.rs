@@ -28,7 +28,7 @@ fn pipe() -> (File, File) {
     }
 }
 async fn parent_close(bytes: Vec<u8>) {
-    let app = magumu_orchestration::Application::new();
+    let app = magumu_run_controller::Application::new();
     app.start().await.unwrap();
     let (read, input_peer) = pipe();
     let (output_peer, write) = pipe();

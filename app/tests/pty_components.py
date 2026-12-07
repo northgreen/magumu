@@ -247,8 +247,8 @@ def main():
             with (package / "Cargo.toml").open("a") as manifest:
                 manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
                 manifest.write(
-                    "\n[dependencies.magumu_orchestration]\npath="
-                    + json.dumps(str(ROOT / "orchestration"))
+                    "\n[dependencies.magumu_run_controller]\npath="
+                    + json.dumps(str(ROOT / "run-controller"))
                     + "\n"
                 )
                 manifest.write(

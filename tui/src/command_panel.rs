@@ -1,6 +1,6 @@
 //! 独立Action面板；查询和参数与agent输入草稿分别持有。
 use crate::{BufferKind, Ui, components::action_registry::Descriptor};
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 
 pub(crate) fn action_name(id: &str) -> String {
     match id {

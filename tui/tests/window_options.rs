@@ -1,6 +1,6 @@
 //! 窗口视觉合同与管理页身份回归；真实按键走同一ActionRegistry本地路径
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::{Agent, Snapshot};
+use magumu_session_api::{Agent, Snapshot};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Ui, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};

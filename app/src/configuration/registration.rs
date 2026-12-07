@@ -6,7 +6,7 @@ use composition_host::{
     Application, Scope,
     configuration::{self, CONTROL, ConfigurationControlClient},
 };
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
     execution: ConfigRef<composition_host::ExecutionSettings>,
-    lsp: ConfigRef<magumu_orchestration::lsp::Settings>,
+    lsp: ConfigRef<magumu_run_controller::lsp::Settings>,
     terminal: ConfigRef<magumu_tui::embedded_terminal::Settings>,
     external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
     _scope: Scope,
-    agent: ConfigRef<magumu_orchestration::declarations::AgentSettings>,
+    agent: ConfigRef<magumu_run_controller::declarations::AgentSettings>,
     theme: ConfigRef<magumu_tui::configuration::theme::ThemeConfig>,
     knowledge: ConfigRef<magumu_knowledge::MaintenanceConfig>,
-    network_audit: ConfigRef<magumu_orchestration::network_audit::Settings>,
+    network_audit: ConfigRef<magumu_run_controller::network_audit::Settings>,
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
@@ -184,7 +184,7 @@ pub async fn install(
                     magumu_tui::embedded_terminal::Settings::default(),
                 )?,
                 None if id == "lsp" => serde_json::to_value(
-                    magumu_orchestration::lsp::Settings::default(),
+                    magumu_run_controller::lsp::Settings::default(),
                 )?,
                 None if id == "localization" => {
                     serde_json::to_value(magumu_i18n::Settings::default())?
@@ -193,7 +193,7 @@ pub async fn install(
                     magumu_mcp_protocol::Settings::default(),
                 )?,
                 None if id == "network_audit" => serde_json::to_value(
-                    magumu_orchestration::network_audit::Settings::default(),
+                    magumu_run_controller::network_audit::Settings::default(),
                 )?,
                 None => serde_json::to_value(
                     magumu_knowledge::MaintenanceConfig::default(),
@@ -320,7 +320,7 @@ fn agent_value(
     }
     let mut value = Json::Object(value);
     let metadata =
-        magumu_orchestration::model_catalog::resolve_document(&mut value)?;
+        magumu_run_controller::model_catalog::resolve_document(&mut value)?;
     // Reader保存物化能力，不在每次read重新读取外部目录。
     if let Some(providers) =
         value.get_mut("providers").and_then(Json::as_array_mut)

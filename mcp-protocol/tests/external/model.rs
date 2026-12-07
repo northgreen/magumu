@@ -1,6 +1,6 @@
 //! 本地模型通过唯一 Actor、Journal 和权限链调用晚加载 MCP 工具。
 use magumu_mcp_protocol::service::ManagementClient;
-use magumu_orchestration::{permission::*, *};
+use magumu_run_controller::{permission::*, *};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::{
@@ -307,7 +307,10 @@ pub async fn exercise_with_setup<F, Fut>(
     config.external_capabilities = vec!["mcp.model".into()];
     config.roles[0].tools.clear();
     config.roles[0].capabilities = vec!["user.remote".into()];
-    let client = start_in_application(
+    let StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
         config,
         models,

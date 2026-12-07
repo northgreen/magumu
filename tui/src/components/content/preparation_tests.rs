@@ -1,6 +1,10 @@
 //! 准备与core投影之间更新正文/提供者时，不得把源码回退缓存成稳定历史。
 use super::*;
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use std::collections::BTreeMap;
 
 const DIAGRAM: &str =
@@ -13,9 +17,12 @@ async fn stale_native_projection_cannot_poison_stable_markdown_history() {
 
 async fn verify() {
     let application = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(application.clone()),
         Journal::memory(),
@@ -201,9 +208,12 @@ async fn invalidated_body_batches_still_serve_visible_chrome() {
 
 async fn verify_fair_projection() {
     let application = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(application.clone()),
         Journal::memory(),

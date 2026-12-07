@@ -1,6 +1,6 @@
 //! 本地HTTP模型→真实Worker→MCP进程→模型续写及字段deny的可观察闭环。
 use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge, component::*};
-use magumu_orchestration::{permission::*, *};
+use magumu_run_controller::{permission::*, *};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 use tokio::{
@@ -224,6 +224,7 @@ async fn run(deny: bool) {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     // 初始候选没有批准，可信命令返回时已经等到原Journal检查点确认。
     client.snapshot().await.unwrap();

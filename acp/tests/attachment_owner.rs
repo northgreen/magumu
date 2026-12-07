@@ -1,6 +1,6 @@
 //! ACP 接线复用共享附件 owner，并保留完整契约校验。
 use composition_compat::{ExportObject, Shape};
-use magumu_orchestration::{Application, module_capabilities::attachments};
+use magumu_run_controller::{Application, module_capabilities::attachments};
 use std::collections::BTreeMap;
 #[path = "../../test-support/tool_provider.rs"]
 mod tool_provider;
@@ -13,7 +13,14 @@ async fn managed_read_preserves_authority_and_store_validation() {
             let app = Application::new();
             app.start().await.unwrap();
             let store = tool_provider::install(&app, root.path()).await;
-            attachments::install(&app, store.clone()).await.unwrap();
+            attachments::install(
+                &app,
+                magumu_run_controller::AttachmentStore::new(
+                    store.root().to_owned(),
+                ),
+            )
+            .await
+            .unwrap();
             let name = attachments::Attachments::interface_id().key();
             let denied =
                 app.scope_root("no-attachments", vec![]).await.unwrap();
@@ -62,13 +69,13 @@ async fn managed_read_preserves_authority_and_store_validation() {
                 .open(&path)
                 .unwrap()
                 .set_len(
-                    magumu_orchestration::attachments::MAX_IMAGE_BYTES as u64
+                    magumu_run_controller::attachments::MAX_IMAGE_BYTES as u64
                         + 1,
                 )
                 .unwrap();
             let mut oversized = image.clone();
             oversized.bytes =
-                magumu_orchestration::attachments::MAX_IMAGE_BYTES as u64 + 1;
+                magumu_run_controller::attachments::MAX_IMAGE_BYTES as u64 + 1;
             assert_invalid(client.read(oversized).await.unwrap(), "大小");
             std::fs::remove_file(path).unwrap();
             assert_invalid(client.read(image).await.unwrap(), "缺失");
@@ -81,12 +88,12 @@ async fn managed_read_preserves_authority_and_store_validation() {
 }
 
 fn assert_invalid(
-    result: magumu_orchestration::Result<composition_compat::Bytes>,
+    result: magumu_run_controller::Result<composition_compat::Bytes>,
     reason: &str,
 ) {
     assert!(matches!(
         result,
-        Err(magumu_orchestration::Error::InvalidArguments(message))
+        Err(magumu_run_controller::Error::InvalidArguments(message))
             if message.contains(reason)
     ));
 }
@@ -99,7 +106,14 @@ async fn backend_reuses_existing_attachment_owner() {
             let app = Application::new();
             app.start().await.unwrap();
             let store = tool_provider::install(&app, root.path()).await;
-            attachments::install(&app, store).await.unwrap();
+            attachments::install(
+                &app,
+                magumu_run_controller::AttachmentStore::new(
+                    store.root().to_owned(),
+                ),
+            )
+            .await
+            .unwrap();
             let name = attachments::Attachments::interface_id().key();
             let before = app.provider(&name).await.unwrap().unwrap();
 
@@ -141,7 +155,7 @@ async fn backend_rejects_attachment_contract_mismatch() {
 
             assert!(matches!(
                 error,
-                magumu_orchestration::Error::Protocol(message)
+                magumu_run_controller::Error::Protocol(message)
                     if message.contains("ContractMismatch")
                         && message.contains("agent.module_attachments/v2")
             ));

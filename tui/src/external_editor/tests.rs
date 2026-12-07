@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn translated_shell_retains_failure_identity_and_original_diagnostic() {
-    let mut ui = crate::Ui::new(magumu_orchestration::Snapshot::default());
+    let mut ui = crate::Ui::new(magumu_session_api::Snapshot::default());
     ui.translation.language = magumu_i18n::Locale::English;
     let focus = ui.desktop.focused();
     ui.report_editor_failure(Failure::Cancelled);
@@ -66,7 +66,7 @@ fn replacement_links_are_rejected_and_temp_data_is_removed() {
 #[test]
 fn draft_cas_preserves_new_revision_and_accepts_empty_without_switching_focus()
 {
-    let mut ui = crate::Ui::new(magumu_orchestration::Snapshot::default());
+    let mut ui = crate::Ui::new(magumu_session_api::Snapshot::default());
     ui.editor_settings.argv = vec!["unused".into()];
     ui.focus_editor().unwrap();
     ui.insert_text("old");
@@ -115,14 +115,16 @@ async fn managed_editor_conflict_restores_terminal_and_preserves_concurrent_draf
  {
     tokio::task::LocalSet::new().run_until(async {
         use crate::components::{DesktopSession, InputAction, TerminalClient};
-        use magumu_orchestration::{Application, DemoModel, Journal, Model, Snapshot, Tools};
+        use composition_host::Application;
+        use magumu_session_api::Snapshot;
+        use magumu_run_controller::{DemoModel, Journal, Model, Tools};
         use std::{collections::BTreeMap, rc::Rc};
         let temporary = tempfile::tempdir().unwrap();
         let script = temporary.path().join("editor.py");
         std::fs::write(&script, "import pathlib,sys,time\nr=pathlib.Path(__file__).parent\n(r/'ready').write_text('ready')\nwhile not (r/'release').exists(): time.sleep(0.01)\npathlib.Path(sys.argv[-1]).write_text('late replacement')\n").unwrap();
         let settings=Settings { argv: vec!["/usr/bin/python3".into(),script.to_string_lossy().into()] };
         let application=Application::new(); application.start().await.unwrap();
-        let client=magumu_orchestration::start_in_application(application.clone(),magumu_orchestration::AgentSettings::demo(),
+        let magumu_run_controller::StartedSession { client, runtime: _runtime } = magumu_run_controller::start_in_application(application.clone(),magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([("demo".into(),Rc::new(DemoModel) as Rc<dyn Model>)]),
             Tools::in_application(application.clone()),Journal::memory(),Snapshot::default()).unwrap();
         let desktop=DesktopSession::mount(&client,crate::Bindings::default().with_external_editor(settings).unwrap()).await.unwrap();
@@ -141,7 +143,7 @@ async fn managed_editor_conflict_restores_terminal_and_preserves_concurrent_draf
         };
         let (edited,())=tokio::join!(terminal.edit(request.argv,request.text),concurrent);
         let error=desktop.apply_external_editor(request.target,edited.unwrap().unwrap()).unwrap_err();
-        assert!(matches!(error,magumu_orchestration::Error::InvalidTransition(_)));
+        assert!(matches!(error,magumu_session_api::Error::InvalidTransition(_)));
         desktop.dispatch(InputAction::Invoke{action:"edit.external".into(),args:serde_json::Value::Null}).await.unwrap();
         assert_eq!(desktop.take_editor_request().unwrap().text,"original newer");
         desktop.dispatch(InputAction::Prepare{width:100,height:30}).await.unwrap();

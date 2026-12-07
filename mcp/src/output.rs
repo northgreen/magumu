@@ -1,6 +1,6 @@
 //! 内置与动态部署共用唯一结果校验，附件导入只改变调用边缘。
 use base64::Engine;
-use magumu_orchestration::{ContentBlock, Error, ImageRef, Result, ToolOutput};
+use magumu_session_api::{ContentBlock, Error, ImageRef, Result, ToolOutput};
 use rmcp::model::CallToolResult;
 
 pub(crate) async fn convert<F, Fut>(

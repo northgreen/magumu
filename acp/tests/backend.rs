@@ -3,7 +3,8 @@
 mod common;
 #[path = "../../test-support/tool_provider.rs"]
 mod tool_provider;
-use magumu_orchestration::*;
+use magumu_run_controller::ActorClient as Client;
+use magumu_run_controller::*;
 use std::{collections::BTreeMap, time::Duration};
 
 // Linux映射属于整个测试进程；物理卸载验收独占模块装配窗口。
@@ -42,6 +43,7 @@ async fn explicit_external_task_is_rejected_before_process_starts() {
                     Journal::memory(),
                     Snapshot::default(),
                 )
+                .map(|started| started.runtime)
                 .unwrap();
                 client.snapshot().await.unwrap();
                 magumu_acp::backend::install_with_module(
@@ -119,6 +121,7 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
                 Journal::memory(),
                 Snapshot::default(),
             )
+            .map(|started| started.runtime)
             .unwrap();
             client.snapshot().await.unwrap();
             magumu_acp::backend::install_with_module(
@@ -354,7 +357,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let attachments = tool_provider::install(&application, root.path()).await;
     module_capabilities::attachments::install(
         &application,
-        attachments.clone(),
+        AttachmentStore::new(attachments.root().to_owned()),
     )
     .await
     .unwrap();
@@ -413,6 +416,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
         journal,
         restored,
     )
+    .map(|started| started.runtime)
     .unwrap();
     client.snapshot().await.unwrap();
     magumu_acp::backend::install_with_module(

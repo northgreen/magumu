@@ -5,7 +5,7 @@
 着色与排版委托共享展示核心及Highlighter。
 
 `wire.rs`同时供TUI旧v2门面使用。Rust调用者持有当前ToolExecution，
-ComponentValue委托orchestration拥有的ToolExecution1/Error8固定协议。
+ComponentValue委托session-api拥有的ToolExecution1/Error8固定协议。
 新错误无法表达时拒绝旧接口编码，宿主保留原记录并使用后备展示。
 0376d3ac完整合同、请求、装配与登记指纹以原冻结fixture校验。
 

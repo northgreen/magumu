@@ -149,7 +149,11 @@ MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib 
 工作区共有 32 个包，执行职责分为四个核心领域：
 
 - [[file:agent/AGENTS.md][agent]]（~magumu_agent~）：最小模型工具 Loop、Facts、事件、取消与 MemorySession
-- [[file:orchestration/AGENTS.md][orchestration]]（~magumu_orchestration~）：任务、角色、权限、上下文、历史与 Actor 调度
+- [[file:doc/agent/PROTOCOL.org][session-api]]（~magumu_session_api~）：会话数据、公开错误、协议与受管客户端
+- [[file:doc/agent/CONTEXT.org][context]]（~magumu_context~）：历史投影、物化、恢复与压缩算法
+- [[file:doc/agent/TASKS.org][tasks]]（~magumu_tasks~）：任务图、预算、完成与审查规则
+- [[file:doc/overview/ARCHITECTURE.org][collaboration]]（~magumu_collaboration~）：成员、路由、可见性与投递规则
+- [[file:run-controller/AGENTS.md][run-controller]]（~magumu_run_controller~）：Run 准入、租约、取消、排空与原子提交
 - [[file:model/AGENTS.md][model]]（~magumu_model~）：中立受管模型服务、Provider/Model 设置、凭据与 HTTP 传输
 - [[file:tools-provider/AGENTS.md][tools-provider]]（~magumu_tools_provider~）：默认工具合同，~runtime~ feature 提供运行实现
 
@@ -169,8 +173,9 @@ MCP、VCS、文档格式和双部署示例各提供业务 rlib 与同包 cdylib 
 #+begin_src sh
 cargo run -p magumu_agent --example memory
 cargo test -p magumu_agent
-cargo test -p magumu_orchestration --test task_publication
-cargo test -p magumu_orchestration --test task_execution
+cargo test -p magumu_tasks --lib
+cargo test -p magumu_run_controller --test task_publication
+cargo test -p magumu_run_controller --test task_execution
 #+end_src
 
 组合内核示例通过公开 API 展示组件装配、依赖注入、替换和跨语言调用：

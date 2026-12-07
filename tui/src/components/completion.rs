@@ -4,7 +4,8 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, Value as Wire,
     component_interface,
 };
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 mod refresh;
 pub(crate) use refresh::{Refresh, defer_key, dismiss, pending};
 pub(super) use refresh::{drain, invalidate, schedule};

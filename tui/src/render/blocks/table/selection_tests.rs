@@ -119,7 +119,7 @@ fn decoration_has_no_mapping_and_right_alignment_keeps_original_bytes() {
     assert!(separator.source_map.as_ref().unwrap().ranges.is_empty());
 }
 fn fixture(width: u16) -> (Ui, WindowId, BufferId) {
-    let mut ui = Ui::empty(magumu_orchestration::Snapshot::default());
+    let mut ui = Ui::empty(magumu_session_api::Snapshot::default());
     ui.last_area = Rect::new(0, 0, width + 2, 20);
     let tab = ui.desktop.create_tab("table");
     let mut content = AppBuffer::extension();

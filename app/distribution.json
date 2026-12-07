@@ -56,7 +56,7 @@
   "resources": [
     {"source": "app/config.example.json", "destination": "config.example.json"},
     {"source": "app/roles", "destination": "roles"},
-    {"source": "orchestration/prompts", "destination": "prompts"},
+    {"source": "run-controller/prompts", "destination": "prompts"},
     {"source": "app/presets", "destination": "presets"},
     {"source": "app/components", "destination": "components"},
     {"source": "app/tools", "destination": "tools"},

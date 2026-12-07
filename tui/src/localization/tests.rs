@@ -208,7 +208,7 @@ fn every_builtin_command_has_a_complete_english_description() {
 
 #[test]
 fn g4_window_english_palette_search_and_submission_share_target() {
-    let mut ui = crate::Ui::new(magumu_orchestration::Snapshot::default());
+    let mut ui = crate::Ui::new(magumu_session_api::Snapshot::default());
     ui.translation.language = Locale::English;
     crate::actions::execute(
         &mut ui,

@@ -1,6 +1,10 @@
 //! 长历史经真实Desktop准备链切换语言，观察解析与高亮计数。
+use composition_host::Application;
 use magumu_i18n::Locale;
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -19,9 +23,12 @@ async fn language_switch_preserves_long_history_projection_and_highlighting() {
 async fn check_long_history() {
     let temporary = tempfile::tempdir().unwrap();
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

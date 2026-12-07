@@ -2,7 +2,7 @@
 use magumu_mcp::{Lifecycle, StdioSettings, bridge::Bridge};
 #[path = "../../test-support/tool_provider.rs"]
 mod tool_provider;
-use magumu_orchestration::{
+use magumu_run_controller::{
     Application, AttachmentStore, ContentBlock, Error, ToolContext, Tools,
 };
 use serde_json::json;
@@ -30,7 +30,7 @@ fn settings(root: &Path, mode: &str) -> StdioSettings {
 }
 fn context(root: &Path) -> ToolContext {
     ToolContext {
-        subject: magumu_orchestration::ExecutionSubject::Task(2),
+        subject: magumu_run_controller::ExecutionSubject::Task(2),
         agent: 1,
         task: 2,
         run: 3,

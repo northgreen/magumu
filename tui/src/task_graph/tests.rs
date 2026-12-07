@@ -125,9 +125,9 @@ proptest! {
             let command = crate::key_action(&mut ui,
                 crate::keymap::parse_key(key).unwrap()).unwrap().unwrap();
             let target = match command {
-                magumu_orchestration::Command::Accept { task, .. }
-                | magumu_orchestration::Command::Pause { task, .. }
-                | magumu_orchestration::Command::Resume { task, .. } => task,
+                magumu_session_api::Command::Accept { task, .. }
+                | magumu_session_api::Command::Pause { task, .. }
+                | magumu_session_api::Command::Resume { task, .. } => task,
                 _ => panic!("任务键应交由全局 Action 生成管理命令"),
             };
             prop_assert_eq!(target, id);
@@ -202,10 +202,10 @@ proptest! {
         stale in any::<bool>(),
     ) {
         let mut snapshot = snapshot(base);
-        let metadata = magumu_orchestration::TaskMetadata {
+        let metadata = magumu_session_api::TaskMetadata {
             artifact: Some(if stale { base + 1 } else { base }),
             review_blocked: Some(format!("blocked-{base}")),
-            shadow: Some(magumu_orchestration::TaskShadow {
+            shadow: Some(magumu_session_api::TaskShadow {
                 executor: None,
                 authority: None,
                 ceiling: None,
@@ -216,12 +216,12 @@ proptest! {
                 usage: Default::default(),
                 dependencies: vec![base + 6],
             }),
-            reviews: vec![magumu_orchestration::TaskReview {
+            reviews: vec![magumu_session_api::TaskReview {
                 automatic,
                 reviewer: Some(base + 10),
                 run: Some(base + 20),
                 artifact: base,
-                verdict: magumu_orchestration::ReviewVerdict {
+                verdict: magumu_session_api::ReviewVerdict {
                     accepted,
                     reason: format!("review-{base}"),
                 },

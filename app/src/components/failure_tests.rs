@@ -7,12 +7,13 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
     let tools = Tools::in_application(application.clone());
     let client = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         tools.clone(),
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     client.snapshot().await.unwrap();
     let manager = Manager::install(application.clone(), tools).await.unwrap();
@@ -61,7 +62,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
                 .unwrap()
                 .unwrap();
             assert_eq!(previous, restored);
-            let model = magumu_orchestration::components::model::client(application.clone(), "demo");
+            let model = magumu_run_controller::components::model::client(application.clone(), "demo");
             let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
             let request = ModelRequest {
                 audit: None,

@@ -150,7 +150,7 @@ mod tests {
     use super::*;
     #[test]
     fn deadline_keeps_one_wakeup_until_the_hint_is_actually_published() {
-        let mut ui = Ui::new(magumu_orchestration::Snapshot::default());
+        let mut ui = Ui::new(magumu_session_api::Snapshot::default());
         ui.configure_keymap(
             serde_json::from_value(
                 serde_json::json!({"which_key":{"delay_ms":0}}),

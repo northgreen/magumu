@@ -4,10 +4,10 @@
 :END:
 普通用户消息创建 =ConversationTurn=，显式目标创建 =Task=。两者沿同一个
 Actor、Scheduler、Worker 和 Journal 产生真实 Run，=Run.subject= 区分其身份。
-这些业务职责由 =orchestration/src/= 持有，包名 =magumu_orchestration=。
-=task_management.rs=、=task_commands.rs=、=task_review.rs= 和 =task_tools.rs=
-分别保存任务扩展、管理命令、独立审查与模型工具边缘。
-=runner/kernel_adapter/{turns,tools}.rs= 将续写和退出准入接入
+公开任务数据归 =session-api/=。任务图、预算、完成、审查与生命周期规则归
+=tasks/=，包名 =magumu_tasks=；该领域输出候选与显式取消、发布请求。
+=run-controller/= 核对 Run、租约、修订、实时授权和取消状态，统一提交并确认 checkpoint。
+其中 =task_tools.rs= 保存模型工具入口，=runner/kernel_adapter/{turns,tools}.rs= 将续写和退出准入接入
 =magumu_agent= 最小内核，由内核管理工具批次、事实屏障和执行排空。
 任务图可以包含多个入口、多个终点与独立目标；任务操作见
 [[file:../tui/TASKS.org][任务图与审查]]。

@@ -1,6 +1,10 @@
 //! 真正内置会话与工具经Document适配进入scene；主题替换只能增加paint计数
 use composition_compat::{ComponentValue, Value};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::components::tool_presenters::wire;
 #[path = "../../tool-presenter-module/src/presenter.rs"]
 mod full_presenter;
@@ -71,7 +75,7 @@ async fn scenario() {
     let dir = tempfile::tempdir().unwrap();
     let tools = Tools::in_application(app.clone());
     let _registrations = tools
-        .builtins_with_attachments(AttachmentStore::new(
+        .builtins_with_attachments(magumu_run_controller::AttachmentStore::new(
             dir.path().join("attachments"),
         ))
         .unwrap();
@@ -80,9 +84,12 @@ async fn scenario() {
         .into_iter()
         .find(|spec| spec.name == "fs.read")
         .unwrap();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         tools,
         Journal::memory(),

@@ -295,4 +295,4 @@ rtk proxy flock /tmp/magumu-integration-cargo.lock \
 
 来源 PTY 使用隔离 HOME/XDG，验证真实来源 Buffer、指令重载、失败保旧、正文不显示和终端恢复，不创建模型任务；instruction_requests.rs 另用本地 HTTP 捕获新旧请求及不变的 RequestRecord
 
-参阅[运行时契约](../orchestration/README.md)和 [TUI 操作](../tui/README.md)
+参阅[系统架构](../doc/overview/ARCHITECTURE.org)、[会话协议](../doc/agent/PROTOCOL.org)和 [TUI 操作](../tui/README.md)

@@ -1,7 +1,7 @@
 //! 历史缓存保存稳定正文和工具占位块；调用状态在投影时替换，更新进度不重排旧消息
 use super::*;
 use crate::components::document::{NativeBlock, ToolRef};
-use magumu_orchestration::{Message, ToolExecution};
+use magumu_session_api::{Message, ToolExecution};
 const USER_BG: &str = "user.surface";
 const TOOL_BG: &str = "tool.surface";
 
@@ -124,7 +124,9 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         } else if run.state == RunState::Completed && agent.current.is_none() {
             blocks.push(text(vec![Line::styled(
                 match run.subject {
-                    magumu_orchestration::ExecutionSubject::ConversationTurn(_) => {
+                    magumu_session_api::ExecutionSubject::ConversationTurn(
+                        _,
+                    ) => {
                         format!("本轮会话已完成 · Run #{}", run.id)
                     }
                     _ => format!(
@@ -145,7 +147,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         .chain(ui.snapshot.turns.values().map(|turn| &turn.execution))
         .rev()
         .find(|task| task.assigned == Some(agent.id))
-        && task.state == magumu_orchestration::TaskState::Failed
+        && task.state == magumu_session_api::TaskState::Failed
         && task.attempts.is_empty()
         && let Some(error) = &task.error
     {
@@ -252,7 +254,7 @@ fn message_blocks(
         lines.extend(message.content.lines().map(|line| Line::raw(safe(line))));
         for part in &message.blocks {
             let description = match part {
-                magumu_orchestration::ContentBlock::Image { image } => format!(
+                magumu_session_api::ContentBlock::Image { image } => format!(
                     "图片 {}×{} {} · {}字节 · {}",
                     image.width,
                     image.height,
@@ -260,9 +262,7 @@ fn message_blocks(
                     image.bytes,
                     image.source,
                 ),
-                magumu_orchestration::ContentBlock::Text { text } => {
-                    text.clone()
-                }
+                magumu_session_api::ContentBlock::Text { text } => text.clone(),
             };
             lines.push(Line::raw(safe(&description)));
         }
@@ -342,8 +342,8 @@ struct ToolIndex<'a> {
 /// Appending an unrelated execution keeps their shared lines and pairings.
 pub(super) fn tool_common_prefix(
     ui: &Ui,
-    next: &magumu_orchestration::Snapshot,
-    session: &magumu_orchestration::Session,
+    next: &magumu_session_api::Snapshot,
+    session: &magumu_session_api::Session,
     history: &mut HistoryLines,
     common: usize,
 ) -> usize {
@@ -374,7 +374,7 @@ impl<'a> ToolIndex<'a> {
         Self::from_snapshot(&ui.snapshot, agent)
     }
     fn from_snapshot(
-        snapshot: &'a magumu_orchestration::Snapshot,
+        snapshot: &'a magumu_session_api::Snapshot,
         agent: Id,
     ) -> Self {
         let mut exact = std::collections::BTreeMap::new();

@@ -11,13 +11,15 @@
 | 任意代码                          | =make check=                                                                                                            |
 | =core/=、=compat/=、=host/=       | =cargo test -p core -p composition_compat -p composition_host=，再跑 =cargo run -p core --example example=              |
 | =agent/= 最小循环、事实与内存会话 | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                              |
-| =orchestration/= 任务与业务状态   | =cargo test -p magumu_orchestration --test task_publication --test task_execution=                                      |
+| =run-controller/= 提交与运行状态  | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
+| =tasks/= 图、预算、审查规则       | =cargo test -p magumu_tasks --lib= |
+| =collaboration/= 协作规则         | =cargo test -p magumu_collaboration --lib= |
 | 中立模型与传输                    | =cargo test -p magumu_model=                                                                                            |
-| 应用模型桥、Adapter、重试         | =cargo test -p magumu_orchestration --test providers --test adapter_lua=                                                |
+| 应用模型桥、Adapter、重试         | =cargo test -p magumu_run_controller --test providers --test adapter_lua= |
 | 工具默认合同                      | =cargo check -p magumu_tools_provider --lib --no-default-features=                                                      |
 | 工具运行实现                      | =cargo test -p magumu_tools_provider --features runtime=                                                                |
-| 业务协议 DTO                      | =cargo test -p magumu_orchestration --test typed_protocol --test page_wire=                                             |
-| 上下文与压缩                      | =cargo test -p magumu_orchestration --test context_materialization --test context_historian --test compression_timeout= |
+| 会话 DTO、公开 Error 与客户端     | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
+| 上下文与压缩                      | =cargo test -p magumu_context --lib=；=cargo test -p magumu_run_controller --test context_materialization --test context_historian --test compression_timeout= |
 | =tui/=                            | =cargo test -p magumu_tui=，再跑对应 PTY                                                                                |
 | =app/=、配置、来源                | =cargo test -p magumu=，=config check=，再跑对应 PTY                                                                    |
 | =knowledge/=                      | =cargo test -p magumu_knowledge=，=pty_knowledge.py=                                                                    |
@@ -56,14 +58,15 @@ make check
 
 #+begin_src sh
 cargo test -p magumu_agent
-cargo test -p magumu_orchestration --test task_publication
+cargo test -p magumu_tasks --lib
+cargo test -p magumu_run_controller --test task_publication
 cargo test -p magumu_tui --test framework
 cargo test -p composition_config
 cargo test -p composition_native --test dynamic
 #+end_src
 
 工作区测试目录包括：=acp=、=agent=、=app=、=compat=、=compat-lua=、=compat-native=、
-=config=、=core=、=diagram-worker=、=host=、=knowledge=、=language-lua=、=model=、=orchestration=、=tools-provider=、=mcp=、
+=config=、=core=、=diagram-worker=、=host=、=knowledge=、=language-lua=、=model=、=run-controller=、=tools-provider=、=mcp=、
 =mcp-protocol=、=syntax-engine=、=theme-module=、=tui=、=vcs-provider=。
 
 ** 4. 属性测试
@@ -82,9 +85,9 @@ cargo test -p composition_native --test dynamic
 
 #+begin_src sh
 cargo test -p magumu_model
-cargo test -p magumu_orchestration --test providers
-cargo test -p magumu_orchestration --test adapter_lua
-cargo test -p magumu_orchestration --test model_timeouts
+cargo test -p magumu_run_controller --test providers
+cargo test -p magumu_run_controller --test adapter_lua
+cargo test -p magumu_run_controller --test model_timeouts
 #+end_src
 
 真实付费调用需要用户显式配置；提交前不要留下依赖外部网络的测试。

@@ -1,6 +1,6 @@
 //! 严格JSON入口验证项目共享账本，停用维护保持现有检索默认行为。
 use magumu::configuration::Config;
-use magumu_orchestration::Error;
+use magumu_run_controller::Error;
 use serde_json::{Value, json};
 
 fn configuration() -> Value {

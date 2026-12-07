@@ -6,7 +6,8 @@ use super::{
     SourceError, SourceErrorKind, SourceResult, configuration::digest,
     files::read_text,
 };
-use magumu_orchestration::instructions::{
+use magumu_context::PromptInstructionsExt;
+use magumu_run_controller::instructions::{
     InstructionSection, InstructionSnapshot, InstructionSource,
 };
 use std::{
@@ -303,11 +304,11 @@ struct Published {
 }
 pub(super) struct PromptBatch {
     pub instructions: Rc<InstructionSnapshot>,
-    pub role: Option<Vec<magumu_orchestration::InstructionSection>>,
+    pub role: Option<Vec<magumu_run_controller::InstructionSection>>,
     pub model: Option<super::model_prompts::Selection>,
 }
 pub(super) type RolePrompts =
-    BTreeMap<String, Vec<magumu_orchestration::InstructionSection>>;
+    BTreeMap<String, Vec<magumu_run_controller::InstructionSection>>;
 struct ScopedSnapshot {
     loader: InstructionLoader,
     snapshot: Rc<InstructionSnapshot>,
@@ -470,14 +471,14 @@ impl InstructionStore {
 
     fn freeze_roles(
         &self,
-        roles: Option<BTreeMap<String, magumu_orchestration::Role>>,
+        roles: Option<BTreeMap<String, magumu_run_controller::Role>>,
     ) -> SourceResult<Option<Rc<RolePrompts>>> {
         let Some(roles) = roles else { return Ok(None) };
         let mut bytes = 0_usize;
         let mut prompts = BTreeMap::new();
         for (name, role) in roles {
             let sections =
-                magumu_orchestration::PromptInstructions::for_role(&role).role;
+                magumu_run_controller::PromptInstructions::for_role(&role).role;
             bytes = bytes.saturating_add(name.len());
             for section in &sections {
                 bytes = bytes

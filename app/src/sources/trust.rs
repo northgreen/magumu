@@ -1,6 +1,6 @@
 //! 项目信任绑定目录身份与来源快照；批准记录仅在成功关闭后原子提交。
 use super::ProjectScope;
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{

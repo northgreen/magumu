@@ -64,7 +64,7 @@ let tools = Tools::in_application(application.clone())
 
 外部组件依赖agent.capabilities/v1，用service::contract()获得统一契约。
 生成的service::CapabilityServiceClient::register(Definition)返回
-composition_compat::Result<magumu_orchestration::Result>，业务值是候选revision。
+composition_compat::Result<magumu_session_api::Result>，业务值是候选revision。
 注册回执属于调用者真实core身份；登记必须发生在服务器长寿命owner，
 短查询Scope结束会同时撤销其登记。Candidate提供精确定义、revision和approved。
 普通协议没有发布批准方法，也没有宿主组件图管理接口。

@@ -5,7 +5,8 @@ use super::{
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use magumu_orchestration::{Application, Command, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Command, Error, Result};
 use std::rc::Rc;
 mod theme;
 #[derive(composition_host::Component)]
@@ -20,8 +21,7 @@ struct BuiltinCommands {
     #[inject]
     theme: super::appearance::ThemeManagerClient,
     #[inject]
-    permission:
-        magumu_orchestration::components::policy::PermissionControlClient,
+    permission: magumu_session_api::components::policy::PermissionControlClient,
 }
 #[component_interface(namespace = "ui", name = "builtin_commands", version = 1)]
 impl BuiltinCommands {
@@ -38,8 +38,7 @@ pub struct CommandHandler {
     application: Application,
     control: super::control::ControlClient,
     theme: super::appearance::ThemeManagerClient,
-    permission:
-        magumu_orchestration::components::policy::PermissionControlClient,
+    permission: magumu_session_api::components::policy::PermissionControlClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl CommandHandler {
@@ -257,7 +256,7 @@ async fn load_file_command(text: &str) -> Result<Option<Command>> {
     if name == "/load" {
         return Ok(Some(Command::LoadLua(serde_json::from_str(&content)?)));
     }
-    let mut role: magumu_orchestration::Role = serde_json::from_str(&content)?;
+    let mut role: magumu_session_api::Role = serde_json::from_str(&content)?;
     if let Some(file) = &role.system_prompt_file {
         let path = std::path::Path::new(path)
             .parent()

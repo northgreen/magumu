@@ -120,7 +120,7 @@ fn export(
 pub async fn install(
     application: &Application,
     root: &Path,
-) -> magumu_orchestration::AttachmentStore {
+) -> magumu_session_api::AttachmentStore {
     install_provider(application, root, None).await
 }
 
@@ -130,7 +130,7 @@ pub async fn install_with_gate(
     root: &Path,
     entered: Rc<Notify>,
     release: Rc<Notify>,
-) -> magumu_orchestration::AttachmentStore {
+) -> magumu_session_api::AttachmentStore {
     let gate = Rc::new(Gate {
         entered,
         release,
@@ -143,9 +143,9 @@ async fn install_provider(
     application: &Application,
     root: &Path,
     gate: Option<Rc<Gate>>,
-) -> magumu_orchestration::AttachmentStore {
+) -> magumu_session_api::AttachmentStore {
     let root = root.join("attachments");
-    let client = magumu_orchestration::AttachmentStore::new(root.clone());
+    let client = magumu_session_api::AttachmentStore::new(root.clone());
     client.attach(application).unwrap();
     application
         .install::<Provider>(ProviderInputs {

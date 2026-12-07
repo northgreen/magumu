@@ -1,7 +1,8 @@
 //! 真实回环HTTP、SQLite及Coordinator重启；重复tick不能重复付费。
 use magumu::configuration::Config;
-use magumu_orchestration::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use magumu_orchestration::*;
+use magumu_run_controller::ActorClient as Client;
+use magumu_run_controller::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_run_controller::*;
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -82,6 +83,7 @@ async fn start(
         snapshot,
         runtime.clone(),
     )
+    .map(|started| started.runtime)
     .unwrap();
     (client, runtime, config)
 }
@@ -238,6 +240,6 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
         })
         .await;
 }
-#[path = "../../orchestration/tests/support/managed_http.rs"]
+#[path = "../../run-controller/tests/support/managed_http.rs"]
 mod managed_http;
 use managed_http::HttpModel;

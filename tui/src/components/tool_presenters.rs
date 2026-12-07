@@ -19,7 +19,7 @@ use composition_compat::{
     ObjectRef, TypedEffect, Value, component_interface,
 };
 use composition_host::Application;
-use magumu_orchestration::{Error, Result, ToolExecution};
+use magumu_session_api::{Error, Result, ToolExecution};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -200,8 +200,8 @@ fn bridge(error: impl std::fmt::Display) -> Error {
 }
 async fn catalog(
     app: &Application,
-) -> Result<Vec<magumu_orchestration::ToolSpec>> {
-    let name = magumu_orchestration::components::catalog::INTERFACE;
+) -> Result<Vec<magumu_session_api::ToolSpec>> {
+    let name = magumu_session_api::components::catalog::INTERFACE;
     let scope = app
         .scope_root("ui.presenter-catalog", vec![name.into()])
         .await
@@ -209,7 +209,7 @@ async fn catalog(
     let result = async {
         let object = scope.require(name).await.map_err(bridge)?;
         let client =
-            magumu_orchestration::components::catalog::CatalogServiceClient::new(
+            magumu_session_api::components::catalog::CatalogServiceClient::new(
                 object,
                 scope.context(),
             )

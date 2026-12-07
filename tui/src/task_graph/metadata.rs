@@ -1,5 +1,5 @@
 //! 运行时元数据的类型化只读投影；Snapshot 保持状态与审查事实权威。
-use magumu_orchestration::{Snapshot, Task, TaskMetadata};
+use magumu_session_api::{Snapshot, Task, TaskMetadata};
 
 pub(super) struct Presentation {
     pub state: String,
@@ -24,7 +24,7 @@ pub(super) fn project(snapshot: &Snapshot, task: &Task) -> Presentation {
         view.state = state.clone();
         view.reason = reason.clone();
     }
-    let Some(metadata) = snapshot.task_metadata(task.id) else {
+    let Some(metadata) = snapshot.task_metadata.get(&task.id) else {
         return view;
     };
     view.review = review_label(metadata);

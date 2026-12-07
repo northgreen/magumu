@@ -105,7 +105,7 @@ async fn extracted_fences(
     sources: &[super::Source],
     extract: fn(&str, bool) -> Vec<Fence>,
     release_revision: u64,
-) -> magumu_orchestration::Result<Vec<Fences>> {
+) -> magumu_session_api::Result<Vec<Fences>> {
     let mut results = Vec::with_capacity(sources.len());
     let mut missing = Vec::new();
     for (index, source) in sources.iter().enumerate() {
@@ -289,7 +289,7 @@ pub(crate) async fn prepare(
     application: &composition_host::Application,
     parent: &composition_compat::GuestContext,
     sources: &[super::Source],
-) -> magumu_orchestration::Result<(String, Snapshot)> {
+) -> magumu_session_api::Result<(String, Snapshot)> {
     let release_revision =
         FENCE_CACHE.with(|cache| cache.borrow().release_revision);
     use magumu_tool_presenter::syntax::{
@@ -348,7 +348,7 @@ pub(crate) async fn prepare(
             if application.provider(INTERFACE).await.map_err(foreign)?
                 != provider
             {
-                return Err(magumu_orchestration::Error::Protocol(
+                return Err(magumu_session_api::Error::Protocol(
                     "语法提供者已替换，拒绝迟到结果".into(),
                 ));
             }
@@ -356,7 +356,7 @@ pub(crate) async fn prepare(
             results.insert(key, lines);
         }
         if application.provider(INTERFACE).await.map_err(foreign)? != provider {
-            return Err(magumu_orchestration::Error::Protocol(
+            return Err(magumu_session_api::Error::Protocol(
                 "语法提供者已替换，拒绝迟到快照".into(),
             ));
         }
@@ -395,8 +395,8 @@ fn fences(text: &str, streaming: bool) -> Vec<Fence> {
     }
     output
 }
-fn foreign(error: impl std::fmt::Display) -> magumu_orchestration::Error {
-    magumu_orchestration::Error::Protocol(format!("语法组件：{error}"))
+fn foreign(error: impl std::fmt::Display) -> magumu_session_api::Error {
+    magumu_session_api::Error::Protocol(format!("语法组件：{error}"))
 }
 
 #[cfg(test)]

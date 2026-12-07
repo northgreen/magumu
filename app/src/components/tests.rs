@@ -78,7 +78,7 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract()
                 parallel: true,
             };
             let interface =
-                magumu_orchestration::components::tool::contract(&spec)
+                magumu_run_controller::components::tool::contract(&spec)
                     .interface
                     .key();
             let source = format!(
@@ -172,7 +172,7 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
                 parallel: true,
             };
             let interface =
-                magumu_orchestration::components::tool::contract(&spec)
+                magumu_run_controller::components::tool::contract(&spec)
                     .interface
                     .key();
             let source = format!(
@@ -314,12 +314,13 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
     let tools = Tools::in_application(application.clone());
     let client = start_in_application(
         application.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         tools.clone(),
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     client.snapshot().await.unwrap();
     let manager = Manager::install(application.clone(), tools).await.unwrap();
@@ -366,7 +367,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                         assert!(snapshot.tasks.is_empty());
                         assert_eq!(
                             snapshot.execution_subject(turn),
-                            Some(magumu_orchestration::ExecutionSubject::ConversationTurn(turn))
+                            Some(magumu_run_controller::ExecutionSubject::ConversationTurn(turn))
                         );
                         assert!(
                             snapshot

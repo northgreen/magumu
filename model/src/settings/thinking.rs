@@ -58,7 +58,10 @@ impl ThinkingMetadata {
     pub fn into_core(self) -> Thinking {
         match self {
             Self::Off => Thinking::Off,
-            other => Thinking::Level(other.effort().into()),
+            Self::Minimal => Thinking::Level("minimal".into()),
+            Self::Low => Thinking::Level("low".into()),
+            Self::Medium => Thinking::Level("medium".into()),
+            Self::High => Thinking::Level("high".into()),
         }
     }
 }

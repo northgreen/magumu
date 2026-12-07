@@ -1,6 +1,9 @@
 //! 真实协调器确认、流式快照和关闭后的临时视图回归。
 use super::*;
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 #[tokio::test]
@@ -9,9 +12,12 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
         .run_until(async {
             let directory = tempfile::tempdir().unwrap();
             let app = Application::new();
-            let config = AgentSettings::demo();
+            let config = magumu_run_controller::AgentSettings::demo();
             let role = config.roles[0].name.clone();
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 app.clone(),
                 config,
                 BTreeMap::from([(

@@ -1,7 +1,7 @@
 //! 自有群视图的事件合并与owner撤销清理，后台更新保持窗口身份。
 use super::*;
 use composition_compat::{Effect, Value};
-use magumu_orchestration::EventKind;
+use magumu_session_api::EventKind;
 use std::{cell::RefCell, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -91,7 +91,7 @@ pub(super) async fn install(
 
 async fn watch(
     handler: Rc<Handler>,
-    mut events: tokio::sync::broadcast::Receiver<magumu_orchestration::Event>,
+    mut events: tokio::sync::broadcast::Receiver<magumu_run_controller::Event>,
 ) {
     loop {
         match events.recv().await {

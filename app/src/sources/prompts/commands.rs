@@ -17,7 +17,7 @@ use std::{cell::RefCell, rc::Rc};
 #[component(initialize = activate)]
 struct Commands {
     #[input]
-    client: magumu_orchestration::Client,
+    client: magumu_session_api::Client,
     #[inject]
     prompts: PromptServiceClient,
     #[inject]
@@ -37,7 +37,7 @@ struct Handler {
     locale: magumu_tui::localization::LocaleServiceClient,
     desktop: DesktopClient,
     presentation_title: RefCell<String>,
-    client: magumu_orchestration::Client,
+    client: magumu_session_api::Client,
     prompts: PromptServiceClient,
     registry: registry::CommandControlClient,
     buffer: BufferClient,
@@ -56,7 +56,7 @@ impl Invocation {
         &self,
         request: registry::Invocation,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         self.handler.invoke(request, self.generation).await
     }
@@ -76,7 +76,7 @@ impl Completer {
         &self,
         input: registry::CompleteInput,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<Vec<registry::CompleteValue>>,
+        magumu_run_controller::Result<Vec<registry::CompleteValue>>,
     > {
         let snapshot = self.prompts.snapshot().await?;
         if self.generation.is_some_and(|g| g != snapshot.generation) {
@@ -128,11 +128,11 @@ impl Handler {
         request: registry::Invocation,
         generation: Option<u64>,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let snapshot = self.prompts.snapshot().await?;
         if generation.is_some_and(|g| g != snapshot.generation) {
-            return Ok(Err(magumu_orchestration::Error::InvalidTransition(
+            return Ok(Err(magumu_run_controller::Error::InvalidTransition(
                 messages::label(&self.locale, messages::DIRECTORY_CHANGED)
                     .await?,
             )));
@@ -185,26 +185,26 @@ impl Handler {
                 )
                 .await
             }
-            _ => Ok(Err(magumu_orchestration::Error::InvalidArguments(
+            _ => Ok(Err(magumu_run_controller::Error::InvalidArguments(
                 "/prompt list|show NAME|reload|use NAME -- 参数".into(),
             ))),
         }
     }
     async fn expand(
         &self,
-        agent: Option<magumu_orchestration::Id>,
+        agent: Option<magumu_run_controller::Id>,
         name: &str,
         generation: u64,
         args: String,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let state = match self.client.snapshot().await {
             Ok(s) => s,
             Err(e) => return Ok(Err(e)),
         };
         let Some(agent) = agent.and_then(|id| state.agents.get(&id)) else {
-            return Ok(Err(magumu_orchestration::Error::Unknown(
+            return Ok(Err(magumu_run_controller::Error::Unknown(
                 "agent".into(),
             )));
         };
@@ -224,7 +224,7 @@ impl Handler {
         snapshot: Snapshot,
         name: Option<&str>,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<registry::Execution>,
+        magumu_run_controller::Result<registry::Execution>,
     > {
         let title =
             messages::label(&self.locale, messages::DIRECTORY_TITLE).await?;
@@ -261,7 +261,7 @@ impl Handler {
             }
         }
         if name.is_some() && lines.len() == 1 {
-            return Ok(Err(magumu_orchestration::Error::Unknown(
+            return Ok(Err(magumu_run_controller::Error::Unknown(
                 "prompt".into(),
             )));
         }
@@ -432,12 +432,12 @@ async fn activate(
 }
 /// 注册预设目录及展开命令；只接入当前应用，不发送模型请求。
 pub async fn install(
-    app: &magumu_orchestration::Application,
+    app: &magumu_run_controller::Application,
     owner: &GuestContext,
-    client: magumu_orchestration::Client,
-) -> magumu_orchestration::Result<()> {
+    client: magumu_session_api::Client,
+) -> magumu_run_controller::Result<()> {
     app.install_in::<Commands>(owner, CommandsInputs { client })
         .await
-        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?;
+        .map_err(|e| magumu_run_controller::Error::Protocol(e.to_string()))?;
     Ok(())
 }

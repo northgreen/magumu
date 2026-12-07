@@ -1,9 +1,9 @@
 //! 外部Agent配置严格边界和公开ComponentValue契约。
 use composition_compat::{ComponentValue, ExportObject};
-use magumu_orchestration::module_capabilities::coordinator::{
+use magumu_run_controller::module_capabilities::coordinator::{
     Coordinator, CoordinatorSession,
 };
-use magumu_orchestration::{Agent, AgentSettings, Command, Snapshot};
+use magumu_run_controller::{Agent, AgentSettings, Command, Snapshot};
 use std::collections::BTreeMap;
 
 #[test]
@@ -53,7 +53,7 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
         }
     }
     assert_eq!(
-        magumu_orchestration::components::coordinator::INTERFACE,
+        magumu_run_controller::components::coordinator::INTERFACE,
         "agent.coordinator/v5"
     );
     assert_eq!(Coordinator::contract().interface.major, 2);

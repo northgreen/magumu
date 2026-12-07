@@ -3,7 +3,7 @@ use magumu::sources::{
     ProjectScope,
     skills::{self, Settings, SkillCatalog},
 };
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, command_registry as registry},
@@ -40,12 +40,13 @@ async fn scenario() {
         .unwrap();
     let client = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.client)
     .unwrap();
     let agent = client
         .command(Command::CreateAgent {

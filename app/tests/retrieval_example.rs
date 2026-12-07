@@ -31,7 +31,7 @@ fn retrieval_configuration_and_runnable_example_are_strict() {
             value["retrieval"]["embedding"][key] = previous;
         }
     }
-    let settings = magumu_orchestration::AgentSettings::demo();
+    let settings = magumu_run_controller::AgentSettings::demo();
     assert!(settings.retrieval.embedding.is_none());
     assert!(settings.retrieval.rerank.is_none());
     assert!(settings.retrieval.git.is_none());

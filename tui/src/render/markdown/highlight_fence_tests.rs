@@ -52,7 +52,7 @@ impl ObservedSyntax {
 async fn extracted_fences(
     sources: &[super::super::Source],
     extract: fn(&str, bool) -> Vec<Fence>,
-) -> magumu_orchestration::Result<Vec<Fences>> {
+) -> magumu_session_api::Result<Vec<Fences>> {
     let revision = FENCE_CACHE.with(|cache| cache.borrow().release_revision);
     let compute =
         composition_host::compute::ComputePool::new(1, 2, 2, 67_108_864)

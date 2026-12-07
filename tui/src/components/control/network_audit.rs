@@ -1,7 +1,7 @@
 //! 网络检视复用inspect浮层与命令语法；查询、分页和导出均不发送HTTP。
 use super::*;
 use crate::scene::text::Line;
-use magumu_orchestration::{Result, network_audit::Client};
+use magumu_session_api::{Result, network_audit::Client};
 
 pub(super) async fn execute(
     control: &Control,

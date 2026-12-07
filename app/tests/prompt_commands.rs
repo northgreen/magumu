@@ -2,7 +2,7 @@ use magumu::sources::{
     ProjectScope,
     prompts::{self, Catalog},
 };
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, command_registry as registry},
@@ -39,8 +39,8 @@ async fn managed_alias_completion_real_user_request_and_stale_generation() {
         let app = Application::new(); app.start().await.unwrap();
         prompts::service::install(&app,catalog.clone()).await.unwrap();
         let requests = Rc::new(RefCell::new(vec![]));
-        let client = start_in_application(app.clone(), magumu_orchestration::AgentSettings::demo(), BTreeMap::from([("demo".into(),Rc::new(Capture(requests.clone())) as Rc<dyn Model>)]),
-        Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).unwrap();
+        let client = start_in_application(app.clone(), magumu_run_controller::AgentSettings::demo(), BTreeMap::from([("demo".into(),Rc::new(Capture(requests.clone())) as Rc<dyn Model>)]),
+        Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).map(|started| started.client).unwrap();
         let agent = client.command(Command::CreateAgent {name:"test".into(),role:"reviewer".into(),
             model:"demo".into(),workspace:project}).await.unwrap();
         let desktop = DesktopSession::mount(&client,Bindings::default()).await.unwrap();

@@ -5,7 +5,7 @@ mod lifetime;
 use composition_compat::{ComponentValue, Data};
 pub use lifetime::Runtime;
 use magumu_mcp_protocol::{Settings, service::Inputs};
-use magumu_orchestration::{
+use magumu_run_controller::{
     Application, AttachmentStore, Error, Result, Tools,
 };
 
@@ -15,10 +15,10 @@ pub async fn install(
     tools: Tools,
     settings: Settings,
 ) -> Result<Runtime> {
-    use magumu_orchestration::module_capabilities::{
+    use magumu_run_controller::module_capabilities::{
         attachments, audit, capabilities, tools as registry,
     };
-    magumu_orchestration::network_audit::ensure(app).await?;
+    magumu_run_controller::network_audit::ensure(app).await?;
     registry::install(app, tools).await.map_err(edge)?;
     attachments::install(app, AttachmentStore::user()?)
         .await

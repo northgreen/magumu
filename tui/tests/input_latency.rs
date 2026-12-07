@@ -1,5 +1,9 @@
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -11,15 +15,12 @@ async fn typing_and_prepare_latency() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
-                app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-                Tools::in_application(app.clone()),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            magumu_run_controller::AgentSettings::demo(),
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            Tools::in_application(app.clone()),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let agent = client
                 .command(Command::CreateAgent {
@@ -98,15 +99,12 @@ async fn streaming_scroll_latency() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
-                app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-                Tools::in_application(app.clone()),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            magumu_run_controller::AgentSettings::demo(),
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            Tools::in_application(app.clone()),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let agent = client
                 .command(Command::CreateAgent {
@@ -131,7 +129,7 @@ async fn streaming_scroll_latency() {
                     id: 500,
                     agent,
                     task: 501,
-                    subject: magumu_orchestration::ExecutionSubject::Task(501),
+                    subject: magumu_session_api::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),
@@ -186,9 +184,9 @@ async fn streaming_scroll_latency() {
                 snapshot.sequence += 1;
                 let now = Instant::now();
                 desktop
-                    .dispatch(InputAction::TextDeltas(vec![magumu_orchestration::Event {
+                    .dispatch(InputAction::TextDeltas(vec![magumu_session_api::Event {
                         sequence: snapshot.sequence,
-                        kind: magumu_orchestration::EventKind::TextDelta {
+                        kind: magumu_session_api::EventKind::TextDelta {
                             run: 500,
                             text: "another streamed segment 中文\n".into(),
                         },

@@ -47,7 +47,7 @@ impl SourceHandler {
     async fn show_instructions(
         &self,
         reload: bool,
-    ) -> composition_compat::Result<magumu_orchestration::Result<String>> {
+    ) -> composition_compat::Result<magumu_run_controller::Result<String>> {
         tracing::debug!(event = "source_command_started", "处理指令来源命令");
         let previous = self.sources.instruction_sources().await?;
         let old_generation = previous.generation;
@@ -85,7 +85,7 @@ impl SourceHandler {
         &self,
         request: command_registry::Invocation,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<command_registry::Execution>,
+        magumu_run_controller::Result<command_registry::Execution>,
     > {
         tracing::debug!(event = "source_command_started", "处理来源命令");
         let text = match request.text.trim() {
@@ -93,9 +93,11 @@ impl SourceHandler {
                 self.sources.config_sources().await?,
             ),
             _ => {
-                return Ok(Err(magumu_orchestration::Error::InvalidArguments(
-                    "来源命令不接受参数".into(),
-                )));
+                return Ok(Err(
+                    magumu_run_controller::Error::InvalidArguments(
+                        "来源命令不接受参数".into(),
+                    ),
+                ));
             }
         };
         let revision = self.buffer.revision().await?;
@@ -153,9 +155,9 @@ async fn activate(
 pub async fn install(
     app: &composition_host::Application,
     owner: &GuestContext,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_run_controller::Result<()> {
     app.install_in::<SourceCommands>(owner, SourceCommandsInputs {})
         .await
-        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?;
+        .map_err(|e| magumu_run_controller::Error::Protocol(e.to_string()))?;
     Ok(())
 }

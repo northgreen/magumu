@@ -2,7 +2,7 @@
 use crate::bridge::Bridge;
 use acp::v1::{ConnectionTo, schema::*};
 use agent_client_protocol as acp;
-use magumu_orchestration::{Command, Id};
+use magumu_session_api::{Command, Id};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;

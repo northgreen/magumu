@@ -13,9 +13,9 @@ struct Commands {
     #[inject]
     desktop: DesktopClient,
     #[input]
-    application: magumu_orchestration::Application,
+    application: magumu_run_controller::Application,
     #[input]
-    providers: Vec<magumu_orchestration::ProviderConfig>,
+    providers: Vec<magumu_run_controller::ProviderConfig>,
     #[input]
     directory: PathBuf,
 }
@@ -31,8 +31,8 @@ impl Commands {
     }
 }
 struct Handler {
-    application: magumu_orchestration::Application,
-    providers: Vec<magumu_orchestration::ProviderConfig>,
+    application: magumu_run_controller::Application,
+    providers: Vec<magumu_run_controller::ProviderConfig>,
     directory: PathBuf,
     buffer: BufferClient,
 }
@@ -43,7 +43,7 @@ impl Handler {
         &self,
         request: command_registry::Invocation,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<command_registry::Execution>,
+        magumu_run_controller::Result<command_registry::Execution>,
     > {
         tracing::debug!(
             event = "model_discovery_command_started",
@@ -57,9 +57,11 @@ impl Handler {
                 (*action, Some(*provider))
             }
             _ => {
-                return Ok(Err(magumu_orchestration::Error::InvalidArguments(
-                    "/models list|discover [provider]".into(),
-                )));
+                return Ok(Err(
+                    magumu_run_controller::Error::InvalidArguments(
+                        "/models list|discover [provider]".into(),
+                    ),
+                ));
             }
         };
         let text = match super::execute(
@@ -83,7 +85,7 @@ impl Handler {
     }
 }
 fn syntax(
-    providers: &[magumu_orchestration::ProviderConfig],
+    providers: &[magumu_run_controller::ProviderConfig],
 ) -> magumu_tui::command_syntax::CommandSyntax {
     use magumu_tui::command_syntax::{
         ArgumentKind, ArgumentSpec, CommandSyntax, Route,
@@ -150,15 +152,16 @@ async fn activate(
 }
 /// 在 UI owner 下装配命令；构造时只读旧缓存，不创建 HTTP 连接。
 pub async fn install(
-    application: &magumu_orchestration::Application,
+    application: &magumu_run_controller::Application,
     owner: &GuestContext,
-    providers: Vec<magumu_orchestration::ProviderConfig>,
+    providers: Vec<magumu_run_controller::ProviderConfig>,
     directory: PathBuf,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_run_controller::Result<()> {
     // 启动读取用于检查旧缓存；不因缓存缺失请求网络。
     for provider in providers.iter().filter(|p| p.discovery.is_some()) {
-        let _ =
-            magumu_orchestration::discovery::cache::load(&directory, provider)?;
+        let _ = magumu_run_controller::discovery::cache::load(
+            &directory, provider,
+        )?;
     }
     application
         .install_in::<Commands>(
@@ -171,7 +174,7 @@ pub async fn install(
         )
         .await
         .map_err(|error| {
-            magumu_orchestration::Error::Protocol(error.to_string())
+            magumu_run_controller::Error::Protocol(error.to_string())
         })?;
     Ok(())
 }

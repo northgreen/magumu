@@ -1,5 +1,9 @@
 //! 隔离PTY夹具：内存Journal、临时工作目录、合成模型；不读取真实配置
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    Journal, Model, ModelEvent, ScriptedModel, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -16,9 +20,12 @@ async fn run() -> Result<()> {
         ModelEvent::Text(SOURCE.into()),
         ModelEvent::Finished,
     ])])));
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

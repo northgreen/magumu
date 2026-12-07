@@ -16,7 +16,11 @@ EXPECTED = {
     "composition_lua",
     "composition_language_lua",
     "magumu_agent",
-    "magumu_orchestration",
+    "magumu_run_controller",
+    "magumu_session_api",
+    "magumu_context",
+    "magumu_tasks",
+    "magumu_collaboration",
     "magumu_model",
     "magumu_tools_provider",
     "magumu_knowledge",
@@ -60,7 +64,11 @@ ALLOWED_LOCAL = {
         "composition_host",
         "composition_config",
     },
-    "magumu_orchestration": {
+    "magumu_run_controller": {
+        "magumu_session_api",
+        "magumu_context",
+        "magumu_tasks",
+        "magumu_collaboration",
         "magumu_agent",
         "magumu_model",
         "magumu_tools_provider",
@@ -70,6 +78,24 @@ ALLOWED_LOCAL = {
         "composition_host",
         "composition_config",
     },
+    "magumu_session_api": {
+        "magumu_agent",
+        "magumu_model",
+        "magumu_tools_provider",
+        "magumu_knowledge",
+        "core",
+        "composition_compat",
+        "composition_host",
+    },
+    "magumu_context": {
+        "magumu_session_api",
+        "magumu_agent",
+        "magumu_model",
+        "magumu_tools_provider",
+        "composition_compat",
+    },
+    "magumu_tasks": {"magumu_session_api"},
+    "magumu_collaboration": {"magumu_session_api"},
     "magumu_knowledge": {
         "composition_compat",
         "composition_host",
@@ -85,7 +111,19 @@ KERNEL_EXTERNAL = {
     "futures-util",
     "tracing",
 }
-ORCHESTRATION_IMPLEMENTATIONS = {"reqwest", "image", "base64", "httpdate"}
+RUN_CONTROLLER_IMPLEMENTATIONS = {"reqwest", "image", "base64", "httpdate"}
+RUNTIME_INDEPENDENT = {
+    "magumu_session_api",
+    "magumu_context",
+    "magumu_tasks",
+    "magumu_collaboration",
+    "magumu_tui",
+    "magumu_tool_presenter_module",
+    "magumu_theme_module",
+    "magumu_mcp_protocol",
+    "magumu_acp_protocol",
+    "magumu_acp_module",
+}
 MODULE_EXAMPLES = {
     "magumu_mcp": "magumu_mcp_module",
     "magumu_vcs_provider": "magumu_vcs_module",
@@ -101,6 +139,32 @@ def ordinary_dependencies(package):
         for dependency in package["dependencies"]
         if dependency["kind"] is None
     }
+
+
+def production_graph(packages):
+    """保留可选、平台和构建依赖，开发依赖单独处理。"""
+    return {
+        name: {
+            dependency["name"]
+            for dependency in package["dependencies"]
+            if dependency["kind"] != "dev" and dependency["name"] in packages
+        }
+        for name, package in packages.items()
+    }
+
+
+def dependency_path(graph, source, target):
+    """广度优先返回一条可复现的最短生产路径，环路只访问一次。"""
+    paths = [(source,)]
+    visited = {source}
+    for path in paths:
+        for dependency in sorted(graph.get(path[-1], ())):
+            if dependency == target:
+                return (*path, dependency)
+            if dependency not in visited:
+                visited.add(dependency)
+                paths.append((*path, dependency))
+    return ()
 
 
 def inspect(metadata):
@@ -127,11 +191,16 @@ def inspect(metadata):
         if name == "magumu_agent":
             for target in sorted(dependencies - names - KERNEL_EXTERNAL):
                 errors.append(f"内核混入外围实现依赖：{name} -> {target}")
-        if name == "magumu_orchestration":
+        if name == "magumu_run_controller":
             for target in sorted(
-                dependencies & ORCHESTRATION_IMPLEMENTATIONS
+                dependencies & RUN_CONTROLLER_IMPLEMENTATIONS
             ):
-                errors.append(f"协调层保留领域实现依赖：{name} -> {target}")
+                errors.append(f"运行控制层保留领域实现依赖：{name} -> {target}")
+    graph = production_graph(packages)
+    for name in sorted(RUNTIME_INDEPENDENT & names):
+        path = dependency_path(graph, name, "magumu_run_controller")
+        if path:
+            errors.append("禁止的运行实现生产路径：" + " -> ".join(path))
     for name, example in MODULE_EXAMPLES.items():
         if name not in packages:
             continue
@@ -171,7 +240,7 @@ def main():
     errors = inspect(json.loads(document))
     if errors:
         raise SystemExit("工作区边界校验失败：\n" + "\n".join(errors))
-    print("PASS: 32包、最小内核生产依赖与四个动态入口边界")
+    print("PASS: 36包、最小内核、领域生产路径与四个动态入口")
 
 
 if __name__ == "__main__":

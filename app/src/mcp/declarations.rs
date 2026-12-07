@@ -2,7 +2,7 @@
 use magumu_mcp_protocol::{
     Connection, ServerSettings, declaration::Declaration,
 };
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},

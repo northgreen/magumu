@@ -51,13 +51,13 @@ impl Default for Settings {
 }
 impl Settings {
     /// 校验滚动上限、会话数、argv 空值与 NUL 字符。
-    pub fn validate(&self) -> magumu_orchestration::Result<()> {
+    pub fn validate(&self) -> magumu_session_api::Result<()> {
         if self.scrollback > 10000
             || !(1..=16).contains(&self.max_sessions)
             || self.argv.iter().any(|a| a.contains('\0'))
             || self.argv.first().is_some_and(|p| p.trim().is_empty())
         {
-            return Err(magumu_orchestration::Error::Configuration(
+            return Err(magumu_session_api::Error::Configuration(
                 "invalid terminal limits or argv".into(),
             ));
         }
@@ -82,7 +82,7 @@ pub(crate) fn focused(ui: &crate::Ui) -> Option<crate::framework::BufferId> {
 pub(crate) async fn dispatch(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
     action: crate::components::desktop::InputAction,
-) -> magumu_orchestration::Result<bool> {
+) -> magumu_session_api::Result<bool> {
     let client = ui.borrow().embedded_terminal.client.clone();
     let Some(client) = client else {
         return Ok(false);
@@ -90,38 +90,38 @@ pub(crate) async fn dispatch(
     client
         .event(action)
         .await
-        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?
+        .map_err(|e| magumu_session_api::Error::Protocol(e.to_string()))?
 }
 pub(crate) async fn action(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
     action: &str,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let client =
         ui.borrow()
             .embedded_terminal
             .client
             .clone()
             .ok_or_else(|| {
-                magumu_orchestration::Error::InvalidTransition(
+                magumu_session_api::Error::InvalidTransition(
                     "terminal disabled".into(),
                 )
             })?;
     client
         .action(action.to_owned())
         .await
-        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?
+        .map_err(|e| magumu_session_api::Error::Protocol(e.to_string()))?
 }
 pub(crate) use paint::draw;
 /// 空闲心跳经受管接口观察退出，覆盖后代持有PTY且没有输出的情况。
 pub(crate) async fn poll_exit(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     reconcile_closed(ui).await
 }
 /// Await last-view process cleanup through the installed core capability.
 pub(crate) async fn reconcile_closed(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
-) -> magumu_orchestration::Result<()> {
+) -> magumu_session_api::Result<()> {
     let client = ui.borrow().embedded_terminal.client.clone();
     let Some(client) = client else {
         ui.borrow_mut().desktop.take_closed_buffer_views();
@@ -130,7 +130,7 @@ pub(crate) async fn reconcile_closed(
     client
         .reap_closed()
         .await
-        .map_err(|e| magumu_orchestration::Error::Protocol(e.to_string()))?
+        .map_err(|e| magumu_session_api::Error::Protocol(e.to_string()))?
 }
 #[cfg(all(test, unix))]
 mod close_tests;

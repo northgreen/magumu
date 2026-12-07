@@ -9,7 +9,7 @@ use crate::{
         paint,
     },
 };
-use magumu_orchestration::Result;
+use magumu_session_api::Result;
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 mod budget;
@@ -219,7 +219,7 @@ pub(crate) async fn prepare(
             Err(error) => (
                 attempt.0,
                 attempt.1,
-                Err(magumu_orchestration::Error::Protocol(format!(
+                Err(magumu_session_api::Error::Protocol(format!(
                     "显示树排版计算失败：{error}"
                 ))),
             ),

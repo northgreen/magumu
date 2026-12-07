@@ -1,9 +1,10 @@
 //! 慢候选提供者下，真实生产事件循环持续接收输入、绘制和退出。
 use composition_compat::{ExportObject, component_interface};
-use magumu_orchestration::{
-    Application, Command, DemoModel, Error, Journal, Model, Snapshot, Tools,
-    start_in_application,
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
 };
+use magumu_session_api::{Command, Error, Snapshot};
 use magumu_tui::{Bindings, components::completion};
 use std::{cell::Cell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
@@ -40,7 +41,7 @@ impl SlowProvider {
         &self,
         request: completion::Request,
     ) -> composition_compat::Result<
-        magumu_orchestration::Result<Vec<completion::Choice>>,
+        magumu_session_api::Result<Vec<completion::Choice>>,
     > {
         self.active.set(self.active.get() + 1);
         let _call = Call(self.active.clone());
@@ -82,9 +83,12 @@ fn completion_child() {
         let root = PathBuf::from(directory);
         let app = Application::new();
         app.start().await.unwrap();
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             app.clone(),
-            magumu_orchestration::AgentSettings::demo(),
+            magumu_run_controller::AgentSettings::demo(),
             BTreeMap::from([(
                 "demo".into(),
                 Rc::new(DemoModel) as Rc<dyn Model>,

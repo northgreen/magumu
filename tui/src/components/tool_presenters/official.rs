@@ -13,7 +13,7 @@ pub(super) async fn ensure(
     app: &Application,
     root: &GuestContext,
     directory: &Directory,
-    specs: &[magumu_orchestration::ToolSpec],
+    specs: &[magumu_session_api::ToolSpec],
 ) -> Result<()> {
     let provider =
         app.provider("ui.tool_presenter/v2").await.map_err(bridge)?;
@@ -60,7 +60,7 @@ pub(super) async fn ensure(
 async fn bind(
     app: &Application,
     root: &GuestContext,
-    spec: &magumu_orchestration::ToolSpec,
+    spec: &magumu_session_api::ToolSpec,
 ) -> Result<(composition_host::Scope, Entry)> {
     let binding = bindings::interface(spec);
     let scope = app
@@ -88,7 +88,7 @@ async fn bind(
         }
         let tool = app
             .provider(
-                &magumu_orchestration::components::tool::contract(spec)
+                &magumu_session_api::components::tool::contract(spec)
                     .interface
                     .key(),
             )

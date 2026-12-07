@@ -1,5 +1,9 @@
 use composition_compat::{ComponentValue, Value};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::components::{
     Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle,
 };
@@ -82,15 +86,12 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
-                app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-                Tools::in_application(app.clone()),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            magumu_run_controller::AgentSettings::demo(),
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            Tools::in_application(app.clone()),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let desktop = DesktopSession::mount(&client, Bindings::default())
                 .await
                 .unwrap();

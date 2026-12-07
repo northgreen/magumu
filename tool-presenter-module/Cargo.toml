@@ -7,7 +7,7 @@ edition.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-magumu_orchestration.workspace = true
+magumu_session_api = { path = "../session-api" }
 serde.workspace = true
 serde_json.workspace = true
 composition_compat.workspace = true

@@ -1,5 +1,5 @@
 //! 模型默认命令的语法、查询与可信管理命令投影。
-use magumu_orchestration::{Command, Snapshot};
+use magumu_session_api::{Command, Snapshot};
 use magumu_tui::Ui;
 #[test]
 fn default_query_and_setting_use_the_same_syntax_as_execution() {

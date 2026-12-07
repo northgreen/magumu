@@ -2,7 +2,7 @@
 use super::*;
 use crate::components::clipboard::{ClipboardClient, INTERFACE};
 use composition_compat::GuestContext;
-use magumu_orchestration::Application;
+use composition_host::Application;
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) async fn copy(

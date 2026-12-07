@@ -1,8 +1,12 @@
 //! 真实Desktop绘制、主题仅paint与统一命令源码切换，不绕过输入派发
 use composition_compat::ComponentValue;
 use composition_compat::component_interface;
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
@@ -88,9 +92,12 @@ async fn diagram_real_desktop_theme_only_paints_and_source_command_switches_both
 }
 async fn verify_desktop() {
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

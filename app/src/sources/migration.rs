@@ -1,7 +1,7 @@
 //! 显式旧产品目录迁移；原件始终保留，发布前完成锁定、备份和校验。
 mod inventory;
 use inventory::{Inventory, Locks};
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use std::path::{Path, PathBuf};
 
 /// 一个来源目录及其新的、尚未存在的目标目录。

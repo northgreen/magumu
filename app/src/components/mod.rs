@@ -47,7 +47,8 @@ use magumu::configuration::{
     ComponentBackend, ComponentConfig, ComponentTarget, Config,
     resolve_component_versions,
 };
-use magumu_orchestration::*;
+use magumu_run_controller::*;
+use magumu_session_api::Client;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -182,7 +183,7 @@ impl Manager {
         }
         // 工厂激活前拒绝覆盖已有动态模型，避免已发布候选与目录刷新自碰撞。
         for model in &provider.models {
-            let interface = magumu_orchestration::components::model::interface(
+            let interface = magumu_run_controller::components::model::interface(
                 &provider.model_id(model),
             );
             if self
@@ -202,20 +203,22 @@ impl Manager {
                 "宿主未安装凭据脱敏登记器".into(),
             ));
         }
-        magumu_orchestration::components::providers::install(
+        magumu_run_controller::components::providers::install(
             &self.application,
             std::slice::from_ref(&provider),
         )
         .await?;
         if let Err(error) = client
-            .command(Command::RegisterProvider(Box::new(provider.clone())))
+            .command(Command::RegisterProvider(Box::new(
+                provider.clone().into(),
+            )))
             .await
         {
             for model in &provider.models {
                 if let Some(binding) = self
                     .application
                     .provider(
-                        &magumu_orchestration::components::model::interface(
+                        &magumu_run_controller::components::model::interface(
                             &provider.model_id(model),
                         ),
                     )
@@ -601,7 +604,7 @@ impl Manager {
         config: &ComponentConfig,
     ) -> Result<Option<Registration>> {
         if let ComponentTarget::Model { alias } = &config.target {
-            magumu_orchestration::components::model_directory::declare(
+            magumu_run_controller::components::model_directory::declare(
                 &self.application,
                 alias,
             )
@@ -636,7 +639,7 @@ impl Manager {
         let directory = if let ComponentTarget::Model { alias } =
             &record.prepared.config.target
         {
-            magumu_orchestration::components::model_directory::remove(
+            magumu_run_controller::components::model_directory::remove(
                 &self.application,
                 alias,
             )

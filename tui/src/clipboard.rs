@@ -1,5 +1,5 @@
 //! 显式剪贴板图片能力；终端bracketed paste始终只处理文字
-use magumu_orchestration::{AttachmentStore, Error, ImageRef, Result};
+use magumu_session_api::{AttachmentStore, Error, ImageRef, Result};
 mod platform;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
@@ -131,9 +131,7 @@ async fn read_stdout(
     let read = async {
         let mut bytes = Vec::new();
         stdout
-            .take(
-                (magumu_orchestration::attachments::MAX_IMAGE_BYTES + 1) as u64,
-            )
+            .take((magumu_session_api::attachments::MAX_IMAGE_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
             .await?;
         Ok::<_, std::io::Error>(bytes)
@@ -143,7 +141,7 @@ async fn read_stdout(
         _ = cancel.cancelled() => Err(Error::Cancelled),
         result = tokio::time::timeout(std::time::Duration::from_secs(5), read) => {
             match result {
-                Ok(Ok(bytes)) if bytes.len() <= magumu_orchestration::attachments::MAX_IMAGE_BYTES => Ok(bytes),
+                Ok(Ok(bytes)) if bytes.len() <= magumu_session_api::attachments::MAX_IMAGE_BYTES => Ok(bytes),
                 _ => Err(unavailable("剪贴板读取超时、失败或超过8MiB")),
             }
         }

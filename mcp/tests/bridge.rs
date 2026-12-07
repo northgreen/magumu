@@ -3,7 +3,7 @@ use magumu_mcp::{
     Lifecycle, StdioSettings,
     bridge::{Bridge, tool_name},
 };
-use magumu_orchestration::{
+use magumu_run_controller::{
     Application, AttachmentStore, Error, ToolContext, Tools,
 };
 use std::{collections::BTreeMap, path::Path, rc::Rc};
@@ -29,7 +29,7 @@ fn settings(root: &Path) -> StdioSettings {
 }
 fn context(root: &Path) -> ToolContext {
     ToolContext {
-        subject: magumu_orchestration::ExecutionSubject::Task(2),
+        subject: magumu_run_controller::ExecutionSubject::Task(2),
         agent: 1,
         task: 2,
         run: 3,

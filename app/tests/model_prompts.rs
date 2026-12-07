@@ -1,8 +1,8 @@
 //! 模型层路径、优先级与信任边界；所有文件均位于临时目录。
 use composition_compat::ComponentValue;
 use magumu::sources::{model_prompts::ModelPrompts, *};
-use magumu_orchestration::RUNTIME_RULES;
-use magumu_orchestration::runtime_prompt::model_filename;
+use magumu_context::{PromptInstructionsExt, RUNTIME_RULES};
+use magumu_run_controller::runtime_prompt::model_filename;
 use proptest::prelude::*;
 use std::{fs, path::Path};
 
@@ -92,11 +92,11 @@ fn override_is_relative_to_its_source_and_only_replaces_model_layer() {
         matches!(&wire, composition_compat::Value::Record { type_name, .. }
         if type_name == "agent.model_config/v4")
     );
-    let decoded = magumu_orchestration::ModelConfig::from_value(wire).unwrap();
+    let decoded = magumu_run_controller::ModelConfig::from_value(wire).unwrap();
     assert_eq!(decoded.prompt_file, model.prompt_file);
     let selection = catalog.select(&project, "p/alias", "gpt-4.1").unwrap();
     let mut prompt =
-        magumu_orchestration::PromptInstructions::interactive("role layer");
+        magumu_run_controller::PromptInstructions::interactive("role layer");
     prompt.model = selection.section.into_iter().collect();
     let body = prompt.assemble();
     assert!(body.contains("explicit model layer"));
@@ -125,7 +125,7 @@ fn unknown_model_and_null_use_automatic_selection() {
             .iter()
             .all(|source| source.status == "missing")
     );
-    let declared: magumu_orchestration::ProviderConfig =
+    let declared: magumu_run_controller::ProviderConfig =
         serde_json::from_value(serde_json::json!({
             "name": "p",
             "adapter": "openai-chat-completions",

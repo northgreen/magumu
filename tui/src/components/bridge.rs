@@ -4,13 +4,12 @@ use composition_compat::{
     Effect, GuestContext, LocalExecutor, Object, Value as Wire,
     component_interface,
 };
-use magumu_orchestration::components::coordinator::INTERFACE as SNAPSHOT_INTERFACE;
-use magumu_orchestration::components::coordinator::{
+use composition_host::Application;
+use magumu_session_api::control::INTERFACE as SNAPSHOT_INTERFACE;
+use magumu_session_api::control::{
     CoordinatorServiceClient, EventStreamClient,
 };
-use magumu_orchestration::{
-    Application, Client, Command, Error, Event, Result, Snapshot,
-};
+use magumu_session_api::{Client, Command, Error, Event, Result, Snapshot};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -47,7 +46,7 @@ impl BridgeService {
         &self,
         context: GuestContext,
         input: Command,
-    ) -> composition_compat::Result<Result<magumu_orchestration::Id>> {
+    ) -> composition_compat::Result<Result<magumu_session_api::Id>> {
         self.backend.in_context(context).command(input).await
     }
     pub async fn snapshot(
@@ -75,10 +74,7 @@ impl Subscription {
             .scope_in(
                 owner,
                 "ui.agent.subscription",
-                vec![
-                    magumu_orchestration::components::coordinator::INTERFACE
-                        .into(),
-                ],
+                vec![magumu_session_api::control::INTERFACE.into()],
             )
             .await?;
         let client = backend.in_context(scope.context());
@@ -129,7 +125,7 @@ async fn pump_events(
                 _ => {
                     let _ = events.send(Event {
                         sequence: u64::MAX,
-                        kind: magumu_orchestration::EventKind::Changed,
+                        kind: magumu_session_api::EventKind::Changed,
                     });
                     tokio::task::yield_now().await;
                 }
@@ -137,7 +133,7 @@ async fn pump_events(
             Err(_) => {
                 let _ = events.send(Event {
                     sequence: u64::MAX,
-                    kind: magumu_orchestration::EventKind::Closed,
+                    kind: magumu_session_api::EventKind::Closed,
                 });
                 break;
             }
@@ -242,7 +238,7 @@ impl AgentBridge {
     pub async fn command(
         &self,
         command: Command,
-    ) -> Result<magumu_orchestration::Id> {
+    ) -> Result<magumu_session_api::Id> {
         self.client.command(command).await.map_err(bridge)?
     }
     /// 先关闭客户端Scope再退役桥接服务，关闭事件泵，不关闭agent运行时
@@ -465,7 +461,7 @@ mod tests {
         sequence: u64,
     ) -> composition_host::Service {
         use composition_compat::ComponentValue;
-        use magumu_orchestration::components::coordinator::CoordinatorService;
+        use magumu_session_api::control::CoordinatorService;
         let domain = application.workers().unwrap().remove(0);
         application
             .provide_on(
@@ -550,7 +546,7 @@ mod tests {
     async fn worker_snapshot_decodes_off_ui_and_pending_read_keeps_ui_running()
     {
         use composition_compat::ComponentValue;
-        use magumu_orchestration::components::coordinator::CoordinatorService;
+        use magumu_session_api::control::CoordinatorService;
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -717,7 +713,7 @@ mod tests {
         previous.methods.get_mut("command").unwrap().arguments =
             vec![Command::shape(&mut previous.types)];
         previous.methods.get_mut("command").unwrap().output =
-            Result::<magumu_orchestration::Id>::shape(&mut previous.types);
+            Result::<magumu_session_api::Id>::shape(&mut previous.types);
         previous.methods.get_mut("snapshot").unwrap().output =
             Result::<Snapshot>::shape(&mut previous.types);
         assert_eq!(

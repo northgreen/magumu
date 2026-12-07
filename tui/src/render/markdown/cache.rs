@@ -12,7 +12,7 @@ pub(crate) struct Source {
     pub owner: u64,
     pub text: String,
     pub live: bool,
-    pub run: Option<magumu_orchestration::Id>,
+    pub run: Option<magumu_session_api::Id>,
 }
 struct Entry {
     source: Source,
@@ -171,7 +171,7 @@ fn contains_mermaid(source: &str) -> bool {
 /// 新版本（包括跨 chunk 标记和原位编辑）在计算池扫描，避免阻塞收键。
 pub(crate) async fn needs_renderer(
     sources: Vec<Source>,
-) -> magumu_orchestration::Result<(Vec<Source>, bool)> {
+) -> magumu_session_api::Result<(Vec<Source>, bool)> {
     tokio::task::spawn_blocking(move || {
         let found = sources.iter().any(|source| {
             let existing = cache().lock().expect("markdown cache").find_owned(
@@ -187,7 +187,7 @@ pub(crate) async fn needs_renderer(
         (sources, found)
     })
     .await
-    .map_err(|error| magumu_orchestration::Error::Protocol(error.to_string()))
+    .map_err(|error| magumu_session_api::Error::Protocol(error.to_string()))
 }
 /// Arc可能与外部/其他行共享；重复计费是保守上界，不能漏掉展开后的容量
 fn style_bytes(style: &Style) -> usize {
@@ -261,21 +261,21 @@ pub(crate) fn ready(
 #[cfg(test)]
 pub(crate) async fn prepare(
     sources: Vec<Source>,
-) -> magumu_orchestration::Result<Prepared> {
+) -> magumu_session_api::Result<Prepared> {
     prepare_guarded(sources, None).await
 }
 #[cfg(test)]
 pub(crate) async fn prepare_guarded(
     sources: Vec<Source>,
     preparation: Option<crate::diagram::Preparation>,
-) -> magumu_orchestration::Result<Prepared> {
+) -> magumu_session_api::Result<Prepared> {
     prepare_syntax(sources, preparation, Arc::default()).await
 }
 pub(crate) async fn prepare_syntax(
     sources: Vec<Source>,
     preparation: Option<crate::diagram::Preparation>,
     syntax: super::highlight::Snapshot,
-) -> magumu_orchestration::Result<Prepared> {
+) -> magumu_session_api::Result<Prepared> {
     let (entries, missing, generation) = plan_sources(sources);
     if missing.is_empty() {
         return Ok(Prepared { _entries: entries });
@@ -287,7 +287,7 @@ pub(crate) async fn prepare_syntax(
     })
     .await
     .map_err(|error| {
-        magumu_orchestration::Error::Protocol(format!(
+        magumu_session_api::Error::Protocol(format!(
             "Markdown排版任务失败：{error}"
         ))
     })
@@ -300,7 +300,7 @@ pub(crate) async fn prepare_renderer(
     options: crate::diagram::Options,
     preparation: crate::diagram::Preparation,
     syntax: super::highlight::Snapshot,
-) -> magumu_orchestration::Result<Prepared> {
+) -> magumu_session_api::Result<Prepared> {
     let generation = select_backend(backend);
     let (entries, missing, _) = plan_sources(sources);
     let texts = missing
@@ -310,7 +310,7 @@ pub(crate) async fn prepare_renderer(
     let fences = tokio::task::spawn_blocking(move || closed_diagrams(texts))
         .await
         .map_err(|error| {
-            magumu_orchestration::Error::Protocol(error.to_string())
+            magumu_session_api::Error::Protocol(error.to_string())
         })?;
     let mut diagrams = std::collections::BTreeMap::new();
     for source in fences {
@@ -358,7 +358,7 @@ pub(crate) async fn prepare_renderer(
         Prepared { _entries: entries }
     })
     .await
-    .map_err(|error| magumu_orchestration::Error::Protocol(error.to_string()))
+    .map_err(|error| magumu_session_api::Error::Protocol(error.to_string()))
 }
 pub(super) fn select_backend(backend: String) -> u64 {
     let mut cache = cache().lock().expect("markdown cache");

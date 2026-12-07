@@ -1,6 +1,6 @@
 //! 正式Catalog/Reader与便利Config共用审计声明，避免仅parse通过而启动拒绝。
 use super::*;
-use magumu_orchestration::network_audit::{CaptureMode, Mode};
+use magumu_run_controller::network_audit::{CaptureMode, Mode};
 
 #[test]
 fn audit_catalog_accepts_body_scope_and_rejects_invalid_nested_fields() {
@@ -30,7 +30,7 @@ async fn audit_reader_preserves_explicit_mode_and_scope_at_bootstrap() {
             config.network_audit.capture.enabled = true;
             config.network_audit.capture.mode = CaptureMode::Body;
             config.network_audit.capture.purposes =
-                vec![magumu_orchestration::network_audit::Purpose::OAuth];
+                vec![magumu_run_controller::network_audit::Purpose::OAuth];
             let document = serde_json::to_value(&config).unwrap();
             let reader = install(&app, &document).await.unwrap();
             let loaded = reader.bootstrap(config).await.unwrap();
@@ -38,7 +38,7 @@ async fn audit_reader_preserves_explicit_mode_and_scope_at_bootstrap() {
             assert_eq!(loaded.network_audit.capture.mode, CaptureMode::Body);
             assert_eq!(
                 loaded.network_audit.capture.purposes,
-                vec![magumu_orchestration::network_audit::Purpose::OAuth]
+                vec![magumu_run_controller::network_audit::Purpose::OAuth]
             );
             drop(reader);
             app.shutdown().await.unwrap();

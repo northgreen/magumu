@@ -6,8 +6,9 @@ mod routing;
 #[path = "knowledge_background/scheduling.rs"]
 mod scheduling;
 use magumu::configuration::Config;
-use magumu_orchestration::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use magumu_orchestration::*;
+use magumu_run_controller::ActorClient as Client;
+use magumu_run_controller::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_run_controller::*;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -206,6 +207,7 @@ async fn boot_with_config(
         seed(root),
         runtime.clone(),
     )
+    .map(|started| started.runtime)
     .unwrap();
     (client, runtime)
 }
@@ -563,6 +565,6 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
         })
         .await;
 }
-#[path = "../../orchestration/tests/support/managed_http.rs"]
+#[path = "../../run-controller/tests/support/managed_http.rs"]
 mod managed_http;
 use managed_http::HttpModel;

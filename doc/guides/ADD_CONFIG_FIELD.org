@@ -12,7 +12,7 @@
 :END:
 | 字段类型                                 | 声明位置                                                       | 挂载方式                                       |
 |------------------------------------------+----------------------------------------------------------------+------------------------------------------------|
-| 角色、调度、上下文预算与权限策略         | =orchestration/src/config/declarations.rs= 的 =AgentSettings=  | 定义名 =agent=，字段直接位于根对象             |
+| 角色、调度、上下文预算与权限策略         | =run-controller/src/config/declarations.rs= 的 =AgentSettings=；算法分别归 context/tasks/collaboration | 定义名 =agent=，字段直接位于根对象 |
 | Model/Provider、目录与传输设置           | =model/src/settings/=、=model/src/model_catalog/=              | 由应用聚合及外围桥引用领域声明，保持现有根字段 |
 | 工具声明与默认规则                       | =tools-provider/src/spec.rs=、=permission.rs=、对应工具合同    | 领域类型声明，外围策略消费                     |
 | TUI 主题、剪贴板、终端、外部编辑器、图片 | =tui/src/configuration/= 等                                    | 顶层段，例如 =theme=、=clipboard=、=terminal=  |
@@ -99,7 +99,7 @@ cargo run -p magumu -- config docs --out dist/reference
 :END:
 #+begin_src sh
 cargo test -p magumu
-cargo test -p magumu_orchestration
+cargo test -p magumu_run_controller
 cargo test -p magumu_model
 cargo test -p composition_config
 cargo run -p magumu -- config check --config app/config.example.json

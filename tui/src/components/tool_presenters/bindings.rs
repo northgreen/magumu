@@ -1,6 +1,6 @@
 //! 给UI展示器的只读工具绑定，不暴露execute，保持界面组件不能获得agent控制服务的边界
 use super::*;
-use magumu_orchestration::ToolSpec;
+use magumu_session_api::ToolSpec;
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -15,7 +15,7 @@ mod contract_tests {
             input: serde_json::json!({"type":"object"}),
             output: serde_json::json!({"type":"object"}),
             generation: 7,
-            permission: magumu_orchestration::Permission::Read,
+            permission: magumu_session_api::Permission::Read,
             parallel: true,
         };
         let mut previous = Contract {
@@ -85,10 +85,9 @@ pub(super) async fn ensure(
         if directory.bindings.borrow().contains(&name) {
             continue;
         }
-        let dependency =
-            magumu_orchestration::components::tool::contract(&spec)
-                .interface
-                .key();
+        let dependency = magumu_session_api::components::tool::contract(&spec)
+            .interface
+            .key();
         if app.provider(&dependency).await.map_err(bridge)?.is_none() {
             continue;
         }
@@ -106,8 +105,8 @@ pub(super) async fn ensure(
 #[derive(composition_host::Component)]
 #[component(contracts=vec![inputs.descriptor.clone()],exports=export_readonly_binding)]
 struct ReadOnlyBindingAssembly {
-    #[inject(identity=magumu_orchestration::components::tool::contract(&inputs.spec).interface)]
-    _tool: magumu_orchestration::components::tool::ToolServiceClient,
+    #[inject(identity=magumu_session_api::components::tool::contract(&inputs.spec).interface)]
+    _tool: magumu_session_api::components::tool::ToolServiceClient,
     #[input]
     descriptor: Contract,
     #[input]

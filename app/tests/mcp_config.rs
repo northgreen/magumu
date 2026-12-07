@@ -1,6 +1,6 @@
 //! MCP配置段来自组件Schema，目录编译和正式Reader使用同一声明。
 use magumu::configuration::{self, Catalog};
-use magumu_orchestration::Application;
+use magumu_run_controller::Application;
 use serde_json::json;
 
 #[test]

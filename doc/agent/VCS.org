@@ -47,7 +47,7 @@ composition_native::export_module!(module);
 已有外置提供者安装后，=vcs::install= 保留其实现并核对完整契约指纹。
 缺少模块时只安装返回 =OfficialVcsModuleMissing= 的门面，宿主没有静态后备进程实现。
 Lua 也通过相同公开契约调用仓库对象，无专用语言绑定。
-可运行参考见 =vcs-provider/tests/vcs_native.rs=、=orchestration/tests/vcs_lua.rs=
+可运行参考见 =vcs-provider/tests/vcs_native.rs=、=run-controller/tests/vcs_lua.rs=
 
 ** 实例身份与回收
 :PROPERTIES:

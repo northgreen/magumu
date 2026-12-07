@@ -1,12 +1,13 @@
 //! 可注入拥有型管道的真实 DLL 服务端，供本地协议验收复用。
 use magumu_acp_protocol::ByteTransport;
-use magumu_orchestration::module_capabilities::coordinator::{
+use magumu_run_controller::ActorClient;
+use magumu_run_controller::module_capabilities::coordinator::{
     self, CoordinatorClient,
 };
-use magumu_orchestration::{Client, Result};
+use magumu_session_api::Result;
 /// 在原 Application 中消费管道，结束后关闭连接及独立模块。
 pub async fn serve<R, W>(
-    client: Client,
+    client: ActorClient,
     workspace: std::path::PathBuf,
     role: String,
     model: String,
@@ -18,9 +19,9 @@ where
     W: tokio::io::AsyncWrite + 'static,
 {
     let app = client.application();
-    magumu_orchestration::module_capabilities::attachments::install(
+    magumu_run_controller::module_capabilities::attachments::install(
         &app,
-        magumu_orchestration::AttachmentStore::user()?,
+        magumu_run_controller::AttachmentStore::user()?,
     )
     .await
     .map_err(foreign)?;
@@ -52,7 +53,8 @@ where
         .client
         .serve(
             loaded.transport(endpoint.clone())?,
-            session,
+            composition_compat::portable::ServiceRef::new(session.object)
+                .map_err(foreign)?,
             workspace.into(),
             role,
             model,
@@ -64,6 +66,6 @@ where
     let scoped = scope.close().await.map_err(foreign);
     result.and(closed).and(unloaded).and(scoped).map(|()| image)
 }
-fn foreign(error: impl std::fmt::Display) -> magumu_orchestration::Error {
-    magumu_orchestration::Error::Protocol(error.to_string())
+fn foreign(error: impl std::fmt::Display) -> magumu_run_controller::Error {
+    magumu_run_controller::Error::Protocol(error.to_string())
 }

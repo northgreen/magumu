@@ -1,6 +1,6 @@
 //! 推理命令只构造类型化业务命令；实际能力与持久确认由 agent 所有者处理。
 use crate::Ui;
-use magumu_orchestration::{Command, Error, Result, thinking};
+use magumu_session_api::{Command, Error, Result, thinking};
 
 impl Ui {
     pub(crate) fn thinking_command(

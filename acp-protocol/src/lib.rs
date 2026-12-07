@@ -1,10 +1,10 @@
 //! ACP 的拥有型传输及调用声明；宿主无需链接官方协议 SDK。
 use composition_compat::{
-    component_interface,
+    LocalFuture, component_interface,
     portable::{CallContext, ServiceRef},
 };
-use magumu_orchestration::{
-    LocalFuture, Result,
+use magumu_session_api::{
+    Result,
     components::{execution, execution_observer::Observer},
     module_capabilities::coordinator::CoordinatorSession,
 };
@@ -57,7 +57,7 @@ pub trait Protocol {
         context: CallContext,
         transport: ServiceRef<Transport>,
         coordinator: ServiceRef<CoordinatorSession>,
-        workspace: magumu_orchestration::protocol::PathValue,
+        workspace: magumu_session_api::protocol::PathValue,
         role: String,
         model: String,
     ) -> LocalFuture<Result<()>>;
@@ -81,7 +81,7 @@ impl Acp {
         context: CallContext,
         transport: ServiceRef<Transport>,
         coordinator: ServiceRef<CoordinatorSession>,
-        workspace: magumu_orchestration::protocol::PathValue,
+        workspace: magumu_session_api::protocol::PathValue,
         role: String,
         model: String,
     ) -> composition_compat::Result<Result<()>> {

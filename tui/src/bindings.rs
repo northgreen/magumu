@@ -1,6 +1,6 @@
 //! 严格键位文件直接引用Action，覆盖默认规则后统一编译。
 use crossterm::event::KeyEvent;
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 
 #[derive(Clone, Default)]
 /// 已在边界验证的用户键位输入；实际路由使用编译后的动作规则。

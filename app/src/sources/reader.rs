@@ -21,7 +21,7 @@ impl Reader {
     pub async fn install(
         application: &Application,
         settings: magumu_document_reader::Settings,
-    ) -> magumu_orchestration::Result<Option<Self>> {
+    ) -> magumu_run_controller::Result<Option<Self>> {
         if !settings.optional_formats {
             return Ok(None);
         }
@@ -49,7 +49,7 @@ impl Reader {
     pub async fn install_artifact(
         application: &Application,
         artifact: &crate::distribution::ModuleArtifact,
-    ) -> magumu_orchestration::Result<Self> {
+    ) -> magumu_run_controller::Result<Self> {
         let inputs = Value::Record {
             type_name: "documents.formats.inputs/v1".into(),
             fields: Default::default(),
@@ -226,6 +226,8 @@ impl Reader {
         Ok(())
     }
 }
-fn configuration(error: impl std::fmt::Display) -> magumu_orchestration::Error {
-    magumu_orchestration::Error::Configuration(error.to_string())
+fn configuration(
+    error: impl std::fmt::Display,
+) -> magumu_run_controller::Error {
+    magumu_run_controller::Error::Configuration(error.to_string())
 }

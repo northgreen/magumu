@@ -1,6 +1,10 @@
 //! 配色来源是独立core提供者；坏替换保留原主题，内容组件不获得控制入口
 use composition_compat::{ComponentValue, Effect, Object};
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, theme_provider},
@@ -32,9 +36,12 @@ async fn replacing_theme_data_changes_style_without_reexecuting_content_and_bad_
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
-            let client = start_in_application(
+            let magumu_run_controller::StartedSession {
+                client,
+                runtime: _runtime,
+            } = start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
                     Rc::new(DemoModel) as Rc<dyn Model>,

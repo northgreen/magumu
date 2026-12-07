@@ -1,9 +1,7 @@
 //! 随机身份与门控组合验证等待投影，快照始终保持原事实。
 use super::{metadata, tests::task, *};
-use magumu_orchestration::{
-    Agent, Interaction, InteractionKind, Run, RunState,
-};
-use magumu_orchestration::{ExecutionSubject, TaskMetadata};
+use magumu_session_api::{Agent, Interaction, InteractionKind, Run, RunState};
+use magumu_session_api::{ExecutionSubject, TaskMetadata};
 use proptest::prelude::*;
 
 fn queued(base: Id, with_metadata: bool) -> Snapshot {
@@ -75,9 +73,9 @@ proptest! {
     ) {
         let mut snapshot = queued(base, with_metadata);
         if let Some(meta) = snapshot.task_metadata.get_mut(&base) {
-            meta.reviews.push(magumu_orchestration::TaskReview {
+            meta.reviews.push(magumu_session_api::TaskReview {
                 automatic: false, reviewer: None, run: None, artifact: base,
-                verdict: magumu_orchestration::ReviewVerdict {
+                verdict: magumu_session_api::ReviewVerdict {
                     accepted: false, reason: format!("历史返工-{base}"),
                 },
             });
@@ -208,7 +206,7 @@ proptest! {
         snapshot.tasks.get_mut(&base).unwrap().state = TaskState::Blocked;
         let reason = format!("等待凭据-{base}");
         snapshot.task_metadata.get_mut(&base).unwrap().stop =
-            Some(magumu_orchestration::TaskStop {
+            Some(magumu_session_api::TaskStop {
                 blocked: true, reason: reason.clone(),
                 evidence: format!("输入缺失-{base}"), run: None, lease: 0,
             });
@@ -219,3 +217,4 @@ proptest! {
         prop_assert_eq!(&snapshot.tasks[&base].state, &TaskState::Blocked);
     }
 }
+use magumu_tasks::TaskSnapshotExt;

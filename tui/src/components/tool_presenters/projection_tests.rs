@@ -26,7 +26,7 @@ struct PreviousRequest {
     version: u32,
     mode: Mode,
     content_version: String,
-    execution: magumu_orchestration::ToolExecution1,
+    execution: magumu_session_api::ToolExecution1,
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn projection_preserves_binding_images_progress_and_all_error_labels() {
             retry_after_ms: Some(83),
         },
         Error::ModelTimeout {
-            phase: magumu_orchestration::ModelTimeoutPhase::ResponseBody,
+            phase: magumu_session_api::ModelTimeoutPhase::ResponseBody,
             timeout_ms: 42,
         },
     ] {
@@ -226,21 +226,24 @@ async fn new_error_kinds_never_reach_frozen_handlers_and_keep_neutral_labels() {
                 ToolPresenterClient::new(object.clone(), scope.context())
                     .unwrap();
             let root = tempfile::tempdir().unwrap();
-            let business = magumu_orchestration::start_in_application(
+            let magumu_run_controller::StartedSession {
+                client: business,
+                runtime: _runtime,
+            } = magumu_run_controller::start_in_application(
                 app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
+                magumu_run_controller::AgentSettings::demo(),
                 BTreeMap::from([(
                     "demo".into(),
-                    Rc::new(magumu_orchestration::DemoModel)
-                        as Rc<dyn magumu_orchestration::Model>,
+                    Rc::new(magumu_run_controller::DemoModel)
+                        as Rc<dyn magumu_run_controller::Model>,
                 )]),
-                magumu_orchestration::Tools::in_application(app.clone()),
-                magumu_orchestration::Journal::memory(),
+                magumu_run_controller::Tools::in_application(app.clone()),
+                magumu_run_controller::Journal::memory(),
                 Default::default(),
             )
             .unwrap();
             let agent = business
-                .command(magumu_orchestration::Command::CreateAgent {
+                .command(magumu_session_api::Command::CreateAgent {
                     name: root
                         .path()
                         .file_name()
@@ -281,7 +284,7 @@ async fn new_error_kinds_never_reach_frozen_handlers_and_keep_neutral_labels() {
                 .unwrap();
             assert_eq!(calls.get(), 1);
             for error in [
-                Error::Compute(magumu_orchestration::ComputeError::Busy),
+                Error::Compute(magumu_session_api::ComputeError::Busy),
                 Error::RequestInterrupted,
             ] {
                 let mut execution = source();

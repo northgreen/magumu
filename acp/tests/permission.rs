@@ -3,7 +3,7 @@ use acp::v1::schema::StopReason;
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
 mod common;
-use magumu_orchestration::*;
+use magumu_run_controller::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -37,7 +37,7 @@ async fn scenario(cancel: bool) {
     let _registrations = tools.builtins().unwrap();
     let model =
         Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-            ModelEvent::Call(magumu_orchestration::ToolCall {
+            ModelEvent::Call(magumu_run_controller::ToolCall {
                 id: "write".into(),
                 name: "fs.patch".into(),
                 arguments: serde_json::json!({
@@ -54,6 +54,7 @@ async fn scenario(cancel: bool) {
         Journal::memory(),
         Snapshot::default(),
     )
+    .map(|started| started.runtime)
     .unwrap();
     use tokio_util::compat::{
         TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt,

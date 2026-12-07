@@ -1,7 +1,7 @@
 //! 延迟剪贴板经真实core租约返回，旧revision必须拒绝；无平台程序依赖。
 use super::clipboard::invoke;
 use composition_compat::component_interface;
-use magumu_orchestration::Application;
+use composition_host::Application;
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::Notify;
 
@@ -52,7 +52,7 @@ async fn clipboard_read_and_write_failure_preserve_draft_and_visual_mode() {
                 let before = state.borrow_mut().pane().editor.text.clone();
                 let result = invoke(&app, &root.context(), &state, read).await;
                 assert!(
-                    matches!(result, Err(magumu_orchestration::Error::InvalidOutput(ref message))
+                    matches!(result, Err(magumu_session_api::Error::InvalidOutput(ref message))
                 if message.contains("BackendFailed"))
                 );
                 assert_eq!(state.borrow_mut().pane().editor.text, before);
@@ -214,7 +214,7 @@ async fn delayed_platform_paste_rejects_new_draft_revision() {
             let (result, ()) = tokio::join!(operation, edit);
             assert!(matches!(
                 result,
-                Err(magumu_orchestration::Error::InvalidTransition(_))
+                Err(magumu_session_api::Error::InvalidTransition(_))
             ));
             assert_eq!(state.borrow_mut().pane().editor.text, "new draft");
             root.close().await.unwrap();
@@ -279,7 +279,7 @@ async fn queued_clipboard_keeps_input_and_cancel_live_until_cleanup() {
                             &changes,
                             read,
                         ),
-                        Err(magumu_orchestration::Error::InvalidTransition(_))
+                        Err(magumu_session_api::Error::InvalidTransition(_))
                     ));
                     // The provider is still suspended while real key routing runs.
                     tokio::time::timeout(

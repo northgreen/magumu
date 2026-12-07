@@ -1,6 +1,6 @@
 //! 只接收调用者自己的编码字节，写入自己的Buffer；绝不提供按引用读私有Store接口。
 use super::*;
-use magumu_orchestration::{AttachmentStore, ContentBlock, ImageRef};
+use magumu_session_api::{AttachmentStore, ContentBlock, ImageRef};
 
 /// 受管导入与图片正文提交；与Desktop共享owner、候选发布屏障及Buffer版本。
 pub struct ImageImport {
@@ -25,7 +25,7 @@ impl ImageImport {
         source: String,
     ) -> Result<(u64, ImageRef)> {
         if caller.is_cleanup()
-            || bytes.len() > magumu_orchestration::attachments::MAX_IMAGE_BYTES
+            || bytes.len() > magumu_session_api::attachments::MAX_IMAGE_BYTES
         {
             return Err(foreign("图片导入状态或字节预算无效"));
         }

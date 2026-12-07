@@ -37,11 +37,11 @@ fn assert_accepts(schema: &CompiledDefinition, value: &Value) -> Config {
 #[test]
 fn adapter_cache_schema_uses_real_defaults_and_enum_encoding() {
     let schema =
-        Definition::typed::<magumu_orchestration::PromptCacheConfig>("cache")
+        Definition::typed::<magumu_run_controller::PromptCacheConfig>("cache")
             .unwrap()
             .compile()
             .unwrap();
-    let config: magumu_orchestration::PromptCacheConfig =
+    let config: magumu_run_controller::PromptCacheConfig =
         schema.decode(json!({})).unwrap();
     assert_eq!(serde_json::to_value(config.retention).unwrap(), "long");
     assert_eq!(serde_json::to_value(config.key_mode).unwrap(), "auto");

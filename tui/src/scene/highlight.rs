@@ -2,7 +2,7 @@
 use super::{invalid, valid_name};
 mod capability;
 pub use capability::{ColorMode, TerminalColors};
-use magumu_orchestration::Result;
+use magumu_session_api::Result;
 use ratatui::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 use std::{

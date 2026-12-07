@@ -2,8 +2,12 @@
 use composition_compat::{
     ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface,
 };
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -38,7 +42,7 @@ impl DelayedTokens {
         _context: GuestContext,
         _request: ModelRequest,
         _observer: ObjectRef<
-            magumu_orchestration::components::model::ModelObserver,
+            magumu_run_controller::components::model::ModelObserver,
         >,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         self.generated.set(self.generated.get() + 1);
@@ -70,7 +74,7 @@ impl Fixture {
             generated: generated.clone(),
         });
         let contract =
-            magumu_orchestration::components::model::contract("test");
+            magumu_run_controller::components::model::contract("test");
         let identity = contract.interface.clone();
         app.provide(contract, move |owner, executor| {
             let service = service.clone();
@@ -81,9 +85,12 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let mut config = magumu_orchestration::AgentSettings::demo();
+        let mut config = magumu_run_controller::AgentSettings::demo();
         config.context_limit = 300_000;
-        let client = start_in_application(
+        let magumu_run_controller::StartedSession {
+            client,
+            runtime: _runtime,
+        } = start_in_application(
             app.clone(),
             config,
             BTreeMap::from([(

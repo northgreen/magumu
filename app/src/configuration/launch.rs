@@ -1,6 +1,6 @@
 //! CLI 启动与日志设置的所有者；独立声明不扩张 version2 配置文件。
 use composition_config::JsonSchema;
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, str::FromStr};
 

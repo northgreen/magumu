@@ -1,5 +1,9 @@
 //! 独立进程的Rust requested-live计数；不把RSS或累计申请当作存活内存
-use magumu_orchestration::*;
+use composition_host::Application;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -66,15 +70,12 @@ async fn append_requested_live_curve() {
         .run_until(async {
             let baseline = live();
             let app = Application::new();
-            let client = start_in_application(
-                app.clone(),
-                magumu_orchestration::AgentSettings::demo(),
-                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-                Tools::in_application(app.clone()),
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
+            magumu_run_controller::AgentSettings::demo(),
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+            Tools::in_application(app.clone()),
+            Journal::memory(),
+            Snapshot::default(),).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let agent = client
                 .command(Command::CreateAgent {
@@ -99,7 +100,7 @@ async fn append_requested_live_curve() {
                     id: 500,
                     agent,
                     task: 501,
-                    subject: magumu_orchestration::ExecutionSubject::Task(501),
+                    subject: magumu_session_api::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),

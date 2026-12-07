@@ -12,7 +12,7 @@
 :END:
 | 层                | 位置                                                                            | 版本载体                                       |
 |-------------------+---------------------------------------------------------------------------------+------------------------------------------------|
-| 应用业务 wire DTO | =orchestration/src/protocol/=                                                   | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
+| 应用会话 wire DTO | =session-api/src/protocol/= | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
 | 最小内核合同      | =agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs=、=model.rs= | =agent.kernel.*= 身份与接口指纹                |
 | 组件接口          | =#[component_interface]=                                                        | =version= 与契约指纹                           |
 | 原生 ABI          | =compat-native/=                                                                | MessagePack ABI 版本、模块接口 major           |
@@ -26,8 +26,9 @@
 :PROPERTIES:
 :CUSTOM_ID: agent-wire-dto
 :END:
-应用业务声明位于 =orchestration/src/protocol/records.rs=、=variants.rs= 和 =fields.rs=。
-源码包为 =magumu_orchestration=；现有 =agent.*= 与 =api.*= 身份保持原合同：
+应用会话声明位于 =session-api/src/protocol/records.rs=、=variants.rs= 和 =fields.rs=。
+源码包为 =magumu_session_api=；公开 Error 与受管 Client 同属该包，运行私有句柄归 run-controller。
+现有 =agent.*= 与 =api.*= 身份保持原合同：
 
 #+begin_src rust
 wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, {
@@ -53,11 +54,12 @@ wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, 
 测试：
 
 #+begin_src sh
-cargo test -p magumu_orchestration --test typed_protocol
-cargo test -p magumu_orchestration --test page_wire
-cargo test -p magumu_orchestration --test model_metadata_protocol
-cargo test -p magumu_orchestration --test snapshot_reader
-cargo test -p magumu_orchestration --test evolution
+cargo test -p magumu_session_api
+cargo test -p magumu_run_controller --test typed_protocol
+cargo test -p magumu_run_controller --test page_wire
+cargo test -p magumu_run_controller --test model_metadata_protocol
+cargo test -p magumu_run_controller --test snapshot_reader
+cargo test -p magumu_run_controller --test evolution
 #+end_src
 
 这些测试核对 =agent.command/v9=、=agent.snapshot/v6= 等类型名、字段 Shape、

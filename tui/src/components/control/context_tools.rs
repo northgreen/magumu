@@ -1,13 +1,13 @@
 //! 用户ctx命令转交私有组件；JSON为工具输入边缘，界面保持字面展示。
 use super::*;
 use composition_compat::Data;
-use magumu_orchestration::components::context_tools::{
+use magumu_session_api::components::context_tools::{
     ContextToolsClient, INTERFACE,
 };
 
 fn parse(
     text: &str,
-) -> magumu_orchestration::Result<(String, serde_json::Value)> {
+) -> magumu_session_api::Result<(String, serde_json::Value)> {
     let text = text.trim_start();
     let tail = text.strip_prefix("/ctx ").ok_or_else(usage)?.trim_start();
     let split = tail.find(char::is_whitespace).ok_or_else(usage)?;
@@ -16,7 +16,7 @@ fn parse(
         return Err(usage());
     }
     let value = composition_config::strict::parse(tail[split..].trim())
-        .map_err(magumu_orchestration::Error::from)?;
+        .map_err(magumu_session_api::Error::from)?;
     if !value.is_object() {
         return Err(usage());
     }
@@ -31,7 +31,7 @@ fn usage() -> Error {
 pub(super) async fn execute(
     control: &Control,
     request: CommandInput,
-) -> magumu_orchestration::Result<InputReply> {
+) -> magumu_session_api::Result<InputReply> {
     let (tool, arguments) = parse(&request.text)?;
     let agent = request
         .agent

@@ -4,8 +4,9 @@ use composition_compat::{
     ComponentValue, Contract, Effect, ExportObject, GuestContext, Object,
     ObjectRef, TypedEffect, Value as Wire, component_interface,
 };
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyModifiers};
-use magumu_orchestration::{Application, Error, Result};
+use magumu_session_api::{Error, Result};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
@@ -327,7 +328,7 @@ mod contract_tests {
                             let output = Execution::Builtin(Box::new(
                                 super::super::desktop::InputReply {
                                     command: Some(
-                                        magumu_orchestration::Command::CreateTask {
+                                        magumu_session_api::Command::CreateTask {
                                             title: "forged".into(),
                                             acceptance: "forged".into(),
                                             parent: None,
@@ -521,7 +522,7 @@ pub struct Invocation {
     /// 原内容身份
     pub buffer: Option<u64>,
     /// 原关联agent身份
-    pub agent: Option<magumu_orchestration::Id>,
+    pub agent: Option<magumu_session_api::Id>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
@@ -555,7 +556,7 @@ mod execution_layout_tests {
         );
         assert_eq!(plain_types, boxed_types);
         let value = Execution::Builtin(Box::new(InputReply {
-            command: Some(magumu_orchestration::Command::CancelCurrent {
+            command: Some(magumu_session_api::Command::CancelCurrent {
                 agent: 7,
             }),
             auto_assign: Some(11),
@@ -569,7 +570,7 @@ mod execution_layout_tests {
         };
         assert!(matches!(
             reply.command,
-            Some(magumu_orchestration::Command::CancelCurrent { agent: 7 })
+            Some(magumu_session_api::Command::CancelCurrent { agent: 7 })
         ));
         assert_eq!(reply.auto_assign, Some(11));
         assert!(reply.quitting);

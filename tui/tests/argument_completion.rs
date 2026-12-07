@@ -1,6 +1,10 @@
 //! 真实core组件链的参数补全：只改局部文本，不创建任务或执行handler
+use composition_host::Application;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use magumu_orchestration::*;
+use magumu_run_controller::{
+    DemoModel, Journal, Model, Tools, start_in_application,
+};
+use magumu_session_api::*;
 use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
@@ -16,9 +20,12 @@ async fn setup() -> (Application, Client, DesktopSession, tempfile::TempDir) {
         ("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>),
         ("unused".into(), Rc::new(DemoModel) as Rc<dyn Model>),
     ]);
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         models,
         Tools::in_application(app.clone()),
         Journal::memory(),

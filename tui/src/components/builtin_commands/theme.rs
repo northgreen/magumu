@@ -2,7 +2,7 @@
 use super::registry;
 use crate::components::appearance::{ThemeManagerClient, ThemeStatus};
 use composition_compat::component_interface;
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 
 pub(super) struct ThemeCompleter {
     pub theme: ThemeManagerClient,

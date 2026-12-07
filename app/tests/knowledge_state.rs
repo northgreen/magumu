@@ -1,5 +1,6 @@
 //! 实际宿主路径合同：仓库共享事实，独立state，不因配置位置变化迁移历史。
 use magumu::{knowledge, sources::UserDirectories};
+use magumu_context::ProjectIdentityExt;
 use std::path::{Path, PathBuf};
 fn directories(root: &Path) -> UserDirectories {
     UserDirectories {
@@ -69,8 +70,8 @@ fn jj_repository_pointer_shares_one_state_database_without_sharing_workspace_pat
     let second_db = knowledge::open(&dirs, &second, false).unwrap();
     assert_eq!(databases(temporary.path()).len(), 1);
     assert_ne!(
-        magumu_orchestration::ProjectIdentity::workspace(&first),
-        magumu_orchestration::ProjectIdentity::workspace(&second)
+        magumu_run_controller::ProjectIdentity::workspace(&first),
+        magumu_run_controller::ProjectIdentity::workspace(&second)
     );
     drop((first_db, second_db));
 }
@@ -124,8 +125,8 @@ fn real_git_linked_worktrees_resolve_one_common_repository_database() {
     let linked_db = knowledge::open(&dirs, &second, false).unwrap();
     assert_eq!(databases(temporary.path()).len(), 1);
     assert_ne!(
-        magumu_orchestration::ProjectIdentity::workspace(&first),
-        magumu_orchestration::ProjectIdentity::workspace(&second)
+        magumu_run_controller::ProjectIdentity::workspace(&first),
+        magumu_run_controller::ProjectIdentity::workspace(&second)
     );
     drop((first_db, linked_db));
 }

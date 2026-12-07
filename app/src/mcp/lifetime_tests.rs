@@ -19,7 +19,7 @@ impl Fake {
     pub async fn request(
         &self,
         request: Request,
-    ) -> composition_compat::Result<magumu_orchestration::Result<Response>>
+    ) -> composition_compat::Result<magumu_run_controller::Result<Response>>
     {
         match request {
             Request::Pump | Request::AuditPump => {

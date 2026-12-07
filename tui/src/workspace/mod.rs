@@ -13,7 +13,7 @@ use crate::{
     state::{Pane, Ui, View},
 };
 use crate::{render::content::ContentItem, scene::text::Line};
-use magumu_orchestration::{Error, Id, Result};
+use magumu_session_api::{Error, Id, Result};
 
 #[derive(
     Clone,

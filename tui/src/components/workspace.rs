@@ -2,7 +2,8 @@
 #[cfg(test)]
 use composition_compat::{Contract, ExportObject};
 use composition_compat::{GuestContext, component_interface};
-use magumu_orchestration::{Application, Error, Result};
+use composition_host::Application;
+use magumu_session_api::{Error, Result};
 #[derive(composition_host::Component)]
 #[component(initialize=initialize_workspace)]
 struct DefaultWorkspace {

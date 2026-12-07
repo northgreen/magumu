@@ -1,6 +1,6 @@
 //! app唯一附件存储与受管工具工厂的装配。
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
-use magumu_orchestration::{Application, AttachmentStore, Error, Result};
+use magumu_run_controller::{Application, AttachmentStore, Error, Result};
 use magumu_tools_provider::{hosting::Factory, runtime};
 use std::rc::Rc;
 

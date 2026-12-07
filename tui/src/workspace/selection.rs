@@ -3,7 +3,7 @@ use crate::{
     Ui,
     framework::{OutputMode, SourcePoint, WindowId},
 };
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use std::hash::{Hash, Hasher};
 use unicode_segmentation::UnicodeSegmentation;
 mod clipboard;

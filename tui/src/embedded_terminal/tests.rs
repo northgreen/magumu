@@ -7,12 +7,19 @@ async fn core_component_input_paint_disable_and_close() {
 }
 async fn core_scenario() {
     use crate::components::{DesktopSession, desktop::InputAction};
-    use magumu_orchestration::*;
+    use composition_host::Application;
+    use magumu_run_controller::{
+        DemoModel, Journal, Model, Tools, start_in_application,
+    };
+    use magumu_session_api::*;
     use std::{collections::BTreeMap, rc::Rc};
     let app = Application::new();
-    let client = start_in_application(
+    let magumu_run_controller::StartedSession {
+        client,
+        runtime: _runtime,
+    } = start_in_application(
         app.clone(),
-        magumu_orchestration::AgentSettings::demo(),
+        magumu_run_controller::AgentSettings::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
         Tools::in_application(app.clone()),
         Journal::memory(),

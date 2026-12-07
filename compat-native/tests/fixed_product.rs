@@ -34,7 +34,7 @@ fn consume_official_presenter() {
     for forbidden in [
         "magumu_tool_presenter::",
         "magumu_tui::",
-        "magumu_orchestration::",
+        "magumu_run_controller::",
     ] {
         assert!(
             !symbols.contains(forbidden),
@@ -42,7 +42,8 @@ fn consume_official_presenter() {
         );
     }
     println!(
-        "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_orchestration symbols"
+        "HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/\
+         magumu_run_controller symbols"
     );
     // 正式模式直接晚编译工作区模块包，完整源树由其 manifest 声明。
     let path = fixture.build("official_presenter", "", true);

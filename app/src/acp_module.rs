@@ -1,6 +1,6 @@
 //! ACP官方发布物薄接线；只在应用层发现清单，定位过程不执行模块。
 use crate::distribution::Installation;
-use magumu_orchestration::{Error, Result};
+use magumu_run_controller::{Error, Result};
 
 /// 从真实宿主代次的官方清单取得ACP路径和SHA-256，保留发布错误分类。
 pub fn official() -> Result<magumu_acp::ModuleLocation> {

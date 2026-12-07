@@ -7,7 +7,7 @@ use composition_compat::{
 };
 use composition_host::{Application, Component};
 use magumu_i18n::{Argument, Locale, Message};
-use magumu_orchestration::{Error, Result};
+use magumu_session_api::{Error, Result};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Component)]
