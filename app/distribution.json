@@ -20,31 +20,31 @@
     },
     {
       "name": "magumu_tool_presenter_module", "role": "tool-presenter",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_theme_module", "role": "themes",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_syntax_module", "role": "syntax",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_vcs_module", "role": "vcs",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_mcp_module", "role": "mcp",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_acp_module", "role": "acp",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     },
     {
       "name": "magumu_document_formats_module", "role": "document-reader",
-      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
     }
   ],
   "module_manifests": [

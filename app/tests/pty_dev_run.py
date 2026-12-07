@@ -36,7 +36,11 @@ def main():
             "TERM": "xterm-256color",
         }
         environment.pop("MAGUMU_CONFIG", None)
-        for flags in ("", "--all"):
+        for flags, choice, expected in (
+            ("", None, "项目：受限"),
+            ("--all", None, "项目：受限"),
+            ("--all", "1", "项目：仅本次信任"),
+        ):
             wrapper = temporary / "run"
             wrapper.write_text(
                 '#!/bin/sh\nexec "'
@@ -50,12 +54,11 @@ def main():
                 wrapper,
                 project,
                 environment,
+                choice=choice,
+                expected=expected,
                 startup_timeout=60,
-                extra=(
-                    "--restrict-project",
-                    "--config",
-                    str(configuration),
-                ),
+                extra=("--config", str(configuration))
+                + (() if choice else ("--restrict-project",)),
             )
             plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
             stage = re.search("临时装配：([^\\r\\n]+)".encode(), plain)[1]
@@ -64,6 +67,7 @@ def main():
                 "PASS: dev-run",
                 flags or "minimal",
                 "business TUI / foreground input / clean exit / cleanup",
+                expected,
             )
         configured = json.loads(configuration.read_text())
         configured["mcp"] = {"servers": {"local": {

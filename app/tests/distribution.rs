@@ -7,6 +7,79 @@ use std::{
     process::Command,
 };
 
+#[test]
+fn official_component_inventory_matches_current_factory_interface() {
+    use composition_compat::{
+        ExportObject, portable::factory::ComponentModule,
+    };
+    let document: Value =
+        serde_json::from_str(include_str!("../distribution.json")).unwrap();
+    let expected = ComponentModule::interface_id();
+    let modules = document["modules"].as_array().unwrap();
+    // 七个官方组件共用同一工厂导出器；语言后端保留独立接口。
+    let mut checked = 0;
+    for module in modules {
+        let interface: composition_compat::InterfaceId =
+            serde_json::from_value(module["interface"].clone()).unwrap();
+        if interface.namespace != expected.namespace
+            || interface.name != expected.name
+        {
+            continue;
+        }
+        assert_eq!(interface, expected, "{}", module["name"]);
+        checked += 1;
+    }
+    assert_eq!(checked, 7);
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "需先重建官方模块并设置 MAGUMU_TEST_RELEASE 指向真实装配"]
+async fn real_official_component_contracts_and_business_probes() {
+    use composition_compat::{
+        ExportObject, portable::factory::ComponentModule,
+    };
+    let release = std::env::var_os("MAGUMU_TEST_RELEASE")
+        .expect("请指定已重建官方模块的真实装配目录");
+    let executable = Path::new(&release)
+        .join(format!("magumu{}", std::env::consts::EXE_SUFFIX));
+    let installation = Installation::from_executable(&executable).unwrap();
+    let expected = ComponentModule::contract();
+    let mut checked = 0;
+    for name in installation.module_names() {
+        let artifact = installation.module(name).unwrap();
+        if artifact.interface().name != expected.interface.name {
+            continue;
+        }
+        // SAFETY: 验收目录由调用者指定，加载器先核对冻结映像摘要。
+        let library = unsafe { artifact.open().await }.unwrap();
+        assert_eq!(
+            library.contract().fingerprint().unwrap(),
+            expected.fingerprint().unwrap(),
+            "{name}",
+        );
+        library.drain().await.unwrap();
+        drop(library);
+        checked += 1;
+    }
+    composition_native::NativeLibrary::finish_retired()
+        .await
+        .unwrap();
+    assert_eq!(checked, 7, "验收需包含全部官方组件");
+    // 此命令真实激活主题、语法、VCS、文档四组件，并执行业务及退役探测。
+    let output = Command::new(executable)
+        .args(["modules", "verify"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["modules"].as_array().unwrap().len(), 8);
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     executable: PathBuf,
