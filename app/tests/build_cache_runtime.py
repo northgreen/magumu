@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from distribution_build import build
@@ -51,13 +52,18 @@ def replace_source(root, marker):
     os.utime(source, (1_000_000, 1_000_000))
 
 
-def check(root, target, marker, warm=False, unchanged_other=False):
+def check(
+    root, target, marker, warm=False, unchanged_other=False,
+    unchanged_main=False,
+):
     """运行真实二进制，热构建额外断言入口mtime保持原值。"""
     source = root / "src/main.rs"
     before = source.stat().st_mtime_ns
     other = root / "other/src/main.rs"
     other_before = other.stat().st_mtime_ns
+    started = time.perf_counter()
     build(root, "dev")
+    elapsed = time.perf_counter() - started
     suffix = ".exe" if os.name == "nt" else ""
     actual = subprocess.check_output(
         [str(target / "debug" / ("path_probe" + suffix))], text=True
@@ -67,10 +73,35 @@ def check(root, target, marker, warm=False, unchanged_other=False):
         [str(target / "debug" / ("side_probe" + suffix))], text=True
     ).strip()
     assert side == "side", side
-    if warm:
+    if warm or unchanged_main:
         assert source.stat().st_mtime_ns == before
     if warm or unchanged_other:
         assert other.stat().st_mtime_ns == other_before
+    print(
+        f"build {root.name}: {elapsed:.3f}s, warm={warm}", flush=True,
+    )
+
+
+def check_external_package(root, target, marker, external_marker):
+    """外部Cargo只改一个包时，纠正该包并保留旁包的入口时间。"""
+    replace_source(root, external_marker)
+    (root / "src/main.rs").touch()
+    subprocess.run(
+        ["cargo", "build", "--offline", "-p", "path_probe"],
+        cwd=root, check=True,
+    )
+    # 同路径恢复原内容和旧mtime，包摘要相同仍须纠正外部编出的二进制。
+    replace_source(root, marker)
+    check(root, target, marker, unchanged_other=True)
+    check(root, target, marker, warm=True)
+
+    # 仅检查旁包也会改动产物，主包入口应继续保持热缓存状态。
+    subprocess.run(
+        ["cargo", "check", "--offline", "-p", "side_probe"],
+        cwd=root, check=True,
+    )
+    check(root, target, marker, unchanged_main=True)
+    check(root, target, marker, warm=True)
 
 
 def check_shared_configuration(root, target, marker):
@@ -92,7 +123,7 @@ def main():
         base = Path(raw)
         target = base / "target"
         roots = [base / "a", base / "b"]
-        markers = [os.urandom(8).hex() for _ in range(4)]
+        markers = [os.urandom(8).hex() for _ in range(5)]
         previous = os.environ.get("CARGO_TARGET_DIR")
         os.environ["CARGO_TARGET_DIR"] = str(target)
         try:
@@ -106,6 +137,9 @@ def main():
             check(roots[0], target, markers[2], unchanged_other=True)
             check(roots[0], target, markers[2], warm=True)
             check_shared_configuration(roots[0], target, markers[2])
+            check_external_package(
+                roots[0], target, markers[2], markers[4],
+            )
             replace_source(roots[1], markers[3])
             (roots[1] / "src/main.rs").touch()
             subprocess.run(

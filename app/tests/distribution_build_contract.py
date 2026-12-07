@@ -449,7 +449,7 @@ class FreshnessContract(unittest.TestCase):
             source = directory / "main.rs"
             source.write_text(name)
             packages.append({
-                "source": None, "manifest_path": str(manifest),
+                "name": name, "source": None, "manifest_path": str(manifest),
                 "targets": [{"name": name, "src_path": str(source)}],
             })
         return {"packages": packages}
@@ -466,7 +466,7 @@ class FreshnessContract(unittest.TestCase):
             source.write_text("edited with old mtime")
             os.utime(source, ns=(before, before))
             self.assertEqual(state.refresh_roots(), [source])
-            self.assertEqual(state.snapshot()["format"], 2)
+            self.assertEqual(state.snapshot()["format"], 3)
             (root / "a/new-input.txt").write_text("added")
             self.assertEqual(state.refresh_roots(), [source])
             source.unlink()
@@ -489,13 +489,17 @@ class FreshnessContract(unittest.TestCase):
                 self.assertEqual(state.refresh_roots(), expected, relative)
             state.save()
             expanded = copy.deepcopy(metadata)
-            expanded["packages"] += self.local_packages(root, ("c",))["packages"]
+            expanded["packages"] += self.local_packages(
+                root, ("c",),
+            )["packages"]
             added = BuildFreshness(root, "debug", expanded)
-            self.assertEqual(added.refresh_roots(), [*expected, root / "c/main.rs"])
+            self.assertEqual(
+                added.refresh_roots(), [*expected, root / "c/main.rs"],
+            )
             added.save()
             self.assertEqual(state.refresh_roots(), expected)
 
-    def test_unknown_external_input_and_artifact_changes_select_all_roots(self):
+    def test_external_inputs_refresh_all_and_artifacts_refresh_owner(self):
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
             root = base / "workspace"
@@ -511,7 +515,7 @@ class FreshnessContract(unittest.TestCase):
             self.assertEqual(state.refresh_roots(), expected)
             state.save()
             (state.artifacts / "a").write_text("external Cargo output")
-            self.assertEqual(state.refresh_roots(), expected)
+            self.assertEqual(state.refresh_roots(), [root / "a/main.rs"])
             state.save()
             other = base / "other"
             other_metadata = self.local_packages(other)
@@ -552,6 +556,60 @@ class FreshnessContract(unittest.TestCase):
             self.assertEqual(hashed.count(source), 1)
             self.assertNotIn(incremental / "cache.d", hashed)
 
+    def test_generated_artifact_paths_refresh_only_their_owner(self):
+        """生成包名与产物变体，逐项覆盖平台命名和Cargo目录布局。"""
+        rng = random.Random(20261207)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            names = tuple("pkg-" + rng.randbytes(8).hex() for _ in range(3))
+            metadata = self.local_packages(root, names)
+            state = BuildFreshness(root, "debug", metadata)
+            for package in metadata["packages"]:
+                name = package["name"]
+                normalized = name.replace("-", "_")
+                token = rng.randbytes(8).hex()
+                relatives = [
+                    normalized, normalized + ".exe",
+                    f"deps/{normalized}-{token}.d",
+                    f"deps/lib{normalized}-{token}.rlib",
+                    f"deps/lib{normalized}-{token}.rmeta",
+                    f"examples/lib{normalized}-{token}.so",
+                    f"examples/lib{normalized}.dylib",
+                    f"examples/{normalized}.dll",
+                    f".fingerprint/{name}-{token}/lib-{normalized}.json",
+                    f"build/{name}-{token}/out/generated.rs",
+                ]
+                expected = [Path(package["targets"][0]["src_path"])]
+                for relative in relatives:
+                    with self.subTest(relative=relative):
+                        state.save()
+                        artifact = state.artifacts / relative
+                        artifact.parent.mkdir(parents=True, exist_ok=True)
+                        if artifact.suffix == ".d":
+                            artifact.write_text(f"{normalized}: \n")
+                        else:
+                            artifact.write_bytes(rng.randbytes(32))
+                        self.assertEqual(state.refresh_roots(), expected)
+                        state.save()
+                        artifact.unlink()
+                        self.assertEqual(state.refresh_roots(), expected)
+            state.save()
+            external = state.artifacts / "deps" / (
+                "libexternal_" + rng.randbytes(8).hex() + ".rlib"
+            )
+            external.write_bytes(rng.randbytes(32))
+            self.assertEqual(state.refresh_roots(), [])
+            external.unlink()
+            self.assertEqual(state.refresh_roots(), [])
+            old = state.previous_snapshot()
+            old["format"] = 2
+            state.marker.write_text(json.dumps(old))
+            self.assertEqual(
+                state.refresh_roots(),
+                sorted(Path(p["targets"][0]["src_path"])
+                       for p in metadata["packages"]),
+            )
+
     def test_cached_and_generated_inputs_use_cargo_identity_and_stat(self):
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
@@ -567,7 +625,7 @@ class FreshnessContract(unittest.TestCase):
                 base / "external-include.txt",
                 cargo_home / "registry/src/dependency/src/lib.rs",
                 cargo_home / "git/checkouts/dependency/src/lib.rs",
-                artifacts / "build/generated.rs",
+                artifacts / "build/host-0123456789abcdef/out/generated.rs",
             ]
             for path in paths:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -576,6 +634,7 @@ class FreshnessContract(unittest.TestCase):
             metadata = {
                 "target_directory": str(target),
                 "packages": [{
+                    "name": "host",
                     "source": None,
                     "manifest_path": str(paths[1].parent / "Cargo.toml"),
                     "targets": [{"name": "host"}],
@@ -596,8 +655,9 @@ class FreshnessContract(unittest.TestCase):
                     snapshot = state.snapshot()
                 self.assertEqual(set(hashed), set(paths[:3]))
                 self.assertIn(
-                    "build/generated.rs",
-                    [entry[0] for entry in snapshot["artifacts"]],
+                    "build/host-0123456789abcdef/out/generated.rs",
+                    [entry[0] for entries in snapshot["artifacts"].values()
+                     for entry in entries],
                 )
 
     def test_shared_profile_lock_excludes_another_process(self):
@@ -661,7 +721,11 @@ with state.lock():
             depfile.write_text("host: " + escaped + "\n")
             self.assertEqual(dep_inputs(depfile), [included])
             metadata = {
-                "packages": [{"source": None, "targets": [{"name": "host"}]}],
+                "packages": [{
+                    "name": "host", "source": None,
+                    "manifest_path": str(root / "Cargo.toml"),
+                    "targets": [{"name": "host"}],
+                }],
                 "target_directory": str(target),
             }
             state = BuildFreshness(root, "debug", metadata)
@@ -694,8 +758,13 @@ with state.lock():
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             for package in metadata["packages"]:
+                directory = root / package["name"]
+                directory.mkdir()
+                manifest = directory / "Cargo.toml"
+                manifest.write_text(package["name"])
+                package["manifest_path"] = str(manifest)
                 for target in package["targets"]:
-                    source = root / (target["name"] + ".rs")
+                    source = directory / (target["name"] + ".rs")
                     source.write_text(target["name"])
                     target["src_path"] = str(source)
             with (

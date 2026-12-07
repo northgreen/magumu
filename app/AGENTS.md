@@ -22,11 +22,13 @@ Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 按真实Cargo metadata校验包、目标及crate-type，拒绝未知字段、重复目标、
 缺失、歧义和种类错配；二进制唯一绑定bin，模块唯一绑定lib或example。
 同种类目标按metadata核对精确选择集合后合批构建，避免交叉选择额外目标。
-共享target按profile记录源码内容摘要和产物状态；记录匹配时复用Cargo增量，
-工作区切换、源码内容或外部构建改变产物时刷新本地包入口并重新记录。
+共享target按profile记录源码内容摘要和按本地包归属的产物状态。
+同工作区、共享输入及包集合一致时，仅刷新源码或本包产物变化的入口；
+外部依赖的产物变体交给Cargo核验。工作区切换或共享身份变化刷新全部入口。
+外部Cargo编译后同路径恢复旧源码时，仍由本包产物变化触发纠正。
 脚本构建按共享target/profile互斥；装配期间的直接Cargo调用须串行安排。
 真实缓存回归：`python3 app/tests/build_cache_runtime.py`，覆盖旧mtime回切、
-回拨时间戳修改、外部Cargo写入纠正和热构建入口mtime保持。
+回拨时间戳修改、外部Cargo单包纠正、同路径源码恢复及热构建入口mtime保持。
 
 MCP、VCS和文档格式业务库为rlib，同包module.rs通过独立cdylib example
 导出magumu_mcp_module、magumu_vcs_module和magumu_document_formats_module。

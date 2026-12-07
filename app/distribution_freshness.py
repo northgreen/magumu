@@ -91,6 +91,17 @@ class BuildFreshness:
             if package.get("source") is None
             for target in package.get("targets", [])
         }
+        self.artifact_packages = {}
+        for package in metadata["packages"]:
+            if package.get("source") is not None:
+                continue
+            owner = str(Path(package["manifest_path"]).resolve().parent)
+            names = {package["name"], *(
+                target["name"] for target in package.get("targets", [])
+            )}
+            for name in names:
+                normalized = name.replace("-", "_")
+                self.artifact_packages.setdefault(normalized, set()).add(owner)
         self.input_prefixes = tuple(
             str(path) + os.sep for path in [self.root, *self.packages]
         )
@@ -146,17 +157,21 @@ class BuildFreshness:
             "timings", "incremental",
         )]
         artifacts = list(tree_files(self.artifacts, excluded))
-        signature = []
+        signature = {str(path): [] for path in self.packages}
         inputs = list(tree_files(self.root, [self.target]))
         for package in self.packages:
             if not package.is_relative_to(self.root):
                 inputs.extend(tree_files(package, [self.target]))
         for path in artifacts:
-            stat = path.stat()
-            signature.append([
-                str(path.relative_to(self.artifacts)), stat.st_size,
-                stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino,
-            ])
+            owners = self.artifact_owners(path)
+            if owners:
+                stat = path.stat()
+                entry = [
+                    str(path.relative_to(self.artifacts)), stat.st_size,
+                    stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino,
+                ]
+                for owner in owners:
+                    signature[owner].append(entry)
             stem = re.sub(r"-[0-9a-f]{16}$", "", path.stem)
             stem = stem.replace("-", "_")
             if path.suffix == ".d" and stem in self.local_targets:
@@ -166,10 +181,26 @@ class BuildFreshness:
                 )
         global_digest, package_digests = self.input_digests(inputs)
         return {
-            "format": 2, "root": str(self.root),
+            "format": 3, "root": str(self.root),
             "global": global_digest, "packages": package_digests,
             "artifacts": signature,
         }
+
+    def artifact_owners(self, path):
+        """按Cargo目标和包名归属产物，外部依赖变体由Cargo自行核验。"""
+        relative = path.relative_to(self.artifacts)
+        if relative.parts[0] in {".fingerprint", "build"}:
+            if len(relative.parts) < 3:
+                return set()
+            name = relative.parts[1]
+        else:
+            name = path.stem
+        name = re.sub(r"-[0-9a-f]{16}$", "", name).replace("-", "_")
+        owners = set(self.artifact_packages.get(name, ()))
+        # Rust库的lib前缀与同名可执行目标都可能出现，保留所有候选所有者。
+        if name.startswith("lib"):
+            owners.update(self.artifact_packages.get(name[3:], ()))
+        return owners
 
     def input_digests(self, inputs):
         global_inputs = []
@@ -202,28 +233,37 @@ class BuildFreshness:
         return directory
 
     def refresh_roots(self):
-        """仅同工作树、同产物且共享输入相同时，收窄到内容变化的包。"""
+        """共享身份一致时，只刷新源码或本包产物发生变化的入口。"""
         current = self.snapshot()
         previous = self.previous_snapshot()
         stable = (
             isinstance(previous, dict)
             and all(previous.get(key) == current[key] for key in (
-                "format", "root", "global", "artifacts",
+                "format", "root", "global",
             ))
             and isinstance(previous.get("packages"), dict)
             and previous["packages"].keys() == current["packages"].keys()
+            and isinstance(previous.get("artifacts"), dict)
+            and previous["artifacts"].keys() == current["artifacts"].keys()
         )
-        changed = None if not stable else {
-            package for package, digest in current["packages"].items()
-            if previous["packages"][package] != digest
-        }
+        changed = None
+        if isinstance(previous, dict) and stable:
+            changed = {
+                package for package, digest in current["packages"].items()
+                if previous["packages"][package] != digest
+                or (
+                    previous["artifacts"][package]
+                    != current["artifacts"][package]
+                )
+            }
         return sorted({
             Path(target["src_path"])
             for package in self.metadata["packages"]
             if package.get("source") is None
             and (changed is None or (
                 "manifest_path" in package
-                and str(Path(package["manifest_path"]).resolve().parent) in changed
+                and str(Path(package["manifest_path"]).resolve().parent)
+                in changed
             ))
             for target in package.get("targets", [])
             if "src_path" in target
