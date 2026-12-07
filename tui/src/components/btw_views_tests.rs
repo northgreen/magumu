@@ -65,6 +65,7 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
             );
             let run = client.command(reply.command.unwrap()).await.unwrap();
             let snapshot = client.snapshot().await.unwrap();
+            let branch_session = snapshot.subagents[&run].agent.session;
             let session = snapshot.agents[&agent].session;
             let messages = snapshot.sessions[&session].messages.clone();
             desktop.apply_prepared_snapshot(snapshot).await.unwrap();
@@ -72,7 +73,7 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
             let buffer = pane
                 .buffers
                 .iter()
-                .find(|b| b.title == format!("BTW #{run}"))
+                .find(|b| b.title == format!("BTW #{branch_session}"))
                 .unwrap();
             let window = pane
                 .windows
@@ -110,17 +111,94 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                     buffer.content.text().contains(&snapshot.runs[&run].text)
                 );
                 assert!(buffer.content.text().contains("Explain this session"));
+                assert!(!snapshot.runs[&run].text.is_empty());
+                assert_eq!(
+                    buffer
+                        .content
+                        .text()
+                        .matches(snapshot.runs[&run].text.as_str())
+                        .count(),
+                    1
+                );
                 assert!(buffer.content.pane.is_none());
             }
-            desktop
-                .state
-                .borrow_mut()
-                .close_window(crate::framework::WindowId(window))
+            {
+                let mut state = desktop.state.borrow_mut();
+                state.snapshot.agents.get_mut(&agent).unwrap().session += 1000;
+                assert!(super::super::btw_views::escape(&state).is_none());
+                state.snapshot.agents.get_mut(&agent).unwrap().session =
+                    session;
+            }
+            let repeated = client
+                .command(Command::StartBtw {
+                    agent,
+                    text: "A follow-up in the same branch".into(),
+                })
+                .await
                 .unwrap();
-            desktop.apply_prepared_snapshot(snapshot).await.unwrap();
+            assert_eq!(
+                client.snapshot().await.unwrap().subagents[&repeated]
+                    .agent
+                    .session,
+                branch_session
+            );
+            desktop
+                .apply_prepared_snapshot(client.snapshot().await.unwrap())
+                .await
+                .unwrap();
+            let repeated_pane = desktop.inspect().await.unwrap();
+            assert_eq!(repeated_pane.windows.len(), pane.windows.len());
+            assert!(
+                repeated_pane
+                    .windows
+                    .iter()
+                    .any(|w| { w.id == window && w.buffer == buffer.id })
+            );
+            let close = desktop
+                .dispatch(InputAction::Invoke {
+                    action: "ui.escape".into(),
+                    args: serde_json::Value::Null,
+                })
+                .await
+                .unwrap()
+                .command
+                .unwrap();
+            assert!(
+                matches!(close, Command::CloseBtw { run: id } if id == repeated)
+            );
+            client.command(close).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let snapshot = client.snapshot().await.unwrap();
+                    let released = !snapshot.subagents.contains_key(&repeated);
+                    desktop.apply_prepared_snapshot(snapshot).await.unwrap();
+                    if released {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
             assert_eq!(
                 desktop.inspect().await.unwrap().windows.len(),
                 before.windows.len()
+            );
+            assert!(
+                desktop
+                    .state
+                    .borrow()
+                    .desktop
+                    .buffer(crate::framework::BufferId(buffer.id))
+                    .is_none()
+            );
+            assert!(
+                !client
+                    .snapshot()
+                    .await
+                    .unwrap()
+                    .sessions
+                    .contains_key(&branch_session)
             );
             desktop.close().await.unwrap();
             client.shutdown().await.unwrap();

@@ -110,6 +110,7 @@ records [
     ClearSession { agent: Id }, Interject { agent: Id, text: String },
     WithdrawInput { agent: Id, id: Option<Id> },
     StartBtw { agent: Id, text: String },
+    CloseBtw { run: Id },
     UpdateInput { agent: Id, id: Id, text: String, blocks: Vec<ContentBlock> },
     StopCurrent { agent: Id, force: bool },
     SetSupervisor { agent: Id, enabled: bool },

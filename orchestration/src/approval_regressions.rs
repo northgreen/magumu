@@ -121,6 +121,8 @@ pub(crate) fn fixture(
             })
             .collect(),
         child_answers: BTreeMap::new(),
+        btw_pending: BTreeMap::new(),
+        btw_closing: Default::default(),
         capabilities: crate::capability::Directory::new(&[]).unwrap(),
         _resource_registrations: vec![],
         knowledge: None,

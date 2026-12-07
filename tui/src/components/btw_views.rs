@@ -13,7 +13,11 @@ pub(super) struct Views {
 impl Views {
     pub(super) fn new(snapshot: &Snapshot) -> Self {
         Self {
-            seen: snapshot.subagents.keys().copied().collect(),
+            seen: snapshot
+                .subagents
+                .values()
+                .map(|d| d.agent.session)
+                .collect(),
             ..Default::default()
         }
     }
@@ -49,11 +53,34 @@ impl Views {
         desktop: &mut Desktop<AppBuffer>,
         snapshot: &Snapshot,
     ) -> FrameworkResult<()> {
+        let released = self
+            .buffers
+            .keys()
+            .copied()
+            .filter(|run| {
+                !snapshot
+                    .subagents
+                    .values()
+                    .any(|domain| domain.agent.session == *run)
+            })
+            .collect::<Vec<_>>();
+        for run in released {
+            if let Some(buffer) = self.buffers.remove(&run) {
+                let windows = desktop
+                    .windows()
+                    .filter(|window| window.buffer == buffer)
+                    .map(|window| window.id)
+                    .collect::<Vec<_>>();
+                for window in windows {
+                    desktop.close_window(window)?;
+                }
+            }
+        }
         for domain in snapshot.subagents.values().filter(|d| d.read_only) {
             let Some(run) = snapshot.runs.get(&domain.run) else {
                 continue;
             };
-            if self.seen.insert(domain.run) {
+            if self.seen.insert(domain.agent.session) {
                 let owner = domain.owner_agent.or_else(|| {
                     domain.parent_run.and_then(|id| {
                         snapshot.runs.get(&id).map(|run| run.agent)
@@ -69,11 +96,12 @@ impl Views {
                         .and_then(|id| desktop.tab(id))
                         .is_some_and(|tab| tab.members.contains_key(&window))
                 {
-                    let buffer = open(desktop, window, domain.run)?;
-                    self.buffers.insert(domain.run, buffer);
+                    let buffer = open(desktop, window, domain.agent.session)?;
+                    self.buffers.insert(domain.agent.session, buffer);
                 }
             }
-            let Some(buffer) = self.buffers.get(&domain.run).copied() else {
+            let Some(buffer) = self.buffers.get(&domain.agent.session).copied()
+            else {
                 continue;
             };
             let Some(current) = desktop.buffer(buffer) else {
@@ -83,16 +111,34 @@ impl Views {
                 .sessions
                 .get(&domain.agent.session)
                 .and_then(|session| {
-                    session.messages.iter().find(|message| {
-                        message.run == Some(run.id) && message.role == "user"
-                    })
+                    session
+                        .messages
+                        .iter()
+                        .filter(|message| {
+                            message.run.is_some_and(|id| {
+                                snapshot.run_sessions.get(&id)
+                                    == Some(&domain.agent.session)
+                            }) && matches!(
+                                message.role.as_str(),
+                                "user" | "assistant"
+                            ) && !(message.run == Some(run.id)
+                                && message.role == "assistant")
+                        })
+                        .map(|message| {
+                            format!(
+                                "{}\n{}",
+                                message.role,
+                                bounded(&message.content)
+                            )
+                        })
+                        .reduce(|left, right| format!("{left}\n\n{right}"))
                 })
-                .map_or("", |message| message.content.as_str());
+                .unwrap_or_default();
             let mut text = format!(
                 "临时支线 · BTW #{} · {:?}\n\n你\n{}\n\n回答\n{}",
                 run.id,
                 run.state,
-                bounded(question),
+                bounded(&question),
                 bounded(&run.text),
             );
             if let Some(error) = &run.error {
@@ -124,6 +170,34 @@ fn bounded(text: &str) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+pub(crate) fn escape(ui: &crate::Ui) -> Option<magumu_orchestration::Command> {
+    let tab = ui.desktop.tab(ui.desktop.active_tab()?)?;
+    let focused = ui.desktop.focused()?;
+    let owner = ui.agent();
+    ui.snapshot
+        .subagents
+        .values()
+        .filter(|domain| domain.read_only)
+        .find(|domain| {
+            let title = format!("BTW #{}", domain.agent.session);
+            ui.desktop.windows().any(|window| {
+                tab.members.contains_key(&window.id)
+                    && ui
+                        .desktop
+                        .buffer(window.buffer)
+                        .is_some_and(|buffer| buffer.title == title)
+                    && (window.id == focused
+                        || owner.is_some_and(|owner| {
+                            domain.owner_agent == Some(owner.id)
+                                && domain.owner_session == Some(owner.session)
+                        }))
+            })
+        })
+        .map(|domain| magumu_orchestration::Command::CloseBtw {
+            run: domain.run,
+        })
 }
 
 fn open(

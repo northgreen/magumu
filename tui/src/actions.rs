@@ -371,6 +371,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             {
                 ui.close_focused()?;
                 ui.stop_press = None;
+            } else if let Some(close) = crate::components::btw_views::escape(ui)
+            {
+                command = Some(close);
             } else if let Some(agent) = ui.agent()
                 && let Some(task) = agent.current
                 && let Some(run) = ui

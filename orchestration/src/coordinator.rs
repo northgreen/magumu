@@ -332,6 +332,8 @@ pub(crate) struct Control {
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    pub btw_pending: BTreeMap<Id, std::collections::VecDeque<String>>,
+    pub btw_closing: std::collections::BTreeSet<Id>,
     /// 启动时冻结的运行时提示词与时间快照。
     pub runtime_prompt: crate::runtime_prompt::RuntimePrompt,
     /// 角色名到角色提示词指令的映射。
@@ -754,6 +756,8 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
             })
             .collect(),
         child_answers: BTreeMap::new(),
+        btw_pending: BTreeMap::new(),
+        btw_closing: Default::default(),
         capabilities,
         knowledge,
         historians: BTreeMap::new(),

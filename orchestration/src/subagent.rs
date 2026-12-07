@@ -473,6 +473,18 @@ impl Engine {
                 drained: false,
             },
         );
+        self.launch_subagent(run, child, project.id, cancel, max_steps)
+    }
+
+    pub(crate) fn launch_subagent(
+        &mut self,
+        run: Id,
+        child: Agent,
+        project: String,
+        cancel: CancellationToken,
+        max_steps: Option<usize>,
+    ) -> Result<(Id, crate::runner::Authorization)> {
+        let task = self.snapshot.subagents[&run].task;
         let stop = CancellationToken::new();
         self.controls.insert(
             run,
@@ -494,7 +506,7 @@ impl Engine {
         let worker = crate::runner::Worker {
             lease: 1,
             subject: ExecutionSubject::Subagent(task),
-            resource_project: project.id,
+            resource_project: project,
             resource_lease: 1,
             run,
             agent: child,
@@ -536,8 +548,26 @@ impl Engine {
         if !self.config.btw.enabled {
             return Err(Error::ToolUnavailable("btw".into()));
         }
-        let parent = self.active_input_run(agent);
         let session = self.agent_of(agent)?.session;
+        if prompt.trim().is_empty() || prompt.len() > 2_097_152 {
+            return Err(Error::InvalidArguments(
+                "btw 需要 1..2MiB 正文".into(),
+            ));
+        }
+        if let Some(run) = self
+            .snapshot
+            .subagents
+            .values()
+            .find(|domain| {
+                domain.read_only
+                    && domain.owner_agent == Some(agent)
+                    && domain.owner_session == Some(session)
+            })
+            .map(|domain| domain.run)
+        {
+            return self.continue_btw(run, prompt);
+        }
+        let parent = self.active_input_run(agent);
         let state = self
             .snapshot
             .sessions

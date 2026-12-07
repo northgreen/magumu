@@ -226,6 +226,7 @@ impl Engine {
                 self.withdraw_input(agent, id)
             }
             Command::StartBtw { agent, text } => self.start_btw(agent, text),
+            Command::CloseBtw { run } => self.close_btw(run),
             Command::UpdateInput {
                 agent,
                 id,

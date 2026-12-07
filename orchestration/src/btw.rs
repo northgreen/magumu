@@ -49,6 +49,150 @@ pub(crate) fn feedback_spec() -> ToolSpec {
 }
 
 impl Engine {
+    pub(crate) fn continue_btw(&mut self, run: Id, text: String) -> Result<Id> {
+        if self.btw_closing.contains(&run) {
+            return Err(Error::InvalidTransition(
+                "btw 正在释放，请稍后重试".into(),
+            ));
+        }
+        self.check_btw_sources(run)?;
+        if self.controls.contains_key(&run) {
+            self.btw_pending.entry(run).or_default().push_back(text);
+            return Ok(run);
+        }
+        self.resume_btw(run, text)
+    }
+
+    fn resume_btw(&mut self, previous: Id, text: String) -> Result<Id> {
+        let run = previous;
+        self.check_btw_sources(run)?;
+        let mut domain = self
+            .snapshot
+            .subagents
+            .remove(&run)
+            .ok_or(Error::Cancelled)?;
+        let run = self.id();
+        domain.run = run;
+        domain.parent_run = None;
+        domain.drained = false;
+        domain.agent.current = Some(domain.task);
+        let (agent, task, max_steps) =
+            (domain.agent.clone(), domain.task, domain.max_steps);
+        self.snapshot.subagents.insert(run, domain);
+        let session = self.snapshot.sessions.get_mut(&agent.session).unwrap();
+        let mut message = Message::text("user", &text);
+        message.run = Some(run);
+        message.recorded_at_ms = Some(crate::now_ms());
+        session.messages.push(message);
+        session.context_revision += 1;
+        let project = session.recovery.project.id.clone();
+        let execution =
+            self.snapshot.internal_executions.get_mut(&task).unwrap();
+        execution.state = TaskState::Running;
+        execution.result = None;
+        execution.error = None;
+        execution.attempts.push(run);
+        let mut state = self.snapshot.runs[&previous].clone();
+        state.id = run;
+        state.state = RunState::Generating;
+        state.text.clear();
+        state.error = None;
+        state.steps = 0;
+        state.requests.clear();
+        state.input_tokens = 0;
+        state.output_tokens = 0;
+        self.snapshot.runs.insert(run, state);
+        self.snapshot.run_sessions.insert(run, agent.session);
+        if let Some(queue) = self.btw_pending.remove(&previous) {
+            self.btw_pending.insert(run, queue);
+        }
+        self.launch_subagent(
+            run,
+            agent,
+            project,
+            tokio_util::sync::CancellationToken::new(),
+            max_steps,
+        )?;
+        self.child_answers.remove(&run);
+        Ok(run)
+    }
+
+    pub(crate) fn close_btw(&mut self, run: Id) -> Result<Id> {
+        let run = self
+            .snapshot
+            .run_sessions
+            .get(&run)
+            .and_then(|session| {
+                self.snapshot
+                    .subagents
+                    .values()
+                    .find(|domain| {
+                        domain.read_only && domain.agent.session == *session
+                    })
+                    .map(|domain| domain.run)
+            })
+            .ok_or_else(|| Error::Unknown("btw".into()))?;
+        if !self
+            .snapshot
+            .subagents
+            .get(&run)
+            .is_some_and(|domain| domain.read_only)
+        {
+            return Err(Error::Unknown("btw".into()));
+        }
+        self.btw_closing.insert(run);
+        self.btw_pending.remove(&run);
+        if let Some(control) = self.controls.get(&run) {
+            control.cancel.cancel();
+        } else {
+            self.finish_btw(run);
+        }
+        Ok(run)
+    }
+
+    pub(crate) fn finish_btw(&mut self, run: Id) {
+        if self.btw_closing.remove(&run) {
+            if let Some(domain) = self.snapshot.subagents.remove(&run) {
+                self.snapshot.sessions.remove(&domain.agent.session);
+                self.snapshot.internal_executions.remove(&domain.task);
+                let runs = self
+                    .snapshot
+                    .run_sessions
+                    .iter()
+                    .filter(|(_, session)| **session == domain.agent.session)
+                    .map(|(run, _)| *run)
+                    .collect::<Vec<_>>();
+                for run in runs {
+                    self.snapshot.runs.remove(&run);
+                    self.snapshot.run_sessions.remove(&run);
+                }
+            }
+            self.btw_pending.remove(&run);
+            return;
+        }
+        if self
+            .snapshot
+            .runs
+            .get(&run)
+            .is_none_or(|run| run.state != RunState::Completed)
+        {
+            self.btw_pending.remove(&run);
+            return;
+        }
+        let next = self
+            .btw_pending
+            .get_mut(&run)
+            .and_then(|queue| queue.pop_front());
+        if let Some(text) = next
+            && let Err(error) = self.resume_btw(run, text.clone())
+        {
+            self.btw_pending.entry(run).or_default().push_front(text);
+            self.snapshot
+                .notices
+                .push(format!("btw 续问失败：{error:?}"));
+        }
+    }
+
     pub(crate) fn verified_btw_read(&self, spec: &ToolSpec) -> bool {
         self.tools.verified_read(spec)
             || (spec.generation == 0 && special_read(spec))

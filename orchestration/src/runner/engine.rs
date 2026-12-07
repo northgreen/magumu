@@ -1716,6 +1716,7 @@ impl Engine {
                 }
             }
         }
+        self.finish_btw(run);
         self.publish(EventKind::Changed);
     }
 }

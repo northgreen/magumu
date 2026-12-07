@@ -848,7 +848,12 @@ pub enum Command {
         /// 稳定输入身份。
         id: Option<Id>,
     },
-    /// 启动绑定活动主 Run 的只读隔离旁路。
+    /// 取消并排空指定临时支线，随后释放其会话。
+    CloseBtw {
+        /// 精确的临时支线身份。
+        run: Id,
+    },
+    /// 创建或继续当前源会话的只读临时支线。
     StartBtw {
         /// 主主体身份。
         agent: Id,
@@ -1088,6 +1093,7 @@ impl Command {
             Self::Interject { .. } => "Interject",
             Self::WithdrawInput { .. } => "WithdrawInput",
             Self::StartBtw { .. } => "StartBtw",
+            Self::CloseBtw { .. } => "CloseBtw",
             Self::UpdateInput { .. } => "UpdateInput",
             Self::StopCurrent { .. } => "StopCurrent",
             Self::CancelCurrent { .. } => "CancelCurrent",
