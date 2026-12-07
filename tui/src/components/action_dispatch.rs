@@ -459,10 +459,30 @@ async fn invoke_builtin(
     if action == "edit.paste_image" {
         return paste_image(app, state).await;
     }
+    if action == "group.submit" {
+        let changes = state.borrow().viewport_changes.clone();
+        return super::control::groups::schedule(app, root, state, &changes);
+    }
     let result =
         crate::actions::execute(&mut state.borrow_mut(), action, &args);
     match result {
         Ok(crate::actions::Outcome::Done(command)) => {
+            if let Some(command) = command.as_ref()
+                && matches!(
+                    command.as_ref(),
+                    magumu_session_api::Command::Collaborate(_)
+                )
+                && action.starts_with("group.")
+            {
+                let changes = state.borrow().viewport_changes.clone();
+                return super::control::groups::schedule_command(
+                    app,
+                    root,
+                    state,
+                    &changes,
+                    command.as_ref().clone(),
+                );
+            }
             Ok(reply(&state.borrow(), command.map(|command| *command)))
         }
         Ok(crate::actions::Outcome::Submit(text)) => {

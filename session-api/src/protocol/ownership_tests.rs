@@ -2,6 +2,26 @@
 use super::*;
 
 #[test]
+fn rename_contract_roundtrips_through_action_and_command() {
+    let action = crate::collaboration::Action::Rename {
+        group: 7,
+        revision: 11,
+        name: "新群名".into(),
+    };
+    let restored = crate::collaboration::Action::from_value(
+        action.clone().into_value().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored, action);
+    let command = Command::Collaborate(action.clone());
+    let restored = Command::from_value(command.into_value().unwrap()).unwrap();
+    match restored {
+        Command::Collaborate(restored) => assert_eq!(restored, action),
+        other => panic!("预期群动作，收到 {other:?}"),
+    }
+}
+
+#[test]
 fn portable_approval_and_error_use_mapped_wire_fields() {
     fn proven<T: PortableValue>() {}
     proven::<<Option<ApprovalSource> as ProtocolField>::Wire>();

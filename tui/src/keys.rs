@@ -55,7 +55,7 @@ fn resolve_context(
     let view = ui.desktop.window(window)?;
     let buffer = view.buffer;
     let kind = ui.desktop.buffer(buffer)?.content.kind;
-    let mode = match kind {
+    let mode = ui.group_mode().unwrap_or(match kind {
         BufferKind::Editor => "edit",
         BufferKind::Tasks => "tasks",
         BufferKind::Inbox => "inbox",
@@ -63,7 +63,7 @@ fn resolve_context(
         BufferKind::Buffers => "buffers",
         _ if ui.focused_editable() => "edit",
         _ => "browse",
-    };
+    });
     let key_name = ui
         .desktop
         .buffer(buffer)?

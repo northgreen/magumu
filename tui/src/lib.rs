@@ -35,6 +35,8 @@ pub mod framework;
 mod help_lifecycle_tests;
 pub mod scene;
 pub use bindings::Bindings;
+pub mod group_mentions;
+mod groups;
 mod input_dispatch;
 mod input_queue;
 mod render;

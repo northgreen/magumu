@@ -30,8 +30,11 @@ pub mod clipboard;
 pub mod command_registry;
 pub mod completion;
 mod control;
+#[cfg(test)]
+pub(crate) use control::groups::schedule as schedule_group_test;
 pub mod editor;
 mod events;
+pub mod group_control;
 mod input;
 mod input_data;
 pub mod instruction_inspector;

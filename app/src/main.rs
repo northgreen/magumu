@@ -1392,7 +1392,6 @@ async fn run_tui(
     } = setup;
     let setup_application = application.clone();
     let skill_client = client.clone();
-    let group_client = client.clone();
     // 官方提供者与命令在首个业务输入前固定，避免首轮正文准备
     // 与主题/语法/展示器发布竞争；所有代码仍经 Manager 装配。
     magumu_tui::run_with_setup(client, bindings, move |ui| async move {
@@ -1416,12 +1415,8 @@ async fn run_tui(
             .await?;
         manager.install_commands(&parent).await?;
         record_ui_setup_stage("component_commands", started);
-        magumu::collaboration_commands::install(
-            &setup_application,
-            &parent,
-            group_client,
-        )
-        .await?;
+        magumu::collaboration_commands::install(&setup_application, &parent)
+            .await?;
         sources::commands::install(&setup_application, &parent).await?;
         if mcp_available {
             magumu::mcp::commands::install(

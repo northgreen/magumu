@@ -45,6 +45,7 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    pub(crate) groups: crate::groups::Groups,
     /// 四业务视图固定绑定的初始会话窗口；销毁后保留失效身份。
     pub(crate) default_view_window: Option<crate::framework::WindowId>,
     /// 各全局Window最近绑定的agent；共享业务内容沿用窗口自身上下文。
@@ -453,7 +454,7 @@ impl Ui {
         let Some(buffer) = self.desktop.buffer(window.buffer) else {
             return "browse".into();
         };
-        let default = match buffer.content.kind {
+        let default = self.group_mode().unwrap_or(match buffer.content.kind {
             crate::BufferKind::Editor => "edit",
             crate::BufferKind::Tasks => "tasks",
             crate::BufferKind::Inbox => "inbox",
@@ -461,7 +462,7 @@ impl Ui {
             crate::BufferKind::Buffers => "buffers",
             _ if buffer.content.pane.is_some() => "edit",
             _ => "browse",
-        };
+        });
         let ctx = crate::keymap::Context {
             editable: self.focused_editable(),
             has_agent: self.agent().is_some(),
@@ -599,6 +600,7 @@ impl Ui {
         };
         Self {
             viewport_changes: tokio::sync::watch::channel(0).0,
+            groups: Default::default(),
             notifications: Default::default(),
             stop_press: None,
             localization: None,
@@ -812,6 +814,9 @@ impl Ui {
             }
         }
         let retired = std::mem::replace(&mut self.snapshot, snapshot);
+        if retired.collaboration != self.snapshot.collaboration {
+            self.refresh_groups();
+        }
         if task_ids.is_some() {
             let positions = self
                 .snapshot

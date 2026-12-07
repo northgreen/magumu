@@ -5,6 +5,7 @@ MAGUMU_BIN 可指定 target 外已完整装配的 magumu；服务仅监听回环
 恢复同时观察 Journal 的 Run/请求记录与回环服务器的实际HTTP次数。
 """
 
+import argparse
 import errno
 import fcntl
 import json
@@ -14,6 +15,7 @@ import pty
 import secrets
 import select
 import signal
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -34,7 +36,7 @@ def snapshot(path):
     for line in reversed(path.read_bytes().splitlines()):
         try:
             return json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             continue
     return {}
 
@@ -124,15 +126,20 @@ class Terminal:
         assert not state.get("tasks"), "普通群消息创建了 Task"
         return state
 
-    def wait(self, predicate, label):
+    def wait(self, predicate, label, timeout=10):
         print("等待：" + label, flush=True)
-        deadline = min(self.deadline, time.monotonic() + 10)
+        deadline = min(self.deadline, time.monotonic() + timeout)
         while time.monotonic() < deadline:
             self.pump()
             if predicate():
                 return
-            assert self.process.poll() is None, "进程提前退出：" + label
-        raise AssertionError("等待超时：" + label)
+            assert self.process.poll() is None, (
+                f"进程提前退出：{label}，exit={self.process.returncode}"
+            )
+        raise AssertionError(
+            f"等待超时：{label}，Journal={self.journal}，"
+            f"bytes={self.journal.stat().st_size if self.journal.exists() else 0}"
+        )
 
     def send(self, text):
         data = text.encode()
@@ -143,15 +150,19 @@ class Terminal:
     def command(self, text):
         self.send(text + "\r")
 
-    def action(self, kind, **value):
-        self.command(
-            "/group " + json.dumps(
-                {"kind": kind, "value": value}, ensure_ascii=False,
-            )
-        )
+    def create_group(self, name):
+        self.command("/group create")
+        self.wait(lambda: "协调者" in self.visible(), "创建群表单")
+        self.send(name + "\t \t\x1b[B \r")
+
+    def mention_second(self):
+        self.send("\x07")  # 群 composer 的 Ctrl+g 打开提及选择。
+        self.wait(lambda: "成员或成员集合" in self.visible(), "提及成员选择")
+        self.send("\x1b[B \r")
+        self.wait(lambda: "群消息" in self.visible(), "返回群草稿")
 
     def input(self, default=False):
-        self.send("\x1b")  # 关闭群协作自有浮窗。
+        self.send("\x1b")  # 保留群草稿，返回浏览状态。
         self.pump(0.1)
         if default:
             self.send("\x1b1")  # 初始会话的默认 Conversation Window。
@@ -159,10 +170,16 @@ class Terminal:
         self.send("\x17i")
 
     def ready(self):
+        # --trust-project 只批准隔离工作区本次启动，保留生产信任默认值。
         self.wait(
-            lambda: ("MAGUMU" in self.visible()
-                     and bool(self.state().get("agents"))),
-            "界面及 Agent 就绪",
+            lambda: (b"\x1b[?1049h" in self.output
+                     and "MAGUMU" in self.visible()),
+            "真实终端首帧（本次项目信任后）",
+            timeout=30,
+        )
+        self.wait(
+            lambda: bool(self.state().get("agents")),
+            "Journal 中 Agent 持久就绪",
         )
 
     def finish(self):
@@ -272,18 +289,17 @@ def view(terminal, identifier, recipient, text, message_id):
         lambda: all(
             part in terminal.visible()
             for part in (
-                f"群 {identifier}：",
+                f"#{identifier}",
                 text,
-                f"接收者 {recipient} ",
-                f"消息 {message_id} ",
-                "Inserted",
+                f"#{recipient} 已插入",
+                f"#{message_id}",
             )
         ),
         "群消息实际终端画面",
     )
 
 
-def first_round(terminal, prefix):
+def first_round(terminal, prefix, quick=False):
     terminal.ready()
     initial = terminal.state()
     assert len(initial["agents"]) == 1
@@ -302,38 +318,29 @@ def first_round(terminal, prefix):
         if agent["id"] != first["id"]
     ]
     assert first["session"] != second["session"]
-    terminal.action(
-        "Create",
-        name=prefix,
-        coordinator=first["id"],
-        members=[second["id"]],
-        budget={"max_hops": 8, "max_deliveries": 64},
-    )
+    terminal.create_group(prefix)
     terminal.wait(
         lambda: len(terminal.state().get("collaboration", {})
                     .get("groups", [])) == 1,
         "创建群持久确认",
     )
     identifier = group(terminal.state())["id"]
-    # 群协作标题与内容同屏，确认命令打开了根持有的独立视图。
+    terminal.input(default=True)
+    terminal.command(f"/group {identifier}")
+    # 群消息与独立草稿同时打开。
     terminal.wait(
         lambda: all(
             part in terminal.visible()
-            for part in ("群协作", prefix, f"成员 {second['id']} ")
+            for part in ("群消息", prefix, f"#{identifier}")
         ),
         "群自有浮窗",
     )
-    terminal.input()
-    text = prefix + "-msg"
-    mention = {"kind": "Agent", "value": {"agent": second["id"]}}
-    terminal.action(
-        "Post",
-        group=identifier,
-        text=text,
-        blocks=[],
-        mentions=[mention, mention],
-        reply_to=None,
-    )
+    terminal.send(prefix + "-msg ")
+    terminal.mention_second()
+    terminal.send(" ")
+    terminal.mention_second()
+    text = f"{prefix}-msg @{second['name']} @{second['name']}"
+    terminal.send("\r")
     terminal.wait(
         lambda: any(
             delivery["agent"] == second["id"]
@@ -357,22 +364,25 @@ def first_round(terminal, prefix):
     verify_delivery(saved, first, second, text)
     message_id = message(saved)["id"]
     view(terminal, identifier, second["id"], text, message_id)
-    terminal.input()
-    terminal.action(
-        "SetAutomaticRoles",
-        group=identifier,
-        revision=group(saved)["revision"],
-        rules=[{"role": "reviewer", "interests": [prefix]}],
-    )
+    if quick:
+        assert group(saved)["budget"] == {"max_hops": 8, "max_deliveries": 64}
+        terminal.finish()
+        final = terminal.state()
+        verify_delivery(final, first, second, text)
+        print("投递 PASS：真实提及、唯一插入、会话来源、工具及 Run 持久确认")
+        print("退出 PASS：exit=0、termios还原、备用屏幕退出、进程组回收")
+        return final, first, second, text
+    terminal.send("\x1ba")
+    terminal.wait(lambda: "自动角色" in terminal.visible(), "自动角色表单")
+    terminal.send("\x1b[B \t" + prefix + "\r")
     terminal.wait(
         lambda: role_source(terminal.state(), second["id"], prefix),
         "角色来源与显式成员同时保留",
     )
     terminal.wait(
         lambda: (
-            "参与来源：Role" in terminal.visible()
-            and "角色兴趣：reviewer" in terminal.visible()
-            and prefix in terminal.visible()
+            prefix in terminal.visible()
+            and f"r{group(terminal.state())['revision']}" in terminal.visible()
         ),
         "角色来源实时渲染",
     )
@@ -416,8 +426,8 @@ def restored_round(
     view(terminal, identifier, second["id"], text, message(current)["id"])
     terminal.wait(
         lambda: (
-            "参与来源：Role" in terminal.visible()
-            and "角色兴趣：reviewer" in terminal.visible()
+            prefix in terminal.visible()
+            and f"r{group(current)['revision']}" in terminal.visible()
         ),
         "恢复角色画面",
     )
@@ -427,7 +437,12 @@ def restored_round(
           f"HTTP请求={count} 保持不变")
 
 
-def run():
+def run(quick=False):
+    # 使用独立装配目录冻结产物，随后通过真实创建表单验证群能力。
+    free = shutil.disk_usage(tempfile.gettempdir()).free
+    assert free >= 10 * 1024 ** 3, "临时盘须保留至少10GiB"
+    print(f"PTY binary={BINARY}，TMPDIR={tempfile.gettempdir()}，"
+          f"free={free // 1024 ** 3}GiB", flush=True)
     deadline = time.monotonic() + 120
     prefix = "collab-" + secrets.token_hex(4)
     with tempfile.TemporaryDirectory(
@@ -437,7 +452,7 @@ def run():
         with scripted_model(directory, observations=requests) as configuration:
             saved = None
             count = None
-            for restoring in (False, True):
+            for restoring in ((False,) if quick else (False, True)):
                 terminal = Terminal(directory, configuration, deadline)
                 try:
                     if restoring:
@@ -445,7 +460,7 @@ def run():
                             terminal, *saved, prefix, requests, count,
                         )
                     else:
-                        saved = first_round(terminal, prefix)
+                        saved = first_round(terminal, prefix, quick=quick)
                         count = len(requests)
                         assert count > 0, "回环模型未收到真实请求"
                 except BaseException:
@@ -453,8 +468,14 @@ def run():
                     raise
                 finally:
                     terminal.cleanup()
-    print("PTY PASS：群入口、实时视图、唯一投递、恢复及终端还原")
+    if quick:
+        print("PTY PASS：创建群表单、提及发送、Journal投递、终端还原")
+    else:
+        print("PTY PASS：群入口、实时视图、唯一投递、恢复及终端还原")
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quick", action="store_true",
+                        help="仅验证创建、提及投递及终端还原")
+    run(quick=parser.parse_args().quick)

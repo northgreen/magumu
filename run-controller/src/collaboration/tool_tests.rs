@@ -9,6 +9,9 @@ proptest! {
         id in 1u64..1_000_000, name in "[a-z]{1,24}",
     ) {
         let actions = [
+            ("group.manage", json!({"kind": "Rename", "value": {
+                "group": id, "revision": 0, "name": name
+            }})),
             ("group.send", json!({"kind": "Route", "value": {
                 "group": id, "message": id, "revision": 0, "routing_revision": 0,
                 "mentions": [{"kind": "Agent", "value": {"agent": id}}]
@@ -57,5 +60,23 @@ proptest! {
             prop_assert!(crate::schema::validate(&spec.input, &bad).is_err());
             prop_assert!(parse(name, bad).is_err());
         }
+    }
+
+    #[test]
+    fn rename_requires_management_tool_and_strict_fields(
+        id in 1u64..1_000_000, name in "[a-z]{1,128}",
+    ) {
+        let args = json!({"kind": "Rename", "value": {
+            "group": id, "revision": 0, "name": name
+        }});
+        for tool in ["group.read", "group.send"] {
+            prop_assert!(matches!(parse(tool, args.clone()), Err(Error::PermissionDenied(_))));
+        }
+        let mut spoofed = args.clone();
+        spoofed["value"]["principal"] = json!({"kind": "User"});
+        prop_assert!(matches!(parse("group.manage", spoofed), Err(Error::InvalidArguments(_))));
+        let mut missing = args;
+        missing["value"].as_object_mut().unwrap().remove("revision");
+        prop_assert!(matches!(parse("group.manage", missing), Err(Error::InvalidArguments(_))));
     }
 }

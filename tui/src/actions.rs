@@ -17,6 +17,29 @@ pub(crate) fn descriptors()
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
+        "group.create",
+        "group.open",
+        "group.rename",
+        "group.members",
+        "group.roles",
+        "group.pause",
+        "group.task",
+        "group.reply",
+        "group.mention",
+        "group.input",
+        "group.up",
+        "group.down",
+        "group.field.next",
+        "group.field.previous",
+        "group.pick.up",
+        "group.pick.down",
+        "group.pick.toggle",
+        "group.submit",
+        "group.refresh",
+        "group.route",
+        "group.retry",
+        "group.tasks",
+        "group.member_group",
         "ui.terminal.open",
         "ui.terminal.close",
         "ui.terminal.enter",
@@ -134,7 +157,7 @@ pub(crate) fn descriptors()
             || matches!(id, "ui.command.start" | "ui.focus_editor")
         {
             "agent"
-        } else if id.starts_with("ui.") {
+        } else if id.starts_with("ui.") || id.starts_with("group.") {
             "global"
         } else {
             "window"
@@ -185,6 +208,17 @@ pub(crate) fn execute(
     args: &serde_json::Value,
 ) -> Result<Outcome> {
     validate(id, args)?;
+    if id.starts_with("group.") {
+        return ui.group_action(id);
+    }
+    if id == "ui.focus_editor" && ui.group_context().is_ok() {
+        ui.group_focus_input(ui.group_context()?)?;
+        return Ok(Outcome::Done(None));
+    }
+    if id == "ui.escape" && ui.group_mode() == Some("group_form") {
+        ui.group_close_form()?;
+        return Ok(Outcome::Done(None));
+    }
     if (id.starts_with("agent.task.")
         && ui.focused_kind() != Some(BufferKind::Tasks))
         || (id.starts_with("agent.approval.")

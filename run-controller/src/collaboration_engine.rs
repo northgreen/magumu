@@ -84,6 +84,18 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(json!({"id": id}))
             }
+            Action::Rename {
+                group,
+                revision,
+                name,
+            } => {
+                self.snapshot
+                    .collaboration
+                    .rename(group, revision, name, &principal)?;
+                self.publish(EventKind::Changed);
+                Ok(json!({"id": group,
+                    "group": self.snapshot.collaboration.group(group)?}))
+            }
             Action::UpsertMember {
                 group,
                 revision,

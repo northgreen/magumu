@@ -14,6 +14,7 @@ use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
 mod attachments;
 mod context_tools;
+pub(super) mod groups;
 mod inspection;
 mod network_audit;
 #[cfg(test)]
@@ -592,6 +593,17 @@ impl Control {
                 super::editor::semantic_event(&action, &args, key)?,
             )
             .await;
+        }
+        if action == "group.submit"
+            || (action == "edit.submit"
+                && self.state.borrow().group_mode().is_some())
+        {
+            return groups::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            );
         }
         if action == "edit.submit" {
             let outcome = crate::actions::execute(

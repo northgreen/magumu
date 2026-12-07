@@ -49,29 +49,23 @@ pub(crate) fn parse(name: &str, args: Value) -> Result<Action> {
     let action: Action = serde_json::from_value(args).map_err(|error| {
         Error::InvalidArguments(format!("群工具参数解析失败：{error}"))
     })?;
-    let allowed = matches!(
-        (name, &action),
-        ("group.read", Action::Read { .. })
-            | (
-                "group.send",
-                Action::Post { .. }
-                    | Action::Acknowledge { .. }
-                    | Action::Route { .. }
-            )
-            | (
-                "group.manage",
-                Action::Create { .. }
-                    | Action::UpsertMember { .. }
-                    | Action::RemoveMember { .. }
-                    | Action::SetMemberGroup { .. }
-                    | Action::Pause { .. }
-                    | Action::Retry { .. }
-                    | Action::SetAutomaticRoles { .. }
-                    | Action::CreateTask { .. }
-                    | Action::ControlTask { .. }
-            )
-    );
-    if !allowed {
+    let required_tool = match &action {
+        Action::Read { .. } => "group.read",
+        Action::Post { .. }
+        | Action::Acknowledge { .. }
+        | Action::Route { .. } => "group.send",
+        Action::Create { .. }
+        | Action::Rename { .. }
+        | Action::UpsertMember { .. }
+        | Action::RemoveMember { .. }
+        | Action::SetMemberGroup { .. }
+        | Action::Pause { .. }
+        | Action::Retry { .. }
+        | Action::SetAutomaticRoles { .. }
+        | Action::CreateTask { .. }
+        | Action::ControlTask { .. } => "group.manage",
+    };
+    if name != required_tool {
         return Err(Error::PermissionDenied(format!(
             "工具 {name} 无权执行该群动作"
         )));
@@ -192,6 +186,11 @@ fn manage_schema() -> Value {
             ]}
         })),
         create_schema(),
+        variant("Rename", json!({
+            "group": id_schema(),
+            "revision": revision_schema(),
+            "name": name_schema()
+        })),
         variant("UpsertMember", json!({
             "group": id_schema(),
             "revision": revision_schema(),

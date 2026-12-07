@@ -381,7 +381,7 @@ pub struct Origin {
     ComponentValue,
     PortableValue,
 )]
-#[component_value(name = "agent.collaboration.action", version = 1)]
+#[component_value(name = "agent.collaboration.action", version = 2)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Action {
     /// 协调者为当前原消息显式选择新的接收者。
@@ -439,6 +439,15 @@ pub enum Action {
         members: Vec<Id>,
         /// 传播预算。
         budget: Budget,
+    },
+    /// 比较群修订后修改群名称。
+    Rename {
+        /// 目标群身份，重命名后保持原值。
+        group: Id,
+        /// 预期群修订。
+        revision: u64,
+        /// 新群名，沿创建群的名称约束。
+        name: String,
     },
     /// 添加或替换成员来源及资格。
     UpsertMember {

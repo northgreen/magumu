@@ -88,6 +88,60 @@ pub fn defaults() -> Config {
     edit.push(Binding::action(&["Ctrl+x", "Ctrl+e"], "edit.external"));
     let modes = BTreeMap::from([
         (
+            "group_browse".into(),
+            Mode {
+                input: Some(super::InputBehavior::Ignore),
+                extends: vec!["browse".into()],
+                bindings: bindings(&[
+                    ("Enter", "group.open"),
+                    ("Up", "group.up"),
+                    ("Down", "group.down"),
+                    ("k", "group.up"),
+                    ("j", "group.down"),
+                    ("i", "group.input"),
+                    ("n", "group.create"),
+                    ("m", "group.members"),
+                    ("p", "group.pause"),
+                    ("e", "group.rename"),
+                    ("t", "group.task"),
+                    ("r", "group.reply"),
+                    ("a", "group.roles"),
+                    ("@", "group.mention"),
+                    ("o", "group.route"),
+                    ("b", "group.retry"),
+                    ("T", "group.tasks"),
+                    ("g", "group.member_group"),
+                ]),
+            },
+        ),
+        (
+            "group_edit".into(),
+            Mode {
+                input: Some(super::InputBehavior::Text),
+                extends: vec!["edit".into()],
+                bindings: bindings(&[
+                    ("Enter", "group.submit"),
+                    ("Ctrl+g", "group.mention"),
+                ]),
+            },
+        ),
+        (
+            "group_form".into(),
+            Mode {
+                input: Some(super::InputBehavior::Text),
+                extends: vec!["edit".into()],
+                bindings: bindings(&[
+                    ("Enter", "group.submit"),
+                    ("Tab", "group.field.next"),
+                    ("Shift+Tab", "group.field.previous"),
+                    ("Up", "group.pick.up"),
+                    ("Down", "group.pick.down"),
+                    ("Space", "group.pick.toggle"),
+                    ("Ctrl+r", "group.refresh"),
+                ]),
+            },
+        ),
+        (
             "keymap".into(),
             Mode {
                 input: Some(super::InputBehavior::Palette),

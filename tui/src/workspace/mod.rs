@@ -440,6 +440,9 @@ impl Ui {
     }
     /// 优先使用焦点内容或该Window的agent上下文，最后回退目录选择。
     pub fn focused_agent(&self) -> Option<Id> {
+        if self.group_page().is_some() {
+            return None;
+        }
         self.desktop
             .focused()
             .and_then(|id| self.desktop.window(id))

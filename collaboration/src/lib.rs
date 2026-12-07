@@ -94,6 +94,8 @@ mod candidate_tests;
 #[cfg(test)]
 mod delta_tests;
 #[cfg(test)]
+mod rename_tests;
+#[cfg(test)]
 mod routing_tests;
 #[cfg(test)]
 mod tests;

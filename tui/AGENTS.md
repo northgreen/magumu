@@ -1,5 +1,16 @@
 # 多 agent TUI 与窗口框架
 
+## 群窗口
+
+`groups/`拥有群列表、消息选择、独立编辑Buffer及群专用表单。
+`components/group_control.rs`提供受管导航，app仅解析/group并调用。
+群发送在首个await前冻结Window、Buffer、revision、群ID、正文、
+提及token和附件输入。成功只清理身份与修订仍匹配的原草稿；
+失败保留输入。提及按group_mentions的结构化身份提交，编辑重叠
+使token失效，群提及范围排除附件路径解析。普通Agent发送目标保持原语义。
+字段操作与消息动作走原全局Action/Keymap；修订冲突保留字段，
+显式刷新后重试。后台刷新使用当前快照并保留逐Window选择。
+
 包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI状态、输入和绘制归主域；
 Run内核使用应用的固定工作域，Markdown纯围栏提取复用Application计算池。
 生产动态模块及Lua VM继续在compat-native专属执行线程，通过拥有型ABI封包

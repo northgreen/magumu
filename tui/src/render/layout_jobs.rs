@@ -116,6 +116,8 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
         }
         let source = if content.kind == BufferKind::Tasks {
             Vec::new()
+        } else if let Some(lines) = ui.group_window_lines(window.id) {
+            lines
         } else if content.blocks.is_empty() {
             document_lines(content, window.viewport.selection).into_owned()
         } else {

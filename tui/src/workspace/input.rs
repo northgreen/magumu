@@ -95,6 +95,13 @@ impl Ui {
             }
             let old_end = before.len() - suffix;
             let new_end = after.len() - suffix;
+            self.group_edit_tokens(
+                buffer,
+                &before,
+                &after,
+                prefix..old_end,
+                &after[prefix..new_end],
+            );
             let rebase = |position: usize| {
                 let result = if position >= old_end {
                     new_end + position.saturating_sub(old_end)
@@ -132,6 +139,7 @@ impl Ui {
             let _ = self.desktop.update_buffer(buffer, |_| {});
         }
         self.save_cursor();
+        self.group_form_sync();
         if crate::vim::tracks(self, buffer) {
             crate::vim::updated(self, window, buffer);
         }

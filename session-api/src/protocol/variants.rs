@@ -101,7 +101,7 @@ records [
 ]);
 identity_field!(FileFailure);
 identity_field!(crate::ComputeError);
-wire_enum!(command, Command, "agent.command", version = 10,
+wire_enum!(command, Command, "agent.command", version = 11,
 units [], tuples [Collaborate(action: crate::collaboration::Action),
     CreateIndependentAgent(request: crate::agent_creation::CreateAgentRequest),
     RegisterProvider(provider: Box<ProviderConfig>),

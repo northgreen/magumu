@@ -29,6 +29,14 @@ pub trait CollaborationStateExt {
         budget: Budget,
         principal: &Principal,
     ) -> Result<(), Failure>;
+    /// 比较修订后修改群名，沿创建群的名称约束。
+    fn rename(
+        &mut self,
+        group: Id,
+        revision: u64,
+        name: String,
+        principal: &Principal,
+    ) -> Result<(), Failure>;
     /// 比较修订后添加或替换完整成员。
     fn update_member(
         &mut self,
@@ -163,6 +171,21 @@ impl CollaborationStateExt for State {
             paused: false,
             budget,
         });
+        Ok(())
+    }
+
+    fn rename(
+        &mut self,
+        group: Id,
+        revision: u64,
+        name: String,
+        principal: &Principal,
+    ) -> Result<(), Failure> {
+        let next = next_revision(self, group, revision, principal)?;
+        validate_name(&name)?;
+        let current = group_mut(self, group);
+        current.name = name;
+        current.revision = next;
         Ok(())
     }
 
