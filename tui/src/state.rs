@@ -1125,16 +1125,19 @@ impl Ui {
         let mut rows =
             vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
         for domain in self.snapshot.subagents.values() {
-            let mut root = domain.parent_run;
-            while let Some(parent) = self.snapshot.subagents.get(&root) {
-                root = parent.parent_run;
-            }
-            if self
-                .snapshot
-                .runs
-                .get(&root)
-                .is_none_or(|run| run.agent != agent)
+            let mut root = domain;
+            while let Some(parent) = root
+                .parent_run
+                .and_then(|id| self.snapshot.subagents.get(&id))
             {
+                root = parent;
+            }
+            let owner = root.owner_agent.or_else(|| {
+                root.parent_run
+                    .and_then(|id| self.snapshot.runs.get(&id))
+                    .map(|run| run.agent)
+            });
+            if owner != Some(agent) {
                 continue;
             }
             let Some(run) = self.snapshot.runs.get(&domain.run) else {
@@ -1142,7 +1145,9 @@ impl Ui {
             };
             rows.push(format!(
                 "{} / {} / {} / {} · {:?} · {} · {}\n{}",
-                domain.parent_run,
+                domain
+                    .parent_run
+                    .map_or_else(|| "会话".into(), |id| id.to_string(),),
                 domain.run,
                 domain.depth,
                 if domain.drained {

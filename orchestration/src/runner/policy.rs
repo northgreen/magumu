@@ -67,10 +67,13 @@ impl Engine {
         }
         let mut ancestor = run;
         while let Some(domain) = self.snapshot.subagents.get(&ancestor) {
+            let Some(parent_run) = domain.parent_run else {
+                break;
+            };
             let parent = self
                 .snapshot
                 .runs
-                .get(&domain.parent_run)
+                .get(&parent_run)
                 .ok_or(Error::Cancelled)?;
             // 父 Run 的冻结工具只证明原准入，当前 hardcap 随角色撤权实时收窄。
             if !self.task_allows(parent.task, &spec.name, &spec.permission) {
@@ -89,7 +92,7 @@ impl Engine {
                     self.snapshot.approval.revision,
                 ));
             }
-            ancestor = domain.parent_run;
+            ancestor = parent_run;
         }
         if spec.name == "subagent" && self.snapshot.supervisors.contains(&a.id)
         {

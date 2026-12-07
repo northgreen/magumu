@@ -90,7 +90,7 @@ proptest! {
             .enable_all().build().unwrap();
         runtime.block_on(tokio::task::LocalSet::new().run_until(async {
             tokio::time::timeout(Duration::from_secs(20), async {
-                for mode in 0..3 { scenario(text.clone(), mode).await; }
+                for mode in 0..9 { scenario(text.clone(), mode).await; }
             }).await.expect("btw 整组场景须在 20 秒内回收");
         }));
     }
@@ -106,7 +106,7 @@ async fn scenario(text: String, mode: usize) {
         release_main: Rc::new(tokio::sync::Notify::new()),
         child_entered: Rc::new(tokio::sync::Notify::new()),
         requests: RefCell::new(vec![]),
-        hold_child: mode > 0,
+        hold_child: matches!(mode, 1 | 2 | 5 | 6 | 7 | 8),
     });
     let app = Application::new();
     // 先创建应用根作用域，再安装工具提供者。
@@ -134,20 +134,38 @@ async fn scenario(text: String, mode: usize) {
         })
         .await
         .unwrap();
-    client
-        .command(Command::SendMessage {
-            agent,
-            text: text.clone(),
-            blocks: vec![],
-        })
+    if mode < 3 || matches!(mode, 4 | 8) {
+        client
+            .command(Command::SendMessage {
+                agent,
+                text: text.clone(),
+                blocks: vec![],
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            model.main_entered.notified(),
+        )
         .await
         .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        model.main_entered.notified(),
-    )
-    .await
-    .unwrap();
+    }
+    if matches!(mode, 4 | 8) {
+        model.release_main.notify_one();
+        let mut events = client.subscribe();
+        loop {
+            let state = client.snapshot().await.unwrap();
+            if state.agents[&agent].current.is_none() {
+                assert!(state.runs.values().any(|run| {
+                    run.agent == agent && run.state == RunState::Completed
+                }));
+                break;
+            }
+            events.recv().await.unwrap();
+        }
+    }
+    let before = client.snapshot().await.unwrap();
+    let session = before.agents[&agent].session;
     let run = client
         .command(Command::StartBtw {
             agent,
@@ -172,10 +190,10 @@ async fn scenario(text: String, mode: usize) {
     let domain = &state.subagents[&run];
     assert!(domain.read_only);
     assert!(domain.agent.name.starts_with("btw:"));
-    assert_eq!(
-        state.agents[&agent].current,
-        Some(state.runs[&domain.parent_run].task)
-    );
+    assert_eq!(domain.owner_agent, Some(agent));
+    assert_eq!(domain.owner_session, Some(session));
+    assert_eq!(domain.parent_run.is_some(), mode < 3);
+    assert_eq!(state.agents[&agent].current, before.agents[&agent].current);
     let child_request = model
         .requests
         .borrow()
@@ -185,12 +203,14 @@ async fn scenario(text: String, mode: usize) {
         })
         .unwrap()
         .clone();
-    assert!(
-        child_request
-            .messages
-            .iter()
-            .any(|message| message.content == text)
-    );
+    if mode < 3 || matches!(mode, 4 | 8) {
+        assert!(
+            child_request
+                .messages
+                .iter()
+                .any(|message| message.content == text)
+        );
+    }
     assert!(child_request.tools.iter().all(|tool| {
         tool.permission == Permission::Read
             && !matches!(
@@ -198,19 +218,51 @@ async fn scenario(text: String, mode: usize) {
                 "process.exec" | "subagent" | "ctx_memory" | "ctx_note"
             )
     }));
+    if mode == 6 {
+        client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
+        let (_, recovered) = Journal::open(&path).unwrap();
+        assert!(recovered.subagents[&run].drained);
+        assert_eq!(recovered.runs[&run].state, RunState::Cancelled);
+        return;
+    }
+    if matches!(mode, 7 | 8) {
+        let fresh = client
+            .command(Command::ClearSession { agent })
+            .await
+            .unwrap();
+        assert_ne!(fresh, session);
+        let drained = wait_child(&client, run).await;
+        assert_eq!(drained.runs[&run].state, RunState::Cancelled);
+        assert_eq!(drained.subagents[&run].owner_session, Some(session));
+        assert!(drained.sessions[&fresh].messages.is_empty());
+        assert!(drained.mail.iter().all(|mail| mail.from != domain.agent.id));
+        client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
+        let (_, recovered) = Journal::open(&path).unwrap();
+        assert!(recovered.subagents[&run].drained);
+        assert_eq!(recovered.subagents[&run].owner_session, Some(session));
+        assert_eq!(recovered.agents[&agent].session, fresh);
+        assert_eq!(
+            serde_json::to_value(&recovered.sessions[&session].messages)
+                .unwrap(),
+            serde_json::to_value(&before.sessions[&session].messages).unwrap(),
+        );
+        return;
+    }
     if mode == 1 {
         client
             .command(Command::CancelCurrent { agent })
             .await
             .unwrap();
-    } else if mode == 2 {
+    } else if matches!(mode, 2 | 5) {
         let mut role = state.roles["implementer"].clone();
         role.tools.clear();
         role.capabilities.clear();
         client.command(Command::UpdateRole(role)).await.unwrap();
     }
     let drained = wait_child(&client, run).await;
-    if mode == 0 {
+    if matches!(mode, 0 | 3 | 4) {
         assert_eq!(drained.runs[&run].state, RunState::Completed);
         let read = drained
             .tools
@@ -242,6 +294,18 @@ async fn scenario(text: String, mode: usize) {
         }
     } else {
         assert_eq!(drained.runs[&run].state, RunState::Cancelled);
+    }
+    if mode >= 3 {
+        assert_eq!(
+            serde_json::to_value(&drained.agents[&agent]).unwrap(),
+            serde_json::to_value(&before.agents[&agent]).unwrap(),
+        );
+        assert_eq!(
+            serde_json::to_value(&drained.sessions[&session].messages).unwrap(),
+            serde_json::to_value(&before.sessions[&session].messages).unwrap(),
+        );
+        assert_eq!(drained.tasks.len(), before.tasks.len());
+        assert_eq!(drained.turns.len(), before.turns.len());
     }
     model.release_main.notify_one();
     client.shutdown().await.unwrap();

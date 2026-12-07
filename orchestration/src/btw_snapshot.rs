@@ -46,15 +46,26 @@ pub(crate) fn validate_mapping(
     snapshot: &Snapshot,
     domain: &crate::subagent::Domain,
 ) -> Result<()> {
-    let parent = snapshot
-        .runs
-        .get(&domain.parent_run)
-        .and_then(|run| {
-            snapshot
-                .run_sessions
-                .get(&run.id)
-                .copied()
-                .or_else(|| snapshot.subject(run.agent).map(|a| a.session))
+    let parent = domain
+        .owner_session
+        .or_else(|| {
+            domain
+                .owner_agent
+                .and_then(|agent| snapshot.subject(agent).map(|a| a.session))
+                .or_else(|| {
+                    domain
+                        .parent_run
+                        .and_then(|id| snapshot.runs.get(&id))
+                        .and_then(|run| {
+                            snapshot.run_sessions.get(&run.id).copied().or_else(
+                                || {
+                                    snapshot
+                                        .subject(run.agent)
+                                        .map(|a| a.session)
+                                },
+                            )
+                        })
+                })
         })
         .ok_or_else(|| Error::Configuration("btw 父会话缺失".into()))?;
     let local = &snapshot
@@ -140,6 +151,15 @@ impl Engine {
         else {
             return Ok(());
         };
+        if let Some(session) = domain.owner_session {
+            let owner = domain
+                .owner_agent
+                .and_then(|id| self.snapshot.subject(id))
+                .ok_or(Error::Cancelled)?;
+            if owner.session != session {
+                return Err(Error::Cancelled);
+            }
+        }
         let child = self.session_of(domain.agent.session)?;
         for source in &domain.parent_sources {
             let parent = self

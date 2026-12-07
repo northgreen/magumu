@@ -25,7 +25,9 @@ impl Engine {
                     .values()
                     .find(|domain| domain.task == execution)
                     .and_then(|domain| {
-                        self.snapshot.runs.get(&domain.parent_run)
+                        domain
+                            .parent_run
+                            .and_then(|parent| self.snapshot.runs.get(&parent))
                     })
                     .map(|run| run.task)
             })
@@ -56,6 +58,17 @@ impl Engine {
             frozen: false,
             context: None,
         }];
+        if let Some(owner) = self
+            .snapshot
+            .subagents
+            .values()
+            .find(|domain| {
+                domain.agent.id == agent && domain.parent_run.is_none()
+            })
+            .and_then(|domain| domain.owner_agent)
+        {
+            domains.extend(self.permission_domains_once(owner, task, visited)?);
+        }
         if let Some(grant) = self.snapshot.created_agents.get(&agent) {
             if grant.creator >= agent {
                 return Err(Error::PermissionDenied(
@@ -137,11 +150,14 @@ impl Engine {
                     .rev()
                     .find_map(|run| self.snapshot.subagents.get(run))
                 {
-                    self.snapshot
-                        .runs
-                        .get(&domain.parent_run)
+                    domain
+                        .owner_agent
+                        .or_else(|| {
+                            domain.parent_run.and_then(|parent| {
+                                self.snapshot.runs.get(&parent).map(|r| r.agent)
+                            })
+                        })
                         .ok_or(Error::Cancelled)?
-                        .agent
                 } else {
                     agent
                 };

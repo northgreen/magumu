@@ -1528,7 +1528,7 @@ impl Engine {
             .snapshot
             .subagents
             .values()
-            .filter(|d| d.parent_run == run && !d.drained)
+            .filter(|d| d.parent_run == Some(run) && !d.drained)
             .map(|d| d.run)
             .collect::<Vec<_>>();
         if !children.is_empty() {
@@ -1706,12 +1706,14 @@ impl Engine {
                     let _ = answer.send(Err(Error::Cancelled));
                 }
             }
-            let completed = self
-                .controls
-                .get_mut(&parent)
-                .and_then(|control| control.completion.take());
-            if let Some(result) = completed {
-                self.finish(parent, result);
+            if let Some(parent) = parent {
+                let completed = self
+                    .controls
+                    .get_mut(&parent)
+                    .and_then(|control| control.completion.take());
+                if let Some(result) = completed {
+                    self.finish(parent, result);
+                }
             }
         }
         self.publish(EventKind::Changed);

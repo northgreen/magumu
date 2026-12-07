@@ -128,10 +128,11 @@ wire_struct!(interjection, Interjection, "agent.interjection", version = 3, {
 });
 use crate::subagent::Domain;
 identity_field!(SourceRef);
-wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 3, {
+wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 4, {
     parent_sources: Vec<SourceRef>,
     read_only: bool,
-    parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
+    parent_run: Option<Id>, owner_agent: Option<Id>, owner_session: Option<Id>,
+    run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
     max_steps: Option<usize>,
 });
 identity_field!(TaskMetadata, TaskSplitNode, TaskExit);

@@ -72,16 +72,14 @@ impl Engine {
                 "btw 仅授予核验读取工具".into(),
             ));
         }
-        let parent = self
-            .controls
-            .get(&domain.parent_run)
-            .ok_or(Error::Cancelled)?;
+        if let Some(parent) = domain.parent_run {
+            let parent = self.controls.get(&parent).ok_or(Error::Cancelled)?;
+            if parent.cancel.is_cancelled() || parent.stop.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+        }
         let child = self.controls.get(&run).ok_or(Error::Cancelled)?;
-        if parent.cancel.is_cancelled()
-            || parent.stop.is_cancelled()
-            || child.cancel.is_cancelled()
-            || child.stop.is_cancelled()
-        {
+        if child.cancel.is_cancelled() || child.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
         Ok(())
@@ -92,6 +90,7 @@ impl Engine {
         run: Id,
         call: &ToolCall,
     ) -> Result<crate::runner::Authorization> {
+        self.check_btw_sources(run)?;
         let domain = self
             .snapshot
             .subagents
@@ -100,14 +99,19 @@ impl Engine {
             .ok_or_else(|| {
                 Error::PermissionDenied("btw.parent 仅属于隔离旁路".into())
             })?;
-        let parent = self.run_of(domain.parent_run)?;
-        let owner = self
-            .snapshot
-            .subject(parent.agent)
+        let parent = domain.parent_run.map(|id| self.run_of(id)).transpose()?;
+        let owner_id = domain
+            .owner_agent
+            .or_else(|| parent.map(|run| run.agent))
             .ok_or(Error::Cancelled)?;
-        let (agent, session, child) =
-            (owner.id, owner.session, domain.agent.id);
-        let state = format!("{:?}", parent.state);
+        let owner = self.snapshot.subject(owner_id).ok_or(Error::Cancelled)?;
+        let (agent, session, child) = (
+            owner.id,
+            domain.owner_session.unwrap_or(owner.session),
+            domain.agent.id,
+        );
+        let state = parent
+            .map_or_else(|| "Idle".into(), |run| format!("{:?}", run.state));
         let messages = self.btw_recent_messages(session)?;
         if let Some(text) = call.arguments["feedback"]
             .as_str()

@@ -94,6 +94,15 @@ impl Engine {
             .revision
             .checked_add(1)
             .ok_or_else(|| Error::InvalidTransition("主体修订号耗尽".into()))?;
+        for domain in self.snapshot.subagents.values().filter(|domain| {
+            domain.read_only
+                && domain.owner_agent == Some(agent)
+                && !domain.drained
+        }) {
+            if let Some(control) = self.controls.get(&domain.run) {
+                control.cancel.cancel();
+            }
+        }
         if let Some(job) = self.historians.get(&old) {
             job.cancel.cancel();
         }
@@ -308,7 +317,7 @@ impl Engine {
             .subagents
             .values()
             .filter(|domain| {
-                domain.parent_run == run
+                domain.parent_run == Some(run)
                     && self.controls.contains_key(&domain.run)
             })
             .map(|domain| domain.run)

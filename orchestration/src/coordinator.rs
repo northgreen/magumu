@@ -1538,7 +1538,9 @@ impl Engine {
                         .values()
                         .find(|domain| domain.task == id)
                         .and_then(|domain| {
-                            self.snapshot.runs.get(&domain.parent_run)
+                            domain.parent_run.and_then(|parent| {
+                                self.snapshot.runs.get(&parent)
+                            })
                         })
                         .map(|run| run.task)
                 });

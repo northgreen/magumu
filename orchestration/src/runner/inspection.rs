@@ -59,7 +59,7 @@ impl Engine {
         system
     }
     /// 普通生成与只读检视共用过滤规则，避免预览比真实请求多暴露工具。
-    pub(super) fn context_tools(
+    pub(crate) fn context_tools(
         &self,
         agent: &Agent,
         task: Option<&Execution>,
@@ -186,7 +186,7 @@ impl Engine {
             .find(|domain| domain.agent.id == agent.id && domain.read_only)
             .map(|domain| {
                 format!(
-                    "你是 btw 只读旁路；父 Run {}。创建时上下文已冻结；\
+                    "你是 btw 只读旁路；父 Run {:?}。创建时上下文已冻结；\
                  通过 btw.parent 查询后续及反馈，主线独立继续执行。",
                     domain.parent_run,
                 )

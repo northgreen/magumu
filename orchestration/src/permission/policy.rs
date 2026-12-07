@@ -232,7 +232,10 @@ impl crate::coordinator::Engine {
             let Some(domain) = self.snapshot.subagents.get(&current) else {
                 return Ok(source);
             };
-            current = domain.parent_run;
+            let Some(parent) = domain.parent_run else {
+                return Ok(source);
+            };
+            current = parent;
         }
     }
 
@@ -390,7 +393,10 @@ impl crate::coordinator::Engine {
         }
         let mut current = run;
         while let Some(domain) = self.snapshot.subagents.get(&current) {
-            let parent = self.run_of(domain.parent_run)?;
+            let Some(parent) = domain.parent_run else {
+                break;
+            };
+            let parent = self.run_of(parent)?;
             let (id, agent, task) = (parent.id, parent.agent, parent.task);
             let inherited =
                 self.review_permission((agent, task, id), &root, spec, call)?;

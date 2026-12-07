@@ -163,7 +163,10 @@ impl Engine {
         // 内部子域也计入最近显式父任务；普通会话保持原有模型限额。
         let mut owner = run;
         while let Some(domain) = self.snapshot.subagents.get(&owner) {
-            owner = domain.parent_run;
+            let Some(parent) = domain.parent_run else {
+                break;
+            };
+            owner = parent;
         }
         let root = self.snapshot.runs.get(&owner).ok_or(Error::Cancelled)?;
         if !matches!(root.subject, ExecutionSubject::Task(_)) {
@@ -256,7 +259,10 @@ impl Engine {
         }
         let mut owner = run;
         while let Some(domain) = self.snapshot.subagents.get(&owner) {
-            owner = domain.parent_run;
+            let Some(parent) = domain.parent_run else {
+                break;
+            };
+            owner = parent;
         }
         let root = self.snapshot.runs.get(&owner).ok_or(Error::Cancelled)?;
         if !matches!(root.subject, ExecutionSubject::Task(_)) {

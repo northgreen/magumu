@@ -55,8 +55,14 @@ pub struct Domain {
     pub parent_sources: Vec<SourceRef>,
     /// 当前域的模型轮次数上限；子域只能收紧。
     pub max_steps: Option<usize>,
-    /// 拥有该域的精确父 Run。
-    pub parent_run: Id,
+    /// 拥有该域的精确父 Run；空闲会话旁路独立运行。
+    pub parent_run: Option<Id>,
+    /// 可信旁路绑定的会话主体；旧快照沿父 Run 解析。
+    #[serde(default)]
+    pub owner_agent: Option<Id>,
+    /// 旁路创建时固定的源会话，保留清理会话后的来源身份。
+    #[serde(default)]
+    pub owner_session: Option<Id>,
     /// 独立子 Run。
     pub run: Id,
     /// 独立任务。
@@ -99,6 +105,11 @@ impl Snapshot {
         let mut identities = std::collections::BTreeSet::new();
         for (id, domain) in &self.subagents {
             let valid = *id == domain.run
+                && (domain.parent_run.is_some()
+                    || (domain.read_only
+                        && domain
+                            .owner_agent
+                            .is_some_and(|id| self.agents.contains_key(&id))))
                 && !self.agents.contains_key(&domain.agent.id)
                 && identities.insert(domain.agent.id)
                 && self.sessions.contains_key(&domain.agent.session)
@@ -127,7 +138,10 @@ impl Snapshot {
                     ));
                 }
                 depth += 1;
-                current = ancestor.parent_run;
+                let Some(parent) = ancestor.parent_run else {
+                    break;
+                };
+                current = parent;
             }
             if depth != domain.depth {
                 return Err(Error::Configuration(
@@ -167,43 +181,45 @@ impl Engine {
         parent_run: Id,
         call: &ToolCall,
     ) -> Result<crate::runner::Authorization> {
-        let candidate = self.prepare_subagent(parent_run, call)?;
-        self.spawn_subagent(parent_run, candidate)
+        let owner = self.run_of(parent_run)?.agent;
+        let candidate = self.prepare_subagent(Some(parent_run), owner, call)?;
+        self.spawn_subagent(Some(parent_run), candidate)
             .map(|(_, answer)| answer)
     }
 
     fn prepare_subagent(
         &self,
-        parent_run: Id,
+        parent_run: Option<Id>,
+        owner: Id,
         call: &ToolCall,
     ) -> Result<Candidate> {
-        let parent = self
-            .snapshot
-            .runs
-            .get(&parent_run)
-            .ok_or(Error::Cancelled)?
-            .clone();
         let owner = self
             .snapshot
-            .subject(parent.agent)
+            .subject(owner)
             .ok_or(Error::Cancelled)?
             .clone();
-        if self.snapshot.supervisors.contains(&parent.agent) {
+        let parent_tools = match parent_run {
+            Some(run) => self.run_of(run)?.tools.clone(),
+            None => {
+                self.context_tools(&owner, None, self.snapshot.catalog.clone())?
+            }
+        };
+        if self.snapshot.supervisors.contains(&owner.id) {
             return Err(Error::PermissionDenied(
                 "主管身份禁止内部 subagent".into(),
             ));
         }
-        let depth = self
-            .snapshot
-            .subagents
-            .get(&parent_run)
+        let depth = parent_run
+            .and_then(|id| self.snapshot.subagents.get(&id))
             .map_or(1, |d| d.depth + 1);
-        let root = self.subagent_root(parent_run);
+        let root = parent_run.map(|run| self.subagent_root(run));
         let accepted = self
             .snapshot
             .subagents
             .values()
-            .filter(|domain| self.subagent_root(domain.parent_run) == root)
+            .filter(|domain| {
+                root.is_some_and(|root| self.subagent_root(domain.run) == root)
+            })
             .count();
         if depth > self.config.subagents.max_depth
             || accepted >= self.config.subagents.max_tasks
@@ -258,7 +274,7 @@ impl Engine {
             matches!(
                 name.as_str(),
                 "agent.create" | "agent.delegate" | "agent.handoff"
-            ) || !parent.tools.iter().any(|s| &s.name == name)
+            ) || !parent_tools.iter().any(|s| &s.name == name)
                 || !self
                     .capabilities
                     .resolve(&role)
@@ -268,10 +284,8 @@ impl Engine {
                 "子任务工具须为父冻结工具与所选角色的交集".into(),
             ));
         }
-        let ceiling = self
-            .snapshot
-            .subagents
-            .get(&parent_run)
+        let ceiling = parent_run
+            .and_then(|id| self.snapshot.subagents.get(&id))
             .map_or(self.config.max_steps, |domain| domain.max_steps);
         let max_steps = match call.arguments.get("max_steps") {
             None | Some(serde_json::Value::Null) => ceiling,
@@ -310,7 +324,7 @@ impl Engine {
 
     fn spawn_subagent(
         &mut self,
-        parent_run: Id,
+        parent_run: Option<Id>,
         candidate: Candidate,
     ) -> Result<(Id, crate::runner::Authorization)> {
         let Candidate {
@@ -323,6 +337,15 @@ impl Engine {
             max_steps,
             read_only,
         } = candidate;
+        let cancel = match parent_run {
+            Some(parent) => self
+                .controls
+                .get(&parent)
+                .ok_or(Error::Cancelled)?
+                .cancel
+                .child_token(),
+            None => CancellationToken::new(),
+        };
         let mut parent_role = self.role_of(&owner.role)?.clone();
         if read_only {
             parent_role.tools = tools.clone();
@@ -441,6 +464,8 @@ impl Engine {
                 parent_sources,
                 max_steps,
                 parent_run,
+                owner_agent: read_only.then_some(owner.id),
+                owner_session: read_only.then_some(owner.session),
                 run,
                 task,
                 agent: child.clone(),
@@ -448,12 +473,6 @@ impl Engine {
                 drained: false,
             },
         );
-        let cancel = self
-            .controls
-            .get(&parent_run)
-            .ok_or(Error::Cancelled)?
-            .cancel
-            .child_token();
         let stop = CancellationToken::new();
         self.controls.insert(
             run,
@@ -508,7 +527,7 @@ impl Engine {
         Ok((run, crate::runner::Authorization::Pending(answer)))
     }
 
-    /// 可信用户入口：异步只读旁路，沿现有子域准入及父取消链启动。
+    /// 可信用户入口：从会话快照启动只读旁路，活动父 Run 沿用取消链。
     pub(crate) fn start_btw(
         &mut self,
         agent: Id,
@@ -517,9 +536,7 @@ impl Engine {
         if !self.config.btw.enabled {
             return Err(Error::ToolUnavailable("btw".into()));
         }
-        let parent = self.active_input_run(agent).ok_or_else(|| {
-            Error::InvalidTransition("btw 需要活动主 Run".into())
-        })?;
+        let parent = self.active_input_run(agent);
         let session = self.agent_of(agent)?.session;
         let state = self
             .snapshot
@@ -533,9 +550,13 @@ impl Engine {
                 Error::Protocol(format!("btw snapshot: {error:?}"))
             })?;
         let owner = self.agent_of(agent)?;
-        let tools = self
-            .run_of(parent)?
-            .tools
+        let available = match parent {
+            Some(run) => self.run_of(run)?.tools.clone(),
+            None => {
+                self.context_tools(owner, None, self.snapshot.catalog.clone())?
+            }
+        };
+        let tools = available
             .iter()
             .filter(|spec| self.verified_btw_read(spec))
             .map(|spec| spec.name.clone())
@@ -548,7 +569,7 @@ impl Engine {
                 "tools": tools, "prompt": prompt,
             }),
         };
-        let mut candidate = self.prepare_subagent(parent, &call)?;
+        let mut candidate = self.prepare_subagent(parent, agent, &call)?;
         candidate.read_only = true;
         let (run, _) = self.spawn_subagent(parent, candidate)?;
         self.child_answers.remove(&run);
@@ -557,7 +578,10 @@ impl Engine {
 
     fn subagent_root(&self, mut run: Id) -> Id {
         while let Some(domain) = self.snapshot.subagents.get(&run) {
-            run = domain.parent_run;
+            let Some(parent) = domain.parent_run else {
+                break;
+            };
+            run = parent;
         }
         run
     }
