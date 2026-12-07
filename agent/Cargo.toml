@@ -1,0 +1,17 @@
+[package]
+name = "magumu_agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_core.workspace = true
+composition_compat.workspace = true
+composition_host.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

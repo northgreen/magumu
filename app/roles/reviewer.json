@@ -1,0 +1,15 @@
+{
+  "name": "reviewer",
+  "system_prompt_file": "../prompts/reviewer.md",
+  "tools": [
+    "fs.read", "fs.list", "fs.search", "agent.send", "agent.ask",
+    "history.read", "ctx_search", "ctx_expand", "ctx_memory", "ctx_note",
+    "tools.list",
+    "tools.capabilities"
+  ],
+  "write": false,
+  "execute": false,
+  "manage": false,
+  "confirm_write": true,
+  "permissions": []
+}

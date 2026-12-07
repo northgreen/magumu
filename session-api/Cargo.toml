@@ -1,0 +1,26 @@
+[package]
+name = "magumu_session_api"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "magumu_session_api"
+
+[dependencies]
+composition_host.workspace = true
+composition_core.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["sync", "fs", "io-util"] }
+tokio-util.workspace = true
+sha2 = "0.10"
+composition_compat.workspace = true
+magumu_agent.workspace = true
+magumu_model.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false }
+magumu_knowledge = { path = "../knowledge" }
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

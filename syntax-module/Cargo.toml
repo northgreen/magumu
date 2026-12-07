@@ -1,0 +1,11 @@
+[package]
+name = "magumu_syntax_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+composition_native = { path = "../compat-native" }
+magumu_syntax_engine = { path = "../syntax-engine" }

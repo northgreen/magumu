@@ -1,0 +1,23 @@
+[package]
+name = "magumu_context"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "magumu_context"
+
+[dependencies]
+magumu_session_api = { path = "../session-api" }
+magumu_agent.workspace = true
+magumu_model.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false }
+composition_compat.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+sha2 = "0.10"
+
+[dev-dependencies]
+proptest = "1"

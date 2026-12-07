@@ -1,0 +1,54 @@
+[package]
+name = "magumu_tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_config.workspace = true
+schemars.workspace = true
+magumu_tool_presenter = { path = "../tool-presenter" }
+magumu_session_api = { path = "../session-api" }
+magumu_tasks = { path = "../tasks" }
+magumu_tools_provider = { workspace = true, default-features = false }
+magumu_i18n.workspace = true
+composition_host.workspace = true
+composition_core.workspace = true
+composition_compat.workspace = true
+serde.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tokio-util.workspace = true
+futures-util.workspace = true
+unicode-width.workspace = true
+unicode-segmentation.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tempfile.workspace = true
+pulldown-cmark.workspace = true
+magumu_diagram_protocol = { path = "../diagram-protocol", features = ["component"] }
+libc.workspace = true
+vt100 = "0.16"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ratatui-image = { version = "=11.1.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+magumu_run_controller = { path = "../run-controller" }
+magumu_model.workspace = true
+magumu_agent.workspace = true
+magumu_tools_provider = { workspace = true, default-features = false, features = ["runtime"] }
+magumu_syntax_engine = { path = "../syntax-engine" }
+magumu_theme_module = { path = "../theme-module", default-features = false }
+proptest.workspace = true
+composition_lua.workspace = true
+composition_native = { path = "../compat-native" }

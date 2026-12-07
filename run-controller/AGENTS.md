@@ -1,0 +1,55 @@
+# 运行控制与持久提交
+
+包名 `magumu_run_controller`。本包负责 Run 准入、执行租约、取消、排空、实时授权复核、
+跨领域候选提交与 Journal 确认。应用通过 `StartedSession` 分别取得私有运行句柄和
+`magumu_session_api::Client`；界面与协议消费者直接依赖会话 API。
+
+## 状态与规则归属
+
+- `session-api` 声明对外命令、查询、事件、快照视图及明确错误，提供受管客户端合同。
+- `context` 拥有历史投影、物化、压缩、恢复来源、计数权重与提示词算法。
+- `tasks` 拥有任务图、预算、开始门控、完成、停止、拆分与审查规则。
+- `collaboration` 拥有成员、消息、结构化提及、路由去重与投递决策。
+- `model` 拥有模型目录、设置、凭据、HTTP、计数和网络记录，运行侧只保留身份适配。
+- `knowledge` 拥有知识存储、检索以及语义协议编解码与结果校验。
+- `tools-provider` 拥有工具合同与可选运行实现；本包适配实时授权与 Run 关联。
+
+本包中的领域同名模块只负责受管调用、当前身份获取和候选提交，算法委托所属领域。
+新增领域规则应进入相应领域包，禁止以统一业务逻辑名义在本包聚集新的独立能力。
+
+## 提交与执行顺序
+
+Engine 保持单写者。耗时准备在 Actor 外进行，返回后核对 Run、租约、会话、来源、
+策略修订、工具代次、实时授权与取消。任务候选以增量应用，群候选核对局部读集后合并；
+检查失败保持原状态。取消、投递及发布效果在候选应用成功后由真实宿主执行。
+
+最小 agent Loop 保持请求事实确认后调用模型，助手事实确认后准入工具，工具批次
+排空并原序配对后准备下一轮。Drained 及业务终态的对外确认继续等待 Journal 回执。
+写盘失败停止新准入；取消先发信号，再等待实际子域及受管调用排空。
+
+公共协议身份由 session-api 的同一生成源提供，动态模块继续使用 C ABI。
+Scope、授权、代次与清理链均经 core，内部领域传递使用结构化数据。
+
+## 配置与装配
+
+完整 Config 由 app 聚合，各领域设置及 Schema 以所属领域为唯一声明源。
+启动装配、模块选择和 UI 设置由 app 负责。权限实时求值、Run 资源关联与候选复核
+使用原 Application，跨域共享身份及预算。后台知识工作默认关闭。
+
+源码与测试复用根共享 target，Cargo 编译按统一构建锁协调。日常验证选择涉及的
+领域及运行集成目标，禁止将全工作区测试作为常规快速门禁。
+
+## 验证入口
+
+```sh
+cargo check -p magumu_run_controller --lib
+cargo test -p magumu_run_controller --test resource_admission
+cargo test -p magumu_run_controller --test task_publication
+cargo test -p magumu_run_controller --test context_materialization
+cargo test -p magumu_run_controller --test collaboration_retry
+cargo test -p magumu_run_controller --test btw_reuse
+cargo test -p magumu_run_controller --test typed_protocol --test page_wire
+```
+
+测试使用临时 Journal、本地回环模型和隔离凭据。旧租约、迟到或重复候选、父子取消、
+写盘故障以及重启恢复均需保留行为断言。命令仅表示验证入口，结果以实际运行记录为准。

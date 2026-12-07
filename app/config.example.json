@@ -1,0 +1,63 @@
+{
+  "documents": {
+    "optional_formats": true
+  },
+  "$schema": "schema/application.schema.json",
+  "theme": {
+    "theme": "frappe",
+    "color_mode": "auto",
+    "overrides": {}
+  },
+  "roles": [
+    {
+      "name": "implementer",
+      "system_prompt": "先检查再修改，通过实际运行验证结果",
+      "tools": [
+        "fs.read", "fs.list", "fs.search", "fs.patch", "process.exec",
+        "history.read", "ctx_memory", "ctx_note", "ctx_search",
+        "ctx_reduce", "ctx_expand"
+      ],
+      "write": true,
+      "execute": true,
+      "confirm_write": true,
+      "permissions": []
+    },
+    {
+      "name": "reviewer",
+      "system_prompt": "只读检查实现与实际行为，指出具体证据",
+      "tools": [
+        "fs.read", "fs.list", "fs.search", "history.read",
+        "ctx_search", "ctx_expand"
+      ]
+    }
+  ],
+  "providers": [],
+  "summary": {},
+  "compression_timeout_ms": 30000,
+  "historian": {},
+  "components": [],
+  "max_agents": 4,
+  "max_per_model": 4,
+  "max_steps": 32,
+  "tool_retention": {"fs.read": 2, "ctx_expand": 1},
+  "lua_tools": [],
+  "knowledge": {
+    "enabled": false,
+    "task_models": {},
+    "jobs": {
+      "verify": true,
+      "deduplicate": true,
+      "extract_primer": true,
+      "evaluate_notes": true,
+      "historian": true
+    },
+    "model": "",
+    "schedule_ms": 3600000,
+    "lease_ms": 120000,
+    "window_ms": 86400000,
+    "max_request_tokens": 4096,
+    "window_tokens": 65536,
+    "window_money_micros": null,
+    "price_per_million_micros": null
+  }
+}

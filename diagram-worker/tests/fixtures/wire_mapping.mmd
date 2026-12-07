@@ -1,0 +1,27 @@
+graph LR
+  subgraph inproc["进程内 · composition_compat::Value"]
+    v1["Null / Bool<br/>Integer / Unsigned / Float"]
+    v2["String / Bytes<br/>List / Map"]
+    v3["Record{type_name, fields}<br/>Variant{type_name, case, value}"]
+    v4["Object(Object)"]
+    v5["Handle(Endpoint)"]
+  end
+
+  subgraph abi["跨 C ABI · composition_native::Wire"]
+    w1["Null / Bool<br/>Integer / Unsigned / Float"]
+    w2["String / Bytes（必须 bin）<br/>List / Map"]
+    w3["Record / Variant<br/>（必须 map 形式）"]
+    w4["Host{Capability{id, contract}}"]
+    w5["Guest{Capability{id, contract: None}}"]
+  end
+
+  v1 <--> w1
+  v2 <--> w2
+  v3 <--> w3
+  v4 -->|"encode: id 入表，对象留本地"| w4
+  w4 -->|"decode: scope.handles 查表"| v4
+  v5 -->|"encode: 无契约"| w5
+  w5 -->|"decode: contract 为 None → Handle"| v5
+
+  frame["信封 [0x92, 0x02, payload]<br/>16 MiB / 64 层 / 65 536 元素 / 262 144 节点"]
+  abi --> frame

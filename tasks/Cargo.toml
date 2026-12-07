@@ -1,0 +1,14 @@
+[package]
+name = "magumu_tasks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "magumu_tasks"
+
+[dependencies]
+magumu_session_api = { path = "../session-api" }
+
+[dev-dependencies]
+proptest = "1"

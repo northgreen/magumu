@@ -1,0 +1,15 @@
+[package]
+name = "composition_config"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_compat.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+jsonschema.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

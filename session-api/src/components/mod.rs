@@ -1,0 +1,12 @@
+//! 受管服务的公开名义合同。
+pub mod catalog;
+pub mod context_tools;
+pub mod control;
+pub mod execution;
+pub mod execution_observer;
+pub mod inspection;
+pub mod model_directory;
+pub mod path_catalog;
+pub mod policy;
+pub mod tool;
+pub mod workspace;
