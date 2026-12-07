@@ -40,6 +40,7 @@ class LocalInstall(unittest.TestCase):
             "installation_validation.py",
             "release_inventory.py",
             "distribution_build.py",
+            "distribution_freshness.py",
             "distribution_contract.py",
         ):
             self.assertEqual(

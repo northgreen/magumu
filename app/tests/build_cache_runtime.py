@@ -1,0 +1,94 @@
+"""真实Cargo共享target回归，临时源码和产物在结束时回收。"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from distribution_build import build
+
+
+def create_workspace(root, marker):
+    """相同包身份配不同正文，模拟旧mtime的JJ工作区切换。"""
+    (root / "src").mkdir(parents=True)
+    (root / "app").mkdir()
+    (root / "Cargo.toml").write_text(
+        '[package]\nname="path_probe"\nversion="0.1.0"\n'
+        'edition="2024"\n[profile.dev]\ndebug=0\nincremental=true\n'
+    )
+    specification = {
+        "format": 2,
+        "build_targets": [
+            {"package": "path_probe", "kind": "bin", "name": "path_probe"}
+        ],
+        "binaries": ["path_probe"],
+        "modules": [],
+        "module_manifests": [],
+        "resources": [],
+        "documents": [],
+        "generated": [],
+    }
+    (root / "app/distribution.json").write_text(json.dumps(specification))
+    replace_source(root, marker)
+
+
+def replace_source(root, marker):
+    """回拨源码mtime，要求内容校验识别变化。"""
+    source = root / "src/main.rs"
+    source.write_text(f'fn main() {{ println!("{marker}"); }}\n')
+    os.utime(source, (1_000_000, 1_000_000))
+
+
+def check(root, target, marker, warm=False):
+    """运行真实二进制，热构建额外断言入口mtime保持原值。"""
+    source = root / "src/main.rs"
+    before = source.stat().st_mtime_ns
+    build(root, "dev")
+    suffix = ".exe" if os.name == "nt" else ""
+    actual = subprocess.check_output(
+        [str(target / "debug" / ("path_probe" + suffix))], text=True
+    ).strip()
+    assert actual == marker, (actual, marker)
+    if warm:
+        assert source.stat().st_mtime_ns == before
+
+
+def main():
+    """覆盖回切、旧mtime修改、外部Cargo写入及连续热构建。"""
+    with tempfile.TemporaryDirectory(prefix="magumu-build-cache-") as raw:
+        base = Path(raw)
+        target = base / "target"
+        roots = [base / "a", base / "b"]
+        markers = [os.urandom(8).hex() for _ in range(4)]
+        previous = os.environ.get("CARGO_TARGET_DIR")
+        os.environ["CARGO_TARGET_DIR"] = str(target)
+        try:
+            for root, marker in zip(roots, markers):
+                create_workspace(root, marker)
+            check(roots[0], target, markers[0])
+            check(roots[0], target, markers[0], warm=True)
+            check(roots[1], target, markers[1])
+            check(roots[0], target, markers[0])
+            replace_source(roots[0], markers[2])
+            check(roots[0], target, markers[2])
+            check(roots[0], target, markers[2], warm=True)
+            replace_source(roots[1], markers[3])
+            (roots[1] / "src/main.rs").touch()
+            subprocess.run(
+                ["cargo", "build", "--offline"], cwd=roots[1], check=True
+            )
+            check(roots[0], target, markers[2])
+            check(roots[0], target, markers[2], warm=True)
+        finally:
+            if previous is None:
+                os.environ.pop("CARGO_TARGET_DIR", None)
+            else:
+                os.environ["CARGO_TARGET_DIR"] = previous
+    print("PASS: 工作区回切、旧mtime、外部Cargo与热缓存")
+
+
+if __name__ == "__main__":
+    main()

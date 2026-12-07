@@ -2,9 +2,12 @@
 
 import copy
 import json
+import os
 import random
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,12 +17,14 @@ sys.path.insert(0, str(APP))
 from distribution_build import (
     DistributionError,
     artifact_path,
+    build,
     build_commands,
     load_specification,
     parse_specification,
     profile_directory,
     validate_metadata,
 )
+from distribution_freshness import BuildFreshness, dep_inputs
 from release_inventory import assemble, library_name, read_json, verify
 
 
@@ -32,11 +37,11 @@ def generated(rng):
     targets = [{"package": host, "kind": "bin", "name": host}]
     targets += [
         {
-            "package": "package_" + token,
+            "package": "package_" + token + "_" + str(index),
             "kind": rng.choice(("lib", "example")),
             "name": name,
         }
-        for name in modules
+        for index, name in enumerate(modules)
     ]
     specification = {
         "format": 2,
@@ -100,27 +105,87 @@ class BuildSpecification(unittest.TestCase):
                     len(roots), len(specification["build_targets"])
                 )
                 for profile in ("dev", "release", "custom-2026"):
-                    commands = build_commands(specification, profile)
-                    for command, target in zip(
-                        commands, specification["build_targets"]
-                    ):
-                        self.assertEqual(
-                            command[:6],
-                            [
-                                "cargo",
-                                "build",
-                                "--profile",
-                                profile,
-                                "-p",
-                                target["package"],
+                    commands = build_commands(specification, profile, metadata)
+                    self.assert_commands_exact(
+                        specification, metadata, commands
+                    )
+
+    def assert_commands_exact(self, specification, metadata, commands):
+        observed = []
+        for command in commands:
+            self.assertEqual(command[:2], ["cargo", "build"])
+            self.assertNotIn("--all-targets", command)
+            packages = {
+                command[i + 1]
+                for i, value in enumerate(command) if value == "-p"
+            }
+            kinds = {
+                k for k in ("bin", "lib", "example") if "--" + k in command
+            }
+            self.assertEqual(len(kinds), 1)
+            kind = kinds.pop()
+            names = {
+                command[i + 1] for i, value in enumerate(command)
+                if value == "--" + kind and kind != "lib"
+            }
+            selected = {
+                (p["name"], kind, t["name"])
+                for p in metadata["packages"] if p["name"] in packages
+                for t in p["targets"]
+                if (kind in t["kind"]
+                    or kind == "lib" and "cdylib" in t["kind"])
+                and (kind == "lib" or t["name"] in names)
+            }
+            self.assertTrue(selected)
+            observed.extend(selected)
+        expected = [
+            tuple(t[k] for k in ("package", "kind", "name"))
+            for t in specification["build_targets"]
+        ]
+        self.assertCountEqual(observed, expected)
+
+    def test_generated_selectors_include_unpublished_targets(self):
+        rng = random.Random(20261207)
+        for _ in range(128):
+            kind = rng.choice(("bin", "example", "lib"))
+            packages = []
+            targets = []
+            names = ["target_" + str(i) for i in range(rng.randint(2, 6))]
+            for index in range(rng.randint(2, 6)):
+                package = "package_" + str(index)
+                count = 1 if kind == "lib" else rng.randint(1, len(names))
+                available = rng.sample(names, count)
+                chosen = rng.sample(available, rng.randint(1, len(available)))
+                targets.extend(
+                    {"package": package, "kind": kind, "name": name}
+                    for name in chosen
+                )
+                packages.append({
+                    "name": package,
+                    "targets": [
+                        {
+                            "name": name,
+                            "kind": [kind],
+                            "crate_types": [
+                                "bin" if kind == "bin" else "cdylib"
                             ],
-                        )
-                        expected = (
-                            ["--lib"]
-                            if target["kind"] == "lib"
-                            else ["--" + target["kind"], target["name"]]
-                        )
-                        self.assertEqual(command[6:], expected)
+                            "src_path": "/fixture/" + name,
+                        }
+                        for name in available
+                    ],
+                })
+            specification = {"build_targets": targets}
+            metadata = {"packages": packages}
+            self.assert_commands_exact(
+                specification, metadata,
+                build_commands(specification, "dev", metadata),
+            )
+
+    def test_compatible_targets_share_one_command_per_kind(self):
+        for specification, metadata in self.cases():
+            commands = build_commands(specification, "dev", metadata)
+            kinds = {t["kind"] for t in specification["build_targets"]}
+            self.assertEqual(len(commands), len(kinds))
 
     def test_generated_unknown_fields_at_each_boundary(self):
         for specification, _ in self.cases():
@@ -371,6 +436,184 @@ class BuildSpecification(unittest.TestCase):
         self.assertFalse(
             any("dual" in t["name"] for t in specification["build_targets"])
         )
+
+
+class FreshnessContract(unittest.TestCase):
+    def test_cached_and_generated_inputs_use_cargo_identity_and_stat(self):
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            root = base / "workspace"
+            root.mkdir()
+            target = base / "target"
+            artifacts = target / "debug"
+            artifacts.mkdir(parents=True)
+            cargo_home = base / "cargo-home"
+            paths = [
+                root / "main.rs",
+                base / "local-path-package/input.rs",
+                base / "external-include.txt",
+                cargo_home / "registry/src/dependency/src/lib.rs",
+                cargo_home / "git/checkouts/dependency/src/lib.rs",
+                artifacts / "build/generated.rs",
+            ]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(os.urandom(16))
+            (artifacts / "host.d").write_text("host: inputs\n")
+            metadata = {
+                "target_directory": str(target),
+                "packages": [{
+                    "source": None,
+                    "manifest_path": str(paths[1].parent / "Cargo.toml"),
+                    "targets": [{"name": "host"}],
+                }],
+            }
+            with (
+                patch.dict(os.environ, {"CARGO_HOME": str(cargo_home)}),
+                patch("distribution_freshness.dep_inputs", return_value=paths),
+            ):
+                state = BuildFreshness(root, "debug", metadata)
+                hashed = []
+
+                def capture(inputs):
+                    hashed.extend(inputs)
+                    return "captured"
+
+                with patch("distribution_freshness.content_digest", capture):
+                    snapshot = state.snapshot()
+                self.assertEqual(set(hashed), set(paths[:3]))
+                self.assertIn(
+                    "build/generated.rs",
+                    [entry[0] for entry in snapshot["artifacts"]],
+                )
+
+    def test_shared_profile_lock_excludes_another_process(self):
+        program = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from distribution_freshness import BuildFreshness
+root = Path(sys.argv[2])
+state = BuildFreshness(root, 'debug', {'packages': []})
+print('attempting', flush=True)
+with state.lock():
+    (root / 'acquired').write_text((root / 'committed').read_text())
+"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            state = BuildFreshness(root, "debug", {"packages": []})
+            process = None
+            try:
+                with state.lock():
+                    process = subprocess.Popen(
+                        [sys.executable, "-c", program, str(APP), str(root)],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    self.assertEqual(process.stdout.readline(), "attempting\n")
+                    time.sleep(0.2)
+                    self.assertFalse((root / "acquired").exists())
+                    self.assertIsNone(process.poll())
+                    release = BuildFreshness(root, "release", {"packages": []})
+                    with release.lock():
+                        (root / "committed").write_text("complete")
+                _, error = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 0, error)
+                self.assertEqual((root / "acquired").read_text(), "complete")
+            finally:
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.communicate()
+
+    def test_content_artifacts_worktree_and_external_inputs(self):
+        rng = random.Random(20261207)
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            root = base / "workspace"
+            root.mkdir()
+            source = root / "main.rs"
+            source.write_bytes(rng.randbytes(20))
+            target = base / "shared"
+            artifacts = target / "debug"
+            artifacts.mkdir(parents=True)
+            output = artifacts / "host"
+            output.write_bytes(rng.randbytes(20))
+            included = base / "external input # $.txt"
+            included.write_bytes(rng.randbytes(20))
+            escaped = (
+                str(included).replace(" ", "\\ ")
+                .replace("#", "\\#").replace("$", "$$")
+            )
+            depfile = artifacts / "host.d"
+            depfile.write_text("host: " + escaped + "\n")
+            self.assertEqual(dep_inputs(depfile), [included])
+            metadata = {
+                "packages": [{"source": None, "targets": [{"name": "host"}]}],
+                "target_directory": str(target),
+            }
+            state = BuildFreshness(root, "debug", metadata)
+            self.assertFalse(state.matches())
+            state.save()
+            self.assertTrue(state.matches())
+            before = source.stat().st_mtime_ns
+            source.write_bytes(rng.randbytes(20))
+            os.utime(source, ns=(before, before))
+            self.assertFalse(state.matches())
+            state.save()
+            included.write_bytes(rng.randbytes(20))
+            self.assertFalse(state.matches())
+            state.save()
+            before = output.stat().st_mtime_ns
+            output.write_bytes(rng.randbytes(20))
+            os.utime(output, ns=(before, before))
+            self.assertFalse(state.matches())
+            state.save()
+            timings = artifacts / "timings"
+            timings.mkdir()
+            (timings / "report.html").write_text("observer")
+            self.assertTrue(state.matches())
+            other = base / "other"
+            other.mkdir()
+            self.assertFalse(BuildFreshness(other, "debug", metadata).matches())
+
+    def test_build_no_change_failure_and_unknown_module(self):
+        specification, metadata = generated(random.Random(20261207))
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for package in metadata["packages"]:
+                for target in package["targets"]:
+                    source = root / (target["name"] + ".rs")
+                    source.write_text(target["name"])
+                    target["src_path"] = str(source)
+            with (
+                patch(
+                    "distribution_build.load_specification",
+                    return_value=specification,
+                ),
+                patch(
+                    "distribution_build.cargo_metadata", return_value=metadata,
+                ),
+                patch("distribution_build.subprocess.run") as run,
+                patch.object(Path, "touch") as touch,
+            ):
+                build(root, "dev")
+                self.assertTrue(touch.called)
+                touch.reset_mock()
+                build(root, "dev")
+                touch.assert_not_called()
+                run.reset_mock()
+                with self.assertRaisesRegex(DistributionError, "未知模块"):
+                    build(root, "dev", module_names=["unknown"])
+                run.assert_not_called()
+                touch.assert_not_called()
+                build(root, "dev", module_names=[])
+                (root / "modified.rs").write_text("new input")
+                marker = root / "target/.magumu-build-debug.json"
+                previous = marker.read_bytes()
+                run.side_effect = subprocess.CalledProcessError(17, ["cargo"])
+                with self.assertRaises(subprocess.CalledProcessError):
+                    build(root, "dev")
+                self.assertEqual(marker.read_bytes(), previous)
 
 
 if __name__ == "__main__":

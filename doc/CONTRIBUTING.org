@@ -99,6 +99,9 @@ cargo run -p core --example lua
   =Cargo.toml= 的 dev/test 配置：=debug = 0=、=incremental = true=。
 - 普通构建使用根 =target/=；独立 Jujutsu 工作区显式指向同一个绝对
   =CARGO_TARGET_DIR=。Cargo 的构建锁继续协调构建进程。
+- =scripts/dev-run= 按目标种类合批，先核对选择集合。发行构建保存源码摘要和
+  产物状态，重复热构建复用增量；切换工作区或外部构建改变产物时刷新本地包入口。
+  脚本构建按共享target/profile互斥，装配期间直接执行的Cargo命令须串行安排。
 - 按改动范围运行定向测试；=cargo test -p 包名 过滤词= 仍可能构建该包的多个测试
   目标，需要缩小构建范围时使用 =--lib= 或 =--test 目标名=。
 - 特殊编译参数、固定宿主夹具及隔离测量使用项目外的专用临时 target，创建者记录

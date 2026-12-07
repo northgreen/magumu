@@ -1,0 +1,191 @@
+"""共享target的内容身份与产物状态；调用方在整个操作期间持有构建锁。"""
+
+import hashlib
+import errno
+import json
+import os
+import re
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def tree_files(root, excluded=()):
+    """工作树扫描避开版本库、构建输出及Python缓存。"""
+    ignored = {".git", ".jj", "target", "__pycache__"}
+    excluded = {Path(path).resolve() for path in excluded}
+    for directory, children, files in os.walk(root):
+        children[:] = sorted(
+            child for child in children
+            if child not in ignored
+            and (Path(directory) / child).resolve() not in excluded
+        )
+        for name in sorted(files):
+            path = Path(directory) / name
+            if name not in ignored and path.is_file():
+                yield path
+
+
+def dep_inputs(path):
+    """读取公开Makefile dep-info首条规则；保留Windows路径反斜杠。"""
+    text = path.read_text(encoding="utf-8").replace("\\\n", "")
+    rule = text.split("\n", 1)[0]
+    if ": " not in rule:
+        return []
+    dependencies = rule.split(": ", 1)[1]
+    tokens = re.findall(r"(?:\\[ #\\]|[^\s])+", dependencies)
+    return [
+        Path(re.sub(r"\\([ #\\])", r"\1", token).replace("$$", "$"))
+        for token in tokens
+    ]
+
+
+def content_digest(paths):
+    digest = hashlib.sha256()
+    for path in sorted(set(paths)):
+        digest.update(os.fsencode(path))
+        digest.update(b"\0")
+        if not path.is_file():
+            digest.update(b"missing\0")
+            continue
+        digest.update(b"file\0")
+        with path.open("rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+class BuildFreshness:
+    """每次核对公开输入及产物stat，识别独立Cargo调用造成的变化。"""
+
+    def __init__(self, root, profile, metadata):
+        self.root = Path(root).resolve()
+        self.target = Path(
+            metadata.get("target_directory", self.root / "target")
+        )
+        if not self.target.is_absolute():
+            self.target = self.root / self.target
+        self.target = self.target.resolve()
+        self.artifacts = self.target / profile
+        self.marker = self.target / (".magumu-build-" + profile + ".json")
+        self.packages = [
+            Path(package["manifest_path"]).resolve().parent
+            for package in metadata["packages"]
+            if package.get("source") is None and "manifest_path" in package
+        ]
+        cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+        self.cached_sources = [
+            (cargo_home / "registry").resolve(),
+            (cargo_home / "git").resolve(),
+        ] + [
+            Path(package["manifest_path"]).resolve().parent
+            for package in metadata["packages"]
+            if package.get("source") is not None and "manifest_path" in package
+        ]
+        self.local_targets = {
+            target["name"].replace("-", "_")
+            for package in metadata["packages"]
+            if package.get("source") is None
+            for target in package.get("targets", [])
+        }
+        self.input_prefixes = tuple(
+            str(path) + os.sep for path in [self.root, *self.packages]
+        )
+        self.cache_prefixes = tuple(
+            str(path) + os.sep for path in self.cached_sources
+        )
+        self.target_prefix = str(self.target) + os.sep
+
+    def hash_input(self, path):
+        """Cargo缓存由依赖身份覆盖，target内容由产物stat覆盖。"""
+        resolved = str(path.resolve())
+        if resolved.startswith(self.target_prefix):
+            return False
+        # 前缀集合一次预计算，避免每个输入创建数百组Path父目录。
+        if resolved.startswith(self.input_prefixes):
+            return True
+        return not resolved.startswith(self.cache_prefixes)
+
+    @contextmanager
+    def lock(self):
+        """共享target/profile串行执行脚本构建，锁文件保留以稳定身份。"""
+        self.target.mkdir(parents=True, exist_ok=True)
+        path = self.marker.with_suffix(".lock")
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                if os.fstat(descriptor).st_size == 0:
+                    os.write(descriptor, b"\0")
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                while True:
+                    try:
+                        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as error:
+                        if error.errno not in (errno.EACCES, errno.EAGAIN):
+                            raise
+                        time.sleep(0.05)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+    def snapshot(self):
+        # 增量中间对象由Cargo管理；对外产物与指纹stat识别外部构建。
+        excluded = [self.artifacts / name for name in (
+            "timings", "incremental",
+        )]
+        artifacts = list(tree_files(self.artifacts, excluded))
+        signature = []
+        inputs = list(tree_files(self.root, [self.target]))
+        for package in self.packages:
+            if not package.is_relative_to(self.root):
+                inputs.extend(tree_files(package, [self.target]))
+        for path in artifacts:
+            stat = path.stat()
+            signature.append([
+                str(path.relative_to(self.artifacts)), stat.st_size,
+                stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino,
+            ])
+            stem = re.sub(r"-[0-9a-f]{16}$", "", path.stem)
+            stem = stem.replace("-", "_")
+            if path.suffix == ".d" and stem in self.local_targets:
+                inputs.extend(
+                    p if p.is_absolute() else self.root / p
+                    for p in dep_inputs(path)
+                )
+        return {
+            "format": 1, "root": str(self.root),
+            "inputs": content_digest(
+                p for p in set(inputs) if self.hash_input(p)
+            ),
+            "artifacts": signature,
+        }
+
+    def matches(self):
+        try:
+            previous = json.loads(self.marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return previous == self.snapshot()
+
+    def save(self):
+        snapshot = self.snapshot()
+        self.target.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=self.marker.name + ".", dir=self.target
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(snapshot, stream, sort_keys=True)
+            os.replace(temporary, self.marker)
+        finally:
+            Path(temporary).unlink(missing_ok=True)

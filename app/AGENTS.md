@@ -21,7 +21,12 @@ Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 每项仅含`package/kind/name`，kind为bin/lib/example。`distribution_build.py`
 按真实Cargo metadata校验包、目标及crate-type，拒绝未知字段、重复目标、
 缺失、歧义和种类错配；二进制唯一绑定bin，模块唯一绑定lib或example。
-每个目标单独调用Cargo构建，入口mtime刷新覆盖当前工作区全部target根。
+同种类目标按metadata核对精确选择集合后合批构建，避免交叉选择额外目标。
+共享target按profile记录源码内容摘要和产物状态；记录匹配时复用Cargo增量，
+工作区切换、源码内容或外部构建改变产物时刷新本地包入口并重新记录。
+脚本构建按共享target/profile互斥；装配期间的直接Cargo调用须串行安排。
+真实缓存回归：`python3 app/tests/build_cache_runtime.py`，覆盖旧mtime回切、
+回拨时间戳修改、外部Cargo写入纠正和热构建入口mtime保持。
 
 MCP、VCS和文档格式业务库为rlib，同包module.rs通过独立cdylib example
 导出magumu_mcp_module、magumu_vcs_module和magumu_document_formats_module。
@@ -51,8 +56,8 @@ cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 `presentation.rs`将严格Config.theme转交Desktop唯一Appearance。根ThemeConfig与
 ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录来源。
 构建及安装须同时包含同目录magumu-diagram-worker，由magumu_diagram_worker
-包提供。package.sh按发行规格装配完整发布物，锁覆盖构建和复制，并刷新当前
-工作区全部target根的mtime，使共享target选择本工作区同包产物；源码内容与
+包提供。package.sh按发行规格装配完整发布物，构建阶段核对当前工作区缓存身份，
+必要时刷新本地target根mtime，使共享target选择本工作区同包产物；源码内容与
 共享依赖缓存保持原样。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer
 见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际
 运行安装后的宿主与worker。
@@ -124,7 +129,7 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 
 完整应用通过 `run_with_setup` 在首屏与业务输入前完成官方 UI 提供者、命令、
 图片预算、语言和主题装配；可选代码仍经 Manager/C ABI 加载。package.sh
-通过 cargo metadata 刷新当前工作区所有 target 根，再构建与复制发布物。
+通过 cargo metadata 精确选择目标，按共享缓存身份决定入口刷新，再构建与复制发布物。
 `tui_startup_stage` 分开记录 Desktop、setup、Terminal、首帧及首输入，
 `official_startup_stage` 和 `native_image_stage` 仅记录阶段、身份、字节数与耗时
 

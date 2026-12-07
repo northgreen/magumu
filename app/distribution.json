@@ -67,6 +67,10 @@
     },
     {"source": "app/install.py", "destination": "installer/install.py"},
     {"source": "app/distribution_build.py", "destination": "installer/distribution_build.py"},
+    {
+      "source": "app/distribution_freshness.py",
+      "destination": "installer/distribution_freshness.py"
+    },
     {"source": "app/distribution_contract.py", "destination": "installer/distribution_contract.py"},
     {
       "source": "app/installation_validation.py",

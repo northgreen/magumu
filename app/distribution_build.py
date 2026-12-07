@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from distribution_freshness import BuildFreshness
+
 from distribution_contract import (
     DistributionError,
     library_name,
@@ -144,7 +146,7 @@ def load_specification(root):
 def cargo_metadata(root):
     return json.loads(
         subprocess.check_output(
-            ["cargo", "metadata", "--format-version", "1", "--no-deps"],
+            ["cargo", "metadata", "--format-version", "1"],
             cwd=root,
             text=True,
         )
@@ -186,25 +188,63 @@ def validate_metadata(specification, metadata):
     return roots
 
 
-def build_commands(specification, profile):
-    """每个目标独立选择，避免Cargo多包选择器的交叉匹配。"""
+def exact_selection(targets, metadata):
+    """模拟同种类选择器在全部-p包上的实际并集，包括未发行目标。"""
+    kind = targets[0]["kind"]
+    packages = {t["package"] for t in targets}
+    names = {t["name"] for t in targets}
+    actual = {
+        (package["name"], kind, target["name"])
+        for package in metadata["packages"]
+        if package["name"] in packages
+        for target in package["targets"]
+        if target_kind_matches(kind, target["kind"])
+        and (kind == "lib" or target["name"] in names)
+    }
+    return actual == {
+        (t["package"], t["kind"], t["name"]) for t in targets
+    }
+
+
+def compatible_batches(targets, metadata):
+    """优先完整种类批次，交叉匹配时仅合并精确的子集。"""
+    if exact_selection(targets, metadata):
+        return [targets]
+    batches = []
+    for target in targets:
+        for batch in batches:
+            if exact_selection([*batch, target], metadata):
+                batch.append(target)
+                break
+        else:
+            if not exact_selection([target], metadata):
+                raise DistributionError(f"Cargo选择器无法精确选择：{target}")
+            batches.append([target])
+    return batches
+
+
+def batch_command(targets, profile):
+    command = ["cargo", "build", "--profile", profile]
+    for package in dict.fromkeys(t["package"] for t in targets):
+        command += ["-p", package]
+    kind = targets[0]["kind"]
+    if kind == "lib":
+        return command + ["--lib"]
+    for name in dict.fromkeys(t["name"] for t in targets):
+        command += ["--" + kind, name]
+    return command
+
+
+def build_commands(specification, profile, metadata):
+    """仅合批metadata证明选择集合与发行指定集合一致的目标。"""
     profile_directory(profile)
+    validate_metadata(specification, metadata)
     commands = []
-    for target in specification["build_targets"]:
-        command = [
-            "cargo",
-            "build",
-            "--profile",
-            profile,
-            "-p",
-            target["package"],
-        ]
-        command += (
-            ["--lib"]
-            if target["kind"] == "lib"
-            else ["--" + target["kind"], target["name"]]
-        )
-        commands.append(command)
+    targets = specification["build_targets"]
+    for kind in dict.fromkeys(t["kind"] for t in targets):
+        candidates = [t for t in targets if t["kind"] == kind]
+        for batch in compatible_batches(candidates, metadata):
+            commands.append(batch_command(batch, profile))
     return commands
 
 
@@ -225,8 +265,8 @@ def artifact_path(specification, artifacts, name, kinds):
     return base / library_name(name)
 
 
-def build(root, profile, refresh=True, module_names=None):
-    """调用方持有共享构建锁，校验后刷新全部工作区入口并逐目标构建。"""
+def build(root, profile, module_names=None):
+    """调用方持有共享构建锁；缓存身份变化时纠正入口时间戳。"""
     profile_directory(profile)
     specification = load_specification(root)
     metadata = cargo_metadata(root)
@@ -241,9 +281,15 @@ def build(root, profile, refresh=True, module_names=None):
             for t in specification["build_targets"]
             if t["kind"] == "bin" or t["name"] in module_names
         ]
-    if refresh:
-        for package in metadata["packages"]:
-            for target in package["targets"]:
-                Path(target["src_path"]).touch()
-    for command in build_commands(specification, profile):
-        subprocess.run(command, cwd=root, check=True)
+    commands = build_commands(specification, profile, metadata)
+    freshness = BuildFreshness(root, profile_directory(profile), metadata)
+    with freshness.lock():
+        if not freshness.matches():
+            for package in metadata["packages"]:
+                if package.get("source") is not None:
+                    continue
+                for target in package["targets"]:
+                    Path(target["src_path"]).touch()
+        for command in commands:
+            subprocess.run(command, cwd=root, check=True)
+        freshness.save()

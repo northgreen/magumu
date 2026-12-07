@@ -26,7 +26,7 @@ import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 root = Path(os.environ["PACKAGE_TEST_ROOT"])
-if args == ["metadata", "--format-version", "1", "--no-deps"]:
+if args == ["metadata", "--format-version", "1"]:
     print((root / "metadata.json").read_text())
 elif args[:1] == ["build"]:
     with (root / "commands.jsonl").open("a") as stream:
@@ -64,6 +64,7 @@ def prepare_repository(root, profiles):
         "distribution.json",
         "release_inventory.py",
         "distribution_build.py",
+        "distribution_freshness.py",
         "distribution_contract.py",
     ):
         shutil.copyfile(APP / name, root / "app" / name)
@@ -207,7 +208,8 @@ class PackagePaths(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertEqual(actual, build_commands(SPECIFICATION, profile))
+        metadata = json.loads((root / "metadata.json").read_text())
+        self.assertEqual(actual, build_commands(SPECIFICATION, profile, metadata))
         document = verify(destination)
         self.assertEqual(document["format"], 1)
         self.assertEqual(

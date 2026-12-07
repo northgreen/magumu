@@ -188,6 +188,7 @@ def inventory():
                     "document_formats_cli", "local_install",
                     "distribution_inventory", "distribution_build_contract"}:
             for extra in ("app/distribution.json", "app/distribution_build.py",
+                          "app/distribution_freshness.py",
                           "app/distribution_contract.py", "app/release_inventory.py",
                           "scripts/dev-run"):
                 hashes[extra] = digest(ROOT / extra)
