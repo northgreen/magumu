@@ -183,7 +183,17 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     assert!(
         context
             .types
+            .contains_key("agent.context_materialization/v3")
+    );
+    assert!(
+        !context
+            .types
             .contains_key("agent.context_materialization/v2")
+    );
+    assert!(
+        context
+            .types
+            .contains_key("agent.runtime_projection_entry/v1")
     );
 }
 
@@ -222,6 +232,37 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
     }
+}
+
+#[test]
+fn runtime_materialization_roundtrips_v3_and_rejects_v2() {
+    use magumu_run_controller::RuntimeContextBuilderExt;
+    let session = Session {
+        id: 1,
+        messages: vec![],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+        recovery: RecoveryState::default(),
+    };
+    let projected = ContextBuilder {
+        limit: 32_768,
+        output_reserve: 4096,
+        margin: 1024,
+    }
+    .materialize_frozen(&session, "", "", &[], &DemoModel, "test")
+    .unwrap();
+    let expected = serde_json::to_value(&projected.materialization).unwrap();
+    let mut wire = projected.materialization.into_value().unwrap();
+    let current = ContextMaterialization::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(current).unwrap(), expected);
+    let Value::Record { type_name, fields } = &mut wire else {
+        panic!("materialization record")
+    };
+    assert_eq!(type_name, "agent.context_materialization/v3");
+    assert!(fields.contains_key("runtime"));
+    *type_name = "agent.context_materialization/v2".into();
+    assert!(ContextMaterialization::from_value(wire).is_err());
 }
 
 #[test]

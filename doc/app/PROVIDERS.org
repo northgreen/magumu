@@ -135,88 +135,115 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 :PROPERTIES:
 :CUSTOM_ID: prompt-cache
 :END:
-缓存标记由 Adapter 组装，不保存回答或缓存授权决定；上下文预算保持不变。
-用法放在 Provider 的 =options= 中，不放入模型的生成参数：
+缓存用于复用模型输入的稳定前缀。默认 =auto= 沿用供应商隐式缓存，保留期由
+服务端决定；上下文预算仍按完整输入计算。选项放在 Provider 的 =options.prompt_cache=。
 
-#+begin_src json
-"options": {
+*** 默认使用与兼容网关
+
+下面是可解析的 JSONC Provider 选项片段，合并到已有 Provider 的 =options=：
+
+#+begin_src jsonc
+{
   "prompt_cache": {
-    "retention": "long",
-    "key_mode": "auto",
-    "routing_headers": false,
-    "long_retention": false,
-    "anthropic_control": false,
-    "stream_usage": true
+    "retention": "auto",
+    "capability": "none"
   }
 }
 #+end_src
 
-- =retention=：=none / short / long=，默认 =long=，请求24小时缓存保留
-- =key_mode=：=auto= 只自动识别 HTTPS 官方 =api.openai.com:443=；
-  =enabled= 用于已确认支持 =prompt_cache_key= 的代理；=disabled= 不发送该键。
-  此项独立控制请求体缓存键，与路由头开关分开
-- =routing_headers=：布尔值，默认 =false=。仅启用且 =ModelRequest.cache_key=
-  存在时发送 =session-id= 与 =thread-id=，两者本轮使用同一稳定
-  project/session/purpose 哈希；用途分别隔离，跨轮与重试保持稳定。
-  头值采用哈希，避免直接使用 Session 数字或随机值；缺少 scope 时省略两头。
-  Chat Completions 与 Responses 共用此规则，须确认中转实际透传
-- =long_retention=：代理已确认支持长期保留。官方主机自动支持；
-  请求 =long= 而未声明能力时退为短期，诊断记录是否实际启用长期
-- =anthropic_control=：仅用于支持 Anthropic 风格断点的 Chat Completions
-  兼容端点。标记首条系统规则、最后一个工具定义和最后一条非空会话消息；
-  不是新增原生 Anthropic Messages Adapter
-- =stream_usage=：是否发送 =stream_options.include_usage=。省略时仅官方端点、
-  已启用缓存键或显式断点的端点默认发送；未知代理默认不新增该字段
+省略整个对象也使用上述默认值。官方 HTTPS =api.openai.com:443= 可自动发送稳定缓存键；
+网关默认保留隐式缓存行为，附加参数能力须按该网关文档明确选择。
+模型名称与 OpenAI 兼容标签均无法证明缓存参数能力。
 
-OpenAI 风格长期字段是 =prompt_cache_retention: "24h"=；
-Anthropic 兼容断点是 =ephemeral=，长期使用 =ttl: "1h"=。
-=none= 只关闭客户端缓存标记，不能禁止供应商自身的透明自动缓存。
-上述枚举和布尔字段不接受 null，未知字段和错类型在发布前拒绝。
+- =capability: "none"=：默认值，未声明附加缓存参数能力。
+- =capability: "key"=：支持稳定 =prompt_cache_key=。
+- =capability: "retention_24h"=：支持缓存键与旧 =prompt_cache_retention: "24h"=。
+- =capability: "responses"=：仅 Responses API，支持缓存键与新 =prompt_cache_options=。
 
-仅 Responses 可选配置 =prompt_cache.responses=，省略时保持现有行为，
-新策略默认未启用。启用时将 =prompt_cache.retention= 显式改为 =short=，
-并增加：
+=retention= 接受 =auto / none / short / long=。=auto= 与 =short= 均省略保留期参数；
+=none= 关闭客户端缓存键、保留期和 Anthropic 兼容断点，供应商仍可能进行透明缓存。
+=long= 需要 =capability: "retention_24h"= 或兼容字段 =long_retention: true=，
+默认发送旧接口的 =24h=；启用 =anthropic_control= 时改用下述兼容断点 TTL。
+缺少能力声明时返回 =Configuration=。
+官方主机识别只用于自动缓存键，旧接口长期保留仍需显式能力声明。
 
-#+begin_src json
-"responses": {"mode": "explicit", "ttl": "30m", "policy": "stable_prefix"}
+=key_mode= 默认 =auto=，官方主机或已声明能力时发送缓存键；
+=enabled= 显式确认端点接受该键，=disabled= 关闭该键。
+=stream_usage= 为可选布尔值，省略时由官方主机、已启用缓存键或 =anthropic_control= 决定是否请求
+=stream_options.include_usage=；网关可按兼容情况显式选择 =true= 或 =false=。
+=routing_headers= 默认 =false=，只在需要会话路由头的中转上启用。
+=long_retention= 默认 =false=，兼容旧接口能力声明；=anthropic_control= 默认 =false=。
+=anthropic_control: true= 保留 Anthropic 风格兼容端点断点，单独启用无需 =capability= 声明。
+缓存开启时，客户端标记最后一个工具定义、首条 system/developer 消息的非空文本，
+以及最后一条 user/assistant/tool 消息的非空字符串正文；文本转换为携带
+=cache_control= 的文本块。默认使用 =type: "ephemeral"=，=retention: "long"=
+时附加 =ttl: "1h"=，同时省略旧 =prompt_cache_retention= 字段。
+=long= 的能力声明要求仍适用；此兼容开关没有新增原生 Anthropic Messages Adapter。
+
+*** Responses 的可选 TTL
+
+仅在 Provider 使用 Responses API 且服务端确认支持新参数后，合并下面的选项：
+
+#+begin_src jsonc
+{
+  "prompt_cache": {
+    "capability": "responses",
+    "retention": "auto",
+    "responses": {
+      "mode": "implicit",
+      "ttl": "30m",
+      "policy": "none"
+    }
+  }
+}
 #+end_src
 
-=mode= 接受 =implicit / explicit=，=ttl= 接受 =30m / 12h=，
-本地断点策略字段 =policy= 接受 =none / stable_prefix=，不是 =breakpoint=。
-=explicit= 必须配合 =stable_prefix=，
-且请求开头须有连续 system/developer 消息的 =input_text= 前缀；
-在该前缀最后文本块增加原生 =prompt_cache_breakpoint=，其余原文、工具与推理项
-保持原序。=implicit= 使用 =none=。此配置与 =retention: none / long=、
-=anthropic_control: true= 冲突时提前拒绝；显式 null、未知字段及错类型同样拒绝。
-TTL 会改变缓存写入费用：按 [[https://developers.openai.com/api/docs/guides/prompt-caching][OpenAI 2026 Prompt Caching 指南]]，
-=30m= 为普通输入价的 1.25 倍，=12h= 为 2.5 倍，实际按所选模型价格计算。
-中转须支持并透传原生字段；最终命中须检查响应 =cached_tokens=，配置本身无法保证命中。
-Responses 继续使用 =store: false= 与原域 =encrypted_content= 重放，
-本策略没有新增 =conversation=、=previous_response_id=、=service_tier=
-或 =x-codex-turn-state=。
+=responses.ttl= 接受 =30m / 12h=，省略时由供应商选择默认 TTL。
+省略 =responses= 对象时，客户端省略 =prompt_cache_options=。
+=mode: "implicit"= 配对 =policy: "none"=，由服务端选择缓存前缀。
+显式断点使用 =mode: "explicit"= 配对 =policy: "stable_prefix"=；
+可将上例的这两个字段同时替换，=ttl= 仍可省略。
+客户端在请求开头连续 system/developer 消息中选择最后一个非空 =input_text= 块，
+附加 =prompt_cache_breakpoint: {"mode":"explicit"}=，正文、工具和推理项保持原序。
+缺少可用初始文本前缀或配对错误时返回 =Configuration=。
+=policy= 只用于本地断点选择，线上 =prompt_cache_options= 仅包含 =mode= 和显式配置的 =ttl=。
+Chat Completions 配置 =responses= 能力或选项会在配置校验时拒绝。
 
-会话键从持久项目域、Session、用途和 Provider/远端模型生成有界摘要。
-它不包含原始路径、正文或密钥，不使用每次变化的 Run ID；
-重试、同会话多轮请求和 Journal 恢复保持稳定。
-对话、压缩和 Historian 各层分别隔离。
-没有显式会话身份的独立调用和知识维护不猜测身份，不发送会话键。
-直接 Rust 模型调用可使用 =with_prompt_cache= 设置兼容策略。
+新 TTL 与旧 =24h= 分别声明：=responses= 选项要求 =capability: "responses"=，
+外层 =retention= 使用 =auto= 或 =short=，=long_retention= 与 =anthropic_control= 均保持 =false=。
+客户端严格检查组合，网关须实际接受并透传相应字段。
+显式 =null=、未知字段及类型错误在配置校验时拒绝。
+TTL 涉及缓存写入计价，模型价格与支持情况请查
+[[https://developers.openai.com/api/docs/guides/prompt-caching][OpenAI Prompt Caching 官方指南（2026-12-07 文档参照）]]
+及对应网关说明；实际命中以服务端返回用量为准。
+Responses 继续使用 =store: false= 与原域 =encrypted_content= 重放。
 
-状态栏显示最近请求的“缓存 读取/总输入 · 写 写入”。=—= 表示供应商未报告，
-不是零命中。请求记录的 =usage= 保存总输入、输出、缓存读取和写入，
-随 Journal 恢复；Run 总输入包含缓存，不重复计算缓存分项。
-重复 SSE 用量帧按同一次请求的绝对快照替换，不累加两次。
+*** 会话身份、记录与用量
+
+Chat Completions 与 Responses 从 =AuditLink= 的 project/session/agent 提取稳定会话域，
+再结合 Provider 与远端模型生成有界摘要；Run ID 和传输重试序号均忽略。
+同会话跨轮与重试复用该身份。缺少项目或会话身份时省略缓存键。
+原始路径、正文和密钥均留在摘要之外。
+启用 =routing_headers= 且存在请求缓存域时，=session-id= 与 =thread-id=
+使用同一稳定域摘要，须确认中转实际透传。独立 Rust 调用可使用 =with_prompt_cache=。
+
+底栏名称保持“缓存”，显示最近请求的“缓存 读取/总输入 · 写 写入”。
+=—= 表示供应商未报告；只有返回的零值才表示该分项为零。
+尤其“写 —”仅表示缓存写入量未知，无法据此推断服务端是否建立缓存。
+请求记录的 =usage= 保存总输入、输出、缓存读取和写入，并随 Journal 恢复。
+缓存读取与写入均属于总输入，Run 汇总和预算沿用完整输入，避免重复累加。
+重复 SSE 用量帧按同次请求的绝对快照替换。
 支持标准 =prompt_tokens_details.cached_tokens=、DeepSeek 的
-=prompt_cache_hit_tokens=、Kimi 的顶层 =cached_tokens=，以及详情中的
-=cache_write_tokens=。不记录原始响应或缓存键，只有固定诊断标签和用量。
+=prompt_cache_hit_tokens=、Kimi 的顶层 =cached_tokens= 和详情中的 =cache_write_tokens=。
+诊断只记录固定标签与用量，缓存键和原始响应保持私密。
 
-=dist= 的 DeepSeek 示例仅启用用量帧，不强发 OpenAI 专属缓存键；
-DeepSeek 透明前缀缓存仍由服务端决定。
-发送标记不等于命中：最小前缀、容量、保留期和实际 token 由供应商决定。
-默认上下文使用物化基线和增量，实时运行环境放在尾部；
-普通轮次追加消息，必要时集中重建前缀，详见[[file:../agent/CONTEXT.org][上下文指南]]。
-不会冻结实时权限或删除原文来伪造稳定前缀。
-不启动缓存预热、保活或其他额外付费请求。
+上下文物化保存运行状态记录及其请求位置。状态变化追加记录，状态相同与重试复用记录；
+摘要发布、重建及会话重置负责收拢或重建对应物化状态。
+普通历史追加保留已有记录位置，原始历史继续由会话保存。
+准备、提交和实际请求发送分别由对应生命周期负责，实时执行授权仍由宿主校验。
+上下文机制详见[[file:../agent/CONTEXT.org][上下文指南]]。
+服务端最终根据前缀、容量、保留期和实际 token 决定命中；
+客户端没有缓存预热、保活或额外付费请求。
 
 ** 超时、配额与重试
 :PROPERTIES:

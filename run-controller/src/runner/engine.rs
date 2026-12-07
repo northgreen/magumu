@@ -721,6 +721,7 @@ impl Engine {
                 materialization_epoch,
             )?;
             self.commit_context_materialization(
+                run,
                 session,
                 selection,
                 materialization,
@@ -831,6 +832,7 @@ impl Engine {
     /// 提交工具选择、物化候选与上下文用量统计。
     fn commit_context_materialization(
         &mut self,
+        run: Id,
         session: Id,
         selection: crate::capability::Selection,
         materialization: Option<Box<ContextMaterialization>>,
@@ -886,33 +888,14 @@ impl Engine {
             .get_mut(&session)
             .unwrap()
             .context_tokens = tokens;
-        if let Some(mut candidate) = materialization {
-            // 版本/执行权检查全部通过后才接收物化候选，不能让
-            // 异步旧投影覆盖/rebuild或来源删除后的会话状态。
-            candidate.last_used_ms = crate::now_ms();
-            tracing::debug!(
-                event = "context_materialization",
+        let state = &self.snapshot.sessions[&session];
+        self.controls.get_mut(&run).unwrap().context_materialization =
+            Some(crate::request_control::PendingContext {
                 session,
-                epoch = candidate.epoch,
-                reason = candidate.reason.key(),
-                source_count = candidate.source_count,
-                tokens,
-                "提交会话物化投影"
-            );
-            let recovery =
-                &mut self.snapshot.sessions.get_mut(&session).unwrap().recovery;
-            recovery.materialization_epoch = candidate.epoch;
-            recovery.materialized = Some(*candidate);
-        } else {
-            // 外部投影器可以退出默认物化；不能让旧缓存继续延后
-            // 它的回收策略。硬预算失败同样不能保留可直接重放的旧视图。
-            self.snapshot
-                .sessions
-                .get_mut(&session)
-                .unwrap()
-                .recovery
-                .materialized = None;
-        }
+                revision: state.context_revision,
+                epoch: state.recovery.materialization_epoch,
+                materialization,
+            });
         Ok(())
     }
     /// 提交提示词与知识可见快照。

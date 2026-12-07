@@ -131,7 +131,7 @@ impl Engine {
         }
         Ok(tools)
     }
-    /// 实时数据在尾部，预览不为尚未创建的Task/Run伪造数值身份。
+    /// 捕获当前状态；物化器在变化时追加数据，未来Task/Run身份保持未知。
     pub(super) fn context_runtime(
         &self,
         agent: &Agent,

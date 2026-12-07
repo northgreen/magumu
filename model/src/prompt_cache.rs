@@ -18,18 +18,20 @@ mod responses_tests;
 #[cfg(test)]
 mod tests;
 
-/// 客户端请求的缓存保留策略；默认请求24小时长期保留。
+/// 客户端请求的缓存保留策略；默认沿用供应商隐式缓存。
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum CacheRetention {
+    /// 不指定保留期，由供应商决定。
+    #[default]
+    Auto,
     /// 不发送缓存键、保留期或显式断点。
     None,
     /// 使用供应商默认短期缓存。
     Short,
-    /// 在 Adapter 明确支持时请求长期缓存，否则保持短期语义。
-    #[default]
+    /// 请求旧接口24小时保留；Provider必须明确声明支持。
     Long,
 }
 /// 缓存键兼容策略；未知代理只有显式 enabled 才发送非通用参数。
@@ -46,6 +48,31 @@ pub enum CacheKeyMode {
     /// 不发送 prompt_cache_key，仍可使用独立的显式断点。
     Disabled,
 }
+/// Provider 已确认的缓存参数能力；模型名称不参与能力判断。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheCapability {
+    /// 未声明额外参数能力。
+    #[default]
+    None,
+    /// 支持稳定prompt_cache_key。
+    Key,
+    /// 支持键与旧prompt_cache_retention:24h。
+    #[serde(rename = "retention_24h")]
+    Retention24h,
+    /// 支持键与Responses prompt_cache_options。
+    Responses,
+}
 /// 内置 Chat Completions/Responses Adapter 的严格缓存选项。
 #[derive(
     Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
@@ -53,13 +80,15 @@ pub enum CacheKeyMode {
 #[serde(default, deny_unknown_fields)]
 #[schemars(transform = responses_constraints)]
 pub struct PromptCacheConfig {
+    /// Provider明确确认的缓存参数能力，默认none。
+    pub capability: CacheCapability,
     /// 显式为中转发送稳定session-id/thread-id路由头；默认关闭。
     pub routing_headers: bool,
-    /// 客户端保留策略，默认long；Responses原生缓存显式选择short。
+    /// 客户端保留策略，默认auto，不指定TTL。
     pub retention: CacheRetention,
     /// 缓存键兼容策略，默认 auto。
     pub key_mode: CacheKeyMode,
-    /// 代理是否明确支持长期保留；官方主机自动具备该能力。
+    /// 旧接口24h能力声明；等效于capability:retention_24h。
     pub long_retention: bool,
     /// 是否启用 Anthropic 风格的兼容端点缓存断点；不是原生 Messages API。
     pub anthropic_control: bool,
@@ -93,13 +122,38 @@ fn present_responses<'de, D: serde::Deserializer<'de>>(
 fn responses_constraints(schema: &mut schemars::Schema) {
     schema.insert(
         "allOf".into(),
-        json!([{
-            "if": {"required": ["responses"]},
-            "then": {"properties": {
-                "retention": {"enum": ["short"]},
-                "anthropic_control": {"enum": [false]}
-            }}
-        }]),
+        json!([
+            {
+                "if": {"required": ["responses"]},
+                "then": {
+                    "required": ["capability"],
+                    "properties": {
+                        "capability": {"enum": ["responses"]},
+                        "anthropic_control": {"enum": [false]},
+                        "retention": {"enum": ["auto", "short"]},
+                        "long_retention": {"enum": [false]}
+                    }
+                }
+            },
+            {
+                "if": {"required": ["retention"],
+                    "properties": {"retention": {"enum": ["long"]}}},
+                "then": {"anyOf": [
+                    {"required": ["long_retention"], "properties": {
+                        "long_retention": {"enum": [true]}}},
+                    {"required": ["capability"], "properties": {
+                        "capability": {"enum": ["retention_24h"]}}}
+                ]}
+            },
+            {
+                "if": {"required": ["capability"], "properties": {
+                    "capability": {"enum": ["responses"]}}},
+                "then": {"properties": {
+                    "retention": {"enum": ["auto", "short", "none"]},
+                    "long_retention": {"enum": [false]}
+                }}
+            }
+        ]),
     );
 }
 /// 一次请求的绝对用量快照；input 包含已缓存 token，不改变既有预算语义。
@@ -223,6 +277,18 @@ fn digest(parts: &[&str]) -> String {
     }
     format!("{:x}", hash.finalize())
 }
+/// 从中立调用关联提取稳定会话域；run及传输重试身份不参与。
+pub fn audit_cache_scope(audit: Option<&crate::AuditLink>) -> Option<String> {
+    let audit = audit?;
+    let project = audit.project.as_deref().filter(|id| !id.is_empty())?;
+    let session = audit.session?;
+    Some(digest(&[
+        "magumu-cache-session-v2",
+        project,
+        &session.to_string(),
+        &audit.agent.map(|id| id.to_string()).unwrap_or_default(),
+    ]))
+}
 impl PromptCacheConfig {
     /// 仅解析已由 Adapter Schema 验证的选项；未知字段仍由 Serde 拒绝。
     pub fn from_options(options: &Value) -> Result<Self> {
@@ -256,7 +322,9 @@ impl PromptCacheConfig {
         let enabled = !matches!(self.retention, CacheRetention::None);
         let key_enabled = enabled
             && match self.key_mode {
-                CacheKeyMode::Auto => official,
+                CacheKeyMode::Auto => {
+                    official || self.capability != CacheCapability::None
+                }
                 CacheKeyMode::Enabled => true,
                 CacheKeyMode::Disabled => false,
             };
@@ -267,8 +335,7 @@ impl PromptCacheConfig {
             let model = body["model"].as_str().unwrap_or("");
             body["prompt_cache_key"] = json!(digest(&[provider, model, scope]));
         }
-        let long = matches!(self.retention, CacheRetention::Long)
-            && (self.long_retention || official);
+        let long = matches!(self.retention, CacheRetention::Long);
         if long && !self.anthropic_control {
             body["prompt_cache_retention"] = json!("24h");
         }
@@ -312,7 +379,8 @@ impl PromptCacheConfig {
             enabled,
             key_sent = body.get("prompt_cache_key").is_some(),
             long_retention = long,
-            long_supported = self.long_retention || official,
+            long_supported = self.long_retention
+                || self.capability == CacheCapability::Retention24h,
             explicit_breakpoints = enabled && self.anthropic_control,
             "缓存参数已组装；不记录缓存键或请求正文"
         );

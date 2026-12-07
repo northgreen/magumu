@@ -34,6 +34,26 @@ Usage 和终态事件；禁止复制算法或快照结构。
 配置校验、离线 describe、计数与工厂构造保持离线。
 配置说明从唯一 Schema 导出；字段变更同步 app Catalog、Reader 与配置示例。
 
+## Prompt Cache
+
+`prompt_cache.rs` 及其 `responses` 子模块拥有缓存能力枚举、配置校验、请求标记与
+用量解析；`settings/descriptor.rs` 从同一类型导出 Adapter 选项 Schema。
+Provider 的 `options.prompt_cache` 默认 `retention: auto`、`capability: none`，
+TTL 由供应商选择。网关能力按声明启用，模型名称保持为模型身份。
+旧 `retention_24h` 与新 Responses `30m / 12h` 分别校验。
+Responses 支持 `implicit / none` 与 `explicit / stable_prefix` 两组配对；
+显式断点落在请求开头连续 system/developer 消息的最后一个非空 `input_text` 块。
+配对错误或缺少可用初始前缀返回 `Configuration`。TTL 可省略，`policy` 只供本地选择。
+Responses 选项要求 `capability: responses`，并与 `anthropic_control`、旧长期保留互斥。
+`anthropic_control` 保留兼容端点断点，单独启用无需 capability；`long` 仍需旧长期能力
+声明，启用该开关后使用 `ephemeral/1h` 并省略旧 `24h` 字段。
+
+Chat Completions 与 Responses 共用 `AuditLink` 的 project/session/agent 稳定域，
+忽略 run 与传输重试序号，再结合 Provider 和远端模型生成缓存键。
+缓存命中以服务端用量为准；未知读取或写入保留 `None`，显示为 `—`。
+底栏名称保持“缓存”。用户配置与解释统一维护于 `doc/app/PROVIDERS.org` 的
+Prompt Cache 节，各领域文档只记录本领域职责。
+
 重试 Policy 的 max_attempts 使用 Option<u64>：省略为 1，null 无限。
 Rule 使用 Option<Option<u64>>：省略继承、null 无限、正整数覆盖；
 Rule Schema 保留省略语义。生成及发现共用 CompiledPolicy 首条命中规则。

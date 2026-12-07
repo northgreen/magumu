@@ -38,7 +38,7 @@ fn official_host_and_proxy_capability_are_not_substring_detection() {
         )
         .unwrap();
     assert_eq!(request["prompt_cache_key"].as_str().unwrap().len(), 64);
-    assert_eq!(request["prompt_cache_retention"], "24h");
+    assert!(request.get("prompt_cache_retention").is_none());
     assert_eq!(request["stream_options"]["include_usage"], true);
 }
 #[test]
@@ -60,14 +60,13 @@ fn explicit_short_omits_long_retention_on_official_host() {
     assert_eq!(request["stream_options"]["include_usage"], true);
 }
 #[test]
-fn none_removes_markers_and_unsupported_long_keeps_short_semantics() {
+fn none_removes_markers_and_unsupported_long_fails_explicitly() {
     let mut request = body();
     let original = request.clone();
     let disabled = PromptCacheConfig {
         retention: CacheRetention::None,
         key_mode: CacheKeyMode::Enabled,
         long_retention: true,
-        anthropic_control: true,
         stream_usage: Some(false),
         ..Default::default()
     };
@@ -80,9 +79,10 @@ fn none_removes_markers_and_unsupported_long_keeps_short_semantics() {
         key_mode: CacheKeyMode::Enabled,
         ..Default::default()
     };
-    policy
-        .apply(&mut request, "http://localhost/", "p", Some("s"))
-        .unwrap();
+    assert!(matches!(
+        policy.apply(&mut request, "http://localhost/", "p", Some("s")),
+        Err(Error::Configuration(_))
+    ));
     assert!(request.get("prompt_cache_retention").is_none());
     policy.long_retention = true;
     policy
@@ -91,8 +91,9 @@ fn none_removes_markers_and_unsupported_long_keeps_short_semantics() {
     assert_eq!(request["prompt_cache_retention"], "24h");
 }
 #[test]
-fn anthropic_compatibility_marks_three_boundaries_without_reordering() {
+fn anthropic_explicit_breakpoints_preserve_original_content() {
     let mut request = body();
+    let original = request.clone();
     let policy = PromptCacheConfig {
         retention: CacheRetention::Long,
         anthropic_control: true,
@@ -102,19 +103,22 @@ fn anthropic_compatibility_marks_three_boundaries_without_reordering() {
     policy
         .apply(&mut request, "http://localhost/", "p", None)
         .unwrap();
-    let control = json!({"type":"ephemeral", "ttl":"1h"});
-    assert_eq!(
-        request["messages"][0]["content"][0]["cache_control"],
-        control
-    );
-    assert_eq!(
-        request["messages"][2]["content"][0]["cache_control"],
-        control
-    );
+    let control = json!({"type":"ephemeral","ttl":"1h"});
     assert_eq!(request["tools"][0]["cache_control"], control);
-    assert_eq!(request["messages"][1]["content"], "question");
-    assert_eq!(request["messages"][2]["content"][0]["text"], "answer");
-    assert!(request.get("prompt_cache_retention").is_none());
+    request["tools"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("cache_control");
+    for index in [0, 2] {
+        assert_eq!(
+            request["messages"][index]["content"][0]["cache_control"],
+            control
+        );
+        request["messages"][index]["content"] =
+            request["messages"][index]["content"][0]["text"].clone();
+    }
+    request.as_object_mut().unwrap().remove("stream_options");
+    assert_eq!(request, original);
 }
 #[test]
 fn keys_are_stable_scoped_and_contain_no_source_values() {

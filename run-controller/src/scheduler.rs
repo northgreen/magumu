@@ -183,6 +183,7 @@ impl Engine {
         self.controls.insert(
             id,
             Control {
+                context_materialization: None,
                 request: None,
                 input_closed: false,
                 completion: None,

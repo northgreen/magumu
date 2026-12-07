@@ -454,6 +454,7 @@ impl Engine {
         self.controls.insert(
             run,
             Control {
+                context_materialization: None,
                 request: None,
                 input_closed: false,
                 completion: None,

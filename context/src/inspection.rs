@@ -112,7 +112,7 @@ pub async fn inspect_copy(
             .entries
             .iter()
             .position(|entry| Some(entry.ordinal) == draft_ordinal)
-            .map(|index| index + 3);
+            .map(|index| view.history_position(index));
         let budget = input.builder.budget()?;
         let would_compress = candidate.projection.tokens
             > budget - budget.div_ceil(5)
@@ -120,7 +120,7 @@ pub async fn inspect_copy(
         return Ok(InspectionProjection {
             layout: UsageLayout {
                 materialized: true,
-                runtime: candidate.projection.messages.len().checked_sub(1),
+                runtime: view.runtime_position(),
                 run: input.run,
                 draft,
             },

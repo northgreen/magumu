@@ -3,6 +3,38 @@ use proptest::prelude::*;
 
 proptest! {
     #[test]
+    fn runtime_records_charge_vector_and_content_capacity(
+        records in 1usize..64,
+        reserve in 1usize..4096,
+    ) {
+        use crate::context::RuntimeContextBuilderExt;
+        let session = Session {
+            id: 1,
+            messages: vec![],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+            recovery: RecoveryState::default(),
+        };
+        let mut view = ContextBuilder {
+            limit: 32_768, output_reserve: 4096, margin: 1024,
+        }.materialize_frozen(
+            &session, "", "", &[], &DemoModel, "test",
+        ).unwrap().materialization;
+        let base = capacity(&view) - view.runtime.heap();
+        view.runtime = Vec::with_capacity(records);
+        view.runtime.push(magumu_session_api::RuntimeProjectionEntry {
+            position: 3,
+            content: String::with_capacity(reserve),
+        });
+        let expected = base
+            + view.runtime.capacity()
+                * size_of::<magumu_session_api::RuntimeProjectionEntry>()
+            + view.runtime[0].content.capacity();
+        prop_assert_eq!(capacity(&view), expected);
+    }
+
+    #[test]
     fn owned_capacity_counts_unused_string_and_vector_storage(
         reserve in 1usize..8192,
     ) {

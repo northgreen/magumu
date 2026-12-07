@@ -18,6 +18,14 @@ pub(crate) struct ActiveRequest {
     pub interrupted: bool,
 }
 
+/// Run 私有候选，失败及取消随请求释放；检视只读取会话已发布投影。
+pub(crate) struct PendingContext {
+    pub session: Id,
+    pub revision: u64,
+    pub epoch: u64,
+    pub materialization: Option<Box<crate::ContextMaterialization>>,
+}
+
 pub(crate) enum Operation {
     Begin {
         lease: u64,
@@ -60,26 +68,32 @@ impl Engine {
                             && index.checked_add(1)
                                 == Some(record.requests.len())
                     });
-                let result = match self.controls.get_mut(&run) {
-                    Some(control)
-                        if valid
-                            && !control.cancel.is_cancelled()
-                            && !control.stop.is_cancelled()
-                            && control.request.is_none() =>
+                let result = (|| {
+                    let control =
+                        self.controls.get(&run).ok_or(Error::Cancelled)?;
+                    if !valid
+                        || control.cancel.is_cancelled()
+                        || control.stop.is_cancelled()
+                        || cancel.is_cancelled()
+                        || control.request.is_some()
                     {
-                        if pending {
-                            cancel.cancel();
-                        }
-                        control.request = Some(ActiveRequest {
+                        return Err(Error::Cancelled);
+                    }
+                    // 已准入表示宿主允许开始请求；供应商接收情况由传输层记录。
+                    // 发布与登记在同一Actor操作内完成，后续超时仍保留重试快照。
+                    self.admit_request_context(run)?;
+                    if pending {
+                        cancel.cancel();
+                    }
+                    self.controls.get_mut(&run).unwrap().request =
+                        Some(ActiveRequest {
                             lease,
                             index,
                             cancel,
                             interrupted: pending,
                         });
-                        Ok(pending)
-                    }
-                    _ => Err(Error::Cancelled),
-                };
+                    Ok(pending)
+                })();
                 self.confirm(reply, result);
             }
             Operation::End {
@@ -87,18 +101,20 @@ impl Engine {
                 index,
                 reply,
             } => {
-                let result = self
-                    .controls
-                    .get_mut(&run)
-                    .and_then(|control| {
-                        let active = control.request.as_ref()?;
-                        (active.lease == lease && active.index == index).then(
-                            || control.request.take().unwrap().interrupted,
-                        )
-                    })
-                    .ok_or_else(|| {
-                        Error::Protocol("模型请求结束回执身份失配".into())
-                    });
+                let result =
+                    self.controls
+                        .get_mut(&run)
+                        .and_then(|control| {
+                            let active = control.request.as_ref()?;
+                            (active.lease == lease && active.index == index)
+                                .then(|| {
+                                    control.context_materialization = None;
+                                    control.request.take().unwrap().interrupted
+                                })
+                        })
+                        .ok_or_else(|| {
+                            Error::Protocol("模型请求结束回执身份失配".into())
+                        });
                 self.confirm(reply, result);
             }
             Operation::Pending { reply } => {
@@ -116,8 +132,44 @@ impl Engine {
             }
         }
     }
+
+    fn admit_request_context(&mut self, run: Id) -> Result<()> {
+        let control = self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
+        let Some(pending) = control.context_materialization.as_ref() else {
+            return Ok(());
+        };
+        let state = self
+            .snapshot
+            .sessions
+            .get_mut(&pending.session)
+            .ok_or(Error::Cancelled)?;
+        if state.context_revision != pending.revision {
+            return Err(Error::Conflict {
+                expected: pending.revision,
+                actual: state.context_revision,
+            });
+        }
+        if state.recovery.materialization_epoch != pending.epoch {
+            return Err(Error::Conflict {
+                expected: pending.epoch,
+                actual: state.recovery.materialization_epoch,
+            });
+        }
+        let pending = control.context_materialization.take().unwrap();
+        if let Some(mut candidate) = pending.materialization {
+            candidate.last_used_ms = crate::now_ms();
+            state.recovery.materialization_epoch = candidate.epoch;
+            state.recovery.materialized = Some(*candidate);
+        } else {
+            state.recovery.materialized = None;
+        }
+        Ok(())
+    }
 }
 
+#[cfg(test)]
+#[path = "request_context_tests.rs"]
+mod context_tests;
 #[cfg(test)]
 #[path = "request_control_tests.rs"]
 mod tests;

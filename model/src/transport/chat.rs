@@ -40,16 +40,18 @@ impl HttpModel {
                 .collect::<Vec<_>>();
             body["tools"] = json!(tools);
         }
+        let cache_scope =
+            crate::prompt_cache::audit_cache_scope(request.audit.as_ref());
         self.cache.apply(
             &mut body,
             &self.endpoint,
             &self.provider,
-            request.cache_key.as_deref(),
+            cache_scope.as_deref(),
         )?;
         let response = self
             .post(
                 &body,
-                request.cache_key.as_deref(),
+                cache_scope.as_deref(),
                 &mut diagnostics,
                 &meter,
                 cancel,

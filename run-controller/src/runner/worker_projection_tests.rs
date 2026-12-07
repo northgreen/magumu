@@ -93,6 +93,55 @@ fn fixture() -> Prepared {
     }
 }
 
+#[tokio::test]
+async fn failed_usage_compute_preserves_unpublished_session_snapshot() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let prepared = fixture();
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            let projected = prepared
+                .builder
+                .materialize_frozen(
+                    &prepared.session,
+                    "",
+                    &prepared.live,
+                    &[],
+                    &DemoModel,
+                    "test",
+                )
+                .unwrap();
+            engine.snapshot.sessions.insert(7, prepared.session.clone());
+            engine.controls.get_mut(&3).unwrap().context_materialization =
+                Some(crate::request_control::PendingContext {
+                    session: 7,
+                    revision: prepared.session.context_revision,
+                    epoch: prepared.session.recovery.materialization_epoch,
+                    materialization: Some(Box::new(projected.materialization)),
+                });
+            let before =
+                serde_json::to_value(&engine.snapshot.sessions[&7]).unwrap();
+            let pool = ComputePool::new(1, 2, 2, 2 * 1024 * 1024).unwrap();
+            pool.close().await.unwrap();
+            let result =
+                attribute_usage(pool, prepared, 37, true, Some(0), 11).await;
+            assert!(matches!(
+                result,
+                Err(Error::Compute(ComputeError::Closed))
+            ));
+            assert_eq!(
+                serde_json::to_value(&engine.snapshot.sessions[&7]).unwrap(),
+                before,
+            );
+            assert!(
+                engine.snapshot.sessions[&7].recovery.materialized.is_none()
+            );
+            assert!(engine.controls[&3].context_materialization.is_some());
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn projection_input_copies_on_compute_and_preserves_prepared() {
     let compute = ComputePool::new(1, 2, 2, 1024 * 1024).unwrap();

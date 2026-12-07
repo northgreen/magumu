@@ -3,6 +3,7 @@ use super::*;
 use crate::{ProjectionProtection, RecoveryState};
 use magumu_session_api::ProjectIdentity;
 
+mod runtime_records;
 mod tool_cache;
 
 fn fixture() -> (AlgorithmBuilder, Session) {
@@ -67,8 +68,8 @@ fn changing_runtime_and_appending_history_preserves_previous_prefix() {
     );
     assert_eq!(second.materialization.m1, HISTORY_SINCE_EMPTY);
     assert_eq!(
-        serde_json::to_value(&first[..first.len() - 1]).unwrap(),
-        serde_json::to_value(&second.messages[..first.len() - 1]).unwrap()
+        serde_json::to_value(&first).unwrap(),
+        serde_json::to_value(&second.messages[..first.len()]).unwrap()
     );
     assert!(
         second
@@ -102,6 +103,8 @@ fn published_summary_refreshes_m1_once_and_old_summary_edits_fold() {
         active: true,
     });
     let next = prepare(&builder, &session, "Run 2");
+    assert_eq!(next.materialization.runtime.len(), 1);
+    assert_eq!(next.materialization.runtime[0].content, "Run 2");
     assert_eq!(next.materialization.epoch, 1);
     assert_eq!(next.materialization.m0, baseline);
     assert!(next.materialization.m1.contains("P1摘要保留准确证据"));
@@ -119,6 +122,8 @@ fn published_summary_refreshes_m1_once_and_old_summary_edits_fold() {
     );
     session.summaries[0].text = "修正后的证据".into();
     let next = prepare(&builder, &session, "Run 4");
+    assert_eq!(next.materialization.runtime.len(), 1);
+    assert_eq!(next.materialization.runtime[0].content, "Run 4");
     assert_eq!(next.materialization.epoch, 2);
     assert_eq!(
         next.materialization.reason,
@@ -226,6 +231,8 @@ fn model_rules_budget_idle_and_explicit_rebuild_do_not_reuse_old_epoch() {
     session.recovery.reset_projection();
     let next = prepare(&builder, &session, "Run 3");
     assert_eq!(next.materialization.epoch, 2);
+    assert_eq!(next.materialization.runtime.len(), 1);
+    assert_eq!(next.materialization.runtime[0].content, "Run 3");
 }
 
 #[test]

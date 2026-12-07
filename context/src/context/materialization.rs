@@ -1,6 +1,6 @@
 //! 会话投影的物化基线。原文仍由Session持有，只冻结被改写的投影片段。
 //!
-//! 普通请求重放M0/M1并追加原始尾部；动态运行状态最后追加。所有权仍归
+//! 普通请求重放M0/M1并追加原始尾部；状态记录保持发送位置。所有权仍归
 //! Coordinator：这里仅返回候选，修订、lease和取消检查后才能持久提交。
 use super::*;
 use serde::Serialize;
@@ -10,7 +10,7 @@ mod build;
 #[cfg(test)]
 mod tests;
 // 指纹格式同时约束投影算法和模型可见工具定义的编码。
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 
 /// 没有实际请求活动达到此时长后，允许集中重建前缀；不启动定时请求。
 pub const MATERIALIZATION_IDLE_MS: u64 = 300_000;
@@ -30,7 +30,7 @@ pub struct MaterializedProjection {
     pub materialization: ContextMaterialization,
 }
 
-/// 实时状态只在末尾出现，不能放入M0/M1或摘要里。
+/// 状态快照以普通用户数据发送，执行授权始终由宿主实时求值。
 pub fn runtime_context_message(live: &str) -> Message {
     Message::text(
         "user",
@@ -207,8 +207,9 @@ impl AlgorithmBuilder {
                 .filter_map(|(message, index)| index.map(|_| message))
                 .collect();
             materialization.reason = MaterializationReason::HistoryPublished;
+            materialization.runtime.clear();
         }
-        let messages = build::assemble(&materialization, history, live);
+        let messages = build::assemble(&mut materialization, history, live)?;
         let tokens = count_tokens(&messages, tools, model)?;
         let growth = (cached.budget / 20).max(1024);
         if tokens > self.budget()?
@@ -301,6 +302,11 @@ impl AlgorithmBuilder {
                 .entries
                 .windows(2)
                 .any(|pair| pair[0].ordinal >= pair[1].ordinal)
+            || cached.runtime.iter().any(|entry| entry.position < 3)
+            || cached
+                .runtime
+                .windows(2)
+                .any(|pair| pair[0].position >= pair[1].position)
         {
             Some(InvalidMaterialization)
         } else if session.summaries.len() < cached.summaries_count

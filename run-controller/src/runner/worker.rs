@@ -188,6 +188,10 @@ impl Worker {
         let messages = projected.messages;
         let tokens = projected.tokens;
         let materialized = projected.materialization.is_some();
+        let runtime = projected
+            .materialization
+            .as_ref()
+            .and_then(|view| view.runtime_position());
         let compression_opportunity =
             projected.materialization.as_ref().is_none_or(|view| {
                 view.reason != crate::MaterializationReason::PrefixReplay
@@ -233,10 +237,7 @@ impl Worker {
                 );
             }
         };
-        // 默认物化器按契约将实时状态追加在末尾；外部投影器不猜正文。
-        let runtime = materialized
-            .then(|| prepared.request.messages.len().checked_sub(1))
-            .flatten();
+        // 状态可能位于历史中，使用物化器保存的结构位置。
         prepared = projection_input::attribute_usage(
             self.client.application().compute(),
             prepared,

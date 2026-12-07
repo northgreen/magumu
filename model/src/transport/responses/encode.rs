@@ -48,8 +48,9 @@ impl ResponsesModel {
         self.0.cache.apply(
             &mut body,
             &self.0.endpoint,
-            &self.domain(),
-            request.cache_key.as_deref(),
+            &self.0.provider,
+            crate::prompt_cache::audit_cache_scope(request.audit.as_ref())
+                .as_deref(),
         )?;
         // Responses 的用量在终态中提供，禁止发送 Chat 的 stream_options
         body.as_object_mut().unwrap().remove("stream_options");

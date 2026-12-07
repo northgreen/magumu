@@ -94,7 +94,7 @@ pub trait ContextUsageExt {
 pub struct UsageLayout {
     /// 请求是否包含显式 M0/M1 槽位。
     pub materialized: bool,
-    /// 唯一实时数据消息的位置。
+    /// 当前运行状态的位置；先前快照按历史归因。
     pub runtime: Option<usize>,
     /// 当前实际 Run 身份。
     pub run: Option<Id>,

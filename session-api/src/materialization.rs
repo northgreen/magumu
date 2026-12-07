@@ -92,7 +92,7 @@ pub struct FrozenProjectionEntry {
     /// None时从当前已验证原文重建；Some为冻结的预算/恢复投影。
     pub projected: Option<Message>,
 }
-/// 已物化的会话前缀，不包含实时运行数据，也不代替原始历史。
+/// 已发送的运行状态数据；身份由物化代次和记录位置共同确定。
 #[derive(
     Clone,
     Debug,
@@ -101,7 +101,23 @@ pub struct FrozenProjectionEntry {
     ComponentValue,
     composition_compat::PortableValue,
 )]
-#[component_value(name = "agent.context_materialization", version = 2)]
+#[component_value(name = "agent.runtime_projection_entry", version = 1)]
+pub struct RuntimeProjectionEntry {
+    /// 在完整模型请求中的固定位置，包含系统及历史基线槽位。
+    pub position: usize,
+    /// 已捕获的状态正文；渲染时始终使用普通用户数据角色。
+    pub content: String,
+}
+/// 已物化的会话前缀与运行状态记录；原始历史仍由会话持有。
+#[derive(
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.context_materialization", version = 3)]
 pub struct ContextMaterialization {
     /// 本地物化算法格式；升级后只重建派生投影，不删除原文。
     pub format_version: u32,
@@ -144,6 +160,9 @@ pub struct ContextMaterialization {
     pub m1: String,
     /// 对应历史投影的源坐标，顺序即模型接收顺序。
     pub entries: Vec<FrozenProjectionEntry>,
+    /// 状态变化时追加；摘要发布与重建将记录收拢为当前快照。
+    #[serde(default)]
+    pub runtime: Vec<RuntimeProjectionEntry>,
     /// 上次有效准备时间，重启后仍可判断空闲到期。
     pub last_used_ms: u64,
     /// 本代物化后完整请求的保守token数，限制重复压力重建。
@@ -152,6 +171,20 @@ pub struct ContextMaterialization {
     pub reason: MaterializationReason,
 }
 impl ContextMaterialization {
+    /// 当前状态在请求中的位置；后续原文追加保持此位置稳定。
+    pub fn runtime_position(&self) -> Option<usize> {
+        self.runtime.last().map(|entry| entry.position)
+    }
+    /// 将历史投影序号换算成含运行状态记录的请求位置。
+    pub fn history_position(&self, index: usize) -> usize {
+        let mut position = index + 3;
+        for entry in &self.runtime {
+            if entry.position <= position {
+                position += 1;
+            }
+        }
+        position
+    }
     /// 空闲到期或时钟回退需要新物化，不以定时器主动调用模型。
     pub fn expired(&self, now: u64) -> bool {
         now < self.last_used_ms

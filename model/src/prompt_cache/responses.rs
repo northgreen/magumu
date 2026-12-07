@@ -1,8 +1,9 @@
-use super::{CacheRetention, PromptCacheConfig};
+use super::{CacheCapability, CacheRetention, PromptCacheConfig};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Responses原生缓存的断点选择方式。
 #[derive(
     Clone,
     Copy,
@@ -14,16 +15,16 @@ use serde_json::{Value, json};
     Serialize,
     schemars::JsonSchema,
 )]
-/// Responses 原生缓存的断点选择方式。
 #[serde(rename_all = "snake_case")]
 pub enum ResponsesCacheMode {
     /// 服务端自动选择断点。
     #[default]
     Implicit,
-    /// 只使用客户端提供的稳定前缀断点。
+    /// 使用客户端显式选择的稳定前缀断点。
     Explicit,
 }
 
+/// 新Responses接口的缓存期限，与旧接口24h分别声明。
 #[derive(
     Clone,
     Copy,
@@ -35,17 +36,17 @@ pub enum ResponsesCacheMode {
     Serialize,
     schemars::JsonSchema,
 )]
-/// 供应商缓存的最短保留期限。
 pub enum ResponsesCacheTtl {
-    /// 30 分钟。
+    /// 30分钟。
     #[default]
     #[serde(rename = "30m")]
     ThirtyMinutes,
-    /// 12 小时。
+    /// 12小时。
     #[serde(rename = "12h")]
     TwelveHours,
 }
 
+/// 客户端断点策略。
 #[derive(
     Clone,
     Copy,
@@ -57,31 +58,40 @@ pub enum ResponsesCacheTtl {
     Serialize,
     schemars::JsonSchema,
 )]
-/// 客户端断点选择策略。
 #[serde(rename_all = "snake_case")]
 pub enum ResponsesCachePolicy {
-    /// 不添加客户端断点。
+    /// 保持请求内容，由供应商选择缓存前缀。
     #[default]
     None,
-    /// 在稳定前缀末尾添加断点。
+    /// 在开头连续system/developer文本前缀末尾添加断点。
     StablePrefix,
 }
 
-/// 原生 Responses 缓存仅由用户显式开启；代理与模型支持由用户确认。
-/// 2026官方guide列出30m/12h，缓存写费分别为1.25x/2.5x：
-/// <https://developers.openai.com/api/docs/guides/prompt-caching>
+/// Provider声明responses能力后才允许发送的新协议参数。
 #[derive(
     Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
 )]
 #[serde(default, deny_unknown_fields)]
 #[schemars(transform = policy_constraints)]
 pub struct ResponsesCacheOptions {
-    /// implicit由服务端选择断点；explicit只使用客户端稳定前缀断点。
+    /// implicit由服务端选择，explicit使用稳定前缀断点。
     pub mode: ResponsesCacheMode,
-    /// 最短缓存期限；30m与12h由供应商按各模型缓存写入价格计费。
-    pub ttl: ResponsesCacheTtl,
-    /// 客户端断点选择策略，始终留在本地。
+    /// 省略时使用供应商默认TTL，显式null无效。
+    #[serde(
+        default,
+        deserialize_with = "present_ttl",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "ResponsesCacheTtl")]
+    pub ttl: Option<ResponsesCacheTtl>,
+    /// 客户端断点策略，始终留在本地。
     pub policy: ResponsesCachePolicy,
+}
+
+fn present_ttl<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<ResponsesCacheTtl>, D::Error> {
+    ResponsesCacheTtl::deserialize(deserializer).map(Some)
 }
 
 fn policy_constraints(schema: &mut schemars::Schema) {
@@ -92,44 +102,52 @@ fn policy_constraints(schema: &mut schemars::Schema) {
                 "policy": {"enum": ["none"]}}},
             {"required": ["mode", "policy"], "properties": {
                 "mode": {"enum": ["explicit"]},
-                    "policy": {"enum": ["stable_prefix"]}
+                "policy": {"enum": ["stable_prefix"]}
             }}
         ]),
     );
 }
 
 impl PromptCacheConfig {
-    /// 校验显式 Responses 缓存选项；选项缺失时直接成功。
-    /// 启用时要求 `responses_api` 为真、short 保留策略及关闭 Anthropic 控制，
-    /// 并校验 implicit/none 或 explicit/stable_prefix 配对；违反约束返回配置失败。
+    /// 离线校验Provider能力与缓存请求组合，失败返回Configuration。
     pub fn validate_responses(&self, responses_api: bool) -> Result<()> {
+        if matches!(self.retention, CacheRetention::Long)
+            && !(self.long_retention
+                || self.capability == CacheCapability::Retention24h)
+        {
+            return Err(Error::Configuration(
+                "retention:long要求Provider声明retention_24h能力".into(),
+            ));
+        }
+        if self.capability == CacheCapability::Responses
+            && (!responses_api
+                || self.long_retention
+                || matches!(self.retention, CacheRetention::Long))
+        {
+            return Err(Error::Configuration(
+                "responses缓存能力仅支持Responses API的新TTL参数".into(),
+            ));
+        }
         let Some(options) = &self.responses else {
             return Ok(());
         };
-        if !responses_api {
-            return Err(Error::Configuration(
-                "prompt_cache.responses仅支持Responses API".into(),
-            ));
-        }
-        if !matches!(self.retention, CacheRetention::Short)
+        if !responses_api
+            || self.capability != CacheCapability::Responses
+            || self.long_retention
             || self.anthropic_control
+            || !matches!(
+                self.retention,
+                CacheRetention::Auto | CacheRetention::Short
+            )
         {
             return Err(Error::Configuration(
-                concat!(
-                    "prompt_cache.responses要求retention:short且",
-                    "anthropic_control:false"
-                )
-                .into(),
+                "prompt_cache.responses要求Responses API及responses能力".into(),
             ));
         }
         let explicit = options.mode == ResponsesCacheMode::Explicit;
         if explicit != (options.policy == ResponsesCachePolicy::StablePrefix) {
             return Err(Error::Configuration(
-                concat!(
-                    "Responses explicit缓存要求policy:stable_prefix；",
-                    "implicit要求policy:none"
-                )
-                .into(),
+                "Responses explicit要求stable_prefix；implicit要求none".into(),
             ));
         }
         Ok(())
@@ -144,11 +162,14 @@ impl PromptCacheConfig {
         };
         if options.mode == ResponsesCacheMode::Explicit {
             let (message, block) = stable_prefix_breakpoint(&body["input"])?;
-            let part = &mut body["input"][message]["content"][block];
-            part["prompt_cache_breakpoint"] = json!({"mode":"explicit"});
+            body["input"][message]["content"][block]["prompt_cache_breakpoint"] =
+                json!({"mode":"explicit"});
         }
-        body["prompt_cache_options"] =
-            json!({"mode":options.mode,"ttl":options.ttl});
+        let mut wire = json!({"mode": options.mode});
+        if let Some(ttl) = options.ttl {
+            wire["ttl"] = json!(ttl);
+        }
+        body["prompt_cache_options"] = wire;
         Ok(())
     }
 }
@@ -176,7 +197,7 @@ fn stable_prefix_breakpoint(input: &Value) -> Result<(usize, usize)> {
     }
     last_text.ok_or_else(|| {
         Error::Configuration(
-            "Responses explicit缓存缺少开头连续system/developer input_text稳定前缀".into(),
+            "Responses explicit缓存缺少开头连续system/developer文本前缀".into(),
         )
     })
 }

@@ -28,8 +28,10 @@ fields!(
     project,
     m0,
     m1,
-    entries
+    entries,
+    runtime
 );
+fields!(magumu_session_api::RuntimeProjectionEntry, content);
 fields!(FrozenProjectionEntry, projected);
 fields!(capability::Selection, tools);
 fields!(capability::ResolvedTool, name, sources);

@@ -95,11 +95,12 @@ impl AlgorithmBuilder {
             m0,
             m1: HISTORY_SINCE_EMPTY.into(),
             entries,
+            runtime: Vec::new(),
             last_used_ms: input.now,
             folded_tokens: 0,
             reason,
         };
-        let messages = assemble(&materialization, history, input.live);
+        let messages = assemble(&mut materialization, history, input.live)?;
         let tokens = count_tokens(&messages, input.tools, input.model)?;
         materialization.folded_tokens = tokens;
         Ok(MaterializedProjection {
@@ -147,16 +148,36 @@ pub(super) fn freeze_entries(
         .collect()
 }
 pub(super) fn assemble(
-    cached: &ContextMaterialization,
+    cached: &mut ContextMaterialization,
     history: Vec<Message>,
     live: &str,
-) -> Vec<Message> {
+) -> Result<Vec<Message>> {
     let mut messages = Vec::with_capacity(history.len().saturating_add(4));
     messages.push(cached.system.clone());
     messages.push(Message::text("user", &cached.m0));
     messages.push(Message::text("user", &cached.m1));
     messages.extend(history);
     super::super::interrupted_calls::complete(&mut messages);
-    messages.push(runtime_context_message(live));
-    messages
+    // 已发送记录占据原位置；普通工具回执只追加原文尾部。
+    for entry in &cached.runtime {
+        if entry.position < 3 || entry.position > messages.len() {
+            return Err(Error::Protocol("运行状态记录位置失配".into()));
+        }
+        messages
+            .insert(entry.position, runtime_context_message(&entry.content));
+    }
+    if cached
+        .runtime
+        .last()
+        .is_none_or(|entry| entry.content != live)
+    {
+        cached
+            .runtime
+            .push(magumu_session_api::RuntimeProjectionEntry {
+                position: messages.len(),
+                content: live.into(),
+            });
+        messages.push(runtime_context_message(live));
+    }
+    Ok(messages)
 }

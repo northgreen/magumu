@@ -104,6 +104,14 @@ pub fn options_schema(responses: bool) -> serde_json::Value {
             .as_object_mut()
             .unwrap()
             .remove("responses");
+        cache["allOf"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "properties": {"capability": {
+                    "enum": ["none", "key", "retention_24h"]
+                }}
+            }));
     }
     serde_json::json!({
         "description":"OpenAI协议连接选项；地址、凭据和超时由Provider公共字段控制。",

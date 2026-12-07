@@ -138,7 +138,6 @@ fn reply(reply: &content::ToolReply) -> Result<InputMessage> {
 pub(crate) struct PreparedInput {
     pub audit: Option<crate::AuditLink>,
     pub thinking: Option<ThinkingMetadata>,
-    pub cache_key: Option<String>,
     pub messages: Vec<InputMessage>,
     pub tools: Vec<Function>,
     pub output_limit: Option<u64>,
@@ -177,7 +176,6 @@ impl PreparedInput {
         Ok(Self {
             audit: None,
             thinking: ThinkingMetadata::from_core(&request.thinking)?,
-            cache_key: request.cache_key.clone(),
             messages,
             tools,
             output_limit: request.output_limit,

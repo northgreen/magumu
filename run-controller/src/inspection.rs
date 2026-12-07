@@ -252,8 +252,12 @@ async fn project_copy(
             view.entries
                 .iter()
                 .position(|entry| Some(entry.ordinal) == draft_ordinal)
-                .map(|index| index + 3)
+                .map(|index| view.history_position(index))
         });
+        let runtime = projected
+            .materialization
+            .as_ref()
+            .and_then(|view| view.runtime_position());
         output.materialization =
             projected
                 .materialization
@@ -274,10 +278,6 @@ async fn project_copy(
             output_limit: seed.output_limit,
         });
         let request = output.request.as_ref().unwrap();
-        let runtime = output
-            .materialization
-            .as_ref()
-            .and_then(|_| request.messages.len().checked_sub(1));
         output.context_usage = Some(crate::ContextUsage::attribute(
             request,
             projected.tokens,

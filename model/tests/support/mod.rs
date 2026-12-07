@@ -32,6 +32,21 @@ impl Harness {
             std::path::PathBuf,
         )>,
     ) -> Self {
+        Self::linked(
+            provider,
+            audit_settings,
+            Rc::new(RefCell::new(AuditLink::default())),
+        )
+        .await
+    }
+    pub async fn linked(
+        provider: ProviderSettings,
+        audit_settings: Option<(
+            magumu_model::network_audit::Settings,
+            std::path::PathBuf,
+        )>,
+        link: Rc<RefCell<AuditLink>>,
+    ) -> Self {
         let app = Application::new();
         app.start().await.unwrap();
         let audit = if let Some((settings, root)) = audit_settings {
@@ -59,7 +74,8 @@ impl Harness {
         let captured = attempts.clone();
         let admission = Admission(Rc::new(move |_, (attempt, _)| {
             captured.borrow_mut().push(attempt.ordinal);
-            Box::pin(async { Ok(Ok(AuditLink::default())) })
+            let link = link.borrow().clone();
+            Box::pin(async move { Ok(Ok(link)) })
         }));
         let admission =
             ServiceRef::new(context.publish(Rc::new(admission)).unwrap())

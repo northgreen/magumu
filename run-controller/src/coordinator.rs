@@ -372,6 +372,8 @@ fn assign_execution_domain(
 #[path = "execution_placement_tests.rs"]
 mod execution_placement_tests;
 pub(crate) struct Control {
+    /// 准备完成的物化候选；请求准入后才进入会话快照。
+    pub context_materialization: Option<crate::request_control::PendingContext>,
     /// 当前模型请求的独立取消登记，工具继续沿Run原信号。
     pub request: Option<crate::request_control::ActiveRequest>,
     /// 结束许可已签发，后到输入以新会话轮次排队。
