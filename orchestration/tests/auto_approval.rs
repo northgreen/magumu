@@ -201,10 +201,20 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
             .find(|i| i.answer.is_none() && !i.expired)
             .unwrap()
             .id;
+        let invalid = client
+            .command(Command::Answer {
+                interaction: question,
+                answer: "allow_once".into(),
+            })
+            .await;
+        assert!(matches!(invalid, Err(Error::InvalidArguments(_))));
+        let pending = client.snapshot().await.unwrap();
+        assert!(pending.interactions[&question].answer.is_none());
+        assert!(!pending.interactions[&question].expired);
         client
             .command(Command::Answer {
                 interaction: question,
-                answer: "deny".into(),
+                answer: "no".into(),
             })
             .await
             .unwrap();
@@ -212,6 +222,12 @@ async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_
             s.turns[&second].execution.state == TaskState::Completed
         })
         .await;
+        assert_eq!(
+            client.snapshot().await.unwrap().interactions[&question]
+                .answer
+                .as_deref(),
+            Some("deny")
+        );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("a")).unwrap(),
             "before"

@@ -366,7 +366,7 @@ pub(crate) fn build(
                         "REQUEST {} of {} · ↑↓ select\n\
                      Agent {} · Task {} · Run {} · Lease {}\n\
                      Workspace: {}\n\n{}\n\n\
-                     y允许 / n拒绝 · /answer {} allow|deny|回答文本",
+                     y/n用于授权或资源确认 · /answer {} 回答（选项见详情）",
                         index + 1,
                         pending.len(),
                         interaction.agent,

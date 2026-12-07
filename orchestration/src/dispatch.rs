@@ -3,6 +3,9 @@ use crate::coordinator::{Engine, Input};
 use crate::*;
 use std::path::PathBuf;
 
+#[path = "dispatch/answers.rs"]
+mod answers;
+
 /// 新任务在首次发布前的完整初始状态。
 ///
 /// 预算与附件由不同命令提供：`CreateTask` 用默认预算和空附件，
@@ -1181,12 +1184,7 @@ impl Engine {
         {
             return Err(Error::InvalidTransition("interaction expired".into()));
         }
-        if matches!(i.kind, InteractionKind::Approval { .. })
-            && answer != "allow"
-            && answer != "deny"
-        {
-            return Err(Error::InvalidArguments("answer allow or deny".into()));
-        }
+        let answer = answers::normalize(&i.kind, answer)?;
         let typed = match &i.kind {
             InteractionKind::Approval { .. } => {
                 crate::components::policy::Answer::Approval {

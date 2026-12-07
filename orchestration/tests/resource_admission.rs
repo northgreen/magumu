@@ -31,7 +31,16 @@ async fn wait(
 async fn low_capacity_asks_despite_yolo_and_single_call_approval_is_durable() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for answer in ["allow_once", "deny", "cancel"] {
+            for answer in [
+                "allow_once",
+                "allow",
+                "y",
+                "yes",
+                "deny",
+                "n",
+                "no",
+                "cancel",
+            ] {
                 scenario(answer).await;
             }
         })
@@ -157,6 +166,20 @@ async fn scenario(answer: &str) {
         })
         .await;
     } else {
+        for invalid in ["cancel", "arbitrary answer", "", "YES"] {
+            let result = client
+                .command(Command::Answer {
+                    interaction: interaction.id,
+                    answer: invalid.into(),
+                })
+                .await;
+            assert!(matches!(result, Err(Error::InvalidArguments(_))));
+            let snapshot = client.snapshot().await.unwrap();
+            let still_pending = &snapshot.interactions[&interaction.id];
+            assert!(still_pending.answer.is_none());
+            assert!(!still_pending.expired);
+            assert!(!root.path().join("proof").exists());
+        }
         client
             .command(Command::Answer {
                 interaction: interaction.id,
@@ -169,7 +192,14 @@ async fn scenario(answer: &str) {
         })
         .await;
     }
-    assert_eq!(root.path().join("proof").exists(), answer == "allow_once");
+    let approved = matches!(answer, "allow_once" | "allow" | "y" | "yes");
+    assert_eq!(root.path().join("proof").exists(), approved);
+    if approved {
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("proof")).unwrap(),
+            "approved"
+        );
+    }
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
@@ -185,7 +215,7 @@ async fn scenario(answer: &str) {
                 .unwrap()
                 .answer
                 .as_deref(),
-            Some(answer)
+            Some(if approved { "allow_once" } else { "deny" })
         );
     }
 }

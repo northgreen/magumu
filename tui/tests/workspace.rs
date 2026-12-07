@@ -313,6 +313,85 @@ fn modal_approval_routes_answer_and_blocks_background_switching() {
     assert_eq!(ui.desktop.focused(), Some(input));
 }
 #[test]
+fn inbox_shortcuts_answer_selected_resource_and_preserve_draft_focus() {
+    for modal in [false, true] {
+        for (kind, yes, no) in [
+            (
+                InteractionKind::Question {
+                    question: "资源准入".into(),
+                    options: vec![
+                        "allow_once".into(),
+                        "recheck".into(),
+                        "deny".into(),
+                    ],
+                },
+                Some("allow_once"),
+                Some("deny"),
+            ),
+            (
+                InteractionKind::Approval {
+                    tool: "process.exec".into(),
+                    arguments: serde_json::json!({}),
+                },
+                Some("allow"),
+                Some("deny"),
+            ),
+            (
+                InteractionKind::Question {
+                    question: "自由问答".into(),
+                    options: vec![],
+                },
+                None,
+                None,
+            ),
+        ] {
+            let mut ui = ui();
+            ui.insert_text("unsent draft");
+            let input = ui.desktop.focused().unwrap();
+            key_action(
+                &mut ui,
+                KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT),
+            )
+            .unwrap();
+            assert_eq!(ui.desktop.focused(), Some(input));
+            for id in [99, 100] {
+                ui.snapshot.interactions.insert(
+                    id,
+                    Interaction {
+                        id,
+                        agent: 1,
+                        task: 3,
+                        run: 4,
+                        lease: 1,
+                        kind: kind.clone(),
+                        answer: None,
+                        expired: false,
+                    },
+                );
+            }
+            ui.open_detail(BufferKind::Inbox, modal).unwrap();
+            let inbox = ui.desktop.focused();
+            press(&mut ui, KeyCode::Down);
+            for (key, expected) in [('y', yes), ('n', no)] {
+                let command = press(&mut ui, KeyCode::Char(key));
+                match expected {
+                    Some(expected) => assert!(matches!(command,
+                        Some(Command::Answer { interaction: 100, answer })
+                            if answer == expected)),
+                    None => {
+                        assert!(command.is_none());
+                        assert!(ui.message.contains("/answer 100"));
+                    }
+                }
+                assert_eq!(ui.desktop.focused(), inbox);
+            }
+            press(&mut ui, KeyCode::Esc);
+            assert_eq!(ui.desktop.focused(), Some(input));
+            assert_eq!(ui.pane().editor.text, "unsent draft");
+        }
+    }
+}
+#[test]
 fn tabs_and_agent_switches_retain_drafts_and_layouts() {
     let mut ui = ui();
     ui.insert_text("first draft");

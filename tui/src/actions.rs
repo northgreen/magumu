@@ -542,21 +542,36 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             }
         }
         "agent.approval.allow" | "agent.approval.deny" => {
-            if let Some(interaction) = ui.interaction()
-                && matches!(
-                    interaction.kind,
-                    magumu_orchestration::InteractionKind::Approval { .. }
-                )
-            {
-                command = Some(Command::Answer {
-                    interaction: interaction.id,
-                    answer: if id.ends_with("allow") {
-                        "allow"
-                    } else {
-                        "deny"
+            if let Some(interaction) = ui.interaction() {
+                use magumu_orchestration::InteractionKind;
+                let allow = id.ends_with("allow");
+                let answer = match &interaction.kind {
+                    InteractionKind::Approval { .. } => {
+                        Some(if allow { "allow" } else { "deny" })
                     }
-                    .into(),
-                });
+                    InteractionKind::Question { options, .. }
+                        if options.len() == 3
+                            && ["allow_once", "recheck", "deny"]
+                                .iter()
+                                .all(|value| {
+                                    options.iter().any(|o| o == value)
+                                }) =>
+                    {
+                        Some(if allow { "allow_once" } else { "deny" })
+                    }
+                    _ => None,
+                };
+                if let Some(answer) = answer {
+                    command = Some(Command::Answer {
+                        interaction: interaction.id,
+                        answer: answer.into(),
+                    });
+                } else {
+                    ui.message = format!(
+                        "请使用 /answer {} 回答；选项见请求详情，y/n 未提交",
+                        interaction.id,
+                    );
+                }
             }
         }
         "candidate.up" | "candidate.down" => {
