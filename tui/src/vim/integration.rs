@@ -31,7 +31,7 @@ pub(crate) fn copied(ui: &mut Ui) {
         state.mode = Mode::Normal;
         state.reset_pending();
     }
-    ui.message = "已复制到平台剪贴板".into();
+    ui.notify(crate::notifications::Level::Info, "已复制到平台剪贴板");
 }
 pub(crate) fn status(ui: &Ui) -> String {
     if !enabled(ui) {

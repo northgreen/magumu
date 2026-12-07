@@ -58,6 +58,11 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `feedback.rs`：单调时钟驱动六点盲文帧和工具耗时，执行时按约10fps绘制输入上沿，等待及终态保持静态反馈；动画沿只读绘制路径更新
 - `notifications.rs`：提醒在右上角留一格间距的圆角边框浮层中显示，
   最多三条；内容行保留原导航，边框点击保持焦点。
+- `Ui::notify`统一接收Debug/Info/Warning/Error，气泡与`/messages`共用
+  有界内存历史；Debug只进入列表。`ui.messages`动作与命令打开同一消息
+  Buffer，历史更新后保留窗口身份和阅读位置。历史最多256条、单条16KiB，
+  超长正文明确标记。公开`ui.notify/v1`接收强类型level/text，经原core
+  授权调用；业务跳转目标由宿主生成。顶部状态横条已由气泡替代。
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `input_dispatch.rs`：输入按有界FIFO逐项调用受管服务，主循环继续收键与绘制；
   超额输入明确反馈，退出键优先取消队列观察并走原关闭链。正文增量独立调度，

@@ -615,8 +615,10 @@ pub(super) async fn prepare(
     if let Some(appearance) = appearance
         && let Err(error) = appearance.refresh_source(application, root).await
     {
-        state.borrow_mut().message =
-            format!("配色更新失败（保留原主题）：{error}");
+        state.borrow_mut().notify(
+            crate::notifications::Level::Error,
+            format!("配色更新失败（保留原主题）：{error}"),
+        );
     }
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
     // 工具展示会推进正文generation；先完成依赖，再捕获Markdown投影批次。
@@ -856,7 +858,10 @@ fn offline(
         buffer.content.error = Some(error.into());
     }
     if dirty {
-        state.message = format!("内容组件：{error}");
+        state.notify(
+            crate::notifications::Level::Error,
+            format!("内容组件：{error}"),
+        );
         super::desktop::touch(changes);
     }
 }

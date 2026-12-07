@@ -98,6 +98,10 @@ pub struct Ui {
         BTreeMap<(crate::framework::BufferId, u16, usize), u64>,
     /// 排版池繁忙时由心跳安排下一轮准备；新一轮完整准备开始时清零。
     pub(crate) layout_retry_pending: bool,
+    /// 正文排版持续繁忙期间只记录首次状态通知。
+    pub(crate) document_compute_busy: bool,
+    /// 显示树排版持续繁忙期间只记录首次状态通知。
+    pub(crate) scene_compute_busy: bool,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
     pub(crate) content_resume: Option<crate::framework::BufferId>,
@@ -638,6 +642,8 @@ impl Ui {
             document_frames: BTreeMap::new(),
             document_failures: BTreeMap::new(),
             layout_retry_pending: false,
+            document_compute_busy: false,
+            scene_compute_busy: false,
             commands_dirty: true,
             content_generation: 0,
             content_resume: None,
@@ -773,10 +779,11 @@ impl Ui {
             })
             .unwrap_or_default();
         self.notifications.snapshot(&self.snapshot, &snapshot);
+        self.refresh_messages_buffer();
         crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);
-        // 资源事件按权威修订显示在通知行，长工具期间无需等下一轮模型正文。
+        // 资源事件按权威修订送入通知，长工具期间独立展示风险变化。
         for (run, status) in &snapshot.resources {
             let previous = self.snapshot.resources.get(run);
             let changed = previous.is_none_or(|old| {
@@ -785,33 +792,27 @@ impl Ui {
             if changed
                 && (status.alerted || previous.is_some_and(|old| old.alerted))
             {
-                self.message = format!(
-                    "资源观测 Run {run} 修订 {}：{}",
-                    status.revision,
+                self.notify(
                     if status.alerted {
-                        "达到阈值，请清理或请求扩容"
+                        crate::notifications::Level::Warning
                     } else {
-                        "告警解除"
-                    }
+                        crate::notifications::Level::Info
+                    },
+                    format!(
+                        "资源观测 Run {run} 修订 {}：{}",
+                        status.revision,
+                        if status.alerted {
+                            "达到阈值，请清理或请求扩容"
+                        } else {
+                            "告警解除"
+                        }
+                    ),
                 );
             }
         }
         let mut unread = Vec::new();
         for (id, run) in &snapshot.runs {
             let previous = self.snapshot.runs.get(id);
-            if run.state == RunState::Failed
-                && previous.is_none_or(|old| old.state != RunState::Failed)
-            {
-                self.message = format!(
-                    "agent {} 执行失败，任务 #{}：{}",
-                    run.agent,
-                    run.task,
-                    run.error
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| "未知错误".into())
-                );
-            }
             if Some(run.agent) != focused
                 && previous.is_none_or(|old| old.text != run.text)
             {
@@ -1006,6 +1007,10 @@ impl Ui {
         }
         if let Some(command) = self.command_lua(name, &tokens)? {
             return self.with_user_attachments(command).map(Some);
+        }
+        if name == "/messages" {
+            self.open_messages()?;
+            return Ok(None);
         }
         if name == "/help" {
             self.command_help();
@@ -1380,7 +1385,7 @@ impl Ui {
     }
     /// 在消息区展示当前可用命令目录
     fn command_help(&mut self) {
-        self.message = self.translation.fields(
+        let message = self.translation.fields(
             "help-command-list",
             [(
                 "commands",
@@ -1391,6 +1396,7 @@ impl Ui {
                     .join(" · "),
             )],
         );
+        self.notify(crate::notifications::Level::Info, message);
     }
     /// 通过统一退出动作结束界面，保留运行时关闭链
     fn command_quit(&mut self) -> Result<()> {
@@ -1520,7 +1526,7 @@ impl Ui {
             if let Some(model) = words.next() {
                 return Ok(Some(Command::SetDefaultModel(model.into())));
             }
-            self.message = self.translation.fields(
+            let message = self.translation.fields(
                 "default-model",
                 [
                     (
@@ -1532,6 +1538,7 @@ impl Ui {
                     ("source", self.snapshot.default_model_source.clone()),
                 ],
             );
+            self.notify(crate::notifications::Level::Info, message);
             return Ok(None);
         }
         Ok(Some(Command::ChangeModel {

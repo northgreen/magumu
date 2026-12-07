@@ -48,6 +48,40 @@ async fn occupy(
     (release, worker)
 }
 
+async fn busy_episode(pool: &ComputePool, state: &Rc<RefCell<Ui>>, area: Rect) {
+    let count = || {
+        state
+            .borrow()
+            .notification_messages()
+            .iter()
+            .filter(|entry| {
+                entry.message.contains("计算池繁忙")
+                    && entry.level == crate::notifications::Level::Debug
+            })
+            .count()
+    };
+    let before = count();
+    let (release, worker) = occupy(pool.clone()).await;
+    let waiter = pool.run(0, || ());
+    tokio::pin!(waiter);
+    tokio::select! {
+        biased;
+        result = &mut waiter => panic!("未等待容量：{result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    for _ in 0..3 {
+        state
+            .borrow_mut()
+            .notify(crate::notifications::Level::Debug, "hint");
+        prepare(pool, state, area).await.unwrap();
+        assert_eq!(count(), before + 1);
+        assert!(state.borrow().document_compute_busy);
+    }
+    release.send(()).unwrap();
+    waiter.await.unwrap();
+    worker.await.unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
 
@@ -111,19 +145,7 @@ proptest! {
                 1, 1, 1, if busy { 1_048_576 } else { 1 },
             ).unwrap();
             if busy {
-                let (release, worker) = occupy(pool.clone()).await;
-                let waiter = pool.run(0, || ());
-                tokio::pin!(waiter);
-                tokio::select! {
-                    biased;
-                    result = &mut waiter => panic!("未等待容量：{result:?}"),
-                    _ = std::future::ready(()) => {}
-                }
-                assert_eq!(pool.status().waiting, 1);
-                prepare(&pool, &state, area).await.unwrap();
-                release.send(()).unwrap();
-                waiter.await.unwrap();
-                worker.await.unwrap();
+                busy_episode(&pool, &state, area).await;
             } else {
                 prepare(&pool, &state, area).await.unwrap();
             }
@@ -132,7 +154,8 @@ proptest! {
                 assert!(Arc::ptr_eq(&old, &ui.wrap_cache.borrow()[&key]));
                 assert_eq!(ui.document_failures.contains_key(&key), !busy);
                 assert_eq!(ui.layout_retry_pending, busy);
-                assert!(ui.message.contains("保留上次画面"));
+                assert!(ui.notification_messages().iter()
+                    .any(|entry| entry.message.contains("保留上次画面")));
                 assert_eq!(plan(&ui, area).len(), usize::from(busy));
             }
             // 超预算按当前版本记录；正文变化后才再次尝试。
@@ -142,12 +165,22 @@ proptest! {
             }
             let available = ComputePool::new(1, 1, 1, 1_048_576).unwrap();
             prepare(&available, &state, area).await.unwrap();
-            let ui = state.borrow();
-            assert!(ui.wrap_cache.borrow()[&key].current(
-                ui.desktop.buffer(key.0).unwrap().revision
-            ));
-            assert!(!Arc::ptr_eq(&old, &ui.wrap_cache.borrow()[&key]));
-            assert!(ui.document_failures.is_empty());
+            {
+                let ui = state.borrow();
+                assert!(ui.wrap_cache.borrow()[&key].current(
+                    ui.desktop.buffer(key.0).unwrap().revision
+                ));
+                assert!(!Arc::ptr_eq(&old, &ui.wrap_cache.borrow()[&key]));
+                assert!(ui.document_failures.is_empty());
+                assert!(!ui.document_compute_busy);
+            }
+            if busy {
+                state.borrow_mut().desktop.buffer_mut(key.0)
+                    .unwrap().revision += 1;
+                busy_episode(&pool, &state, area).await;
+                prepare(&available, &state, area).await.unwrap();
+                assert!(!state.borrow().document_compute_busy);
+            }
         });
     }
 

@@ -185,6 +185,9 @@ pub(super) async fn install(
                 engine_contract(super::group_control::GroupControl::contract())
                     .interface
                     .key(),
+                engine_contract(super::notify::Notify::contract())
+                    .interface
+                    .key(),
             ],
         )
         .await?;
@@ -197,6 +200,7 @@ pub(super) async fn install(
         engine_contract(super::control::contract()),
         engine_contract(ImageImport::contract()),
         engine_contract(super::group_control::GroupControl::contract()),
+        engine_contract(super::notify::Notify::contract()),
     ],
     exports = export_desktop,
 )]
@@ -235,6 +239,11 @@ fn export_desktop(
     ))
     .export(&executor, owner.clone())?;
     let private = control.export(owner.clone(), &executor)?;
+    let notify = Rc::new(super::notify::Notify::new(
+        instance.desktop.state.clone(),
+        instance.desktop.changes.clone(),
+    ))
+    .export(&executor, owner.clone())?;
     let snapshot = private.clone();
     let groups = Rc::new(super::group_control::GroupControl {
         state: instance.desktop.state.clone(),
@@ -250,6 +259,7 @@ fn export_desktop(
             private.clone(),
             images.clone(),
             groups.clone(),
+            notify.clone(),
         ],
         move |caller| {
             let snapshot = snapshot.clone();
@@ -259,7 +269,7 @@ fn export_desktop(
         },
     )?;
     *instance.authority_slot.borrow_mut() = Some((owner.clone(), authority));
-    [public, private, images, groups]
+    [public, private, images, groups, notify]
         .into_iter()
         .map(|source| {
             Object::export(

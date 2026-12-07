@@ -242,9 +242,12 @@ impl Ui {
             }
             if kind == BufferKind::Conversation {
                 if let Some(tool) = crate::render::tool_at(self, id, x, y) {
-                    self.message = format!(
-                        "已选择工具 {} · Run #{} · F5 查看完整记录",
-                        tool.call, tool.run
+                    self.notify(
+                        crate::notifications::Level::Info,
+                        format!(
+                            "已选择工具 {} · Run #{} · F5 查看完整记录",
+                            tool.call, tool.run
+                        ),
                     );
                     self.selected_tools.insert(id, tool);
                 } else {
@@ -317,7 +320,10 @@ impl Ui {
             let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
             if buffer.kind == BufferKind::Agents {
                 if let Err(error) = self.sidebar_move(delta as isize) {
-                    self.message = error.to_string();
+                    self.notify(
+                        crate::notifications::Level::Error,
+                        error.to_string(),
+                    );
                 }
                 return;
             }

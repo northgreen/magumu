@@ -196,8 +196,10 @@ pub(crate) async fn prepare(
             .collect::<Vec<_>>()
     };
     if jobs.is_empty() {
+        state.borrow_mut().scene_compute_busy = false;
         return Ok(());
     }
+    let mut busy = false;
     for job in jobs {
         let attempt = (job.window, job.key.clone());
         let result = compute
@@ -212,8 +214,14 @@ pub(crate) async fn prepare(
             Err(composition_compat::Error::Busy) => {
                 let mut ui = state.borrow_mut();
                 ui.layout_retry_pending = true;
-                ui.message =
-                    "显示树排版暂缓（保留上次画面）：计算池繁忙".into();
+                busy = true;
+                if !ui.scene_compute_busy {
+                    ui.scene_compute_busy = true;
+                    ui.notify(
+                        crate::notifications::Level::Debug,
+                        "显示树排版暂缓（保留上次画面）：计算池繁忙",
+                    );
+                }
                 continue;
             }
             Err(error) => (
@@ -245,7 +253,10 @@ pub(crate) async fn prepare(
             Ok((_, cached)) => cached,
             Err(error) => {
                 ui.scene_failures.insert(window, attempt);
-                ui.message = format!("显示树排版失败（保留上次画面）：{error}");
+                ui.notify(
+                    crate::notifications::Level::Error,
+                    format!("显示树排版失败（保留上次画面）：{error}"),
+                );
                 continue;
             }
         };
@@ -268,6 +279,7 @@ pub(crate) async fn prepare(
         ui.scene_frames.insert(window, cached);
         ui.scene_failures.remove(&window);
     }
+    state.borrow_mut().scene_compute_busy = busy;
     Ok(())
 }
 /// 输入使用屏幕上已显示的几何；新内容或分割尚未准备时，不把旧节点ID重定向到新树

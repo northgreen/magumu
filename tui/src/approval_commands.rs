@@ -22,27 +22,30 @@ pub(crate) fn command(ui: &mut Ui, input: &str) -> Result<Option<Command>> {
                 ui.snapshot.approval.workspace.yolo.unwrap_or(false)
             }
         };
-        ui.message = ui.translation.fields(
-            "approval-summary",
-            [
-                (
-                    "enabled",
-                    ui.translation.label(if enabled {
-                        "enabled"
-                    } else {
-                        "disabled"
-                    }),
-                ),
-                ("scope", scope_label(ui, &scope)),
-                (
-                    "count",
-                    ui.snapshot
-                        .approval
-                        .settings(&scope)
-                        .map_or(0, |s| s.rules.len())
-                        .to_string(),
-                ),
-            ],
+        ui.notify(
+            crate::notifications::Level::Info,
+            ui.translation.fields(
+                "approval-summary",
+                [
+                    (
+                        "enabled",
+                        ui.translation.label(if enabled {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }),
+                    ),
+                    ("scope", scope_label(ui, &scope)),
+                    (
+                        "count",
+                        ui.snapshot
+                            .approval
+                            .settings(&scope)
+                            .map_or(0, |s| s.rules.len())
+                            .to_string(),
+                    ),
+                ],
+            ),
         );
         return Ok(None);
     }

@@ -115,7 +115,10 @@ impl TerminalService {
         let session = self.sessions.borrow_mut().remove(&id);
         // Remove resources before fallible view manipulation, then await actual reap.
         let views = detach_views(&mut self.state.borrow_mut(), id);
-        self.state.borrow_mut().message = "正在关闭终端并回收内部进程…".into();
+        self.state.borrow_mut().notify(
+            crate::notifications::Level::Debug,
+            "正在关闭终端并回收内部进程…",
+        );
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
         self.queue_reaping(session.into_iter().collect());
         views
@@ -153,7 +156,10 @@ impl TerminalService {
             let mut ui = self.state.borrow_mut();
             let closing_focus =
                 super::focused(&ui).is_some_and(|id| ids.contains(&id));
-            ui.message = "正在关闭终端并回收内部进程…".into();
+            ui.notify(
+                crate::notifications::Level::Debug,
+                "正在关闭终端并回收内部进程…",
+            );
             for id in ids {
                 if let Err(error) = detach_views(&mut ui, id) {
                     first_error.get_or_insert(error);
@@ -178,7 +184,7 @@ impl TerminalService {
             let result = shutdown_sessions(sessions).await;
             let mut ui = state.borrow_mut();
             if ui.message == "正在关闭终端并回收内部进程…" {
-                ui.message = "终端进程已结束".into();
+                ui.notify(crate::notifications::Level::Info, "终端进程已结束");
             }
             changes.send_modify(|v| *v = v.wrapping_add(1));
             result
@@ -407,7 +413,10 @@ async fn cleanup_terminal(
             }
         }
         ui.embedded_terminal = Default::default();
-        ui.message = "正在关闭终端并回收内部进程…".into();
+        ui.notify(
+            crate::notifications::Level::Debug,
+            "正在关闭终端并回收内部进程…",
+        );
     }
     let shutdown = shutdown_sessions(resources.into_values().collect()).await;
     first_error.map_or(shutdown, Err)

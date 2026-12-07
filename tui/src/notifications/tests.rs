@@ -68,6 +68,45 @@ fn run(id: Id, agent: Id) -> Run {
 }
 proptest! {
     #[test]
+    fn bubble_levels_have_distinct_visible_labels(
+        text in "[a-z]{1,12}", id in 10u64..100_000,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        ui.last_area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        ui.notify(Level::Debug, &text);
+        prop_assert!(ui.notification_rect().is_empty());
+        let target = Target::Mail(id, id);
+        let mut terminal = ratatui::Terminal::new(
+            ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let mut rows = Vec::new();
+        for (level, label) in [
+            (Level::Info, "提示"),
+            (Level::Warning, "警告"),
+            (Level::Error, "错误"),
+        ] {
+            ui.notify_target(level, &text, target);
+            terminal.draw(|frame| ui.render_notifications(frame)).unwrap();
+            let popup = ui.notification_rect();
+            let screen = terminal.backend().buffer();
+            let row = (popup.x + 2..popup.right() - 2)
+                .map(|x| screen[(x, popup.y + 1)].symbol().to_owned())
+                .collect::<Vec<_>>();
+            let mut expected = ratatui::buffer::Buffer::empty(
+                ratatui::layout::Rect::new(0, 0, popup.width - 4, 1));
+            expected.set_string(0, 0, format!("● {label}：{text}"),
+                ratatui::style::Style::default());
+            prop_assert_eq!(&row, &expected.content.iter()
+                .map(|cell| cell.symbol().to_owned()).collect::<Vec<_>>());
+            prop_assert_eq!(ui.notifications.entries.back().unwrap().target,
+                target);
+            rows.push(row);
+        }
+        prop_assert_ne!(&rows[0], &rows[1]);
+        prop_assert_ne!(&rows[1], &rows[2]);
+        prop_assert_ne!(&rows[0], &rows[2]);
+        prop_assert_eq!(ui.notifications.platform.submitted, 1);
+    }
+    #[test]
     fn notifications_expired_run_realerts_for_new_phase_and_failure(
         id in 10u64..100_000, chunks in 2usize..50,
     ) {
@@ -135,10 +174,12 @@ proptest! {
         ui.notify_action_failure("test.action", &failure);
         prop_assert_eq!(ui.desktop.focused(), focus);
         prop_assert_eq!(&ui.message,
-            &format!("动作失败 [{}]：{failure}", failure.kind()));
-        // 失败正文留在原诊断，提醒与桌面仅携带动作身份。
+            &format!("动作失败：test.action [{}]：{failure}", failure.kind()));
+        // 气泡、历史和最近诊断镜像保留相同完整错误。
         prop_assert_eq!(&ui.notifications.entries.back().unwrap().label,
-            "动作失败：test.action");
+            &ui.message);
+        prop_assert_eq!(&ui.notification_messages().back().unwrap().message,
+            &ui.message);
         for request in [id - 1, id] {
             snapshot.interactions.insert(request, Interaction {
                 id: request, agent: id, task: id, run: id, lease: 1,
@@ -175,6 +216,8 @@ proptest! {
         prop_assert!(ui.open_notification(Target::Request(id)).is_err());
         prop_assert!(!ui.notifications.entries.iter()
             .any(|e| e.target == Target::Request(id)));
+        prop_assert!(ui.notification_messages().iter()
+            .any(|record| record.target == Some(Target::Request(id))));
         // 渲染及点击消费同一右上几何，绘制保持焦点。
         ui.last_area = ratatui::layout::Rect::new(0, 0, 100, 30);
         let mut terminal = ratatui::Terminal::new(
@@ -210,5 +253,168 @@ proptest! {
             ui.notify_action_failure("action", &Error::Unknown("detail".into()));
         }
         prop_assert_eq!(ui.notifications.entries.len(), CAPACITY);
+    }
+    #[test]
+    fn debug_only_updates_history_and_diagnostic_mirror(
+        text in ".{1,120}", count in 1usize..50,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        let status = ui.desktop_notification_status();
+        for index in 0..count {
+            ui.notify(Level::Debug, format!("{text} #{index}"));
+        }
+        prop_assert_eq!(ui.notifications.entries.len(), 0);
+        prop_assert_eq!(ui.notifications.platform.submitted, 0);
+        prop_assert_eq!(ui.desktop_notification_status(), status);
+        prop_assert_eq!(ui.notification_messages().len(), count);
+        prop_assert_eq!(ui.notification_messages_revision(), count as u64);
+        prop_assert_eq!(&ui.message,
+            &crate::render::safe(&format!("{text} #{}", count - 1)));
+        prop_assert!(ui.notification_messages().iter().all(|record| {
+            record.level == Level::Debug && record.target.is_none()
+        }), "调试通知必须保留等级且没有跳转目标");
+    }
+    #[test]
+    fn history_has_independent_capacity_and_stable_ids(
+        count in 257usize..700, text in ".{1,40}",
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        for index in 0..count {
+            ui.notify(Level::Debug, format!("{text} #{index}"));
+        }
+        let history = ui.notification_messages();
+        prop_assert_eq!(history.len(), 256);
+        prop_assert_eq!(history.front().unwrap().id, (count - 255) as u64);
+        prop_assert_eq!(history.back().unwrap().id, count as u64);
+        prop_assert_eq!(ui.notification_messages_revision(), count as u64);
+        prop_assert_eq!(ui.notifications.visible().count(), 0);
+    }
+    #[test]
+    fn target_dedup_updates_history_without_resending(
+        id in 10u64..100_000, text in "[a-z]{1,40}",
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        let target = Target::Mail(id, id);
+        ui.notify_target(Level::Info, &text, target);
+        let record_id = ui.notification_messages().back().unwrap().id;
+        let revision = ui.notification_messages_revision();
+        ui.notify_target(Level::Info, &text, target);
+        prop_assert_eq!(ui.notification_messages_revision(), revision);
+        ui.notify_target(Level::Warning, format!("{text}!"), target);
+        prop_assert_eq!(ui.notification_messages().len(), 1);
+        prop_assert_eq!(ui.notification_messages().back().unwrap().id, record_id);
+        prop_assert_eq!(ui.notification_messages().back().unwrap().level,
+            Level::Warning);
+        prop_assert_eq!(ui.notification_messages_revision(), revision + 1);
+        prop_assert_eq!(ui.notifications.platform.submitted, 1);
+    }
+    #[test]
+    fn answered_request_retires_bubble_and_preserves_history(
+        id in 10u64..100_000,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        let mut snapshot = ui.snapshot.clone();
+        snapshot.interactions.insert(id, Interaction {
+            id, agent: id, task: id, run: id, lease: 1,
+            kind: InteractionKind::Approval {
+                tool: "fs.read".into(), arguments: serde_json::json!({}),
+            }, answer: None, expired: false,
+        });
+        ui.update(snapshot.clone());
+        let records = ui.notification_messages().clone();
+        let revision = ui.notification_messages_revision();
+        snapshot.interactions.get_mut(&id).unwrap().answer =
+            Some("true".into());
+        ui.update(snapshot);
+        prop_assert_eq!(ui.notifications.visible().count(), 0);
+        prop_assert_eq!(ui.notification_messages(), &records);
+        prop_assert_eq!(ui.notification_messages_revision(), revision);
+        prop_assert!(ui.open_notification(Target::Request(id)).is_err());
+    }
+    #[test]
+    fn run_failure_keeps_full_terminal_safe_detail(
+        id in 10u64..100_000, text in ".{1,120}",
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        let mut snapshot = ui.snapshot.clone();
+        let mut execution = run(id, id);
+        execution.state = RunState::Failed;
+        execution.error = Some(magumu_session_api::Error::Protocol(
+            format!("{text}\u{1b}[31m"),
+        ));
+        let detail = execution.error.as_ref().unwrap().to_string();
+        snapshot.runs.insert(id, execution);
+        ui.update(snapshot.clone());
+        let record = ui.notification_messages().back().unwrap();
+        prop_assert_eq!(record.level, Level::Error);
+        prop_assert_eq!(record.target, Some(Target::Message(id, id)));
+        prop_assert!(record.message.contains(
+            &crate::render::safe(&detail)),
+            "失败通知必须保留经过终端安全处理的完整错误详情");
+        prop_assert_eq!(&ui.notifications.entries.back().unwrap().label,
+            &record.message);
+        let revision = ui.notification_messages_revision();
+        ui.update(snapshot);
+        prop_assert_eq!(ui.notification_messages_revision(), revision);
+    }
+    #[test]
+    fn generic_retries_do_not_resend_or_reopen_expired_bubbles(
+        text in ".{1,120}", count in 2usize..100,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        ui.notify(Level::Error, text.clone());
+        ui.notifications.entries.back_mut().unwrap().visible_until =
+            std::time::Instant::now();
+        let revision = ui.notification_messages_revision();
+        for _ in 0..count {
+            ui.notify(Level::Error, text.clone());
+        }
+        prop_assert_eq!(ui.notification_messages().len(), 1);
+        prop_assert_eq!(ui.notification_messages_revision(), revision);
+        prop_assert_eq!(ui.notifications.platform.submitted, 1);
+        prop_assert_eq!(ui.notifications.visible().count(), 0);
+        ui.notify(Level::Warning, text);
+        prop_assert_eq!(ui.notification_messages().len(), 2);
+        prop_assert_eq!(ui.notifications.platform.submitted, 2);
+    }
+    #[test]
+    fn oversized_unicode_diagnostics_have_explicit_bounded_truncation(
+        count in 6_000usize..12_000,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        ui.notify(Level::Error, "错".repeat(count));
+        let message = &ui.notification_messages().back().unwrap().message;
+        prop_assert!(message.len() <= 16 * 1024);
+        prop_assert!(message.ends_with("[通知正文已截断]"));
+        prop_assert_eq!(&ui.message, message);
+        prop_assert_eq!(&ui.notifications.entries.back().unwrap().label,
+            message);
+    }
+    #[test]
+    fn business_updates_restore_history_evicted_by_debug_messages(
+        id in 10u64..100_000, count in 257usize..400,
+    ) {
+        let mut ui = Ui::new(Snapshot::default());
+        let target = Target::Mail(id, id);
+        ui.notify_target(Level::Info, format!("mail #{id}"), target);
+        let original_id = ui.notifications.entries.back().unwrap().history_id;
+        ui.notifications.entries.back_mut().unwrap().visible_until =
+            std::time::Instant::now();
+        for index in 0..count {
+            ui.notify(Level::Debug, format!("debug #{index}"));
+        }
+        prop_assert!(ui.notification_messages().iter()
+            .all(|record| record.id != original_id));
+        let revision = ui.notification_messages_revision();
+        ui.notify_target(Level::Info, format!("mail #{id} updated"), target);
+        let record = ui.notification_messages().back().unwrap();
+        prop_assert_eq!(record.target, Some(target));
+        prop_assert!(record.id > original_id);
+        prop_assert_eq!(ui.notifications.entries.back().unwrap().history_id,
+            record.id);
+        prop_assert_eq!(ui.notification_messages_revision(), revision + 1);
+        prop_assert_eq!(ui.notifications.platform.submitted, 1);
+        prop_assert_eq!(ui.notifications.visible().count(), 0);
+        prop_assert_eq!(ui.notification_messages().len(), 256);
     }
 }

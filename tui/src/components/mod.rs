@@ -38,6 +38,7 @@ pub mod group_control;
 mod input;
 mod input_data;
 pub mod instruction_inspector;
+mod notify;
 mod providers;
 mod registrations;
 pub(crate) use registrations::{OwnedRegistration, Registrations};
@@ -62,6 +63,7 @@ pub use desktop_service::{
     DesktopApi as DesktopInterface, DesktopApiClient as DesktopClient,
 };
 pub use desktop_service::{ImageImport, ImageImportClient};
+pub use notify::{NotificationRequest, Notify, NotifyClient, NotifyLevel};
 pub use snapshot::{
     BufferSnapshot, DesktopSnapshot, DocumentLayoutSnapshot, TabSnapshot,
     WindowSnapshot,

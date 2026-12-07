@@ -116,7 +116,10 @@ fn enqueue(
         entries: directory.queued.clone(),
         key: key.clone(),
     };
-    state.borrow_mut().message = format!("动作运行中：{action}");
+    state.borrow_mut().notify(
+        crate::notifications::Level::Debug,
+        format!("动作运行中：{action}"),
+    );
     let reply = reply(&state.borrow(), None);
     let pending = QueuedAction {
         action,
@@ -219,7 +222,10 @@ fn commit_result(
             if ui.pending_actions.len() < 64 {
                 ui.pending_actions.push_back(response);
             } else {
-                ui.message = "待提交动作已达64项，结果未提交".into();
+                ui.notify(
+                    crate::notifications::Level::Warning,
+                    "待提交动作已达64项，结果未提交",
+                );
             }
         }
         Ok(_) => {}
@@ -367,7 +373,7 @@ async fn invoke_registered(
     cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
     let mut ui = state.borrow_mut();
     validate_action_output(&ui, action, &expected, &message)?;
-    ui.message = message;
+    ui.notify(crate::notifications::Level::Info, message);
     Ok(reply(&ui, None))
 }
 
@@ -537,13 +543,14 @@ async fn paste_image(
             "输入目标已改变，图片未加入草稿".into(),
         ));
     }
-    ui.message = format!(
+    let message = format!(
         "附件 {}：{}×{} {}；Alt+Backspace删除末张",
         ui.pane().attachments.len() + 1,
         image.width,
         image.height,
         image.mime
     );
+    ui.notify(crate::notifications::Level::Info, message);
     ui.pane().attachments.push(image);
     Ok(reply(&ui, None))
 }

@@ -118,6 +118,40 @@ async fn occupy(
     (release, worker)
 }
 
+async fn busy_episode(pool: &ComputePool, state: &Rc<RefCell<Ui>>, area: Rect) {
+    let count = || {
+        state
+            .borrow()
+            .notification_messages()
+            .iter()
+            .filter(|entry| {
+                entry.message.contains("计算池繁忙")
+                    && entry.level == crate::notifications::Level::Debug
+            })
+            .count()
+    };
+    let before = count();
+    let (release, worker) = occupy(pool.clone()).await;
+    let waiter = pool.run(0, || ());
+    tokio::pin!(waiter);
+    tokio::select! {
+        biased;
+        result = &mut waiter => panic!("未等待容量：{result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    for _ in 0..3 {
+        state
+            .borrow_mut()
+            .notify(crate::notifications::Level::Debug, "hint");
+        prepare(pool, state, area).await.unwrap();
+        assert_eq!(count(), before + 1);
+        assert!(state.borrow().scene_compute_busy);
+    }
+    release.send(()).unwrap();
+    waiter.await.unwrap();
+    worker.await.unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
 
@@ -217,18 +251,7 @@ proptest! {
                 1, 1, 1, if busy { 1_048_576 } else { 1 },
             ).unwrap();
             if busy {
-                let (release, worker) = occupy(pool.clone()).await;
-                let waiter = pool.run(0, || ());
-                tokio::pin!(waiter);
-                tokio::select! {
-                    biased;
-                    result = &mut waiter => panic!("未等待容量：{result:?}"),
-                    _ = std::future::ready(()) => {}
-                }
-                prepare(&pool, &state, area).await.unwrap();
-                release.send(()).unwrap();
-                waiter.await.unwrap();
-                worker.await.unwrap();
+                busy_episode(&pool, &state, area).await;
             } else {
                 prepare(&pool, &state, area).await.unwrap();
             }
@@ -237,7 +260,8 @@ proptest! {
                 assert!(Arc::ptr_eq(&old, &ui.scene_frames[&window].cells));
                 assert_eq!(ui.scene_failures.contains_key(&window), !busy);
                 assert_eq!(ui.layout_retry_pending, busy);
-                assert!(ui.message.contains("保留上次画面"));
+                assert!(ui.notification_messages().iter()
+                    .any(|entry| entry.message.contains("保留上次画面")));
             }
             if !busy {
                 advance(&mut state.borrow_mut(), window);
@@ -247,6 +271,13 @@ proptest! {
                 let ui = state.borrow();
                 assert!(!Arc::ptr_eq(&old, &ui.scene_frames[&window].cells));
                 assert!(ui.scene_failures.is_empty());
+            }
+            assert!(!state.borrow().scene_compute_busy);
+            if busy {
+                advance(&mut state.borrow_mut(), window);
+                busy_episode(&pool, &state, area).await;
+                prepare(&app.compute(), &state, area).await.unwrap();
+                assert!(!state.borrow().scene_compute_busy);
             }
             root.close().await.unwrap();
             app.shutdown().await.unwrap();

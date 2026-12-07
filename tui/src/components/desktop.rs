@@ -875,8 +875,12 @@ impl DesktopSession {
             });
     }
     /// 服务发现等待期间，宿主状态提示仍可同步更新。
-    pub(crate) fn input_notice(&self, message: String) {
-        self.state.borrow_mut().message = message;
+    pub(crate) fn input_notice(
+        &self,
+        level: crate::notifications::Level,
+        message: String,
+    ) {
+        self.state.borrow_mut().notify(level, message);
         self.state
             .borrow()
             .viewport_changes
@@ -1001,7 +1005,10 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
                     &serde_json::json!({"text":text}),
                 )?;
             } else {
-                ui.message = "当前Mode不接受文本粘贴".into();
+                ui.notify(
+                    crate::notifications::Level::Warning,
+                    "当前Mode不接受文本粘贴",
+                );
             }
         }
         InputAction::Mouse(event) => match event.kind {
@@ -1030,7 +1037,9 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             ui.poll_notifications();
             crate::render::prepare(ui, Rect::new(0, 0, width, height))
         }
-        InputAction::Notice(message) => ui.message = message,
+        InputAction::Notice(message) => {
+            ui.notify(crate::notifications::Level::Info, message);
+        }
         InputAction::State => {}
         InputAction::ConfigureKeymap(config) => {
             ui.configure_keymap(config)?;

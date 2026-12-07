@@ -62,7 +62,10 @@ pub(crate) fn schedule(
         }
         result
     });
-    state.borrow_mut().message = format!("动作运行中：{action}");
+    state.borrow_mut().notify(
+        crate::notifications::Level::Debug,
+        format!("动作运行中：{action}"),
+    );
     let state = state.clone();
     let changes = changes.clone();
     let output = super::super::control::reply(&state.borrow(), None);

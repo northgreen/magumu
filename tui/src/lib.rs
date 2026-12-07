@@ -23,6 +23,7 @@ pub mod keymap;
 mod keymap_browser;
 mod keys;
 pub mod localization;
+mod messages;
 /// 统一提醒与平台投递状态。
 pub mod notifications;
 /// 安全启动时的项目来源审批界面。
@@ -63,6 +64,7 @@ use magumu_session_api::{Client, Command, Error, Result};
 use ratatui::Terminal;
 pub use render::{prepare, render};
 pub mod components;
+pub use components::{NotificationRequest, Notify, NotifyClient, NotifyLevel};
 pub use state::{Ui, View};
 use std::io::{IsTerminal, stdout};
 pub use workspace::{AppBuffer, BufferKind};
@@ -219,303 +221,303 @@ where
     let mut first_input = true;
     while !quitting {
         tokio::select! {
-            Some(result) = updating.join_next(), if !updating.is_empty() => {
-                let (result, changed) = result.map_err(|error| {
-                    Error::Protocol(format!("进度更新任务失败：{error}"))
-                })?;
-                if result.is_err() {
-                    refresh = true;
-                    refresh_ticket = refresh_ticket.wrapping_add(1);
-                }
-                dirty |= changed;
-                needs_prepare |= changed;
-            }
-            completion = dispatching.next(), if !dispatching.is_empty() => {
-                quit_requested = false;
-                match completion.result {
-                    Ok(response) => {
-                        quitting = response.quitting;
-                        if let Some(command) = response.command {
-                            ui.input_notice("Request pending…".into());
-                            queue_command(
-                                &mut pending, &bridge, &completed,
-                                command, response.auto_assign,
-                            );
+                    Some(result) = updating.join_next(), if !updating.is_empty() => {
+                        let (result, changed) = result.map_err(|error| {
+                            Error::Protocol(format!("进度更新任务失败：{error}"))
+                        })?;
+                        if result.is_err() {
+                            refresh = true;
+                            refresh_ticket = refresh_ticket.wrapping_add(1);
+                        }
+                        dirty |= changed;
+                        needs_prepare |= changed;
+                    }
+                    completion = dispatching.next(), if !dispatching.is_empty() => {
+                        quit_requested = false;
+                        match completion.result {
+                            Ok(response) => {
+                                quitting = response.quitting;
+                                if let Some(command) = response.command {
+        ui.input_notice(notifications::Level::Debug, "Request pending…".into());
+                                    queue_command(
+                                        &mut pending, &bridge, &completed,
+                                        command, response.auto_assign,
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                ui.notify_action_failure("input.dispatch", &error);
+                                ui.input_notice(notifications::Level::Error, error.to_string());
+                            }
+                        }
+                        dirty = true;
+                        if completion.viewport {
+                            needs_viewport = true;
+                        } else {
+                            needs_prepare = true;
                         }
                     }
-                    Err(error) => {
-                        ui.notify_action_failure("input.dispatch", &error);
-                        ui.input_notice(error.to_string());
+                    Some(result) = maintenance.join_next(), if !maintenance.is_empty() => {
+                        result.map_err(|error| {
+                            Error::Protocol(format!("终端回收任务失败：{error}"))
+                        })??;
+                        dirty = true;
+                        needs_prepare = true;
                     }
-                }
-                dirty = true;
-                if completion.viewport {
-                    needs_viewport = true;
-                } else {
-                    needs_prepare = true;
-                }
-            }
-            Some(result) = maintenance.join_next(), if !maintenance.is_empty() => {
-                result.map_err(|error| {
-                    Error::Protocol(format!("终端回收任务失败：{error}"))
-                })??;
-                dirty = true;
-                needs_prepare = true;
-            }
-            Some(result) = resolving.join_next(), if !resolving.is_empty() => {
-                result.map_err(|error| {
-                    Error::Protocol(format!("撤回快照任务失败：{error}"))
-                })?;
-            }
-            _ = graphics.changed() => {
-                dirty = true;
-            }
-            _ = changes.changed() => {
-                dirty = true;
-                needs_prepare = true;
-            }
-            _ = viewport_changes.changed() => {
-                dirty = true;
-                needs_viewport = true;
-            }
-            Some(result) = preparing.join_next(), if !preparing.is_empty() => {
-                result.map_err(|error| {
-                    Error::Protocol(format!("内容准备任务失败：{error}"))
-                })??;
-                dirty = true;
-                has_prepared = true;
-            }
-            Some(result) = syncing.join_next(), if !syncing.is_empty() => {
-                let (ticket, unknown, result) = result.map_err(|error| {
-                    Error::Protocol(format!("快照同步任务失败：{error}"))
-                })?;
-                result?;
-                // 同步期间若又收到变化，继续获取下一份快照，不能静默丢掉这些事件
-                refresh = display_needs_refresh(
-                    (ticket, unknown), (refresh_ticket, unknown_ticket),
-                    ui.sequence(), observed_sequence,
-                );
-                dirty = true;
-                needs_prepare = true;
-            },
-            event = input.next(), if !quit_requested => match event {
-                Some(Ok(Event::Key(key)))
-                    if key.kind == KeyEventKind::Press => {
-                    quit_requested = ui.is_quit_key(key);
-                    enqueue_input(&mut dispatching, &ui,
-                        components::InputAction::Key(key));
-                    if first_input {
-                        startup_stage("first_input", started);
-                        first_input = false;
+                    Some(result) = resolving.join_next(), if !resolving.is_empty() => {
+                        result.map_err(|error| {
+                            Error::Protocol(format!("撤回快照任务失败：{error}"))
+                        })?;
                     }
-                    dirty = true;
-                    needs_prepare = true;
-                },
-                Some(Ok(Event::Paste(text))) => {
-                    enqueue_input(&mut dispatching, &ui,
-                        components::InputAction::Paste(text));
-                    dirty = true;
-                    needs_prepare = true;
-                }
-                Some(Ok(Event::Mouse(event))) => {
-                    enqueue_input(&mut dispatching, &ui,
-                        components::InputAction::Mouse(event));
-                    dirty = true;
-                }
-                Some(Ok(Event::Resize(..))) => {
-                    dirty = true;
-                    needs_prepare = true;
-                }
-                Some(Err(error)) => return Err(Error::Io(error.to_string())),
-                None => break,
-                _ => {},
-            },
-            event = events.recv() => {
-                match event {
-                    Ok(event) if event.sequence > ui.sequence() => {
-                        observed_sequence =
-                            observed_sequence.max(event.sequence);
-                        let previous = deltas.last()
-                            .map_or(ui.sequence(),
-                                |event: &magumu_session_api::Event| {
-                                    event.sequence
-                                });
-                        if !refresh
-                            && matches!(event.kind,
-                                magumu_session_api::EventKind::TextDelta { .. }
-                                | magumu_session_api::EventKind::ToolProgress { .. })
-                            && event.sequence == previous.saturating_add(1)
-                            && deltas.len() < 4096
-                        {
-                            if !components::buffer_stream_event(
-                                &mut deltas, event,
-                            ) {
+                    _ = graphics.changed() => {
+                        dirty = true;
+                    }
+                    _ = changes.changed() => {
+                        dirty = true;
+                        needs_prepare = true;
+                    }
+                    _ = viewport_changes.changed() => {
+                        dirty = true;
+                        needs_viewport = true;
+                    }
+                    Some(result) = preparing.join_next(), if !preparing.is_empty() => {
+                        result.map_err(|error| {
+                            Error::Protocol(format!("内容准备任务失败：{error}"))
+                        })??;
+                        dirty = true;
+                        has_prepared = true;
+                    }
+                    Some(result) = syncing.join_next(), if !syncing.is_empty() => {
+                        let (ticket, unknown, result) = result.map_err(|error| {
+                            Error::Protocol(format!("快照同步任务失败：{error}"))
+                        })?;
+                        result?;
+                        // 同步期间若又收到变化，继续获取下一份快照，不能静默丢掉这些事件
+                        refresh = display_needs_refresh(
+                            (ticket, unknown), (refresh_ticket, unknown_ticket),
+                            ui.sequence(), observed_sequence,
+                        );
+                        dirty = true;
+                        needs_prepare = true;
+                    },
+                    event = input.next(), if !quit_requested => match event {
+                        Some(Ok(Event::Key(key)))
+                            if key.kind == KeyEventKind::Press => {
+                            quit_requested = ui.is_quit_key(key);
+                            enqueue_input(&mut dispatching, &ui,
+                                components::InputAction::Key(key));
+                            if first_input {
+                                startup_stage("first_input", started);
+                                first_input = false;
+                            }
+                            dirty = true;
+                            needs_prepare = true;
+                        },
+                        Some(Ok(Event::Paste(text))) => {
+                            enqueue_input(&mut dispatching, &ui,
+                                components::InputAction::Paste(text));
+                            dirty = true;
+                            needs_prepare = true;
+                        }
+                        Some(Ok(Event::Mouse(event))) => {
+                            enqueue_input(&mut dispatching, &ui,
+                                components::InputAction::Mouse(event));
+                            dirty = true;
+                        }
+                        Some(Ok(Event::Resize(..))) => {
+                            dirty = true;
+                            needs_prepare = true;
+                        }
+                        Some(Err(error)) => return Err(Error::Io(error.to_string())),
+                        None => break,
+                        _ => {},
+                    },
+                    event = events.recv() => {
+                        match event {
+                            Ok(event) if event.sequence > ui.sequence() => {
+                                observed_sequence =
+                                    observed_sequence.max(event.sequence);
+                                let previous = deltas.last()
+                                    .map_or(ui.sequence(),
+                                        |event: &magumu_session_api::Event| {
+                                            event.sequence
+                                        });
+                                if !refresh
+                                    && matches!(event.kind,
+                                        magumu_session_api::EventKind::TextDelta { .. }
+                                        | magumu_session_api::EventKind::ToolProgress { .. })
+                                    && event.sequence == previous.saturating_add(1)
+                                    && deltas.len() < 4096
+                                {
+                                    if !components::buffer_stream_event(
+                                        &mut deltas, event,
+                                    ) {
+                                        refresh = true;
+                                        refresh_ticket = refresh_ticket.wrapping_add(1);
+                                        deltas.clear();
+                                    }
+                                } else {
+                                    refresh = true;
+                                    refresh_ticket = refresh_ticket.wrapping_add(1);
+                                    deltas.clear();
+                                }
+                            },
+                            Err(_) => {
+                                unknown_ticket = unknown_ticket.wrapping_add(1);
                                 refresh = true;
                                 refresh_ticket = refresh_ticket.wrapping_add(1);
                                 deltas.clear();
-                            }
-                        } else {
-                            refresh = true;
-                            refresh_ticket = refresh_ticket.wrapping_add(1);
-                            deltas.clear();
+                            },
+                            _ => {},
                         }
                     },
-                    Err(_) => {
-                        unknown_ticket = unknown_ticket.wrapping_add(1);
+                    Some((result, snapshot, targets)) = resolutions.recv() => {
+        let (level, notice) = match result {
+                            Ok((id, withdrawn)) => {
+                                if withdrawn {
+                                    let snapshot = snapshot.ok_or_else(|| {
+                                        Error::Protocol("撤回快照缺失".into())
+                                    })??;
+                                    input_queue::restore_checked(
+                                        &mut ui.state().borrow_mut(),
+                                        &snapshot, id, &targets,
+                                    )?;
+                                }
+        (notifications::Level::Info, format!("Confirmed #{id}"))
+                            },
+                            Err(error) => {
+        ui.notify_action_failure("agent.command", &error);
+        (notifications::Level::Debug, error.to_string())
+                            }
+                        };
+        ui.input_notice(level, notice);
                         refresh = true;
                         refresh_ticket = refresh_ticket.wrapping_add(1);
-                        deltas.clear();
-                    },
-                    _ => {},
-                }
-            },
-            Some((result, snapshot, targets)) = resolutions.recv() => {
-                let notice = match result {
-                    Ok((id, withdrawn)) => {
-                        if withdrawn {
-                            let snapshot = snapshot.ok_or_else(|| {
-                                Error::Protocol("撤回快照缺失".into())
-                            })??;
-                            input_queue::restore_checked(
-                                &mut ui.state().borrow_mut(),
-                                &snapshot, id, &targets,
-                            )?;
+                        unknown_ticket = unknown_ticket.wrapping_add(1);
+                        dirty = true;
+                    }
+                    _ = retry_tick.tick(), if !dispatching.is_empty()
+                        || ui.state().borrow().layout_retry_pending => {
+                        if ui.take_layout_retry() {
+                            dirty = true;
+                            needs_prepare = true;
                         }
-                        format!("Confirmed #{id}")
+                        if let Some(notice) = dispatching.waiting_notice() {
+                            ui.input_notice(notifications::Level::Debug, notice);
+                            dirty = true;
+                        }
                     },
-                    Err(error) => {
-                        ui.notify_action_failure("agent.command", &error);
-                        error.to_string()
-                    }
-                };
-                ui.input_notice(notice);
-                refresh = true;
-                refresh_ticket = refresh_ticket.wrapping_add(1);
-                unknown_ticket = unknown_ticket.wrapping_add(1);
-                dirty = true;
-            }
-            _ = retry_tick.tick(), if !dispatching.is_empty()
-                || ui.state().borrow().layout_retry_pending => {
-                if ui.take_layout_retry() {
-                    dirty = true;
-                    needs_prepare = true;
+                    _ = heartbeat.tick() => {
+                        if maintenance.is_empty() {
+                            let state = ui.state();
+                            maintenance.spawn_local(async move {
+                                embedded_terminal::poll_exit(&state).await
+                            });
+                        }
+                        if ui.poll_notifications() {
+                            dirty = true;
+                            needs_prepare = true;
+                        }
+                    },
+                    _ = tick.tick(), if dirty || needs_prepare || needs_viewport
+                        || refresh
+                        || !deltas.is_empty() || ui.input_timer_active()
+                        || ui.scroll_active() || ui.feedback_active() => {
+                        dirty |= ui.advance_feedback(std::time::Instant::now());
+                        if ui.advance_scroll(std::time::Instant::now()) {
+                            dirty = true;
+                            needs_viewport = true;
+                        }
+                        if needs_viewport && preparing.is_empty() && syncing.is_empty()
+                            && updating.is_empty()
+                            && dispatching.is_empty()
+                            && !needs_prepare && !refresh {
+                            let ui = ui.clone();
+                            preparing.spawn_local(async move {
+                                ui.prepare_scroll().await
+                            });
+                            needs_viewport = false;
+                        }
+                        while let Some(response) = ui.take_action_reply() {
+                            if let Some(command) = response.command {
+                                queue_command(
+                                    &mut pending,
+                                    &bridge,
+                                    &completed,
+                                    command,
+                                    response.auto_assign,
+                                );
+                            }
+                            if response.quitting {
+                                quitting = true;
+                            }
+                        }
+                        if dispatching.is_empty() && ui.expire_input() {
+                            dirty = true;
+                            needs_prepare = true;
+                        }
+                        if refresh {
+                            if syncing.is_empty() && preparing.is_empty()
+                                && updating.is_empty() {
+                                let (bridge, ui, ticket, unknown) = (
+                                    bridge.clone(), ui.clone(),
+                                    refresh_ticket, unknown_ticket,
+                                );
+                                syncing.spawn_local(async move {
+                                    let result = async {
+                                        let snapshot = bridge.snapshot().await?;
+                                        ui.apply_prepared_snapshot(snapshot).await?;
+                                        Ok::<_, Error>(())
+                                    }.await;
+                                    (ticket, unknown, result)
+                                });
+                            }
+                        } else if !deltas.is_empty() && preparing.is_empty()
+                            && updating.is_empty() {
+                            // 展示副本在本次准备期间冻结，业务Actor继续完整消费。
+                            // 增量邮箱保持原事件/字节上限；准备完成后一次应用最新批次，
+                            // 避免25Hz正文不断使同一计算过期，导致纯流窗口永久饥饿。
+                            let update = components::InputAction::TextDeltas(
+                                std::mem::take(&mut deltas),
+                            );
+                            let ui = ui.clone();
+                            updating.spawn_local(async move {
+                                let generation = ui.content_generation();
+                                let result = ui.dispatch(update).await;
+                                (result, generation != ui.content_generation())
+                            });
+                        }
+                        if dirty {
+                            if needs_prepare && preparing.is_empty()
+                                && dispatching.is_empty()
+                                && syncing.is_empty() && updating.is_empty() && !refresh
+                            {
+                                let (width, height) = terminal.size().await?;
+                                let ui = ui.clone();
+                                preparing.spawn_local(async move {
+                                    let action = components::InputAction::Prepare {
+                                        width, height,
+                                    };
+                                    ui.dispatch(action)
+                                        .await.map(|_| ())
+                                });
+                                needs_prepare = false;
+                                needs_viewport = false;
+                            }
+                            terminal.draw().await?;
+                            if first_frame {
+                                startup_stage("first_frame", started);
+                                first_frame = false;
+                            }
+                            dirty = false;
+                            if has_prepared && cfg!(debug_assertions)
+                                && std::env::var_os("MAGUMU_TEST_PANIC").is_some()
+                            {
+                                panic!("terminal restoration test");
+                            }
+                        }
+                    },
                 }
-                if let Some(notice) = dispatching.waiting_notice() {
-                    ui.input_notice(notice);
-                    dirty = true;
-                }
-            },
-            _ = heartbeat.tick() => {
-                if maintenance.is_empty() {
-                    let state = ui.state();
-                    maintenance.spawn_local(async move {
-                        embedded_terminal::poll_exit(&state).await
-                    });
-                }
-                if ui.poll_notifications() {
-                    dirty = true;
-                    needs_prepare = true;
-                }
-            },
-            _ = tick.tick(), if dirty || needs_prepare || needs_viewport
-                || refresh
-                || !deltas.is_empty() || ui.input_timer_active()
-                || ui.scroll_active() || ui.feedback_active() => {
-                dirty |= ui.advance_feedback(std::time::Instant::now());
-                if ui.advance_scroll(std::time::Instant::now()) {
-                    dirty = true;
-                    needs_viewport = true;
-                }
-                if needs_viewport && preparing.is_empty() && syncing.is_empty()
-                    && updating.is_empty()
-                    && dispatching.is_empty()
-                    && !needs_prepare && !refresh {
-                    let ui = ui.clone();
-                    preparing.spawn_local(async move {
-                        ui.prepare_scroll().await
-                    });
-                    needs_viewport = false;
-                }
-                while let Some(response) = ui.take_action_reply() {
-                    if let Some(command) = response.command {
-                        queue_command(
-                            &mut pending,
-                            &bridge,
-                            &completed,
-                            command,
-                            response.auto_assign,
-                        );
-                    }
-                    if response.quitting {
-                        quitting = true;
-                    }
-                }
-                if dispatching.is_empty() && ui.expire_input() {
-                    dirty = true;
-                    needs_prepare = true;
-                }
-                if refresh {
-                    if syncing.is_empty() && preparing.is_empty()
-                        && updating.is_empty() {
-                        let (bridge, ui, ticket, unknown) = (
-                            bridge.clone(), ui.clone(),
-                            refresh_ticket, unknown_ticket,
-                        );
-                        syncing.spawn_local(async move {
-                            let result = async {
-                                let snapshot = bridge.snapshot().await?;
-                                ui.apply_prepared_snapshot(snapshot).await?;
-                                Ok::<_, Error>(())
-                            }.await;
-                            (ticket, unknown, result)
-                        });
-                    }
-                } else if !deltas.is_empty() && preparing.is_empty()
-                    && updating.is_empty() {
-                    // 展示副本在本次准备期间冻结，业务Actor继续完整消费。
-                    // 增量邮箱保持原事件/字节上限；准备完成后一次应用最新批次，
-                    // 避免25Hz正文不断使同一计算过期，导致纯流窗口永久饥饿。
-                    let update = components::InputAction::TextDeltas(
-                        std::mem::take(&mut deltas),
-                    );
-                    let ui = ui.clone();
-                    updating.spawn_local(async move {
-                        let generation = ui.content_generation();
-                        let result = ui.dispatch(update).await;
-                        (result, generation != ui.content_generation())
-                    });
-                }
-                if dirty {
-                    if needs_prepare && preparing.is_empty()
-                        && dispatching.is_empty()
-                        && syncing.is_empty() && updating.is_empty() && !refresh
-                    {
-                        let (width, height) = terminal.size().await?;
-                        let ui = ui.clone();
-                        preparing.spawn_local(async move {
-                            let action = components::InputAction::Prepare {
-                                width, height,
-                            };
-                            ui.dispatch(action)
-                                .await.map(|_| ())
-                        });
-                        needs_prepare = false;
-                        needs_viewport = false;
-                    }
-                    terminal.draw().await?;
-                    if first_frame {
-                        startup_stage("first_frame", started);
-                        first_frame = false;
-                    }
-                    dirty = false;
-                    if has_prepared && cfg!(debug_assertions)
-                        && std::env::var_os("MAGUMU_TEST_PANIC").is_some()
-                    {
-                        panic!("terminal restoration test");
-                    }
-                }
-            },
-        }
         if let Some(request) = ui.take_editor_request() {
             // 子进程独占终端输入，退出后恢复Crossterm轮询。
             drop(input);
@@ -539,7 +541,10 @@ where
                 ),
                 Ok(None) => {}
                 Err(error) => {
-                    ui.input_notice(error.to_string());
+                    ui.input_notice(
+                        notifications::Level::Error,
+                        error.to_string(),
+                    );
                 }
             }
             dirty = true;
@@ -562,6 +567,7 @@ where
         })??;
     }
     ui.input_notice(
+        notifications::Level::Info,
         "Stopping agents and collecting in-flight operations…".into(),
     );
     terminal.draw().await?;
@@ -582,7 +588,7 @@ fn enqueue_input(
 ) {
     if let Err(error) = dispatching.enqueue(ui, action) {
         ui.notify_action_failure("input.queue", &error);
-        ui.input_notice(error.to_string());
+        ui.input_notice(notifications::Level::Error, error.to_string());
     }
 }
 

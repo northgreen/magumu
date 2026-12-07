@@ -60,12 +60,14 @@ pub(crate) async fn toggle(
     let cleanup = scope.close().await.map_err(bridge);
     let enabled = result.map_err(bridge)?;
     cleanup?;
-    state.borrow_mut().message = if enabled {
-        "应用鼠标选择已启用；Shift拖动交给终端"
-    } else {
-        "终端原生选择已启用；Alt+m恢复应用鼠标"
-    }
-    .into();
+    state.borrow_mut().notify(
+        crate::notifications::Level::Info,
+        if enabled {
+            "应用鼠标选择已启用；Shift拖动交给终端"
+        } else {
+            "终端原生选择已启用；Alt+m恢复应用鼠标"
+        },
+    );
     Ok(())
 }
 /// 固定OSC52选择器与base64字母表，正文控制符永远处于编码载荷内。

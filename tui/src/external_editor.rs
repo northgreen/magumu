@@ -242,9 +242,12 @@ pub(crate) enum Target {
 }
 impl crate::Ui {
     pub(crate) fn report_editor_failure(&mut self, failure: Failure) {
-        self.message = self.translation.fields(
-            failure.message_id(),
-            [("diagnostic", failure.to_string())],
+        self.notify(
+            crate::notifications::Level::Error,
+            self.translation.fields(
+                failure.message_id(),
+                [("diagnostic", failure.to_string())],
+            ),
         );
         self.editor_failure = Some(failure);
     }
@@ -356,7 +359,10 @@ impl crate::Ui {
                 if let Some(previous) = previous.filter(|p| *p != window) {
                     self.focus_window(previous)?;
                 }
-                self.message = self.translation.label("editor-applied");
+                self.notify(
+                    crate::notifications::Level::Info,
+                    self.translation.label("editor-applied"),
+                );
                 Ok(None)
             }
             Target::Role { original, .. } => {

@@ -136,7 +136,7 @@ fn resolve_context(
     let result = ui.keymaps.resolve(&mut ui.input_state, ctx, key);
     match result {
         Resolution::Cancelled(reason) => {
-            ui.message = reason;
+            ui.notify(crate::notifications::Level::Debug, reason);
             None
         }
         Resolution::Target(Target::Action(mut action, args)) => {
@@ -176,24 +176,26 @@ fn resolve_context(
                 ));
             }
             if let Some(reason) = ui.unavailable_actions.get(&action) {
-                ui.message = reason.clone();
+                ui.notify(crate::notifications::Level::Warning, reason.clone());
                 ui.input_state.cancel();
                 return None;
             }
             if let Some(hint) = ui.keymaps.hint(&ui.input_state) {
-                ui.message = hint;
+                ui.notify(crate::notifications::Level::Debug, hint);
             }
             Some((action, args))
         }
         Resolution::Target(_) | Resolution::Consumed => {
-            ui.message = ui
-                .keymaps
-                .hint(&ui.input_state)
-                .unwrap_or_else(|| format!("模式：{mode}"));
+            ui.notify(
+                crate::notifications::Level::Debug,
+                ui.keymaps
+                    .hint(&ui.input_state)
+                    .unwrap_or_else(|| format!("模式：{mode}")),
+            );
             None
         }
         Resolution::Pending(hint) => {
-            ui.message = hint;
+            ui.notify(crate::notifications::Level::Debug, hint);
             None
         }
         Resolution::Unbound => {

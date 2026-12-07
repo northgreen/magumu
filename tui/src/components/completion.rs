@@ -183,7 +183,7 @@ pub(super) fn empty(state: &mut Ui, message: Option<&str>) {
         });
     }
     if let Some(message) = message {
-        state.message = message.into();
+        state.notify(crate::notifications::Level::Info, message);
     }
     state.sync_candidates();
 }

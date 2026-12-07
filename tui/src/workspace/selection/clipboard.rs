@@ -56,12 +56,14 @@ pub(crate) async fn copy(
         .window(window)
         .is_some_and(|view| view.output_selection == expected)
     {
-        ui.message = if source {
-            "已复制源码"
-        } else {
-            "已复制阅读文本"
-        }
-        .into();
+        ui.notify(
+            crate::notifications::Level::Info,
+            if source {
+                "已复制源码"
+            } else {
+                "已复制阅读文本"
+            },
+        );
     }
     Ok(())
 }

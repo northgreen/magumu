@@ -52,7 +52,10 @@ async fn quit_interrupts_a_full_queue_and_a_slow_input_provider() {
                     }
                 }
                 let notice = format!("Waiting for input service: frame {now}");
-                fixture.desktop.input_notice(notice.clone());
+                fixture.desktop.input_notice(
+                    crate::notifications::Level::Debug,
+                    notice.clone(),
+                );
                 assert_eq!(fixture.desktop.state.borrow().message, notice);
                 terminal.draw(|frame| fixture.desktop.draw(frame)).unwrap();
                 frames += 1;
@@ -88,9 +91,10 @@ async fn quit_interrupts_a_full_queue_and_a_slow_input_provider() {
             assert!(queue.is_empty());
             assert_eq!(probe.calls.get(), 1);
             assert_eq!(probe.key_calls.get(), 1);
-            fixture
-                .desktop
-                .input_notice("Stopping input observation".into());
+            fixture.desktop.input_notice(
+                crate::notifications::Level::Debug,
+                "Stopping input observation".into(),
+            );
             terminal.draw(|frame| fixture.desktop.draw(frame)).unwrap();
             // 实际调用沿原有 core 租约回收；释放模拟提供者后，作用域排空调用。
             clock.send(u64::MAX).unwrap();

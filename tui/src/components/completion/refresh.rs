@@ -176,7 +176,7 @@ pub(crate) async fn schedule(
         commands: vec![],
     });
     ui.completion_owner = provider;
-    ui.message = "候选计算中".into();
+    ui.notify(crate::notifications::Level::Debug, "候选计算中");
     ui.sync_candidates();
     ui.completion_refresh.pending = true;
     let directory = ui.action_directory.clone();
@@ -254,7 +254,10 @@ pub(crate) fn defer_key(ui: &mut Ui, action: &str, key: KeyEvent) -> bool {
         return false;
     }
     ui.completion_refresh.key = Some(key);
-    ui.message = "候选计算中，完成后接受当前草稿".into();
+    ui.notify(
+        crate::notifications::Level::Debug,
+        "候选计算中，完成后接受当前草稿",
+    );
     true
 }
 
@@ -325,7 +328,10 @@ fn commit(ui: &mut Ui, plan: &Plan, output: Result<Vec<SlashCommand>>) {
         Ok(commands) => {
             ui.completion_owner = plan.provider;
             if commands.is_empty() {
-                ui.message = "候选为空，输入保持不变".into();
+                ui.notify(
+                    crate::notifications::Level::Debug,
+                    "候选为空，输入保持不变",
+                );
             } else if ui.message.starts_with("候选计算中") {
                 ui.message.clear();
             }
@@ -336,7 +342,7 @@ fn commit(ui: &mut Ui, plan: &Plan, output: Result<Vec<SlashCommand>>) {
             });
         }
         Err(error) => {
-            ui.message = error.to_string();
+            ui.notify(crate::notifications::Level::Error, error.to_string());
             ui.pane().completion.projection = Some(CandidateProjection {
                 text: plan.text.clone(),
                 cursor: plan.cursor,

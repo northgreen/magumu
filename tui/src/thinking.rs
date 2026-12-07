@@ -32,9 +32,12 @@ impl Ui {
                 || self.snapshot.thinking.clone(),
                 |id| thinking::effective(&self.snapshot, id),
             );
-            self.message = format!(
-                "推理等级：{}",
-                selected.as_ref().map(thinking::name).unwrap_or("模型默认")
+            self.notify(
+                crate::notifications::Level::Info,
+                format!(
+                    "推理等级：{}",
+                    selected.as_ref().map(thinking::name).unwrap_or("模型默认")
+                ),
             );
             return Ok(None);
         };

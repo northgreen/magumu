@@ -148,9 +148,10 @@ fn begin(
     };
     *ui.desktop.output_selection_mut(window).unwrap() = selected;
     ui.desktop.viewport_mut(window).unwrap().follow = false;
-    ui.message =
-        "输出Visual · hjkl/方向键扩展 · y复制阅读文本 · Y复制源码 · Esc退出"
-            .into();
+    ui.notify(
+        crate::notifications::Level::Debug,
+        "输出Visual · hjkl/方向键扩展 · y复制阅读文本 · Y复制源码 · Esc退出",
+    );
     Ok(())
 }
 fn missing() -> Error {
@@ -215,7 +216,7 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
     let window = ui.desktop.focused().ok_or_else(missing)?;
     if action == "output.clear" {
         ui.desktop.output_selection_mut(window).unwrap().clear();
-        ui.message = "已退出输出选择".into();
+        ui.notify(crate::notifications::Level::Info, "已退出输出选择");
         return Ok(());
     }
     if matches!(action, "output.visual" | "output.lines") {
@@ -367,18 +368,11 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
         MouseEventKind::Down(MouseButton::Left) => {
             // 普通点击仍选择原工具记录；文本选区不能截断F5详情身份。
             let result = ui.click(event.column, event.row).map(|()| {
-                let tool_message = ui
-                    .selected_tools
-                    .contains_key(&window)
-                    .then(|| ui.message.clone());
                 let selection =
                     ui.desktop.output_selection_mut(window).unwrap();
                 selection.clear();
                 selection.anchor = point;
                 selection.head = point;
-                if let Some(message) = tool_message {
-                    ui.message = message;
-                }
             });
             ui.desktop.output_selection_mut(window).unwrap().dragging = true;
             result
@@ -394,7 +388,10 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
                 if let Err(error) =
                     begin(ui, window, anchor, OutputMode::Visual)
                 {
-                    ui.message = error.to_string();
+                    ui.notify(
+                        crate::notifications::Level::Error,
+                        error.to_string(),
+                    );
                     return true;
                 }
                 ui.desktop.output_selection_mut(window).unwrap().dragging =
@@ -415,7 +412,7 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
         _ => return false,
     };
     if let Err(error) = result {
-        ui.message = error.to_string();
+        ui.notify(crate::notifications::Level::Error, error.to_string());
     }
     true
 }

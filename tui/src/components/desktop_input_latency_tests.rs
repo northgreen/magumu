@@ -163,9 +163,10 @@ async fn slow_managed_input_keeps_collecting_events_and_drawing() {
                 terminal.draw(|frame| fixture.desktop.draw(frame)).unwrap();
                 frames += 1;
                 // 同步修改 UI，核验等待中的调用已经释放 RefCell 借用。
-                fixture
-                    .desktop
-                    .input_notice(format!("waiting frame {frames}"));
+                fixture.desktop.input_notice(
+                    crate::notifications::Level::Debug,
+                    format!("waiting frame {frames}"),
+                );
             }
             assert_eq!(collected, 24);
             assert_eq!(frames, 24);
@@ -216,7 +217,10 @@ async fn service_refresh_lock_does_not_block_collection_or_borrow_ui() {
                         InputAction::Notice(format!("later-{index}")),
                     )
                     .unwrap();
-                desktop.input_notice(format!("still drawing {index}"));
+                desktop.input_notice(
+                    crate::notifications::Level::Debug,
+                    format!("still drawing {index}"),
+                );
             }
             // 会话开始回收作用域之前，先清空队列并取消观察。
             queue.clear();

@@ -103,8 +103,10 @@ async fn watch_providers(
             && let Err(error) =
                 appearance.poll_source(&application, &parent).await
         {
-            state.borrow_mut().message =
-                format!("配色更新失败（保留原主题）：{error}");
+            state.borrow_mut().notify(
+                crate::notifications::Level::Error,
+                format!("配色更新失败（保留原主题）：{error}"),
+            );
             changes.send_modify(|_| {});
         }
         let revision = state.borrow().tool_presenters.revision();

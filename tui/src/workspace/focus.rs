@@ -158,7 +158,7 @@ impl Ui {
             .saturating_add_signed(delta)
             .min(self.snapshot.agents.len() - 1);
         if let Err(error) = self.select_agent(index, directory) {
-            self.message = error.to_string();
+            self.notify(crate::notifications::Level::Error, error.to_string());
         }
     }
     /// 统一提交Agent选择；绑定成功后同步目录，保留其他窗口身份。

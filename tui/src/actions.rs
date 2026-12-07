@@ -85,6 +85,7 @@ pub(crate) fn descriptors()
         "ui.terminal.escape",
         "ui.mouse.toggle",
         "ui.which_key.toggle",
+        "ui.messages",
         "keymap.insert",
         "keymap.backspace",
         "keymap.details",
@@ -420,6 +421,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     match id {
         "edit.vim" => return crate::vim::key(ui, args),
         "ui.quit" => ui.quitting = true,
+        "ui.messages" => ui.open_messages()?,
         "ui.which_key.toggle" => {
             ui.which_key.enabled_override = Some(!ui.which_key_enabled());
             ui.sync_which_key();
@@ -475,11 +477,14 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                     owner == run && now.duration_since(at) <= window
                 });
                 ui.stop_press = Some((run, now));
-                ui.message = if force {
-                    "升级取消：等待已接受工具真实排空".into()
-                } else {
-                    "温和停止：工具组收尾后停止；连续 Esc 升级取消".into()
-                };
+                ui.notify(
+                    crate::notifications::Level::Info,
+                    if force {
+                        "升级取消：等待已接受工具真实排空"
+                    } else {
+                        "温和停止：工具组收尾后停止；连续 Esc 升级取消"
+                    },
+                );
                 command = Some(Command::StopCurrent { agent, force });
             } else {
                 ui.stop_press = None;
@@ -654,10 +659,10 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                         answer: answer.into(),
                     });
                 } else {
-                    ui.message = format!(
+                    ui.notify(crate::notifications::Level::Info, format!(
                         "请使用 /answer {} 回答；选项见请求详情，y/n 未提交",
                         interaction.id,
-                    );
+                    ));
                 }
             }
         }
@@ -718,7 +723,11 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             }
             ui.pane().cancel_attachment_read();
             ui.pane().attachments.pop();
-            ui.message = format!("附件草稿：{}张", ui.pane().attachments.len());
+            let count = ui.pane().attachments.len();
+            ui.notify(
+                crate::notifications::Level::Info,
+                format!("附件草稿：{count}张"),
+            );
         }
         "edit.paste_image" => {
             return Err(Error::InvalidTransition(

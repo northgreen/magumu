@@ -1,6 +1,9 @@
 //! 有界提醒投影；消息身份来自业务，导航只打开原会话与确认页。
+mod bubbles;
+mod history;
 mod platform;
 use crate::{Ui, View};
+pub use history::{Level, Notification};
 use magumu_session_api::{Error, Id, Snapshot};
 use std::collections::VecDeque;
 
@@ -19,7 +22,9 @@ pub enum Target {
     Action(u64),
 }
 struct Entry {
+    history_id: u64,
     target: Target,
+    level: Level,
     label: String,
     phase: Phase,
     visible_until: std::time::Instant,
@@ -43,10 +48,12 @@ pub enum DesktopStatus {
 #[derive(Default)]
 pub(crate) struct Notifications {
     entries: VecDeque<Entry>,
+    history: history::History,
     serial: u64,
     platform: platform::Platform,
     last_status: Option<DesktopStatus>,
     last_visible: usize,
+    last_history_revision: u64,
 }
 impl Notifications {
     pub(crate) async fn shutdown(self) {
@@ -62,15 +69,53 @@ impl Notifications {
             .filter(move |entry| entry.visible_until > now)
     }
     fn push_phase(&mut self, target: Target, label: String, phase: Phase) {
-        if let Some(index) =
-            self.entries.iter().position(|e| e.target == target)
+        let level = if phase == Phase::Failed {
+            Level::Error
+        } else {
+            Level::Info
+        };
+        self.publish(level, label, Some(target), phase);
+    }
+    fn publish(
+        &mut self,
+        level: Level,
+        message: String,
+        target: Option<Target>,
+        phase: Phase,
+    ) {
+        let label = history::clean(&message);
+        if target.is_none()
+            && self.history.messages.back().is_some_and(|record| {
+                record.target.is_none()
+                    && record.level == level
+                    && record.message == label
+            })
+        {
+            return;
+        }
+        if level == Level::Debug {
+            self.history.push(level, label, target);
+            return;
+        }
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|e| target.is_some_and(|target| e.target == target))
         {
             if self.entries[index].phase == phase {
-                self.entries[index].label = label;
+                let entry = &mut self.entries[index];
+                if !self.history.update(entry.history_id, level, &label) {
+                    entry.history_id =
+                        self.history.push(level, label.clone(), target);
+                }
+                entry.level = level;
+                entry.label = label;
                 return;
             }
             self.entries.remove(index);
         }
+        let history_id = self.history.push(level, label.clone(), target);
+        let target = target.unwrap_or(Target::Action(history_id));
         if self.entries.len() == CAPACITY
             && let Some(entry) = self.entries.pop_front()
         {
@@ -78,7 +123,9 @@ impl Notifications {
         }
         self.platform.send(target, &label);
         self.entries.push_back(Entry {
+            history_id,
             target,
+            level,
             label,
             phase,
             visible_until: std::time::Instant::now() + BUBBLE_LIFETIME,
@@ -116,7 +163,15 @@ impl Notifications {
                 }) {
                     self.push_phase(
                         Target::Message(run.agent, run.id),
-                        format!("会话 #{} · 执行失败 #{}", run.agent, run.id),
+                        format!(
+                            "会话 #{} · 执行失败 #{}：{}",
+                            run.agent,
+                            run.id,
+                            run.error
+                                .as_ref()
+                                .map(ToString::to_string)
+                                .unwrap_or_else(|| "执行失败".into()),
+                        ),
                         Phase::Failed,
                     );
                 }
@@ -163,22 +218,51 @@ impl Notifications {
 #[cfg(test)]
 mod tests;
 impl Ui {
+    /// 发布通知并更新最近诊断镜像；调试等级仅进入内存消息列表。
+    pub fn notify(&mut self, level: Level, message: impl Into<String>) {
+        self.publish_notification(level, message.into(), None);
+    }
+    /// 发布具有业务导航来源的通知，同来源同阶段复用原提醒。
+    pub fn notify_target(
+        &mut self,
+        level: Level,
+        message: impl Into<String>,
+        target: Target,
+    ) {
+        self.publish_notification(level, message.into(), Some(target));
+    }
+    fn publish_notification(
+        &mut self,
+        level: Level,
+        message: String,
+        target: Option<Target>,
+    ) {
+        self.message = history::clean(&message);
+        self.notifications
+            .publish(level, message, target, Phase::Single);
+        self.refresh_messages_buffer();
+    }
+    /// 按插入顺序读取有界内存历史，最新记录位于队尾。
+    pub fn notification_messages(&self) -> &VecDeque<Notification> {
+        &self.notifications.history.messages
+    }
+    /// 历史插入、淘汰或正文更新时变化，用于列表缓存刷新。
+    pub fn notification_messages_revision(&self) -> u64 {
+        self.notifications.history.revision
+    }
     /// 用于同次动作调用链的提醒核销，避免包装层再次发送失败消息。
     pub(crate) fn failure_notification_revision(&self) -> u64 {
         self.notifications.serial
     }
     /// 统一 Action 失败入口；调用者继续返回原错误，草稿及焦点保持原状。
     pub fn notify_action_failure(&mut self, action: &str, error: &Error) {
-        self.message = format!("动作失败 [{}]：{error}", error.kind());
         self.notifications.serial = self.notifications.serial.wrapping_add(1);
-        let target = Target::Action(self.notifications.serial);
-        let action = action
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(80)
-            .collect::<String>();
-        self.notifications
-            .push(target, format!("动作失败：{action}"));
+        let target = Target::Action(self.notifications.history.next_id());
+        self.notify_target(
+            Level::Error,
+            format!("动作失败：{action} [{}]：{error}", error.kind()),
+            target,
+        );
     }
     /// 读取可观察的平台状态；错误诊断只含后端信息。
     pub fn desktop_notification_status(&self) -> DesktopStatus {
@@ -194,19 +278,26 @@ impl Ui {
             format!("会话 #{agent} · 消息 #{run}"),
             Phase::Body(steps),
         );
+        self.refresh_messages_buffer();
     }
     pub(crate) fn poll_notifications(&mut self) -> bool {
         let status = self.desktop_notification_status();
         let mut changed =
             self.notifications.last_status.as_ref() != Some(&status);
         self.notifications.last_status = Some(status);
+        let revision = self.notification_messages_revision();
+        if self.notifications.last_history_revision != revision {
+            self.refresh_messages_buffer();
+        }
+        changed |= self.notifications.last_history_revision != revision;
+        self.notifications.last_history_revision = revision;
         let visible = self.notifications.visible().count();
         changed |= self.notifications.last_visible != visible;
         self.notifications.last_visible = visible;
         while let Some(target) = self.notifications.platform.activation() {
             changed = true;
             if let Err(error) = self.open_notification(target) {
-                self.message = error.to_string();
+                self.notify(Level::Error, error.to_string());
             }
         }
         changed
@@ -255,74 +346,5 @@ impl Ui {
             Target::Action(_) => {}
         }
         Ok(())
-    }
-    fn notification_rect(&self) -> ratatui::layout::Rect {
-        use ratatui::layout::{Margin, Rect};
-        let area = self.last_area.inner(Margin::new(1, 1));
-        let extra = usize::from(matches!(
-            self.desktop_notification_status(),
-            DesktopStatus::Unavailable(_)
-        ));
-        let count = self.notifications.visible().count().min(3) + extra;
-        if count == 0 || area.width < 4 || area.height < 3 {
-            return Rect::default();
-        }
-        let width = area.width.min(44);
-        let height = (count as u16 + 2).min(area.height);
-        Rect::new(area.right().saturating_sub(width), area.y, width, height)
-    }
-    pub(crate) fn notification_click(&mut self, x: u16, y: u16) -> bool {
-        // 边框只展示，点击内容行才导航到对应通知。
-        let rect =
-            ratatui::widgets::Block::bordered().inner(self.notification_rect());
-        if !rect.contains((x, y).into()) || self.desktop.modal().is_some() {
-            return false;
-        }
-        let index = (y - rect.y) as usize;
-        let Some(entry) = self.notifications.visible().rev().take(3).nth(index)
-        else {
-            return false;
-        };
-        let target = entry.target;
-        if let Err(error) = self.open_notification(target) {
-            self.message = error.to_string();
-        }
-        true
-    }
-    pub(crate) fn render_notifications(&self, frame: &mut ratatui::Frame) {
-        use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
-        if self.desktop.modal().is_some() {
-            return;
-        }
-        let area = self.notification_rect();
-        if area.is_empty() {
-            return;
-        }
-        let theme = crate::render::theme(self);
-        let mut text = self
-            .notifications
-            .visible()
-            .rev()
-            .take(3)
-            .map(|e| ratatui::text::Line::raw(format!("● {}", e.label)))
-            .collect::<Vec<_>>();
-        if let DesktopStatus::Unavailable(_) =
-            self.desktop_notification_status()
-        {
-            text.push(ratatui::text::Line::raw(
-                "● 桌面通知服务不可用；TUI 提醒继续",
-            ));
-        }
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Paragraph::new(text).block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme.style("ui.accent"))
-                    .style(theme.style("ui.surface"))
-                    .padding(Padding::horizontal(1)),
-            ),
-            area,
-        );
     }
 }

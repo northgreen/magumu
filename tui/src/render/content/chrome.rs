@@ -39,54 +39,39 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
         .filter(|i| !i.expired && i.answer.is_none())
         .count();
     let tab = ui.desktop.active_tab().and_then(|id| ui.desktop.tab(id));
-    vec![
-        row(
-            vec![
-                span(format!(" MAGUMU {} ", ui.project_trust), "ui.mode"),
-                span(
-                    format!(
-                        " {} ",
-                        tab.map(|t| t.name.clone())
-                            .unwrap_or_else(|| ui.translation.label("no-tab"))
-                    ),
-                    "ui.topbar",
+    vec![row(
+        vec![
+            span(format!(" MAGUMU {} ", ui.project_trust), "ui.mode"),
+            span(
+                format!(
+                    " {} ",
+                    tab.map(|t| t.name.clone())
+                        .unwrap_or_else(|| ui.translation.label("no-tab"))
                 ),
-                span(
-                    format!(
-                        " {} ",
-                        ui.translation.text(
-                            "header-counts",
-                            std::collections::BTreeMap::from([
-                                (
-                                    "running".into(),
-                                    magumu_i18n::Argument::Number(
-                                        running as f64
-                                    )
-                                ),
-                                (
-                                    "requests".into(),
-                                    magumu_i18n::Argument::Number(
-                                        requests as f64
-                                    )
-                                ),
-                            ])
-                        )
-                    ),
-                    "ui.topbar",
-                ),
-            ],
-            "ui.topbar",
-        ),
-        row(
-            vec![span(
-                ui.keymaps
-                    .hint(&ui.input_state)
-                    .unwrap_or_else(|| ui.message.clone()),
                 "ui.topbar",
-            )],
-            "ui.topbar",
-        ),
-    ]
+            ),
+            span(
+                format!(
+                    " {} ",
+                    ui.translation.text(
+                        "header-counts",
+                        std::collections::BTreeMap::from([
+                            (
+                                "running".into(),
+                                magumu_i18n::Argument::Number(running as f64)
+                            ),
+                            (
+                                "requests".into(),
+                                magumu_i18n::Argument::Number(requests as f64)
+                            ),
+                        ])
+                    )
+                ),
+                "ui.topbar",
+            ),
+        ],
+        "ui.topbar",
+    )]
 }
 
 fn status(ui: &Ui) -> Vec<Line<'static>> {

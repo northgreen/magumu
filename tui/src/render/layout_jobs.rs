@@ -155,6 +155,7 @@ pub(crate) async fn prepare(
     restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
+    let mut busy = false;
     if !jobs.is_empty() {
         let mut stale = false;
         for job in jobs {
@@ -166,8 +167,14 @@ pub(crate) async fn prepare(
                 Err(composition_compat::Error::Busy) => {
                     let mut ui = state.borrow_mut();
                     ui.layout_retry_pending = true;
-                    ui.message =
-                        "排版计算暂缓（保留上次画面）：计算池繁忙".into();
+                    busy = true;
+                    if !ui.document_compute_busy {
+                        ui.document_compute_busy = true;
+                        ui.notify(
+                            crate::notifications::Level::Debug,
+                            "排版计算暂缓（保留上次画面）：计算池繁忙",
+                        );
+                    }
                     continue;
                 }
                 Err(error) => (
@@ -181,6 +188,7 @@ pub(crate) async fn prepare(
             let mut ui = state.borrow_mut();
             // 每项完成即提交；下一项等待许可时，已成功窗口可以使用新索引。
             if geometry(&ui, ui.last_area) != before {
+                ui.document_compute_busy = busy;
                 return Ok(());
             }
             // 错误候选同样复核来源版本，避免旧任务污染新正文的负缓存。
@@ -196,8 +204,10 @@ pub(crate) async fn prepare(
                 Ok(job) => job,
                 Err(error) => {
                     ui.document_failures.insert(key, revision);
-                    ui.message =
-                        format!("内容排版失败（保留上次画面）：{error}");
+                    ui.notify(
+                        crate::notifications::Level::Error,
+                        format!("内容排版失败（保留上次画面）：{error}"),
+                    );
                     continue;
                 }
             };
@@ -216,10 +226,12 @@ pub(crate) async fn prepare(
             finish_prepare(&mut ui, area);
         }
         if stale {
+            state.borrow_mut().document_compute_busy = busy;
             return Ok(());
         }
     }
     let current = {
+        state.borrow_mut().document_compute_busy = busy;
         let ui = state.borrow();
         geometry(&ui, ui.last_area)
     };
@@ -251,7 +263,10 @@ pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
             }
             Err(error) => {
                 ui.document_failures.insert(key, revision);
-                ui.message = format!("内容排版失败（保留上次画面）：{error}");
+                ui.notify(
+                    crate::notifications::Level::Error,
+                    format!("内容排版失败（保留上次画面）：{error}"),
+                );
             }
         }
     }

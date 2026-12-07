@@ -297,7 +297,7 @@ impl Ui {
             );
             let root = Tile::split(
                 Axis::Vertical,
-                SplitSize::First(2),
+                SplitSize::First(1),
                 Tile::Window(h),
                 Tile::split(
                     Axis::Vertical,

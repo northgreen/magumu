@@ -522,7 +522,10 @@ impl Control {
             Err(error) => {
                 let mut state = self.state.borrow_mut();
                 state.set_commands(vec![]);
-                state.message = error.to_string();
+                state.notify(
+                    crate::notifications::Level::Error,
+                    error.to_string(),
+                );
                 state.sync_candidates();
             }
         }
@@ -541,8 +544,10 @@ impl Control {
         if action == "ui.cancel" {
             if super::editor::clipboard::cancel(&self.state) {
                 let mut ui = self.state.borrow_mut();
-                ui.message =
-                    "已取消动作等待；已开始的操作按调用租约收尾".into();
+                ui.notify(
+                    crate::notifications::Level::Info,
+                    "已取消动作等待；已开始的操作按调用租约收尾",
+                );
                 return Ok(reply(&ui, None));
             }
             let ui = self.state.borrow();
@@ -570,8 +575,10 @@ impl Control {
                     drop(tasks);
                     drop(ui);
                     let mut ui = self.state.borrow_mut();
-                    ui.message =
-                        "已取消动作等待；已开始的操作按调用租约收尾".into();
+                    ui.notify(
+                        crate::notifications::Level::Info,
+                        "已取消动作等待；已开始的操作按调用租约收尾",
+                    );
                     return Ok(reply(&ui, None));
                 }
             }
@@ -937,7 +944,7 @@ pub(super) async fn execute_command(
         super::command_registry::Execution::Notice(message) => {
             let mut state = state.borrow_mut();
             validate_notice_target(&state, &request)?;
-            state.message = message;
+            state.notify(crate::notifications::Level::Info, message);
             Ok(reply(&state, None))
         }
     }
