@@ -14,6 +14,10 @@ const INPUT: &str = "ui.input/v2";
 mod discovery_tests;
 
 #[cfg(test)]
+#[path = "btw_views_tests.rs"]
+mod btw_views_tests;
+
+#[cfg(test)]
 mod prepared_snapshot_tests {
     use super::*;
     #[tokio::test]
@@ -261,6 +265,7 @@ pub struct InputReply {
 /// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
 #[derive(Clone)]
 pub struct DesktopSession {
+    btw: Rc<RefCell<super::btw_views::Views>>,
     terminal_changes: tokio::sync::watch::Sender<u64>,
     embedded: Rc<
         RefCell<
@@ -346,7 +351,9 @@ impl DesktopSession {
             ticket,
             lease: Some(lease),
         };
-        control.snapshot_ready(ticket).await.map_err(bridge)?
+        let reply = control.snapshot_ready(ticket).await.map_err(bridge)??;
+        self.sync_btw()?;
+        Ok(reply)
     }
     /// 显式装配或退役交互终端；禁用时同步回收全部PTY及内部进程。
     pub async fn configure_terminal(
@@ -632,7 +639,9 @@ impl DesktopSession {
         let control =
             super::control::ControlClient::new(control, scope.context())
                 .map_err(bridge)?;
+        let btw = super::btw_views::Views::new(&state.borrow().snapshot);
         Ok(Self {
+            btw: Rc::new(RefCell::new(btw)),
             terminal_changes: changes.clone(),
             embedded: Rc::new(RefCell::new(None)),
             changed,
@@ -663,7 +672,10 @@ impl DesktopSession {
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
         self.refresh_services(false).await?;
         let input = self.services.borrow().input.clone();
-        match input.dispatch(action.clone()).await {
+        if matches!(action, InputAction::Prepare { .. }) {
+            self.sync_btw()?;
+        }
+        let reply = match input.dispatch(action.clone()).await {
             Err(composition_compat::Error::Core(
                 composition_core::Error::StaleActivation
                 | composition_core::Error::TargetChanged,
@@ -673,7 +685,23 @@ impl DesktopSession {
                 input.dispatch(action).await.map_err(bridge)?
             }
             result => result.map_err(bridge)?,
+        }?;
+        if let Some(Command::StartBtw { agent, .. }) = &reply.command {
+            self.btw
+                .borrow_mut()
+                .remember(&self.state.borrow().desktop, *agent);
         }
+        Ok(reply)
+    }
+    fn sync_btw(&self) -> Result<()> {
+        let mut state = self.state.borrow_mut();
+        let Ui {
+            desktop, snapshot, ..
+        } = &mut *state;
+        self.btw
+            .borrow_mut()
+            .sync(desktop, snapshot)
+            .map_err(|error| Error::InvalidTransition(error.to_string()))
     }
     pub(crate) fn is_quit_key(&self, key: KeyEvent) -> bool {
         crate::keys::safety(&self.state.borrow(), key)
@@ -898,7 +926,13 @@ impl DesktopSession {
     }
     /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
     pub fn take_action_reply(&self) -> Option<InputReply> {
-        self.state.borrow_mut().pending_actions.pop_front()
+        let reply = self.state.borrow_mut().pending_actions.pop_front()?;
+        if let Some(Command::StartBtw { agent, .. }) = &reply.command {
+            self.btw
+                .borrow_mut()
+                .remember(&self.state.borrow().desktop, *agent);
+        }
+        Some(reply)
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {

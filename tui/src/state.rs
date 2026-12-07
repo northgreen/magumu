@@ -1124,7 +1124,8 @@ impl Ui {
             .id;
         let mut rows =
             vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
-        for domain in self.snapshot.subagents.values() {
+        for domain in self.snapshot.subagents.values().filter(|d| !d.read_only)
+        {
             let mut root = domain;
             while let Some(parent) = root
                 .parent_run

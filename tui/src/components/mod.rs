@@ -3,6 +3,7 @@ mod action_data;
 mod action_dispatch;
 pub mod action_registry;
 pub(crate) mod argument_completion;
+mod btw_views;
 mod buffer;
 pub mod content;
 mod content_data;
