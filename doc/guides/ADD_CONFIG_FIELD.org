@@ -2,9 +2,9 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增配置字段
 :END:
-读者：准备给应用或组件增加严格配置字段的人。
-前置：[[file:../app/CONFIGURATION.org][配置指南]]、[[../../packages/config/README.md][packages/config/README.md]]、
-=packages/app/src/configuration/catalog.rs=。
+- *读者*：准备给应用或组件增加严格配置字段的开发者。
+- *前置知识*：了解 [[file:../app/CONFIGURATION.org][配置指南]]、[[../../packages/config/README.md][packages/config/README.md]] 与 =packages/app/src/configuration/catalog.rs=。
+- *读完能做什么*：确定新配置字段的领域所有者、编写带约束与文档注释的 Rust 声明、将其挂载到配置目录，并完成示例、Schema 导出与回归验证。
 
 ** 1. 先确定字段属于谁
 :PROPERTIES:
@@ -44,7 +44,7 @@ pub tool_batch: usize,
 - 约束用 =schemars= 表达：范围、长度、枚举、示例。
 - 结构体使用 =#[serde(deny_unknown_fields)]=；根 =version= 和
   =Provider.adapter_version= 继续拒绝。
-- 敏感值不要写进示例；凭据字段使用环境引用或命令来源。
+- 敏感值采用环境引用或可信命令来源声明；凭据字段在示例配置中保留占位引用。
 
 ** 3. 挂载定义
 :PROPERTIES:
@@ -75,7 +75,7 @@ catalog.mount(
   真实组件 owner 建立后才解析 Binder。
 - 文件配置在应用启动时读取、校验与装配一次，变更随重启生效；显式运行时
   管理操作单独说明，并保持配置磁盘扫描与watch退出运行循环。
-- 文件路径字段相对配置文件解析；不要依赖进程当前目录。
+- 配置文件中的路径字段统一相对配置文件所在目录解析，独立于进程当前工作目录。
 
 ** 5. 示例与文档
 :PROPERTIES:
@@ -92,7 +92,7 @@ cargo run -p magumu -- config schema --component my_section --out dist/schema/my
 cargo run -p magumu -- config docs --out dist/reference
 #+end_src
 
-=dist/= 被 Git 忽略；发版时由打包脚本重新生成。不要手改生成物。
+=dist/= 被 Git 忽略；发版时由打包脚本重新生成并覆盖既有导出产物。
 
 ** 6. 测试
 :PROPERTIES:

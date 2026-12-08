@@ -2,9 +2,13 @@
 :PROPERTIES:
 :CUSTOM_ID: 概念与术语
 :END:
-读者：第一次阅读深度文档的人。这里给每个词一个可操作的定义，并指向展开它的文档。
+- *读者*：第一次阅读 Magumu 深度文档的开发者与扩展者。
+- *前置知识*：已大致浏览根 [[../../README.org][README.org]]，对模块和组件有基本概念。
+- *读完能做什么*：掌握文档中核心术语的精确含义、组件从加载到卸载的完整生命周期，并找到展开阅读的专题文档。
+
+这里给每个词一个可操作的定义，并指向展开它的文档。
 顺序按“组合 → 最小循环 → 外围执行 → 模型 → 上下文 → 存储 → 来源”排列。
-术语基准：2026-12-07。源码所有者见 [[file:REPO_MAP.org][REPO_MAP.org]]，专题文档继续使用现有 =doc/= 路径。
+术语基准：2026-12-08。源码所有者见 [[file:REPO_MAP.org][REPO_MAP.org]]，专题文档继续使用现有 =doc/= 路径。
 
 ** 组合与生命周期
 :PROPERTIES:
@@ -25,6 +29,18 @@
 | =Owner= / =Origin= | owner 持有代码存活与执行责任；origin 标识最初签发者                              | [[../../packages/host/README.md][packages/host/README.md]]                   |
 | =Cutover=          | 候选先在隔离域验证，成功后再原子切换服务发现                                     | [[../../packages/host/README.md][packages/host/README.md]]                   |
 | =Realm=            | 隔离的解析域，用于候选试运行；父视图保持不变                                     | [[../../packages/core/README.md][packages/core/README.md]]                   |
+
+*** 组件完整生命周期串联
+:PROPERTIES:
+:CUSTOM_ID: 组件完整生命周期串联
+:END:
+上述概念在一次动态组件的生命周期中按以下顺序串联：
+
+1. *加载（Load）*：宿主读取组件清单，校验路径、SHA-256、=Contract= 主版本与代码租约，将组件登记为 =Component= 工厂。
+2. *激活（Activate）*：=Runtime= 在一个 =Realm= 中创建 =Activation=，通过 =Context= 声明依赖、执行初始化 =Effect=（附带回滚所需的 =Undo=），并在成功时生成新的 =Generation=。
+3. *签发 =Object=*：激活后的组件通过 =ExportObject= 导出受管 =Object= 句柄，绑定真实 =Owner= 与 =Origin=；调用方每次通过句柄发起调用，都在调用者的 =Scope= 中记账。
+4. *升级（Cutover）*：新版本组件先在隔离的 =Realm= 中完成激活与自检，确认无误后原子切换服务发现指针（Cutover），新调用立即路由到新 =Generation=，正在进行中的旧调用仍按原绑定继续执行。
+5. *旧代次排空与卸载（Drain & Unload）*：旧 =Activation= 进入退役状态，等待所有已签发的 =Scope= 与代码租约归零、逆操作 =Undo= 执行完毕后，再安全卸载动态库或释放实例。
 
 ** 最小执行循环
 :PROPERTIES:

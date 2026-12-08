@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 测试指南
 :END:
+- *读者*：需要为改动选择验证命令、编写回归测试或执行打包验收的开发者。
+- *前置知识*：已按 [[file:CONTRIBUTING.org][CONTRIBUTING.org]] 搭建本地 Rust 与 Python 环境。
+- *读完能做什么*：按改动范围挑选快速门禁、单元/集成测试、真实终端（PTY）脚本与发行验收命令，并在测试失败时定位问题。
+
 ** 1. 先选层级
 :PROPERTIES:
 :CUSTOM_ID: 先选层级
@@ -12,14 +16,14 @@
 | 任意代码                          | =make check=                                                                                                            |
 | =core/=、=compat/=、=host/=       | =cargo test -p core -p composition_compat -p composition_host=，再跑 =cargo run -p core --example example=              |
 | =agent/= 最小循环、事实与内存会话 | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                              |
-| =run-controller/= 提交与运行状态  | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
-| =tasks/= 图、预算、审查规则       | =cargo test -p magumu_tasks --lib= |
-| =collaboration/= 协作规则         | =cargo test -p magumu_collaboration --lib= |
+| =run-controller/= 提交与运行状态  | =cargo test -p magumu_run_controller --test task_publication --test task_execution=                                     |
+| =tasks/= 图、预算、审查规则       | =cargo test -p magumu_tasks --lib=                                                                                      |
+| =collaboration/= 协作规则         | =cargo test -p magumu_collaboration --lib=                                                                              |
 | 中立模型与传输                    | =cargo test -p magumu_model=                                                                                            |
-| 应用模型桥、Adapter、重试         | =cargo test -p magumu_run_controller --test providers --test adapter_lua= |
+| 应用模型桥、Adapter、重试         | =cargo test -p magumu_run_controller --test providers --test adapter_lua=                                               |
 | 工具默认合同                      | =cargo check -p magumu_tools_provider --lib --no-default-features=                                                      |
 | 工具运行实现                      | =cargo test -p magumu_tools_provider --features runtime=                                                                |
-| 会话 DTO、公开 Error 与客户端     | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
+| 会话 DTO、公开 Error 与客户端     | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire=        |
 | 上下文与压缩                      | =cargo test -p magumu_context --lib=；=cargo test -p magumu_run_controller --test context_materialization --test context_historian --test compression_timeout= |
 | =tui/=                            | =cargo test -p magumu_tui=，再跑对应 PTY                                                                                |
 | =app/=、配置、来源                | =cargo test -p magumu=，=config check=，再跑对应 PTY                                                                    |
@@ -49,7 +53,7 @@ make check
 仅运行单元测试时显式使用 =--lib=，集成测试使用 =--test 目标名=；过滤词主要
 限制执行的用例，构建范围由测试目标选择控制。测试程序和依赖变体的日常保留、
 共享 target 协调及回收后复验见
-[[file:CONTRIBUTING.org::#6-构建缓存与产物回收][构建缓存与产物回收]]。
+[[file:CONTRIBUTING.org::#构建缓存与产物回收][构建缓存与产物回收]]。
 
 ** 3. 单元与集成测试
 :PROPERTIES:
@@ -66,9 +70,12 @@ cargo test -p composition_config
 cargo test -p composition_native --test dynamic
 #+end_src
 
-根 =packages/= 下的工作区测试目录包括：=acp=、=agent=、=app=、=compat=、=compat-lua=、=compat-native=、
-=config=、=core=、=diagram-worker=、=host=、=knowledge=、=language-lua=、=model=、=run-controller=、=tools-provider=、=mcp=、
-=mcp-protocol=、=syntax-engine=、=theme-module=、=tui=、=vcs-provider=。
+根 =packages/= 下包含独立 =tests/= 目录的成员有：=acp=、=agent=、=app=、=compat=、
+=compat-lua=、=compat-native=、=config=、=core=、=diagram-worker=、=host=、
+=knowledge=、=language-lua=、=mcp=、=mcp-protocol=、=model=、=run-controller=、
+=syntax-engine=、=tasks=、=theme-module=、=tools-provider=、=tui=、=vcs-provider=。
+其余成员（如 =collaboration=、=compat-macros=、=context=、=document-formats=、
+=i18n=、=session-api=、=tool-presenter= 等）通过各自源码内的 =#[cfg(test)]= 模块运行测试。
 
 ** 4. 属性测试
 :PROPERTIES:
@@ -128,18 +135,13 @@ python3 packages/app/tests/pty_smoke.py
 PTY 脚本依赖 =pyte=，通常使用隔离的 =HOME=、=XDG_*= 和临时工作区。失败时先看脚本输出和临时目录，
 再检查 =--log-level debug= 的日志。
 
-项目信任与启动快照按2026-12-08契约核对以下运行现象：
+以 =pty_project_trust.py= 为例，项目信任与启动快照行为通过以下可观测现象验证：
 
-- 主UI首屏先于深色三选模态窗；批准前项目命令执行计数为零。保持受限或关闭
-  确认窗后基础UI继续响应，装配等待与失败在原UI中可见。
-- 使用隔离HOME/XDG记住项目批准，逐一增删改AGENTS、APPEND_SYSTEM及支持格式
-  文档后重启；已有批准继续有效。配置、代码或目录身份变化在下次启动重新审查。
-- 以本地模型捕获同一Agent的两次请求，在两次请求之间修改指令文件；两次请求
-  使用相同冻结正文。随后启动同工作区的新Agent，核对其请求包含最新正文。
-- 运行期间修改配置及指令，观察PID、窗口、会话和草稿保持；检查运行任务中
-  配置与指令文件扫描、watch及reload任务数为零。
-- 分别核对headless、显式信任参数和首次装配前后来源变化；来源一致性失败须
-  返回明确错误，已有Agent及基础UI按当前生命周期保留。
+- *信任模态与基础 UI 响应*：主 UI 首屏先于深色三选模态窗出现，批准前项目命令执行计数为零；选择保持受限或关闭确认窗后，基础 UI 继续响应，装配等待与失败在原 UI 中可见。
+- *批准记忆与文档变更隔离*：在隔离 =HOME=/=XDG_*= 中记住项目批准并重启后，仅增删改 =AGENTS.md=、=APPEND_SYSTEM.md= 或支持格式的文档时已有批准继续有效；配置、可执行来源或目录身份变化则在下次启动重新审查。
+- *Agent 启动指令冻结*：在本地回环模型下捕获同一 Agent 的两次请求，在两次请求之间修改指令文件，两次请求仍使用相同的冻结正文；随后启动同工作区的新 Agent，其请求包含最新正文。
+- *运行期快照保持*：运行期间修改配置及指令文件时，进程 PID、窗口、会话和草稿保持不变，运行任务中的配置与指令文件扫描、watch 及 reload 任务数为零。
+- *非交互与一致性校验*：=--headless=、显式信任参数与首次装配前后来源变化均有对应分支；来源一致性失败时返回明确错误，已有 Agent 及基础 UI 按当前生命周期保留。
 
 ** 7. 打包、安装与发行
 :PROPERTIES:
@@ -190,7 +192,7 @@ python3 packages/app/tests/model_catalog_runtime.py
 - 固定数据只在复现真实事故时使用，并在测试名或注释里标明来源。
 - 模型测试连接本地回环服务；凭据使用临时值。
 - 测试结束清理临时工作区；失败时保留的目录在输出中明确给出。
-- 需要真实终端的测试在无 TTY 环境跳过或显式失败，不用假终端掩盖问题。
+- 需要真实终端的测试在无 TTY 环境显式跳过或报告失败。
 
 ** 10. 平台与资源
 :PROPERTIES:

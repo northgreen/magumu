@@ -3,7 +3,7 @@
 `magumu_acp_protocol`只声明拥有型DTO、acp/v2和acp_transport/v1调用表。
 acp/v2的serve接收module_coordinator_session/v2，包含当前Command/Snapshot契约；
 此内部接口主版本与官方ACP稳定v1传输独立。
-不依赖官方ACP SDK，不读取配置、磁盘、进程或网络，不创建业务运行时。
+既不依赖官方ACP SDK，也不读取配置、磁盘、进程或网络，亦不创建业务运行时。
 Protocol和ByteTransport只把宿主/模块的本地实现委托到同一生成接口
 
 字节交换使用composition_compat::Bytes，以稳定Bytes形状跨ABI传递。

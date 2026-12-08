@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 声明组装和使用组件
 :END:
+- *读者*：编写进程内 Rust 组件、声明依赖与多接口导出，或集成跨 ABI 装配图的开发者。
+- *前置知识*：了解 Rust 异步基础与 =composition_core= / =composition_host= 的基本概念。
+- *读完能做什么*：使用 =#[derive(Component)]= 与 =#[component_interface]= 声明、安装和调用组件，配置可选注入与动态身份，并理解 =AssemblyDefinition= 图控制与权威连续性迁移。
+
 组件有两份明确的声明：
 
 - =#[component_interface]= 写在方法实现上，描述对外接口，生成契约、分派和客户端
@@ -24,7 +28,7 @@ cargo run -p core --example components
 :PROPERTIES:
 :CUSTOM_ID: 声明组件与接口
 :END:
-#+begin_src text
+#+begin_src rust
 use composition_compat::{component_interface, GuestContext, Result};
 use composition_host::Component;
 
@@ -60,7 +64,7 @@ impl Greeter {
 :END:
 Rust 原生可选注入使用明确标记的 =Option<Client>= 字段：
 
-#+begin_src text
+#+begin_src rust
 #[inject]
 echo: Option<EchoClient>,
 #+end_src
@@ -86,7 +90,7 @@ Rust、Lua 与原生模块遵循同一生命周期和缺席规则；脚本通过
 :PROPERTIES:
 :CUSTOM_ID: 组装
 :END:
-#+begin_src text
+#+begin_src rust
 application.install::<Greeter>(GreeterInputs {
     prefix: "你好".into(),
 }).await?;
@@ -109,13 +113,13 @@ application.install_in::<Greeter>(&parent, inputs).await?;
 
 子组件随父作用域退役；依赖的服务不因此成为它的子组件。跨 Runtime 的父作用域会被拒绝
 
-** 3. 输入不是用户配置格式
+** 3. Inputs 作为宿主构造参数
 :PROPERTIES:
-:CUSTOM_ID: 输入不是用户配置格式
+:CUSTOM_ID: 输入与宿主构造参数
 :END:
-=GreeterInputs= 是宿主构造参数，需要 =Clone + 'static=，不要求 =Send=、=Serialize= 或 =Default=
+=GreeterInputs= 是宿主构造参数，需要 =Clone + 'static=，无需满足 =Send=、=Serialize= 或 =Default=。
 
-输入可以是经过严格解析的配置，也可以是 =Rc=、共享状态、通道等可信宿主资源。=Clone= 的含义由类型决定：克隆 =Rc= 共享权威状态，不等于复制数据库、任务历史或权限
+输入可以是经过严格解析的配置，也可以是 =Rc=、共享状态、通道等可信宿主资源。=Clone= 的含义由类型决定：克隆 =Rc= 仅共享权威状态指针，保留唯一的数据库、任务历史与权限权威。
 
 每次激活重新构造组件。需要新建的状态放在具名初始化或导出函数中，不把上次激活的服务对象当输入复用
 
@@ -125,7 +129,7 @@ application.install_in::<Greeter>(&parent, inputs).await?;
 :END:
 依赖使用配置选择的运行时接口：
 
-#+begin_src text
+#+begin_src rust
 #[inject(identity = inputs.settings.model_identity())]
 model: ModelServiceClient,
 #+end_src
@@ -134,7 +138,7 @@ model: ModelServiceClient,
 
 默认单接口的提供身份也可以指定：
 
-#+begin_src text
+#+begin_src rust
 #[component(identity = inputs.settings.service_identity())]
 #+end_src
 
@@ -144,7 +148,7 @@ model: ModelServiceClient,
 :PROPERTIES:
 :CUSTOM_ID: 具名初始化
 :END:
-#+begin_src text
+#+begin_src rust
 #[derive(Component)]
 #[component(initialize = initialize_greeter)]
 struct Greeter {
@@ -172,7 +176,7 @@ async fn initialize_greeter(
 :END:
 Desktop 等单一状态权威可声明一组提供项：
 
-#+begin_src text
+#+begin_src rust
 #[derive(Component)]
 #[component(
     contracts = desktop_contracts(),
@@ -204,7 +208,7 @@ let result = greeter.greet("世界".into()).await?;
 caller.close().await?;
 #+end_src
 
-组件字段里的依赖已自动解析。这里的 =Scope= 是一次外部调用的生命周期，不是重复安装 Greeter
+组件字段里的依赖已自动解析。这里的 =Scope= 表示一次外部调用的生命周期，用于获取已安装的 Greeter 服务。
 
 方法注入的 =GuestContext= 不进入 wire 参数。=client.in_context(caller)= 保留原对象和代次，只改变本次调用的资源记账上下文；不会解析同名新实现或增加目录权限
 
@@ -220,10 +224,12 @@ Rust、Lua 和原生模块仍调用同一份服务，不存在语言专属注册
 
 =provide*=、=Loader::native= 仍是底层公开 API，供通用 Kernel、ABI、语言代次代理、测试和特殊运行时桥接使用。业务安装点不再手工复制依赖列表和客户端构造
 
-** 9. 实际代码导航
+** 9. 跨 ABI 装配图、权威迁移与代码导航
 :PROPERTIES:
 :CUSTOM_ID: 实际代码导航
 :END:
+当多个跨语言组件（如 Rust、Lua 与原生模块）需要以父子所有权树的形式协同装配、或在运行时热替换持有单写者状态的组件时，单组件声明已不足以表达整棵树的依赖闭环与平滑切换约束。为此，宿主提供了 =AssemblyDefinition= 静态图描述与 =GraphAuthority= 显式图管理能力：前者在准备阶段冻结整树工厂与契约，后者通过 =quiesce=/=drain=/=cutover= 协议实现有状态权威的原子连续性迁移。
+
 *** 跨ABI装配图与独立输入
 :PROPERTIES:
 :CUSTOM_ID: 跨abi装配图与独立输入
@@ -251,7 +257,7 @@ Lua激活签名是=function(ctx, inputs)=。完整装配返回一个自描述Obj
 
 当前图按父节点激活后创建子节点，父节点的依赖应在激活前可用；不能让父节点依赖
 尚未由自己创建的后代。图限制16层、256节点，同一图不能重复提供同名服务。
-契约元数据登记不是服务发布；登记后实例失败不会抹去已登记描述，也不回滚外部文件写入
+契约元数据登记独立于服务发布；登记后实例失败仍保留已登记描述，外部文件写入亦独立于内部回滚。
 
 *** 显式图管理能力
 :PROPERTIES:
@@ -277,7 +283,7 @@ replace先在隔离realm激活完整候选，再原子切换整批发现和附�
 状态权威必须同时声明=composition.authority_<name>/v1=，经quiesce/drain、领域版本校验、
 export/import、cutover/resume迁移；正常失败同步abort恢复旧权威。内置Coordinator、Desktop、
 Journal策略保留稳定单写者；未知领域自行提供版本化状态合同。候选UI使用独立草稿，
-不将文件或网络等外部初始化副作用冒称可回滚。批准与撤销见[[file:../app/components/OPENNESS.org][可信扩展指南]]
+文件或网络等外部初始化副作用独立于回滚保证。批准与撤销见[[file:../app/components/OPENNESS.org][可信扩展指南]]
 
 | 场景                       | 位置                                                                    |
 |----------------------------+-------------------------------------------------------------------------|
@@ -292,8 +298,7 @@ Journal策略保留稳定单写者；未知领域自行提供版本化状态合�
 | 默认工作区及初始化         | =packages/tui/src/components/workspace.rs=                                       |
 | 动态清单                   | =packages/app/src/components/loading.rs=                                         |
 
-接口格式和业务行为保持原约定：JSON Result 不改成桥接错误，已知对象使用 =ObjectRef=，回执使用 =TypedEffect=，输出转换失败不丢 =undo=。装配声明不会替代权限、取消、lease、generation 或 revision 检查
-​## 紧凑字段值
+## 紧凑字段值
 
 =Value::Map=与=Value::Record.fields=使用=ValueMap=，字段按名称有序。
 可用=ValueMap::from([("name".into(), value)])=、迭代器=collect()=或

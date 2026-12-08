@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: provider-重试规则2026
 :END:
+- *读者*：需要为不同 HTTP 状态码、供应商错误码或错误消息精细配置重试退避策略的用户与开发者。
+- *前置知识*：已了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 中的基础 =retry= 字段。
+- *读完能做什么*：编写基于状态码、错误码与正则匹配的分层 =retry.rules= 规则，并理解错误脱敏与配额记账边界。
+
 重试只包围 Provider 的单次模型请求，首次向消费者发布任意模型事件后即冻结。
 工具调用、工具结果和整个 Run 保持原执行次数。默认总尝试数为 1，即重试 0 次。
 远端可能在返回错误前已处理或计费；自动重试没有远端恰好一次保证。
@@ -86,15 +90,9 @@
 消息只提取 =error.message= 或顶层 =message=，隐藏当前凭据，移除控制字符并
 限制为 2048 字符；非 JSON、截断和超大响应使用固定说明。
 
-=Error::ModelHttp= 保留 =status/code/message/retry_after_ms=。
-业务 UI 和 Journal 保存上述受限可行动字段；HTTP Debug 隐藏 code 和 message。
-=RetryFailure= 只投影稳定 kind、真实状态、合法 code、有界私有消息、传输阶段和
-已发布标记；Debug 隐藏消息及 code。诊断日志只记录规则 ID、次数、状态、
-固定错误类别和延迟，保留首错分类与每次失败分类，省略 URL、头值和响应正文。
+=Error::ModelHttp= 保留了 =status=、=code=、=message= 与 =retry_after_ms= 四个字段。在业务 UI 和持久化 Journal 中会保存这些受限的可行动字段，而 HTTP Debug 输出则会隐藏 =code= 与 =message=。同理，=RetryFailure= 仅投影稳定的 =kind=、真实 HTTP 状态、合法 =code=、有界私有消息、传输阶段及已发布标记，Debug 视图同样隐去消息与 =code=。在诊断日志中，系统只记录命中的规则 ID、尝试次数、状态码、固定错误类别和退避延迟，保留首错分类与每次失败分类，省略 URL、请求头和响应正文。
 
-每次实际尝试均记录分类日志。请求终态的 =ProviderExhausted.failures=
-最多保留 10 个分类采样，保留首末失败和足以阻止超时转移的历史分类。
-总尝试次数以日志的 =attempt= 为准，采样数量与重试次数上限分别计算。
+每次实际尝试均会记录一条分类日志。请求终态返回的 =ProviderExhausted.failures= 最多保留 10 个分类采样，用于记录首末失败及足以阻止超时故障转移的历史分类；实际总尝试次数仍以日志中的 =attempt= 为准，采样上限与重试次数上限相互独立。
 
 HTTP 401/403、本地配置/参数、权限、取消、协议、超时和清理错误均禁止重试。
 普通 Model 字符串错误也无重试资格。=transport_errors= 仅控制 ModelTransport。

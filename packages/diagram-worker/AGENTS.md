@@ -1,6 +1,6 @@
 # 便携Mermaid worker
 
-包名`magumu_diagram_worker`，二进制固定为`magumu-diagram-worker`，与应用邻接安装。协议固定`NEXT-DIAGRAM/1`，不复制宿主与worker实现，不引入Node、浏览器、网络或agent/TUI正常依赖
+包名`magumu_diagram_worker`，二进制固定为`magumu-diagram-worker`，与应用邻接安装。协议固定`NEXT-DIAGRAM/1`，不复制宿主与worker实现，也不引入Node、浏览器、网络或agent/TUI正常依赖
 
 `data.rs`是DTO唯一来源，`component`可选feature仅生成稳定ComponentValue描述。
 `backend.rs`拥有源码预算、Unicode占位还原、布局及网格校验；

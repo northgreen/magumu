@@ -1,0 +1,87 @@
+* 创建独立 Agent
+:PROPERTIES:
+:CUSTOM_ID: 创建独立-agent
+:END:
+- *读者*：需要由模型动态派生独立协作 Agent 或配置多 Agent 工作流的开发者与角色设计者。
+- *前置知识*：了解角色白名单、工具权限及 [[file:WORKFLOW.org][交互工作流]] 中的基本角色概念。
+- *读完能做什么*：在模型工具中选用合适的创建入口，通过 =agent.create= 创建复用已有角色或声明专属角色的独立 Agent，并理解其权限上限与恢复边界。
+
+独立 Agent 拥有自己的工作会话、队列与生命周期。创建者的当前 Run 结束后，新 Agent 继续保留并可独立接收任务。
+
+** 入口选型：agent.create、subagent 与 /agent
+:PROPERTIES:
+:CUSTOM_ID: 入口选型agent.create-subagent-与-agent
+:END:
+| 入口 | 调用方 | 生命周期与队列 | 目录与状态归属 | 适用场景 |
+|------+--------+----------------+----------------+----------|
+| =/agent= | 用户（TUI 命令） | 长期独立会话与队列 | 进入全局 Agent 目录 | 交互式手动新建并切换工作窗口 |
+| =agent.create= | 模型（工具调用）或可信宿主命令 | 独立会话与队列，父 Run 结束后继续保留 | 进入全局 Agent 目录 | 需要持久存在的独立协作者，后续可接收委派或群消息 |
+| =subagent= | 模型（工具调用） | 绑定当前父 Run，调用结束即排空回收 | 保存在 =Snapshot.internal_executions=，不进入全局 Agent 目录 | 当前 Run 内的一次性子任务，需等待结果返回后继续主流程 |
+
+** 选择已有角色
+:PROPERTIES:
+:CUSTOM_ID: 选择已有角色
+:END:
+模型的 =agent.create= 工具接受现有角色名称：
+
+#+begin_src json
+{
+  "name": "测试协作者",
+  "role": "reviewer",
+  "model": "本机已配置模型",
+  "workspace": "/实际工作区"
+}
+#+end_src
+
+模型和路径使用当前运行环境中的真实值。创建前检查调用者的管理权限、实际工具选择、任务授权和写入确认要求。
+
+创建成功后工具返回新 Agent 的稳定标识：
+
+#+begin_src json
+{
+  "agent": 42
+}
+#+end_src
+
+** 自定义专属角色
+:PROPERTIES:
+:CUSTOM_ID: 自定义专属角色
+:END:
+将 =role= 写为结构化专属声明，可以提供内联提示词及精确工具或能力组：
+
+#+begin_src json
+{
+  "name": "专项测试协作者",
+  "role": {
+    "kind": "Dedicated",
+    "value": {
+      "name": "专项测试角色",
+      "system_prompt": "核对测试行为，保留实际失败现象及原始错误类型",
+      "tools": ["tools.list", "fs.read"],
+      "capabilities": [],
+      "write": false,
+      "execute": false,
+      "manage": false,
+      "confirm_write": true
+    }
+  },
+  "model": "本机已配置模型",
+  "workspace": "/实际工作区"
+}
+#+end_src
+
+专属角色名称须唯一。提示词采用内联正文，工具参数仅支持内联声明而无法指定可信提示词文件。
+角色、Agent 及其创建授权共同进入持久检查点，创建失败保留已有角色。
+
+** 权限与恢复
+:PROPERTIES:
+:CUSTOM_ID: 权限与恢复
+:END:
+新主体的工具选择受创建时冻结的授权上限约束，同时沿创建者和来源执行重新求值。
+字段规则和写入确认要求继续参与实际授权。父角色收回能力后，后续工具准备与执行同步受到限制。
+
+专属角色与创建授权随 Journal 保存。恢复时先装配当前配置角色，再检查专属角色名称、创建者和来源执行身份。
+配置角色与专属角色重名会产生明确配置错误。恢复保留主体和历史，任务的继续执行遵循既有显式恢复流程。
+
+可信宿主通过 =Command::CreateIndependentAgent= 使用相同角色声明。
+该入口属于用户管理能力；模型创建入口始终从实际调用签发创建来源。

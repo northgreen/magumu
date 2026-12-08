@@ -80,7 +80,7 @@ SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约�
 
 发起模型前用`BEGIN IMMEDIATE`预留该请求最大token和已知货币费用。同项目库的多个进程共用窗口计数，取消、失败、崩溃不退款，避免超卖。Publication同时保留实际input/output token usage和最大预留额。费用字段单位为微货币，报价为每百万token的最高价，不把token当货币
 
-设置`window_money_micros`但没有`price_per_million_micros`会收到`UnknownPrice`，连第一次请求都不发送。没有货币限额且未知报价时，仅执行token限额；预留货币0表示没有货币预留，不表示模型免费，也不是实际账单。条件检查无模型费用，不占模型预留。外部checker必须自身遵守宿主授予的读取/费用边界，不能暗中请求付费模型
+设置`window_money_micros`但没有`price_per_million_micros`会收到`UnknownPrice`，连第一次请求都不发送。没有货币限额且未知报价时，仅执行token限额；预留货币0表示没有货币预留，既不表示模型免费，也不等同于实际账单。条件检查无模型费用，不占模型预留。外部checker必须自身遵守宿主授予的读取/费用边界，不能暗中请求付费模型
 
 ## 宿主接点
 
@@ -89,7 +89,7 @@ SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约�
 1. 统一ProjectIdentity/SourceRef与原文服务的类型或提供显式无损转换，并实现当前授权/来源revision/digest检查
 2. 选择项目state路径，在可信装配层固定principal；给模型工具注册层映射生成的ctx_*方法，不传递维护/数据库控制权
 3. 将用户显式开启的维护配置转换为Runner，注入共享模型预算/可取消模型适配器与受限外部checker；退出/停用/热替换先取消收尾
-4. Historian的SQLite发布是持久handoff，不是已经修改context投影。上下文单写者必须复核会话revision/source digest和operation IDs，原子提交其摘要与投影状态并记录消费publication身份。不能只看到这里发布成功就隐藏原文
+4. Historian的SQLite发布属于持久handoff，尚未修改context投影。上下文单写者必须复核会话revision/source digest和operation IDs，原子提交其摘要与投影状态并记录消费publication身份。不能只看到这里发布成功就隐藏原文
 5. 历史消息/Git 提交由宿主在持久化确认后通过 `index_original` 显式摄取。
    本 crate 的档案索引只提供候选，`original` 与档案预览仍复核当前原文主体、
    精确来源、依赖和墓碑。事实共享不扩大原文权限；完整会话恢复仍由原文服务负责
@@ -102,4 +102,4 @@ cargo clippy -p magumu_knowledge --all-targets -- -D warnings
 cargo fmt -p magumu_knowledge --check
 ```
 
-测试只用临时SQLite、合成来源、注入式ScriptModel及外部信号fixture。包含真实子进程租约竞争、重启后的费用和墓碑、结构化core调用/退役、撤权后rerank预览、中文FTS、来源更新向量失效、P1—P4发布、关闭零请求及在途模型future实际销毁。被ignore的lease_child仅由父测试带临时路径启动，不是跳过并发验证
+测试只用临时SQLite、合成来源、注入式ScriptModel及外部信号fixture。包含真实子进程租约竞争、重启后的费用和墓碑、结构化core调用/退役、撤权后rerank预览、中文FTS、来源更新向量失效、P1—P4发布、关闭零请求及在途模型future实际销毁。被ignore的lease_child仅由父测试带临时路径启动，用于执行并发验证

@@ -1,0 +1,80 @@
+* 组合运行时、宿主装配与跨语言模型（2026）
+:PROPERTIES:
+:CUSTOM_ID: 组合运行时宿主装配与跨语言模型
+:END:
+- *读者*：需要理解组件底层生命周期、宿主组合根装配、过程宏代码生成与 Lua 后端集成的开发者。
+- *前置知识*：了解 [[file:COMPONENTS.org][组件声明与组装]] 的基础用法及 Tokio =LocalSet= 单线程执行模型。
+- *读完能做什么*：掌握 =composition_core=、=composition_host=、=composition_compat_macros= 与 Lua 后端如何在同一套组件契约、资源记账与清理链下协同工作。
+
+** 四层架构全景
+:PROPERTIES:
+:CUSTOM_ID: 四层架构全景
+:END:
+所有内置 Rust 组件、外部原生模块与嵌入式 Lua 脚本均运行在同一套组件模型之上：
+
+| 层级       | 包名                        | 源码路径                    | 核心职责                                                 |
+|------------+-----------------------------+-----------------------------+----------------------------------------------------------|
+| 组合内核   | =composition_core=          | =packages/core/=            | 单写者协调器、依赖图、归属树、=Context=/=Effect=/=Undo=  |
+| 语言兼容层 | =composition_compat=        | =packages/compat/=          | 语言无关 =Value=/=Data=/=Contract=、=LocalExecutor= 与代理 |
+| 应用组合根 | =composition_host=          | =packages/host/=            | =Application=、=Scope=、装配准备与关闭清理链             |
+| 宏与语言端 | =composition_compat_macros= | =packages/compat-macros/=   | 声明式过程宏，生成契约、分派与类型化客户端               |
+| Lua 后端   | =composition_lua= / =composition_language_lua= | =packages/compat-lua/= / =packages/language-lua/= | 内置 LuaJIT 与独立 C ABI 语言运行时，接入同一 =Loader=   |
+
+** 1. composition_core：Context、Effect 与 Undo 清理链
+:PROPERTIES:
+:CUSTOM_ID: composition-core
+:END:
+=composition_core= 是动态组合可信进程内组件的小型运行时（依据 [Spatiotemporal Composability (2026)](https://arxiv.org/pdf/2608.25512v1) 第 3–5 节实现）：
+
+- *单写者协调器与 LocalSet 归属*：注册表、服务预留与生命周期状态由运行时协调器单写；=Runtime::new_local= 将协调器与内核任务绑定到创建它的 =LocalSet=，用户 future 在独立任务执行。
+- *归属树与依赖图分离*：组件通过 =ctx.spawn(component, view)= 创建的子实例构成「归属树」，而 =ComponentSpec::inject= 与 =provide= 构成「依赖图」。父实例再次激活前，按子节点优先顺序回收上一代已退役且清理完毕的子实例；继承声明落实为有效子实例依赖，确保子实例清理期间独立钉住继承能力。
+- *受管操作与代次钉住*：所有服务操作必须经 =Context::call= 发起，执行期间通过 =Context::pin_installed= 取得 =CallLease= 钉住提供者实例（丢弃租约或未读取回复均排队执行 =Unpin=）。=ActivationOwner= 仅用于钉住代次与校验归属，不可借此获取提供者目录权限。
+- *Effect 与 LIFO 逆操作链*：每次 =ctx.effect= 或 =ctx.call= 返回 =Effect<Output>=，运行时按步骤顺序登记 =Undo= 逆操作（空回执使用 =Undo::noop=，驱动器不额外保存）。组件激活可通过 =Step::Continue(undo)= 分阶段推进，失败或退役时按严格 LIFO 顺序执行逆操作。
+- *失败契约与 Faulted 保护*：资源获取具备失败原子性，已成功的子副作用由运行时接管；清理错误或 panic 将实例置为 =Faulted=，保留已提交依赖与更早回执，阻止不安全的提供者卸载。
+- *原子发现切换*：=Runtime::cutover= 为隔离 realm 中已激活候选提供原子发现批次，配合 =View::stage_publication= 与 =Publication::stage_local= 在全部参与者校验通过后打开共享发布屏障，同步切入新权威。
+
+** 2. composition_host：Application 组合根与 Scope
+:PROPERTIES:
+:CUSTOM_ID: composition-host
+:END:
+=composition_host= 提供 =agent= 与 =TUI= 共用的 =Application= 组合根，直接基于 =core= 与 =compat= 装配服务：
+
+- *共享应用根*：=Application= 可以克隆，所有克隆共享同一 =Runtime=、=LocalExecutor=、=Interfaces= 目录与 =Loader=，而业务状态权威（如 =Coordinator= 与 =Desktop=）继续由各自单写者管理。
+- *发布与作用域*：
+  - =provide_with= 声明提供者依赖，=provide_in= 与 =scope_in= 明确指定所有权父级，=provide_bundle_in= 允许同一状态权威发布多个契约门面。
+  - =Scope= 代表一次受管调用的所有权作用域，通过 =require= / =call= 获取并调用受管对象。最后一个句柄 =Drop= 仅提交 =dispose=，显式调用 =close= 才等待所有权树完成排空。
+- *同源装配与跨库桥接*：
+  - 普通 Rust 组件通过 =install= / =install_in= 调用 =ComponentAssembly::prepare= 冻结身份与依赖；=#[component(portable)] 实现 =PortableAssembly=，由宿主自动适配。
+  - 外置原生模块先将模块根发布为受管 =Object=，宿主调用 =prepare_component_module=（或带清单核对的 =prepare_component_module_checked=）冻结整树契约与输入，再经 =install_prepared= 挂载到同一 =core=。
+- *应用关闭链*：应用所有者在退出 =LocalSet= 前必须显式调用 =shutdown=——先停止业务、退役所有权树并清理 =core=，再关闭主 =executor=、排空共享 =ComputePool=，最后关闭并 =join= =WorkerPool=（清理失败返回错误，保留仍有原生回执的组件）。
+
+** 3. compat-macros：目标语言无关的过程宏
+:PROPERTIES:
+:CUSTOM_ID: compat-macros
+:END:
+=composition_compat_macros= 仅依赖 =syn= / =quote=，负责将声明式 Rust 语法映射到 =composition_compat= 的公开契约，包含五个过程宏：
+
+| 过程宏                   | 作用对象          | 核心生成内容与边界                                                   |
+|--------------------------+-------------------+----------------------------------------------------------------------|
+| =#[derive(Component)]=   | 组件结构体        | 生成 =ComponentAssembly=（或 =PortableAssembly=）与同名 =Inputs=，绑定 =inject=/=input=/=state=/=config= |
+| =#[component_interface]= | 固有 =impl= 块    | 生成 =Contract=、本地/可移植分派与类型化 =Client=；注入 =GuestContext=/=CallContext=，保留 =TypedEffect= 回执 |
+| =#[derive(ComponentValue)]= | DTO 结构体/枚举 | 生成语言无关 =Shape= 描述与双向 =Value= 转换，支持 =#[component_value(name, version)]= 固定名义身份 |
+| =#[derive(PortableValue)]= | 可移植 DTO       | 逐字段/分支建立跨部署类型证明，在编译期拦截本地 =Endpoint=/=ObjectRef= 混入 |
+| =#[native_interface]=    | 原生导出 =impl=   | 生成 =composition_native::typed::NativeExport=，注入 SDK =Host= 通道与 =EffectValue= |
+
+所有生成客户端在构造时都会比较完整契约指纹（=Contract= 规范化 JSON 的 SHA-256），确保跨语言或跨模块调用时字段与版本精确匹配。
+
+** 4. Lua 后端：同一组件模型下的脚本执行
+:PROPERTIES:
+:CUSTOM_ID: lua-后端
+:END:
+Lua 支持提供两种形态，均接入同一 =Loader= 与 =ComponentSpec= 模型：
+
+1. *嵌入式后端（=composition_lua::LuaJit=）*：直接链接内置源码构建的 =mlua=（LuaJIT），通过 =loader.backend("luajit", composition_lua::LuaJit)= 注册。
+2. *独立动态库后端（=composition_language_lua=）*：编译为独立共享库，宿主在配置 =components= 中声明加载，发布 =composition.backend_6c7561/v2= 入口；主程序正常构建时无需链接解释器。
+
+两种形态遵循完全一致的生命周期与脚本契约：
+
+- *隔离激活与状态*：=prepare= 仅做语法编译检查，不执行顶层代码；每次激活在全新的单线程 LuaJIT 状态中执行返回的 =function(ctx)=。所有回调留在所属 =LocalSet= 线程，通过 =mlua= 异步机制与宿主协程协作。
+- *统一对象与能力接口*：脚本通过 =ctx:call=、=ctx:provide=、=ctx:require=、=ctx:describe= 与 =ctx:object= 消费或发布自描述 =Contract= 对象（无需为每个业务类型编写专用 UserData）；通过 =ctx:record=、=ctx:variant= 与 =ctx:integer(decimal, signed)= 精确往返名义类型与 64 位整数；通过 =ctx:continue= 构造分阶段激活与 LIFO 清理链，通过 =ctx:spawn= / =ctx:retire= 管理受控子组件。
+- *合作式执行预算（=BoundedLuaJit=）*：针对 agent 工具等受限场景，后端可配置关闭 JIT、限制 16 MiB 内存、移除危险全局项（IO/OS/package/debug/print）并安装指令计数与墙钟超时钩子（如 200 万指令、2 秒），在可信代码范围内支持协作式中断与回收。

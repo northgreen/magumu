@@ -2,7 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 发布与安装
 :END:
-读者：准备构建发行物、验证清单或安装 =magumu= 的人。
+- *读者*：准备构建发行物、验证清单或在本地安装 =magumu= 的人。
+- *前置知识*：已按 [[file:CONTRIBUTING.org][CONTRIBUTING.org]] 搭建构建环境，并了解 [[file:TESTING.org][TESTING.org]] 中的验证分层。
+- *读完能做什么*：按 =packages/app/distribution.json= 构建完整发行包、校验清单与模块哈希、安装或卸载受管目录，并同步新增资源或文档的发布配置。
+
 开发期直接运行 =cargo run -p magumu -- --memory=；本文件描述发行路径。
 
 ** 1. 发行物组成
@@ -56,7 +59,7 @@ packages/app/package.ps1 D:\path\to\release
 脚本行为：
 
 1. 要求发布目录尚不存在或为空。
-2. 使用唯一共享根 =target=，编译由Cargo协调，拒绝自定义 =CARGO_TARGET_DIR=。
+2. 使用唯一共享根 =target=，编译由 Cargo 协调，拒绝自定义 =CARGO_TARGET_DIR=。
 3. 检查目标盘至少有 10 GiB 可用空间。
 4. 刷新清单内包的源文件时间戳，让共享 target 按当前工作区重建。
 5. 构建 =packages= 列表；=MAGUMU_PROFILE=dev= 可选 debug 构件。
@@ -140,9 +143,9 @@ cargo run -p magumu -- config docs --out dist/reference
 :END:
 =documents= 中的 glob 决定哪些文档进入发布包。装配时：
 
-- =doc/app/*.md= → =docs/app/*.md=
-- =doc/tui/*.md= → =docs/tui/*.md=
-- =doc/overview/*.md= → =docs/overview/*.md=
+- =doc/app/*.org= → =docs/app/*.org=
+- =doc/tui/*.org= → =docs/tui/*.org=
+- =doc/overview/*.org= → =docs/overview/*.org=
 - 根 =README.org= → =docs/README.org=
 
 新增总览、指南或排错文档后，把对应 glob 加入 =documents=，否则安装包中缺少这些文件。

@@ -2,7 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 仓库地图
 :END:
-读者：需要定位代码、判断改动影响面或寻找验证入口的人。
+- *读者*：需要定位代码、判断改动影响面或寻找验证入口的开发者。
+- *前置知识*：已大致了解 [[file:ARCHITECTURE.org][系统架构]] 的分层结构。
+- *读完能做什么*：快速定位根 =Cargo.toml= 全部 36 个成员的源码入口、文档与测试命令，并判断跨包改动的影响范围。
+
 本表覆盖根 =Cargo.toml= 的全部 36 个成员，职责基准为 2026-12-08。成员表的目录相对根 =packages/=，关键入口相对对应包目录；非成员目录列在文末。
 
 ** 怎么用
@@ -11,7 +14,7 @@
 :END:
 1. 先按职责找到目录，再读该目录的 =README.md= 与 =AGENTS.md=。
 2. 需要跨目录改动时，看文末的“依赖方向”和“改动影响面”。
-3. 验证命令以 =cargo test -p <包名>= 为起点；真实终端与打包验收见 [[file:../TESTING.org][TESTING.md]]。
+3. 验证命令以 =cargo test -p <包名>= 为起点；真实终端与打包验收见 [[file:../TESTING.org][TESTING.org]]。
 
 ** 内核与宿主
 :PROPERTIES:
@@ -216,7 +219,7 @@ cargo check -p magumu_tools_provider --lib --no-default-features
 =packages/app/distribution.json= 的 format 2 / =build_targets=，按 package/kind/name 选择真实
 bin/lib/example 目标。发布 manifest 保持 format 1。编译并发由Cargo协调；
 复制、Schema/参考文档及清单核验使用本次独立装配目录。模块清单和安装细节见
-[[file:../RELEASE.org][RELEASE.md]]。
+[[file:../RELEASE.org][RELEASE.org]]。
 
 模型、工具与知识能力分别由已有领域持有，app 完成最终装配。
 文档专题继续使用现有 =doc/agent/= 路径；公开 =agent.*= namespace、C ABI 和发布模块名称保持原合同。

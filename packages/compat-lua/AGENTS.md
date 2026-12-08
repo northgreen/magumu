@@ -20,8 +20,8 @@ portable的VM释放callback先以Kernel.defer登记，用户逆操作随后登�
 LIFO确保用户清理完成后再拆对象表/宿主能力/解释器。
 调用完成GC释放临时observer，返回结果携带的Host能力须保留到宿主解码。
 回调Host通道来自每VM的poll作用域，Kernel目录来自代码owner；
-作用域在Pending/退出/取消/panic时恢复原通道，不跨await持有借用，
-不使用会注册线程析构器的Bridge任务局部。嵌套及交错调用只在实际poll期间生效。
+作用域在Pending/退出/取消/panic时恢复原通道，既不跨await持有借用，
+也不使用会注册线程析构器的Bridge任务局部。嵌套及交错调用只在实际poll期间生效。
 模块内部对象方法仍走宿主Kernel.invoke_object以保留undo。
 故障保留原生Session，不能在失败inverse后强制forget_guest
 - `tests/lifecycle.rs`：语法与定义错误、激活失败回滚、输出转换失败仍保留逆操作、清理 Faulted 钉住依赖、修订使用新解释器、过期上下文、名义接口校验及数值和容器往返
@@ -30,7 +30,7 @@ Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)
 
 激活还可直接返回自描述Object，供宿主发布未知接口；此形式不能同时返回continuation。每个导出回调保留调用方资源记账，但使用代码owner的接口目录；tests/restricted.rs验证有权调用者不能把私有目录泄露给受限Lua回调
 
-不启用 mlua send，不把解释器移到工作线程。所有解释器访问都在兼容层 LocalExecutor 的 LocalSet 中执行。宿主错误穿过 Lua 回调栈时必须保留
+不启用 mlua send，也不把解释器移到工作线程。所有解释器访问都在兼容层 LocalExecutor 的 LocalSet 中执行。宿主错误穿过 Lua 回调栈时必须保留
 
 输出转换不能丢弃返回的逆操作。使用含失败结果且保留逆操作的 Effect，让内核在调用者看到错误前完成登记
 
@@ -45,7 +45,7 @@ Record/Variant标签在值转换时保留，结构和名义身份由Contract校�
 ctx:integer/record/variant允许脚本主动构造值；
 对象契约直接以结构化值解码并validate后创建端点，不接受JSON字符串
 
-后端不是沙箱或抢占式调度器。准确说明数值精度及 nil、容器处理。共享依赖和原生 LuaJIT 解析结果放在根 Cargo.toml、Cargo.lock
+后端不提供沙箱隔离或抢占式调度。准确说明数值精度及 nil、容器处理。共享依赖和原生 LuaJIT 解析结果放在根 Cargo.toml、Cargo.lock
 
 验证：`cargo test -p composition_lua`、`cargo run -p core --example lua` 及工作区严格 Clippy
 

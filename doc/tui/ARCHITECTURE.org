@@ -1,0 +1,115 @@
+* TUI 架构总览
+:PROPERTIES:
+:CUSTOM_ID: tui-架构总览
+:END:
+
+- *读者*：需要理解 =magumu_tui= 整体分层、定位输入或渲染问题，以及编写 TUI 扩展组件的开发者。
+- *前置知识*：了解 Rust 基础与终端应用基本概念，并熟悉组合内核（=core=）的受管调用与 =ComponentValue= 能力模型。
+- *读完能做什么*：能够追踪一次按键或一条流式消息在 TUI 中的完整生命周期，明确各层模块边界与缓存失效规则，并能快速定位对应的专题文档。
+
+** 是什么与解决什么问题
+:PROPERTIES:
+:CUSTOM_ID: 是什么与解决什么问题
+:END:
+
+=magumu_tui= 是面向多个本地 agent 的全屏终端调度台（基于 Ratatui 0.30 与 Crossterm 0.29）。它将终端输入、窗口管理、异步内容投影、保留式显示树、主题着色与只读绘制解耦为清晰的单向流水线：
+
+1. *输入与绘制永不阻塞*：模型流式输出、Markdown 解析、Tree-sitter 着色、Mermaid 图表布局与外部扩展调用均在后台或计算池中以拥有型数据推进；主循环只读取已准备好的画面并保持最高 30fps 的响应频率。
+2. *内容与视图分离*：=Buffer= 持有内容，=Window= 持有内容引用、滚动视口、光标与选区，=Tab= 组织窗口布局树与焦点；同一 =Buffer= 可在多个 =Window= 中以不同宽度和滚动态同时展示。
+3. *换主题只重绘不重排*：内容组件只声明语义高亮组（如 =ui.title=、=tool.error=），几何布局与显示树完全独立于配色；切换或重载主题时只重新编译调色板并执行单元格绘制（paint），复用已有的解析结果、代码高亮与折行缓存。
+
+** 分层流水线与数据流
+:PROPERTIES:
+:CUSTOM_ID: 分层流水线与数据流
+:END:
+
+从终端按键到屏幕像素的完整链路如下：
+
+#+begin_src text
++-----------------------------------------------------------------------------+
+|  1. 终端输入 (Crossterm)                                                    |
+|     按键 / 括号粘贴 / 鼠标点击与滚轮 / 终端尺寸变化                         |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  2. 按键匹配与模式 (KeymapService / Mode / Hydra)                           |
+|     全局安全入口 -> Hydra -> 瞬态 Mode -> Buffer 局部 -> Mode 继承 -> 全局  |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  3. 动作注册与有界派发 (ActionRegistry / input_dispatch.rs)                 |
+|     匹配 Action ID 与参数契约 -> FIFO 有界异步调度 -> 复核 Window/Buffer    |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  4. 桌面对象模型 (DesktopSession / Desktop / Tab / Window / Buffer)         |
+|     Tab 管理分割树与焦点；Window 持有 Buffer 引用、视口、模式与选区         |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  5. 异步后台投影 (工作域 / 计算池 / 独立 Worker)                            |
+|     TextDelta 增量应用 -> Document / Markdown / Tree-sitter /               |
+|     ToolPresenter / Mermaid (magumu-diagram-worker)                         |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  6. 保留式显示树 (Scene: Surface / Tree / Node)                             |
+|     Text / Row / Column / Box / Scroll 节点；只引用语义 highlight 组        |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  7. 布局与视口裁剪 (Wrapped / BlockLayout / Window::content_rect)           |
+|     按 Buffer 宽度与字素边界计算折行前缀索引，仅裁剪当前可见视口            |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  8. 主题编译与着色 (Appearance / ui.theme_registry/v1)                      |
+|     语义组 -> 实际颜色与效果 (frappe / 扩展主题 / provider)                 |
+|     [缓存边界：换主题仅重绘单元格，保留解析、高亮、显示树与几何缓存]        |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++--------------------------------------+--------------------------------------+
+|  9. 只读终端绘制 (render.rs -> Ratatui Frame -> TerminalHost)               |
+|     接收只读 Ui 状态，计算差异单元格并输出，不触发 await 或状态写入         |
++-----------------------------------------------------------------------------+
+#+end_src
+
+*** 典型链路示例：切换主题与流式输出
+:PROPERTIES:
+:CUSTOM_ID: 典型链路示例切换主题与流式输出
+:END:
+
+- *按键触发主题切换*：用户在命令行输入 =/theme select latte= 并回车 → =KeymapService= 在 =edit= 模式下识别 =edit.submit= → =ActionRegistry= 解析命令并调用 =Appearance= 替换当前主题 → =Appearance= 在计算池完成编译并递增主题 revision → 主循环跳过正文投影与布局阶段，直接以新调色板重新绘制当前 =Scene= 单元格。
+- *Agent 流式输出*：后台订阅收到连续 =TextDelta= → 按 =sequence= 批量合并到只读业务副本 → 后台投影任务在计算池解析 Markdown 与围栏代码（64KiB 预算内启用 Tree-sitter），输出 =Scene= 节点 → =Wrapped= 索引按当前 =Window= 宽度增量更新末尾换行计数 → =render.rs= 在下一帧（上限 30fps）将可见视口绘制到终端。
+
+** 各层职责与专题索引
+:PROPERTIES:
+:CUSTOM_ID: 各层职责与专题索引
+:END:
+
+1. *输入、按键与补全*
+   - =keys.rs=、=bindings.rs= 与 =keymap/= 负责物理按键到语义动作的映射，支持 Mode 继承、Buffer 局部规则、多键序列与 Hydra 持续状态；详细配置与扩展规则见 [[file:KEYMAP.org][KEYMAP.org]]。
+   - =commands.rs=、=command_syntax.rs= 与 =render/completion.rs= 负责斜杠命令语法、参数候选浮窗与扩展补全提供者；契约见 [[file:COMPLETION.org][COMPLETION.org]]。
+   - =workspace/selection.rs= 负责只读窗口的字素/逻辑行选区，=ui.clipboard/v1= 负责与平台剪贴板及 OSC52 协作；见 [[file:SELECTION.org][SELECTION.org]] 与 [[file:CLIPBOARD.org][CLIPBOARD.org]]。
+
+2. *桌面框架与结构化协议*
+   - =framework/= 提供与业务无关的 =Desktop=、=Tab=、=Window=、=Buffer=、分割树、锚定浮窗与模态焦点管理。
+   - =components/= 与 =DesktopSession= 通过 =core= 的受管接口与外部组件（Lua、原生动态库、内置提供者）交换强类型 =ComponentValue= DTO；全量接口表与版本规则见 [[file:PROTOCOLS.org][PROTOCOLS.org]]。
+
+3. *内容投影、显示树与工具展示*
+   - *内容输入*：外部组件通过 =ui.buffer/v3.document= 提交块文档（见 [[file:DOCUMENT.org][DOCUMENT.org]]），或通过 =ui.surface/v2= 直接维护显示树节点（见 [[file:SCENE.org][SCENE.org]]）。
+   - *工具卡片*：=run-controller= 的工具执行结果经 =magumu_tool_presenter= 投影为只读 =Document= 再进入 =Scene= 卡片，原始结果与屏幕摘要分离；见 [[file:TOOL_PRESENTERS.org][TOOL_PRESENTERS.org]]。
+   - *图表与任务*：闭合的 =mermaid= 围栏由独立沙箱进程 =magumu-diagram-worker= 离线布局（见 [[file:MERMAID.org][MERMAID.org]]）；任务有向图、调度等待与审查操作见 [[file:TASKS.org][TASKS.org]]。
+
+4. *布局、主题与只读绘制*
+   - =render/wrapped.rs= 按 =Buffer= 宽度与分页缓存逻辑行到屏幕行的前缀索引，保证滚动与窗口调整尺寸时按源锚点定位。
+   - =components/appearance= 维护 =ui.theme_registry/v1=、用户覆盖与颜色能力降级（truecolor / 256 / 16 / mono）；完整配置见 [[file:THEMES.org][THEMES.org]]。
+   - =render.rs= 严格保持只读：仅从已准备好的 =Scene=、=BlockLayout= 与编译后的 =Theme= 生成 Ratatui 单元格，终端控制与恢复由 =TerminalHost= 在正常退出和 panic 路径统一负责。

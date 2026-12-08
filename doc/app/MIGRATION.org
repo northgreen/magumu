@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 旧产品数据迁移
 :END:
+- *读者*：从旧版 =next-agents= 升级到 =magumu= 并需要保留配置、会话历史与知识库的用户。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的系统目录与 =.magumu/= 项目目录位置。
+- *读完能做什么*：使用 =magumu migrate= 预览并执行数据迁移，并在需要时利用 =magumu-backup-*= 备份目录安全回滚。
+
 本文描述 2026 年的显式迁移入口。产品可执行文件为 =magumu=，
 邻接的绘图进程为 =magumu-diagram-worker=。源码仓库目录保持原位置
 
@@ -35,9 +39,17 @@ magumu migrate --apply --project /绝对路径/项目
 6. 校验业务 Journal 完整行与 SQLite =quick_check=，再次确认原件一致
 7. 通过同一文件系统内的重命名发布目标目录，并打印备份路径
 
-已有目标会明确报错，迁移不会合并或覆盖它。某目录失败时原件保留，
-已创建备份保留，先前成功目录保持已发布状态。
-目录锁及数据库写事务在结果返回时释放
+已有目标会明确报错，迁移不会合并或覆盖它。某目录失败时原件保留，已创建备份保留，先前成功目录保持已发布状态。目录锁及数据库写事务在结果返回时释放。
+
+*** 使用备份回滚
+:PROPERTIES:
+:CUSTOM_ID: 使用备份回滚
+:END:
+迁移过程始终保留原 =next-agents= / =.next-agents/= 目录，并在目标父目录生成带时间戳的 =magumu-backup-*= 目录（内部包含逐字节备份 =original/= 与文件校验清单 =manifest.json=）。若需回滚某次迁移后的目录：
+
+1. 确认所有 =magumu= 进程均已关闭。
+2. 移走或删除已发布的新目标目录（如 =~/.config/magumu= 或项目下的 =.magumu/=）。
+3. 若原目录已不再保留或需恢复到迁移前瞬间状态，将 =magumu-backup-*/original/= 复制回原位置（如 =next-agents/= 或 =.next-agents/=），并可对照 =magumu-backup-*/manifest.json= 中的 SHA-256 摘要核验完整性。
 
 ** 转换边界
 :PROPERTIES:

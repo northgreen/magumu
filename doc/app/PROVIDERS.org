@@ -1,7 +1,11 @@
-* Provider、模型与API type
+* Provider、模型与 API type
 :PROPERTIES:
 :CUSTOM_ID: provider模型与api-type
 :END:
+- *读者*：需要配置模型供应商（Provider）、凭据来源、提示词缓存、超时重试或自定义 Adapter 的用户与扩展开发者。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的无版本 JSONC 配置结构。
+- *读完能做什么*：在配置中声明 Provider 与模型、配置三种凭据来源、启用 =prompt_cache= 与重试策略，并加载自定义 Lua/native Adapter。
+
 应用与独立Keymap配置均使用当前严格声明，省略文件版本字段。请删除旧配置根的=version=及Provider中的=adapter_version=；这两个字段现在明确拒绝。根models、context_limit和output_reserve同样属于非法字段
 
 内置 API type 包含 =openai-chat-completions= 与独立的 =openai-responses=。
@@ -178,7 +182,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 以及最后一条 user/assistant/tool 消息的非空字符串正文；文本转换为携带
 =cache_control= 的文本块。默认使用 =type: "ephemeral"=，=retention: "long"=
 时附加 =ttl: "1h"=，同时省略旧 =prompt_cache_retention= 字段。
-=long= 的能力声明要求仍适用；此兼容开关没有新增原生 Anthropic Messages Adapter。
+=long= 的能力声明要求仍适用；此兼容开关仅在现有 Adapter 上附加兼容断点，不会新增独立的 Anthropic Messages Adapter。
 
 *** Responses 的可选 TTL
 
@@ -280,9 +284,9 @@ retry 默认 max_attempts=1，即重试 0 次。次数包含首次，支持 =u64
 
 第 n 次失败后的基准延迟为 =min(initial_delay_ms × 2^min(n-1,16), max_delay_ms)=，再加 =0..=基准/4= 毫秒时钟抖动，最终仍截到 =max_delay_ms=。合法 Retry-After 秒数或 HTTP 日期优先，直接截到最大延迟且不加抖动；0 和已过期日期表示立即重试，无效值回退指数策略
 
-每次尝试使用独立受管子作用域。完成或取消时先触发该次观察者的停止 token，排空执行并关闭 Scope，然后释放 Provider 并发许可；清理失败不会重试。退避不持许可，等待配额、执行与退避均可取消。执行中的取消等待该次调用协作收尾，不是强行丢弃仍有副作用的 future
+每次尝试使用独立受管子作用域。完成或取消时先触发该次观察者的停止 token，排空执行并关闭 Scope，然后释放 Provider 并发许可；清理失败不会重试。退避不持许可，等待配额、执行与退避均可取消。执行中的取消等待该次调用协作收尾
 
-*发布任何模型事件后不自动重试*，包括文本、工具调用、用量或Finished。中途断流明确失败，不拼接第二次回答，不重复执行工具。即使响应尚未发布，也不能保证远端未处理/未计费；自动重试不承诺远端恰好一次
+*发布任何模型事件后立即停止自动重试*（包括文本、工具调用、用量或 Finished 事件）。原因在于事件一旦发出，上游文本可能已展示给用户，或者工具调用已进入执行链路；此时若自动重试，会导致向用户拼接重复的回答文本，或重复执行具有副作用的工具。中途断流时系统直接报告失败，由上层显式决定后续操作。即使响应尚未发布，远端仍可能已处理请求或产生计费。
 
 ** 加载新的Adapter
 :PROPERTIES:
@@ -340,7 +344,7 @@ model_parameters_schema，让离线JSONLS也能查看专属字段。
 
 ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/code/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 
-凭据仅向获授Provider配置的Adapter开放，不进入公开目录或日志。Adapter属于受信组件；进程内原生模块不是恶意代码沙箱，Lua仅拥有requires明确授予的服务目录，不借调用者私有目录扩大能力
+凭据仅向获授 Provider 配置的 Adapter 开放，不进入公开目录或日志。Adapter 属于受信组件；进程内原生模块直接运行在宿主进程空间内，Lua 组件仅拥有 =requires= 明确授予的服务目录，不借调用者私有目录扩大能力。
 
 原始Adapter工厂只供可信宿主装配Provider，不能通过普通模块的requires授予，避免把任意环境变量密钥和任意端点的组合能力泄露给扩展。api命名空间也不能用通用service目标替换；必须使用adapter目标，经过工厂和模型预验证
 

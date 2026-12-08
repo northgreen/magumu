@@ -62,8 +62,8 @@ Rule Schema 保留省略语义。生成及发现共用 CompiledPolicy 首条命�
 
 ## 工作域与共享状态
 
-模型真实 Factory 及连接对象在选定 worker 内构造和复用；跨域传递受管
-ServiceRef 和拥有型 DTO，而非 Rc 或裸连接。外围
+模型真实 Factory 及连接对象在选定 worker 内构造和复用；跨域只传递受管
+ServiceRef 和拥有型 DTO。外围
 `packages/run-controller/src/model_bridge/factory.rs` 按实际 caller、Provider 名称和
 endpoint 选择固定域；同一 Provider 在每个被使用的域内复用 Factory。
 FactoryPool 的构造与去重归外围桥，领域保持中立接口。

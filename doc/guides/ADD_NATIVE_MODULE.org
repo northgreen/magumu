@@ -1,0 +1,181 @@
+* 新增原生动态模块
+:PROPERTIES:
+:CUSTOM_ID: 新增原生动态模块
+:END:
+- *读者*：准备将业务组件编译为原生动态库（=cdylib=），并在运行时或发行包中加载的开发者。
+- *前置知识*：了解 [[file:../compat/COMPONENTS.org][组件指南]]、[[file:../compat/PORTABLE.org][双部署与可移植值]] 与 [[file:../compat-native/WIRE.org][原生 ABI wire]]。
+- *读完能做什么*：选择合适的模块包结构，编写可移植组件与 C ABI 入口，将其接入 =packages/app/distribution.json=，并完成加载校验与 PTY 回归测试。
+
+** 1. 先选组织形式
+:PROPERTIES:
+:CUSTOM_ID: 先选组织形式
+:END:
+原生动态模块通过稳定的 C ABI（MessagePack ABI v2）与宿主交换字节消息及不透明对象句柄，Rust ABI 边界保留在各自动态库内部。仓库采用两种组织形式：
+
+| 形式               | 适用场景                               | 代表示例                                                                                   |
+|--------------------+----------------------------------------+--------------------------------------------------------------------------------------------|
+| 同包 =cdylib= example | 业务库同时供 Rust 直接链接与动态分发   | =packages/mcp/module.rs=、=packages/vcs-provider/module.rs=、=packages/dual-components/module.rs= |
+| 独立 =*-module= 包 | 业务实现与动态部署包装需要独立依赖树   | =packages/theme-module/=、=packages/syntax-module/=、=packages/acp-module/=                |
+
+对于新业务包，优先使用“业务 =rlib= + 同包 =module.rs= =cdylib= example”的双部署结构，使业务实现保持单一来源。
+
+** 2. 编写可移植组件
+:PROPERTIES:
+:CUSTOM_ID: 编写可移植组件
+:END:
+业务库使用 =composition_compat= 声明可移植组件，让同一套实现既能内置装配，也能导出为原生模块。以下示例基于 =packages/dual-components/src/lib.rs=：
+
+#+begin_src rust
+use composition_compat::{Component, Result, component_interface};
+
+#[derive(Component)]
+#[component(portable, input_name = "dual.greeter.inputs")]
+pub struct Greeter {
+    #[input]
+    prefix: String,
+}
+
+#[component_interface(
+    namespace = "dual",
+    name = "greeter",
+    version = 1,
+    portable
+)]
+impl Greeter {
+    /// 回显前缀与文本
+    pub fn echo(&self, text: String, number: u64) -> Result<(String, u64)> {
+        Ok((format!("{}{text}", self.prefix), number))
+    }
+}
+#+end_src
+
+当模块需要把多个组件装配为一个整体产品时，可实现 =PortableAssembly=（参考 =packages/dual-components/src/deployment.rs=），在 =prepare_portable= 中声明输入、提供接口、依赖接口与子组件图。
+
+** 3. 导出 C ABI 入口
+:PROPERTIES:
+:CUSTOM_ID: 导出-c-abi-入口
+:END:
+*** 配置 =Cargo.toml=
+:PROPERTIES:
+:CUSTOM_ID: 配置-cargotoml
+:END:
+以同包 example 形式（参考 =packages/dual-components/Cargo.toml=）为例，业务库保持 =rlib=，将 =composition_native= 列为 =dev-dependencies=：
+
+#+begin_src toml
+[lib]
+crate-type = ["rlib"]
+
+[[example]]
+name = "composition_dual_components_module"
+path = "module.rs"
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+composition_compat.workspace = true
+
+[dev-dependencies]
+composition_native = { path = "../compat-native" }
+#+end_src
+
+*** 编写 =module.rs=
+:PROPERTIES:
+:CUSTOM_ID: 编写-modulers
+:END:
+薄入口文件只负责将可移植组件或装配体包装为 =composition_native::sdk::Module= 并导出符号：
+
+- 同步或宿主驱动的单步组件使用 =export_module!=（参考 =packages/dual-components/module.rs=）：
+
+#+begin_src rust
+fn module() -> composition_native::sdk::Module {
+    composition_native::sdk::Module::from_component::<
+        composition_dual_components::Deployment,
+    >()
+}
+
+composition_native::export_module!(module);
+#+end_src
+
+- 需要自带 Tokio reactor 与 =LocalSet= 的异步 I/O 模块（如 MCP、VCS）使用 =export_async_module!=（参考 =packages/mcp/module.rs= 与 =packages/vcs-provider/module.rs=）：
+
+#+begin_src rust
+fn module() -> composition_native::sdk::Module {
+    composition_native::sdk::Module::from_component::<
+        magumu_vcs_provider::ProcessProvider,
+    >()
+}
+
+composition_native::export_async_module!(module);
+#+end_src
+
+构建产物在开发模式下位于 =target/debug/examples/=，在发布模式下位于 =target/release/examples/=（独立 =*-module= 包位于对应 =target/<profile>/=）。
+
+** 4. 接入发行清单
+:PROPERTIES:
+:CUSTOM_ID: 接入发行清单
+:END:
+官方模块需要同步登记到 =packages/app/distribution.json=（format 2），打包脚本与 =scripts/dev-run= 都以该文件作为唯一来源：
+
+1. *=build_targets=*：声明构建目标的 =package=、=kind=（=lib= 或 =example=）与 =name=。
+2. *=modules=*：登记安装到 =modules/= 后的模块名称、=role= 以及 =interface=（例如 ={"namespace": "composition", "name": "component_module", "major": 2}=）。
+3. *=module_manifests=*：若模块附带 JSON 组件清单且需要重写动态库相对路径，在此登记清单路径与模块名。
+
+#+begin_src json
+{
+  "build_targets": [
+    {"package": "magumu_mcp", "kind": "example", "name": "magumu_mcp_module"}
+  ],
+  "modules": [
+    {
+      "name": "magumu_mcp_module",
+      "role": "mcp",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    }
+  ]
+}
+#+end_src
+
+** 5. 加载、权限与生命周期
+:PROPERTIES:
+:CUSTOM_ID: 加载权限与生命周期
+:END:
+宿主在加载动态模块前会核对模块路径、SHA-256、接口主版本、清单声明与代码租约。普通组件只获得清单 =requires= 声明的能力；全产品权限需要通过 =--trust-component 清单.json= 显式批准。
+
+组件从加载到卸载依次经历以下阶段：
+
+1. *加载与激活*：宿主读取动态库，在隔离 =Realm= 中创建 =Activation= 并分配新 =Generation=。
+2. *签发对象*：模块导出的受管对象绑定调用者 =Scope=；所有异步调用经 =sdk::step= 轮询并在 =LocalSet= 中执行。
+3. *热升级（Cutover）*：新版模块在隔离 =Realm= 验证通过后原子切换服务发现，新请求切入新代次，在途调用继续沿旧绑定完成。
+4. *排空与卸载*：旧代次进入退役状态，等待全部对象与代码租约归零、ABI 工作线程排空后，宿主才释放动态库句柄。
+
+** 6. 验证与清单
+:PROPERTIES:
+:CUSTOM_ID: 验证与清单
+:END:
+#+begin_src sh
+# 构建动态模块目标
+cargo build -p composition_dual_components --example composition_dual_components_module
+
+# 验证开发期临时装配与运行
+scripts/dev-run --list
+scripts/dev-run --component <NAME> -- --memory
+
+# 验证模块探测与排空
+magumu modules list
+magumu modules verify
+
+# 运行原生 ABI、组件与发行清单测试
+cargo test -p composition_native --test dynamic
+python3 packages/app/tests/pty_components.py
+python3 packages/app/tests/pty_dual_components.py
+python3 packages/app/tests/distribution_inventory.py
+python3 packages/app/tests/distribution_build_contract.py
+#+end_src
+
+提交前检查：
+
+- [ ] 业务逻辑位于 =rlib=，=module.rs= 仅导出薄入口
+- [ ] =composition_native= 位于同包 =dev-dependencies=（独立 =*-module= 包除外）
+- [ ] 根据是否需要独立 reactor 正确选择 =export_module!= 或 =export_async_module!=
+- [ ] =packages/app/distribution.json= 的 =build_targets= 与 =modules= 已同步
+- [ ] =cargo test -p composition_native=、组件 PTY 与发行清单校验通过

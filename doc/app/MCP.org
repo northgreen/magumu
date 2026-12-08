@@ -1,10 +1,12 @@
-* MCP服务器
+* MCP 服务器
 :PROPERTIES:
 :CUSTOM_ID: mcp服务器
 :END:
-客户端固定官方=rmcp 3.12.0=，支持stdio与Streamable HTTP，复用原
-Application、Tools、字段权限、角色和任务上限。服务器说明作为外部数据，
-客户端没有sampling、elicitation或roots反向能力
+- *读者*：需要接入外部 MCP（Model Context Protocol）工具、资源或提示词预设的用户与配置维护者。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 格式与角色工具白名单概念。
+- *读完能做什么*：在配置中声明 stdio 或 Streamable HTTP 传输的 MCP 服务器，掌握服务器从开启、审批、变更刷新到关闭的完整状态机，并配置 OAuth 2.0 授权。
+
+客户端固定官方 =rmcp 3.12.0=，支持 stdio 与 Streamable HTTP，复用原 Application、Tools、字段权限、角色和任务上限。服务器说明作为外部数据，客户端不提供 sampling、elicitation 或 roots 反向能力。
 
 ** 安装与加载
 :PROPERTIES:
@@ -84,10 +86,19 @@ HTTP拒绝URL内的userinfo、query及fragment。默认只允许公有地址，
 Bearer只引用环境变量名，Debug隐藏端点和凭据。404会话过期直接失败，
 禁止SDK重新初始化后重放工具；关闭会话发送原session标识的DELETE
 
-** 管理命令
+** 管理命令与服务器状态机
 :PROPERTIES:
 :CUSTOM_ID: 管理命令
 :END:
+服务器生命周期沿用严格的候选审批状态机，确保外部工具变更均经过人工确认后才进入模型可用目录：
+
+1. *配置停用（默认）*：配置声明的服务器默认处于停用状态，未接入任何工具。
+2. *开启生成候选（=open=）*：执行 =/mcp open SERVER= 启动进程或建立 HTTP 会话，拉取远端工具清单并生成待审批候选（此时模型尚不可调用）。
+3. *审批入库（=approve=）*：执行 =/mcp approve SERVER= 批准当前候选，为其分配稳定名称与 =generation= 并写入宿主工具目录。
+4. *变更通知（=listChanged=）与刷新（=refresh=）*：当服务器推送 =listChanged= 通知时，旧工具批准立即失效，受管任务自动刷新候选；也可手动执行 =/mcp refresh SERVER= 复核。未变化工具保留原 =generation=，新增或修改项等待再次 =approve=。
+5. *关闭退役（=close=）*：执行 =/mcp close SERVER= 先从目录撤回工具，再排空在途会话、回收子进程并清理能力组 owner。
+
+常用管理命令如下：
 - =/mcp list=：查询已声明的服务器，名称参与参数补全
 - =/mcp open SERVER=：明确启动所选服务器，仅生成候选
 - =/mcp approve SERVER=：批准当前候选进入原工具目录
@@ -141,13 +152,38 @@ isError映射为类型化工具失败；图片有界解码后导入AttachmentSto
 显式Draft 2020-12使用标准校验器，支持本地\(defs/\)ref、oneOf和条件组合。
 未知约束、外部引用、未支持方言、超大或过深Schema在注册时拒绝
 
-** OAuth与网络审计
+** OAuth 与网络审计
 :PROPERTIES:
 :CUSTOM_ID: oauth与网络审计
 :END:
-HTTP服务器声明可增加=oauth: {"client_id": "公开客户端身份", "scopes": ["read"]}=。
-这是与=connection=同级的服务器字段；oauth和bearer_env互斥，OAuth服务器启动
-保持停用，用户login并完成手动授权后再open。省略client_id时由官方SDK动态注册
+HTTP 服务器声明可在 =connection= 同级增加 =oauth= 字段；完整使用步骤、PKCE S256 细节与 Token 存储边界见 [[file:../mcp/OAUTH.org][MCP OAuth 授权与凭据管理]]。以下为完整服务器片段示例：
+
+#+begin_src json
+{
+  "mcp": {
+    "servers": {
+      "remote-oauth": {
+        "enabled": false,
+        "connection": {
+          "transport": "streamable_http",
+          "settings": {
+            "endpoint": "https://mcp.example.org/mcp",
+            "allow_private": false,
+            "lifecycle": "discover",
+            "startup_ms": 10000
+          }
+        },
+        "oauth": {
+          "client_id": "公开客户端身份",
+          "scopes": ["read"]
+        }
+      }
+    }
+  }
+}
+#+end_src
+
+=oauth= 和 =bearer_env= 互斥；OAuth 服务器启动保持停用，用户通过 =/mcp login= 并完成手动授权后再 =open=。省略 =client_id= 时由官方 SDK 动态注册。
 
 官方SDK负责S256 PKCE、state、issuer、授权码和refresh。授权URL只供发起用户
 显示，从未自动开浏览器；回环随机端口检查GET、精确Host、callback路径及重复

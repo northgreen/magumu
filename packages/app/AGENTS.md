@@ -66,7 +66,7 @@ cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 
 `package.ps1`的相对Destination按调用目录解析，CARGO_TARGET_DIR按Cargo仓库根解析；两个exe和config.example.json直接写入安装根。`python3 packages/app/tests/package_paths.py`以实际PowerShell和假cargo验证dev/release、相对/绝对路径、空格及元字符，不冒充Windows可执行程序运行验收
 
-`tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
+`tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，也不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
 `tests/pty_collaboration.py`使用真实PTY、pyte与临时回环模型验证群命令、
 去重投递、角色来源及恢复画面。恢复同时比较Journal与HTTP请求计数，
@@ -246,7 +246,7 @@ headless使用启动配置；实时变化保持在尾部数据段。规则见doc
 禁用磁盘持久化，两者互斥；文件配置变更随应用重启生效，指令更新通过启动
 新Agent生效，/inspect instructions读取当前Agent的冻结清单。
 
-示例位于 config.example.json、roles/、prompts/、tools/greet.json 和 keys.example.json。提示词路径相对于配置或角色文件，不相对于进程工作目录
+示例位于 config.example.json、roles/、prompts/、tools/greet.json 和 keys.example.json。提示词路径以配置或角色文件为基准
 
 无界面模式不静默批准权限请求。失败或取消返回非零；超时或错误时始终 shutdown 引擎。TUI 要求终端输入输出，重定向时使用 --headless
 

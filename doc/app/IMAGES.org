@@ -2,17 +2,40 @@
 :PROPERTIES:
 :CUSTOM_ID: 图片与-responses
 :END:
-Provider 的 =adapter= 可选择 =openai-responses=，=endpoint= 必须是完整的
-生成地址，例如 =https://api.openai.com/v1/responses=。应用配置使用无版本 JSONC，
-Adapter协议major由发布物解析；根配置禁止=version=
+- *读者*：需要启用 =openai-responses= 协议、剪贴板/文件图片输入或终端内联图片预览的用户与配置维护者。
+- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 中的 Provider 与模型基础配置。
+- *读完能做什么*：编写完整的 =openai-responses= 多模态 Provider 配置，在 TUI 中粘贴/删除图片，并了解终端协议与存储上限。
+
+Provider 的 =adapter= 可选择 =openai-responses=，=endpoint= 必须是完整的生成地址，例如 =https://api.openai.com/v1/responses=。应用配置使用无版本 JSONC，Adapter 协议 major 由发布物解析；根配置禁止 =version=。
+
+以下是一个结合 =openai-responses= Provider 与多模态模型的完整可复制配置示例：
 
 #+begin_src json
 {
-  "name": "vision",
-  "model": "remote-model-id",
-  "context_length": 128000,
-  "max_output_tokens": 4096,
-  "input_modalities": ["text", "image"]
+  "roles": [
+    {
+      "name": "reviewer",
+      "system_prompt": "检查代码与图片内容并给出结论",
+      "tools": ["fs.read", "fs.list"]
+    }
+  ],
+  "providers": [
+    {
+      "name": "openai",
+      "adapter": "openai-responses",
+      "endpoint": "https://api.openai.com/v1/responses",
+      "api_key_env": "OPENAI_API_KEY",
+      "models": [
+        {
+          "name": "vision",
+          "model": "remote-model-id",
+          "context_length": 128000,
+          "max_output_tokens": 4096,
+          "input_modalities": ["text", "image"]
+        }
+      ]
+    }
+  ]
 }
 #+end_src
 
@@ -29,9 +52,7 @@ Adapter协议major由发布物解析；根配置禁止=version=
 
 Linux 有 Wayland 环境及 =wl-paste= 时优先使用它；否则使用 X11 与 =xclip=。
 后端先查询 MIME，再读取 PNG/JPEG/WebP，不执行 shell。
-macOS 使用 Swift/AppKit 后端，需系统 Swift 工具；Windows 使用
-Windows PowerShell 的 STA/Forms 后端。两者只输出 PNG 字节，缺工具明确失败。
-这两个后端尚未实机验证，不能宣称跨平台验收通过
+macOS 使用 Swift/AppKit 后端，需系统 Swift 工具；Windows 使用 Windows PowerShell 的 STA/Forms 后端。两者只输出 PNG 字节，缺工具明确失败；这两个后端尚未完成实机验收。
 
 同一个编辑 Buffer 的多个窗口共享附件草稿；不同 agent 的输入草稿独立。
 失焦与关闭某个窗口不会提交图片，Esc 取消在途读取并保留已加入草稿的图片。

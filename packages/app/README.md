@@ -138,7 +138,7 @@ cargo run -p magumu -- --config packages/app/config.example.json
 
 `/yolo`范围参数放在on/off/status之后，`/approve`范围参数放在add/list/remove/clear之前；不指定时使用当前agent。工作区on/off同时重置已有agent的局部开关，所有agent及随后创建的agent使用该值；之后仍可为单个agent单独开关。正则规则独立叠加：YOLO关闭不等于删除规则，需要`/approve clear`清除当前agent规则，并按需`/approve --workspace clear`清除共享规则
 
-规则使用精确工具名称，正则匹配该次调用的紧凑JSON参数；键按名称排序，字符串保留JSON转义。匹配任意子串即批准；完整限制请显式加`^`和`$`。正则尾部按原文读取，**不加shell外层引号、不使用`/regex/`分隔符**；空格和反斜杠原样保留。上述process.exec规则仅匹配`{"args":["--version"],"program":"cargo"}`，不会把program/args拼接成命令字符串。Rust regex语法不支持环视和反向引用，无效、过长或过于复杂的表达式会明确拒绝；每范围最多128条
+规则使用精确工具名称，正则匹配该次调用的紧凑JSON参数；键按名称排序，字符串保留JSON转义。匹配任意子串即批准；完整限制请显式加`^`和`$`。正则尾部按原文读取，**不加shell外层引号也不使用`/regex/`分隔符**；空格和反斜杠原样保留。上述process.exec规则仅匹配`{"args":["--version"],"program":"cargo"}`，不会把program/args拼接成命令字符串。Rust regex语法不支持环视和反向引用，无效、过长或过于复杂的表达式会明确拒绝；每范围最多128条
 
 策略随Journal恢复，重启后继续生效；状态栏显示当前agent的YOLO状态和有效Legacy规则数。`/approve list`显示旧正则规则，`/permission list`和`/permission explain`显示字段策略及脱敏检查。自动批准在工具记录的approval字段保留来源和修订，诊断日志省略正则及工具参数
 
@@ -172,7 +172,7 @@ cargo run -p magumu -- --config packages/app/config.example.json
 }
 ```
 
-把endpoint换成完整接口地址，model换成供应商实际模型ID，在配置之外设置对应环境变量。agent通过`provider/fast`选择模型。Adapter是组件发布的API type，不是宿主协议枚举；Provider管理连接/鉴权/超时/重试/配额，Model管理身份、上下文和输出预算。完整严格配置、动态Adapter接入和重试边界见[Provider指南](../../doc/app/PROVIDERS.org)
+把endpoint换成完整接口地址，model换成供应商实际模型ID，在配置之外设置对应环境变量。agent通过`provider/fast`选择模型。Adapter是组件发布的API type；Provider管理连接/鉴权/超时/重试/配额，Model管理身份、上下文和输出预算。完整严格配置、动态Adapter接入和重试边界见[Provider指南](../../doc/app/PROVIDERS.org)
 
 timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS建连；response_headers_ms限制从发起请求到收到响应头的等待（含建连，所以两个限制可能先后触发）；read_idle_ms限制收到响应头后等待下一个数据块的空闲时间，每次收到数据重新计时，不包含本地消费/绘制耗时。没有固定请求总时限，持续流式输出不会因为总耗时超过三分钟而中断
 

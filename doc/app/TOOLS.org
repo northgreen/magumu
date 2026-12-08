@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 工具定位与分页2026
 :END:
+- *读者*：需要调用文件读取、字面搜索与历史恢复工具的开发者，以及设计角色工具白名单的配置人员。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的角色工具声明与工作区边界。
+- *读完能做什么*：使用 =fs.read=、=fs.search= 与 =history.read= 的请求参数和分页游标，并正确解析其返回字段。
+
 工具由角色白名单、任务上限及实时权限共同约束。以下示例仅适用于已授予的工具，
 =tools.capabilities=可解释当前主体的角色限制、任务上限、缺失组件和字段策略。
 解释结果属于预检，实际调用仍复核权限与代次。=tools.list=返回有效工具目录及Schema，
@@ -21,8 +25,36 @@
 :PROPERTIES:
 :CUSTOM_ID: 文件读取
 :END:
+请求示例：
+
 #+begin_src json
-{"path":"src/lib.rs","start_line":40,"end_line":80,"limit":20}
+{"path": "src/lib.rs", "start_line": 40, "end_line": 80, "limit": 20}
+#+end_src
+
+响应示例（未读完时 =complete= 为 =false=，并给出续页游标 =next=）：
+
+#+begin_src json
+{
+  "path": "src/lib.rs",
+  "version": "16:1024:1700000000",
+  "text": "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n",
+  "start_line": 40,
+  "end_line": 42,
+  "start_line_byte": 0,
+  "end_line_byte": 0,
+  "lines": 3,
+  "bytes": 49,
+  "chars": 49,
+  "complete": false,
+  "total_lines": null,
+  "next": {
+    "version": "16:1024:1700000000",
+    "byte": 512,
+    "line": 43,
+    "line_byte": 0,
+    "end_line": 80
+  }
+}
 #+end_src
 
 行号从1开始。=limit=限制行数，=max_bytes=限制UTF-8字节，=max_chars=限制Unicode
@@ -39,9 +71,38 @@
 :PROPERTIES:
 :CUSTOM_ID: 字面搜索
 :END:
-=fs.search=按literal语义查找文本，返回路径、行号及上下文，直接用坐标调用
-=fs.read=取证。续页将=next=原样传入=cursor=，保留查询与范围。
-页内零匹配属于结构化结果；=complete=false=时继续翻页才能判断整个范围。
+=fs.search= 按 literal 语义查找文本，返回路径、行号及上下文，直接用坐标调用 =fs.read= 取证。续页将 =next= 原样传入 =cursor=，保留查询与范围。页内零匹配属于结构化结果；=complete=false= 时继续翻页才能判断整个范围。
+
+请求示例：
+
+#+begin_src json
+{"path": "src", "query": "authorize_agent_create", "mode": "literal", "limit": 20, "context": 1}
+#+end_src
+
+响应示例：
+
+#+begin_src json
+{
+  "mode": "literal",
+  "matches": [
+    {
+      "path": "runner/policy.rs",
+      "line": 780,
+      "read_start_line": 779,
+      "read_end_line": 781,
+      "context": [
+        {"line": 779, "text": "    }\n", "complete": true},
+        {"line": 780, "text": "    async fn authorize_agent_create(\n", "complete": true},
+        {"line": 781, "text": "        &mut self,\n", "complete": true}
+      ]
+    }
+  ],
+  "skipped": [],
+  "scanned_bytes": 4096,
+  "complete": true,
+  "next": null
+}
+#+end_src
 
 ** 历史恢复
 :PROPERTIES:
@@ -57,6 +118,31 @@
 
 #+begin_src json
 {"run":19,"message_start":0,"message_limit":1,"offset":0,"limit":1024}
+#+end_src
+
+响应示例（元数据与正文分离返回，续页可回传 =version= 核对来源未变）：
+
+#+begin_src json
+{
+  "metadata": {
+    "kind": "tool_execution",
+    "run": 19,
+    "task": 5,
+    "agent": 1,
+    "call": "read_1",
+    "name": "fs.read",
+    "state": "completed",
+    "error_kind": null
+  },
+  "parts": [],
+  "part": "output",
+  "version": "e3b0c442...",
+  "text": "{\"path\":\"src/lib.rs\",...}",
+  "offset": 0,
+  "total_chars": 256,
+  "complete": true,
+  "next_offset": null
+}
 #+end_src
 
 消息序号message_start从0开始，也可通过message指定稳定消息ID。

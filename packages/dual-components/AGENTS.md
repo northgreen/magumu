@@ -10,7 +10,7 @@ lib.rs 是 Echo/Greeter、Audit、Counter、Child 的唯一业务与接口声明
 
 所有公开字段、方法、生成 Inputs 和 Client 保持中文文档；开启 deny(missing_docs)，不以 allow 绕过公开 API 文档检查
 
-deployment.rs 只组合 Greeter 根、Echo/Audit 子及 Child 孙；从准备工厂取完整 requires/provides 并委托 activate，不复制依赖或接口定义，不初始化业务，不创建运行时或服务目录
+deployment.rs 只组合 Greeter 根、Echo/Audit 子及 Child 孙；从准备工厂取完整 requires/provides 并委托 activate，既不复制依赖或接口定义，也不初始化业务或创建运行时及服务目录
 
 packages/compat-native/tests/shared.rs 通过本 crate 运行完整基础回归，fixtures/shared_component.rs 仅保留旧测试角色名的显式别名；不要把业务实现复制回 fixture
 

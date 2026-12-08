@@ -4,7 +4,7 @@
 document.rs 是用户配置唯一 JSONC 文本边界，生成 ParsedDocument 并记录原始
 JSON Pointer/UTF-8 字节/Unicode 行列；接受注释与尾随逗号，重复键先于合并拒绝。
 严格 JSON 的 HTTP、机器清单、ABI 等入口维持各自现有协议解析。
-不依赖host、agent或TUI，不创建Runtime，不读取文件、环境变量或远程引用。
+不依赖host、agent或TUI，既不创建Runtime，也不读取文件、环境变量或远程引用。
 
 Schema是结构约束与字段说明的唯一来源。Rust从serde类型和文档注释生成；
 外置组件提交同样的Definition。注册前检查Schema、文档、默认值与示例，
@@ -26,5 +26,5 @@ ConfigSnapshot同时返回Schema身份、revision和类型化值。
 实际文件来源、信任、路径解释及CLI属于app；真实Owner权威和受管配置服务属于host。
 配置基础层不能公开一个按任意namespace读取全局配置的能力接口。
 
-merge.rs从冻结Schema推导原子选择值；不写主题路径特判，不填默认值。
+merge.rs从冻结Schema推导原子选择值，既不写主题路径特判，也不填默认值。
 来源跟踪和合成必须共用此策略，JSON Pointer段中的波浪号和斜杠按标准转义。

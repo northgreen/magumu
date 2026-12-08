@@ -2,7 +2,23 @@
 :PROPERTIES:
 :CUSTOM_ID: 可信扩展与状态连续性
 :END:
-本指南使用2026年结构化协议。全产品批准开放产品接口身份，类型、实时撤权、core生命周期和代码租约仍必须通过
+- *读者*：需要开发、加载或热替换应用内扩展组件（策略、上下文、主题、Journal、调度门面等）的扩展作者与高级维护者。
+- *前置知识*：了解 [[file:../CONFIGURATION.org][配置与项目指令]] 中的组件声明格式，以及基本的组合内核（=core=）与作用域（=Scope=）概念。
+- *读完能做什么*：使用最小组件清单与 =/component trust= 批准并加载可信扩展，理解未知状态的热替换连续性迁移合同与生命周期边界，并运行本地开放性验证。
+
+应用内开放能力用于解决「在不重启宿主、不中断运行中会话和任务的前提下，安全地引入或热替换可信扩展」的问题。本指南使用 2026 年结构化协议；全产品批准开放产品接口身份后，类型检查、实时撤权、core 生命周期和代码租约仍须同步通过。
+
+以下是一个最小可信组件清单示例（如 =policy.json=）：
+
+#+begin_src json
+{
+  "name": "custom-policy",
+  "backend": "lua",
+  "path": "./policy.lua",
+  "target": {"kind": "service", "interface": "agent.policy/v2"},
+  "requires": []
+}
+#+end_src
 
 ** 可调用入口
 :PROPERTIES:
@@ -70,4 +86,4 @@ cargo test -p magumu --test openness_concurrency -- --nocapture
 
 第一套测试固定测试宿主后才构建外部Lua/native，校验真实生产契约调用、未知状态迁移、原生文件提交和撤权；另以append/import双门控验证运行中Journal切换、冻结期间排队、失败恢复、严格递增序号和无重复落盘。第二套由父测试实际启动两个维护子进程，同时保持Coordinator的四个真实agent/Run与四个受管检索主体；检索完成后取消一个Run、正常完成其余三个，校验无重放、租约争用、实时撤权、检索延迟分布与清理
 
-测试仅使用临时目录及本地模型，不访问用户数据库或付费接口。日志中的scopes/endpoints/code_owners统计分别来自关闭前core空树、执行器端点和代码owner；原生测试另断言live_instances归零。有限轮次观察不代表无限时长稳定性保证
+测试仅使用临时目录及本地模型，不访问用户数据库或付费接口。日志中的 scopes/endpoints/code_owners 统计分别来自关闭前 core 空树、执行器端点和代码 owner；原生测试另断言 live_instances 归零。这些测试验证当前测试轮次内的稳定性与资源回收行为。

@@ -1,33 +1,43 @@
-* Markdown Mermaid（2026）
+* Markdown Mermaid 图表渲染（2026）
 :PROPERTIES:
-:CUSTOM_ID: markdown-mermaid2026
+:CUSTOM_ID: markdown-mermaid-图表渲染2026
 :END:
-闭合的 =mermaid= 代码围栏在后台生成终端文本图，未闭合围栏继续显示源码。绘制与收键不解析图表。错误显示明确的失败类型和原文，不丢弃消息
 
-默认后端是纯 Rust figurehead，固定提交 =ba20125c6dde3b263f4d2d40377a6173563098ff=，MIT，来源 https://github.com/Mootikins/figurehead-rs 。它是 Mermaid 子集后端，不承诺 Mermaid.js 全语法兼容，不安装 Node、浏览器或在线渲染服务。2026-11-22 的公开 crates.io 0.4.3 缺 ER/mindmap；仓库固定版本包含这些实现
+- *读者*：需要在终端对话中查看 Mermaid 文本图的 TUI 用户，以及负责打包、部署或扩展图表渲染后端的开发者。
+- *前置知识*：了解 Markdown 代码围栏与 TUI 异步后台投影的基本概念。
+- *读完能做什么*：能够正确构建并部署独立的 =magumu-diagram-worker= 二进制，使用 =/diagram-source= 切换成图与源码，并理解图表子集支持范围、安全隔离预算及主题组约定。
 
-** 构建与使用
+** 是什么与解决什么问题
 :PROPERTIES:
-:CUSTOM_ID: 构建与使用
+:CUSTOM_ID: 是什么与解决什么问题
 :END:
-除了应用，还需构建并把隔离 worker 放在应用可执行文件旁边：
+
+Mermaid 图表渲染在后台将闭合的 =mermaid= 代码围栏离线转换为等宽终端文本图，同时保持未闭合围栏的流式源码可读性。它采用纯 Rust =figurehead= 子集后端（固定提交 =ba20125c6dde3b263f4d2d40377a6173563098ff=，MIT 许可，来源 =https://github.com/Mootikins/figurehead-rs=，该仓库版本包含 ER 与 mindmap 实现），在独立沙箱进程 =magumu-diagram-worker= 中完成本地布局，使图表解析与网格计算完全脱离主界面绘制与输入循环；遇到未支持语法或超出预算时，明确回退显示原始源码并给出诊断信息。
+
+** 构建与典型用法
+:PROPERTIES:
+:CUSTOM_ID: 构建与典型用法
+:END:
+
+*** 构建与产物部署
+:PROPERTIES:
+:CUSTOM_ID: 构建与产物部署
+:END:
+
+运行应用时需同步构建隔离 worker，并将其放在 =magumu= 可执行文件同级目录：
 
 #+begin_src sh
 cargo build -p magumu -p magumu_diagram_worker --bins
 #+end_src
 
-开发构建两者均位于根 =target/debug/=。worker 缺失、失败、超时或平台未提供硬内存隔离时，保留源码；不悄悄切换到宿主内无限额计算
+开发构建中两者均输出至根 =target/debug/=；仅构建独立 worker 可运行 =cargo build -p magumu_diagram_worker --bin magumu-diagram-worker=（该二进制独立于 agent、TUI 与 TLS 依赖）。标准部署优先查找宿主邻接目录的 worker；特殊环境可通过 =MAGUMU_DIAGRAM_WORKER= 指定可信的绝对可执行路径（该路径直接交由系统进程 API 执行，支持空格、中文及 shell 元字符）。宿主与 worker 通过 =NEXT-DIAGRAM/1= 协议版本前缀握手，更新部署时需同步替换两个二进制；若 worker 缺失、超时或版本不匹配，界面自动保留源码并提示 =Backend= 错误。打包详情见 [[../../packages/app/README.md#离线启动][应用打包步骤]]。
 
-独立worker只需=cargo build -p magumu_diagram_worker --bin magumu-diagram-worker=，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；=component= feature仅为宿主生成组件契约描述
+*** 最小示例与源码切换
+:PROPERTIES:
+:CUSTOM_ID: 最小示例与源码切换
+:END:
 
-分发命令、平台入口和构建模式见[[../../packages/app/README.md#离线启动][应用打包步骤]]。
-安装时必须同时携带应用与worker，避免只复制magumu而遗漏worker。
-标准安装优先查找宿主邻接的worker；
-特殊部署可用=MAGUMU_DIAGRAM_WORKER=指定绝对可执行路径，拒绝相对路径。
-路径直接交给系统进程API，可包含空格、中文和shell元字符。
-此变量属于可信程序路径配置，应指向可信可执行文件
-
-宿主与worker使用=NEXT-DIAGRAM/1=版本前缀；版本不匹配、坏UTF-8或畸形回复均返回=Backend=并保留源码。更新安装时应同时替换两产物
+在消息中输出闭合围栏即可在后台触发渲染：
 
 #+begin_src markdown
 ```mermaid
@@ -36,112 +46,62 @@ flowchart LR
 ```
 #+end_src
 
-=/diagram-source [on|off]= 切换本 UI 会话的图表与完整源码，无参数反转状态。它经过统一命令与 Action 目录，可在 Keymap 中绑定 =command:/diagram-source=，没有另设不可配置物理按键
+- *源码切换*：执行 =/diagram-source [on|off]= 可在当前 UI 会话中切换图表视图与完整源码视图（无参数时反转状态）。该命令已纳入统一命令与 Action 目录，可在 Keymap 中绑定 =command:/diagram-source=。
+- *窄窗口裁剪*：窗口窄于图表宽度时按显示列直接裁剪以保持框线完整；跨越裁剪边界的宽字素（如汉字或 emoji）整体省略以维持对齐，需要查看被裁剪部分时切换至源码模式即可。
 
-窄窗口按显示列裁剪，不把连线折成段落。跨裁剪边界的宽字素整体省略，不输出半个汉字或 emoji。当前不提供图内独立水平滚动；用源码模式查看被裁剪内容
-
-** 类型矩阵
+** 设计与协议细节
 :PROPERTIES:
-:CUSTOM_ID: 类型矩阵
+:CUSTOM_ID: 设计与协议细节
 :END:
-下面是合成源码经真实 core DTO 调用和独立 worker 的测试范围：
 
-| 类型              | 已验证行为                        |
-|-------------------+-----------------------------------|
-| flowchart / graph | TD、BT、LR、RL 四方向、节点与连线 |
-| sequenceDiagram   | 双参与者与消息                    |
-| classDiagram      | 继承关系与字段                    |
-| stateDiagram-v2   | 初始状态、状态转换                |
-| erDiagram         | 实体与带名称的基数关系            |
-| gitGraph          | commit、branch、checkout          |
-| mindmap           | root 与两分支                     |
-
-其他图类型明确返回 =Unsupported= 并显示源码。复杂语法依赖固定后端；解析器报告跳过语句或警告时拒绝部分成功，不能用缺节点的图替代完整源码。指令、脚本、链接和不安全控制字符不执行；输入中的 HTML 不作为 HTML 渲染
-
-中文等单码点宽字直接参与显示列测量。ZWJ emoji、组合字素使用源码中
-未出现的等宽单码点占位，渲染后恢复完整字素，不追加占位空白。
-孤立零宽字素明确返回 =InvalidSource=，不输出列坐标漂移的图
-
-子图标题行保留独立绕行通道，跨子图连线从侧边进入。
-多行边标签逐行放置，不覆盖框线或箭头；宽字续列不能单独覆写。
-
-flowchart/graph 中仅含矩形、圆角矩形、判断节点及普通箭头/无箭头实线的图，
-复用固定后端的严格解析和分层布局，由 worker 自有显示列画布绘制。
-判断框使用完整多行边框与 =◇= 角；标签保留 =<br>= 换行，按30显示列折行。
-纵向层间距为3行，横向为6列以容纳分支标签；分叉、合流、循环边与嵌套
-子图保留。路由遇到节点时在有界网格内正交绕行，边标签只占未使用单元格，
-放不下完整标签或路由时返回 =GridBudget=，不覆盖边框或截掉标签
-
-其他形状、特殊边及其他图类型继续使用原后端完整绘制路径，仍使用等宽
-字素保护；这些路径的形状和间距保留上游行为，不承诺统一紧凑排版
-
-视觉参考（2026-11-24）：Pi Mermaid 扩展调用的
-[[https://github.com/lukilabs/beautiful-mermaid][beautiful-mermaid 1.1.3]]，
-尤其 =src/ascii/shapes/diamond.ts= 的多行方框菱形角约定。
-该项目为MIT许可，Copyright (c) 2026 Craft Docs。
-本实现自行编写Rust画布和绘制逻辑，没有复制其TypeScript实现，也不引入
-Node、浏览器或宿主线程布局
-
-** 预算与取消
+*** 支持的图表类型矩阵
 :PROPERTIES:
-:CUSTOM_ID: 预算与取消
+:CUSTOM_ID: 支持的图表类型矩阵
 :END:
-- 源码最多 8KiB。引号、节点标签、=|边标签|= 和注释不计入结构预算，
-  标签内的换行、分号、类型名和箭头不作为图结构。
-  去除这些正文后最多64个非空行/分号语句、512个空白词元、128个箭头片段。
-  flowchart/graph 最多64个不同的候选节点标识、16层 subgraph；
-  重复引用不累加，样式指令不算节点。未加引号的边说明仍保守计入候选标识。
-  所有标签原文仍占源码字节，语法与实际网格由布局后端继续校验
-- 默认网格 256 列、256 行、32768 单元格；接口允许上限512列/512行/65536单元格。展开超过任一预算即回退，不裁掉内容后冒充完整图
-- 默认墙钟200ms，可显式设置1---1000ms。全宿主同时最多两个隔离 worker，满额返回 =QueueFull=
-- Linux和macOS等Unix worker启动时用=setrlimit=将地址空间限制为192MiB、CPU限制为1秒，限额设置失败时拒绝布局
-- Windows父进程在发送源码前将worker放入匿名Job Object，设置192MiB进程及整个Job提交内存限制和kill-on-close；worker收到输入后核验Job预算，拒绝无隔离独立执行。受外层Job策略限制而无法附加时明确回退源码
-- 父进程限制管道输出512KiB；墙钟/取消同时覆盖输入写入和输出读取，超时/取消后kill并wait，RAII关闭Windows Job。Unix虚拟地址空间和Windows提交内存是各自平台的预算语义，不当作相同RSS指标
-- 取消或新的文档代次拒绝旧结果。后台任务只持有拥有型 DTO，不持 UI 借用；调用未来被丢弃时取消令牌跟随释放
-- 组件图缓存最多16项/1MiB，键为源码、所有布局选项、后端实例代次。Markdown缓存仍按展开容量8MiB/256项和批次租约约束，同Run旧活跃版本淘汰；源码切换与提供者替换失效对应投影
 
-** 扩展接口与主题
+| 类型 | 支持范围 |
+|---|---|
+| =flowchart= / =graph= | =TD=、=BT=、=LR=、=RL= 四方向、节点、子图与连线 |
+| =sequenceDiagram= | 参与者与消息序列 |
+| =classDiagram= | 类继承关系与字段 |
+| =stateDiagram-v2= | 初始状态与状态转换 |
+| =erDiagram= | 实体与带名称的基数关系 |
+| =gitGraph= | =commit=、=branch=、=checkout= 分支拓扑 |
+| =mindmap= | 根节点与层级分支 |
+
+其余图类型明确返回 =Unsupported= 并保留源码；当解析器跳过语句或产生警告时同样回退完整源码。输入仅作为纯文本布局，HTML 标签按字面保留，控制字符会被安全过滤。
+
+*** 宽字素与紧凑画布排版
 :PROPERTIES:
-:CUSTOM_ID: 扩展接口与主题
+:CUSTOM_ID: 宽字素与紧凑画布排版
 :END:
-独立 core 接口 =ui.diagram_renderer/v1= 的 =render(Request) -> Reply= 由 =component_interface= 生成，默认组件用 =derive(Component)= 装配。Request/Options/Reply/Row/Failure 均为稳定名义 =ComponentValue= DTO，无 JSON 字符串封包
 
-=magumu_tui::diagram::{contract, install, checked_reply}= 供宿主和扩展装配使用。返回数据必须满足原 generation、显示模式、网格预算、合法 =diagram.*= 组名和无终端控制字符。替换/卸载提供者会清理旧几何并重投影，迟到旧提供者结果拒绝提交，卸载后显示源码
+- *宽字素对齐*：中文等单码点宽字直接按显示列宽测量；ZWJ emoji 与组合字素在布局阶段使用源码中未出现的等宽占位符，渲染后恢复完整字素；孤立零宽字素返回 =InvalidSource= 以确保列坐标精确。
+- *子图与标签*：子图标题行保留独立绕行通道，跨子图连线从侧边进入；多行边标签逐行放置以避开框线、箭头与宽字续列。
+- *紧凑流程图画布*：仅含矩形、圆角矩形、判断节点及普通箭头/无箭头实线的 =flowchart=/=graph=，复用严格解析与分层布局后由 worker 自有显示列画布绘制。判断框采用完整多行边框与 =◇= 角（视觉约定参考 MIT 许可的 =beautiful-mermaid 1.1.3= 中 =src/ascii/shapes/diamond.ts=），标签保留 =<br>= 换行并按 30 显示列折行，纵向层间距 3 行、横向 6 列，路由无法容纳完整标签或连线时返回 =GridBudget=。其余形状与图类型沿用上游后端绘制路径及等宽字素保护。
 
-默认文本图统一引用 =diagram.text=；源码详情用 =diagram.source=，错误标题用 =diagram.error=。内容不提供硬颜色。主题提供者可将这些组链接到自己的正文/诊断组；没有赋值时继承基础样式。换主题只 paint，不重新解析 Markdown 或布局图表
-
-** 本地验证
+*** 预算限制、沙箱隔离与取消
 :PROPERTIES:
-:CUSTOM_ID: 本地验证
+:CUSTOM_ID: 预算限制沙箱隔离与取消
 :END:
+
+- *源码结构预算*：源码上限 8KiB；排除引号内文本、节点标签、=|边标签|= 与注释后，最多允许 64 个非空行/分号语句、512 个空白词元与 128 个箭头片段；=flowchart=/=graph= 最多 64 个候选节点标识与 16 层 =subgraph=。
+- *网格与时间预算*：默认网格上限为 256 列 × 256 行（32768 单元格），接口可调上限为 512 列 × 512 行（65536 单元格）。默认墙钟超时 200ms（可配 1～1000ms），全宿主同时最多运行 2 个隔离 worker（满额返回 =QueueFull=）。超出任一预算均直接回退源码。
+- *进程隔离*：Linux 与 macOS 等 Unix 平台在 worker 启动时通过 =setrlimit= 限制 192MiB 地址空间与 1 秒 CPU 时间；Windows 父进程在发送源码前将 worker 纳入匿名 Job Object（限制 192MiB 进程及 Job 提交内存并启用 kill-on-close），worker 入口复核 Job 预算。父进程同时限制管道输出为 512KiB，超时或取消时立即终止进程并等待回收。
+- *取消与缓存*：后台任务仅持有拥有型 DTO，文档代次更新或取消令牌释放后即丢弃旧结果。组件图缓存最多保留 16 项 / 1MiB（按源码、布局选项与后端实例代次索引）；Markdown 渲染缓存遵循 8MiB / 256 项全局预算。
+
+*** 扩展接口、主题组与验证
+:PROPERTIES:
+:CUSTOM_ID: 扩展接口主题组与验证
+:END:
+
+- *组件接口*：独立核心接口 =ui.diagram_renderer/v1= 的 =render(Request) -> Reply= 通过 =ComponentValue= 传递名义 DTO。宿主与扩展可使用 =magumu_tui::diagram::{contract, install, checked_reply}= 装配并校验 =generation=、显示模式、网格预算与合法 =diagram.*= 组名；替换或卸载提供者时自动清理旧几何并重投影。
+- *主题联动*：文本图统一引用 =diagram.text=，源码详情使用 =diagram.source=，错误标题使用 =diagram.error=；主题切换仅执行着色重绘，复用已布局的图表结果。
+- *验证入口*：当前实机完整验证平台为 Linux（=x86_64-pc-windows-gnu= 与 =aarch64-apple-darwin= 仅验证交叉编译检查）。常用验证命令：
+
 #+begin_src sh
 cargo test -p magumu_diagram_worker -- --test-threads=1
 cargo test -p magumu_tui --test diagram_desktop
 cargo test -p magumu_tui --lib diagram
 cargo clippy -p magumu_tui --all-targets -- -D warnings
-cargo build -p magumu_tui --example diagram_fixture
-python3 packages/tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
-python3 packages/app/tests/pty_presentation.py
-sh packages/app/tests/packaged_diagram.sh
 #+end_src
-
-PTY需要pyte，依赖见packages/app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
-
-worker 的 =tests/compact.rs= 使用 Cargo 产物验证截图同类夹具的尺寸、
-判断框两侧显示列、分叉/合流箭头、四方向循环与独立方向的嵌套子图，
-并跨类型检查中文、emoji、组合字素和占位撞源。
-=tests/diagram.rs= 同时经真实组件调用按宿主默认预算渲染该夹具。
-这些进程测试串行运行，避免不同测试争用宿主全局两个worker槽位
-
-平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整独立worker通过=x86_64-pc-windows-gnu=与=aarch64-apple-darwin=目标的=cargo check=，不带ring/agent/TUI依赖。macOS交叉检查使用已安装的clang编译psm汇编，无需Apple SDK：
-
-#+begin_src sh
-cargo check -p magumu_diagram_worker --bin magumu-diagram-worker \
-    --target x86_64-pc-windows-gnu
-CC_aarch64_apple_darwin=clang cargo check -p magumu_diagram_worker \
-    --bin magumu-diagram-worker --target aarch64-apple-darwin
-#+end_src
-
-检查不链接可执行程序，未在macOS/Windows实机运行；两平台发布前需本机验证启动、限额及取消策略
-
-=packaged_diagram.sh=是独立双产物冒烟，使用含空格/元字符的安装目录和隔离HOME，以本地HTTP真实回复核验CJK flowchart与mindmap，不依赖动态模块替换。完整动态renderer验收仍使用原=packaged_presentation.sh=，两项不能互相替代。已安装的=aarch64-unknown-linux-gnu=目标通过完整worker的离线=cargo check=；Android aarch64仅检查Unix平台隔离模块，未声明整个应用支持Android

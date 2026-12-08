@@ -1,9 +1,12 @@
-* ACP v1 双向stdio
+* ACP v1 双向 stdio
 :PROPERTIES:
 :CUSTOM_ID: acp-v1-双向stdio
 :END:
-magumu使用官方Rust SDK =agent-client-protocol=5.6.1=及固定
-schema1.22.0，采用稳定v1。预览 v2 和 HTTP 传输均未提供
+- *读者*：需要将 =magumu= 作为 ACP Agent 接入外部编辑器/IDE，或在 =magumu= 中挂载外部 ACP Agent 的用户与开发者。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的基础运行配置与权限边界。
+- *读完能做什么*：使用 =--acp-stdio= 启动服务端模式、通过 =external_agents= 配置外部 Agent 客户端，并掌握内部调度状态与 ACP v1 消息的对应关系。
+
+magumu 使用官方 Rust SDK =agent-client-protocol=5.6.1= 及固定 schema 1.22.0，采用稳定 v1；预览 v2 与 HTTP 传输均未提供。
 
 官方SDK由独立=magumu_acp_module=动态库提供，须随官方发布清单一起分发。
 Linux为=libmagumu_acp_module.so=，macOS为=libmagumu_acp_module.dylib=，
@@ -89,8 +92,7 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 - 外部权限统一使用=acp.bridge=，字段包含provider、kind、raw_input；默认拒绝。
   角色须显式允许该工具并具备execute权限，实时Policy继续检查字段规则、任务上限、
   人工回答和原lease。标题、可选name和远端kind无法冒充本地工具身份
-- 远端工具事件只是remote_reported数据，不是本地执行证明。受信外部进程仍可
-  自行使用操作系统IO，协议批准不是OS沙箱
+- 远端工具事件仅作为 =remote_reported= 展示数据记录。受信外部进程仍可自行使用操作系统 IO，协议层的工具批准仅约束 ACP 协议回调权限。
 - fs读写、terminal回调和MCP均未声明能力；这些请求默认拒绝，无法借此任意访问路径
 - 客户端取消先发送所有待决permission的cancelled回答，再发送session/cancel。
   若远端拒绝收尾，等待2秒后终止并回收所拥有进程树，再交还执行结果
@@ -115,14 +117,14 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 构建及测试使用唯一根target和JOBS=1，由Cargo自身协调；固定宿主后可晚编译DLL，
 真实协议与PTY使用固定私有安装副本，用户HOME和凭据均与验收隔离
 
-宿主和动态库须来自同一份公开DTO源码。当前Command为v9、Snapshot为v6；
-=module_coordinator/v2=和=module_coordinator_session/v2=携带当前DTO类型表，
-内部=agent.acp/v2=入口引用该连接session；对外ACP协议仍采用官方稳定v1。
-ServiceRef在跨ABI接收对象时核对完整指纹，版本混用返回
-=ContractMismatch("portable reference")=。=cargo test --workspace=的测试产物
-无法保证显式定位路径中的动态库同步更新，开发验收须显式构建实际加载的cdylib；
-=cargo build --examples=仅选择示例目标。
-刷新当前工作树相关crate入口mtime，由Cargo自身协调，并按顺序运行：
+在协议与内部调度的映射上，宿主的内部 Coordinator 状态与对外 ACP v1 消息按以下关系对应：
+
+- =session/new= → 在宿主内创建独立 Agent 与隔离 session 映射（拒绝跨连接 ID）。
+- =session/prompt= → 通过统一 Client/Coordinator 创建真实 =ConversationTurn= 与 =Run= 并进入工具循环。
+- =session/update= ← 将内部 Run 产生的文本增量、工具开始/更新/结果以及人工批准请求实时投影为 ACP 通知。
+- =session/cancel= → 先唤醒所有待决的授权等待，再取消内部真实 Run 并等待已接受工具收尾及 Journal 确认。
+
+宿主与动态库须来自同一份公开 DTO 源码。当前 =Command= 版本为 v9、=Snapshot= 为 v6，宿主通过 =module_coordinator/v2= 与 =module_coordinator_session/v2= 携带当前 DTO 类型表，内部 =agent.acp/v2= 入口则引用该连接的 session，对外仍统一采用官方稳定 ACP v1 协议。跨 ABI 接收对象时，=ServiceRef= 会核对完整契约指纹，若版本混用则返回 =ContractMismatch("portable reference")=。由于 =cargo test --workspace= 的测试产物无法保证显式定位路径中的动态库同步更新，开发验收须先显式构建实际加载的 cdylib（其中 =cargo build --examples= 仅选择示例目标）。刷新当前工作树相关 crate 入口 mtime 后，由 Cargo 自身协调并按顺序运行：
 
 #+begin_src sh
 cargo build -p magumu_acp_module

@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 模型目录与选择2026
 :END:
+- *读者*：需要导入外部模型目录（如 Pi）、配置默认模型或理解模型选择优先级的用户。
+- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 中的模型声明格式。
+- *读完能做什么*：使用 =magumu config models import-pi= 导入离线模型目录，并掌握默认模型回退与元数据继承规则。
+
 应用的模型须显式配置；未配置模型时可以打开调度台和配置引导，生成返回
 =NoAvailableModel=，历史仍保留。=--memory= 只关闭磁盘历史
 

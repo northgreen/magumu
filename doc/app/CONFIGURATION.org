@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 配置与项目指令
 :END:
+- *读者*：首次配置 =magumu= 或需要定制工作区指令、Schema 校验与组件配置边界的用户与开发者。
+- *前置知识*：了解基本的 JSON/JSONC 语法与本地环境变量设置。
+- *读完能做什么*：区分配置、状态、缓存三类系统目录，理解 =AGENTS.md= 与 =APPEND_SYSTEM.md= 的加载冻结规则，并使用 =magumu config= 命令校验配置与导出 Schema。
+
 应用采用无版本 JSONC。本文描述当前格式；配置、会话状态和缓存是三个独立目录
 
 完整 =Config= 位于 =packages/app/src/configuration/application.rs=，各领域类型提供唯一的
@@ -136,7 +140,7 @@ app Catalog 挂载这些声明并聚合用户配置，专题文档继续使用�
 | macOS           | =~/Library/Application Support/magumu=              | 配置目录的 =state/=                                    | =~/Library/Caches/magumu=                        |
 | Windows         | Known Folder API 返回的 Roaming AppData 下 =magumu= | Local AppData 下 =magumu/state=                        | Local AppData 下 =magumu/cache=                  |
 
-空 XDG 变量等同未设置；相对路径会明确报错。新建 Unix 目录使用 0700，不修改已有目录权限。Windows 使用系统当前用户目录和继承 ACL，不宣称 Unix mode 可替代 Windows ACL
+空 XDG 变量等同未设置；相对路径会明确报错。新建 Unix 目录使用 0700，不修改已有目录权限。Windows 使用系统当前用户目录和继承 ACL，沿用系统自身的访问控制机制。
 
 发现默认路径将跳过旧状态或配置时会终止启动并提示显式迁移。
 运行 =magumu migrate --dry-run= 预览，确认后用 =--apply= 备份、校验并复制；
@@ -405,8 +409,7 @@ Provider的=timeouts=各阶段时限仍独立生效；用户取消仍会终止�
   显式=fallback: []=清空继承链
 - 免费外部条件检查evaluate_notes没有模型路由
 
-=knowledge.enabled=默认false。配置模型与路由本身没有后台请求，启用后仍受
-=knowledge.jobs=逐项控制。本文没有读取或推测Magic Context的私有配置。
+=knowledge.enabled= 默认 false。配置模型与路由本身不会触发后台请求，启用后仍受 =knowledge.jobs= 逐项控制。
 前台自动压缩与显式压缩由当前交互触发，费用走所选模型与共享Provider配额；
 后台额外受持久的token/微货币窗口准入约束，每个fallback尝试分别预留，
 失败与取消沿用已预留额度，避免重试绕过费用限制。
@@ -443,7 +446,7 @@ system顺序固定为：宿主协议 → 模型专属层 → 全局/项目规则
 全局APPEND。Agent启动准备超限返回=TooLarge=并放弃候选；已有Agent保留各自
 快照及generation/digest。正文按完整内容校验预算。
 
-每个文件最多 2 MiB，每个作用域的全部指令最多 8 MiB；超限报错，不截断。只读常规 UTF-8 文件，允许 UTF-8 BOM；非法 UTF-8、不可表示的文件路径、FIFO/设备、越界符号链接和悬空链接均明确报错。新工作区来源缓存最多 128 个作用域，超出明确拒绝。文件系统边界是合作式检查，不声称能抵御恶意并发重写目录
+每个文件最多 2 MiB，每个作用域的全部指令最多 8 MiB；超限报错，不截断。只读常规 UTF-8 文件，允许 UTF-8 BOM；非法 UTF-8、不可表示的文件路径、FIFO/设备、越界符号链接和悬空链接均明确报错。新工作区来源缓存最多 128 个作用域，超出明确拒绝。文件系统边界属于合作式检查，依赖正常的文件系统访问假设。
 
 ** 查看来源
 :PROPERTIES:
@@ -533,7 +536,7 @@ Schema 导出只包含声明，不将实例值或环境变量值填入文档。
 入口见 [[file:SKILLS.org][Skills 使用说明]]。系统稳定前缀只追加技能元数据，
 正文在显式使用或现有角色允许的文件读取后进入用户/工具历史。
 keymap 是 TUI 的独立严格无版本文件；startup 是 CLI 日志/Journal 设置投影，
-可用 config check --component startup --config FILE 检查，不是新增的启动文件入口。
+可用 =config check --component startup --config FILE= 检查其字段合法性。
 内置启动设置通过受管 Reader 读取，再投影到已有启动 DTO。
 
 相对路径仍按配置字段的来源文件解释，不按Schema文件位置解释。
@@ -588,7 +591,7 @@ SHA-256；backend 和 interface 必须匹配候选声明。
 #+end_src
 
 发现只读取发布物与代码摘要，不调用 initialize、模型或后台任务。
-原生代码真正加载/构造时仍是可信代码执行边界，不是沙箱。
+原生代码真正加载与构造时会在宿主同一进程空间内以受信代码边界运行。
 代码变更必须同步更新发布物摘要；无效 Schema、缺说明、错误实例值在激活前拒绝。
 未提供 settings 时按空对象校验；缺必填设置仍失败。
 

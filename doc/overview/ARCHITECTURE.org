@@ -2,35 +2,62 @@
 :PROPERTIES:
 :CUSTOM_ID: 系统架构
 :END:
-读者：已经运行应用，准备理解执行链或做跨目录改动的人。
-本文说明各层拥有的状态、一次执行的确认边界和扩展位置。
+- *读者*：已经运行应用，准备理解执行链或做跨目录改动的人。
+- *前置知识*：已按根 [[../../README.org][README.org]] 运行过一次示例或主程序。
+- *读完能做什么*：建立 Magumu 的整体心智模型，理解各层拥有的状态与确认边界，以及从改动需求定位到对应源码与验证入口。
+
 术语见 [[file:CONCEPTS.org][CONCEPTS.org]]，完整 36 包清单见 [[file:REPO_MAP.org][REPO_MAP.org]]。职责基准：2026-12-08。
+
+** 0. 1 分钟心智模型：启动与一次请求
+:PROPERTIES:
+:CUSTOM_ID: 一分钟心智模型启动与一次请求
+:END:
+启动 =magumu= 后，主进程围绕一个共享的 =composition_host::Application= 运转，主要包含四类角色，以及按需拉起的隔离子进程：
+
+1. *界面客户端（=tui= / CLI）*：留在主线程 =LocalSet=，负责终端渲染、按键与窗口布局，通过 =session-api= 的受管 =Client= 发送指令并订阅 =Snapshot=。
+2. *运行控制器（=run-controller=）*：持有私有单写 Actor 与 Journal 检查点，负责准入控制、实时权限复核以及把各领域的候选结果原子提交。
+3. *最小执行内核与领域服务（=agent=、=model=、=tools-provider= 等）*：在 =WorkerPool= 的线程域中运行模型-工具循环、HTTP 传输与工具调用；阻塞型计算交给共享 =ComputePool=。
+4. *隔离外部进程*：Mermaid 图表布局运行在邻接子进程 =magumu-diagram-worker= 中；外部 Agent 后端（=acp=）通过独立 stdio 子进程接入。
+
+当用户在界面输入一条消息时，请求按以下路径流动：
+
+1. TUI 通过 =Client= 把输入交给 =run-controller= 的私有 Actor，创建 =ConversationTurn= 或进入插话队列。
+2. Actor 从 =context=、=tasks=、=collaboration= 获取基于冻结输入算出的候选，复核权限与租约后写盘检查点，再把工作交给 =agent::Loop=。
+3. =agent::Loop= 严格按“请求事实确认 → 调用模型服务 → 助手事实确认 → 准入并执行工具 → 配对结果确认”的屏障推进，期间瞬时增量通过 =Events= 推回界面。
+4. 所有工具排空后，=Loop= 记录 =Drained= 事实，控制器在最终 checkpoint 确认后更新业务终态与 =Snapshot=。
 
 ** 1. 分层与所有者
 :PROPERTIES:
 :CUSTOM_ID: 分层与所有者
 :END:
-Magumu 将最小执行循环与应用策略分开。组件通过同一个
-=composition_host::Application= 装配，调用沿 core 的作用域、所有权和代次管理执行。
-全部包源码统一位于根 =packages/=；下表的目录相对 =packages/=。根目录保留 Cargo 清单、文档、脚本、规则与共享 =target/=。
+Magumu 通过同一个 =composition_host::Application= 装配内置与动态组件，所有受管调用沿 =core= 的作用域、所有权和代次管理执行。全部包源码统一位于根 =packages/=；下表的目录相对 =packages/=。根目录保留 Cargo 清单、文档、脚本、规则与共享 =target/=。
 
-| 层             | 目录 / 包                                        | 拥有的职责                                                                           |
-|----------------+--------------------------------------------------+--------------------------------------------------------------------------------------|
-| 组合内核       | =core/= / =core=                                 | 组件激活、Context、Effect/Undo、Scope、代次和清理                                    |
-| 契约与配置基础 | =compat/=、=compat-macros/=、=config/=           | 可移植值、接口生成、受管对象、PathValue、严格 JSONC 和 Schema 基础设施               |
-| 宿主           | =host/= / =composition_host=                     | Application、装配、调用作用域和所有权权威                                            |
-| 部署后端       | =compat-native/=、=compat-lua/=、=language-lua/= | C ABI、代码租约与 Lua 语言后端                                                       |
-| 最小执行内核   | =agent/= / =magumu_agent=                        | 消息、调用、模型事件、Loop、Facts、取消与 MemorySession                              |
-| 会话合同       | =session-api/= / =magumu_session_api=           | DTO、Command/Event/Snapshot、公开 Error、wire 与受管 Client                          |
-| 上下文算法     | =context/= / =magumu_context=                   | 冻结输入、历史投影、物化、恢复、压缩及候选准备                                       |
-| 任务规则       | =tasks/= / =magumu_tasks=                       | 图、预算、完成、审查及生命周期决策                                                  |
-| 协作规则       | =collaboration/= / =magumu_collaboration=       | 成员、路由、可见性、投递及协作任务候选                                               |
-| Run 控制       | =run-controller/= / =magumu_run_controller=     | 准入、租约、取消、排空、事实与候选原子提交；运行私有 Actor                            |
-| 模型领域       | =model/= / =magumu_model=                        | 中立受管模型、同步计算与校准、Provider/Model 设置、目录、凭据、HTTP 编解码和网络审计 |
-| 工具领域       | =tools-provider/= / =magumu_tools_provider=      | 默认工具合同；runtime 下的文件、进程、附件、LSP 与 Lua 实现                          |
-| 独立业务组件   | =knowledge/=、=mcp/=、=acp/=、=vcs-provider/= 等 | 知识存储、协议边缘与可替换服务                                                       |
-| 界面           | =tui/= / =magumu_tui=                            | Buffer/Window/Tab、主题、平台剪贴板、按键与渲染                                      |
-| 应用           | =app/= / =magumu=                                | CLI、完整 Config、来源信任、日志、最终装配和关闭                                     |
+*** 为什么这样分层
+:PROPERTIES:
+:CUSTOM_ID: 为什么这样分层
+:END:
+- *拆分 =agent= 与 =run-controller=*：=magumu_agent= 只保留纯粹的模型-工具循环、事实屏障与 =MemorySession=，不绑定磁盘历史、权限策略或任务图，从而可以独立测试并复用到不同宿主；=magumu_run_controller= 则集中承担 Run 准入、租约/修订、实时授权和持久化检查点。
+- *三个规则领域输出候选、由控制器原子提交*：=context=、=tasks= 与 =collaboration= 基于冻结输入计算投影、任务决策或投递候选，再由 =run-controller= 的私有 Actor 在提交前统一复核 Run 身份、租约、修订号与实时授权，并在 checkpoint 确认后原子落盘，避免并发修改导致状态撕裂。
+
+| 层             | 目录 / 包                                                                                      | 拥有的职责                                                                             |
+|----------------+------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------|
+| 组合内核       | =core/= / =core=                                                                               | 组件激活、Context、Effect/Undo、Scope、代次和清理                                      |
+| 契约与配置基础 | =compat/=、=compat-macros/=、=config/=                                                         | 可移植值、接口生成、受管对象、=PathValue=、严格 JSONC 和 Schema 基础设施               |
+| 宿主           | =host/= / =composition_host=                                                                   | =Application=、装配、调用作用域和所有权权威                                            |
+| 部署后端       | =compat-native/=、=compat-lua/=、=language-lua/=                                               | C ABI、代码租约与 Lua 语言后端                                                         |
+| 最小执行内核   | =agent/= / =magumu_agent=                                                                      | 消息、调用、模型事件、Loop、Facts、取消与 =MemorySession=                              |
+| 会话合同       | =session-api/= / =magumu_session_api=                                                          | DTO、Command/Event/Snapshot、公开 Error、wire 与受管 Client                            |
+| 上下文算法     | =context/= / =magumu_context=                                                                  | 冻结输入、历史投影、物化、恢复、压缩及候选准备                                         |
+| 任务规则       | =tasks/= / =magumu_tasks=                                                                      | 图、预算、完成、审查及生命周期决策                                                     |
+| 协作规则       | =collaboration/= / =magumu_collaboration=                                                      | 成员、路由、可见性、投递及协作任务候选                                                 |
+| Run 控制       | =run-controller/= / =magumu_run_controller=                                                    | 准入、租约、取消、排空、事实与候选原子提交；运行私有 Actor                             |
+| 模型领域       | =model/= / =magumu_model=                                                                      | 中立受管模型、同步计算与校准、Provider/Model 设置、目录、凭据、HTTP 编解码和网络审计   |
+| 工具领域       | =tools-provider/= / =magumu_tools_provider=                                                    | 默认工具合同；=runtime= 下的文件、进程、附件、LSP 与 Lua 实现                          |
+| 独立业务组件   | =knowledge/=、=mcp/=、=mcp-protocol/=、=acp/=、=acp-protocol/=、=acp-module/=、=vcs-provider/= | SQLite 知识库、MCP/ACP 协议边缘与外部 Agent 后端、Git/Jujutsu 受管工作区操作           |
+| 文档与本地化   | =i18n/=、=document-reader/=、=document-formats/=                                               | Fluent 界面语言目录、指令/技能/预设读取协议与可选文档格式解释器                        |
+| 语法与呈现     | =syntax-engine/=、=syntax-module/=、=theme-module/=、=tool-presenter/=                         | tree-sitter 语法高亮、官方主题定义与迁移、工具结果有界分页与高亮投影                   |
+| 界面与图形     | =tui/=、=diagram-protocol/=、=diagram-worker/=                                                 | Buffer/Window/Tab、平台剪贴板、按键渲染，以及独立 Mermaid 布局进程与协议               |
+| 应用           | =app/= / =magumu=                                                                              | CLI、完整 Config 聚合、来源信任、日志、最终装配和关闭                                  |
 
 核心依赖方向：
 
@@ -56,11 +83,15 @@ flowchart TD
     tools --> agent
 #+end_src
 
-箭头从消费者指向依赖。图中省略各层对 core/compat/host/config 等基础设施的直接依赖。
-=agent= 保持独立于任务、权限、磁盘历史和供应商实现；=model= 保持独立于
-=run-controller=、=tools-provider= 和 =knowledge=。=session-api= 与三个规则领域独立于运行控制实现。
-=knowledge= 独立于 =agent=，
-工具展示器以 compat 契约接收展示数据。TUI 的图形进程边界使用 =diagram-protocol=。
+箭头从消费者指向依赖；图中省略各层对 =core=/=compat=/=host=/=config= 等基础设施的直接依赖。
+各业务层的边界如下：
+
+- =agent= 只依赖基础设施，与任务、权限、磁盘历史和供应商实现解耦；
+- =model= 消费 =agent= 中立合同，只聚焦传输、重试、计算与审计；
+- =session-api= 以及 =context=、=tasks=、=collaboration= 只定义数据视图和领域算法，由 =run-controller= 负责调度与提交；
+- =knowledge= 提供独立存储与检索能力；=tool-presenter= 通过 =compat= 契约接收展示数据；
+- =tui= 通过 =session-api= 访问会话状态，图形布局边界使用 =diagram-protocol=。
+
 实际依赖清单以各包 =Cargo.toml= 为准。
 
 ** 2. 最小执行循环
@@ -148,15 +179,15 @@ HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存
 
 =packages/run-controller/src/model_bridge/service.rs= 调用 Factory，投影会话请求、Observer、取消与错误；
 会话数据合同归 =session-api=，模型设置、传输、重试、计算和网络记录归 =model=，Run 费用准入与业务身份复核归控制器。
-=agent.model_request/v3=、=api.model_client/v6=及Adapter/v8保持各自合同；
-=agent.error/v9=表达请求插话，内核=agent.kernel.failure_kind/v2=区分
+=agent.model_request/v3=、=api.model_client/v6= 及 Adapter/v8 保持各自合同；
+=agent.error/v9= 表达请求插话，内核 =agent.kernel.failure_kind/v2= 区分
 当前请求中断与执行取消。源码包名与协议命名空间分别管理。
 
 =packages/model/src/calculation.rs= 提供同步 =input=、=weights=、=text_tokens= 与 =Snapshot=；
 =calculation/calibration.rs= 唯一实现实际输入用量校准，状态随模型服务代次释放。
 运行侧 =model_bridge/token_estimate= 适配会话 DTO 并持有领域快照，
 =components/model_calibration= 只将 Usage 和终态转换为领域 Sample。同步计算无需打开传输，
-外围避免复制计数算法、校准算法与快照结构。
+计数算法、校准算法与快照结构均只保留在 =model= 领域内实现。
 
 *** 工具
 :PROPERTIES:
@@ -177,15 +208,15 @@ LSP 生命周期合同。=packages/app/src/tool_runtime.rs= 装配唯一附件�
 :END:
 LSP 协议、文档版本、诊断缓存与真实进程操作归 =packages/tools-provider/src/runtime/lsp/=。
 运行侧 =packages/run-controller/src/lsp/state.rs= 创建应用级 =lsp.owner= root Scope，
-发布长期记账能力并持有跨 Run 复用的会话。工具关闭依次终止进程树、读取终态 CPU、
-等待真实 reap，再核销登记；外围随后关闭 root Scope。Run 结束只释放观测关联。
+发布长期记账能力并持有跨 Run 复用的会话。工具关闭时依次终止进程树、读取终态 CPU、
+等待进程退出并回收，再核销登记；外围随后关闭 root Scope。Run 结束只释放观测关联。
 
-外围 =resources/session_ledger= 保存 owner、PID 与出生身份，以及各 Run 的 CPU 基线和观测。
-关联后按累计 CPU 差值投影；release 冻结该 Run 的 CPU 与完整性，RSS 只显示活动关联。
-=session_sampling= 用同一 gate 串行化采样读取、成功提交及 associate/release 边界，
-提交时复核 revision 和出生身份；冲突有界重采样，耗尽返回 =InvalidOperation=，退役返回 =Closed=。
-=session_bridge= 经同一应用的 core 接口调用资源服务。核销只匹配登记时捕获的 PID 与出生身份，
-异步返回后的本地删除也复核身份，避免旧 finish 删除复用 PID 的新登记。
+为了准确统计跨 Run 复用的语言服务器资源，控制器在 =resources/session_ledger= 中记录
+owner、PID 与进程出生身份，以及各 Run 的 CPU 基线和观测状态：
+
+- *基线与采样*：Run 关联后按累计 CPU 差值投影；release 时冻结该 Run 的 CPU 与完整性，RSS 只统计仍在活动的关联。
+- *并发串行化*：=session_sampling= 通过同一道门控串行化采样读取、成功提交与 associate/release 边界，提交时复核 revision 和出生身份；冲突时有界重采样，耗尽返回 =InvalidOperation=，退役返回 =Closed=。
+- *防 PID 复用*：=session_bridge= 经同一应用的 core 接口调用资源服务，核销与异步返回后的本地删除均只匹配登记时捕获的 PID 与出生身份，防止旧请求误删复用了相同 PID 的新登记。
 
 ** 5. Config 与 Schema
 :PROPERTIES:
@@ -205,25 +236,14 @@ tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-read
 :PROPERTIES:
 :CUSTOM_ID: 部署与关闭
 :END:
-主应用保留主线程 Tokio 与 =LocalSet=，Application 所有者、core 协调器及
-UI、Buffer、Frame 留在主域。=compat::WorkerPool= 另建固定 OS 线程，每个
-worker 拥有自己的 LocalSet 和本地执行器；!Send 对象在所属域构造和释放。
-发送工厂与拥有型值跨域，服务发现、授权、生命周期和回执仍归同一个 core。
-
-多个 Agent 的 Loop 按身份共享固定工作域，同一 Agent 的后续 Run 复用域；
-Coordinator、Actor 和 Journal 保留原单写者。模型按实际 caller 和 Provider
-身份选择域，同 Provider 在各域复用 Factory。全局 quota、凭据和校准状态
-继续共享；连接身份缓存的 256 项/16MiB 限额仅覆盖 key 与条目元数据。
-pending 条目保留去重，满载且缺少可逐出项时返回 =Busy=。
-
-共享 =ComputePool= 固定创建时的 Tokio Handle，跨域复用同一个有界阻塞
-执行池；离线构造在首次提交时绑定。文件扫描、图片处理和 Markdown 围栏
-提取通过拥有型输入共享预算，组件副作用仍走受管能力。计算许可由真实
-闭包持有至结束，观察者取消只释放等待；这里的调度采用协作边界。
-
-Mermaid 布局继续在独立 =magumu-diagram-worker= 中运行并受进程硬限制，
-ACP 外部后端经独立 stdio 子进程接入。原生/Lua 的既有线程隔离保持原样。
-动态原生模块经稳定 C ABI 加载，卸载须等待代码租约和执行域安全退出。
+*** 为什么要区分主域、=WorkerPool=、=ComputePool= 与子进程
+:PROPERTIES:
+:CUSTOM_ID: 为什么要区分主域workerpoolcomputepool与子进程
+:END:
+- *主线程 =LocalSet=*：Application 所有者、core 协调器以及 UI、Buffer、Frame 等对延迟敏感且为 =!Send= 的对象留在主域，避免锁竞争阻塞界面渲染。
+- *=compat::WorkerPool=*：另建固定 OS 线程，每个 worker 拥有独立的 =LocalSet= 和本地执行器；=!Send= 对象在所属域构造和释放，跨线程只发送工厂与拥有型值，服务发现、授权、生命周期和回执仍归同一个 core。多个 Agent 的 Loop 与模型连接按身份分配到固定工作域，同 Provider 在各域复用 Factory（共享全局 quota、凭据和校准状态；连接身份缓存的 256 项/16 MiB 限额仅覆盖 key 与条目元数据，满载且缺少可逐出项时返回 =Busy=）。
+- *共享 =ComputePool=*：固定创建时的 Tokio Handle，跨域复用同一个有界阻塞执行池（离线构造在首次提交时绑定）。文件扫描、图片处理和 Markdown 围栏提取通过拥有型输入共享预算，计算许可由真实闭包持有至结束，观察者取消只释放等待。
+- *子进程与动态库隔离*：Mermaid 布局运行在独立 =magumu-diagram-worker= 中并受进程硬限制，ACP 外部后端经独立 stdio 子进程接入；动态原生模块经稳定 C ABI 加载，卸载须等待代码租约和执行域安全退出。
 
 MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包 =module.rs= cdylib example。
 =composition_native= 只列为这些包的 dev-dependency。动态产物名称及 =modules/= 安装位置保持固定。
@@ -243,36 +263,33 @@ worker 根入口停止后，已受理票据、私有调用链延续和清理仍�
 业务 Journal、知识 SQLite、附件、网络审计和诊断日志分别遵守各自清理规则。
 
 存活对象固定在创建域，换域采用重建或组件替换。统一 core 服务槽的 cutover
-可跨域更新代理；=Publication::stage_local= 只接受注册线程提交，跨 worker
-明确拒绝。完整装配步骤见 [[file:../compat/PORTABLE.org::#固定工作域装配][固定工作域装配]]，
+可跨域更新代理；服务发布的本地暂存接口（=Publication::stage_local=）只接受注册线程提交，
+跨 worker 提交会直接报错。完整装配步骤见 [[file:../compat/PORTABLE.org::#固定工作域装配][固定工作域装配]]，
 预算字段见 [[file:../app/CONFIGURATION.org::#多线程执行预算][多线程执行预算]]。
 
 ** 7. 改动与验证入口
 :PROPERTIES:
 :CUSTOM_ID: 改动与验证入口
 :END:
-| 改动                                   | 所有者与入口                                                                          |
-|----------------------------------------+---------------------------------------------------------------------------------------|
-| 循环、配对、事实确认                   | =packages/agent/src/=、[[../../packages/agent/AGENTS.md][packages/agent/AGENTS.md]]                              |
+| 改动                                   | 所有者与入口                                                                                   |
+|----------------------------------------+------------------------------------------------------------------------------------------------|
+| 循环、配对、事实确认                   | =packages/agent/src/=、[[../../packages/agent/AGENTS.md][packages/agent/AGENTS.md]]                   |
 | Run、取消、事实与候选原子提交          | =packages/run-controller/src/=、[[../../packages/run-controller/AGENTS.md][packages/run-controller/AGENTS.md]] |
-| 上下文投影、物化、恢复和压缩           | =packages/context/src/=                                                                       |
-| 任务图、预算、完成与审查               | =packages/tasks/src/=                                                                         |
-| 成员、路由、可见性和投递               | =packages/collaboration/src/=                                                                 |
-| 模型传输、Provider、同步计算与校准     | =packages/model/src/=、[[../../packages/model/AGENTS.md][packages/model/AGENTS.md]]                              |
-| 工具合同与实现                         | =packages/tools-provider/src/=、[[../../packages/tools-provider/AGENTS.md][packages/tools-provider/AGENTS.md]]   |
-| 配置聚合和来源                         | =packages/app/src/configuration/=、=packages/app/src/sources/=                                          |
-| 主题、剪贴板、窗口与按键               | =packages/tui/src/configuration/=、=packages/tui/src/clipboard.rs=、=packages/tui/src/framework/=                |
-| 会话数据、公开 Error、Client 与 wire    | =packages/session-api/src/=、[[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]              |
-| C ABI                                  | =packages/compat-native/src/=、[[file:../compat-native/WIRE.org][WIRE.md]]                     |
+| 上下文投影、物化、恢复和压缩           | =packages/context/src/=                                                                        |
+| 任务图、预算、完成与审查               | =packages/tasks/src/=                                                                          |
+| 成员、路由、可见性和投递               | =packages/collaboration/src/=                                                                  |
+| 模型传输、Provider、同步计算与校准     | =packages/model/src/=、[[../../packages/model/AGENTS.md][packages/model/AGENTS.md]]                   |
+| 工具合同与实现                         | =packages/tools-provider/src/=、[[../../packages/tools-provider/AGENTS.md][packages/tools-provider/AGENTS.md]] |
+| 配置聚合和来源                         | =packages/app/src/configuration/=、=packages/app/src/sources/=                                 |
+| 主题、剪贴板、窗口与按键               | =packages/tui/src/configuration/=、=packages/tui/src/clipboard.rs=、=packages/tui/src/framework/= |
+| 会话数据、公开 Error、Client 与 wire   | =packages/session-api/src/=、[[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]            |
+| C ABI                                  | =packages/compat-native/src/=、[[file:../compat-native/WIRE.org][WIRE.org]]                    |
 
-领域 AGENTS 列出具体 Cargo 入口。同步计算及 DTO 一致性见 model 单元测试、
-外围 =model_bridge::dto_tests= 和 =components::model::calibration=；模型准入与审计见
-model 集成测试和外围 =model_bridge::after_send_tests=。
-工具默认合同须独立检查，runtime 另测；LSP 协议及真实回收见 tools-provider 的 =lsp= 集成测试，
-CPU 基线、release 冻结、采样并发和出生身份见外围 =resources::session= 单元测试。
-最终仍须用隔离本地服务验证 LSP 跨 Run 复用与应用关闭后的进程回收；单元测试与源码核对各有独立边界。
-配置验证覆盖 JSONC 严格解析、Config/Catalog/Reader/Schema 同源，wire 验证覆盖 typed_protocol/page_wire。
+领域 =AGENTS.md= 列出具体 Cargo 入口：
+
+- 同步计算及 DTO 一致性见 =model= 单元测试、外围 =model_bridge::dto_tests= 和 =components::model::calibration=；模型准入与审计见 =model= 集成测试和外围 =model_bridge::after_send_tests=。
+- 工具默认合同单独运行 =cargo check --no-default-features=，=runtime= 另测；LSP 协议及真实回收见 =tools-provider= 的 =lsp= 集成测试，CPU 基线、release 冻结、采样并发和出生身份见外围 =resources::session= 单元测试，最终用隔离本地服务验证 LSP 跨 Run 复用与应用关闭后的进程回收。
+- 配置验证覆盖 JSONC 严格解析与 Config/Catalog/Reader/Schema 同源，wire 验证覆盖 =typed_protocol= 与 =page_wire=。
+
 所有入口以实际执行结果作为验收依据，构建由主线程按共享 target 与统一锁协调。
-
-专题文档继续位于 =doc/agent/=、=doc/app/= 和 =doc/tui/=。
-包名及源码位置按本页与仓库地图定位，公开协议身份以源码宏声明为准。
+专题文档继续位于 =doc/agent/=、=doc/app/= 和 =doc/tui/=，公开协议身份以源码宏声明为准。

@@ -2,9 +2,9 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增-provider-或-adapter
 :END:
-读者：准备接入新供应商、增加模型，或实现新的模型协议 Adapter 的人。
-前置：[[file:../app/PROVIDERS.org][Provider 指南]]、[[file:../overview/ARCHITECTURE.org][ARCHITECTURE]]、
-=packages/run-controller/src/components/adapter.rs=、=packages/model/AGENTS.md=。
+- *读者*：准备接入新模型供应商、增加模型配置，或实现自定义模型协议 Adapter 的开发者。
+- *前置知识*：了解 [[file:../app/PROVIDERS.org][Provider 指南]]、[[file:../overview/ARCHITECTURE.org][ARCHITECTURE.org]]、=packages/run-controller/src/components/adapter.rs= 与 =packages/model/AGENTS.md=。
+- *读完能做什么*：判断接入只需要配置还是需要新 Adapter，编写严格 JSONC Provider 配置，或实现带 =Descriptor= 与流式事件映射的 Adapter 组件并完成回环测试。
 
 ** 1. 先判断范围
 :PROPERTIES:
@@ -63,7 +63,7 @@
 4. 用 =magumu models list=、=magumu models discover --provider NAME= 检查目录。
 5. 启动后用 =/model primary/fast= 选择。
 
-新增 Provider 不会覆盖同名配置或自动切换 agent。
+新增 Provider 时保留同名已有配置，并维持当前 agent 所选模型不变。
 
 ** 3. 实现 Adapter
 :PROPERTIES:
@@ -72,9 +72,15 @@
 会话模型 DTO 与 wire 投影归 =magumu_session_api=；受管 Adapter 工厂接线位于
 =packages/run-controller/src/components/adapter.rs=。模型服务、HTTP、计算与网络记录归
 =magumu_model=，设置唯一声明位于 =packages/model/src/settings/=。
-下表描述现有应用 Adapter 合同，=api.*= 身份保持原样。
 
-Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 Adapter 使用 v8。需要实现：
+一次生成请求的数据流如下：
+
+1. 宿主在装配或重载时调用 =describe()= 获取能力与参数 Schema，校验配置。
+2. 发起请求前，控制器调用 =open(OpenRequest)= 创建受管 =api.model_client/v6= 实例。
+3. =agent::Loop= 通过 =generate(ModelRequest, observer)= 推送请求，Adapter 将供应商响应逐帧转换为 =ModelEvent= 推入 =observer=。
+4. 同步计数请求经 =tokens(TokenInput)= 直接返回 token 估算，无需打开 HTTP 连接。
+
+Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 Adapter 使用 v8。需要实现四个方法：
 
 | 方法                               | 责任                                      |
 |------------------------------------+-------------------------------------------|
@@ -83,10 +89,45 @@ Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 
 | =generate(ModelRequest, observer)= | 把供应商事件映射为统一 =ModelEvent=       |
 | =tokens(TokenInput)=               | 返回精确或保守的 token 数                 |
 
+最小 Adapter 工厂骨架（基于 =packages/run-controller/src/components/adapter.rs=）：
+
+#+begin_src rust
+use composition_compat::{
+    GuestContext, ObjectRef, Result as CompatResult, component_interface,
+};
+use magumu_run_controller::components::adapter::{
+    ADAPTER_PROTOCOL_MAJOR, ApiModelService, Descriptor, OpenRequest,
+};
+use magumu_session_api::Result;
+
+pub struct CustomAdapterFactory;
+
+#[component_interface(
+    namespace = "api",
+    name = "adapter_template",
+    version = 8
+)]
+impl CustomAdapterFactory {
+    /// 返回能力及严格参数 Schema，不发起网络请求
+    pub fn describe(&self) -> CompatResult<Descriptor> {
+        Ok(custom_descriptor())
+    }
+
+    /// 校验 OpenRequest 并在调用者作用域导出受管模型客户端
+    pub async fn open(
+        &self,
+        caller: GuestContext,
+        request: OpenRequest,
+    ) -> CompatResult<Result<ObjectRef<ApiModelService>>> {
+        let _ = (caller, request, ADAPTER_PROTOCOL_MAJOR);
+        todo!("构建 Backend 并通过 ExportObject 导出 ApiModelService")
+    }
+}
+#+end_src
+
 =Descriptor= 包含：
 
-- =capabilities=：=input=（当前必须包含 text）、=tools=、=token_count=
-  （=Conservative= 或 =Exact=）、=authentication=、可选 =thinking=。
+- =capabilities=：=input=（当前必须包含 text）、=tools=、=token_count=（=Conservative= 或 =Exact=）、=authentication=、可选 =thinking=。
 - =options=：Provider =options= 的 Draft-07 Schema。
 - =parameters=：Model =parameters= 的 Draft-07 Schema。
 
@@ -95,13 +136,13 @@ Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 
 组件旁提供 =adapter_options_schema= 与 =model_parameters_schema=，
 两者成对出现并与 =describe()= 完全一致。
 
-事件映射：
+事件映射规则：
 
 - =Text=、=Call=、=Usage=、=UsageDetails=、=End=、=Finished=。
 - 错误使用 =ModelHttp=（status/code/message/retry_after_ms）、
   =ModelTransport=（phase）、=ModelTimeout=（阶段与毫秒）。
-- 发布任一模型事件后冻结重放；中途断流明确失败，不拼接第二次回答。
-- 请求结束释放事件发送权，不依赖 GC。
+- 发布任一模型事件后冻结重放；中途断流明确失败，保持单次回答语义。
+- 请求结束时显式释放事件发送权。
 
 ** 4. 组件清单
 :PROPERTIES:
@@ -117,9 +158,9 @@ Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 
 }
 #+end_src
 
-- =target.kind=adapter= 使用 Adapter 目标；=version= 是 Adapter 契约主版本，省略时取 8；原生模块用 =backend=native=。
+- =target.kind=adapter= 使用 Adapter 目标；=version= 是 Adapter 契约主版本，省略时取 8；原生模块用 =backend=native=（编译方式见 [[file:ADD_NATIVE_MODULE.org][ADD_NATIVE_MODULE.org]]）。
 - 宿主加载时预声明契约，Lua 可用 =ctx:describe= 发现。
-- 原始 Adapter 工厂只供可信宿主装配 Provider；普通模块不能通过 =requires= 取得。
+- 原始 Adapter 工厂只供可信宿主装配 Provider，普通模块通过受管模型服务发起调用。
 - 运行中加载用 =/component load=，再 =/provider load=；候选先验证
   =describe/open= 和现有模型契约，成功后才撤下旧实现。
 
@@ -127,10 +168,9 @@ Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 
 :PROPERTIES:
 :CUSTOM_ID: 凭据与安全
 :END:
-- 凭据只向获授 Provider 配置的 Adapter 开放，不进入公开目录或日志。
-- 日志和错误按最长优先脱敏；不要在 Adapter 内另建日志出口。
-- Adapter 属于可信组件；进程内原生模块按可信代码处理。
-- 不把任意环境变量和任意端点的组合暴露给普通扩展。
+- 凭据只向获授 Provider 配置的 Adapter 开放，保留在运行时受管上下文中，不写入公开目录。
+- 日志和错误出口按最长优先脱敏，Adapter 复用宿主审计与日志通道。
+- Adapter 属于可信组件；进程内原生模块按可信代码处理，环境变量与端点由受管配置边界控制。
 
 ** 6. 测试
 :PROPERTIES:
@@ -158,10 +198,10 @@ python3 packages/app/tests/pty_components.py
 :CUSTOM_ID: 同步文档
 :END:
 - Provider 字段与行为：[[file:../app/PROVIDERS.org][doc/app/PROVIDERS.org]]
-- 模型目录：[[file:../app/MODELS.org][doc/app/MODELS.org]]、[[file:../app/MODEL_DISCOVERY.org][MODEL_DISCOVERY]]
+- 模型目录：[[file:../app/MODELS.org][doc/app/MODELS.org]]、[[file:../app/MODEL_DISCOVERY.org][MODEL_DISCOVERY.org]]
 - 提示词与缓存：[[file:../app/MODEL_PROMPTS.org][doc/app/MODEL_PROMPTS.org]]
-- 新增配置字段：[[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD]]
-- 协议版本变化：[[file:EVOLVE_PROTOCOL.org][EVOLVE_PROTOCOL]]
+- 新增配置字段：[[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD.org]]
+- 协议版本变化：[[file:EVOLVE_PROTOCOL.org][EVOLVE_PROTOCOL.org]]
 
 ** 8. 清单
 :PROPERTIES:

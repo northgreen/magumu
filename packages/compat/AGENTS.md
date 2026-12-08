@@ -57,7 +57,7 @@ LocalBackend使用Object::export_descriptor；其他后端默认沿原publish流
   保持排序、数值种类及原错误次序；字节错误等待全树数据检查完成后返回。
 - `path.rs`：原平台路径的无损值与转换，保留 `agent.path/v1` 名义身份；Unix 字节及 Windows UTF-16 分别传递，外平台表示明确拒绝。文件访问与授权由消费侧拥有；属性测试见 `tests/path_wire.rs`
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
-- `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
+- `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流，保持语言无关
 - `language.rs`：开放Backend的describe/prepare与编译工厂instantiate契约、严格能力/执行限制及业务代次包装；language生成的对象/回调绑定业务owner，不能以运行时owner寿命延长业务调用权限
 - `language/types.rs`：语言v2稳定DTO；Description以Capability集合及OptionsSchema
   声明能力，Prepare.options是Data且要求Map根节点，Instantiate.kernel显式委托内核、
@@ -104,7 +104,7 @@ BindingId 数值不是全局唯一标识或权限令牌。
 继续登记成功副作用的逆操作。关闭与入口票据受理共享同步线性点。
 
 所有本地操作与逆操作通过 spawn_local 执行，分发器借用在执行前释放。
-禁止跨脚本 await 持有 RefCell 借用，禁止为语言对象伪造 Send。
+禁止跨脚本 await 持有 RefCell 借用，也禁止为语言对象伪造 Send。
 Runtime 协调器留在创建它的 LocalSet；各 worker 的本地注册表留在各自域。
 活对象保持原线程亲和；改变位置须重建或替换组件。
 
@@ -119,7 +119,7 @@ Drop 仅保全代码映像，显式 close 才能确认回收。
 
 只有内核接管的操作可以直接调用端点。使用 GuestContext::invoke/call 保证取消安全的逆操作登记。资源获取后输出转换失败，必须用保留逆操作的 Effect::failed，不能直接返回 Err 丢失清理责任
 
-服务处理器接收调用者 Context，句柄调用代表显式能力委托。接口名是版本化名义契约，不是结构模式；动态名称映射到唯一内核键，不泄漏静态字符串
+服务处理器接收调用者 Context，句柄调用代表显式能力委托。接口名为版本化名义契约；动态名称映射到唯一内核键，不泄漏静态字符串
 
 对象接口通过declare_contract/provide_object/require_object共享一个服务槽。
 完整契约指纹用于注册和类型化引用匹配，不能用Rust TypeId跨语言或跨动态库判断身份。
@@ -135,7 +135,7 @@ Kernel只授予受管能力，不暴露全局Runtime管理员权限；子组件r
 
 ForeignActivation读取continue分支后保存下一Endpoint并返回Step::Continue，不能在单一步骤中循环所有guest阶段。每阶段逆操作仍经Context.invoke记账。原生动态加载在compat-native，验收必须固定宿主hash后才编译模块，不能以预绑定脚本示例替代
 
-导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，不是钉住调用者。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
+导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，独立于调用者生命周期。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
 
 运行 `cargo test -p composition_compat` 和工作区 Clippy。先 shutdown 运行时，再 executor.close。close 必须拒绝待执行或失败逆操作，不能仅因丢弃可调用引用就宣称资源已清理
 

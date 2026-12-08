@@ -1,114 +1,152 @@
-* TUI结构化协议
+* TUI 结构化协议
 :PROPERTIES:
-:CUSTOM_ID: tui结构化协议
+:CUSTOM_ID: tui-结构化协议
 :END:
-固定业务接口使用=ComponentValue=直接传递Record/Variant/List/Map，契约主版本按方法及返回能力独立演进，见下表。同进程调用不构造JSON封包；原生动态库由compat-native统一编码二进制ABI，不传Rust内存布局
 
-** 接口与返回值
+- *读者*：需要调用 TUI 受管能力接口、编写跨语言（Rust/Lua/原生动态库）扩展，或维护桌面/窗口/组件契约的开发者。
+- *前置知识*：了解组合内核（=core=）的组件模型、=ComponentValue= 数据表示以及异步调用租约。
+- *读完能做什么*：能够查阅 TUI 全量受管接口与版本归属，理解组件调用时序、桌面/窗口快照结构，以及边界层校验规则。
+
+** 是什么与解决什么问题
 :PROPERTIES:
-:CUSTOM_ID: 接口与返回值
+:CUSTOM_ID: 是什么与解决什么问题
 :END:
-| 接口                                   | 结构化方法                                                                                                                        |
-|----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------|
-| =ui.input/v2=                          | =dispatch(InputAction) -> Result<InputReply, AgentError>=                                                                         |
-| =ui.desktop_control/v2=                | dispatch、布局快照、定向命令；commands_changed直接接名称和代次                                                                    |
-| =ui.agent_bridge/v2=                   | Command、Snapshot、Event直接沿agent类型化接口传递                                                                                 |
-| =ui.desktop/v3=                        | attach返回=ui.buffer/v3=能力，detach保留原清理责任                                                                                |
-| =ui.buffer/v3=                         | document接Document、keymap接Config；update/edit仍是实际文本                                                                       |
-| =ui.window/v3=                         | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit；options/set_options读写WindowOptions |
-| =ui.surface/v2=                        | commit接Batch，返回新树revision                                                                                                   |
-| =ui.image_import/v1=                   | present接自有Buffer键、expected revision、编码bytes和来源标签；返回新revision与agent.image_ref                                    |
-| =ui.actions/v3=                        | register接Descriptor v3；snapshot返回描述列表                                                                                     |
-| =ui.action_handler/v2=                 | invoke接Invocation，返回有界提示文本                                                                                              |
-| =ui.commands/v3=                       | register/register_completed原子登记SlashCommand.syntax、handler与可选Completer；complete只返回当前参数的值；snapshot返回命令列表  |
-| =ui.command_control/v3=                | 注册可信命令及自有Completer，execute接Invocation并返回Result<Execution, AgentError>                                               |
-| =ui.command_handler/v2=                | invoke接Invocation并返回Result<Execution, AgentError>                                                                             |
-| =ui.keymaps/v2=                        | snapshot返回Config，用户文件为严格无版本JSON                                                                                      |
-| =ui.editor/v2=                         | key接EditorRequest，返回Result<EditorReply, AgentError>                                                                           |
-| =ui.completion/v3=                     | filter接包含v3命令描述的Request，只返回原目录内的Choice引用                                                                       |
-| =ui.content_类别/v2=                   | project接ContentRequest和只读ContentSource，返回Option                                                                            |
-| =ui.content_source/v2=                 | read接Read，返回Result<ReadReply, AgentError>                                                                                     |
-| =ui.highlights/v2=                     | declare接Vec；snapshot返回声明及未赋值组                                                                                          |
-| =ui.theme/v2=                          | snapshot返回ThemeSnapshot                                                                                                         |
-| =ui.theme_control/v2=                  | replace接expected revision和Theme                                                                                                 |
-| =ui.theme_provider/v2=                 | snapshot直接返回Theme                                                                                                             |
-| =ui.theme_control/v3=                  | list/snapshot返回描述；select/configure/reload返回Result<u64, ThemeFailure>，可信管理能力                                         |
-| =ui.theme_provider/v3=                 | revision返回u64，snapshot返回ProviderSnapshot（revision与Theme）                                                                  |
-| =ui.theme_registry/v1=                 | portable注册门面；register(name, Theme)返回CallEffect<()>，list返回frappe与当前有效注册名称                                       |
-| =ui.theme_definitions/v1=              | portable静态模块导出；themes返回Vec，同时作为官方主题装配身份                                                                     |
-| =ui.tool_presenters/v2=                | register接Registration、只读工具绑定和展示器能力                                                                                  |
-| =ui.tool_presenter/v2=                 | project接Request，直接返回Document                                                                                                |
-| =ui.tool_binding_名称十六进制_代次/v2= | describe直接返回ToolSpec，无execute能力                                                                                           |
 
-表中Result是业务结果；生成客户端仍在外层返回=composition_compat::Result=表示契约、解码、失活和调用关闭等桥接错误。注册方法继续返回TypedEffect，输出失败不能丢失撤销回执
+TUI 结构化协议是 =magumu_tui= 与内部业务域、Lua 脚本及原生动态模块之间的强类型通信契约。所有固定业务接口直接通过 =ComponentValue= 传递名义 =Record=、=Variant=、=List= 与 =Map=：同进程调用直接传递拥有型 DTO，原生动态库由 =compat-native= 统一编码为二进制 ABI，省去中间 JSON 封包与字符串解析，并使各接口主版本能够独立演进。
 
-=ui.terminal/v2=增加受管剪贴板写入及鼠标捕获切换，接口指纹随方法集升级。
-=ui.workspace/v1=、=ui.providers/v1=和=ui.builtin_commands/v1=保持原形状。
-这些内部接口版本与无版本用户配置、动作公开version、ABI_VERSION各自独立。
-
-** DTO与开放数据
+** 组件角色与最小交互时序
 :PROPERTIES:
-:CUSTOM_ID: dto与开放数据
+:CUSTOM_ID: 组件角色与最小交互时序
 :END:
-=ui.action.descriptor/v3=增加面向用户的name与scope（global/window/agent），
-稳定id、公开version和参数Shape继续校验。=ui.action_handler/v2=的invoke
-输入仍为原Invocation；返回有界提示文本。目录版本与handler方法版本独立演进。
-全局Action面板只筛选global范围，Action失败进入统一通知。
-Window的显式buffer tabs与逐内容视口归原Window管理；隐藏页签也计入Buffer引用，
-切换保存合法选择并清除拖动捕获，关闭最后一个终端引用由宿主等待会话回收。
 
-桌面快照使用 =ui.desktop.snapshot/v3=、=ui.window.snapshot/v3= 和
-=ui.tab.snapshot/v3=。WindowSnapshot.tabs 列出全部布局引用，空数组表示未挂载；
-buffers 列出当前及后台内容引用，buffer 标识当前内容。TabSnapshot.windows 中的
-=ui.tab.window_snapshot/v1= 保存 Window 身份和本页 floating，focused 保存本页
-焦点；桌面 active 与 focused 表示活动布局和当前合法焦点。共享 Window 的内容
-绑定与逐 Buffer 视图跨 Tab 共享，布局形态和成员归对应 Tab。
+在运行期，=DesktopSession= 充当界面对象模型与 =core= 能力网络之间的协调者。扩展组件通过 =core= 租约取得受管接口句柄，向指定 =Buffer= 提交内容或注册动作，随后由宿主在准备与绘制阶段消费已提交的拥有型数据：
 
-=ui.window.options/v1=含必填bool字段border/title/separator和
-=ui.window.backdrop/v1=枚举None/Dim。options/set_options仅操作原Window，
-保留Authority、owner与Buffer绑定校验。border开启占四周一格；关闭时title
-开启占首行；正文统一由Window::content_rect计算。separator只作用平铺树，
-两侧均启用时占一格，Backdrop只合成本帧低层单元格，不获得模态输入权限
+#+begin_src text
+扩展组件                          core 租约 / DesktopSession                  Buffer / Scene
+   |                                        |                                       |
+   |-- ui.desktop/v3.attach(key, title) --->|                                       |
+   |<-- 返回 ui.buffer/v3 能力句柄 ---------|                                       |
+   |                                        |                                       |
+   |-- ui.highlights/v2.declare(decls) ---->| (记录组件声明回执)                    |
+   |-- ui.buffer/v3.document(rev, doc) ---->| (校验 owner、revision 与语义组) ----->| 更新内容并推进 revision
+   |                                        |                                       |
+   |   [或者使用保留式显示树]               |                                       |
+   |-- buffer.surface() ------------------->|                                       |
+   |-- ui.surface/v2.commit(batch) -------->| (校验树拓扑与动作注册) -------------->| 原子提交新树 revision
+#+end_src
 
-Window返回能力升级为v3，返回Window的Buffer和返回Buffer的Desktop一并升级v3；
-其余未变化DTO（Viewport、FloatPlacement等）保留各自v2稳定身份。
-旧v2接口名没有兼容别名。宿主指令页通过受管接口读取当前Agent冻结的来源清单，
-指令快照由宿主在Agent启动时准备。检视保持只读；更新指令通过启动新Agent生效。
-application命名空间沿用已有管理权限限制
-
-DTO均声明显式稳定名义身份，例如=ui.document/v2=、=ui.scene.batch/v2=、=ui.input.action/v2=，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
-
-ThemeSettings/ThemeStatus/ColorMode使用独立稳定v1 DTO身份；ThemeDefinition为ui.theme.definition/v1，含name与完整拥有型Theme。ThemeSettings默认frappe；ui.theme_registry/v1与受限ui.theme_control/v3共享Appearance中的注册表，UI列表、补全与选择读取这一权威。ui.theme_definitions/v1承担静态定义导出与装配身份。两代provider快照保留，ProviderSnapshot使用ui.theme.provider_snapshot/v3，provider模式并存时优先v3。完整覆盖/刷新/授权规则见[[file:THEMES.org][THEMES.org]]。DocumentStyle的foreground/background仅保留空协议槽，任何非空值在文档校验拒绝；原生旧适配只转换为语义用途组
-
-Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有独立协议枚举。Unicode键以有效码点传递；修饰键与锁定状态使用具名布尔字段，不传第三方位标记布局。框架ID和几何类型有稳定的名义协议；usize在边界按受范围检查的u64转换。编辑器工作区使用agent的无损PathValue
-
-动作参数、键位args与节点arguments使用不携带能力的严格JSON数据树子集，直接递归映射到Data/Value。精确整数与有限浮点、64层深度限制保留，Object/Handle/Record/Variant不能冒充开放参数，Bytes不隐式转数组。固定字段不会降为开放Map，参数Schema仍逐调用验证
-
-Read.section为Agents/Tasks/Inbox/Messages/Run枚举；ReadReply具有对应结构化分支。先分页再转换，单次结果保持8MiB预算。ContentRequest带BufferKind和可选ToolRef，详情绑定固定run/call，不把它们藏在query字符串
-
-** 生命周期与快路径
+** 设计与协议细节
 :PROPERTIES:
-:CUSTOM_ID: 生命周期与快路径
+:CUSTOM_ID: 设计与协议细节
 :END:
-主题注册经宿主调用通道取得active_context并pin活跃调用者，完整编译通过后登记独立token，CallEffect撤销回执由宿主绑定调用组件生命周期。官方theme-module初始化注册latte/mocha/macchiato/legacy，frappe/provider为保留名。初始化失败或组件退役回收原回执；撤销按原token匹配。当前注册主题退役时保留overrides和color_mode，编译宿主frappe并复核token/revision，再原子撤销与提交回退；并发版本变化重新观察当前状态。普通选择与configure同样在编译后复核注册token和expected revision，CAS冲突返回RevisionConflict。
 
-ImageImport与Desktop共享代码owner及候选发布屏障，普通组件须显式获得该能力。
-present只接受自身编码字节，没有按引用/路径读取Store的入口；导入在计算池执行，
-提交前重新pin原owner并复核Buffer版本。内部NativeBlock才可携带可信图片引用，
-公开Document、Scene、Surface与ToolPresenter固定shape保持原主版本。
-
-Authority、代码owner、原签发者、Buffer/Window/Scene身份与revision检查不变。节点动作还固定原handler和公开版本，后台准备后再次复核，不能把迟到调用重定向给同名新提供者
-
-公共命令处理器只允许Execution::Notice；伪造Execution::Builtin会被拒绝，提示文本即使长得像命令JSON也只是文本
-
-内置内容仍通过原core租约与一次性NativeSlot交付拥有型文档，不把每次滚动改为整份Document转换。只有真实槽中取得原owner的原生结果时，project的None才有效；外部提供者必须返回Some(Document)，不能伪造空交付。换主题只paint，保留解析和布局缓存
-
-** 保留JSON的用途
+*** 分类接口清单
 :PROPERTIES:
-:CUSTOM_ID: 保留json的用途
+:CUSTOM_ID: 分类接口清单
 :END:
-- 用户配置文件、角色与工具定义文件
 
-通用契约自省也直接返回结构化 Contract；Lua 的 describe/object 交换带类型标记的表，不再把契约编码成 JSON 字符串。显式 json_encode/json_decode 仅用于组件主动处理外部 JSON 数据 - 用户可见的=/keymap=定义、授权与提示词检查页 - 工具详情附加的完整RAW记录、未知工具的最终预览 - 外部格式与载荷计数一致性测试
+下表中的 =Result= 均指业务领域结果；生成的客户端外层统一返回 =composition_compat::Result=，用于表达契约不匹配、解码失败、组件失活与调用关闭等桥接错误。注册类接口返回 =TypedEffect=，用于绑定并保存撤销回执。
 
-这些展示和文件边界不作为组件请求/响应的载体。验证运行=cargo test -p magumu_tui=；真实终端与app组件示例由应用宿主在相同v2契约上验收
+**** 1. 桌面、窗口、输入与终端控制
+:PROPERTIES:
+:CUSTOM_ID: 桌面窗口输入与终端控制
+:END:
+
+| 接口 | 方法与输入输出说明 |
+|---|---|
+| =ui.input/v2= | =dispatch(InputAction) -> Result<InputReply, AgentError>=，派发键盘或宿主输入动作并返回处理结果。 |
+| =ui.desktop_control/v2= | 接收 =dispatch=、布局快照请求与定向命令；=commands_changed= 直接接收命令名称列表与代次。 |
+| =ui.agent_bridge/v2= | 沿 agent 类型化接口直接传递 =Command=、=Snapshot= 与 =Event=。 |
+| =ui.desktop/v3= | =attach= 创建或绑定内容并返回 =ui.buffer/v3= 能力句柄；=detach= 释放绑定并保留清理责任。 |
+| =ui.buffer/v3= | =document= 接收 =Document=（见 [[file:DOCUMENT.org][DOCUMENT.org]]），=keymap= 接收局部 =Config=，=update=/=edit= 接收纯文本更新。 |
+| =ui.window/v3= | =viewport= 返回 =Viewport=；=float=、=set_viewport=、=split= 分别接收 =FloatPlacement=、=Viewport= 与 =WindowSplit=；=options=/=set_options= 读写 =WindowOptions=。 |
+| =ui.terminal/v2= | 提供受管终端能力，新增受管剪贴板 OSC52 写入与鼠标捕获切换方法（接口指纹随方法集升级）。 |
+| =ui.clipboard/v1= | =write_text= / =read_text= 读写平台 UTF-8 文本，见 [[file:CLIPBOARD.org][CLIPBOARD.org]]。 |
+| =ui.workspace/v1= | 维持既有工作区管理接口形状，负责默认工作区视图与切换。 |
+
+**** 2. 动作、命令、键位与补全
+:PROPERTIES:
+:CUSTOM_ID: 动作命令键位与补全
+:END:
+
+| 接口 | 方法与输入输出说明 |
+|---|---|
+| =ui.actions/v3= | =register= 接收 =ui.action.descriptor/v3= 与处理器能力；=snapshot= 返回当前动作描述列表。 |
+| =ui.action_handler/v2= | =invoke= 接收 =Invocation=，返回有界提示文本。 |
+| =ui.commands/v3= | =register= / =register_completed= 原子登记 =SlashCommand.syntax=、handler 与可选补全器；=snapshot= 返回命令列表。 |
+| =ui.command_control/v3= | 可信控制门面，用于注册内置命令及自有补全器，=execute= 接收 =Invocation= 并返回 =Result<Execution, AgentError>=。 |
+| =ui.command_handler/v2= | =invoke= 接收 =Invocation= 并返回 =Result<Execution, AgentError>=。 |
+| =ui.argument_completer/v1= | =complete= 接收当前参数身份与前缀，返回 =Result<Vec<CompleteValue>>=。 |
+| =ui.keymaps/v2= | =snapshot= 返回当前合并后的 =Config=（用户配置文件为严格无版本 JSONC）。 |
+| =ui.editor/v2= | =key= 接收规范按键事件 =EditorRequest=，返回 =Result<EditorReply, AgentError>=。 |
+| =ui.completion/v3= | =filter= 接收包含 v3 命令描述的 =Request=，返回原目录内的 =Choice= 引用列表。 |
+| =ui.builtin_commands/v1= | 维持既有内置命令目录接口形状。 |
+
+**** 3. 显示树、主题、内容投影与工具展示
+:PROPERTIES:
+:CUSTOM_ID: 显示树主题内容投影与工具展示
+:END:
+
+| 接口 | 方法与输入输出说明 |
+|---|---|
+| =ui.surface/v2= | =commit= 接收显示树 =Batch=，校验后原子提交并返回新树 =revision=。 |
+| =ui.image_import/v1= | =present= 接收自有 =Buffer= 键、=expected_revision=、编码字节与来源标签，返回新 =revision= 与 =agent.image_ref=。 |
+| =ui.content_<kind>/v2= | 按 =BufferKind= 区分的投影接口（如 =ui.content_conversation/v2=、=ui.content_tasks/v2=、=ui.content_palette/v2=）；=project= 接收 =ContentRequest= 与只读 =ContentSource=，返回 =Option=。 |
+| =ui.content_source/v2= | =read= 接收 =Read= 请求，返回 =Result<ReadReply, AgentError>=。 |
+| =ui.highlights/v2= | =declare= 接收语义高亮声明列表；=snapshot= 返回已声明列表及未赋值组。 |
+| =ui.theme/v2= | =snapshot= 返回只读 =ThemeSnapshot=（当前有效主题与 =revision=）。 |
+| =ui.theme_control/v2= | 可信原生替换接口，=replace= 接收 =expected_revision= 与 =Theme=。 |
+| =ui.theme_control/v3= | 可信结构化主题管理接口；=list=/=snapshot= 返回描述信息，=select=/=configure=/=reload= 返回 =Result<u64, ThemeFailure>=。 |
+| =ui.theme_provider/v2= | =snapshot= 直接返回实时 =Theme=。 |
+| =ui.theme_provider/v3= | =revision= 返回轻量 =u64= 版本号，=snapshot= 返回 =ProviderSnapshot=（=revision= 与 =Theme=）。 |
+| =ui.theme_registry/v1= | 跨语言主题注册门面；=register(name, Theme)= 返回 =CallEffect<()>=，=list= 返回 =frappe= 及当前有效注册名。 |
+| =ui.theme_definitions/v1= | 静态模块导出接口；=themes= 返回主题定义列表并标识官方主题装配身份。 |
+| =ui.tool_presenters/v2= | =register= 接收 =Registration=、只读工具绑定与展示器对象能力。 |
+| =ui.tool_presenter/v2= | =project= 接收 =Request=，直接返回 =Document=。 |
+| =ui.tool_binding_<名称十六进制>_<代次>/v2= | 精确绑定单个工具的只读接口，=describe= 直接返回 =ToolSpec=。 |
+| =ui.diagram_renderer/v1= | =render= 接收 =Request= 并返回结构化文本图 =Reply=，见 [[file:MERMAID.org][MERMAID.org]]。 |
+| =ui.providers/v1= | 维持既有提供者枚举接口形状。 |
+| =ui.notify/v1= | 接收强类型 =level= 与 =text=，向统一消息气泡及历史列表发送通知。 |
+
+内部接口版本号与无版本用户配置文件、动作公开 =version= 以及 =ABI_VERSION= 各自独立演进。
+
+*** 桌面、窗口与 Tab 快照结构
+:PROPERTIES:
+:CUSTOM_ID: 桌面窗口与-tab-快照结构
+:END:
+
+桌面状态快照由 =ui.desktop.snapshot/v3=、=ui.window.snapshot/v3= 与 =ui.tab.snapshot/v3= 组成，清晰区分“内容绑定”与“布局挂载”：
+
+- *=WindowSnapshot=（=ui.window.snapshot/v3=）*：
+  - =tabs=：列出该 =Window= 被挂载到的全部布局引用；为空数组时表示处于未挂载但仍保留内容的后台状态。
+  - =buffers=：列出该 =Window= 持有的全部内容页签（含当前可见与后台切换页签），所有页签均计入 =Buffer= 引用计数。
+  - =buffer=：标识该 =Window= 当前正在展示的 =Buffer= 身份。
+  - *视觉选项（=ui.window.options/v1=）*：包含必填布尔字段 =border=、=title=、=separator= 以及 =ui.window.backdrop/v1=（=None= 或 =Dim=）。开启 =border= 占用四周一格；关闭 =border= 且开启 =title= 时标题占用首行；正文区域统一由 =Window::content_rect= 计算；=separator= 在相邻平铺窗口均启用时占用一格分隔；=Backdrop= 仅在当前帧合成底层单元格暗化。
+- *=TabSnapshot=（=ui.tab.snapshot/v3=）*：
+  - =windows=（成员类型为 =ui.tab.window_snapshot/v1=）：记录该 Tab 内每个窗口的 =Window= 身份及本页的 =floating= 布局状态。
+  - =focused=：记录本 Tab 内的当前焦点窗口。
+- *跨 Tab 共享语义*：同一 =Window= 跨 Tab 挂载时，其内容绑定与逐 =Buffer= 视图状态（视口、选区、光标）全局共享；布局形态与焦点归属各自所在的 Tab。桌面层的 =active= 与 =focused= 分别指向当前活动 Tab 及当前合法焦点窗口。
+
+*** 版本演进与边界校验
+:PROPERTIES:
+:CUSTOM_ID: 版本演进与边界校验
+:END:
+
+- *返回能力同步升级*：返回 =Window= 的 =Buffer= 接口与返回 =Buffer= 的 =Desktop= 接口随 =Window= 能力一并升级至 =v3=；未发生形状变化的辅助 DTO（如 =Viewport=、=FloatPlacement=）沿用既有 =v2= 稳定身份。旧 =v2= 接口仅保留给内部固定测试夹具或与独立 =v3= 同等能力对齐的内部模块。
+- *动作与命令隔离*：=ui.action.descriptor/v3= 新增面向用户的 =name= 与 =scope=（=global=/=window=/=agent=），=ui.action_handler/v2= 的 =invoke= 保持原 =Invocation= 输入。全局 Action 面板仅筛选 =global= 动作。公共命令处理器仅返回 =Execution::Notice=，系统文本提示按纯文本处理；只有通过受限 =ui.command_control/v3= 注册的内置处理器可返回 =Execution::Builtin= 业务操作。
+- *身份与所有权复核*：所有调用与后台投影提交前均复核 =Authority=、代码 =owner=、原签发者、=Buffer=/=Window=/=Scene= 身份及 =revision=；节点点击动作额外锁定原 handler 与公开版本。图片引用仅通过 =NativeBlock= 在可信路径携带，外部扩展通过 =ui.image_import/v1= 向自有 =Buffer= 提交编码字节并核对 =expected_revision=。
+- *原生槽交付规则*：内置内容通过 =core= 租约与一次性 =NativeSlot= 交付拥有型文档，避免每次滚动转换整份 =Document=。=ui.content_<kind>/v2.project= 返回 =None= 仅在已从真实槽取得同 =owner= 原生结果时生效；外部内容提供者必须明确返回 =Some(Document)=。
+
+*** 保留 JSON 的用途边界
+:PROPERTIES:
+:CUSTOM_ID: 保留-json-的用途边界
+:END:
+
+组件间请求与响应统一使用结构化 =ComponentValue=，通用契约自省直接返回结构化 =Contract=（Lua 的 =describe=/=object= 直接交换带类型标记的表）。显式 JSON 仅保留于以下边界：
+
+- 用户配置文件（严格无版本 JSONC）、角色定义与工具定义文件。
+- 面向用户的只读检视页面（如 =/keymap= 定义、授权与提示词快照页）。
+- 工具详情页（F5）附加的完整 RAW 记录以及未知工具的最终 JSON 预览。
+- 外部格式解析与载荷计数一致性测试。
+
+验证入口为 =cargo test -p magumu_tui=，应用级真实终端与组件示例由应用宿主在相同契约上完成验收。

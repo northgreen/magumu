@@ -80,8 +80,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 清单使用 `backend=native`、`backend_version=1` 和
 `target.kind=assembly`，外层 `path` 指向平台动态库。
 Manager 核对完整 `ComponentModule/v1` 工厂及冻结的
-`definition/inputs`；`rust-component` 只是工厂描述中的部署标识，
-不是需要预装的语言 Backend。普通 `service` 目标不能代替完整组件工厂
+`definition/inputs`；`rust-component` 为工厂描述中的部署标识。普通 `service` 目标不能代替完整组件工厂
 
 普通 JSON 输入保持原数据语义；包含 Record、Variant、Bytes 或需要区分
 有符号／无符号整数时，使用严格 `$composition_input` version 1 封装。
@@ -102,7 +101,7 @@ Manager 核对完整 `ComponentModule/v1` 工厂及冻结的
 
 替换先在隔离realm激活完整候选，提交时检查graph revision与旧/新提供者epoch，单个core批次切换全部发现。命令、动作、展示器及Buffer绑定在提交前保留旧注册，失败不重新运行旧工厂。Buffer、Surface、扩展草稿、局部键位及候选窗口在私有UI草稿中初始化，旧画面保持可用；提交同步复核内容revision、原owner、窗口/焦点/视口和键位版本，再一次导入。用户在候选期间编辑或改变窗口会明确产生冲突，保留用户修改和旧提供者。初始化报错只丢弃候选UI，不误报UI已被修改；文件、网络等外部副作用仍须由组件自己的事务或清理契约处理
 
-Coordinator与Desktop替换的是控制门面，稳定状态仍由原单写者持有。候选须导出对应`composition.authority_<name>/v1`协议并使用宿主授予的`authority:<name>`连续性能力：quiesce/drain→export_state→validate_state/import_state→发现cutover→resume。状态通过结构化DTO和受管Object转交，不导出Rc或裸内存，不重建Session、Run、Buffer或工具事实；导入失败解除旧权威冻结，发现不切换。发现提交后resume失败明确报告PartialEffects，不假称已回滚
+Coordinator与Desktop替换的是控制门面，稳定状态仍由原单写者持有。候选须导出对应`composition.authority_<name>/v1`协议并使用宿主授予的`authority:<name>`连续性能力：quiesce/drain→export_state→validate_state/import_state→发现cutover→resume。状态通过结构化DTO和受管Object转交，不导出Rc或裸内存，也不重建Session、Run、Buffer或工具事实；导入失败解除旧权威冻结，发现不切换。发现提交后resume失败明确报告PartialEffects，不假称已回滚
 
 UI模块只在Desktop装配后加载，headless跳过UI项。替换保留草稿和已有窗口；卸载撤销注册并保留最后内容、标记离线。卸载不会自动恢复内置实现；需要重新加载所需服务
 
@@ -112,7 +111,7 @@ requires复用原服务槽，不复制状态。跨语言回调保留消费者资
 
 动态工具加载成功时已发布受管工具目录，不必先执行一次才能挂接展示组件。展示绑定只读，注册按实际ToolSpec代次；不同宿主运行的旧记录默认回退，不能凭相同数值generation复用新展示器
 
-所有扩展均为可信代码，目录隔离不是恶意脚本或原生代码的操作系统沙箱。清理失败保留Faulted和代码租约，不强制卸载
+所有扩展均为可信代码，目录隔离仅提供协作边界内的能力隔离。清理失败保留Faulted和代码租约，不强制卸载
 
 Backend发现入口和编译工厂分离：入口替换或卸载只影响新的源码准备，不会停止或重激活已有VM。显式重载业务脚本才创建新实例；旧代次仍被工厂/对象/逆操作持有时保留代码。加载依赖参与启动排序和循环检查，但不变成脚本的重激活依赖。Lua运行时示例清单的库后缀为Linux.so，其他平台需修改路径，详见[语言组件](../../language-lua/README.md)
 

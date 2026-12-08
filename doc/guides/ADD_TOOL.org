@@ -2,9 +2,9 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增工具
 :END:
-读者：准备给 agent 增加一个内置工具或动态工具的人。
-前置：[[file:../overview/ARCHITECTURE.org][ARCHITECTURE]] 的“模型与工具边界”、
-[[file:../app/TOOLS.org][工具参考]]、=packages/tools-provider/AGENTS.md=。
+- *读者*：准备为 Agent 增加内置 Rust 工具或动态组件工具的开发者。
+- *前置知识*：了解 [[file:../overview/ARCHITECTURE.org][ARCHITECTURE.org]] 的“模型与工具边界”、[[file:../app/TOOLS.org][工具参考]] 与 =packages/tools-provider/AGENTS.md=。
+- *读完能做什么*：定义 =ToolSpec= 与 JSON Schema、实现 =Tool= 异步执行逻辑、完成目录注册与角色白名单配置，并运行对应的单元测试与 PTY 回归。
 
 ** 1. 选择形态
 :PROPERTIES:
@@ -17,8 +17,12 @@
 
 两条路径共用同一套 =ToolSpec=、权限检查、工作区锁和调用记录。
 =ToolSpec= 与默认规则数据由 =magumu_tools_provider= 声明，规则求值和角色授权归
-=magumu_run_controller=。实现侧显式开启 tools-provider 的 =runtime= feature，
-跨组件调用使用受管 Executor/Factory 合同。
+=magumu_run_controller=。一次工具调用的数据流如下：
+
+1. =agent::Loop= 收到模型的 =ToolCall= 并确认助手事实后，经 =ToolExecutor= 提交调用。
+2. =run-controller= 复核角色白名单、实时权限、工作区路径锁与工具代次，通过后构造受限 =ToolContext=。
+3. =tools-provider=（开启 =runtime= feature）在目录边缘按 =ToolSpec.input= 校验参数，执行 =Tool::execute= 并返回 =ToolOutput=。
+4. =Loop= 按原调用顺序将结果配对写入 =ToolBatchCompleted= 事实，供下一轮模型上下文消费。
 
 ** 2. 定义 ToolSpec
 :PROPERTIES:

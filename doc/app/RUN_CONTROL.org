@@ -2,11 +2,55 @@
 :PROPERTIES:
 :CUSTOM_ID: 模型与运行控制2026
 :END:
+- *读者*：需要配置模型故障转移、推理等级、显式任务预算或内部子域的用户与开发者。
+- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 及 [[file:WORKFLOW.org][交互工作流]] 的基本配置与命令。
+- *读完能做什么*：理解运行控制的实体层级与显式任务状态流转，配置 =retry.failover= 与推理等级，并正确使用 =/task=、=task_complete=、=subagent= 与 =/btw=。
+
+** 核心概念与任务状态流转
+:PROPERTIES:
+:CUSTOM_ID: 核心概念与任务状态流转
+:END:
+运行时采用五层受管层级结构隔离会话状态与单次执行副作用：
+
+#+begin_src text
+Session（工作会话与持久化历史）
+  └─ Turn / Task（普通会话轮次 ConversationTurn 或显式任务 Task）
+       └─ Execution（任务执行记录与预算账本）
+            └─ Run（单次模型工具循环尝试，绑定唯一 lease）
+                 └─ Scope（core 组合内核的受管资源与取消作用域）
+#+end_src
+
+其中，显式 =Task= 的完整状态流转如下：
+
+- =Unassigned=（尚未指定执行 Agent）→ =Queued=（已分配，等待并发槽与工作区）→ =Running=（当前 Run 正在执行）。
+- 执行过程中可因人工交互进入 =AwaitingInput=，因依赖未就绪进入 =Blocked=，或因恢复未完成尝试进入 =Interrupted=。
+- 收到暂停指令后经 =Pausing= 排空旧 Run 并进入 =Paused=，可再次恢复为 =Queued= / =Running=；收到取消指令后经 =Cancelling= 排空并进入 =Cancelled=。
+- 执行完成后由模型调用 =task_complete= 进入 =AwaitingReview=，经可信用户 =Accept= 验收后进入终态 =Completed=；遇到不可恢复错误则进入 =Failed=。
+
 ** 超时故障转移与推理
 :PROPERTIES:
 :CUSTOM_ID: 超时故障转移与推理
 :END:
-Provider 的 =retry.failover= 是按顺序尝试的模型或 Provider 名称列表。
+Provider 的 =retry.failover= 是按顺序尝试的模型或 Provider 名称列表，例如：
+
+#+begin_src json
+{
+  "providers": [
+    {
+      "name": "primary",
+      "adapter": "openai-chat-completions",
+      "endpoint": "https://primary.example/v1/chat/completions",
+      "api_key_env": "PRIMARY_API_KEY",
+      "retry": {
+        "max_attempts": 2,
+        "failover": ["backup/fast", "secondary"]
+      },
+      "models": [{"name": "main", "model": "main-id", "context_length": 131072}]
+    }
+  ]
+}
+#+end_src
+
 完整模型名为 =provider/model=；Provider 名称展开为其模型声明顺序。
 配置拒绝空目标、重复目标、未知目标、循环及超过八次的转移链。
 原 Provider 的全部实际 attempt 都以阶段超时失败且尚未发布任何事件时，
@@ -66,7 +110,15 @@ FIFO插话。主Run结束时，剩余待发项按接受顺序转为普通轮次�
 超限返回 =TaskBudgetExceeded= 及具体维度。当前尚未提供活动时长预算。
 
 显式 Task 须通过单独的 =task_complete= 调用提交完成，参数仅含非空 =summary=
-（最多 8192 字符）。宿主按真实 Run、执行者和 lease 绑定完成事实，
+（最多 8192 字符）：
+
+#+begin_src json
+{
+  "summary": "已完成接口适配并通过 cargo test -p magumu_model 验证"
+}
+#+end_src
+
+宿主按真实 Run、执行者和 lease 绑定完成事实，
 检查点确认后返回回执；真实回执交付且工具、Scope、子域排空后才进入
 =AwaitingReview=。可信用户另行 =Accept= 才进入 =Completed=。
 自然语言完成声明保留为正文；当前完成参数仅支持摘要，尚无 =status=failed=。
@@ -102,7 +154,18 @@ Actor裁决交付、修改及撤回，已交付或已撤回项返回=InvalidTran
 :CUSTOM_ID: 内部-subagent
 :END:
 =subagent= 工具显式选择 =role=、=model=、=tools=、=prompt=，可指定收紧的
-=max_steps=。省略或 =null= 继承父上限，父级无限时可指定有限正整数。
+=max_steps=。省略或 =null= 继承父上限，父级无限时可指定有限正整数：
+
+#+begin_src json
+{
+  "role": "reviewer",
+  "model": "primary/fast",
+  "tools": ["fs.read", "fs.search"],
+  "max_steps": 8,
+  "prompt": "只读检查 src/lib.rs 中的错误处理并返回发现"
+}
+#+end_src
+
 子域拥有独立主体、Session、Execution、Run、上下文和资源作用域，
 执行保存在 =Snapshot.internal_executions=，全局 agent 目录保持原样。
 

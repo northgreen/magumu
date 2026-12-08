@@ -35,7 +35,7 @@ let component = loader.load(Definition {
 runtime.insert(component, View::default()).await?;
 ```
 
-这是带类型的 Rust 定义 API，不是 JSON 配置解析器
+这是带类型的 Rust 定义 API，仅接收结构化的 Rust `Definition`
 
 代码块必须返回激活函数：
 
@@ -119,7 +119,7 @@ end
 
 ## 信任边界
 
-普通 `LuaJit` 执行可信嵌入代码；沙箱、指令预算和原生故障隔离均不在其保证范围。无限循环会阻塞所属线程。可用标准库不是权限边界，外部写入仍需业务补偿
+普通 `LuaJit` 执行可信嵌入代码；沙箱、指令预算和原生故障隔离均不在其保证范围。无限循环会阻塞所属线程。可用标准库仅提供基础语言能力，不构成权限边界，外部写入仍需业务补偿
 
 可选 `BoundedLuaJit` 配置关闭 JIT，设置 16 MiB 内存上限，
 移除 IO、OS、package、debug、JIT 全局项，并为 mlua 创建的协程安装全局指令计数 hook。

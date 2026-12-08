@@ -45,7 +45,7 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
 - prepare只编译检查，不执行脚本顶层代码；返回`composition.language_factory/v2`
 - 工厂instantiate接收结构化Instantiate，其kernel字段是宿主授予的Kernel对象，为一次激活创建独立Lua状态
 - 已编译工厂和实例固定原代码代次；替换或卸载发现入口只影响后续prepare
-- 现有VM、回调、在途调用不被重新激活，不重跑业务Run。只有显式重载业务脚本才创建新VM
+- 现有VM、回调与在途调用既不被重新激活，也不重跑业务Run。只有显式重载业务脚本才创建新VM
 - 业务实例先登记语言代码租约，再登记解释器释放责任，最后执行脚本；逆操作LIFO保证先结束用户清理，再释放VM和代码租约
 - 脚本清理失败保留Faulted与原生代码，不能宣称卸载完成或强制清空解释器
 
@@ -76,7 +76,7 @@ Record/Variant保留名义标签，完整u64不经过double，空列表和null�
 
 组件可通过limits要求instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout。声明不支持相应限制的Backend会在实例化前拒绝，不会降级执行；宿主对全部脚本强制no_stdout，防止污染终端
 
-agent Lua工具经同一个Backend准备，强制200万指令、2秒、16MiB，关闭JIT、移除危险全局项和print。子脚本继承执行策略；这些是可信代码的合作式限制，不是恶意原生代码隔离沙箱。长寿命状态的指令/时间预算不会自动续期
+agent Lua工具经同一个Backend准备，强制200万指令、2秒、16MiB，关闭JIT、移除危险全局项和print。子脚本继承执行策略；这些限制面向可信代码的合作式执行，不提供恶意原生代码隔离沙箱。长寿命状态的指令/时间预算不会自动续期
 
 所有动态库访问保持LocalSet单线程。每次请求使用独立Host调用通道，代码所有者的Kernel目录固定，不能借消费者的私有目录提权。工具prepare在协调器外执行，提交前重新检查Run lease、取消、角色与工具代次，撤权不等编译完成才生效
 

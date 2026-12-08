@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 贡献指南
 :END:
+- *读者*：准备参与 Magumu 代码、测试或文档贡献的开发者。
+- *前置知识*：已按根 [[../README.org][README.org]] 了解项目用途，并具备基本的 Rust 与终端操作经验。
+- *读完能做什么*：搭建本地开发环境，使用 =jj= 完成日常变更，按改动范围选择验证命令，并在需要时安全维护共享构建缓存。
+
 ** 1. 环境
 :PROPERTIES:
 :CUSTOM_ID: 环境
@@ -34,15 +38,30 @@ cargo run -p core --example lua
 提交信息使用约定式提交，例如 =feat(agent): 增加工具预算字段=、
 =docs(tui): 补充命令扩展说明=。
 
+*** =jj= 最小命令速览
+:PROPERTIES:
+:CUSTOM_ID: jj-最小命令速览
+:END:
+首次使用 Jujutsu 时，日常工作只需要以下几条命令：
+
+| 命令                      | 作用                                     |
+|---------------------------+------------------------------------------|
+| =jj status=               | 查看当前工作区改动与所属变更             |
+| =jj diff=                 | 查看当前变更的完整补丁                   |
+| =jj log=                  | 查看近期提交图与各变更的描述             |
+| =jj describe -m "说明"=   | 为当前变更填写或更新提交说明             |
+| =jj new=                  | 基于当前变更开启一条新的工作变更         |
+| =jj rebase -d main=       | 将当前变更及其后代线性变基到目标分支     |
+
 ** 3. 验证分层
 :PROPERTIES:
 :CUSTOM_ID: 验证分层
 :END:
-| 层级     | 命令                                          | 用途                                          |
-|----------+-----------------------------------------------+-----------------------------------------------|
-| 快速门禁 | =make check=                                  | 行宽报告、rustfmt、严格 Clippy、ast-grep 规则 |
-| 定向测试 | =cargo test -p <包名>=                        | 改动 crate 的单元与集成测试                   |
-| 属性测试 | 随 crate 测试运行                             | 解析、合并、序列化等不变量                    |
+| 层级     | 命令                                                   | 用途                                          |
+|----------+--------------------------------------------------------+-----------------------------------------------|
+| 快速门禁 | =make check=                                           | 行宽报告、rustfmt、严格 Clippy、ast-grep 规则 |
+| 定向测试 | =cargo test -p <包名>=                                 | 改动 crate 的单元与集成测试                   |
+| 属性测试 | 随 crate 测试运行                                      | 解析、合并、序列化等不变量                    |
 | 真实终端 | =python3 packages/app/tests/pty_*.py=                  | TUI、按键、审批、组件与打包行为               |
 | 打包安装 | =packages/app/tests/local_install.py=、=packaged_*.sh= | 发行清单、安装器与邻接模块                    |
 
@@ -53,24 +72,24 @@ cargo run -p core --example lua
 :PROPERTIES:
 :CUSTOM_ID: 改动类型对照表
 :END:
-| 改动               | 先看                                                                                                   | 同步更新                                                                                    | 验证                                                                                                                                    |
-|--------------------+--------------------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------|
-| 配置字段           | 各领域 =Settings=；运行设置为 =packages/run-controller/src/config/declarations.rs=，模型为 =packages/model/src/settings/= | =packages/app/src/configuration/application.rs=、=catalog.rs=、示例配置、=doc/app/CONFIGURATION.org= | 所属领域测试、=cargo test -p magumu=、=config check=、=config schema/docs= |
-| 工具               | =packages/tools-provider/src/spec.rs=、=src/runtime/=；运行准入适配为 =packages/run-controller/src/tools.rs= | =doc/app/TOOLS.org=、角色白名单示例、权限规则 | =cargo test -p magumu_tools_provider --features runtime=、=cargo test -p magumu_run_controller --test component_tools=，涉及界面时加 PTY |
-| Adapter / API type | =packages/run-controller/src/components/adapter.rs= 的工厂接线；模型服务为 =packages/model/src/service.rs= | =doc/app/PROVIDERS.org=、Adapter 清单示例 | =cargo test -p magumu_model=、=cargo test -p magumu_run_controller --test providers --test adapter_lua= |
-| 会话 wire DTO      | =packages/session-api/src/protocol/= | =doc/agent/PROTOCOL.org= | =cargo test -p magumu_session_api=、=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
-| 上下文算法         | =packages/context/src/= | =doc/agent/CONTEXT.org= | =cargo test -p magumu_context --lib= |
-| 任务规则           | =packages/tasks/src/= | =doc/agent/TASKS.org= | =cargo test -p magumu_tasks --lib= |
-| 协作规则           | =packages/collaboration/src/= | =doc/overview/ARCHITECTURE.org= | =cargo test -p magumu_collaboration --lib= |
-| 最小循环与事实     | =packages/agent/src/engine.rs=、=src/facts.rs=、=src/interfaces.rs=                                             | =packages/agent/AGENTS.md=、外围内核适配                                                             | =cargo test -p magumu_agent=                                                                                                            |
+| 改动               | 先看                                                                                                                     | 同步更新                                                                                    | 验证                                                                                                                                    |
+|--------------------+--------------------------------------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------|
+| 配置字段           | 各领域 =Settings=；运行设置为 =packages/run-controller/src/config/declarations.rs=，模型为 =packages/model/src/settings/= | =packages/app/src/configuration/application.rs=、=catalog.rs=、示例配置、=doc/app/CONFIGURATION.org= | 所属领域测试、=cargo test -p magumu=、=config check=、=config schema/docs=                                                     |
+| 工具               | =packages/tools-provider/src/spec.rs=、=src/runtime/=；运行准入适配为 =packages/run-controller/src/tools.rs=              | =doc/app/TOOLS.org=、角色白名单示例、权限规则                                               | =cargo test -p magumu_tools_provider --features runtime=、=cargo test -p magumu_run_controller --test component_tools=，涉及界面时加 PTY |
+| Adapter / API type | =packages/run-controller/src/components/adapter.rs= 的工厂接线；模型服务为 =packages/model/src/service.rs=               | =doc/app/PROVIDERS.org=、Adapter 清单示例                                                   | =cargo test -p magumu_model=、=cargo test -p magumu_run_controller --test providers --test adapter_lua=                                 |
+| 会话 wire DTO      | =packages/session-api/src/protocol/=                                                                                     | =doc/agent/PROTOCOL.org=                                                                    | =cargo test -p magumu_session_api=、=cargo test -p magumu_run_controller --test typed_protocol --test page_wire=                         |
+| 上下文算法         | =packages/context/src/=                                                                                                  | =doc/agent/CONTEXT.org=                                                                     | =cargo test -p magumu_context --lib=                                                                                                    |
+| 任务规则           | =packages/tasks/src/=                                                                                                    | =doc/agent/TASKS.org=                                                                       | =cargo test -p magumu_tasks --lib=                                                                                                      |
+| 协作规则           | =packages/collaboration/src/=                                                                                            | =doc/overview/ARCHITECTURE.org=                                                             | =cargo test -p magumu_collaboration --lib=                                                                                              |
+| 最小循环与事实     | =packages/agent/src/engine.rs=、=src/facts.rs=、=src/interfaces.rs=                                                      | =packages/agent/AGENTS.md=、外围内核适配                                                    | =cargo test -p magumu_agent=                                                                                                            |
 | 组件接口           | =packages/compat/src/contract.rs=、=packages/compat-macros/=                                                             | =doc/compat/COMPONENTS.org=、=doc/compat/PORTABLE.org=                                      | =cargo test -p composition_compat=、双部署测试                                                                                          |
-| 原生 ABI           | =packages/compat-native/src/=                                                                                   | =doc/compat-native/WIRE.org=、模块清单                                                      | =cargo test -p composition_native=、=pty_components.py=                                                                                 |
+| 原生 ABI           | =packages/compat-native/src/=                                                                                            | =doc/compat-native/WIRE.org=、模块清单                                                      | =cargo test -p composition_native=、=pty_components.py=                                                                                 |
 | TUI 命令或 Action  | =packages/tui/src/components/command_registry.rs=、=packages/tui/src/actions.rs=                                         | =doc/tui/COMPLETION.org=、=doc/tui/KEYMAP.org=                                              | =cargo test -p magumu_tui=、=pty_keymap.py=                                                                                             |
 | TUI 窗口或内容     | =packages/tui/src/framework/=、=packages/tui/src/workspace/=                                                             | =doc/tui/SCENE.org=、=doc/tui/DOCUMENT.org=                                                 | =cargo test -p magumu_tui=、对应 PTY                                                                                                    |
-| 动态模块           | 业务包 lib 或同包 =module.rs= example、=packages/app/distribution.json= 的 =build_targets=                      | 模块清单、=doc/app/components/OPENNESS.org=                                                 | =pty_components.py=、打包验收                                                                                                           |
-| 文档格式           | =packages/document-reader/=、=packages/document-formats/=                                                                | =packages/document-formats/README.md=、=packages/app/distribution.json=                                       | =document_formats_cli.py=、=pty_document_formats.py=                                                                                    |
-| 知识库             | =packages/knowledge/= 的存储、检索与维护；=packages/run-controller/src/knowledge/= 的 Run 身份和准入接线 | =doc/app/KNOWLEDGE.org= | =cargo test -p magumu_knowledge=、=pty_knowledge.py= |
-| 文档               | =doc/README.org= 与根 =AGENTS.md= 文档地图                                                             | 相关深度文档、索引、链接                                                                    | 链接检查、=make check=                                                                                                                  |
+| 动态模块           | 业务包 lib 或同包 =module.rs= example、=packages/app/distribution.json= 的 =build_targets=                               | 模块清单、=doc/app/components/OPENNESS.org=、[[file:guides/ADD_NATIVE_MODULE.org][ADD_NATIVE_MODULE.org]] | =pty_components.py=、打包验收                                                                                                |
+| 文档格式           | =packages/document-reader/=、=packages/document-formats/=                                                                | =packages/document-formats/README.md=、=packages/app/distribution.json=                     | =document_formats_cli.py=、=pty_document_formats.py=                                                                                    |
+| 知识库             | =packages/knowledge/= 的存储、检索与维护；=packages/run-controller/src/knowledge/= 的 Run 身份和准入接线                 | =doc/app/KNOWLEDGE.org=                                                                     | =cargo test -p magumu_knowledge=、=pty_knowledge.py=                                                                                    |
+| 文档               | =doc/README.org= 与根 =AGENTS.md= 文档地图                                                                               | 相关深度文档、索引、链接                                                                    | 链接检查、=make check=                                                                                                                  |
 
 新增配置字段时，字段说明、默认值、示例和 Schema 来自同一份类型声明。
 手改 =dist/reference/= 或 =dist/schema/= 会在下次导出时丢失。
@@ -79,7 +98,7 @@ cargo run -p core --example lua
 :PROPERTIES:
 :CUSTOM_ID: 文档规范
 :END:
-- 说明文档放在 =doc/= 的领域专题目录；=doc/agent/= 保留现有路径，源码所有者按仓库地图定位，各目录的 =AGENTS.md= 留在原位置。
+- 说明文档放在 =doc/= 的领域专题目录；=doc/agent/= 保留现有路径，源码所有者按 [[file:overview/REPO_MAP.org][REPO_MAP.org]] 定位，各目录的 =AGENTS.md= 留在原位置。
 - 用户文档和角色提示词使用中文，保留代码标识符、命令、配置字段名和协议原文。
 - 每篇开头说明读者、前置知识和读完后能做什么；介绍性文档由浅入深。
 - 描述当前实现，保留结论背后的源码、测试或协议依据。
@@ -91,101 +110,34 @@ cargo run -p core --example lua
 :PROPERTIES:
 :CUSTOM_ID: 构建缓存与产物回收
 :END:
-本节供日常开发和多工作区协调使用，通过完整开发构建保护当前产物，再回收旧
-debug 指纹组。=make dev= 与 =make sweep= 均调用 =packages/app/dev_maintenance.py=，
-执行相同的构建、预览、回收和重建复验流程。
+仓库通过主仓库根 =target/= 在多个工作区之间共享增量构建缓存，并采用根 =Cargo.toml= 的 dev/test 配置（=debug = 0=、=incremental = true=）。
 
-*** 日常构建
+*** 日常构建原则
 :PROPERTIES:
-:CUSTOM_ID: 日常构建
+:CUSTOM_ID: 日常构建原则
 :END:
-- 同一任务固定工具链、profile、features、target 和 =RUSTFLAGS=，采用根
-  =Cargo.toml= 的 dev/test 配置：=debug = 0=、=incremental = true=。
-- 维护入口默认从 Git common-dir 定位主仓库根 =target/=，各工作区共享；显式
-  =CARGO_TARGET_DIR= 可覆盖。Cargo 自身的构建锁继续协调单次 Cargo 操作。
-- =scripts/dev-run= 按发行清单临时装配并启动应用。完整发行目标一次 Cargo 调用
-  统一求解 features，部分模块选择按目标种类核对集合后合批。发行构建保存源码摘要和
-  按本地包归属的产物状态，重复热构建复用增量；外部构建改变产物时仅刷新
-  受影响包入口。切换工作区或共享输入变化时刷新全部本地包入口。
-  脚本构建按共享target/profile互斥，装配期间直接执行的Cargo命令须串行安排。
-- 按改动范围运行定向测试；=cargo test -p 包名 过滤词= 仍可能构建该包的多个测试
-  目标，需要缩小构建范围时使用 =--lib= 或 =--test 目标名=。
-- 特殊编译参数、固定宿主夹具及隔离测量使用项目外的专用临时 target，创建者记录
-  目录和所有者，在进程退出、动态库释放后回收。需要验收的产物留到验收结束。
-- 任务结束检查 =deps=、=incremental=、examples、交叉编译目录及成员内残留
-  =target=。根据当前用途处理，跨平台验证缓存也纳入保留清单。
+- 保持同一任务的工具链、profile、features 与 =RUSTFLAGS= 稳定；需要缩小测试构建范围时，显式传入 =--lib= 或 =--test 目标名=。
+- =scripts/dev-run= 按发行清单临时装配并启动应用，与共享 =target/profile= 互斥；装配期间直接执行的 Cargo 命令应串行安排。
+- 特殊编译参数或隔离测量使用项目外的专用临时 target，由创建者在任务完成后回收。
 
-*** 维护前协调
+*** 缓存清理与维护命令
 :PROPERTIES:
-:CUSTOM_ID: 维护前协调
+:CUSTOM_ID: 缓存清理与维护命令
 :END:
-由主工作区的一名维护者负责共享 target 的回收；子 agent 只报告占用及自己创建的
-临时目录。每次任务收尾检查占用；发生编译配置切换、集中验收或明显增长后，安排
-一次维护批次。容量预警阈值由使用者按磁盘余量设置。
-
-1. 记录目标目录、当前占用、待恢复任务和正在运行的构建、测试及应用进程。
-2. 与所有共享该目录的工作区约定暂停新增构建，等待现有使用者退出；暂停中的任务
-   先保存源码和恢复信息，将其仍需使用的产物列入保留清单。
-3. 汇总本轮要保留的应用、测试目标、模块、profile、features 和平台组合。暂时用到
-   的旧映像或固定宿主夹具由其所有者确认保留或回收。
-   仍需验收的冻结产物先保存到共享 target 之外的隔离目录，保留完整装配、邻接模块、
-   资源及摘要；保留清单本身无法保护时间戳之前的旧映像。
-4. 确认热身构建所需磁盘余量。余量不足时先处理已确认可回收的临时产物，再开始
-   热身；执行中遇到构建失败或空间不足，停止本轮回收并保留现场。
-
-=BuildFreshness= 的共享 target/profile 锁覆盖构建、预览、清理和重建复验，
-仅约束遵守脚本入口的操作。直接执行的 =cargo clean/build/check/test= 须与整轮维护
-串行协调。起步前的 Cargo/rustc 进程列表检查仅辅助发现已有使用者；后续裸 Cargo
-调用仍由维护者协调。
-
-*** 自动回收批次
-:PROPERTIES:
-:CUSTOM_ID: 时间戳回收批次
-:END:
-先安装 =cargo-sweep 0.8.x=。截至 2026-12-08，该系列已停止维护，项目接受此选择，
-脚本会校验版本。工具安装单独安排，预留完整开发构建的磁盘余量。
-以下命令在工作区根目录执行：
+当构建缓存明显增长或需要集中清理旧 debug 指纹组时，由主工作区维护者在其他工作区暂停新增构建后统一执行（需要预先安装 =cargo-sweep 0.8.x=）：
 
 #+begin_src sh
+# 构建完整开发组合并保护当前产物
 make dev
-# 同一维护流程的回收入口
-make sweep
-# 热身并预览，保留旧产物
+
+# 预览将要回收的旧 debug 产物（保留原样）
 make sweep DRY_RUN=1
+
+# 执行选择性回收并重建复验
+make sweep
 #+end_src
 
-脚本持锁后检查进程和 debug 目录路径，通过临时 metadata 视图将扫描根限定到
-=target/debug=；=release= 位于扫描根之外。记录时间戳后，按发行规格构建完整
-dev binaries 与全部官方模块，一次求解 features；根据 Cargo JSON 的当前产物链
-更新指纹文件的保护 atime，包括 Cargo 判定为 fresh 的依赖，再核对产物存在。
-
-随后打印旧 debug 产物预览。=DRY_RUN=1= 到此结束：热身构建、保护 atime 和构建
-状态更新都会执行，旧产物保持原样。普通模式继续回收旧指纹组，再以相同组合重建
-复验。=examples/= 和 =incremental/= 全部保留，旧测试及依赖变体可被回收。
-
-前置检查或构建失败即停止；cargo-sweep 输出中的 WARN/ERROR 也会提升为失败，
-入口以 =DevMaintenanceError= 报告。Cargo 下载缓存和其他 target 另行管理。
-
-*** 回收后验收与收口
-:PROPERTIES:
-:CUSTOM_ID: 回收后验收与收口
-:END:
-1. 核对完整开发组合的重建复验输出；应用行为继续按本次任务做启动检查。
-   旧测试产物可被回收，需要时重新编译对应测试。
-2. 核对回收前后占用及磁盘余量。检查成员内独立 target、专用临时目录和测量映像，
-   由创建者回收已完成用途的产物；源码、测试输入及用户数据按各自用途保留。
-3. 临时扫描视图由脚本回收；完成后恢复其他工作区构建。维护中断后协调好共享
-   target，再重新执行入口。
-4. =cargo clean= 作为明确接受重编译成本时的人工操作；执行前先预览和确认范围。
-   日常收尾沿用选择性回收流程。
-
-共享 target 可能受到外部构建和清理影响；保留范围及 fresh 复用通过隔离真实夹具
-验证。维护逻辑和真实运行回归入口为：
-
-#+begin_src sh
-python3 packages/app/tests/dev_sweep.py
-python3 packages/app/tests/dev_sweep_runtime.py
-#+end_src
+=make dev= 与 =make sweep= 均调用 =packages/app/dev_maintenance.py=。脚本会先构建完整开发组合以保护当前指纹，再回收旧测试与依赖变体（保留 =examples/= 与 =incremental/=），最后重建复验。脚本内部锁、时间戳与错误处理细节见 =packages/app/dev_maintenance.py=，回归验证位于 =packages/app/tests/dev_sweep.py= 与 =packages/app/tests/dev_sweep_runtime.py=。
 
 ** 7. 提交前清单
 :PROPERTIES:

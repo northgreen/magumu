@@ -2,7 +2,11 @@
 :PROPERTIES:
 :CUSTOM_ID: 界面语言
 :END:
-magumu 的界面语言默认是中文，支持 =zh-CN= 与 =en-US=
+- *读者*：希望切换界面显示语言或提供自定义 Fluent 翻译资源的用户与主题/扩展维护者。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 配置结构。
+- *读完能做什么*：通过 =/language= 命令或配置文件切换界面语言，查看内置 Fluent 消息 ID 并编写自定义 =.ftl= 覆盖资源。
+
+magumu 的界面语言默认是中文，支持 =zh-CN= 与 =en-US=。
 
 在输入框提交 =/language en-US= 或 =/language zh-CN= 切换，
 =/language= 查询当前语言及资源修订。切换更新当前进程的显示快照与后续交互请求的语言槽位，
@@ -45,7 +49,7 @@ Schema 中文说明、原始错误诊断保持原文。外部编辑器的错误�
 :PROPERTIES:
 :CUSTOM_ID: 用户资源覆盖
 :END:
-资源必须显式列在配置中，路径相对声明该资源的配置文件解析：
+内置 Fluent 消息 ID 定义在源码仓库的 =packages/tui/resources/locales/zh-CN.ftl= 与 =packages/tui/resources/locales/en-US.ftl= 中，可直接查阅对应消息 ID 与参数变量名。用户自定义资源必须显式列在配置中，路径相对声明该资源的配置文件解析：
 
 #+begin_src json
 {

@@ -2,6 +2,10 @@
 :PROPERTIES:
 :CUSTOM_ID: 排错指南
 :END:
+- *读者*：在运行、配置或扩展 Magumu 时遇到异常的使用者与开发者。
+- *前置知识*：了解应用基本启动方式与配置文件位置（见 [[file:app/CONFIGURATION.org][配置指南]]）。
+- *读完能做什么*：按症状收集定位证据，并排查启动配置、模型网络、指令格式、动态模块、TUI、知识库、网络审计与工作区锁定问题。
+
 ** 0. 先收集三样证据
 :PROPERTIES:
 :CUSTOM_ID: 先收集三样证据
@@ -13,7 +17,7 @@
    用 =--log-level debug= 重跑，或用 =--log-dir PATH= 指定位置。
 
 日志、网络审计和 Journal 是三套独立存储。=--no-log= 只关闭诊断日志，
-不影响网络审计和业务历史。
+不影响网络审计或业务历史。
 
 ** 1. 启动与配置
 :PROPERTIES:
@@ -31,14 +35,14 @@
 
 *项目来源反复要求审查*
 
-- 批准绑定worktree身份、项目配置与可执行来源摘要；目录身份、配置或代码变化
-  在下次启动时重新审查。AGENTS及APPEND_SYSTEM文档增删改保持已有项目批准。
+- 批准绑定 worktree 身份、项目配置与可执行来源摘要；目录身份、配置或代码变化
+  在下次启动时重新审查。AGENTS 及 APPEND_SYSTEM 文档增删改保持已有项目批准。
 - =--trust-project= 本次批准，=--review-project= 重新审查，
   =--restrict-project= 撤销并保持受限。
-- 应用沿用启动配置，磁盘修改后当前Agent、窗口、会话和草稿继续保留。
+- 应用沿用启动配置，磁盘修改后当前 Agent、窗口、会话和草稿继续保留。
   配置变更通过重启应用生效，持久批准也在下一次启动时读取。
-- 首次交互启动在主UI首屏后显示深色三选模态窗；保持受限或关闭确认窗后，
-  基础UI继续可用。项目来源获批后才进入装配，等待和失败在当前UI反馈。
+- 首次交互启动在主 UI 首屏后显示深色三选模态窗；保持受限或关闭确认窗后，
+  基础 UI 继续可用。项目来源获批后才进入装配，等待和失败在当前 UI 反馈。
 
 *旧目录或旧格式*
 
@@ -92,8 +96,8 @@ TUI 中用 =/model Provider/Model= 选择。新增 Provider 不会覆盖同名�
   和 =/inspect instructions=。
 - 指令来源按全局配置目录、可信项目祖先链和 =.magumu/APPEND_SYSTEM.md= 组合；
   项目来源未获信任时不会进入清单。
-- 每个Agent在启动时冻结指令。修改文件后启动新Agent以读取最新正文；
-  当前Agent的后续请求与检视继续使用原快照。
+- 每个 Agent 在启动时冻结指令。修改文件后启动新 Agent 以读取最新正文；
+  当前 Agent 的后续请求与检视继续使用原快照。
 
 *格式歧义或元数据错误*
 
@@ -103,7 +107,7 @@ TUI 中用 =/model Provider/Model= 选择。新增 Provider 不会覆盖同名�
 
 *指令预算超限*
 
-- Agent启动准备超限返回=TooLarge=并放弃候选，已有Agent的快照继续保留。
+- Agent 启动准备超限返回 =TooLarge= 并放弃候选，已有 Agent 的快照继续保留。
 - 用检视页查看每个作用域的路径、字节和摘要，再决定精简哪一层。
 
 ** 4. 组件与动态模块
@@ -156,30 +160,55 @@ magumu modules verify
 :PROPERTIES:
 :CUSTOM_ID: 知识库
 :END:
-- 知识维护默认关闭；=/knowledge-status= 显示开关、预留额度、实际 usage 和最近错误。
-- 关闭时不创建后台维护任务或发送后台模型 HTTP。
-- 语义检索需要显式配置 =retrieval=；维护预算与 embedding/rerank 共用窗口字段。
-- 事实、note 和 primer 的发布需要来源、revision 和事务确认；SQLite 发布记录不等于投影已提交。
+*知识维护未执行或状态异常*
+
+- *症状*：未看到后台整理任务，或 =/knowledge-status= 显示维护处于关闭状态。
+- *原因*：知识维护默认关闭；关闭时不会创建后台维护任务或发送后台模型 HTTP。
+- *排查与解决*：在 TUI 运行 =/knowledge-status= 查看开关、预留额度、实际 usage 和最近错误；需要启用时按 [[file:app/KNOWLEDGE.org][知识库指南]] 开启配置。
+
+*语义检索无结果或报缺配置*
+
+- *症状*：语义检索不可用或提示缺少检索配置。
+- *原因*：语义检索需要显式配置 =retrieval= 段，且维护预算与 embedding/rerank 共用窗口字段，额度耗尽时会受限。
+- *排查与解决*：检查配置中的 =knowledge.retrieval= 字段，并用 =/knowledge-status= 核对当前额度与最近错误。
+
+*事实、note 或 primer 发布后上下文未立即可见*
+
+- *症状*：SQLite 中已有写入记录，但当前会话或投影尚未反映新内容。
+- *原因*：事实、note 和 primer 的发布需要经过来源、revision 核对与控制器事务确认；SQLite 发布记录写入后还需等待运行控制器提交投影。
+- *排查与解决*：检查发布返回的状态与 revision 是否匹配，确认 Run 未被取消或阻塞；详见 [[file:app/KNOWLEDGE.org][知识库指南]]。
 
 ** 7. 网络审计
 :PROPERTIES:
 :CUSTOM_ID: 网络审计
 :END:
-- 默认只保存脱敏生命周期元数据；=capture.enabled= 才保存正文或结构。
-- =required= 模式在开始记录保存失败时拒绝发送；=best_effort= 继续业务并记录缺口。
-- TUI 用 =/inspect network= 列请求，=body ID PART= 分页读取，
-  =export ID /绝对路径= 导出 0600 JSONL。
-- 审计不替代诊断日志；=--no-log= 后仍可在 =network-audit/= 查看记录。
+*审计记录中没有请求正文或发送被拒绝*
+
+- *症状*：只能看到脱敏元数据而看不到正文，或者模型请求在发送前直接被审计策略拒绝。
+- *原因*：默认只保存脱敏生命周期元数据，仅在启用 =capture.enabled= 后保存正文或结构；当审计模式设为 =required= 时，开始记录保存失败会拒绝发送请求，设为 =best_effort= 时才继续业务并记录缺口。
+- *排查与解决*：在 TUI 用 =/inspect network= 列请求，=body ID PART= 分页读取，=export ID /绝对路径= 导出 0600 JSONL；若因保存失败被拒，检查用户状态目录权限与磁盘空间（审计不替代诊断日志，=--no-log= 后仍可在 =network-audit/= 查看记录）。
 
 ** 8. Journal、附件与工作区
 :PROPERTIES:
 :CUSTOM_ID: journal附件与工作区
 :END:
-- =--journal PATH= 指定业务历史，=--memory= 留在内存；两者互斥。
-- Journal 使用独占锁；另一个进程占用时会明确报错。
-- 附件存储有字节、数量和尺寸上限；显式 GC 需要调用方提供完整引用。
-- 工作区写操作共享规范化路径锁；重叠的可写根会互斥，只读角色可以共享目录树。
-- 任务完成不会自动合并代码；用正常版本管理操作审查和合并工作区。
+*Journal 打开失败或占用冲突*
+
+- *症状*：启动时报错无法打开 Journal，或提示参数冲突。
+- *原因*：=--journal PATH= 指定持久化业务历史，=--memory= 留在内存，两者互斥；同时 Journal 使用独占锁，另一个进程占用时会明确报错。
+- *排查与解决*：确认只传入其中一个启动参数，并检查是否有残留的 =magumu= 进程占用同一个 Journal 文件。
+
+*附件写入被拒或 GC 无法回收*
+
+- *症状*：图片或大输出作为附件写入失败，或执行 GC 后仍有附件未清理。
+- *原因*：附件存储受字节、数量和尺寸上限约束；显式 GC 需要调用方提供完整引用列表才能安全回收未引用条目。
+- *排查与解决*：核对附件配置上限（见 [[file:app/IMAGES.org][IMAGES.org]]），并在触发显式 GC 时确认传入完整引用。
+
+*工作区写入报冲突或完成后代码未合并*
+
+- *症状*：并发任务写入同一目录时阻塞或报错，或者任务完成后主分支上看不到代码改动。
+- *原因*：工作区写操作共享规范化路径锁，重叠的可写根会互斥，只读角色可以共享目录树；任务完成只提交运行状态，不会自动合并代码。
+- *排查与解决*：为并发写任务分配互不重叠的工作区根路径；任务完成后使用正常版本管理操作（=jj= 或 =git=）审查并合并工作区。
 
 ** 9. 仍然无法定位
 :PROPERTIES:
@@ -191,5 +220,5 @@ magumu modules verify
 - =--config-sources=、=--instruction-sources=、=modules list= 的输出
 - 最小配置、最小工作区和复现步骤
 
-需要读代码时，从 [[file:overview/ARCHITECTURE.org][ARCHITECTURE.md]] 的“代码导航”
+需要读代码时，从 [[file:overview/ARCHITECTURE.org][ARCHITECTURE.org]] 的“改动与验证入口”
 找到入口，再读对应目录的 =AGENTS.md=。

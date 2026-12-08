@@ -2,41 +2,47 @@
 :PROPERTIES:
 :CUSTOM_ID: 演进协议与契约
 :END:
-读者：准备修改 wire DTO、组件接口、原生 ABI 或 TUI 协议的人。
-前置：[[file:../agent/PROTOCOL.org][Agent 协议]]、[[file:../compat/COMPONENTS.org][组件指南]]、
-[[file:../compat-native/WIRE.org][原生 wire]]、[[file:../tui/PROTOCOLS.org][TUI 协议]]。
+- *读者*：准备修改 wire DTO、组件接口、原生 ABI 或 TUI 协议的开发者。
+- *前置知识*：了解 [[file:../agent/PROTOCOL.org][Agent 协议]]、[[file:../compat/COMPONENTS.org][组件指南]]、[[file:../compat-native/WIRE.org][原生 wire]] 与 [[file:../tui/PROTOCOLS.org][TUI 协议]]。
+- *读完能做什么*：判断改动所属的协议层，按规范提升主版本、更新映射与指纹，并运行对应的协议兼容与快照回归测试。
 
 ** 1. 先判断改的是哪一层
 :PROPERTIES:
 :CUSTOM_ID: 先判断改的是哪一层
 :END:
-| 层                | 位置                                                                            | 版本载体                                       |
-|-------------------+---------------------------------------------------------------------------------+------------------------------------------------|
-| 应用会话 wire DTO | =packages/session-api/src/protocol/= | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
+| 层                | 位置                                                                                    | 版本载体                                       |
+|-------------------+-----------------------------------------------------------------------------------------+------------------------------------------------|
+| 应用会话 wire DTO | =packages/session-api/src/protocol/=                                                    | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
 | 最小内核合同      | =packages/agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs=、=model.rs= | =agent.kernel.*= 身份与接口指纹                |
-| 组件接口          | =#[component_interface]=                                                        | =version= 与契约指纹                           |
-| 原生 ABI          | =packages/compat-native/=                                                                | MessagePack ABI 版本、模块接口 major           |
-| TUI 协议          | =packages/tui/src/components/=、=doc/tui/PROTOCOLS.org=                                  | =ui.*/vN=                                      |
-| 配置 Schema       | 各 owner 的 =Settings=                                                          | 无版本 JSONC + Schema 指纹                     |
+| 组件接口          | =#[component_interface]=                                                                | =version= 与契约指纹                           |
+| 原生 ABI          | =packages/compat-native/=                                                               | MessagePack ABI 版本、模块接口 major           |
+| TUI 协议          | =packages/tui/src/components/=、=doc/tui/PROTOCOLS.org=                                 | =ui.*/vN=                                      |
+| 配置 Schema       | 各 owner 的 =Settings=                                                                  | 无版本 JSONC + Schema 指纹                     |
 
-只改业务内部类型、日志字段或测试夹具时，不需要升协议版本。
-改变跨组件传输的字段、形状、身份或语义时才需要。
+只有改变跨组件传输的字段、形状、身份或语义时才需要升级协议版本；仅调整业务内部类型、日志字段或测试夹具时维持既有版本。
 
 ** 2. Agent wire DTO
 :PROPERTIES:
 :CUSTOM_ID: agent-wire-dto
 :END:
 应用会话声明位于 =packages/session-api/src/protocol/records.rs=、=variants.rs= 和 =fields.rs=。
-源码包为 =magumu_session_api=；公开 Error 与受管 Client 同属该包，运行私有句柄归 run-controller。
-现有 =agent.*= 与 =api.*= 身份保持原合同：
+源码包为 =magumu_session_api=；公开 Error 与受管 Client 同属该包，运行私有句柄归 =run-controller=。
+以下示例摘自 =packages/session-api/src/protocol/records.rs= 中的 =catalog_metadata=（version 2）：
 
 #+begin_src rust
-wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, {
-    // 字段: 业务类型
+external_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", 2, {
+    context_length: Option<usize>,
+    max_output_tokens: Option<usize>,
+    input_modalities: Option<Vec<String>>,
+    tools: Option<bool>,
+    reasoning: Option<bool>,
+    cache: Option<bool>,
+    price: Option<Price>,
+    thinking_levels: Option<Vec<magumu_model::settings::ThinkingMetadata>>,
 });
 #+end_src
 
-宏生成三层：
+=wire_struct!= / =external_struct!= 宏生成三层：
 
 1. 私有模块里的具名 =Dto=，派生严格 =ComponentValue=。
 2. 业务类型的 =ComponentValue= 委托，逐字段调用 =ProtocolField=。
@@ -45,9 +51,9 @@ wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, 
 规则：
 
 - 业务类型保留自己的 serde 和磁盘 JSON；wire DTO 只定义跨语言 Shape。
-- 字段映射集中在 =ProtocolField=；不要用 serde 重命名或默认字段改变名义协议。
+- 字段映射集中在 =ProtocolField=，保持名义协议稳定。
 - 增删字段、改字段类型、改身份或改语义都提升主版本。
-- 旧字段保留兼容时，仍要评估解码路径和默认值；缺失字段不能静默补业务默认值。
+- 旧字段保留兼容时，仍要评估解码路径和默认值；缺失字段显式失败，维持严格解码边界。
 - 组件接口名与版本同步写入对应所有者的 =AGENTS.md= 和
   =doc/agent/PROTOCOL.org= 的接口表。
 
@@ -70,9 +76,18 @@ cargo test -p magumu_run_controller --test evolution
 :CUSTOM_ID: 组件接口契约
 :END:
 #+begin_src rust
-#[component_interface(namespace = "demo", name = "greeter", version = 1)]
+use composition_compat::{Result, component_interface};
+
+pub struct Greeter {
+    prefix: String,
+}
+
+#[component_interface(namespace = "dual", name = "greeter", version = 1, portable)]
 impl Greeter {
-    async fn greet(&self, name: String) -> Result<String> { /* ... */ }
+    /// 回显前缀与文本
+    pub fn echo(&self, text: String, number: u64) -> Result<(String, u64)> {
+        Ok((format!("{}{text}", self.prefix), number))
+    }
 }
 #+end_src
 
@@ -100,7 +115,7 @@ cargo test -p composition_native --test dual_contract
 - ABI 版本变化需要重新构建所有模块，并更新 =packages/app/distribution.json= 中
   =modules[].interface.major=。
 - 模块清单的接口身份、导出符号、代码租约和关闭顺序一起校验。
-- 旧模块与新宿主主版本不匹配时明确拒绝。同名库后备不会启用。
+- 旧模块与新宿主主版本不匹配时明确拒绝。
 - 多实例、异步回调和取消顺序的修改要补 =packages/compat-native/tests/dynamic.rs= 类回归。
 
 ** 5. TUI 协议
@@ -109,14 +124,14 @@ cargo test -p composition_native --test dual_contract
 :END:
 - 命令、Action、补全、Buffer、Desktop 等接口在 =doc/tui/PROTOCOLS.org= 登记。
 - 新增字段或方法时提升对应 =ui.*= 主版本，并同步生成客户端。
-- 扩展注册、代次、退役和关闭排空按 [[file:ADD_TUI_SURFACE.org][ADD_TUI_SURFACE]] 的约束处理。
+- 扩展注册、代次、退役和关闭排空按 [[file:ADD_TUI_SURFACE.org][ADD_TUI_SURFACE.org]] 的约束处理。
 - 涉及界面行为时补 =packages/tui/tests/= 与对应 PTY。
 
 ** 6. 兼容性规则
 :PROPERTIES:
 :CUSTOM_ID: 兼容性规则
 :END:
-- 主版本不一致时明确失败。宿主不猜测旧字段或静默回退。
+- 主版本不一致时明确失败，宿主严格拒绝不兼容版本。
 - 动态模块与宿主一起发布；运行中替换模块受代码租约和候选验证约束。
 - Journal 保存业务 JSON，协议 DTO 变化不改写既有 Journal；恢复时按当前业务类型解码。
 - 发布清单、模块清单和文档中的版本号保持一致。

@@ -1,18 +1,18 @@
-* 工具能力目录
+* 工具能力目录（2026）
 :PROPERTIES:
 :CUSTOM_ID: 工具能力目录
 :END:
-能力只选择工具，角色权限位、任务继承上限、字段规则和人工确认仍决定执行权。
-内置分组使用精确名称：builtin.read、builtin.write、builtin.execute、
-builtin.collaboration、builtin.recovery、builtin.knowledge、builtin.components、
-builtin.resources、builtin.directory。
+- *读者*：配置内置工具组、接入 MCP/外部组件或实现工具权限过滤的开发者。
+- *前置知识*：了解 `AgentSettings`、`Role` 配置及 `composition_host::Application` 基本装配流程。
+- *读完能做什么*：掌握能力组的静态/动态声明、外部候选批准流程，以及请求准备与前缀缓存中的来源冻结规则。
 
-** 配置
+能力目录（Capability Directory）负责将工具按功能分组以供角色选择，而实际的执行权仍由角色权限位、任务继承上限、字段规则与人工确认共同决定。内置分组使用固定精确名称：=builtin.read=、=builtin.write=、=builtin.execute=、=builtin.collaboration=、=builtin.recovery=、=builtin.knowledge=、=builtin.components=、=builtin.resources= 与 =builtin.directory=。
+
+** 静态配置与扩展预留
 :PROPERTIES:
 :CUSTOM_ID: 配置
 :END:
-角色保留显式tools，并按声明顺序合并capabilities。
-成员kind明确为tool或capability，name是精确身份，说明文字只用于展示。
+角色保留显式 =tools= 列表，并按声明顺序合并 =capabilities=。成员 =kind= 为 =tool= 或 =capability=，=name= 为精确身份，说明文字仅用于界面展示：
 
 #+begin_src json
 {
@@ -37,20 +37,19 @@ builtin.resources、builtin.directory。
 }
 #+end_src
 
-这是可嵌入应用配置的agent字段片段。格式与中文字段说明从AgentSettings、Role和
-Definition的同一Schema导出，拒绝未知字段。未知组、循环、深度超过16、同名冲突
-明确失败；每组至多256成员，目录至多256组，单次展开至多8192节点。
-工具稳定首次出现去重，保留所有来源链；直接tools授权的链为空。
+上述片段可直接嵌入应用配置的 =agent= 字段。格式与中文字段说明从 =AgentSettings=、=Role= 与 =Definition= 的同一 Schema 导出，严格拒绝未知字段。校验规则如下：
 
-external_capabilities显式预留启动发现的身份，尚未发布时对应选择为空，
-该声明本身没有批准工具成员。组件完成发现、登记候选并获得可信批准后才发布工具。
-builtin./与user./禁止普通扩展登记，内置身份也禁止用户配置覆盖。
+- 遇到未知分组、循环引用、展开深度超过 16 层或同名冲突时明确失败。
+- 每组至多 256 个成员，目录至多 256 组，单次展开至多 8192 个节点。
+- 工具按稳定首次出现顺序去重，保留全部来源链（直接通过 =tools= 授权的来源链为空）。
+- =external_capabilities= 显式预留启动后发现的外部能力身份；在外部组件完成发现、登记候选并获可信批准前，对应选择集合为空。
+- =builtin.*= 与 =user.*= 命名空间仅限内置与用户配置使用，普通扩展禁止登记；内置身份保持不可覆盖。
 
-** MCP及外部组件
+** MCP 及外部组件接入
 :PROPERTIES:
 :CUSTOM_ID: mcp及外部组件
 :END:
-目录在Coordinator之前独立装配，持有同一Application，避免依赖环。
+能力目录在 =Coordinator= 之前独立装配，并持有同一 =Application=，避免服务依赖环：
 
 #+begin_src rust :rustdoc rust,ignore
 let directory = capability::Directory::with_external(
@@ -62,14 +61,9 @@ let tools = Tools::in_application(application.clone())
     .with_capabilities(directory);
 #+end_src
 
-外部组件依赖agent.capabilities/v1，用service::contract()获得统一契约。
-生成的service::CapabilityServiceClient::register(Definition)返回
-composition_compat::Result<magumu_session_api::Result>，业务值是候选revision。
-注册回执属于调用者真实core身份；登记必须发生在服务器长寿命owner，
-短查询Scope结束会同时撤销其登记。Candidate提供精确定义、revision和approved。
-普通协议没有发布批准方法，也没有宿主组件图管理接口。
+外部组件依赖 =agent.capabilities/v1=，通过 =service::contract()= 获取统一契约。生成的 =service::CapabilityServiceClient::register(Definition)= 返回 =composition_compat::Result<magumu_session_api::Result>=，内层业务值为候选 =revision=。注册回执绑定调用者真实的 core 身份，因此登记必须发生在服务器的长寿命 owner 上（短寿命查询 Scope 结束时会撤销其登记）。=Candidate= 提供精确定义、=revision= 与 =approved= 状态；普通协议仅暴露候选登记，批准权限与宿主组件图管理保留在可信宿主侧。
 
-可信宿主审查候选后调用：
+可信宿主审查候选后，提交批准或撤销命令（均在 Journal 检查点确认后生效）：
 
 #+begin_src rust :rustdoc rust,ignore
 client.command(Command::ApproveCapability {
@@ -78,25 +72,14 @@ client.command(Command::ApproveCapability {
 }).await?;
 #+end_src
 
-该命令成功确认等待Journal检查点。RevokeCapability{name}撤销动态组并持久化。
-Snapshot.capability_grants保存精确Definition和revision；重连只恢复相同定义，
-新增或修改任何成员均需重新批准。owner退役即时失效；退役回执仅撤销自身注册instance。
-即使恢复同一批准revision，新注册也有独立instance，旧请求无法转交后继owner；
-Run已见同名工具的generation也始终固定。
-ACP外部Agent是执行主体，不参与普通本地工具组展开。
+=RevokeCapability { name }= 撤销动态组并持久化。=Snapshot.capability_grants= 保存精确 =Definition= 与 =revision=；重连时仅恢复完全相同的定义，新增或修改任何成员均须重新批准。owner 退役时授权即时失效，退役回执仅撤销自身注册的 =instance=；新注册拥有独立 =instance=，旧请求不会转交后继 owner，Run 已见同名工具的 =generation= 保持固定。ACP 外部 Agent 作为独立执行主体运行，不参与本地工具组展开。
 
-** 执行与缓存
+** 执行冻结与缓存复用
 :PROPERTIES:
 :CUSTOM_ID: 执行与缓存
 :END:
-每次请求准备冻结Selection来源链与ToolSpec generation，发布新候选无法扩大
-已经冻结的请求。下一次请求可接收新批准，Run已见同名工具的generation始终固定。
-上下文异步投影提交前复核角色、来源、lease与revision；
-目录变化拒绝旧候选并重新准备。执行、工作区锁后与Lua准备后沿同一实时策略复核。
-字段拒绝优先于YOLO；批准工具组不会批准字段或危险执行。
+每次请求准备阶段都会冻结 =Selection= 来源链与 =ToolSpec= 的 =generation=，因此新发布的候选不会扩大已冻结请求的权限。下一次请求可接收新批准，同一 Run 已见同名工具的 =generation= 保持不变。
 
-RequestRecord.selection持久保存冻结来源，tools.capabilities只解释当前主体声明，
-tools.list只公布角色/任务过滤后的工具。tool_selections是展示投影，不是执行凭证。
-物化以前缀中的工具名称、说明、输入Schema及顺序识别ToolsChanged。
-仅来源修订或注册代次变化时继续复用前缀，最新来源摘要随投影更新；
-候选提交和执行仍复核各自冻结的来源及代次。
+1. *提交前复核*：上下文异步投影提交前复核角色、来源、=lease= 与 =revision=；目录变化时拒绝旧候选并重新准备。
+2. *执行前复核*：工具实际执行、获取工作区锁后及 Lua 准备完成后，均沿同一实时策略复核。字段拒绝优先于 YOLO，批准工具组仅代表可见性准入。
+3. *前缀稳定性*：=RequestRecord.selection= 持久保存冻结来源；=tools.capabilities= 解释当前主体声明，=tools.list= 仅公布过滤后的工具，=tool_selections= 仅作展示投影。上下文物化仅在模型可见的工具名称、说明、输入 Schema 或顺序变化时识别为 =ToolsChanged=；若仅来源修订或注册代次变化而模型可见定义不变，则继续复用稳定前缀并同步更新最新来源摘要。

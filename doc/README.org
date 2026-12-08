@@ -2,83 +2,77 @@
 :PROPERTIES:
 :CUSTOM_ID: 文档索引
 :END:
-面向使用者、贡献者与组件扩展者。架构基准：2026-12-03。
-专题文档保留当前路径；源码按领域所有者定位。
+- *读者*：Magumu 使用者、贡献者、组件扩展者与内核维护者。
+- *前置知识*：已按根 [[../README.org][README.org]] 完成基础环境准备。
+- *读完能做什么*：按角色选择阅读路径，定位任意领域文档、源码所有者与基本验证命令。
+
+面向使用者、贡献者与组件扩展者。架构基准：2026-12-08。
 
 ** 阅读深度
 :PROPERTIES:
 :CUSTOM_ID: 阅读深度
 :END:
-| 层级    | 回答的问题                                      | 入口                                                                                                                           |
-|---------+-------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------|
-| L0 入门 | 项目是什么，怎么跑起来，第一处改动在哪里        | [[../README.org][README.org]]                                                                                                  |
-| L1 全景 | 系统由哪些部分组成，一次请求怎样流动            | [[file:overview/ARCHITECTURE.org][overview/ARCHITECTURE.org]]                                                                   |
-| L1 概念 | 文档里的术语各自指什么                          | [[file:overview/CONCEPTS.org][overview/CONCEPTS.org]]                                                                           |
-| L1 仓库 | 每个目录负责什么，改动会碰到谁                  | [[file:overview/REPO_MAP.org][overview/REPO_MAP.org]]                                                                           |
-| L2 开发 | 怎样验证、排错、提交                            | [[file:CONTRIBUTING.org][CONTRIBUTING.org]]、[[file:TESTING.org][TESTING.org]]、[[file:TROUBLESHOOTING.org][TROUBLESHOOTING.org]] |
-| L3 任务 | 新增工具、Adapter、配置字段、TUI 界面、协议版本 | [[file:guides/]]                                                                                                               |
-| L3 发布 | 打包、校验、安装                                | [[file:RELEASE.org][RELEASE.org]]                                                                                               |
-| L4 模块 | 某个子系统的完整契约与不变量                    | 下方“模块文档”                                                                                                                 |
+| 层级    | 回答的问题                                                 | 入口                                                                                                                  |
+|---------+------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------|
+| L0 入门 | 项目是什么，怎么跑起来，第一处改动在哪里                   | [[../README.org][README.org]]                                                                                         |
+| L1 全景 | 系统由哪些部分组成，一次请求怎样流动                       | [[file:overview/ARCHITECTURE.org][overview/ARCHITECTURE.org]]                                                         |
+| L1 概念 | 文档里的术语各自指什么                                     | [[file:overview/CONCEPTS.org][overview/CONCEPTS.org]]                                                                 |
+| L1 仓库 | 每个目录负责什么，改动会碰到谁                             | [[file:overview/REPO_MAP.org][overview/REPO_MAP.org]]                                                                 |
+| L2 开发 | 怎样验证、排错、提交                                       | [[file:CONTRIBUTING.org][CONTRIBUTING.org]]、[[file:TESTING.org][TESTING.org]]、[[file:TROUBLESHOOTING.org][TROUBLESHOOTING.org]] |
+| L3 任务 | 新增工具、Adapter、配置字段、TUI 界面、原生模块、协议版本  | [[file:guides/]]                                                                                                      |
+| L3 发布 | 打包、校验、安装                                           | [[file:RELEASE.org][RELEASE.org]]                                                                                     |
+| L4 模块 | 某个子系统的完整契约与不变量                               | 下方“模块文档”                                                                                                        |
 
 ** 四条阅读路径
 :PROPERTIES:
 :CUSTOM_ID: 四条阅读路径
 :END:
-*使用者*：根 README → [[file:app/WORKFLOW.org][交互工作流]] → [[file:app/CONFIGURATION.org][配置指南]]
-→ 按需阅读 [[file:app/PROVIDERS.org][Provider]]、[[file:app/SKILLS.org][Skills]]、[[file:app/MCP.org][MCP]]。
-任务创建、分配、审查和影子拆分见[[file:tui/TASKS.org][任务图与审查]]。
-
-*新贡献者*：根 README → [[file:overview/ARCHITECTURE.org][ARCHITECTURE]] →
-[[file:overview/REPO_MAP.org][REPO_MAP]] → [[file:CONTRIBUTING.org][CONTRIBUTING]] →
-目标 crate 的 =README.md= 与 =AGENTS.md=。
-
-*扩展者*：ARCHITECTURE 的“改动入口”一节 → [[file:guides/]] 中对应任务 →
-[[file:compat/COMPONENTS.org][doc/compat/COMPONENTS.org]]、[[file:app/PROVIDERS.org][doc/app/PROVIDERS.org]]
-等深度文档。
-
-*内核维护者*：REPO_MAP → [[../packages/core/AGENTS.md][packages/core/AGENTS.md]] →
-[[file:compat/PORTABLE.org][doc/compat/PORTABLE.org]] → [[file:compat-native/WIRE.org][doc/compat-native/WIRE.org]]
-→ 协议文档。
+- *使用者*：根 [[../README.org][README.org]] → [[file:app/WORKFLOW.org][交互工作流]] → [[file:app/CONFIGURATION.org][配置指南]] → 按需阅读 [[file:app/PROVIDERS.org][Provider]]、[[file:app/SKILLS.org][Skills]]、[[file:app/MCP.org][MCP]]、[[file:app/ACP.org][ACP]]、[[file:app/AGENT_CREATION.org][Agent 创建]]、[[file:app/COLLABORATION.org][多 Agent 协作]]。任务创建、分配、审查和影子拆分见 [[file:tui/TASKS.org][任务图与审查]]。
+- *新贡献者*：根 [[../README.org][README.org]] → [[file:overview/ARCHITECTURE.org][ARCHITECTURE.org]] → [[file:overview/REPO_MAP.org][REPO_MAP.org]] → [[file:CONTRIBUTING.org][CONTRIBUTING.org]] → 目标 crate 的 =README.md= 与 =AGENTS.md=。
+- *扩展者*：[[file:overview/ARCHITECTURE.org][ARCHITECTURE.org]] 的“改动与验证入口” → [[file:guides/]] 中对应任务 → [[file:compat/COMPONENTS.org][COMPONENTS.org]]、[[file:app/PROVIDERS.org][PROVIDERS.org]]、[[file:guides/ADD_NATIVE_MODULE.org][ADD_NATIVE_MODULE.org]] 等深度文档。
+- *内核维护者*：[[file:overview/REPO_MAP.org][REPO_MAP.org]] → [[../packages/core/AGENTS.md][packages/core/AGENTS.md]] → [[file:compat/RUNTIME_HOST.org][RUNTIME_HOST.org]] → [[file:compat/PORTABLE.org][PORTABLE.org]] → [[file:compat-native/WIRE.org][WIRE.org]] → 协议文档。
 
 ** 总览
 :PROPERTIES:
 :CUSTOM_ID: 总览
 :END:
-- [[file:overview/ARCHITECTURE.org][ARCHITECTURE.md]]：分层、进程模型、一次请求的生命周期、
-  状态与调用边界、改动入口。
-- [[file:overview/CONCEPTS.org][CONCEPTS.md]]：组件、作用域、代次、任务、上下文等术语。
-- [[file:overview/REPO_MAP.org][REPO_MAP.md]]：36 个工作区成员的职责、入口、文档和验证命令。
+- [[file:overview/ARCHITECTURE.org][overview/ARCHITECTURE.org]]：分层、进程模型、一次请求的生命周期、状态与调用边界、改动入口。
+- [[file:overview/CONCEPTS.org][overview/CONCEPTS.org]]：组件、作用域、代次、任务、上下文等术语及组件完整生命周期。
+- [[file:overview/REPO_MAP.org][overview/REPO_MAP.org]]：36 个工作区成员的职责、入口、文档和验证命令。
 
 ** 源码所有者与验证入口
 :PROPERTIES:
 :CUSTOM_ID: 源码所有者与验证入口
 :END:
-| 领域                                   | 当前入口                                                               | 基本命令                                                                                                                     |
-|----------------------------------------+------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------|
-| 最小循环、事实与内存会话               | [[../packages/agent/AGENTS.md][packages/agent/AGENTS.md]]                                | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                                   |
-| Run 控制与原子提交                     | [[../packages/run-controller/AGENTS.md][packages/run-controller/AGENTS.md]] | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
-| 会话数据、公开 Error、wire 与 Client    | =packages/session-api/src/= | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
-| 上下文算法                             | =packages/context/src/= | =cargo test -p magumu_context --lib= |
-| 任务图、预算与审查规则                 | =packages/tasks/src/= | =cargo test -p magumu_tasks --lib= |
-| 协作成员、路由与投递规则               | =packages/collaboration/src/= | =cargo test -p magumu_collaboration --lib= |
-| 中立模型、Provider 设置与 HTTP         | [[../packages/model/AGENTS.md][packages/model/AGENTS.md]]                                | =cargo test -p magumu_model=                                                                                                 |
-| 工具合同与运行实现                     | [[../packages/tools-provider/AGENTS.md][packages/tools-provider/AGENTS.md]]              | =cargo check -p magumu_tools_provider --lib --no-default-features=；=cargo test -p magumu_tools_provider --features runtime= |
-| 完整 Config、Schema 聚合与来源         | =packages/app/src/configuration/=、=packages/app/src/sources/=                           | =cargo run -p magumu -- config check --config packages/app/config.example.json=                                                       |
-| 主题、平台剪贴板与窗口                 | =packages/tui/src/configuration/=、=packages/tui/src/clipboard.rs=、=packages/tui/src/framework/= | =cargo test -p magumu_tui=                                                                                                   |
-
-领域 Settings 是字段、默认值与 Schema 的唯一声明源，app 负责聚合。
-工具默认 Rule 数据归 tools-provider，运行控制器在准入与提交时复核实时授权。
-=doc/agent/= 的公开协议归 session-api，任务规则归 tasks，上下文算法归 context，协作规则归 collaboration；
-公开 =agent.*= 协议身份沿用已有合同。
-
-模型、工具与知识实现归各自领域，app 完成最终装配。
-依赖方向见 [[file:overview/ARCHITECTURE.org][ARCHITECTURE.org]]。新增扩展按上述所有者落位。
+| 领域                                | 当前入口                                                                                       | 基本命令                                                                                                                               |
+|-------------------------------------+------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------|
+| 组合内核与宿主                      | [[../packages/core/AGENTS.md][packages/core/]]、=packages/host/=、=packages/config/=           | =cargo test -p core -p composition_host -p composition_config=                                                                         |
+| 契约宏与跨语言后端                  | =packages/compat/=、=packages/compat-macros/=、=packages/compat-lua/=、=packages/language-lua/= | =cargo test -p composition_compat -p composition_compat_macros -p composition_lua=                                                     |
+| 原生 C ABI 与动态加载               | [[../packages/compat-native/AGENTS.md][packages/compat-native/]]                               | =cargo test -p composition_native=                                                                                                     |
+| 最小循环、事实与内存会话            | [[../packages/agent/AGENTS.md][packages/agent/]]                                               | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                                             |
+| Run 控制与原子提交                  | [[../packages/run-controller/AGENTS.md][packages/run-controller/]]                             | =cargo test -p magumu_run_controller --test task_publication --test task_execution=                                                    |
+| 会话数据、公开 Error、wire 与 Client | =packages/session-api/src/=                                                                    | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire=                       |
+| 上下文算法                          | =packages/context/src/=                                                                        | =cargo test -p magumu_context --lib=                                                                                                   |
+| 任务图、预算与审查规则              | =packages/tasks/src/=                                                                          | =cargo test -p magumu_tasks --lib=                                                                                                     |
+| 协作成员、路由与投递规则            | =packages/collaboration/src/=                                                                  | =cargo test -p magumu_collaboration --lib=                                                                                             |
+| 中立模型、Provider 设置与 HTTP      | [[../packages/model/AGENTS.md][packages/model/]]                                               | =cargo test -p magumu_model=                                                                                                           |
+| 工具合同与运行实现                  | [[../packages/tools-provider/AGENTS.md][packages/tools-provider/]]                             | =cargo check -p magumu_tools_provider --lib --no-default-features=；=cargo test -p magumu_tools_provider --features runtime=           |
+| 知识库与后台维护                    | [[../packages/knowledge/AGENTS.md][packages/knowledge/]]                                       | =cargo test -p magumu_knowledge=                                                                                                       |
+| VCS 工作区与受管写操作              | [[../packages/vcs-provider/AGENTS.md][packages/vcs-provider/]]                                 | =cargo test -p magumu_vcs_provider=                                                                                                    |
+| MCP 协议与会话边缘                  | [[../packages/mcp/AGENTS.md][packages/mcp/]]、=packages/mcp-protocol/=                         | =cargo test -p magumu_mcp -p magumu_mcp_protocol=                                                                                      |
+| ACP 外部 Agent 后端                 | [[../packages/acp/AGENTS.md][packages/acp/]]、=packages/acp-protocol/=、[[../packages/acp-module/AGENTS.md][packages/acp-module/]] | =cargo test -p magumu_acp -p magumu_acp_protocol=                                                           |
+| 界面语言与本地化                    | [[../packages/i18n/AGENTS.md][packages/i18n/]]                                                 | =cargo test -p magumu_i18n=                                                                                                            |
+| 文档读取与可选格式                  | =packages/document-reader/=、=packages/document-formats/=                                      | =cargo test -p magumu_document_reader -p magumu_document_formats=                                                                      |
+| 工具展示器与语法/主题模块           | =packages/tool-presenter/=、[[../packages/syntax-engine/AGENTS.md][packages/syntax-engine/]]、=packages/syntax-module/=、=packages/theme-module/= | =cargo test -p magumu_tool_presenter -p magumu_syntax_engine -p magumu_theme_module= |
+| TUI 与窗口框架                      | [[../packages/tui/AGENTS.md][packages/tui/]]、[[../packages/tui/src/framework/AGENTS.md][framework/]] | =cargo test -p magumu_tui=                                                                                                     |
+| Mermaid 独立布局进程                | =packages/diagram-protocol/=、=packages/diagram-worker/=                                       | =cargo test -p magumu_diagram_protocol -p magumu_diagram_worker=                                                                       |
+| 完整 Config、Schema 聚合与来源      | [[../packages/app/AGENTS.md][packages/app/]]（=src/configuration/=、=src/sources/=）          | =cargo test -p magumu=；=cargo run -p magumu -- config check --config packages/app/config.example.json=                               |
 
 ** 开发与发布
 :PROPERTIES:
 :CUSTOM_ID: 开发与发布
 :END:
-- [[file:CONTRIBUTING.org][CONTRIBUTING.org]]：环境、工作流、改动类型对照表、文档规范。
+- [[file:CONTRIBUTING.org][CONTRIBUTING.org]]：环境、工作流、改动类型对照表、构建缓存维护与文档规范。
 - [[file:TESTING.org][TESTING.org]]：测试分层、命令选择、真实终端与打包验收。
 - [[file:TROUBLESHOOTING.org][TROUBLESHOOTING.org]]：按症状查找配置、模型、来源、组件和终端问题。
 - [[file:RELEASE.org][RELEASE.org]]：发行清单、打包、校验、安装与卸载。
@@ -91,47 +85,32 @@
 - [[file:guides/ADD_CONFIG_FIELD.org][guides/ADD_CONFIG_FIELD.org]]：新增严格配置字段与 Schema 文档。
 - [[file:guides/ADD_PROVIDER_ADAPTER.org][guides/ADD_PROVIDER_ADAPTER.org]]：新增 API type、Adapter 与 Provider。
 - [[file:guides/ADD_TUI_SURFACE.org][guides/ADD_TUI_SURFACE.org]]：新增斜杠命令、Action、Buffer 内容或展示器。
+- [[file:guides/ADD_NATIVE_MODULE.org][guides/ADD_NATIVE_MODULE.org]]：编写、导出、打包与验证原生动态模块（cdylib）。
 - [[file:guides/EVOLVE_PROTOCOL.org][guides/EVOLVE_PROTOCOL.org]]：演进 wire DTO、组件接口与 ABI。
 
 ** 模块文档
 :PROPERTIES:
 :CUSTOM_ID: 模块文档
 :END:
-| 目录           | 入口                                                                  | 内容                                                                              |
-|----------------+-----------------------------------------------------------------------+-----------------------------------------------------------------------------------|
-| 应用           | [[file:app/][doc/app/]]                                               | 配置、工作流、Provider、模型、MCP、ACP、Skills、工具、资源                        |
-| 执行与领域专题 | [[file:agent/][doc/agent/]] | 上下文、权限、会话协议、任务、VCS、能力组；源码按 context/tasks/collaboration/session-api/run-controller 分工，模型网络记录归 model |
-| TUI            | [[file:tui/][doc/tui/]]                                               | 按键、场景、文档页、主题、协议、补全、任务图、Mermaid                             |
-| 组件           | [[file:compat/][doc/compat/]]                                         | 组件声明与装配、Rust 双部署、可移植值                                             |
-| 原生模块       | [[file:compat-native/WIRE.org][doc/compat-native/WIRE.org]]           | C ABI、消息格式与生命周期                                                         |
-| MCP            | [[file:mcp/OAUTH.org][doc/mcp/OAUTH.org]]                             | MCP OAuth 配置与授权                                                              |
-| 应用内开放能力 | [[file:app/components/OPENNESS.org][doc/app/components/OPENNESS.org]] | 可信扩展与状态连续性                                                              |
+| 目录           | 入口                                                                                               | 内容                                                                                          |
+|----------------+----------------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------|
+| 应用           | [[file:app/][doc/app/]]（含 [[file:app/CONFIGURATION.org][CONFIGURATION.org]]、[[file:app/AGENT_CREATION.org][AGENT_CREATION.org]]、[[file:app/COLLABORATION.org][COLLABORATION.org]]） | 配置、工作流、Provider、模型、MCP、ACP、Skills、工具、知识库、本地化、Agent 创建与协作        |
+| 执行与领域专题 | [[file:agent/ARCHITECTURE.org][doc/agent/ARCHITECTURE.org]]、[[file:agent/PROTOCOL.org][PROTOCOL.org]]、[[file:agent/CONTEXT.org][CONTEXT.org]] | 运行架构、上下文、权限、会话协议、任务、VCS、能力组与网络审计                                 |
+| TUI            | [[file:tui/ARCHITECTURE.org][doc/tui/ARCHITECTURE.org]]、[[file:tui/KEYMAP.org][KEYMAP.org]]、[[file:tui/SCENE.org][SCENE.org]] | TUI 架构、按键、场景、文档页、主题、协议、补全、任务图、展示器与 Mermaid                      |
+| 组件与宿主     | [[file:compat/COMPONENTS.org][COMPONENTS.org]]、[[file:compat/PORTABLE.org][PORTABLE.org]]、[[file:compat/RUNTIME_HOST.org][RUNTIME_HOST.org]] | 组件声明与装配、Rust 双部署、可移植值与宿主运行时边界                                         |
+| 原生模块       | [[file:compat-native/WIRE.org][doc/compat-native/WIRE.org]]                                        | C ABI、消息格式与生命周期                                                                     |
+| MCP            | [[file:mcp/OAUTH.org][doc/mcp/OAUTH.org]]                                                          | MCP OAuth 配置与授权                                                                          |
+| 应用内开放能力 | [[file:app/components/OPENNESS.org][doc/app/components/OPENNESS.org]]                              | 可信扩展与状态连续性                                                                          |
 
-各 crate 的一行职责与文档对应关系见 [[file:overview/REPO_MAP.org][REPO_MAP.md]]。
-各目录的 =AGENTS.md= 保留职责边界、验证入口和实现约束，面向修改该目录的读者。
-
-** 专题导航中的路径约定
-:PROPERTIES:
-:CUSTOM_ID: 专题导航中的路径约定
-:END:
-| 专题                             | 源码位置                                                                      |
-|----------------------------------+-------------------------------------------------------------------------------|
-| 工具扩展                         | =packages/tools-provider/src/= 的合同与 runtime，=packages/run-controller/src/tools.rs= 的准入适配 |
-| Adapter 扩展                     | =packages/model/src/= 的模型实现，=packages/run-controller/src/components/adapter.rs= 的受管工厂接线 |
-| 配置字段                         | 对应领域 Settings，=packages/app/src/configuration/= 聚合及 Catalog                    |
-| 会话协议演进                     | =packages/session-api/src/protocol/= |
-| 内置提示词                       | =packages/context/prompts/= |
-| 原生 MCP/VCS/文档格式/双部署入口 | 对应业务包 =module.rs=，作为 cdylib example 构建                              |
-
-协议、C ABI 和发布模块使用各自稳定身份；源码定位以本页与仓库地图为入口。
+各 crate 的一行职责与文档对应关系见 [[file:overview/REPO_MAP.org][REPO_MAP.org]]。各目录的 =AGENTS.md= 保留职责边界、验证入口和实现约束，面向修改该目录的读者。
 
 ** 写作约定
 :PROPERTIES:
 :CUSTOM_ID: 写作约定
 :END:
-- 说明文档放在 =doc/= 的领域专题目录；源码所有者按仓库地图定位，各目录的 =AGENTS.md= 留在原位置。
+- 说明文档放在 =doc/= 的领域专题目录；源码所有者按 [[file:overview/REPO_MAP.org][REPO_MAP.org]] 定位，各目录的 =AGENTS.md= 留在原位置。
 - 用户文档使用中文，保留代码标识符、命令、配置字段名和协议原文。
 - 每篇文档开头说明读者、前置知识和读完能做什么，正文由浅入深。
-- 结论优先引用源码、测试或协议文档；新增事实时同步更新对应深度文档。
+- 结论引用源码、测试或协议文档；新增事实时同步更新对应深度文档。
 - 新增或移动文档时，更新本索引和根 =AGENTS.md= 的“文档地图”。
-- =dist/reference/= 与 =dist/schema/= 由 =magumu config docs|schema= 生成，手改会在下次导出时丢失。
+- =dist/reference/= 与 =dist/schema/= 由 =magumu config docs|schema= 生成，随发版重新导出。

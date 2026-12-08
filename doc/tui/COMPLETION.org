@@ -2,112 +2,144 @@
 :PROPERTIES:
 :CUSTOM_ID: slash-参数补全
 :END:
-命令名和参数使用同一候选菜单。补全只修改草稿，不执行命令、申请授权或调用模型。
 
-** 使用
+- *读者*：需要了解斜杠命令与参数补全交互的 TUI 用户，以及为自定义命令注册参数补全提供者的开发者。
+- *前置知识*：了解 TUI 命令输入区的基本操作，以及 =ui.commands/v3= 组件注册契约。
+- *读完能做什么*：能够高效使用命令词、参数与 =@= 路径补全，并能够通过 Rust 或 Lua 为自定义斜杠命令声明语法并挂载只读参数补全器。
+
+** 是什么与解决什么问题
 :PROPERTIES:
-:CUSTOM_ID: 使用
+:CUSTOM_ID: 是什么与解决什么问题
 :END:
-斜杠候选按命令名和说明分列，列宽随当前浮层调整。
-=Alt+x= 或 =F9= 打开的 Action 面板采用更深的主题背景，
-顶部使用带边框的单行输入框，下方显示命令候选和说明；所有窗口宽度均采用上下布局。
-输入焦点和 Tab／Enter／Esc 的执行规则沿用命令面板契约。
 
-- 命令名：Tab 或 Enter 填入命令，不执行
-- 参数：默认没有主动选择，Enter 正常提交；Tab 接受当前候选
-- 使用 ↑↓ 主动选择参数后，Enter 只填入；再次 Enter 才执行
-- Esc 隐藏当前草稿的菜单，保留输入；修改文本或光标后恢复候选
-- 光标位于中间时，替换整个当前参数，保留其后的参数和空白
+Slash 参数补全为命令行与全局 Action 面板提供统一的语法驱动候选菜单。它解决了手输长命令名、枚举参数、动态实体 ID（模型、agent、任务、主题）以及工作区路径时容易拼写出错的问题；同时将候选过滤严格限定为只读草稿编辑，与实际命令执行、授权检查和模型调用完全隔离。
 
-命令名按精确、前缀、词边界缩写、子序列依次排序；同分保持目录顺序。
-例如 =/mdl= 可补为 =/model=，=/ctxf= 可补为 =/ctx-flush=。
-命中字符使用粗体下划线，接受后写入规范名称，执行解析仍要求完整命令名。
-子命令的 Literal 和 Enum 类型显式启用同一匹配；实体和动态参数保留前缀匹配，
-路径继续使用路径目录语义，正则与 RawTail 正文保持原文。
-
-例如 =/model de=、=/theme select mo=、=/yolo --agent=、
-=/approve --workspace remove= 都能提供对应的候选。
-
-含空格或引号的候选由宿主引用；中文、emoji 与 Windows 路径反斜杠保留。
-普通消息中的 =@= 路径也使用相同的参数范围和路径目录。
-
-** 声明
+** 典型用法与最小示例
 :PROPERTIES:
-:CUSTOM_ID: 声明
+:CUSTOM_ID: 典型用法与最小示例
 :END:
-=SlashCommand.syntax= 是参数的正式描述，=usage= 必须由 =syntax.usage()= 生成。
-注册时校验分支、参数身份、选项、互斥组及预算，不从人类说明反推语法。
+
+*** 交互用法
+:PROPERTIES:
+:CUSTOM_ID: 交互用法
+:END:
+
+斜杠候选按命令名与说明分列显示，列宽随浮层自动调整。=Alt+x= 或 =F9= 打开的全局 Action 面板采用更深的主题背景，顶部为带边框的单行输入框，下方为命令候选列表（所有窗口宽度均采用上下布局）：
+
+- *命令名补全*：支持精确、前缀、词边界缩写与子序列匹配（如 =/mdl= 匹配 =/model=，=/ctxf= 匹配 =/ctx-flush=），命中字符以粗体下划线高亮。按 =Tab= 或 =Enter= 填入规范命令名并追加空格。
+- *参数补全*：默认不主动选中候选项，此时按 =Enter= 直接提交整条命令，按 =Tab= 接受首项候选；使用 =↑=/=↓= 主动选择某项后，=Enter= 仅填入该参数，再次 =Enter= 执行提交。例如 =/model de=、=/theme select mo=、=/yolo --agent= 与 =/approve --workspace remove= 均可直接列出对应候选。
+- *编辑与取消*：按 =Esc= 隐藏当前草稿的候选菜单并保留输入，继续修改文本或移动光标后恢复候选；光标位于命令行中间时，接受候选只替换当前所在参数，保留其后的参数与空白。含空格或引号的候选由宿主自动加引号；普通消息中的 =@= 路径复用同一套范围定位与路径目录。
+
+*** 最小扩展代码片段
+:PROPERTIES:
+:CUSTOM_ID: 最小扩展代码片段
+:END:
+
+**** Rust 声明语法并注册参数补全器
+:PROPERTIES:
+:CUSTOM_ID: rust-声明语法并注册参数补全器
+:END:
+
+以下精简示例摘自 =packages/tui/tests/argument_completion/extensions.rs=，展示如何通过 =component_interface= 导出 =ui.argument_completer/v1= 并与 =SlashCommand= 一起原子注册：
 
 #+begin_src rust :rustdoc rust,ignore
-let syntax = CommandSyntax::sequence(vec![
-    ArgumentSpec::required(
-        "VALUE",
-        ArgumentKind::Entity(Entity::Custom("own.values".into())),
-    ),
-]);
+struct ProbeCompleter {
+    values: Vec<registry::CompleteValue>,
+}
+
+#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+impl ProbeCompleter {
+    pub async fn complete(
+        &self,
+        _request: registry::CompleteInput,
+    ) -> composition_compat::Result<Result<Vec<registry::CompleteValue>>> {
+        Ok(Ok(self.values.clone()))
+    }
+}
+
+let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required(
+    "value",
+    ArgumentKind::Entity(Entity::Custom("own.values".into())),
+)]);
+let spec = SlashCommand {
+    name: "/probe".into(),
+    usage: syntax.usage(),
+    syntax,
+    description: "扩展候选测试".into(),
+    shortcut: None,
+    generation: 0,
+};
+directory.register_completed(spec, handler_ref, completer_ref).await?;
 #+end_src
 
-基础值域包括字面量、枚举、整数、普通文本、实体和路径。
-每个 Route 显式声明选项位置：Prefix、Suffix 或 Anywhere。
-Suffix 的选项一旦开始，就不能再回填省略的位置参数。
-无值选项与普通参数一样，在执行时拒绝未闭合引号；补全允许未闭合引号。
-
-=RawTail= 保留从正文起点到输入末尾的原始字节，不解释引号、反斜杠或选项。
-跟在字面量 =--= 后时，只吃掉一个分隔字符，其余空白属于正文；
-因此 =/inspect context --   code= 中的两个前导空格会保留。
-普通原始尾部从首个非空白字符开始，符合 =/approve= 正则的现有语义。
-
-执行仍由处理器实时检查角色、状态、权限、revision 和 lease。
-候选不构成授权；执行时实体是否存在仍需另行确认。
-
-** 动态来源
+**** Lua 注册只读参数补全器
 :PROPERTIES:
-:CUSTOM_ID: 动态来源
+:CUSTOM_ID: lua-注册只读参数补全器
 :END:
-宿主内置来源覆盖模型、角色、agent、任务、交互、批准规则、工具、
-窗口和 Buffer。模型名来自独立只读目录，不从接口名称或现有 agent 猜测。
-主题与高亮组由主题组件提供，模块名由组件管理器提供。
-先匹配前缀再限制候选数量，不能让较大目录后半部分永久不可补全。
 
-路径候选只读取目录元数据，不读取文件内容；限制扫描条目、结果数量、
-字节数和时间。工作区附件禁止越界；管理命令保留其原有 cwd 路径语义。
-公共命令不能仅凭 Path 声明取得宿主文件系统能力。
+以下精简示例摘自 =packages/tui/tests/argument_completion/fixtures/complete.lua=：
 
-=PathBase::Configuration= 由命令自己的补全器解释配置来源目录，
-必须通过 =register_completed= 同时注册自有补全器。宿主不猜配置路径、
-不替普通扩展访问磁盘；目录值附平台路径分隔符，接受后可以继续补子项。
+#+begin_src lua
+return function(ctx)
+    local directory = ctx:require('ui.commands/v3')
+    local completer = ctx:object(ctx:describe('ui.argument_completer/v1'), {
+        complete = function(args)
+            local request = args[1]
+            assert(request.parameter == 'VALUE')
+            local values = setmetatable({
+                ctx:record('ui.command.complete_value/v1', {
+                    revision = ctx:integer('1', false),
+                    value = 'Lua 中文 value',
+                    label = 'Lua候选',
+                    description = '来自组件自己的目录',
+                }),
+            }, {__composition_list = true})
+            return ctx:variant('Result', 'ok', values)
+        end,
+    })
+    -- 构造 CommandSyntax 与 SlashCommand 后调用 register_completed
+    directory:register_completed(spec, handler, completer)
+end
+#+end_src
 
-** 扩展契约
+** 设计与协议细节
 :PROPERTIES:
-:CUSTOM_ID: 扩展契约
+:CUSTOM_ID: 设计与协议细节
 :END:
-=ui.commands/v3= 同时管理语法、handler 和可选的参数提供者。
-=register_completed= 原子注册三者，提供者必须与注册者同 owner，
-退役后原注册 generation 失效。
 
-参数提供者实现 =ui.argument_completer/v1::complete(CompleteInput)=，
-返回结构化 =Result<Vec<CompleteValue>>=。请求只包含参数身份、前缀和普通前置参数，
-不会把整个草稿、其他命令的候选或业务 Snapshot 交给扩展。
-
-候选只返回 revision、语义值、label 和 description，不返回替换范围或执行能力。
-宿主重新定位当前参数，校验控制符、重复值、100 项和 64KiB 结果预算，
-再生成单参数 TextEdit。参数提供者等待预算为 100ms，失败不会修改草稿。
-已被 core 接受的调用仍受正常排空约束；超时不意味着可以强制卸载代码。
-
-Rust 示例与安全回归：=tests/argument_completion/extensions.rs=
-
-Lua 示例：=tests/argument_completion/fixtures/complete.lua=
-
-原生晚编译示例：=packages/app/tests/fixtures/component_module.rs=
-
-** 调度与失效
+*** 语法声明与词法边界
 :PROPERTIES:
-:CUSTOM_ID: 调度与失效
+:CUSTOM_ID: 语法声明与词法边界
 :END:
-普通文字与静态枚举只做本地计算。动态候选在后台查询，至多一个排队查询，
-同一草稿结果短期缓存；失败也负缓存，不按绘制帧反复访问失败来源。
-接受前重新查询动态来源，比较值及 revision，并检查原窗口、Buffer、草稿修订、
-光标、命令 generation、agent 与工作区。切换目标后迟到结果丢弃。
 
-关闭界面时先排空查询，再退役命令目录，避免查询持有依赖租约阻止目录清理。
-每个 Window 保存独立的菜单选择，多个窗口共享 Buffer 不共享菜单光标。
+- *唯一语法源*：=SlashCommand.syntax= 是命令参数的形式化描述，=usage= 必须由 =syntax.usage()= 自动生成。注册阶段统一校验分支、参数身份、选项、互斥组与预算。
+- *值域与匹配规则*：基础值域包括字面量（=Literal=）、枚举（=Enum=）、整数、普通文本、实体（=Entity=）与路径（=Path=）。子命令的 =Literal= 与 =Enum= 共用命令词的缩写/子序列匹配；实体与动态参数使用前缀匹配；路径使用目录元数据语义；正则与 =RawTail= 保持字面原文。
+- *选项位置与原始尾部*：每条 =Route= 显式声明选项位置为 =Prefix=、=Suffix= 或 =Anywhere=；=Suffix= 选项开始后不再回填已省略的位置参数。=RawTail= 保留从正文起点到输入末尾的原始字节（紧跟在字面量 =--= 后时只跳过单个分隔字符，普通 =RawTail= 从首个非空白字符开始，与 =/approve= 正则语义一致）。补全阶段允许未闭合引号，执行解析阶段要求闭合引号。
+- *执行隔离*：候选列表仅负责草稿补全；实际执行仍由命令处理器实时核验角色、状态、权限、=revision= 与 =lease=，并再次确认目标实体是否存在。
+
+*** 动态来源与权限边界
+:PROPERTIES:
+:CUSTOM_ID: 动态来源与权限边界
+:END:
+
+- *内置目录来源*：覆盖模型、角色、agent、任务、交互、批准规则、工具、窗口与 =Buffer=。模型名直接读取只读模型目录，主题与高亮组来自主题组件，模块名来自组件管理器。过滤时先按前缀匹配再截断数量，确保大目录后半部分的条目依然可补全。
+- *路径安全边界*：路径候选仅读取目录元数据以列举条目，并限制扫描条目数、结果数量、字节数与耗时。工作区附件禁止越出当前工作区根目录；管理命令沿用原 =cwd= 路径语义。=PathBase::Configuration= 必须通过 =register_completed= 注册命令自有的补全器来解释配置来源目录，宿主按目录分隔符补全后支持继续展开子项。
+
+*** 扩展契约与预算
+:PROPERTIES:
+:CUSTOM_ID: 扩展契约与预算
+:END:
+
+- *原子注册*：=ui.commands/v3.register_completed= 将命令语法、处理器与参数提供者原子登记；提供者必须与命令注册者属于同一 =owner=，组件退役后原注册 =generation= 立即失效。
+- *最小请求与结果校验*：=ui.argument_completer/v1::complete(CompleteInput)= 仅接收当前参数身份、前缀与普通前置参数。候选返回值仅包含 =revision=、语义值、=label= 与 =description=；宿主会重新定位当前参数，校验控制符、重复值、100 项数量上限与 64KiB 结果预算后，再生成单参数 =TextEdit=。
+- *异步超时*：参数提供者等待预算为 100ms，超时或失败保留原草稿；已被 =core= 接受的调用仍遵循正常排空约束。
+- *原生晚编译参考*：完整原生组件晚编译示例见 =packages/app/tests/fixtures/component_module.rs=。
+
+*** 调度、缓存与失效
+:PROPERTIES:
+:CUSTOM_ID: 调度缓存与失效
+:END:
+
+- *本地与后台分流*：普通文字与静态枚举直接在本地计算；动态候选在后台异步查询，最多保留 1 个排队查询。同一草稿结果作短期缓存，失败结果作负缓存，避免按绘制帧重复请求失败来源。
+- *提交前复核*：接受候选前重新核对动态来源的值与 =revision=，并检查原窗口、=Buffer=、草稿修订、光标位置、命令 =generation=、当前 agent 与工作区是否一致；目标切换后迟到的查询结果直接丢弃。
+- *多窗口与清理*：每个 =Window= 独立保存自己的菜单光标，多个窗口共享同一 =Buffer= 时互不干扰。退出界面时先排空在途补全查询，再退役命令目录，确保资源按序释放。

@@ -1,48 +1,40 @@
-* 保留式显示树
+* 保留式显示树（Scene）
 :PROPERTIES:
-:CUSTOM_ID: 保留式显示树
+:CUSTOM_ID: 保留式显示树scene
 :END:
-显示树是统一的底层显示数据，不是富文本标记或Document简写。节点有稳定身份，布局、主题和各Window的视口彼此独立
 
-Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产生语义文本页后使用同一个Tree/Engine/Layout/paint底座；不存在正文Paragraph回退路径。Surface允许组件直接拥有树；提交Document或纯文本会撤销旧Surface的活动内容身份，不同时占用Buffer
+- *读者*：需要直接使用 =ui.surface/v2= 构建自定义界面树，或理解 TUI 布局与渲染缓存底座的开发者。
+- *前置知识*：了解树形 UI 布局（行、列、盒模型、滚动区）以及 =ui.highlights/v2= 语义高亮声明。
+- *读完能做什么*：能够通过 =ui.surface/v2= 原子提交显示树与节点点击动作，并理解显示树、几何布局与主题着色三者分离的缓存边界。
 
-** 组件与配色边界
+** 是什么与解决什么问题
 :PROPERTIES:
-:CUSTOM_ID: 组件与配色边界
+:CUSTOM_ID: 是什么与解决什么问题
 :END:
-- 内容组件向 =ui.highlights/v2= 声明Declaration列表，不允许携带颜色或默认链接
-- 节点只保存 =highlight= 引用，不允许内联Style或颜色
-- =ui.theme/v2= 只读；独立的 =ui.theme_control/v2= 才能替换主题
-- 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
-- 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
 
-宿主内置Catppuccin Frappe作为默认与退役回退；命名主题经ui.theme_registry/v1注册，UI列表与选择共用Appearance注册表。官方theme-module激活时注册latte/mocha/macchiato/legacy，ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份。选中注册主题退役时，宿主保留用户覆盖和颜色模式，编译frappe后按注册token与revision复核并提交回退。
+保留式显示树（Scene）是 TUI 统一的布局与渲染中间树。内置对话、Markdown、Tree-sitter 代码高亮、卡片、表格、工具展示以及外部扩展提交的 =Document=，最终都由显示树适配器转为同一套 =Tree / Engine / Layout / paint= 底座进行布局和终端单元格绘制。
 
-保留名provider沿用实时快照路径：ui.theme_provider/v2.snapshot()返回Theme，默认v2提供者使用Frappe；Lua/原生组件可按相同契约提供快照。provider模式下v2按身份变化或显式重载读取，v3以轻量revision与结构化ProviderSnapshot支持同一提供者内部更新。坏候选保留有效画面，同一坏代次/revision采用负缓存；提供者卸载保留最后有效配色，v3卸载时抑制已有默认v2自动接管。完整入口和覆盖规则见[[file:THEMES.org][主题指南]]
+组件也可以通过 =ui.surface/v2= 直接拥有并增量更新一棵显示树。每个节点具有稳定身份，使得布局几何、主题配色与各 =Window= 的滚动视口彼此独立：切换主题时复用既有节点和布局，调整窗口尺寸或滚动时只需重新裁切和绘制可见区域。
 
-加载Lua运行时后可直接运行：
+** 典型用法与最小示例
+:PROPERTIES:
+:CUSTOM_ID: 典型用法与最小示例
+:END:
+
+*** 1. 声明语义高亮并提交 Surface 批次
+:PROPERTIES:
+:CUSTOM_ID: 声明语义高亮并提交-surface-批次
+:END:
+
+内容组件先向 =ui.highlights/v2= 声明所需的高亮组用途，再通过 =ui.desktop/v3.attach(key, title)= 取得自己的 =Buffer=，调用 =buffer.surface()= 获取 =ui.surface/v2= 对象：
 
 #+begin_src text
-/component load packages/app/components/scene.json
-/component load packages/app/components/theme.json
+ui.highlights/v2.declare(Vec<Declaration>)
+surface.revision() -> u64
+surface.commit(Batch) -> 新树 revision
 #+end_src
 
-scene组件声明example.panel.*并创建布局；theme组件激活时注册example-theme，加载后使用=/theme select example-theme=选择配色。两者分别持有各自能力，执行只涉及界面状态。
-
-** Surface API
-:PROPERTIES:
-:CUSTOM_ID: surface-api
-:END:
-通过 =ui.desktop/v3.attach(key,title)= 取得自己的Buffer，再调用 =buffer.surface()= 返回 =ui.surface/v2= 对象
-
-#+begin_src text
-surface.revision() → u64
-surface.commit(Batch) → 新树revision
-#+end_src
-
-树revision与Buffer revision分别管理。一次树提交会推进Buffer revision；配色变化不会修改其中任何一个
-
-以下JSON只说明数据结构，不是请求文本。实际Batch、Edit、Node、Content和Geometry使用稳定名义Record/Variant，Rust客户端直接接DTO，Lua通过通用record/variant构造同一协议。完整规则见[[file:PROTOCOLS.org][PROTOCOLS.org]]
+以下 JSON 仅用于说明 =Batch= 的数据结构（实际协议使用具名 Record/Variant 传递，见 [[file:PROTOCOLS.org][PROTOCOLS.org]]）：
 
 #+begin_src json
 {
@@ -53,6 +45,7 @@ surface.commit(Batch) → 新树revision
       "node": {
         "id": 1,
         "highlight": "example.title",
+        "click": {"id": "example.inspect", "version": 1, "arguments": "inspect"},
         "content": {"kind": "text", "runs": [{"text": "标题"}]}
       }
     },
@@ -61,44 +54,55 @@ surface.commit(Batch) → 新树revision
 }
 #+end_src
 
-提交前，内容组件调用高亮目录：
+*** 2. 运行内置 Lua 示例组件
+:PROPERTIES:
+:CUSTOM_ID: 运行内置-lua-示例组件
+:END:
+
+加载 Lua 运行时后，可直接加载示例组件观察显示树与独立主题的协作：
 
 #+begin_src text
-ui.highlights/v2.declare(Vec<Declaration>)
+/component load packages/app/components/scene.json
+/component load packages/app/components/theme.json
 #+end_src
 
-=declare=的回执属于调用组件，退役时撤销其声明；不删除独立主题的赋值。=snapshot()=提供声明及未赋值组列表。共享语义组可以由多个组件分别声明，各自生命周期独立
+其中 =scene= 组件声明 =example.panel.*= 语义组并提交显示树，=theme= 组件激活时注册 =example-theme=；加载后执行 =/theme select example-theme= 即可应用配色。
 
-** 节点与事务
+** 设计与协议细节
 :PROPERTIES:
-:CUSTOM_ID: 节点与事务
+:CUSTOM_ID: 设计与协议细节
 :END:
-- =text=：=runs=为={text, highlight?, groups?}=数组；=groups=按顺序组合，最多16项，须分别声明。=overflow=为=wrap=、=word_wrap=、=clip=或=ellipsis=；Document使用保持终端Paragraph词边界规则的=word_wrap=
-- =row= / =column=：=children=为节点ID数组，=gap=为终端单元格数
-- =box=：=child=、=padding=、=border=；背景来自高亮组
-- =scroll=：=child=；节点中没有offset或follow状态
 
-节点 =geometry=可设置=width=、=height=、=min_width=、=max_width=、=min_height=、=max_height=和交叉轴=align=。尺寸为={"kind":"auto"}=、={"kind":"cells","value":20}=或={"kind":"flex","weight":1}=；对齐为=start=、=center=、=end=、=stretch=
-
-更新操作为=put=、=remove=、=root=、=clear=。校验整个候选树后一次性提交，失败不更新节点或revision。允许同批移动子节点；最终必须是一棵完整的树，禁止循环、共享子节点、悬空引用和未连接节点。删除父子结构时需同批移除所有相关引用，或使用clear
-
-节点可携带=click=：
-
-#+begin_src json
-{"id":1,"click":{"id":"example.inspect","version":1,"arguments":"inspect"},"content":{"kind":"text","runs":[{"text":"查看"}]}}
-#+end_src
-
-内容组件须先向ActionRegistry注册自己的动作，节点不能借用宿主或其他组件动作。Surface在计算池校验公开版本与参数Schema，提交前复核注册者和handler身份。点击命中最内层有click的节点（没有时向父节点查找），经同一个ActionRegistry异步执行，不直接调用组件回调
-
-动作请求在已有window/buffer字段之外附加=node: {node, revision}=。排队和调用前核对原窗口、Buffer、内容owner、树身份、树revision及handler身份；画面过期或焦点转移不会把旧点击指向同名新节点。普通键位动作不携带node。每个节点动作参数最多64KiB，计入树载荷预算
-
-节点ID为非零递增整数。仍存在的节点可原ID更新，已删除或clear过的ID不能复用，避免迟到事件指向新对象。不同Surface的相同ID与revision不代表同一显示树，缓存还核对独立场景身份
-
-** 主题数据
+*** 职责边界：语义声明与主题解析
 :PROPERTIES:
-:CUSTOM_ID: 主题数据
+:CUSTOM_ID: 职责边界语义声明与主题解析
 :END:
-主题由独立机制提交，组件声明不包含下列数据：
+
+- *语义引用与声明*：内容组件只向 =ui.highlights/v2= 声明高亮组名称与用途，并在节点上引用 =highlight= 组名；具体颜色与效果由主题系统统一解析。=declare= 的撤销回执归属于调用组件，组件退役时仅撤销自身声明，保留独立主题中已配置的赋值；共享语义组可由多个组件分别独立声明。
+- *只读与控制分离*：=ui.theme/v2= 提供只读快照，主题替换通过受限的 =ui.theme_control/v2= 或 =v3=（由可信宿主或明确授权的管理组件持有）完成。
+- *默认回退与提供者*：宿主内置 Catppuccin Frappe 作为默认主题与退役回退；命名主题经 =ui.theme_registry/v1= 注册后，UI 列表与选择共用 =Appearance= 注册表。保留名 =provider= 沿用 =ui.theme_provider/v2= / =v3= 实时快照路径，坏候选保留最后有效画面并按代次/revision 负缓存。完整入口见 [[file:THEMES.org][THEMES.org]]。
+
+*** 节点类型、事务与点击动作
+:PROPERTIES:
+:CUSTOM_ID: 节点类型事务与点击动作
+:END:
+
+- *节点类型*：
+  - =text=：包含 =runs=（={text, highlight?, groups?}= 数组，=groups= 按顺序组合，最多 16 项且须已声明）；=overflow= 支持 =wrap=、=word_wrap=、=clip=、=ellipsis=（=Document= 使用保留词边界的 =word_wrap=）。
+  - =row= / =column=：通过 =children= 组织子节点 ID 数组，=gap= 指定终端单元格间距。
+  - =box=：包含单个 =child=、=padding= 与 =border=，背景色来自关联高亮组。
+  - =scroll=：包含单个 =child=；滚动偏移与跟随状态按 =Window=/=Buffer= 独立保存。
+- *几何约束（=geometry=）*：支持 =width=、=height=、=min_width=、=max_width=、=min_height=、=max_height= 与交叉轴对齐 =align=（=start= / =center= / =end= / =stretch=）。尺寸支持 ={"kind":"auto"}=、={"kind":"cells","value":20}= 与 ={"kind":"flex","weight":1}=。
+- *原子更新事务*：支持 =put=、=remove=、=root=、=clear= 四种编辑操作。提交时先完整校验候选树（单一根节点、无循环、无共享子节点、无悬空引用与未连接节点），校验通过后一次性更新并推进树 =revision=（同时也推进 =Buffer= 的 =revision=）；提交 =Document= 或纯文本会替换当前活动内容身份。
+- *单调节点 ID*：节点 ID 为非零递增整数。现存节点可沿用原 ID 更新，已删除或 =clear= 过的 ID 保持废弃，确保迟到事件不会误指新对象；缓存同时核对独立场景身份与 =revision=。
+- *节点点击绑定（=click=）*：内容组件须先向 =ActionRegistry= 注册自有动作。Surface 在计算池校验公开版本与参数 Schema，并在点击派发前复核原窗口、=Buffer=、内容 owner、树身份、树 =revision= 及 handler 身份；实际调用在请求中附加 =node: {node, revision}= 交由 =ActionRegistry= 异步执行。每个节点动作参数上限为 64KiB，计入树载荷预算。
+
+*** 主题数据格式与编译
+:PROPERTIES:
+:CUSTOM_ID: 主题数据格式与编译
+:END:
+
+主题由独立机制提交，数据结构示例如下：
 
 #+begin_src json
 {
@@ -115,31 +119,24 @@ ui.highlights/v2.declare(Vec<Declaration>)
 }
 #+end_src
 
-=style=支持foreground/background和add/remove，效果名为bold/dim/italic/underline/reverse/strike。颜色接受调色板名称或终端颜色/十六进制颜色；链接目标必须存在，循环与同时添加/移除同一效果被拒绝
+- =style= 支持 =foreground=/=background=（调色板名、终端色或十六进制颜色）以及 =add=/=remove=（=bold= / =dim= / =italic= / =underline= / =reverse= / =strike=）。
+- =ui.theme_control/v2.replace(expected_revision, Theme)= 先在计算池编译并校验（链接目标存在、无循环、无同一效果同时增删），提交前复核 =revision=。未赋值的组继承父级样式并进入诊断列表。主题切换仅重新生成单元格，完全复用既有节点几何与文本流。
 
-主题控制接口为=replace(expected_revision, Theme)=，先在计算池编译，提交前复核revision。任何错误都保留旧主题。只读=snapshot()=返回ThemeSnapshot，包含主题和当前revision
-
-未赋值的组保留基础/父级样式并出现在诊断列表中，不由内容组件偷偷补配色。主题切换只重新生成单元格，复用既有节点几何与文本流
-
-** 资源与限制
+*** 资源限制与生命周期
 :PROPERTIES:
-:CUSTOM_ID: 资源与限制
+:CUSTOM_ID: 资源限制与生命周期
 :END:
-树最多4096节点、64层、8MiB文本，每批最多8192项；类型化批次仍受8MiB载荷预算限制。单个Text最多65536片段，布局总共最多131072屏幕行；终端控制字符被拒绝，不作为ANSI执行
 
-可信Document适配器有独立的源行预算：最多65536源行、65538内部节点，通常每64行合为一页，不能通过Surface获得这个扩大的节点额度。内容更新候选失败不发布节点或索引；窗口布局缓存只保留当前可见宽度与分页。词边界页按稳定前缀复用已有Placement和文本流，避免每次追加重复测量整段历史
+- *Surface 预算*：单棵树最多 4096 节点、64 层深度、8MiB 文本，单批最多 8192 项编辑；单个 =Text= 节点最多 65536 片段，布局总计最多 131072 屏幕行；终端控制字符会被安全过滤。
+- *Document 适配器预算*：可信 =Document= 适配器享有独立的 65536 源行与 65538 内部节点额度（通常每 64 行合为一页）；词边界页按稳定前缀复用已有 =Placement= 与文本流。
+- *所有权与视口*：所有 Surface 操作在后台计算前后均复核内容所有者代次与 =Buffer= 绑定，退役时保留最后画面并拒绝新更新；纯绘制阶段只读消费已准备数据。每个 =Window=/=Buffer= 独立维护各 =Scroll= 节点的偏移量，滚轮命中鼠标下最内层的 =Scroll=，输入时按已显示边界夹紧视口。
 
-Surface操作核对内容所有者代次和Buffer绑定；后台计算前后都复核，旧句柄不能转向同名新提供者。退役保留最后内容及用户窗口，拒绝新更新。纯绘制不调用组件、解析器或工作线程
-
-每个Window/Buffer保留各Scroll的独立偏移；滚轮选择鼠标命中节点最内层的Scroll，点击可切换键盘活动滚动区。同一Buffer分割为多个窗口后滚动互不影响，切Tab不丢失视口，关闭窗口回收相应状态。过滚在输入时按已经显示的边界夹紧，几何或内容已改变但新画面未准备时不将旧命中重定向到新节点
-
-内置内容只声明/引用语义组。实际色值与默认链接全部位于独立theme_provider；解析、节点和几何缓存均不依赖主题。列表与编辑输入的窗口状态仍由Desktop管理，节点不获得业务控制能力
-
-** 验证
+*** 验证入口
 :PROPERTIES:
-:CUSTOM_ID: 验证
+:CUSTOM_ID: 验证入口
 :END:
-- =cargo test -p magumu_tui scene::=：原子事务、图校验、ID/场景隔离、伸缩、Unicode、背景、剪裁、独立滚动和布局缓存
-- =cargo test -p magumu_tui --test appearance=：实际core调用的授权分离、主题失败原子性及声明清理
-- =cargo test -p magumu_tui --test scene_surface=：实际Buffer/Surface与终端单元格，颜色切换不改树revision，退役保留画面并拒绝迟到更新
-- =cargo test -p magumu_tui --test semantic_content=：实际内置对话、用户/工具卡片、Markdown、Tree-sitter和文件工具展示换色；正文/解析/高亮/布局计数不变，paint增加
+
+- =cargo test -p magumu_tui scene::=：验证原子事务、图校验、ID/场景隔离、弹性布局、Unicode 折行、背景、剪裁、独立滚动与布局缓存。
+- =cargo test -p magumu_tui --test appearance=：验证授权分离、主题失败原子性与声明清理。
+- =cargo test -p magumu_tui --test scene_surface=：验证真实 =Buffer=/=Surface= 与终端单元格绘制，以及换色保持树 =revision= 不变。
+- =cargo test -p magumu_tui --test semantic_content=：验证内置对话、卡片、Markdown、Tree-sitter 与工具展示换主题时仅增加 paint 计数。

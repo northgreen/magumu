@@ -2,16 +2,75 @@
 :PROPERTIES:
 :CUSTOM_ID: 资源申请与观测
 :END:
-资源组件提供=resource.request=、=resource.status=、=resource.extend=和=resource.release=四个工具。角色须显式包含对应工具名，扩容还需要角色的=manage=能力及既有批准流程。模型参数只接受额度，执行身份由宿主绑定
+- *读者*：需要为任务配置磁盘/内存/CPU 配额提醒，或在角色中开放资源管理工具的开发者与用户。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的应用根配置与角色权限字段。
+- *读完能做什么*：掌握“资源申请 → 观测 → 扩容 → 释放”的典型流程，配置根 =resources= 限额，并正确调用四个 =resource.*= 工具。
 
-=resource.request=设置绝对新增磁盘额度，重复申请采用相同预留。超过默认额度请使用=resource.extend=申请人工确认。人工确认仍受单申请及全应用总预留硬上限约束。=resource.release=只释放预留，磁盘文件及占用事实仍然存在
+** 典型使用流程与工具调用
+:PROPERTIES:
+:CUSTOM_ID: 典型使用流程与工具调用
+:END:
+资源组件提供 =resource.request=、=resource.status=、=resource.extend= 和 =resource.release= 四个工具。角色须显式包含对应工具名，扩容还需要角色的 =manage= 能力及既有批准流程。模型参数只接受额度，执行身份由宿主绑定。
 
-申请和追加还可携带正整数=cpu_seconds=、=cpu_cores=、=concurrency=、=memory_bytes=，分别以累计CPU秒、核心当量、并发数、字节计量；省略时保持当前目标。模型意图只能在可信配置上限内调整，人工确认也无法扩大全局硬上限。内存目标对应共享宿主RSS提醒，实际值始终报告应用总量与可归属工具子树，目标从未被当作实测值
+典型使用流程为「申请预留 → 观测用量 → 按需扩容 → 任务结束释放」：
+
+1. *申请预留（=resource.request=）*：在需要大量写入磁盘或启动子进程前，申请绝对新增磁盘额度（重复申请复用同一预留），也可附带 =cpu_seconds=、=cpu_cores=、=concurrency= 或 =memory_bytes= 目标：
+
+#+begin_src json
+{
+  "disk_bytes": 104857600,
+  "cpu_seconds": 60,
+  "cpu_cores": 2,
+  "concurrency": 2,
+  "memory_bytes": 1073741824
+}
+#+end_src
+
+2. *观测用量（=resource.status=）*：查询当前执行的预留额度、共享磁盘新增量及应用级进程事实（无参数）：
+
+#+begin_src json
+{}
+#+end_src
+
+3. *申请扩容（=resource.extend=）*：超过默认额度时发起人工确认追加，参数格式与 =resource.request= 相同，仍受单申请及全应用总预留硬上限约束：
+
+#+begin_src json
+{
+  "disk_bytes": 2147483648
+}
+#+end_src
+
+4. *释放预留（=resource.release=）*：任务完成后释放预留配额（已写入的磁盘文件及实际占用保留，无参数）：
+
+#+begin_src json
+{}
+#+end_src
+
+申请和追加携带的 =cpu_seconds=、=cpu_cores=、=concurrency=、=memory_bytes= 均为正整数，分别以累计 CPU 秒、核心当量、并发数、字节计量；省略时保持当前目标。模型意图只能在可信配置上限内调整，人工确认也无法扩大全局硬上限。内存目标对应共享宿主 RSS 提醒，实际值始终报告应用总量与可归属工具子树。
 
 ** 严格配置
 :PROPERTIES:
 :CUSTOM_ID: 严格配置
 :END:
+以下为应用配置根 =resources= 的典型片段（所有字段均支持按需省略并使用默认值）：
+
+#+begin_src json
+{
+  "resources": {
+    "shared_roots": [],
+    "task_disk_bytes": 1073741824,
+    "request_disk_max_bytes": 4294967296,
+    "global_disk_bytes": 8589934592,
+    "workspace_total_bytes": 107374182400,
+    "filesystem_floor_bytes": 10737418240,
+    "task_cpu_seconds": 600,
+    "task_cpu_cores": 2,
+    "task_concurrency": 4,
+    "host_memory_bytes": 4294967296
+  }
+}
+#+end_src
+
 应用JSON根的=resources=对象允许以下字段，数值单位均明确且拒绝零、负数、小数、字符串及未知字段
 
 | 字段                     | 默认值       | 单位及含义                                           |
@@ -50,6 +109,6 @@ Linux报告应用进程实际RSS及累计CPU毫秒；应用进程由多个agent�
 
 达到新增磁盘阈值后，通知即时进入会话通知队列；模型在下一安全轮次收到普通数据提醒。在途HTTP和已发送的system规则保持冻结。该组件提供合作式提醒及预留准入，操作系统强制配额尚未启用，组件从未自动删除文件或强杀进程
 
-低空间和容量能力缺失会在新写入/进程操作前显示真实Question。=allow_once=仅批准当前工具一次，=recheck=在人工清理后重新读取statvfs，=deny=拒绝。YOLO无法代答这一风险问题。真正取得工作区锁后仍复核角色、任务租约、工具代次和资源修订；确认期间取消会回收等待且保持零副作用。未知容量保持None并明确显示未知，绝不当作零或无限容量
+低空间和容量能力缺失会在新写入/进程操作前显示真实Question。=allow_once=仅批准当前工具一次，=recheck=在人工清理后重新读取statvfs，=deny=拒绝。YOLO无法代答这一风险问题。真正取得工作区锁后仍复核角色、任务租约、工具代次和资源修订；确认期间取消会回收等待且保持零副作用。未知容量保持 =None= 并在界面中明确显示为未知。
 
 监控任务归资源组件的真实代次持有。停止或动态退役会等待已接受的扫描批次和监控任务退出，再释放预留；目录物理用量仍保留。监控回调或回收发生故障时，组件保留Faulted及责任账本，拒绝以清空预留冒充回收成功

@@ -1,27 +1,66 @@
-* OAuth边缘
+* MCP OAuth 授权与凭据管理
 :PROPERTIES:
-:CUSTOM_ID: oauth边缘
+:CUSTOM_ID: mcp-oauth-授权与凭据管理
 :END:
-官方=rmcp 3.12.0=的AuthorizationManager和AuthorizationSession负责
-元数据、PKCE S256、state、issuer、授权码及refresh。MCP只提供宿主边缘，
-没有额外OAuth协议解析器或浏览器进程
+- *读者*：需要为远程 Streamable HTTP MCP 服务器配置 OAuth 2.0 授权的用户，以及维护 MCP 宿主边缘的开发者。
+- *前置知识*：了解 [[file:../app/MCP.org][MCP 服务器配置]] 中 =streamable_http= 连接的基本结构。
+- *读完能做什么*：在应用配置中为 MCP 服务器声明 =oauth= 字段，完成 =/mcp login=、浏览器授权、=/mcp authorize= 与 =/mcp logout= 的完整授权流程，并了解 PKCE S256、本地回环监听及 Token 持久化边界。
 
-=oauth::Pending::begin=绑定127.0.0.1随机端口，授权URL只返回可信用户。
-=finish=等待120秒，检查GET、精确Host、callback路径、重复查询参数和state，
-再交SDK验证issuer和兑换授权码。取消会丢弃listener、state与在途HTTP future
+** 快速上手：用户授权流程
+:PROPERTIES:
+:CUSTOM_ID: 快速上手用户授权流程
+:END:
+MCP 服务器配置详情见 [[file:../app/MCP.org][MCP 服务器]]。启用 OAuth 时，在对应 HTTP 服务器的 =connection= 同级添加 =oauth= 字段（与 =bearer_env= 互斥）：
 
-元数据必须来自实际发现，授权端点和token端点仅接受HTTPS或回环HTTP。
-显式Network端口对所有OAuth请求重新应用地址策略，禁止userinfo、query、
-fragment和重定向；OAuth响应体上限1MiB
+#+begin_src json
+{
+  "mcp": {
+    "servers": {
+      "remote-oauth": {
+        "enabled": false,
+        "connection": {
+          "transport": "streamable_http",
+          "settings": {
+            "endpoint": "https://mcp.example.org/mcp",
+            "allow_private": false,
+            "lifecycle": "discover",
+            "startup_ms": 10000
+          }
+        },
+        "oauth": {
+          "client_id": "public-client-id",
+          "scopes": ["read"]
+        }
+      }
+    }
+  }
+}
+#+end_src
 
-FileStore按服务器身份及端点域摘要隔离，专用目录0700、文件0600。
-拒绝宽权限目录和符号链接文件，原子替换后sync文件与目录。
-刷新受文件锁和本授权能力的token_gate共同串行化，锁覆盖读取、兑换与保存。
-登出先取消新token取得，再等待相同锁并删除持久token，迟到refresh无法恢复它
+省略 =client_id= 时，官方 SDK 会尝试动态注册公开客户端；配置了 OAuth 的服务器在启动时保持停用，需由用户手动完成授权：
 
-=oauth::transport::Transport=在每个真实POST/GET/DELETE发送之前取得有效token，
-调用官方SDK的HTTP client一次。禁止采用AuthClient默认401后refresh并重放
-原请求的行为；401直接交回上层，工具副作用保持一次发送
+1. 在 TUI 输入 =/mcp login remote-oauth=，系统在本地回环地址开启临时回调监听并向当前用户展示授权 URL（系统不会自动拉起浏览器）。
+2. 用户手动在浏览器中打开该 URL 并完成登录与授权确认。
+3. 浏览器重定向回本地回环端口后，执行 =/mcp authorize remote-oauth= 领取授权并完成 Token 兑换；若回调尚未到达，命令会明确提示继续等待。
+4. 授权成功后即可通过 =/mcp open remote-oauth= 与 =/mcp approve remote-oauth= 启用工具。
+5. 需要撤销或清除本地凭据时，执行 =/mcp logout remote-oauth= 关闭会话、取消在途刷新并删除持久 Token。
 
-当前FileStore在Unix执行0600/0700门禁，其他平台明确拒绝本地token存储。
-代码和refresh token从未进入日志；测试对端只保存事件名和校验布尔结果
+** 协议发现与回环回调机制
+:PROPERTIES:
+:CUSTOM_ID: 协议发现与回环回调机制
+:END:
+官方 =rmcp 3.12.0= 的 =AuthorizationManager= 和 =AuthorizationSession= 负责元数据发现、PKCE S256、=state=、=issuer= 校验、授权码兑换以及 Token 刷新。MCP 仅提供宿主边缘适配，复用官方 SDK 完成协议解析，由用户手动打开授权链接。
+
+在一次授权会话中，=oauth::Pending::begin= 会绑定 =127.0.0.1= 上的随机空闲端口，并将生成的授权 URL 仅返回给发起操作的可信用户。随后 =finish= 会等待最多 120 秒以接收浏览器回调：收到请求时严格校验 HTTP 方法是否为 GET、Host 头是否精确匹配、路径是否为预设 callback 路径、是否存在重复查询参数以及 =state= 是否一致，校验全部通过后再交由官方 SDK 验证 =issuer= 并兑换授权码。若用户在完成前取消操作，系统会立即丢弃监听器、待决 =state= 以及在途的 HTTP Future。
+
+元数据必须来自实际发现，授权端点和 Token 端点仅接受 HTTPS 或回环 HTTP。显式 Network 端口对所有 OAuth 请求重新应用地址策略，禁止 URL 中出现 =userinfo=、=query=、=fragment= 以及跨源重定向；OAuth 响应体大小上限为 1 MiB。
+
+** Token 存储与请求边界
+:PROPERTIES:
+:CUSTOM_ID: token-存储与请求边界
+:END:
+=FileStore= 按服务器身份及端点域摘要隔离存储目录，专用目录权限设为 0700、凭据文件权限设为 0600，拒绝宽权限目录和符号链接文件，并在原子替换后同步刷新文件与目录元数据。刷新操作受文件锁和本授权能力的 =token_gate= 共同串行化，锁范围覆盖读取、兑换与保存。执行登出时，系统先取消新的 Token 取得，再等待同一把锁并删除持久 Token，确保迟到的刷新响应无法恢复已删除凭据。
+
+=oauth::transport::Transport= 在每次真实的 POST、GET 或 DELETE 请求发送前获取有效 Token，并仅调用一次官方 SDK 的 HTTP 客户端。当服务端返回 401 时，该错误会直接交回上层处理，以确保具有副作用的工具请求仅发送一次。
+
+当前 =FileStore= 在 Unix 平台执行 0600/0700 权限门禁；其他平台明确拒绝本地 Token 存储。授权码和 refresh token 均不写入日志；测试对端只保存事件名和校验布尔结果。

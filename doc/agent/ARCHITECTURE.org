@@ -1,0 +1,72 @@
+* Agent 执行架构与领域边界（2026）
+:PROPERTIES:
+:CUSTOM_ID: agent-执行架构与领域边界
+:END:
+- *读者*：希望从整体上理解 Agent 执行循环、单写者状态机、纯规则领域与运行控制协作闭环的开发者。
+- *前置知识*：了解 Rust 异步编程（Tokio =LocalSet=）以及 [[file:../overview/ARCHITECTURE.org][系统全景架构]] 中的依赖方向。
+- *读完能做什么*：厘清 =magumu_agent=、=magumu_session_api=、=magumu_context=、=magumu_tasks=、=magumu_collaboration= 与 =magumu_run_controller= 六个包的职责边界、数据流向与协作路由机制。
+
+** 六包职责全景
+:PROPERTIES:
+:CUSTOM_ID: 六包职责全景
+:END:
+Agent 子系统采用「最小执行内核 + 纯规则领域 + 外围单写者协调器 + 稳定公开协议」的分层架构：
+
+| 包名                   | 源码路径                    | 核心职责                                                         |
+|------------------------+-----------------------------+------------------------------------------------------------------|
+| =magumu_session_api=   | =packages/session-api/=     | 稳定会话 DTO、=Command=/=Event=/=Snapshot=、公开 =Error= 与 =Client= |
+| =magumu_agent=         | =packages/agent/=           | 最小模型工具循环 =Loop=、事实屏障 =Facts= 与内存会话 =MemorySession= |
+| =magumu_context=       | =packages/context/=         | 历史投影、物化、压缩、恢复来源、预算与提示词纯算法               |
+| =magumu_tasks=         | =packages/tasks/=           | 任务图、预算守恒、开始门控、完成、停止、拆分与审查纯规则         |
+| =magumu_collaboration= | =packages/collaboration/=   | 群成员、消息、结构化提及、路由去重、可见性与投递决策纯规则       |
+| =magumu_run_controller= | =packages/run-controller/= | Run 准入、=lease=/=revision=、单写者 Actor、实时授权与 Journal 原子提交 |
+
+其中 =session-api= 与三个纯规则领域（=context=、=tasks=、=collaboration=）保持独立于运行控制实现；TUI 与协议消费者仅通过 =magumu_session_api::Client= 访问受管服务。
+
+** 最小执行内核：Loop::run、Facts 与 MemorySession
+:PROPERTIES:
+:CUSTOM_ID: 最小执行内核
+:END:
+=magumu_agent= 是最小受管执行内核，不持有持久化存储、调度策略或全局目录：
+
+1. *宿主入口与作用域隔离*：=Loop::new(Application)= 在主域运行，=Loop::in_domain(LocalHost)= 在固定 worker 的 Tokio =LocalSet= 中运行。每次调用 =Loop::run(parent, input, services, control)= 都会新建并排空一个独立的执行 =Scope=，所有模型、工具、事件与事实调用均通过宏生成的 =core= 受管能力完成。
+2. *四阶段事实屏障（=Facts=）*：内核在每次外部副作用准入边界记录并确认 =Fact=（由 =ExecutionId= 与零基 =turn= 索引定位），包含四种 =FactBody=：
+   - =RequestPrepared(Request)=：模型准入前完成准备的请求，确认后才调用模型。
+   - =ModelCompleted(Box<ModelCompleted>)=：模型调用及其观察 Scope 排空后保留的结果（含部分正文、调用候选与失败信息），确认后才准入工具；存在失败时停止候选工具执行。
+   - =ToolBatchCompleted(ToolBatchCompleted)=：完整工具批次按原序配对回复（含成功输出与显式失败）后确认，随后进入下一轮准备。
+   - =Drained(Outcome)=：执行 Scope 关闭并排空后，切回原 =parent= 调用上下文记录最终状态。
+3. *有序确认上界（=Sequence= / =Receipt=）*：事实所有者签发包含 =owner_epoch=、=execution= 与从 1 开始的 =ordinal= 的 =Sequence=；=confirm= 返回覆盖已确认序号前缀的 =Receipt=，确保内核推进与事实落盘严格同步。
+4. *独立内存会话（=MemorySession=）*：实现零文件 I/O 的消息历史与事实权威，发布时绑定真实 =core= 所有者代次（=ActivationOwner=），导出 =ServiceRef<TurnSource>= 与 =ServiceRef<Facts>=，供独立运行与示例（=cargo run -p magumu_agent --example memory=）装配。
+
+** 外围单写者 Actor 与候选原子提交闭环
+:PROPERTIES:
+:CUSTOM_ID: 外围单写者actor与原子提交
+:END:
+在完整运行时中，=magumu_run_controller::coordinator= 维护私有单写者 =Engine= Actor，作为会话业务状态的唯一写者。所有外部命令、耗时准备与规则计算按以下闭环协作：
+
+#+begin_src text
+外部命令 / 内部事件
+       │
+       ▼
+[1. 单写者 Engine 冻结读快照] ──▶ 派发到 Actor 外部执行（模型投影 / 工具准备 / 异步 I/O）
+       ▲                                       │
+       │                                       ▼
+[3. 原子提交 & Checkpoint] ◀── [2. 纯规则领域计算候选]
+       │                         (context / tasks / collaboration)
+       ▼
+  Journal 落盘确认 ──▶ 交付回执 / 唤醒等待者 / 执行宿主副作用（取消、投递、发布）
+#+end_src
+
+1. *Actor 外耗时准备*：模型请求、上下文物化投影（=context::prepare=）、Lua 脚本编译与工具执行均在 Actor 之外异步进行，避免阻塞单写者循环或引发反向授权死锁。
+2. *纯规则领域产出候选*：=magumu_context=、=magumu_tasks= 与 =magumu_collaboration= 仅接收冻结快照与参数，产出带来源身份与修订号的候选（如 =Candidate=、=TaskDecision=、=DeliveryCandidate=）及取消/发布请求，不直接修改运行时状态或执行 I/O。
+3. *返回复核与原子提交*：候选返回 =Engine= 后，Actor 复核 =Run=、=lease=、=session=、来源、策略修订（=approval.revision=）、工具代次、实时授权与取消状态。任务候选以增量应用，群协作候选核对局部读集后合并；任一校验失败即拒绝候选并保持原状态。
+4. *Checkpoint 后确认*：状态变更提交至 =Journal=，待 =Input::Checkpoint= 返回写盘确认后才对外交付成功回执（如 =Command=、=AdmitTaskModel=、=CompleteTask= 的 reply），并在候选应用成功后由真实宿主执行取消、消息投递与事件发布。写盘失败立即停止新准入。
+
+** 协作路由设计
+:PROPERTIES:
+:CUSTOM_ID: 协作路由设计
+:END:
+多 Agent 群协作的路由与投递采用「纯规则决策 + 宿主身份绑定与去重」设计：
+
+- *成员与预算规则（=magumu_collaboration=）*：=CollaborationRoutingExt= 提供 =route_recipients=、=commit_route= 与 =validate_routes=。=route_recipients= 校验调用主体（=Principal::Agent= 须为群协调者）、群修订号（防止并发冲突返回 =Failure::Conflict=）以及结构化提及 =Mention=；=check_budget= 按根消息统计传播预算，约束 =max_hops=（=1..64=）与 =max_deliveries=（=1..4096=），超限返回 =Failure::BudgetExceeded=。相同决定重放时返回空集合以实现幂等去重。
+- *真实来源与投递准入（=magumu_run_controller=）*：=collaboration_routing.rs= 通过 =Snapshot::collaboration_cause= 结合 =Run= 与群来源表解析真实因果来源（防止正文伪造来源身份），并在提交前调用 =check_collaboration_recipients= 校验接收者会话存在性及待发插话队列上限（单 Agent 待发输入上限 128 条）。通过校验后，系统为每条投递分配稳定投递身份并进入统一提交与持久化流程。

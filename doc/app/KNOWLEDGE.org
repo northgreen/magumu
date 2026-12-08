@@ -2,7 +2,45 @@
 :PROPERTIES:
 :CUSTOM_ID: 项目知识与后台维护2026
 :END:
-应用把项目事实、note、primer与可检索原文保存到独立SQLite，不把知识库塞进业务Snapshot。会话原文仍以Journal为恢复依据
+- *读者*：希望启用项目长期记忆、智能笔记或语义检索功能的用户与配置维护者。
+- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 格式与角色 =tools= 白名单机制。
+- *读完能做什么*：区分 =memory=、=note=、=primer= 与 =historian= 的职责，在配置中开启 =knowledge= 后台维护与 =retrieval= 检索，并了解 SQLite 存储与权限边界。
+
+应用将项目知识与可检索原文保存到独立 SQLite 数据库，与业务 Snapshot 保持分离；会话原文仍以 Journal 为恢复依据。
+
+** 四类知识组件与快速配置
+:PROPERTIES:
+:CUSTOM_ID: 四类知识组件与快速配置
+:END:
+- =memory=（长期事实）：记录跨会话复用的项目规则、架构约定与配置约束（通过 =ctx_memory= 读写）。
+- =note=（待办意图与条件笔记）：记录待跟进事项、决策依据及可外部核验的唤醒条件（通过 =ctx_note= 管理）。
+- =primer=（可复用问答）：由后台任务从高频问题或已确认事实中提炼的精简项目参考。
+- =historian=（分层历史摘要）：对已闭合的会话前缀生成一至四层摘要，用于在不丢失锚点的前提下压缩上下文。
+
+省略根 =knowledge= 时后台维护默认关闭。关闭时不创建后台维护任务或发送后台模型 HTTP；执行 =/knowledge-status= 可查看开关状态、预留额度、实际 usage 及最近错误类型。开启时在应用配置根部提供完整严格对象：
+
+#+begin_src json
+{
+  "knowledge": {
+    "enabled": true,
+    "jobs": {
+      "verify": true,
+      "deduplicate": true,
+      "extract_primer": true,
+      "evaluate_notes": true,
+      "historian": true
+    },
+    "model": "provider/fast",
+    "schedule_ms": 3600000,
+    "lease_ms": 120000,
+    "window_ms": 86400000,
+    "max_request_tokens": 16384,
+    "window_tokens": 131072,
+    "window_money_micros": 2000000,
+    "price_per_million_micros": 1000000
+  }
+}
+#+end_src
 
 ** 存储与权限
 :PROPERTIES:
@@ -26,7 +64,7 @@ note支持write/update/get/read/list/dismiss。
 宿主用户入口调用=Client::context_tool(agent, ContextTool, arguments)=，
 与上述模型工具共用同一Schema和知识权威，不建立第二数据库。
 仍按角色白名单、写权限和当前任务（无当前任务时最新assigned已执行任务）检查。
-无真实任务/Run时明确拒绝，不为读取或管理知识创建假任务。
+无真实任务或 Run 时明确拒绝该调用，调用前须具备已存在的真实任务。
 显式检索可使用已授权的语义配置，读取/恢复/回收不会启动模型生成
 
 内置reviewer及=roles/reviewer.json=示例默认允许知识检索、展开和读取事实/note，仍保持=write: false=；这些工具的修改action不会因此获得写权限
@@ -77,38 +115,11 @@ Note条件使用结构化checker，不能把自由正文当作可执行条件
 保留策略不扩大模型硬预算：长结果仍可生成有来源的预算预览，
 无法装入输入时返回=ContextBudgetExceeded=；Journal原文始终不变
 
-** 显式开启后台
+** 后台维护运行规则
 :PROPERTIES:
 :CUSTOM_ID: 显式开启后台
 :END:
-省略根=knowledge=使用默认关闭。关闭时不创建后台维护任务或发送后台模型 HTTP；=/knowledge-status=显示开关、预留额度、实际usage及最近错误类型，不显示事实或原文正文
-
-开启时提供完整严格对象，例如：
-
-#+begin_src json
-{
-  "knowledge": {
-    "enabled": true,
-    "jobs": {
-      "verify": true,
-      "deduplicate": true,
-      "extract_primer": true,
-      "evaluate_notes": true,
-      "historian": true
-    },
-    "model": "provider/fast",
-    "schedule_ms": 3600000,
-    "lease_ms": 120000,
-    "window_ms": 86400000,
-    "max_request_tokens": 16384,
-    "window_tokens": 131072,
-    "window_money_micros": 2000000,
-    "price_per_million_micros": 1000000
-  }
-}
-#+end_src
-
-启用付费job时，其有效路由必须引用已装配模型。=model=是缺省值；
+启用付费 job 时，其有效路由必须引用已装配模型。=model= 是缺省值；
 =task_models.dreamer=及verify/deduplicate/extract_primer/historian可逐项覆盖。
 所有付费任务均显式指定模型时，以及只启用evaluate_notes时，model可为空。
 各项model/fallback/thinking字段与前台摘要的对应关系见
@@ -134,7 +145,7 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 :PROPERTIES:
 :CUSTOM_ID: 显式语义检索与提交档案
 :END:
-根=retrieval=缺省为=embedding: null=、=rerank: null=、=git: null=、=conditions: []=，不会装配语义HTTP服务或发起任何语义请求。这些开关独立于=knowledge.enabled=；语义模型只在显式搜索时工作，维护默认关闭不等于禁止用户显式检索
+根=retrieval=缺省为=embedding: null=、=rerank: null=、=git: null=、=conditions: []=，不会装配语义HTTP服务或发起任何语义请求。这些开关独立于=knowledge.enabled=；语义模型只在显式搜索时工作，即使关闭后台维护，用户仍可正常执行显式检索。
 
 完整格式见[[../../packages/app/config.semantic.example.json][本地配置示例]]。每个模型明确填写=provider=、=endpoint=、=model=、=interface=、=dimensions=、=generation=、=timeout_ms=、=max_input_bytes=和窗口token/货币限额、报价。=endpoint=必须与所选Provider同origin；密钥只从该Provider的=api_key_env=读取，内联密钥、值记录和重定向跟随均不接受。示例仅面向用户自行启动的回环服务，不会自动下载或启动模型
 
@@ -160,7 +171,7 @@ schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独�
 
 默认仅授予项目根内=file_exists=的=fs.metadata=。其他内置检查器必须在=retrieval.conditions=显式登记：=git_ref=需要=git.read=，arguments为=reference/oid=；=http_status=需要=http.head=，arguments为=url/status=且origin必须列入=http_origins=。HTTP 仅发 HEAD；跳转、聊天密钥和任意 shell 检查器均不提供
 
-绑定使用=checker/interface/tools/http_origins/timeout_ms/interval_ms=；内置interface为=builtin=。外置interface选择实现=knowledge.condition/v1=同结构契约的Lua/native组件。组件只接收类型化condition及取消观察句柄，实际文件/仓库/网络工具仍须经组件清单显式授予，字符串tools不是权限令牌
+绑定使用=checker/interface/tools/http_origins/timeout_ms/interval_ms=；内置interface为=builtin=。外置interface选择实现=knowledge.condition/v1=同结构契约的Lua/native组件。组件只接收类型化condition及取消观察句柄，实际文件/仓库/网络工具仍须经组件清单显式授予，字符串=tools=仅用于声明所需工具名。
 
 返回=evidence: Option<String>=与绝对毫秒=next_check_ms=。证据成立才把note置Ready；未成立的下一检查时间和条件revision事务持久化，重启不会提前重复检查。调度继续使用租约、心跳、取消、超时和发布前revision/来源复核；旧条件响应不能使新条件Ready。不检查未来对话或模型主观判断
 
