@@ -127,7 +127,7 @@ fn detail_preview(text: &str) -> String {
     crate::render::safe(&preview)
 }
 
-fn state(state: &TaskState) -> &'static str {
+pub(crate) fn state(state: &TaskState) -> &'static str {
     match state {
         TaskState::Unassigned => "未分配",
         TaskState::Queued => "就绪",

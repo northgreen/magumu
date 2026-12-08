@@ -125,7 +125,47 @@ impl Ui {
                     .collect::<Vec<_>>()
                     .join(" · "),
             );
+            lines.extend(self.group_task_lines(id, message.id));
             lines.push(String::new());
+        }
+        lines
+    }
+    /// 群消息只投影原Task事实，状态更新与工作会话读取同一快照。
+    fn group_task_lines(&self, group: Id, source: Id) -> Vec<String> {
+        let mut lines = Vec::new();
+        for link in self
+            .snapshot
+            .collaboration
+            .tasks
+            .iter()
+            .filter(|link| link.group == group && link.source == source)
+        {
+            let Some(task) = self.snapshot.tasks.get(&link.task) else {
+                lines.push(format!("任务 #{} · 任务记录缺失", link.task));
+                continue;
+            };
+            let agent = |id: Id| {
+                self.snapshot
+                    .agents
+                    .get(&id)
+                    .map(|agent| format!("{} #{id}", agent.name))
+                    .unwrap_or_else(|| format!("Agent #{id}"))
+            };
+            lines.push(format!(
+                "任务 #{} · {} · {} · r{}",
+                task.id,
+                task.title,
+                crate::task_graph::state(&task.state),
+                task.revision
+            ));
+            lines.push(format!(
+                "执行者：{} · 审查者：{}",
+                task.assigned.map(&agent).unwrap_or_else(|| "待分配".into()),
+                link.reviewer
+                    .map(agent)
+                    .unwrap_or_else(|| "人工验收".into())
+            ));
+            lines.push(format!("验收：{}", task.acceptance));
         }
         lines
     }

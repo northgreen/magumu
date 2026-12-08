@@ -8,6 +8,8 @@ use fields::{Field, Form, Kind};
 mod runtime_tests;
 mod submission;
 #[cfg(test)]
+mod task_view_tests;
+#[cfg(test)]
 mod tests;
 mod views;
 use crate::{Ui, framework::*, workspace::AppBuffer};

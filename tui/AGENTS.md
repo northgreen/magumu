@@ -16,6 +16,7 @@ command.input，外围保留原页面并黯淡。关闭表单回收附属字段�
 使token失效，群提及范围排除附件路径解析。普通Agent发送目标保持原语义。
 字段操作与消息动作走原全局Action/Keymap；修订冲突保留字段，
 显式刷新后重试。后台刷新使用当前快照并保留逐Window选择。
+群消息旁的任务卡片投影原Task状态、执行者、审查者、验收条件与修订。
 
 包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI状态、输入和绘制归主域；
 Run内核使用应用的固定工作域，Markdown纯围栏提取复用Application计算池。
