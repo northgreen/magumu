@@ -10,6 +10,8 @@ pub(crate) mod motion;
 mod motion_tests;
 pub(crate) mod scene;
 pub(crate) mod selection;
+#[cfg(test)]
+mod session_tabs_tests;
 mod windows;
 use crate::{
     framework::*,
@@ -256,6 +258,8 @@ impl Ui {
             let main_buffer = buffers.conversation;
             let main = self.desktop.add_tiled(tab, main_buffer, true).unwrap();
             self.default_view_window = Some(main);
+            self.agent_slots
+                .insert((main, BufferKind::Conversation), buffers.conversation);
             if let Some(agent) = agent {
                 self.window_agents.insert(main, agent);
             }
@@ -274,6 +278,9 @@ impl Ui {
             }
             let input =
                 self.desktop.add_tiled(tab, buffers.editor, true).unwrap();
+            self.default_input_window = Some(input);
+            self.agent_slots
+                .insert((input, BufferKind::Editor), buffers.editor);
             for window in [h, f, sidebar, main, input] {
                 let chrome = window == h || window == f;
                 self.desktop

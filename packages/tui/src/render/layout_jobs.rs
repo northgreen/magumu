@@ -146,11 +146,38 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
     }
     jobs
 }
-/// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
+/// 同键任务可服务多个窗口；保留至少一个原窗口仍匹配的任务。
+fn job_current(ui: &Ui, before: &Geometry, key: Key, revision: u64) -> bool {
+    if ui
+        .desktop
+        .buffer(key.0)
+        .is_none_or(|buffer| buffer.revision != revision)
+    {
+        return false;
+    }
+    let current = geometry(ui, ui.last_area);
+    before.iter().any(|place| {
+        place.1.width.max(1) == key.1
+            && place.2 == Some((key.0, key.2))
+            && current.contains(place)
+    })
+}
+/// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引。
 pub(crate) async fn prepare(
     compute: &composition_host::compute::ComputePool,
     state: &Rc<RefCell<Ui>>,
     area: Rect,
+) -> magumu_session_api::Result<()> {
+    prepare_with_run(compute, state, area, run_job).await
+}
+async fn prepare_with_run(
+    compute: &composition_host::compute::ComputePool,
+    state: &Rc<RefCell<Ui>>,
+    area: Rect,
+    run: impl Fn(Job) -> (Key, u64, magumu_session_api::Result<Job>)
+    + Clone
+    + Send
+    + 'static,
 ) -> magumu_session_api::Result<()> {
     restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
@@ -159,9 +186,16 @@ pub(crate) async fn prepare(
     if !jobs.is_empty() {
         let mut stale = false;
         for job in jobs {
+            // 串行队列前项等待期间，后项可能已切换正文或几何。
+            // 此处只跳过尚未提交的任务；已进入计算池的任务继续排空。
+            if !job_current(&state.borrow(), &before, job.key, job.revision) {
+                stale = true;
+                continue;
+            }
             let attempt = (job.key, job.revision);
+            let run = run.clone();
             let result =
-                compute.run(job.payload_bytes(), move || run_job(job)).await;
+                compute.run(job.payload_bytes(), move || run(job)).await;
             let (key, revision, job) = match result {
                 Ok(result) => result,
                 Err(composition_compat::Error::Busy) => {
@@ -187,16 +221,8 @@ pub(crate) async fn prepare(
             };
             let mut ui = state.borrow_mut();
             // 每项完成即提交；下一项等待许可时，已成功窗口可以使用新索引。
-            if geometry(&ui, ui.last_area) != before {
-                ui.document_compute_busy = busy;
-                return Ok(());
-            }
-            // 错误候选同样复核来源版本，避免旧任务污染新正文的负缓存。
-            if ui
-                .desktop
-                .buffer(key.0)
-                .is_none_or(|buffer| buffer.revision != revision)
-            {
+            // 错误候选同样复核身份，避免污染新正文的负缓存。
+            if !job_current(&ui, &before, key, revision) {
                 stale = true;
                 continue;
             }

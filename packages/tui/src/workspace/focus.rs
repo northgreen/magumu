@@ -204,8 +204,9 @@ impl Ui {
         self.ensure_agent_buffers(agent);
         let b = self.agent_buffers[&agent];
         if let Some((id, kind)) = target {
-            self.bind_window(
+            self.switch_agent_buffer(
                 id,
+                kind,
                 if kind == BufferKind::Editor {
                     b.editor
                 } else {
@@ -246,6 +247,53 @@ impl Ui {
         }
         Ok(())
     }
+    /// 导航替换业务记录的位置；已有显式标签只激活并保留原位置。
+    fn switch_agent_buffer(
+        &mut self,
+        window: WindowId,
+        kind: BufferKind,
+        buffer: BufferId,
+    ) -> Result<()> {
+        let current = self.desktop.window(window).unwrap().buffer;
+        let previous = self
+            .agent_slots
+            .get(&(window, kind))
+            .copied()
+            .unwrap_or(current);
+        self.desktop
+            .check_bind(window, buffer)
+            .map_err(framework_error)?;
+        let view = self.desktop.window(window).unwrap();
+        if previous != view.buffer
+            && !view
+                .buffer_tabs
+                .as_ref()
+                .is_some_and(|tabs| tabs.contains(&previous))
+        {
+            self.bind_window(window, buffer)?;
+            self.agent_slots.insert((window, kind), buffer);
+            return Ok(());
+        }
+        self.save_cursor();
+        self.finish_scroll(window);
+        let replaced = self
+            .desktop
+            .replace_buffer_reference(window, previous, buffer)
+            .map_err(framework_error)?;
+        self.agent_slots
+            .insert((window, kind), if replaced { buffer } else { previous });
+        if let Some(agent) = self
+            .desktop
+            .buffer(buffer)
+            .and_then(|buffer| buffer.content.agent)
+        {
+            self.window_agents.insert(window, agent);
+        }
+        if self.desktop.focused() == Some(window) {
+            self.sync_focus();
+        }
+        Ok(())
+    }
     /// 聚焦当前agent输入；模态内新建更高层输入浮窗，无活动Tab返回InvalidTransition
     pub fn focus_editor(&mut self) -> Result<()> {
         let Some(tab) = self.desktop.active_tab() else {
@@ -279,6 +327,7 @@ impl Ui {
                     true,
                 )
                 .map_err(framework_error)?;
+            self.agent_slots.insert((id, BufferKind::Editor), editor);
             return self.focus_window(id);
         }
         let found = self
@@ -292,10 +341,18 @@ impl Ui {
             self.bind_window(id, editor)?;
             return self.focus_window(id);
         }
+        if let Some(id) = self
+            .default_input_window
+            .filter(|id| self.desktop.member(tab, *id).is_some())
+        {
+            self.switch_agent_buffer(id, BufferKind::Editor, editor)?;
+            return self.focus_window(id);
+        }
         let id = self
             .desktop
             .open_float(tab, editor, FloatPlacement::default(), true)
             .map_err(framework_error)?;
+        self.agent_slots.insert((id, BufferKind::Editor), editor);
         self.focus_window(id)
     }
 }

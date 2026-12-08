@@ -222,6 +222,8 @@ impl Ui {
         self.saved_views
             .retain(|(window, _), _| live.contains(window));
         self.window_agents.retain(|window, _| live.contains(window));
+        self.agent_slots
+            .retain(|(window, _), _| live.contains(window));
         self.candidate_window =
             self.candidate_window.filter(|window| live.contains(window));
         self.sync_focus();
@@ -249,6 +251,10 @@ impl Ui {
             self.window_agents.insert(new, agent);
         }
         let buffer = self.desktop.window(id).unwrap().buffer;
+        let kind = self.desktop.buffer(buffer).unwrap().content.kind;
+        if matches!(kind, BufferKind::Conversation | BufferKind::Editor) {
+            self.agent_slots.insert((new, kind), buffer);
+        }
         if let Some(completion) =
             self.completion_views.get(&(id, buffer)).cloned()
         {

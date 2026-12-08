@@ -119,6 +119,7 @@ pub struct Window {
     pub buffer: BufferId,
     /// 可选内容页签；身份引用由本窗口持有，与布局Tab分别管理。
     pub buffer_tabs: Option<Vec<BufferId>>,
+    /// 回切状态同时持有内容引用；显式关闭内容或销毁窗口时释放。
     pub(crate) buffer_views: std::collections::BTreeMap<
         BufferId,
         (Viewport, OutputSelection, Option<ReadingAnchor>),

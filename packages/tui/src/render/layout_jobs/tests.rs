@@ -82,8 +82,138 @@ async fn busy_episode(pool: &ComputePool, state: &Rc<RefCell<Ui>>, area: Rect) {
     worker.await.unwrap();
 }
 
+// 首项占住串行提交点，后续任务的计算入口记录真实执行的键。
+async fn queued_identity_case(
+    width: u16,
+    text: &str,
+    changes: u8,
+    change: u8,
+    shared: bool,
+) {
+    use crate::framework::{Dimension, FloatPlacement};
+    use std::sync::Mutex;
+
+    let (state, _, area) = fixture(width, text.to_owned());
+    let placement = FloatPlacement {
+        width: Dimension::Cells(width / 2),
+        height: Dimension::Cells(6),
+        ..Default::default()
+    };
+    let (target, buffer, replacement) = {
+        let mut ui = state.borrow_mut();
+        let tab = ui.desktop.active_tab().unwrap();
+        let mut content = crate::AppBuffer::extension();
+        content.lines = vec![Line::raw(text.to_owned())];
+        let buffer = ui.desktop.create_buffer("queued", content.clone());
+        let target = ui
+            .desktop
+            .open_float(tab, buffer, placement.clone(), true)
+            .unwrap();
+        if shared {
+            ui.desktop
+                .open_float(tab, buffer, placement.clone(), true)
+                .unwrap();
+        }
+        let live = ui.desktop.create_buffer("live", content.clone());
+        ui.desktop
+            .open_float(tab, live, placement.clone(), true)
+            .unwrap();
+        let replacement = ui.desktop.create_buffer("replacement", content);
+        ui.desktop
+            .set_buffer_tabs(target, Some(vec![buffer, replacement]))
+            .unwrap();
+        (target, buffer, replacement)
+    };
+    let keys = plan(&state.borrow(), area)
+        .into_iter()
+        .map(|job| job.key)
+        .collect::<Vec<_>>();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys[1].0, buffer);
+    let pool = ComputePool::new(1, 1, 4, 1_048_576).unwrap();
+    let (release, worker) = occupy(pool.clone()).await;
+    let computed = Arc::new(Mutex::new(Vec::new()));
+    let observed = computed.clone();
+    let pending = prepare_with_run(&pool, &state, area, move |job| {
+        observed.lock().unwrap().push(job.key);
+        run_job(job)
+    });
+    tokio::pin!(pending);
+    tokio::select! {
+        biased;
+        result = &mut pending => panic!("未等待共享池：{result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    assert_eq!(pool.status().waiting, 1);
+    assert!(computed.lock().unwrap().is_empty());
+    {
+        let mut ui = state.borrow_mut();
+        for step in 0..changes {
+            match change {
+                0 => {
+                    let next = if step % 2 == 0 { replacement } else { buffer };
+                    ui.desktop.bind(target, next).unwrap();
+                }
+                1 => {
+                    let mut resized = placement.clone();
+                    resized.width =
+                        Dimension::Cells(width / 2 + 1 + u16::from(step % 2));
+                    ui.desktop.set_float(target, resized).unwrap();
+                }
+                2 => {
+                    ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
+                }
+                _ => {
+                    ui.desktop.viewport_mut(target).unwrap().selection =
+                        usize::from(step) + 1;
+                }
+            }
+        }
+        if change == 0 {
+            ui.desktop.bind(target, replacement).unwrap();
+        }
+    }
+    release.send(()).unwrap();
+    pending.await.unwrap();
+    worker.await.unwrap();
+    let expected = if shared && change != 2 {
+        keys.clone()
+    } else {
+        vec![keys[0], keys[2]]
+    };
+    assert_eq!(*computed.lock().unwrap(), expected);
+    let ui = state.borrow();
+    // 首项与未改变的末项都正常发布，局部失效不会终止整批。
+    for key in [keys[0], keys[2]] {
+        assert!(
+            ui.wrap_cache.borrow()[&key]
+                .current(ui.desktop.buffer(key.0).unwrap().revision)
+        );
+    }
+    assert!(ui.document_failures.is_empty());
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
+
+    #[test]
+    fn queued_stale_jobs_skip_compute_and_keep_live_shared_windows(
+        width in 16u16..80,
+        text in "[a-z中]{1,96}",
+        changes in 1u8..12,
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(async {
+            for change in 0..4 {
+                for shared in [false, true] {
+                    queued_identity_case(
+                        width, &text, changes, change, shared,
+                    ).await;
+                }
+            }
+        });
+    }
 
     #[test]
     fn layout_pool_route_discards_late_revision_and_geometry(
@@ -278,7 +408,10 @@ proptest! {
         assert!(super::super::tool_at(&ui, id, inner.x, inner.y).is_none());
         finish_prepare(&mut ui, area);
         assert_eq!(super::super::tool_at(&ui, id, inner.x, inner.y),
-            Some(ToolRef { run: first_call, call: (first_call + 1).to_string() }));
+            Some(ToolRef {
+                run: first_call,
+                call: (first_call + 1).to_string(),
+            }));
         if changed_geometry {
             ui.document_frames.get_mut(&id).unwrap().key.2.width += 1;
         } else {

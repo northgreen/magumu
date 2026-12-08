@@ -51,8 +51,15 @@ pub struct Ui {
     pub(crate) groups: crate::groups::Groups,
     /// 四业务视图固定绑定的初始会话窗口；销毁后保留失效身份。
     pub(crate) default_view_window: Option<crate::framework::WindowId>,
+    /// 初始输入窗口，普通会话聚焦输入时复用其导航位置。
+    pub(crate) default_input_window: Option<crate::framework::WindowId>,
     /// 各全局Window最近绑定的agent；共享业务内容沿用窗口自身上下文。
     pub(crate) window_agents: BTreeMap<crate::framework::WindowId, Id>,
+    /// 普通Agent导航所替换的内容身份，按窗口及用途记录。
+    pub(crate) agent_slots: BTreeMap<
+        (crate::framework::WindowId, crate::workspace::BufferKind),
+        crate::framework::BufferId,
+    >,
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) embedded_terminal: crate::embedded_terminal::View,
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
@@ -682,7 +689,9 @@ impl Ui {
             last_area: Default::default(),
             saved_views: BTreeMap::new(),
             default_view_window: None,
+            default_input_window: None,
             window_agents: BTreeMap::new(),
+            agent_slots: BTreeMap::new(),
             completion_views: BTreeMap::new(),
             message,
             quitting: false,
@@ -824,6 +833,16 @@ impl Ui {
             }
         }
         let retired = std::mem::replace(&mut self.snapshot, snapshot);
+        // 已移除Agent的后台阅读缓存随内容所有者释放；存续窗口仍持有正文。
+        for (agent, buffers) in &self.agent_buffers {
+            if !self.snapshot.agents.contains_key(agent) {
+                for buffer in
+                    [buffers.conversation, buffers.editor, buffers.candidates]
+                {
+                    self.desktop.release_cached_buffer_views(buffer);
+                }
+            }
+        }
         self.sidebar_refresh();
         if retired.collaboration != self.snapshot.collaboration {
             self.refresh_groups();

@@ -56,6 +56,7 @@ impl<B> Desktop<B> {
             if let Some(window) = self.windows.remove(id) {
                 released.insert(window.buffer);
                 released.extend(window.buffer_tabs.into_iter().flatten());
+                released.extend(window.buffer_views.into_keys());
                 self.invalidated.remove(id);
             }
         }
@@ -86,6 +87,21 @@ impl<B> Desktop<B> {
         self.release_references(buffer, Some(window))
     }
 
+    /// 内容所有者退役时释放后台回切视图；真实标签及当前视图继续持有。
+    pub(crate) fn release_cached_buffer_views(&mut self, buffer: BufferId) {
+        for window in self.windows.values_mut() {
+            if window.buffer != buffer
+                && !window
+                    .buffer_tabs
+                    .as_ref()
+                    .is_some_and(|tabs| tabs.contains(&buffer))
+            {
+                window.buffer_views.remove(&buffer);
+            }
+        }
+        self.collect_released([buffer]);
+    }
+
     pub(super) fn release_references(
         &mut self,
         buffer: BufferId,
@@ -103,6 +119,7 @@ impl<B> Desktop<B> {
             .filter(|w| {
                 only.is_none_or(|id| w.id == id)
                     && (w.buffer == buffer
+                        || w.buffer_views.contains_key(&buffer)
                         || w.buffer_tabs
                             .as_ref()
                             .is_some_and(|tabs| tabs.contains(&buffer)))

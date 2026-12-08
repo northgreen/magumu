@@ -3,6 +3,43 @@ use super::*;
 #[cfg(test)]
 mod candidate_lifecycle_tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+        #[test]
+        fn session_tabs_cache_releases_with_zero_leases(
+            count in 3usize..16,
+            switches in prop::collection::vec(any::<usize>(), 20..100),
+        ) {
+            let mut desktop = Desktop::default();
+            let buffers = (0..count)
+                .map(|_| desktop.create_buffer("", ()))
+                .collect::<Vec<_>>();
+            let tab = desktop.create_tab("");
+            let window = desktop.add_tiled(tab, buffers[0], true).unwrap();
+            let other = desktop.add_tiled(tab, buffers[0], true).unwrap();
+            let mut slot = buffers[0];
+            for target in buffers.iter().copied().chain(
+                switches.into_iter().map(|i| buffers[i % count]),
+            ) {
+                desktop.replace_buffer_reference(window, slot, target).unwrap();
+                slot = target;
+                prop_assert!(desktop.buffer_holders.is_empty());
+            }
+            desktop.replace_buffer_reference(window, slot, buffers[count - 1])
+                .unwrap();
+            desktop.close_window_buffer(window, buffers[1]).unwrap();
+            prop_assert!(!desktop.has_buffer_view(buffers[1]));
+            prop_assert!(desktop.buffer(buffers[1]).is_none());
+            desktop.close_window(window).unwrap();
+            prop_assert_eq!(desktop.buffers.len(), 1);
+            prop_assert!(desktop.has_buffer_view(buffers[0]));
+            desktop.close_window(other).unwrap();
+            prop_assert!(desktop.buffers.is_empty());
+            prop_assert!(desktop.buffer_holders.is_empty());
+        }
+    }
 
     #[test]
     fn published_candidate_reclaims_the_live_last_buffer_once() {
@@ -71,10 +108,11 @@ impl<B> Desktop<B> {
     pub fn take_closed_buffer_views(&mut self) -> BTreeSet<BufferId> {
         std::mem::take(&mut self.closed_buffer_views)
     }
-    /// 查询仍由窗口引用的内容，供资源所有者判断最后视图关闭。
+    /// 查询窗口标签及回切视图持有的内容，供资源所有者判断最后视图关闭。
     pub fn has_buffer_view(&self, buffer: BufferId) -> bool {
         self.windows.values().any(|window| {
             window.buffer == buffer
+                || window.buffer_views.contains_key(&buffer)
                 || window
                     .buffer_tabs
                     .as_ref()
@@ -277,12 +315,7 @@ impl<B> Desktop<B> {
         if self.buffer_holders.values().any(|buffer| *buffer == id) {
             return Err(FrameworkError::BufferInUse);
         }
-        if self.windows.values().any(|w| {
-            w.buffer == id
-                || w.buffer_tabs
-                    .as_ref()
-                    .is_some_and(|tabs| tabs.contains(&id))
-        }) {
+        if self.has_buffer_view(id) {
             return Err(FrameworkError::BufferInUse);
         }
         self.buffers
@@ -470,6 +503,38 @@ impl<B> Desktop<B> {
         w.reading_anchor = anchor;
         Ok(())
     }
+    /// 替换指定引用并展示目标，保留逐内容视图及布局。
+    /// 目标已在列表中时仅切换，返回false以保留原替换位置。
+    /// 原引用缺失返回InvalidLayout；回切视图随窗口及显式关闭回收。
+    pub fn replace_buffer_reference(
+        &mut self,
+        window: WindowId,
+        previous: BufferId,
+        buffer: BufferId,
+    ) -> FrameworkResult<bool> {
+        self.check_bind(window, buffer)?;
+        let view = &self.windows[&window];
+        let mut tabs = view
+            .buffer_tabs
+            .clone()
+            .unwrap_or_else(|| vec![view.buffer]);
+        let index = tabs
+            .iter()
+            .position(|id| *id == previous)
+            .ok_or(FrameworkError::InvalidLayout)?;
+        if tabs.contains(&buffer) {
+            if view.buffer != buffer {
+                self.bind(window, buffer)?;
+            }
+            return Ok(previous == buffer);
+        }
+        tabs[index] = buffer;
+        self.bind(window, buffer)?;
+        self.windows.get_mut(&window).unwrap().buffer_tabs = Some(tabs);
+        self.invalidated.insert(window);
+        self.collect_released([previous]);
+        Ok(true)
+    }
     /// 声明真实内容引用；关闭页签条时释放后台视图状态。
     pub fn set_buffer_tabs(
         &mut self,
@@ -486,7 +551,8 @@ impl<B> Desktop<B> {
             .windows
             .get_mut(&window)
             .ok_or(FrameworkError::UnknownWindow)?;
-        let previous = view.buffer_tabs.clone().unwrap_or_default();
+        let mut previous = view.buffer_tabs.clone().unwrap_or_default();
+        previous.extend(view.buffer_views.keys().copied());
         view.buffer_tabs = tabs.map(|mut tabs| {
             let mut seen = BTreeSet::new();
             tabs.retain(|id| seen.insert(*id));
