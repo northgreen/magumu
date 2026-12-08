@@ -722,6 +722,8 @@ async fn install_runtime(
     .await?;
     let mut bindings = startup.bindings.clone();
     bindings = bindings.with_clipboard(configuration.clipboard().await?);
+    bindings =
+        bindings.with_notifications(configuration.notifications().await?);
     bindings = bindings
         .with_external_editor(configuration.external_editor().await?)?;
     let project_settings =

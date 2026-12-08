@@ -579,6 +579,7 @@ fn group_form_surface(frame: &mut Frame, ui: &Ui, area: Rect, surface: &str) {
 }
 
 fn refresh_buffers(ui: &mut Ui) {
+    let sidebar_generation = ui.sidebar_generation();
     let visible = ui
         .desktop
         .arrange(ui.last_area)
@@ -593,6 +594,11 @@ fn refresh_buffers(ui: &mut Ui) {
         .map(|b| (b.id, b.content.kind))
         .collect::<Vec<_>>();
     for (id, kind) in plans {
+        if kind == BufferKind::Agents
+            && ui.sidebar.sync_stamps.get(&id) == Some(&sidebar_generation)
+        {
+            continue;
+        }
         if matches!(kind, BufferKind::Editor | BufferKind::Candidates) {
             continue;
         }
@@ -611,7 +617,8 @@ fn refresh_buffers(ui: &mut Ui) {
         buffer.content.items = projection.items.into_iter().collect();
         buffer.content.pages = projection.pages;
         buffer.revision = if kind == BufferKind::Agents {
-            ui.content_generation
+            ui.sidebar.sync_stamps.insert(id, sidebar_generation);
+            buffer.revision.saturating_add(1)
         } else {
             ui.snapshot.sequence
         };

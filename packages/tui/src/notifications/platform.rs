@@ -1,5 +1,6 @@
 //! 平台进程由提醒状态持有，子进程限时并在状态释放时终止。
 use super::{DesktopStatus, Target};
+use crate::configuration::DesktopNotificationPolicy;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -7,6 +8,23 @@ use std::{
 use tokio::{io::AsyncBufReadExt, process::Command};
 
 type Ids = Arc<Mutex<BTreeMap<Target, u32>>>;
+struct DispatchPolicy {
+    mode: DesktopNotificationPolicy,
+    focused: bool,
+}
+impl Default for DispatchPolicy {
+    fn default() -> Self {
+        Self {
+            mode: DesktopNotificationPolicy::Always,
+            focused: true,
+        }
+    }
+}
+impl DispatchPolicy {
+    fn allows(&self) -> bool {
+        self.mode.allows(self.focused)
+    }
+}
 struct Delivery {
     target: Option<Target>,
     task: tokio::task::JoinHandle<()>,
@@ -21,6 +39,7 @@ pub(super) struct Platform {
     pub(super) submitted: usize,
     deliveries: Vec<Delivery>,
     ids: Ids,
+    policy: Arc<Mutex<DispatchPolicy>>,
     status: Arc<Mutex<DesktopStatus>>,
     sender: tokio::sync::mpsc::Sender<Target>,
     receiver: tokio::sync::mpsc::Receiver<Target>,
@@ -33,6 +52,7 @@ impl Default for Platform {
             submitted: 0,
             deliveries: vec![],
             ids: Default::default(),
+            policy: Default::default(),
             status: Arc::new(Mutex::new(DesktopStatus::Idle)),
             sender,
             receiver,
@@ -40,6 +60,12 @@ impl Default for Platform {
     }
 }
 impl Platform {
+    pub(super) fn configure(&mut self, mode: DesktopNotificationPolicy) {
+        self.policy.lock().unwrap().mode = mode;
+    }
+    pub(super) fn set_focused(&mut self, focused: bool) {
+        self.policy.lock().unwrap().focused = focused;
+    }
     pub(super) fn status(&self) -> DesktopStatus {
         self.status.lock().unwrap().clone()
     }
@@ -85,6 +111,9 @@ impl Platform {
         while closing.join_next().await.is_some() {}
     }
     pub(super) fn send(&mut self, target: Target, label: &str) {
+        if !self.policy.lock().unwrap().allows() {
+            return;
+        }
         #[cfg(test)]
         {
             self.submitted += 1;
@@ -102,7 +131,12 @@ impl Platform {
         let sender = self.sender.clone();
         let ids = self.ids.clone();
         let label = label.to_owned();
+        let policy = self.policy.clone();
         let task = runtime.spawn(async move {
+            // 排队期间可能重新聚焦；实际执行投递前读取最新状态。
+            if !policy.lock().unwrap().allows() {
+                return;
+            }
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(12),
                 deliver(target, label, status.clone(), sender, ids.clone()),
@@ -255,6 +289,21 @@ async fn close(_: u32) -> Result<(), String> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn queued_notification_rechecks_focus_before_dispatch() {
+        let mut platform = Platform::default();
+        platform.configure(DesktopNotificationPolicy::Unfocused);
+        platform.set_focused(false);
+        platform.send(Target::Action(1), "queued");
+        platform.set_focused(true);
+        for delivery in &mut platform.deliveries {
+            (&mut delivery.task).await.unwrap();
+        }
+        platform.deliveries.clear();
+        assert_eq!(platform.status(), DesktopStatus::Idle);
+        assert!(platform.ids.lock().unwrap().is_empty());
+        platform.shutdown().await;
+    }
     #[tokio::test]
     async fn notifications_cancelled_close_keeps_identity_until_completion() {
         let target = Target::Action(17);

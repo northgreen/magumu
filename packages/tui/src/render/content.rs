@@ -313,13 +313,7 @@ pub(crate) fn build(
                         .style(Style::group(INK));
                     };
                     let a = &ui.snapshot.agents[id];
-                    let failed = ui
-                        .snapshot
-                        .runs
-                        .values()
-                        .rev()
-                        .find(|r| r.agent == a.id)
-                        .is_some_and(|r| r.state == RunState::Failed);
+                    let failed = ui.sidebar_failed(a.id);
                     let state = if !a.enabled {
                         "OFF"
                     } else if a.current.is_some() {

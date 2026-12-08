@@ -68,6 +68,56 @@ fn run(id: Id, agent: Id) -> Run {
 }
 proptest! {
     #[test]
+    fn shutdown_keeps_notifications_closed_and_history_available(
+        focused in any::<bool>(), text in "[a-z]{1,30}",
+    ) {
+        use crate::configuration::{
+            DesktopNotificationPolicy as Policy, NotificationSettings,
+        };
+        for policy in [Policy::Always, Policy::Never, Policy::Unfocused] {
+            let mut ui = Ui::new(Snapshot::default());
+            ui.configure_notifications(NotificationSettings { desktop: policy });
+            ui.terminal_focus_changed(focused);
+            ui.notify(Level::Debug, &text);
+            let shutdown = ui.notifications.shutdown();
+            ui.notify(Level::Error, format!("retiring: {text}"));
+            prop_assert_eq!(ui.notifications.platform.submitted, 0);
+            prop_assert_eq!(ui.notification_messages().len(), 2);
+            prop_assert_eq!(ui.notifications.entries.len(), 1);
+            drop(shutdown);
+        }
+    }
+    #[test]
+    fn desktop_policy_preserves_ui_and_history(
+        focused in any::<bool>(), id in 10u64..100_000,
+        text in "[a-z]{1,30}",
+    ) {
+        use crate::configuration::{
+            DesktopNotificationPolicy as Policy, NotificationSettings,
+        };
+        for policy in [Policy::Always, Policy::Never, Policy::Unfocused] {
+            let mut ui = Ui::new(Snapshot::default());
+            ui.configure_notifications(NotificationSettings { desktop: policy });
+            ui.terminal_focus_changed(focused);
+            for level in [Level::Info, Level::Warning, Level::Error] {
+                ui.notify(level, &text);
+            }
+            let allowed = policy == Policy::Always
+                || (policy == Policy::Unfocused && !focused);
+            prop_assert_eq!(ui.notifications.platform.submitted,
+                if allowed { 3 } else { 0 });
+            prop_assert_eq!(ui.notifications.entries.len(), 3);
+            prop_assert_eq!(ui.notification_messages().len(), 3);
+            let (level, receipt) = crate::confirmation_notice(id);
+            prop_assert_eq!(level, Level::Debug);
+            ui.notify(level, receipt);
+            prop_assert_eq!(ui.notifications.entries.len(), 3);
+            prop_assert_eq!(ui.notification_messages().len(), 4);
+            prop_assert_eq!(ui.notifications.platform.submitted,
+                if allowed { 3 } else { 0 });
+        }
+    }
+    #[test]
     fn bubble_levels_have_distinct_visible_labels(
         text in "[a-z]{1,12}", id in 10u64..100_000,
     ) {

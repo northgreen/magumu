@@ -7,7 +7,10 @@ use composition_compat::{
     Value as Wire, component_interface,
 };
 use crossterm::{
-    event::{DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
+    event::{
+        DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture,
+    },
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
@@ -49,7 +52,12 @@ impl ResumeTerminal {
             return Ok(());
         }
         enable_raw_mode()?;
-        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        execute!(
+            stdout(),
+            EnterAlternateScreen,
+            EnableBracketedPaste,
+            EnableFocusChange
+        )?;
         if self.mouse {
             execute!(stdout(), EnableMouseCapture)?;
         }
@@ -123,6 +131,7 @@ impl ExternalEditorService {
             execute!(
                 stdout(),
                 DisableBracketedPaste,
+                DisableFocusChange,
                 DisableMouseCapture,
                 LeaveAlternateScreen,
                 crossterm::cursor::Show
@@ -264,6 +273,7 @@ async fn activate(
         stdout(),
         EnterAlternateScreen,
         EnableBracketedPaste,
+        EnableFocusChange,
         EnableMouseCapture
     )
     .map_err(foreign)?;

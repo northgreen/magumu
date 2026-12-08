@@ -532,6 +532,9 @@ impl DesktopSession {
         state.borrow_mut().localization = Some(localization);
         crate::startup_stage("desktop.localization", started);
         state.borrow_mut().editor_settings = bindings.external_editor.clone();
+        state
+            .borrow_mut()
+            .configure_notifications(bindings.notifications);
         let appearance = super::appearance::install(
             &application,
             &root.context(),
@@ -1016,9 +1019,8 @@ impl DesktopSession {
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
-        let notifications =
-            std::mem::take(&mut self.state.borrow_mut().notifications);
-        notifications.shutdown().await;
+        let notifications = self.state.borrow_mut().notifications.shutdown();
+        notifications.await;
         self.configure_terminal(Default::default()).await?;
         super::completion::drain(&self.state).await?;
         super::argument_completion::drain(&self.state).await?;

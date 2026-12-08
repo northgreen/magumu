@@ -123,6 +123,12 @@ where
                     dirty = true;
                 }
                 Some(Ok(Event::Resize(..))) => { dirty = true; }
+                Some(Ok(Event::FocusGained)) => {
+                    ui.state().borrow_mut().terminal_focus_changed(true);
+                }
+                Some(Ok(Event::FocusLost)) => {
+                    ui.state().borrow_mut().terminal_focus_changed(false);
+                }
                 Some(Err(error)) => return Err(Error::Io(error.to_string())),
                 None => return failure.map_or(Ok(None), Err),
                 _ => {},

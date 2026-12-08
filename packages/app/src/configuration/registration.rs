@@ -24,12 +24,19 @@ pub struct InstalledConfiguration {
     network_audit: ConfigRef<magumu_run_controller::network_audit::Settings>,
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
+    notifications: ConfigRef<magumu_tui::configuration::NotificationSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
     localization: ConfigRef<magumu_i18n::Settings>,
     mcp: ConfigRef<magumu_mcp_protocol::Settings>,
     documents: ConfigRef<magumu_document_reader::Settings>,
 }
 impl InstalledConfiguration {
+    /// 从 TUI 所有者读取系统通知策略。
+    pub async fn notifications(
+        &self,
+    ) -> Result<magumu_tui::configuration::NotificationSettings> {
+        Ok(self.notifications.read().await.map_err(bridge)?.value)
+    }
     pub async fn terminal(
         &self,
     ) -> Result<magumu_tui::embedded_terminal::Settings> {
@@ -95,6 +102,7 @@ impl InstalledConfiguration {
             self.network_audit.read().await.map_err(bridge)?.value;
         config.lsp = self.lsp.read().await.map_err(bridge)?.value;
         config.clipboard = self.clipboard().await?;
+        config.notifications = self.notifications().await?;
         config.images = self.images().await?;
         config.terminal = self.terminal().await?;
         config.documents = self.documents().await?;
@@ -147,6 +155,7 @@ pub async fn install(
         "skills",
         "documents",
         "clipboard",
+        "notifications",
         "images",
         "localization",
         "mcp",
@@ -176,6 +185,9 @@ pub async fn install(
                 )?,
                 None if id == "clipboard" => serde_json::to_value(
                     magumu_tui::configuration::ClipboardSettings::default(),
+                )?,
+                None if id == "notifications" => serde_json::to_value(
+                    magumu_tui::configuration::NotificationSettings::default(),
                 )?,
                 None if id == "images" => serde_json::to_value(
                     magumu_tui::configuration::ImageSettings::default(),
@@ -215,6 +227,7 @@ pub async fn install(
     let skills = resolve(&control, &scope, "skills").await?;
     let documents = resolve(&control, &scope, "documents").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
+    let notifications = resolve(&control, &scope, "notifications").await?;
     let images = resolve(&control, &scope, "images").await?;
     let localization = resolve(&control, &scope, "localization").await?;
     let mcp = resolve(&control, &scope, "mcp").await?;
@@ -231,6 +244,7 @@ pub async fn install(
         skills,
         documents,
         clipboard,
+        notifications,
         images,
         localization,
         mcp,

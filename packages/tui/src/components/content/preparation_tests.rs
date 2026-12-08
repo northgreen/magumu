@@ -6,6 +6,8 @@ use magumu_run_controller::{
 };
 use magumu_session_api::*;
 use std::collections::BTreeMap;
+#[path = "sidebar_generation_tests.rs"]
+mod sidebar_generation_tests;
 
 const DIAGRAM: &str =
     "```mermaid\nflowchart LR\n A[PreparedStart] --> B[PreparedEnd]\n```\n";

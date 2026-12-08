@@ -53,8 +53,8 @@ pub use commands::SlashCommand;
 use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
     event::{
-        DisableBracketedPaste, DisableMouseCapture, Event, EventStream,
-        KeyEventKind,
+        DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, Event,
+        EventStream, KeyEventKind,
     },
     execute,
     terminal::{LeaveAlternateScreen, disable_raw_mode},
@@ -83,6 +83,7 @@ fn restore() {
     let _ = execute!(
         stdout(),
         DisableBracketedPaste,
+        DisableFocusChange,
         DisableMouseCapture,
         LeaveAlternateScreen,
         crossterm::cursor::Show
@@ -334,6 +335,12 @@ where
                             dirty = true;
                             needs_prepare = true;
                         }
+                        Some(Ok(Event::FocusGained)) => {
+                            ui.state().borrow_mut().terminal_focus_changed(true);
+                        }
+                        Some(Ok(Event::FocusLost)) => {
+                            ui.state().borrow_mut().terminal_focus_changed(false);
+                        }
                         Some(Err(error)) => return Err(Error::Io(error.to_string())),
                         None => break,
                         _ => {},
@@ -389,7 +396,7 @@ where
                                         &snapshot, id, &targets,
                                     )?;
                                 }
-        (notifications::Level::Info, format!("Confirmed #{id}"))
+        confirmation_notice(id)
                             },
                             Err(error) => {
         ui.notify_action_failure("agent.command", &error);
@@ -607,6 +614,12 @@ fn display_needs_refresh(
     // 新的已知事件可以已被权威快照覆盖；只有真实序号欠账才继续同步。
     // 丢事件和命令确认没有可靠序号，因此始终保留独立的不确定票据。
     current.1 != captured.1 || (current.0 != captured.0 && sequence < observed)
+}
+
+fn confirmation_notice(
+    id: magumu_session_api::Id,
+) -> (notifications::Level, String) {
+    (notifications::Level::Debug, format!("Confirmed #{id}"))
 }
 
 async fn resolve_command_reply<F, Fut>(

@@ -57,6 +57,13 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<
+                magumu_tui::configuration::NotificationSettings,
+            >("notifications")
+            .map_err(configuration_error)?,
+            Some("notifications"),
+        )?;
+        catalog.mount(
             Definition::typed::<composition_host::ExecutionSettings>(
                 "execution",
             )

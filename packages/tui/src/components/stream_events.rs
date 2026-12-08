@@ -127,7 +127,11 @@ fn invalidate(ui: &mut Ui, affected: &BTreeSet<magumu_session_api::Id>) {
     for (buffer, (generation, _, _)) in &mut ui.projection_cache {
         if let Some(buffer) = ui.desktop.buffer(*buffer)
             && *generation == previous
-            && buffer.content.kind != crate::BufferKind::Header
+            // Agents stamp属于目录语义代次，不能随正文全局代次推进。
+            && !matches!(
+                buffer.content.kind,
+                crate::BufferKind::Header | crate::BufferKind::Agents
+            )
             && !(matches!(
                 buffer.content.kind,
                 crate::BufferKind::Conversation | crate::BufferKind::Tools

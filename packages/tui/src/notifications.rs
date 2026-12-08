@@ -56,8 +56,14 @@ pub(crate) struct Notifications {
     last_history_revision: u64,
 }
 impl Notifications {
-    pub(crate) async fn shutdown(self) {
-        self.platform.shutdown().await;
+    pub(crate) fn shutdown(
+        &mut self,
+    ) -> impl std::future::Future<Output = ()> + use<> {
+        use crate::configuration::DesktopNotificationPolicy::Never;
+        self.platform.configure(Never);
+        let platform = std::mem::take(&mut self.platform);
+        self.platform.configure(Never);
+        platform.shutdown()
     }
     fn push(&mut self, target: Target, label: String) {
         self.push_phase(target, label, Phase::Single);
@@ -218,6 +224,17 @@ impl Notifications {
 #[cfg(test)]
 mod tests;
 impl Ui {
+    /// 设置操作系统通知策略，保持已有气泡与历史。
+    pub fn configure_notifications(
+        &mut self,
+        settings: crate::configuration::NotificationSettings,
+    ) {
+        self.notifications.platform.configure(settings.desktop);
+    }
+    /// 接收应用终端焦点变化；后台投递读取同一实时状态。
+    pub(crate) fn terminal_focus_changed(&mut self, focused: bool) {
+        self.notifications.platform.set_focused(focused);
+    }
     /// 发布通知并更新最近诊断镜像；调试等级仅进入内存消息列表。
     pub fn notify(&mut self, level: Level, message: impl Into<String>) {
         self.publish_notification(level, message.into(), None);

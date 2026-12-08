@@ -74,10 +74,44 @@ fn owner_aggregate_has_exactly_the_catalog_root_fields() {
     assert_eq!(fields(catalog.schema()), fields(&schema));
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+    #[test]
+    fn notification_modes_share_owner_catalog_and_root(
+        index in 0usize..3, invalid in "[A-Z][a-z]{1,20}",
+    ) {
+        use magumu_tui::configuration::{
+            DesktopNotificationPolicy, NotificationSettings,
+        };
+        let mode = ["always", "never", "unfocused"][index];
+        let mut document: serde_json::Value =
+            ParsedDocument::parse(INCIDENT).unwrap().into_value();
+        document["notifications"] = serde_json::json!({"desktop":mode});
+        assert_contract(&document.to_string(), true);
+        let owner = Definition::typed::<NotificationSettings>("notifications")
+            .unwrap().compile().unwrap();
+        let decoded: NotificationSettings =
+            owner.decode(document["notifications"].clone()).unwrap();
+        let root = Config::parse(&document.to_string()).unwrap();
+        prop_assert_eq!(root.notifications, decoded);
+        let defaults: NotificationSettings =
+            owner.decode(serde_json::json!({})).unwrap();
+        prop_assert_eq!(defaults.desktop, DesktopNotificationPolicy::Always);
+        prop_assert_eq!(owner.schema()["properties"]["desktop"]["default"].clone(),
+            serde_json::json!("always"));
+        for value in [serde_json::json!(invalid), serde_json::json!(null),
+            serde_json::json!(true)] {
+            document["notifications"]["desktop"] = value;
+            assert_contract(&document.to_string(), false);
+        }
+    }
+}
+
 #[test]
 fn every_added_owner_rejects_null_unknown_and_version() {
     for owner in [
         "clipboard",
+        "notifications",
         "images",
         "terminal",
         "documents",

@@ -41,6 +41,9 @@ pub struct Config {
     /// 剪贴板写入策略，由 TUI 声明。
     #[serde(default)]
     pub clipboard: magumu_tui::configuration::ClipboardSettings,
+    /// 系统通知投递策略，由 TUI 声明。
+    #[serde(default)]
+    pub notifications: magumu_tui::configuration::NotificationSettings,
     /// 图片显示协议及预算，由 TUI 声明。
     #[serde(default)]
     pub images: magumu_tui::configuration::ImageSettings,
@@ -116,6 +119,8 @@ impl<'de> serde::Deserialize<'de> for Config {
             .map_err(D::Error::custom)?;
         let clipboard =
             take_owner(object, "clipboard").map_err(D::Error::custom)?;
+        let notifications =
+            take_owner(object, "notifications").map_err(D::Error::custom)?;
         let execution =
             take_owner(object, "execution").map_err(D::Error::custom)?;
         let images = take_owner(object, "images").map_err(D::Error::custom)?;
@@ -165,6 +170,7 @@ impl<'de> serde::Deserialize<'de> for Config {
             execution,
             schema_reference,
             clipboard,
+            notifications,
             images,
             terminal,
             documents,
@@ -289,6 +295,7 @@ impl Config {
             execution: Default::default(),
             schema_reference: None,
             clipboard: Default::default(),
+            notifications: Default::default(),
             images: Default::default(),
             terminal: Default::default(),
             documents: Default::default(),

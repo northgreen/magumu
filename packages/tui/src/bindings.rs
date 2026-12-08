@@ -7,9 +7,18 @@ use magumu_session_api::{Error, Result};
 pub struct Bindings {
     pub(crate) external_editor: crate::external_editor::Settings,
     pub(crate) clipboard: crate::configuration::ClipboardSettings,
+    pub(crate) notifications: crate::configuration::NotificationSettings,
     config: Option<crate::keymap::Config>,
 }
 impl Bindings {
+    /// 可信启动装配注入系统通知策略，与键位文件独立。
+    pub fn with_notifications(
+        mut self,
+        settings: crate::configuration::NotificationSettings,
+    ) -> Self {
+        self.notifications = settings;
+        self
+    }
     /// 验证并应用受信外部编辑器argv；非法参数返回Configuration。
     pub fn with_external_editor(
         mut self,
@@ -45,6 +54,7 @@ impl Bindings {
         let bindings = Self {
             config: Some(config),
             clipboard: Default::default(),
+            notifications: Default::default(),
             external_editor: Default::default(),
         };
         bindings.compiled()?;

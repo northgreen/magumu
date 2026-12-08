@@ -13,8 +13,33 @@ pub(crate) enum Tab {
     Conversations,
     Agents,
 }
+/// 目录实际读取的字段；流式正文和历史始终留在快照中。
+#[derive(PartialEq, Eq)]
+struct Input {
+    tab: Tab,
+    query: String,
+    searching: bool,
+    selected: Option<Target>,
+    locale: u64,
+    agents: Vec<AgentInput>,
+    groups: Vec<(Id, String)>,
+}
+#[derive(PartialEq, Eq)]
+struct AgentInput {
+    id: Id,
+    name: String,
+    role: String,
+    enabled: bool,
+    running: bool,
+    failed: bool,
+    unread: usize,
+}
 #[derive(Default)]
 pub(crate) struct Sidebar {
+    input: Option<Input>,
+    pub generation: u64,
+    pub sync_stamps:
+        std::collections::BTreeMap<crate::framework::BufferId, u64>,
     pub tab: Tab,
     pub query: String,
     pub searching: bool,
@@ -88,6 +113,51 @@ impl Sidebar {
     }
 }
 impl Ui {
+    pub(crate) fn sidebar_generation(&mut self) -> u64 {
+        let input = Input {
+            tab: self.sidebar.tab,
+            query: self.sidebar.query.clone(),
+            searching: self.sidebar.searching,
+            selected: self.sidebar.selected(),
+            locale: self.locale_revision,
+            agents: self
+                .snapshot
+                .agents
+                .values()
+                .map(|agent| AgentInput {
+                    id: agent.id,
+                    name: agent.name.clone(),
+                    role: agent.role.clone(),
+                    enabled: agent.enabled,
+                    running: agent.current.is_some(),
+                    failed: self.sidebar_failed(agent.id),
+                    unread: self.unread(agent.id),
+                })
+                .collect(),
+            groups: self
+                .snapshot
+                .collaboration
+                .groups
+                .iter()
+                .map(|group| (group.id, group.name.clone()))
+                .collect(),
+        };
+        if self.sidebar.input.as_ref() != Some(&input) {
+            self.sidebar.input = Some(input);
+            self.sidebar.generation = self.sidebar.generation.wrapping_add(1);
+        }
+        self.sidebar.generation
+    }
+    pub(crate) fn sidebar_failed(&self, agent: Id) -> bool {
+        self.snapshot
+            .runs
+            .values()
+            .rev()
+            .find(|run| run.agent == agent)
+            .is_some_and(|run| {
+                run.state == magumu_session_api::RunState::Failed
+            })
+    }
     pub(crate) fn sidebar_refresh(&mut self) {
         self.sidebar.reconcile(&self.snapshot);
         let selected = self
@@ -107,16 +177,6 @@ impl Ui {
             .map(|w| w.id)
             .collect();
         for window in windows {
-            if let Some(view) = self.desktop.window(window) {
-                let buffer = view.buffer;
-                self.wrap_cache
-                    .borrow_mut()
-                    .retain(|key, _| key.0 != buffer);
-                self.block_layouts
-                    .borrow_mut()
-                    .retain(|key, _| key.0 != buffer);
-            }
-            self.document_frames.remove(&window);
             if let Ok(view) = self.desktop.viewport_mut(window) {
                 view.selection = selected;
             }
@@ -204,6 +264,9 @@ impl Ui {
         Ok(())
     }
 }
+#[cfg(test)]
+#[path = "sidebar/flicker_tests.rs"]
+mod flicker_tests;
 #[cfg(test)]
 #[path = "sidebar/tests.rs"]
 mod tests;

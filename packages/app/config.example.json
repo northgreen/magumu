@@ -1,4 +1,7 @@
 {
+  "notifications": {
+    "desktop": "always"
+  },
   "documents": {
     "optional_formats": true
   },

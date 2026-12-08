@@ -6,7 +6,7 @@ use magumu_session_api::{
 };
 use proptest::prelude::*;
 
-fn snapshot(id: Id, name: &str) -> Snapshot {
+pub(super) fn snapshot(id: Id, name: &str) -> Snapshot {
     let mut snapshot = Snapshot::default();
     snapshot.agents.insert(
         id,

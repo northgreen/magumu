@@ -2,6 +2,8 @@
 use schemars::JsonSchema;
 mod clipboard;
 mod images;
+mod notifications;
+pub use notifications::{DesktopNotificationPolicy, NotificationSettings};
 mod scroll;
 pub mod theme;
 pub use clipboard::ClipboardSettings;

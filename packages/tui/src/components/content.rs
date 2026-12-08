@@ -730,9 +730,16 @@ pub(super) async fn prepare(
                 | BufferKind::Tasks
                 | BufferKind::Inbox
         );
+        let projection_generation = if kind == BufferKind::Agents {
+            state.borrow_mut().sidebar_generation()
+        } else {
+            generation
+        };
         if cacheable
             && state.borrow().projection_cache.get(&buffer).is_some_and(
-                |stamp| stamp == &(generation, provider, query.clone()),
+                |stamp| {
+                    stamp == &(projection_generation, provider, query.clone())
+                },
             )
         {
             continue;
@@ -807,16 +814,29 @@ pub(super) async fn prepare(
                     continue;
                 }
                 // chrome每次Prepare读取动态状态，但纯配色刷新不能制造正文revision
-                if matches!(kind, BufferKind::Header | BufferKind::Status)
-                    && target.content.lines == document.lines
+                if matches!(
+                    kind,
+                    BufferKind::Header
+                        | BufferKind::Status
+                        | BufferKind::Agents
+                ) && target.content.lines == document.lines
                     && target.content.blocks.is_empty()
                     && document.blocks.is_empty()
-                    && target.content.items.is_empty()
-                    && document.items.is_empty()
+                    && target.content.items == document.items
                     && target.content.pages == document.pages
                     && target.content.provider == Some(owner.identity())
                     && !target.content.offline
                 {
+                    if cacheable {
+                        state.projection_cache.insert(
+                            buffer,
+                            (
+                                projection_generation,
+                                owner.identity(),
+                                cache_query,
+                            ),
+                        );
+                    }
                     continue;
                 }
                 target.content.blocks = document.blocks;
@@ -830,7 +850,7 @@ pub(super) async fn prepare(
                 if cacheable {
                     state.projection_cache.insert(
                         buffer,
-                        (generation, owner.identity(), cache_query),
+                        (projection_generation, owner.identity(), cache_query),
                     );
                 }
             }
