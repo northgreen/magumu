@@ -185,6 +185,7 @@ pub struct Ui {
     pub message: String,
     /// 宿主冻结的项目来源信任状态，持续显示在顶栏。
     pub(crate) project_trust: String,
+    pub(crate) project_review: Option<crate::project_trust::PendingReview>,
     /// UI退出请求标记
     pub quitting: bool,
     /// 宿主是否启用自动任务分配
@@ -687,6 +688,7 @@ impl Ui {
             auto_assign: false,
             context_status: None,
             project_trust: String::new(),
+            project_review: None,
             vcs_status: crate::components::vcs_status::Cache::default(),
             embedded_terminal: Default::default(),
         }

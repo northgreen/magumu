@@ -3,11 +3,18 @@
 //! 配置清单来自启动快照，指令发布权归注入的 InstructionStore
 //! component_interface 保留桥接错误与 SourceFailure 业务错误两层边界
 use super::{ConfigSnapshot, InstructionStore};
-use composition_compat::{ComponentValue, component_interface};
+use composition_compat::{
+    ComponentValue, ExportObject, GuestContext, LocalExecutor, Object,
+    component_interface,
+};
 use magumu_context::InstructionSnapshotExt;
 use magumu_run_controller::instructions::{
     InstructionInventory, InstructionSnapshot,
 };
+use magumu_session_api::components::instruction_preparation::{
+    InstructionPreparationBackend, InstructionPreparationService,
+};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "app.source_failure", version = 1)]
@@ -102,6 +109,7 @@ impl ConfigSnapshot {
     }
 }
 #[derive(composition_host::Component)]
+#[component(contracts = source_contracts(), exports = export_sources)]
 /// 可信宿主来源门面；指令发布权仍归注入的 InstructionStore
 pub struct SourceService {
     #[input]
@@ -110,7 +118,71 @@ pub struct SourceService {
     instructions: InstructionStore,
     #[input]
     configuration: ConfigInventory,
+    #[input]
+    frozen_agents: RefCell<BTreeMap<u64, FrozenAgent>>,
 }
+#[derive(Clone)]
+/// 同一 Agent 各会话共用的冻结来源正文。
+pub struct FrozenAgent {
+    batch: Rc<super::instructions::AgentPromptBatch>,
+}
+
+fn source_contracts() -> Vec<composition_compat::Contract> {
+    vec![
+        SourceService::contract(),
+        InstructionPreparationService::contract(),
+    ]
+}
+
+fn export_sources(
+    instance: Rc<SourceService>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let preparation = InstructionPreparationService::new(instance.clone());
+    Ok(vec![
+        instance.export(&executor, owner.clone())?,
+        Rc::new(preparation).export(&executor, owner)?,
+    ])
+}
+
+impl InstructionPreparationBackend for SourceService {
+    fn release(&self, session: u64) -> PreparationFuture<'_> {
+        Box::pin(async move {
+            self.frozen_agents.borrow_mut().remove(&session);
+            Ok(Ok(()))
+        })
+    }
+    fn freeze(
+        &self,
+        session: u64,
+        scope: magumu_run_controller::instructions::InstructionScope,
+    ) -> PreparationFuture<'_> {
+        Box::pin(async move {
+            Ok(self
+                .freeze_agent_instructions(session, scope)
+                .await?
+                .map_err(SourceFailure::into_agent_error))
+        })
+    }
+
+    fn inherit(&self, session: u64, source: u64) -> PreparationFuture<'_> {
+        Box::pin(async move {
+            let mut agents = self.frozen_agents.borrow_mut();
+            let Some(frozen) = agents.get(&source).cloned() else {
+                return Ok(Err(magumu_session_api::Error::Configuration(
+                    format!("缺少 Agent 指令快照：session {source}"),
+                )));
+            };
+            agents.entry(session).or_insert(frozen);
+            Ok(Ok(()))
+        })
+    }
+}
+type PreparationFuture<'a> = futures_util::future::LocalBoxFuture<
+    'a,
+    composition_compat::Result<magumu_session_api::Result<()>>,
+>;
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "app.prompt_snapshot", version = 1)]
 /// 同批发布的来源指令、角色与模型层，供可信投影者只读消费。
@@ -125,6 +197,73 @@ pub struct PromptSnapshot {
 
 #[component_interface(namespace = "app", name = "sources", version = 2)]
 impl SourceService {
+    /// Agent 创建提交前读取来源；同一会话身份重复准备时复用原冻结值。
+    pub async fn freeze_agent_instructions(
+        &self,
+        session: u64,
+        scope: magumu_run_controller::instructions::InstructionScope,
+    ) -> composition_compat::Result<Result<(), SourceFailure>> {
+        if self.frozen_agents.borrow().contains_key(&session) {
+            return Ok(Ok(()));
+        }
+        let (Ok(workspace), Ok(active)) = (
+            std::path::PathBuf::try_from(scope.workspace),
+            std::path::PathBuf::try_from(scope.active),
+        ) else {
+            return Ok(Err(SourceFailure {
+                kind: super::SourceErrorKind::InvalidScope,
+                path: String::new(),
+            }));
+        };
+        let snapshot = match self
+            .instructions
+            .freeze_agent_batch(&workspace, &active)
+            .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Ok(Err(error.into())),
+        };
+        self.frozen_agents
+            .borrow_mut()
+            .entry(session)
+            .or_insert_with(|| FrozenAgent { batch: snapshot });
+        Ok(Ok(()))
+    }
+
+    /// 读取创建时已冻结的 Agent 正文；缺少准备阶段时显式报错。
+    pub async fn prompt_snapshot_for_agent(
+        &self,
+        session: u64,
+        scope: magumu_run_controller::instructions::InstructionScope,
+        role: Option<String>,
+        target: Option<super::model_prompts::ModelTarget>,
+    ) -> composition_compat::Result<Result<PromptSnapshot, SourceFailure>> {
+        let frozen = self.frozen_agents.borrow().get(&session).cloned();
+        let Some(frozen) = frozen else {
+            return Ok(Err(SourceFailure {
+                kind: super::SourceErrorKind::InvalidScope,
+                path: format!("agent-session:{session}"),
+            }));
+        };
+        let Ok(_workspace) = std::path::PathBuf::try_from(scope.workspace)
+        else {
+            return Ok(Err(SourceFailure {
+                kind: super::SourceErrorKind::InvalidScope,
+                path: String::new(),
+            }));
+        };
+        let result = frozen
+            .batch
+            .select(role.as_deref(), target.as_ref())
+            .map(|batch| PromptSnapshot {
+                instructions: (*batch.instructions).clone(),
+                role: batch.role,
+                model: batch.model,
+            })
+            .map_err(Into::into);
+        Ok(result)
+    }
+
     /// 返回启动时配置清单；只克隆内存值，无来源 I/O
     pub fn config_sources(
         &self,
@@ -264,6 +403,7 @@ pub async fn install(
         application: app.clone(),
         instructions,
         configuration,
+        frozen_agents: RefCell::default(),
     })
     .await
     .map_err(|e| magumu_run_controller::Error::Protocol(e.to_string()))?;
@@ -301,4 +441,200 @@ pub fn format_instructions(info: InstructionInventory) -> String {
         ));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use magumu_session_api::{
+        components::instruction_preparation::{
+            INTERFACE, InstructionPreparationServiceClient,
+        },
+        instructions::InstructionScope,
+    };
+
+    #[tokio::test]
+    async fn instruction_freeze_release_shares_body_and_catalog_without_request_io()
+     {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().join("project");
+                let global = root.path().join("global");
+                std::fs::create_dir_all(workspace.join(".git")).unwrap();
+                std::fs::create_dir_all(
+                    workspace.join(".magumu/model-prompts"),
+                )
+                .unwrap();
+                std::fs::create_dir_all(&global).unwrap();
+                let rule = workspace.join("AGENTS.md");
+                let model =
+                    workspace.join(".magumu/model-prompts/future-model.md");
+                std::fs::write(&rule, "original agent body").unwrap();
+                std::fs::write(&model, "original future model").unwrap();
+                let project = super::super::ProjectScope::discover(
+                    &workspace, &workspace, true,
+                )
+                .unwrap();
+                let catalog = super::super::model_prompts::ModelPrompts::new(
+                    global.clone(),
+                    project.clone(),
+                    &super::super::ConfigSnapshot::demo(),
+                )
+                .unwrap();
+                let instructions =
+                    InstructionStore::open(super::super::InstructionLoader {
+                        global,
+                        project,
+                    })
+                    .unwrap()
+                    .with_model_prompts(catalog);
+                let app = composition_host::Application::new();
+                app.start().await.unwrap();
+                let source = Rc::new(SourceService {
+                    application: app.clone(),
+                    instructions,
+                    configuration: ConfigInventory {
+                        sources: vec![],
+                        winners: vec![],
+                    },
+                    frozen_agents: RefCell::default(),
+                });
+                let exported = source.clone();
+                app.provide(
+                    SourceService::contract(),
+                    move |owner, executor| {
+                        let source = exported.clone();
+                        Box::pin(async move { source.export(&executor, owner) })
+                    },
+                )
+                .await
+                .unwrap();
+                let exported = source.clone();
+                app.provide(
+                    InstructionPreparationService::contract(),
+                    move |owner, executor| {
+                        let source = exported.clone();
+                        Box::pin(async move {
+                            Rc::new(InstructionPreparationService::new(source))
+                                .export(&executor, owner)
+                        })
+                    },
+                )
+                .await
+                .unwrap();
+                let scope = app
+                    .scope(
+                        "instruction-freeze-test",
+                        vec!["app.sources/v2".into(), INTERFACE.into()],
+                    )
+                    .await
+                    .unwrap();
+                let preparation = InstructionPreparationServiceClient::new(
+                    scope.require(INTERFACE).await.unwrap(),
+                    scope.context(),
+                )
+                .unwrap();
+                let prompts = SourceServiceClient::new(
+                    scope.require("app.sources/v2").await.unwrap(),
+                    scope.context(),
+                )
+                .unwrap();
+                let location = InstructionScope {
+                    workspace: workspace.clone().into(),
+                    active: workspace.clone().into(),
+                };
+                preparation
+                    .freeze(1, location.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                std::fs::write(&rule, "new agent body").unwrap();
+                std::fs::write(&model, "new future model").unwrap();
+                let target = Some(super::super::model_prompts::ModelTarget {
+                    alias: "unlisted/provider".into(),
+                    model: "future-model".into(),
+                });
+                for id in 2..12 {
+                    preparation.inherit(id, 1).await.unwrap().unwrap();
+                    let body = prompts
+                        .prompt_snapshot_for_agent(
+                            id,
+                            location.clone(),
+                            None,
+                            target.clone(),
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        body.instructions.sections.iter().any(
+                            |section| section.text == "original agent body"
+                        )
+                    );
+                    assert_eq!(
+                        body.model.unwrap().section.unwrap().text,
+                        "original future model"
+                    );
+                    preparation.release(id).await.unwrap().unwrap();
+                    assert_eq!(source.frozen_agents.borrow().len(), 1);
+                    let parent = prompts
+                        .prompt_snapshot_for_agent(
+                            1,
+                            location.clone(),
+                            None,
+                            target.clone(),
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        parent.model.unwrap().section.unwrap().text,
+                        "original future model"
+                    );
+                }
+                preparation
+                    .freeze(20, location.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                std::fs::remove_dir_all(&workspace).unwrap();
+                let newest = prompts
+                    .prompt_snapshot_for_agent(
+                        20,
+                        location.clone(),
+                        None,
+                        target.clone(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    newest
+                        .instructions
+                        .sections
+                        .iter()
+                        .any(|section| section.text == "new agent body")
+                );
+                assert_eq!(
+                    newest.model.unwrap().section.unwrap().text,
+                    "new future model"
+                );
+                let parent = prompts
+                    .prompt_snapshot_for_agent(1, location, None, target)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    parent.model.unwrap().section.unwrap().text,
+                    "original future model"
+                );
+                preparation.release(1).await.unwrap().unwrap();
+                preparation.release(20).await.unwrap().unwrap();
+                assert!(source.frozen_agents.borrow().is_empty());
+                scope.close().await.unwrap();
+                app.shutdown().await.unwrap();
+            })
+            .await;
+    }
 }

@@ -5,6 +5,8 @@
 mod actions;
 mod approval_commands;
 mod bindings;
+mod bootstrap;
+pub use bootstrap::run_with_bootstrap;
 mod command_panel;
 pub mod command_syntax;
 mod commands;
@@ -134,7 +136,7 @@ where
     let started = std::time::Instant::now();
     let ui = components::DesktopSession::mount(&client, bindings).await?;
     startup_stage("desktop", started);
-    let result = run_desktop(client, ui.clone(), setup, started).await;
+    let result = run_desktop(client, ui.clone(), setup, started, None).await;
     // 任何初始化/输入/绘制错误都经过同一所有权根回收；
     // run_desktop 返回前先释放初始化 future 和事件任务，再撤销其依赖。
     let cleanup = ui.close().await;
@@ -146,6 +148,7 @@ async fn run_desktop<F, Fut>(
     ui: components::DesktopSession,
     setup: F,
     started: std::time::Instant,
+    terminal: Option<components::TerminalClient>,
 ) -> Result<()>
 where
     F: FnOnce(components::DesktopSession) -> Fut,
@@ -161,7 +164,10 @@ where
     let snapshot = bridge.snapshot().await?;
     ui.apply_prepared_snapshot(snapshot).await?;
     startup_stage("snapshot", started);
-    let terminal = components::TerminalClient::mount(&ui).await?;
+    let terminal = match terminal {
+        Some(terminal) => terminal,
+        None => components::TerminalClient::mount(&ui).await?,
+    };
     startup_stage("terminal", started);
     let mut graphics = terminal.subscribe();
     let mut changes = ui.subscribe();

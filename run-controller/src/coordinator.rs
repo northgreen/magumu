@@ -396,6 +396,9 @@ pub(crate) struct Control {
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    /// 启动时解析的宿主指令准备能力，存在时后续准备必须成功。
+    pub instructions_required: bool,
+    pub instruction_releases: std::collections::BTreeSet<Id>,
     pub btw_pending: BTreeMap<Id, std::collections::VecDeque<String>>,
     pub btw_closing: std::collections::BTreeSet<Id>,
     /// 启动时冻结的运行时提示词与时间快照。
@@ -811,6 +814,8 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
         resource_registrations,
     } = input;
     let engine = Engine {
+        instructions_required: false,
+        instruction_releases: Default::default(),
         model_prompts: crate::runtime_prompt::model_layers(&config),
         runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(
             config.runtime_time.unwrap_or(application.started_at()),
@@ -1119,6 +1124,7 @@ async fn finish_startup(
     if let Some(error) = engine.storage_error.clone() {
         return Err(error);
     }
+    engine.prepare_restored_instructions().await?;
     crate::components::inspection::install(application, engine.client.clone())
         .await?;
     crate::components::context_tools::install(
@@ -1231,7 +1237,7 @@ async fn handle_prepared_lua(
 }
 
 /// 检查准入后提交一条可信管理命令。
-fn handle_command(
+async fn handle_command(
     engine: &mut Engine,
     command: Command,
     reply: oneshot::Sender<Result<Id>>,
@@ -1242,7 +1248,7 @@ fn handle_command(
     } else if !engine.admits(&command) {
         Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
     } else {
-        engine.command(command)
+        engine.prepared_command(command).await
     };
     let result = engine.storage_error.clone().map_or(result, Err);
     engine.confirm_command(kind, reply, result);
@@ -1341,7 +1347,7 @@ async fn dispatch_input(
             handle_prepared_lua(engine, application, prepared).await;
         }
         Input::Command(command, reply) => {
-            handle_command(engine, command, reply);
+            handle_command(engine, command, reply).await;
         }
         Input::ModelAvailability(available) => {
             engine.update_model_availability(available);
@@ -1385,11 +1391,13 @@ async fn settle_actor(
     engine: &mut Engine,
     application: &Application,
 ) -> Option<ActorCompletion> {
+    engine.prepare_worker_authorizations().await;
     engine.persist();
     if engine.commits.is_empty()
         && engine.checkpoints.is_empty()
         && !engine.finalizing
     {
+        engine.schedule_task_reviews().await;
         engine.schedule();
         engine.persist();
     }
@@ -1479,6 +1487,12 @@ async fn run_host(
         match next_input(&mut rx, &root_cancel, &mut root_seen).await {
             NextInput::Input(input) => {
                 dispatch_input(&mut engine, &application, input).await;
+                if let Err(error) = engine.drain_instruction_releases().await {
+                    engine
+                        .snapshot
+                        .notices
+                        .push(format!("指令快照释放失败：{error}"));
+                }
             }
             NextInput::Cancelled => {
                 engine.cancel_confirmations();

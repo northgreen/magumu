@@ -153,6 +153,7 @@ impl Engine {
     pub(crate) fn finish_btw(&mut self, run: Id) {
         if self.btw_closing.remove(&run) {
             if let Some(domain) = self.snapshot.subagents.remove(&run) {
+                self.instruction_releases.insert(domain.agent.session);
                 self.snapshot.sessions.remove(&domain.agent.session);
                 self.snapshot.internal_executions.remove(&domain.task);
                 let runs = self

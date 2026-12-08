@@ -133,17 +133,28 @@ app Catalog 挂载这些声明并聚合用户配置，专题文档继续使用�
 3. 明确批准的项目根下 =.magumu/config.jsonc= 或 =.magumu/config.json=
 4. 本次 CLI 选项：工作区、Journal、日志和按键等
 
-项目来源在装配前接受信任审查，可选择“仅本次”“记住当前worktree”或
-“保持受限”。批准绑定当前工作树、目录身份及来源摘要；Git linked worktree与
-jj workspace各有独立边界。来源新增、修改、删除或目录身份变化均需重新审查。
-受限状态跳过项目来源，项目JSON与AGENTS文件本身没有授予信任的权限。
+交互启动先显示基础可信主UI的首屏，再以深色模态浮窗提供“仅本次”、
+“记住当前worktree”和“保持受限”三选择。项目来源在批准后装配；选择保持受限
+或关闭确认窗时，基础UI继续可用。等待和装配失败由当前UI反馈，项目命令仅在
+来源获批后进入装配流程。
+
+批准绑定当前工作树、目录身份、项目配置与可执行来源摘要；Git linked worktree
+与jj workspace分别保存批准。配置或代码的新增、修改、删除及目录身份变化在
+下次启动时重新审查。AGENTS、APPEND_SYSTEM及其支持格式的文档变动独立于
+信任摘要，指令增删改及其引起的目录mtime变化保持已有项目批准。
+受限状态只装配已获授权的来源；项目信任由宿主的明确选择授予。
 
 =--trust-project=显式批准本次项目来源；=--review-project=要求重新审查；
 =--restrict-project=撤销当前工作树的持久批准并保持受限，
-与=--trust-project=互斥。界面持续显示信任状态；运行期间检测到来源变化或
-持久批准撤销后，应用沿受管关闭链安全退出，重启后重新审查。
-来源审查包括项目配置、指令及其可执行引用；凭据命令与LSP等执行能力须来自
-用户明确批准的来源。记忆批准保存在用户状态目录，其他工作树保持原批准状态。
+与=--trust-project=互斥。headless沿用这些参数及持久批准的原有语义，通过CLI
+完成信任选择。记忆批准保存在用户状态目录，其他工作树保持原批准状态。
+凭据命令、LSP及项目组件等执行能力须来自用户明确批准的来源。
+
+应用启动时读取、校验并装配一次配置，保留首次装配前后的来源一致性检查。
+运行期间沿用启动配置快照，配置和指令文件的磁盘修改留待各自下一次启动读取；
+来源扫描、文件watch及自动reload均退出运行循环。磁盘修改后，当前Agent、
+窗口、会话和草稿继续保留。持久批准变更在下次启动时读取，实时能力授权仍沿
+原受管调用路径校验。
 
 =--config FILE= 优先于 =MAGUMU_CONFIG=。任一显式选择存在时，它是唯一外部配置文件，不混入自动全局/项目配置。显式文件不存在或损坏直接失败；自动文件缺失可跳过，存在但损坏同样失败
 
@@ -210,8 +221,8 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 环境值成功后也冻结。运行期缓存仅驻留内存，重启后下一次真实请求重新获取；
 直接字符串本身属于用户提供的源配置。
 
-凭据命令拥有应用进程权限，须由用户明确批准可信配置来源；项目来源仍须
-=--trust-project=授权。argv按独立参数传递，隐式shell展开关闭。
+凭据命令拥有应用进程权限，须由用户明确批准可信配置来源；项目来源沿用
+主UI信任选择、有效持久批准或=--trust-project=本次授权。argv按独立参数传递，隐式shell展开关闭。
 秘密表256项/1MiB、来源表256项/2MiB，满额返回=Credential(RegistryFull)=
 并保留旧值以保护迟到日志，已有来源仍可复用；长期运行达到上限须重启。
 完整错误分类、取消回收和脱敏边界见[[file:PROVIDERS.org::#凭据来源与首次请求][Provider说明]]，
@@ -249,9 +260,9 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 
 运行期=UpdateRole=按声明图重算后代，子级同项覆盖保留，角色顺序维持原值；
 权限刷新失败时整组回滚。提示词更新只覆盖提示词来源，其他继承关系保留。
-角色提示词修改先更新配置，已发布的系统提示词正文保持；手动执行
-=/inspect instructions reload=成功后，当前角色与项目指令一起发布新快照。
-新应用实例启动时按当前配置初始化，UTC日期在该应用生命周期内固定到天。
+角色提示词修改先更新当前配置，已有Agent沿用启动时冻结的系统提示词正文；
+新Agent启动时冻结当时有效的角色正文及最新项目指令。
+磁盘配置修改随应用重启生效，UTC日期在该应用生命周期内固定到天。
 后续工具调用读取当前有效权限，继续受全局及父Run上限约束。
 
 *** 默认选择
@@ -390,15 +401,25 @@ Provider的=timeouts=各阶段时限仍独立生效；用户取消仍会终止�
 - 项目：当前 agent.workspace 所在工作树根，到明确活动目录的祖先链，每层 =AGENTS.md= 浅到深累加
 - APPEND：可信项目根 =.magumu/APPEND_SYSTEM.md= 优先；缺失或项目未批准时，回退配置目录的 =APPEND_SYSTEM.md=
 
-无版本库时，以 agent.workspace 自身为边界。工具读取文件不会改变所有 agent 的活动目录；启动不会递归扫描子目录。应用适配器以各 agent.workspace 作为活动目录，额外活动目录可通过公开的结构化 =InstructionScope= 接口明确选择。新工作区只在第一次请求时发现自己的祖先链，随后使用冻结快照；已发现的全局规则沿用当前已发布版本
+无版本库时，以agent.workspace自身确定指令根。每个Agent启动时读取自己的
+全局规则、工作区祖先链和APPEND_SYSTEM，并冻结为该Agent的指令快照。
+应用适配器以agent.workspace作为活动目录，额外活动目录通过结构化作用域明确
+选择；发现范围仅覆盖对应祖先链。工具读取文件保持原有活动目录。
+同一Agent后续请求、上下文检视及恢复投影沿用该快照；新Agent读取启动当时
+最新的指令，即使工作区相同也按Agent身份分别冻结。
 
 system顺序固定为：宿主协议 → 模型专属层 → 全局/项目规则 → role section → APPEND section，统一经PromptInstructions组装。task/acceptance/mail/history留在user/data中，规则文本不替代实时权限校验。Projection.workspace来自同次协调器Prepare的结构化工作区，不额外克隆Snapshot；恢复投影、精确expand/search、Historian和压缩取消共用原生上下文服务。每个Journal RequestRecord.instructions保存同次冻结的generation、SHA-256 digest及来源，完整system也进入已有RequestRecord，正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
 
 模型层按实际远端ID精确选择，支持标准全局及可信项目model-prompts目录和模型声明的prompt_file覆盖。时间、工作区、工具描述指南、有效语言、model及Provider信息由统一模板写入尾部实时数据段。文件名编码、优先级、空值、来源路径与语言快照合同见[[file:MODEL_PROMPTS.org][运行时提示词与模型层]]
 
-显式 =/inspect instructions reload= 重新读取全部已发现作用域，全部成功后原子发布下一 generation。任一文件失败保留所有旧快照；新请求用新版，在途请求和旧 RequestRecord 不变。首次读取失败不发模型请求。没有后台 watcher；修改磁盘不会自动改变已有快照。修改 Provider/角色等配置仍需重启，不把指令重载宣传成整个组件图事务
+指令更新通过启动新Agent生效。运行中的Agent始终复用启动快照，指令检视只读
+冻结清单；原有指令reload入口退出更新流程。新Agent读取失败时返回明确来源
+错误，模型请求在快照准备成功后才准入。当前Agent的在途请求和旧RequestRecord
+继续保留原有快照。配置文件修改通过重启应用重新读取。
 
-每作用域8MiB总预算同时覆盖磁盘读取与冻结全局来源复制，包括最后追加的全局APPEND。首次准备新作用域超限返回=TooLarge=，不缓存候选；reload任一作用域超限保留所有已发布快照及其generation/digest，不截断正文
+每作用域8MiB总预算同时覆盖磁盘读取与冻结全局来源复制，包括最后追加的
+全局APPEND。Agent启动准备超限返回=TooLarge=并放弃候选；已有Agent保留各自
+快照及generation/digest。正文按完整内容校验预算。
 
 每个文件最多 2 MiB，每个作用域的全部指令最多 8 MiB；超限报错，不截断。只读常规 UTF-8 文件，允许 UTF-8 BOM；非法 UTF-8、不可表示的文件路径、FIFO/设备、越界符号链接和悬空链接均明确报错。新工作区来源缓存最多 128 个作用域，超出明确拒绝。文件系统边界是合作式检查，不声称能抵御恶意并发重写目录
 
@@ -411,7 +432,9 @@ cargo run -p magumu -- --config-sources
 cargo run -p magumu -- --instruction-sources
 #+end_src
 
-查询后退出，不启动模型、日志或 Journal。TUI 使用 =/config-sources=、=/inspect instructions= 和 =/inspect instructions reload=；指令页按全局/项目/APPEND分组展示状态、路径、字节和摘要，普通检视只读取冻结清单，reload会重新读取并发布后续请求指令
+查询后退出，模型、日志与Journal保持未启动。TUI使用=/config-sources=和
+=/inspect instructions=；指令页按全局/项目/APPEND分组展示状态、路径、字节和
+摘要，读取当前Agent冻结清单。查看最新磁盘指令时，先启动新Agent再检视。
 
 来源列出 loaded/missing/untrusted/shadowed、文件路径、相对路径基准、摘要与胜出键；指令还显示字节数与 generation。配置查询显示启动时已应用的配置，不输出值、API key 或文件正文；这些路径本身仍可能包含私人信息，分享前应审阅
 
@@ -587,4 +610,5 @@ oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字
 =AGENTS=及=APPEND_SYSTEM=支持=md/markdown/mdown/mkdn/org=扩展名，
 预设目录也识别这些格式。正文保持原文；Org技能和预设使用文档顶部关键字
 声明=NAME=、=DESCRIPTION=及属性。相同目录的同一指令入口出现多个格式时
-返回=AmbiguousFormat=，重载保留全部旧快照。来源信任和字节预算沿原规则。
+返回=AmbiguousFormat=，当前Agent快照继续保留；新Agent须在来源格式修正后
+完成启动读取。来源信任和字节预算沿原规则。

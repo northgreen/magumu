@@ -307,6 +307,28 @@ pub(super) struct PromptBatch {
     pub role: Option<Vec<magumu_run_controller::InstructionSection>>,
     pub model: Option<super::model_prompts::Selection>,
 }
+pub(super) struct AgentPromptBatch {
+    instructions: Rc<InstructionSnapshot>,
+    roles: Rc<RolePrompts>,
+    models: Option<super::model_prompts::FrozenModelPrompts>,
+}
+impl AgentPromptBatch {
+    pub(super) fn select(
+        &self,
+        role: Option<&str>,
+        target: Option<&super::model_prompts::ModelTarget>,
+    ) -> SourceResult<PromptBatch> {
+        let model = match (&self.models, target) {
+            (Some(models), Some(target)) => Some(models.select(target)?),
+            _ => None,
+        };
+        Ok(PromptBatch {
+            instructions: self.instructions.clone(),
+            role: role.and_then(|name| self.roles.get(name)).cloned(),
+            model,
+        })
+    }
+}
 pub(super) type RolePrompts =
     BTreeMap<String, Vec<magumu_run_controller::InstructionSection>>;
 struct ScopedSnapshot {
@@ -366,6 +388,38 @@ impl InstructionStore {
         store.model_prompts = self.model_prompts.clone();
         Ok(store)
     }
+    /// 为新 Agent 读取当前完整来源，返回由调用方持有的独立快照。
+    /// 同目录 Agent 各自读取当时正文；已有快照及显式发布集合保持原值。
+    /// 后续模型请求直接复用返回值，读取失败通过 SourceError 返回。
+    pub fn freeze_for_agent(
+        &self,
+        workspace: &Path,
+        active: &Path,
+    ) -> SourceResult<Rc<InstructionSnapshot>> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                active,
+            ));
+        }
+        let loader = self.loader_for_agent(workspace, active)?;
+        Ok(Rc::new(loader.load(self.snapshot().generation)?))
+    }
+
+    fn loader_for_agent(
+        &self,
+        workspace: &Path,
+        active: &Path,
+    ) -> SourceResult<InstructionLoader> {
+        let mut project = ProjectScope::discover(workspace, active, false)?;
+        project.trusted = self.loader.project.trusted
+            && project.root == self.loader.project.root;
+        Ok(InstructionLoader {
+            global: self.loader.global.clone(),
+            project,
+        })
+    }
+
     /// 新 agent/workspace 第一次使用时只发现该祖先链；后续请求使用已发布值。
     /// active 必须由宿主明确选择，读取工具不会调用此方法改变活动目录。
     /// 未命中时同步读取并缓存，失败不缓存；最多保留 128 个附加作用域

@@ -20,6 +20,9 @@ pub(crate) fn resolve(
         ui.input_state.reset();
         return Some(plan);
     }
+    if ui.project_review_key(key) {
+        return None;
+    }
     if ui.focused_kind() == Some(BufferKind::Agents)
         && ui.input_state.pending.is_empty()
         && ui.input_state.hydra.is_none()

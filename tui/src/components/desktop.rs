@@ -492,10 +492,30 @@ impl DesktopSession {
     ///
     /// 仅在LocalSet调用；组件调用错误转Protocol，键位错误保持Configuration
     pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
-        let started = std::time::Instant::now();
-        // 首次调用先等待agent装配完成，不能在宿主根尚未创建时提前申请UI作用域
         let snapshot = client.snapshot().await?;
-        let application = client.application();
+        Self::mount_snapshot(client.application(), bindings, snapshot, false)
+            .await
+    }
+    /// 在同一真实应用内建立受限主界面，Agent 服务稍后接入。
+    pub async fn mount_bootstrap(
+        application: &composition_host::Application,
+        bindings: Bindings,
+    ) -> Result<Self> {
+        Self::mount_snapshot(
+            application.clone(),
+            bindings,
+            Snapshot::default(),
+            true,
+        )
+        .await
+    }
+    async fn mount_snapshot(
+        application: composition_host::Application,
+        bindings: Bindings,
+        snapshot: Snapshot,
+        bootstrap: bool,
+    ) -> Result<Self> {
+        let started = std::time::Instant::now();
         let (changes, changed) = tokio::sync::watch::channel(0_u64);
         let root = application
             .scope("ui.session", vec![])
@@ -531,13 +551,15 @@ impl DesktopSession {
             .map_err(bridge)?;
         state.borrow_mut().appearance = Some(appearance);
         crate::startup_stage("desktop.appearance", started);
-        super::vcs_status::install(
-            &application,
-            &root.context(),
-            state.clone(),
-            changes.clone(),
-        )
-        .await?;
+        if !bootstrap {
+            super::vcs_status::install(
+                &application,
+                &root.context(),
+                state.clone(),
+                changes.clone(),
+            )
+            .await?;
+        }
         super::desktop_service::install(
             &application,
             &root.context(),
@@ -555,7 +577,10 @@ impl DesktopSession {
             changes.clone(),
         )
         .await?;
-        super::builtin_commands::install(&application, &root.context()).await?;
+        if !bootstrap {
+            super::builtin_commands::install(&application, &root.context())
+                .await?;
+        }
         crate::localization::commands::install(&application, &root.context())
             .await?;
         crate::diagram::install_commands(
@@ -574,8 +599,14 @@ impl DesktopSession {
             bindings.clipboard.clone(),
         )
         .await?;
-        super::editor::install(&application, &root.context(), state.clone())
+        if !bootstrap {
+            super::editor::install(
+                &application,
+                &root.context(),
+                state.clone(),
+            )
             .await?;
+        }
         let native_editor = application
             .provider(super::editor::INTERFACE)
             .await
@@ -608,13 +639,15 @@ impl DesktopSession {
         let keymap_directory = state.borrow().keymap_directory.clone();
         super::keymap::install(&application, &root.context(), keymap_directory)
             .await?;
-        super::tool_presenters::install(
-            &application,
-            &root.context(),
-            state.clone(),
-            changes.clone(),
-        )
-        .await?;
+        if !bootstrap {
+            super::tool_presenters::install(
+                &application,
+                &root.context(),
+                state.clone(),
+                changes.clone(),
+            )
+            .await?;
+        }
         super::input::install(&application, &root.context(), bindings).await?;
         crate::startup_stage("desktop.input", started);
 
@@ -673,6 +706,41 @@ impl DesktopSession {
             refresh: Rc::new(tokio::sync::Mutex::new(())),
             root,
         })
+    }
+    /// 批准后的真实 Agent 接入原 Desktop，保留窗口及其内容身份。
+    pub async fn attach_agent(&self, client: &Client) -> Result<()> {
+        let application = self.application();
+        super::tool_presenters::install(
+            &application,
+            &self.root.context(),
+            self.state.clone(),
+            self.terminal_changes.clone(),
+        )
+        .await?;
+        super::vcs_status::install(
+            &application,
+            &self.root.context(),
+            self.state.clone(),
+            self.terminal_changes.clone(),
+        )
+        .await?;
+        super::builtin_commands::install(&application, &self.root.context())
+            .await?;
+        super::editor::install(
+            &application,
+            &self.root.context(),
+            self.state.clone(),
+        )
+        .await?;
+        let native_editor = application
+            .provider(super::editor::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        self.state.borrow_mut().native_editor = native_editor;
+        // 展示目录装配完成后再发布 Agent 快照，首屏准备沿用原 Desktop。
+        self.apply_prepared_snapshot(client.snapshot().await?)
+            .await?;
+        Ok(())
     }
     /// 经当前输入服务处理事件；StaleActivation/TargetChanged时刷新门面后重试一次
     ///

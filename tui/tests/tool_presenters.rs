@@ -15,6 +15,31 @@ use magumu_tui::components::tool_presenters::{
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 #[tokio::test]
+async fn bootstrap_attach_and_first_frame_share_one_tool_binding_owner() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::with_bootstrap(true).await;
+            let provider = fixture
+                .app
+                .provider(&fixture.binding_interface())
+                .await
+                .unwrap();
+            assert!(provider.is_some());
+            fixture.refresh().await;
+            assert_eq!(
+                fixture
+                    .app
+                    .provider(&fixture.binding_interface())
+                    .await
+                    .unwrap(),
+                provider
+            );
+            fixture.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn lua_presenter_changes_only_ui_and_unload_restores_default_output() {
     tokio::task::LocalSet::new()
         .run_until(verify_lua_lifecycle())

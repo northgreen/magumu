@@ -129,6 +129,7 @@ impl ToolPresenterExt for ToolPresenter {
 pub(crate) struct Directory {
     entries: Rc<super::registrations::Registrations<(String, u64), Entry>>,
     bindings: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    binding_install: Rc<tokio::sync::Mutex<()>>,
     official: Rc<RefCell<official::State>>,
 }
 impl Directory {

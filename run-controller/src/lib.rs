@@ -45,6 +45,7 @@ mod coordinator;
 pub mod discovery;
 mod dispatch;
 mod inspection;
+mod instruction_preparation;
 pub mod instructions;
 mod journal;
 mod lua;

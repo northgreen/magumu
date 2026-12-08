@@ -15,6 +15,7 @@ use magumu_session_api::Client;
 mod components;
 mod logging;
 mod presentation;
+mod project_trust;
 mod startup_timing;
 use magumu_tui::project_trust::Decision;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
@@ -395,6 +396,8 @@ struct Startup {
     project: ProjectScope,
     review: sources::trust::Review,
     decision: Decision,
+    review_pending: bool,
+    project_activated: std::cell::Cell<bool>,
     trust_project: bool,
     trust_status: &'static str,
     selection: ConfigSelection,
@@ -427,6 +430,14 @@ impl Startup {
                 "--restrict-project 与 --trust-project 互斥".into(),
             ));
         }
+        let review_pending = !cli.restrict_project
+            && !cli.trust_project
+            && (!review.remembered || cli.review_project)
+            && !cli.headless
+            && !cli.acp_stdio
+            && cli.model_command.is_none()
+            && !cli.config_sources
+            && !cli.instruction_sources;
         let decision = if cli.restrict_project {
             review.revoke()?;
             Decision::Restricted
@@ -434,18 +445,8 @@ impl Startup {
             Decision::Once
         } else if review.remembered && !cli.review_project {
             Decision::Remember
-        } else if cli.headless
-            || cli.acp_stdio
-            || cli.model_command.is_some()
-            || cli.config_sources
-            || cli.instruction_sources
-        {
-            Decision::Restricted
         } else {
-            magumu_tui::project_trust::confirm(
-                &project.workspace.display().to_string(),
-                &review.changes,
-            )?
+            Decision::Restricted
         };
         let timings = startup_timing::StartupTiming::new();
         let trust_project = decision != Decision::Restricted;
@@ -509,6 +510,8 @@ impl Startup {
             project,
             review,
             decision,
+            review_pending,
+            project_activated: std::cell::Cell::new(false),
             trust_project,
             trust_status,
             selection,
@@ -615,7 +618,7 @@ async fn run() -> Result<()> {
         Entry::Run(cli) => *cli,
     };
     cli.validate()?;
-    let startup = match Startup::prepare(&cli)? {
+    let mut startup = match Startup::prepare(&cli)? {
         Some(startup) => startup,
         None => return Ok(()),
     };
@@ -624,37 +627,46 @@ async fn run() -> Result<()> {
     let mut lsp_runtime = None;
     let mut mcp_runtime = None;
     // 从这里起即使装配或前台运行失败，也必须走下面的关闭路径
-    let result = async {
-        let tool = match install_runtime(
+    let result = if startup.review_pending {
+        project_trust::run(
             &application,
             &cli,
-            &startup,
+            &mut startup,
             &diagnostics,
             runtime_time,
-        )
-        .await?
-        {
-            Some(tool) => tool,
-            None => return Ok(()),
-        };
-        let running = install_agent_runtime(
-            &application,
-            &cli,
-            &startup,
-            tool,
             &mut lsp_runtime,
             &mut mcp_runtime,
         )
-        .await?;
-        run_frontend(&application, &cli, &startup, running).await
-    };
-    let result = if startup.trust_project {
-        tokio::select! {
-            result = result => result,
-            error = startup.review.changed(&startup.project) => Err(error),
-        }
+        .await
     } else {
-        result.await
+        async {
+            let tool = match install_runtime(
+                &application,
+                &cli,
+                &startup,
+                &diagnostics,
+                runtime_time,
+            )
+            .await?
+            {
+                Some(tool) => tool,
+                None => return Ok(()),
+            };
+            let running = install_agent_runtime(
+                &application,
+                &cli,
+                &startup,
+                tool,
+                &mut lsp_runtime,
+                &mut mcp_runtime,
+            )
+            .await?;
+            if cli.headless || cli.acp_stdio {
+                project_trust::commit_activation(&startup)?;
+            }
+            run_frontend(&application, &cli, &startup, running).await
+        }
+        .await
     };
     shutdown_application(
         application,
@@ -1375,13 +1387,31 @@ async fn run_tui(
     client: Client,
     setup: TuiSetup,
 ) -> Result<()> {
+    let bindings = setup.bindings.clone();
+    let setup_client = client.clone();
+    magumu_tui::run_with_setup(client, bindings, |ui| async move {
+        configure_tui(application, setup_client, setup, ui.clone()).await?;
+        project_trust::commit_activation(startup)?;
+        ui.configure_project_trust(startup.trust_status.into());
+        Ok(())
+    })
+    .await
+}
+
+/// 同一 Desktop 的可信 UI 装配，供普通启动和首屏后激活共用。
+async fn configure_tui(
+    application: &Application,
+    client: Client,
+    setup: TuiSetup,
+    ui: magumu_tui::components::DesktopSession,
+) -> Result<()> {
     let TuiSetup {
         manager,
         default_role,
         theme,
         images,
         terminal,
-        bindings,
+        bindings: _,
         localization,
         localized_resources,
         manifests,
@@ -1394,12 +1424,11 @@ async fn run_tui(
     let skill_client = client.clone();
     // 官方提供者与命令在首个业务输入前固定，避免首轮正文准备
     // 与主题/语法/展示器发布竞争；所有代码仍经 Manager 装配。
-    magumu_tui::run_with_setup(client, bindings, move |ui| async move {
+    async move {
         ui.configure_default_role(default_role)?;
         ui.configure_images(images)?;
         ui.configure_terminal(terminal).await?;
         ui.configure_localization(localization.language, localized_resources)?;
-        ui.configure_project_trust(startup.trust_status.into());
         let started = std::time::Instant::now();
         let parent = ui.owner_context();
         manager.set_ui(parent.clone());
@@ -1456,7 +1485,7 @@ async fn run_tui(
         let result = presentation::configure(&ui, theme).await;
         record_ui_setup_stage("presentation", started);
         result
-    })
+    }
     .await
 }
 
@@ -1467,7 +1496,7 @@ async fn shutdown_application(
     mcp_runtime: Option<magumu::mcp::Runtime>,
     diagnostics: Rc<logging::Logging>,
     result: Result<()>,
-    startup: &Startup,
+    _startup: &Startup,
 ) -> Result<()> {
     // MCP 的长请求先排空，再冻结 Application 的依赖图。
     let lsp_cleanup = match lsp_runtime {
@@ -1492,9 +1521,6 @@ async fn shutdown_application(
         ),
     }
     drop(diagnostics);
-    if result.is_ok() && startup.decision == Decision::Remember {
-        startup.review.remember(&startup.project)?;
-    }
     result
 }
 

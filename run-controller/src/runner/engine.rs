@@ -373,7 +373,20 @@ impl Engine {
                 catalog,
                 reply,
             } => {
-                self.worker_authorize(run, spec, call, approved, catalog, reply)
+                if matches!(spec.name.as_str(), "subagent" | "agent.create") {
+                    self.deferred_workers.push(WorkerEvent::Authorize {
+                        run,
+                        spec,
+                        call,
+                        approved,
+                        catalog,
+                        reply,
+                    });
+                } else {
+                    let result =
+                        self.authorize(run, spec, call, approved, catalog);
+                    self.confirm(reply, result);
+                }
             }
             WorkerEvent::ToolDone { run, call, result } => {
                 self.worker_tool_done(run, call, result)
@@ -936,7 +949,7 @@ impl Engine {
     }
 
     /// 处理工具授权请求并回复决定。
-    fn worker_authorize(
+    async fn worker_authorize(
         &mut self,
         run: Id,
         spec: ToolSpec,
@@ -945,8 +958,39 @@ impl Engine {
         catalog: Option<Vec<ToolSpec>>,
         reply: oneshot::Sender<Result<Authorization>>,
     ) {
-        let result = self.authorize(run, spec, call, approved, catalog);
+        let result = self
+            .authorize_prepared(run, spec, call, approved, catalog)
+            .await;
         self.confirm(reply, result);
+    }
+
+    /// 原 Journal 屏障排空后执行异步生命周期准备，再沿原确认路径发布。
+    pub(crate) async fn prepare_worker_authorizations(&mut self) {
+        if !self.commits.is_empty() {
+            return;
+        }
+        for event in std::mem::take(&mut self.deferred_workers) {
+            match event {
+                WorkerEvent::Authorize {
+                    run,
+                    spec,
+                    call,
+                    approved,
+                    catalog,
+                    reply,
+                } => {
+                    if self.client.application().cancellation().is_cancelled() {
+                        let _ = reply.send(Err(Error::Cancelled));
+                        continue;
+                    }
+                    self.worker_authorize(
+                        run, spec, call, approved, catalog, reply,
+                    )
+                    .await;
+                }
+                event => self.worker(event),
+            }
+        }
     }
 
     /// 提交工具完成事实并恢复生成状态。

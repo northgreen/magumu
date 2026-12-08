@@ -110,6 +110,8 @@ pub(crate) fn fixture(
         .resolve(&config.roles[0])
         .unwrap();
     let engine = Engine {
+        instructions_required: false,
+        instruction_releases: Default::default(),
         model_prompts: crate::runtime_prompt::model_layers(&config),
         runtime_prompt: crate::runtime_prompt::RuntimePrompt::at(
             std::time::UNIX_EPOCH,
@@ -203,7 +205,7 @@ async fn clear_rejects_late_old_run_facts_without_touching_either_session() {
                     context_revision: 1,
                 },
             );
-            let new = engine.clear_session(1).unwrap();
+            let new = engine.clear_session(1).await.unwrap();
             assert_ne!(new, 4);
             let before = serde_json::to_value(&engine.snapshot).unwrap();
             for event in [

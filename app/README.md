@@ -194,7 +194,7 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 
 ## 配置规则
 
-全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](../doc/app/CONFIGURATION.org)
+全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与启动指令快照见[配置与项目指令](../doc/app/CONFIGURATION.org)
 
 用户配置使用无版本 JSONC，支持行块注释和尾随逗号，严格拒绝嵌套重复键、
 未知字段与非法 null；模型预算在 Provider 内的 Model 定义中指定。
@@ -293,6 +293,6 @@ rtk proxy flock /tmp/magumu-integration-cargo.lock \
 
 授权 PTY 使用本地回环 HTTP 模型请求文件写入，确认授权前文件未改变，在真实收件箱回答后检查文件内容及模型续跑
 
-来源 PTY 使用隔离 HOME/XDG，验证真实来源 Buffer、指令重载、失败保旧、正文不显示和终端恢复，不创建模型任务；instruction_requests.rs 另用本地 HTTP 捕获新旧请求及不变的 RequestRecord
+来源回归使用隔离 HOME/XDG，检查来源视图与终端恢复；instruction_requests.rs 使用本地 HTTP 检查 Agent 创建时冻结指令，文件修改后既有 Agent 继续使用原内容，新建 Agent 取得新内容
 
 参阅[系统架构](../doc/overview/ARCHITECTURE.org)、[会话协议](../doc/agent/PROTOCOL.org)和 [TUI 操作](../tui/README.md)

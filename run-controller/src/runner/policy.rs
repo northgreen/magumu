@@ -155,6 +155,40 @@ impl Engine {
             .filter(|task| task.id == run.task)
             .ok_or(Error::Cancelled)
     }
+    pub(super) async fn authorize_prepared(
+        &mut self,
+        run: Id,
+        mut spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+        catalog: Option<Vec<ToolSpec>>,
+    ) -> Result<Authorization> {
+        if !matches!(spec.name.as_str(), "subagent" | "agent.create") {
+            return self.authorize(run, spec, call, approved, catalog);
+        }
+        Self::normalize_and_validate(&mut spec, &call)?;
+        self.check_live_authority(run, &spec, &call)?;
+        let (needs_confirmation, approved) =
+            self.settle_approval(run, &spec, &call, approved)?;
+        let (agent, task, role) = self.current_authority(run)?;
+        let state = AuthorizeState {
+            run,
+            agent,
+            task,
+            role,
+            approved,
+            needs_confirmation,
+        };
+        if !approved {
+            return self.defer_approval(&state, &spec, &call);
+        }
+        match spec.name.as_str() {
+            "subagent" => self.start_subagent(run, &call).await,
+            "agent.create" => self.authorize_agent_create(&state, &call).await,
+            _ => unreachable!("创建准备仅接受创建工具"),
+        }
+    }
+
     pub(super) fn authorize(
         &mut self,
         run: Id,
@@ -403,7 +437,9 @@ impl Engine {
                 return self.defer_approval(state, spec, call).map(Some);
             }
             "subagent" => {
-                return self.start_subagent(state.run, call).map(Some);
+                return Err(Error::Protocol(
+                    "子Agent创建需要异步指令准备".into(),
+                ));
             }
             "component.load" | "component.retire" | "agent.create"
             | "agent.delegate" | "agent.handoff" | "group.manage"
@@ -440,7 +476,9 @@ impl Engine {
                     .map(Some);
             }
             "agent.create" => {
-                return self.authorize_agent_create(state, call).map(Some);
+                return Err(Error::Protocol(
+                    "Agent创建需要异步指令准备".into(),
+                ));
             }
             "history.read" => {
                 return self.authorize_history(state, call).map(Some);
@@ -739,7 +777,7 @@ impl Engine {
         Ok(Authorization::Pending(wait))
     }
     /// 创建代理前复核目标角色的能力与写/执行/管理上限。
-    fn authorize_agent_create(
+    async fn authorize_agent_create(
         &mut self,
         state: &AuthorizeState,
         call: &ToolCall,
@@ -757,14 +795,16 @@ impl Engine {
             .map(|spec| spec.name)
             .collect();
         ceiling.capabilities.clear();
-        let id = self.create_independent_agent(
-            request,
-            Some(crate::agent_creation::CreatedAgentGrant {
-                creator: state.agent.id,
-                source_execution: state.task.id,
-                ceiling,
-            }),
-        )?;
+        let id = self
+            .create_independent_agent(
+                request,
+                Some(crate::agent_creation::CreatedAgentGrant {
+                    creator: state.agent.id,
+                    source_execution: state.task.id,
+                    ceiling,
+                }),
+            )
+            .await?;
         Ok(Authorization::Special(json!({"agent":id})))
     }
     /// 委派创建子任务；分配失败时标记失败并保留原错误。

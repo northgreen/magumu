@@ -34,6 +34,9 @@ pub(super) struct Fixture {
 }
 impl Fixture {
     pub async fn new() -> Self {
+        Self::with_bootstrap(false).await
+    }
+    pub async fn with_bootstrap(bootstrap: bool) -> Self {
         let app = Application::new();
         let tools = Tools::in_application(app.clone());
         let registration = tools.register(sample_spec(), Sample).unwrap();
@@ -61,9 +64,32 @@ impl Fixture {
             })
             .await
             .unwrap();
-        let desktop = DesktopSession::mount(&client, Bindings::default())
-            .await
-            .unwrap();
+        let desktop = if bootstrap {
+            let desktop =
+                DesktopSession::mount_bootstrap(&app, Bindings::default())
+                    .await
+                    .unwrap();
+            let (attached, prepared) =
+                tokio::join!(desktop.attach_agent(&client), async {
+                    for _ in 0..24 {
+                        desktop
+                            .dispatch(InputAction::Prepare {
+                                width: 110,
+                                height: 26,
+                            })
+                            .await?;
+                        tokio::task::yield_now().await;
+                    }
+                    magumu_session_api::Result::Ok(())
+                },);
+            attached.unwrap();
+            prepared.unwrap();
+            desktop
+        } else {
+            DesktopSession::mount(&client, Bindings::default())
+                .await
+                .unwrap()
+        };
         let mut loader = Loader::new(app.executor(), app.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         Self {

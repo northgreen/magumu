@@ -84,6 +84,19 @@ cargo run -p magumu -- --memory
 `--memory` 不写入磁盘历史。没有配置模型时，应用会打开配置引导。
 模型、Provider 与凭据见 `doc/app/MODELS.org` 和 `doc/app/PROVIDERS.org`。
 
+### 启动配置与项目信任
+
+配置在应用启动时读取、校验并装配一次，运行期间沿用该快照。配置来源扫描、
+watch和reload退出运行循环；磁盘修改后Agent、窗口、会话与草稿继续保留。
+每个Agent启动时读取最新AGENTS及APPEND_SYSTEM，按Agent身份冻结指令，
+同一Agent的后续请求继续使用原正文。配置文件修改随应用重启生效。
+
+首次交互启动在基础可信主UI首屏后显示深色三选模态窗：仅本次、记住当前
+worktree、保持受限。项目来源获批后才装配；保持受限或关闭确认窗时保留基础UI。
+首次装配前后的来源一致性检查继续保留，headless参数沿用原有语义。
+项目信任摘要覆盖配置、可执行来源和目录身份；AGENTS、APPEND_SYSTEM及支持
+格式的文档变化独立于摘要。详细规则见 `doc/app/CONFIGURATION.org`。
+
 ### 改一处代码
 
 1. 先读根 `AGENTS.md` 和目标目录的 `AGENTS.md`，确认职责与边界。

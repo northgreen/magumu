@@ -28,6 +28,41 @@ impl InstructionLoader {
     }
 }
 impl InstructionStore {
+    pub(in crate::sources) async fn freeze_agent_batch(
+        &self,
+        workspace: &Path,
+        active: &Path,
+    ) -> SourceResult<Rc<AgentPromptBatch>> {
+        let instructions =
+            self.freeze_for_agent_async(workspace, active).await?;
+        let models = self
+            .model_prompts
+            .as_ref()
+            .map(|catalog| catalog.freeze(workspace))
+            .transpose()?;
+        Ok(Rc::new(AgentPromptBatch {
+            instructions,
+            roles: self.current.borrow().roles.clone(),
+            models,
+        }))
+    }
+    /// Agent 创建时沿已批准作用域读取完整正文，冻结值由该 Agent 持有。
+    /// 每次创建都读取当时来源；请求期复用冻结值，Reader 换代亦保持正文。
+    pub async fn freeze_for_agent_async(
+        &self,
+        workspace: &Path,
+        active: &Path,
+    ) -> SourceResult<Rc<InstructionSnapshot>> {
+        let Some(reader) = &self.reader else {
+            return self.freeze_for_agent(workspace, active);
+        };
+        let loader = self.loader_for_agent(workspace, active)?;
+        let generation = self.snapshot().generation;
+        Ok(Rc::new(
+            loader.load_managed(generation, None, reader).await?,
+        ))
+    }
+
     /// 原Application先装配Reader，再初始化来源；纯内置测试沿用open。
     pub async fn open_async(
         loader: InstructionLoader,
@@ -120,6 +155,9 @@ impl InstructionStore {
         roles: Option<BTreeMap<String, magumu_run_controller::Role>>,
     ) -> SourceResult<Rc<InstructionSnapshot>> {
         let roles = self.freeze_roles(roles)?;
+        if let Some(catalog) = &self.model_prompts {
+            catalog.freeze(&self.loader.project.workspace)?;
+        }
         let Some(reader) = &self.reader else {
             return self.reload_with_roles(roles);
         };
@@ -178,13 +216,26 @@ impl InstructionStore {
         target: Option<&crate::sources::model_prompts::ModelTarget>,
     ) -> SourceResult<PromptBatch> {
         let instructions = self.snapshot_for_async(workspace, active).await?;
-        let mut published = self.current.borrow_mut();
+        let published = self.current.borrow();
         if instructions.generation != published.primary.generation {
             return Err(SourceError::new(
                 SourceErrorKind::ChangedDuringRead,
                 active,
             ));
         }
+        drop(published);
+        self.prompt_snapshot_for_frozen(instructions, workspace, role, target)
+    }
+
+    /// 已冻结正文直接参与角色与模型装配，保持原 Agent 的来源代次。
+    pub(in crate::sources) fn prompt_snapshot_for_frozen(
+        &self,
+        instructions: Rc<InstructionSnapshot>,
+        workspace: &Path,
+        role: Option<&str>,
+        target: Option<&crate::sources::model_prompts::ModelTarget>,
+    ) -> SourceResult<PromptBatch> {
+        let mut published = self.current.borrow_mut();
         let role = role.and_then(|name| published.roles.get(name)).cloned();
         let model = match (self.model_prompts.as_ref(), target) {
             (Some(catalog), Some(target)) => {

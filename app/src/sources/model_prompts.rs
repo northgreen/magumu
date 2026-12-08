@@ -7,6 +7,8 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+mod frozen;
+pub(super) use frozen::FrozenModelPrompts;
 
 #[derive(Clone, Debug)]
 /// 宿主批准的自动目录与显式覆盖来源，正文不携带文件访问权。
@@ -14,6 +16,7 @@ pub struct ModelPrompts {
     global: PathBuf,
     project: ProjectScope,
     explicit: BTreeMap<String, (PathBuf, PathBuf)>,
+    targets: Vec<ModelTarget>,
 }
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
@@ -44,11 +47,16 @@ impl ModelPrompts {
         config: &ConfigSnapshot,
     ) -> SourceResult<Self> {
         let mut explicit = BTreeMap::new();
+        let mut targets = Vec::new();
         let source = config.winners.get("/providers").and_then(|path| {
             config.sources.iter().find(|source| &source.path == path)
         });
         for provider in &config.config.providers {
             for model in &provider.models {
+                targets.push(ModelTarget {
+                    alias: provider.model_id(model),
+                    model: model.model.clone(),
+                });
                 if let Some(file) = &model.prompt_file {
                     let root = source
                         .map(|source| source.trusted_root.clone())
@@ -64,6 +72,7 @@ impl ModelPrompts {
             global,
             project,
             explicit,
+            targets,
         })
     }
 
@@ -183,6 +192,10 @@ mod publication_tests {
         let project =
             ProjectScope::discover(&workspace, &workspace, true).unwrap();
         let catalog = ModelPrompts {
+            targets: vec![ModelTarget {
+                alias: "p/test".into(),
+                model: "test".into(),
+            }],
             global: global.clone(),
             project: project.clone(),
             explicit: BTreeMap::from([(

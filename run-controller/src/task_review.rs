@@ -37,10 +37,10 @@ impl Engine {
             .expect("同步 Actor 候选的修订与租约保持一致");
     }
 
-    pub(crate) fn schedule_task_reviews(&mut self) {
+    pub(crate) async fn schedule_task_reviews(&mut self) {
         let candidates = magumu_tasks::review_candidates(&self.snapshot);
         for task in candidates {
-            if let Err(error) = self.start_task_review(task) {
+            if let Err(error) = self.start_task_review(task).await {
                 self.snapshot
                     .task_metadata
                     .entry(task)
@@ -52,7 +52,7 @@ impl Engine {
         }
     }
 
-    fn start_task_review(&mut self, task: Id) -> Result<()> {
+    async fn start_task_review(&mut self, task: Id) -> Result<()> {
         let capabilities: magumu_tasks::ReviewCapabilities = self
             .snapshot
             .agents
@@ -71,12 +71,15 @@ impl Engine {
                 role,
                 model,
                 workspace,
-            } => self.command_internal(Command::CreateAgent {
-                name: name.clone(),
-                role: role.clone(),
-                model: model.clone(),
-                workspace: workspace.clone(),
-            })?,
+            } => {
+                self.prepared_command(Command::CreateAgent {
+                    name: name.clone(),
+                    role: role.clone(),
+                    model: model.clone(),
+                    workspace: workspace.clone(),
+                })
+                .await?
+            }
         };
         let review = self.insert_task(TaskDraft {
             title: plan.draft.title.clone(),

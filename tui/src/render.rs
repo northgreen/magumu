@@ -545,6 +545,9 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
             }
             frame.render_widget(Clear, placement.area);
         }
+        if ui.render_project_review(frame, placement.window, placement.area) {
+            continue;
+        }
         render_window(frame, ui, placement.window, placement.area);
         if let Some(surface) = ui.group_form_surface(placement.window) {
             group_form_surface(frame, ui, placement.area, surface);

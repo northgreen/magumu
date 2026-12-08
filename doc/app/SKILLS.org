@@ -8,8 +8,9 @@ Skills 是按需读取的指导资料，不授予工具、文件、进程或管�
 :PROPERTIES:
 :CUSTOM_ID: 发现与信任
 :END:
-默认发现标准配置目录下的 =skills/**/SKILL.扩展名=，以及经 CLI
-=--trust-project= 批准的当前工作树 =.magumu/skills/**/SKILL.扩展名=，
+默认发现标准配置目录下的=skills/**/SKILL.扩展名=，以及获宿主批准的当前工作树
+=.magumu/skills/**/SKILL.扩展名=。项目批准可来自主UI信任选择、有效持久批准或
+CLI的=--trust-project=。
 可用扩展名见[[#文件格式][文件格式]]
 标准配置目录遵循 [[file:CONFIGURATION.org][配置来源规则]]，例如 Linux 的
 =$XDG_CONFIG_HOME/magumu=
@@ -40,6 +41,9 @@ Skills 是按需读取的指导资料，不授予工具、文件、进程或管�
 可信宿主通过受管 =app.skills/v1= 撤销项目信任时，项目项及来自项目配置层的
 额外根立即失效；即使随后重读失败，旧项目项也无法再次使用
 普通组件清单无法申请这个宿主接口
+
+此处撤权指宿主的显式受管操作；启动项目信任记录在下次启动读取。应用配置与
+AGENTS/APPEND_SYSTEM沿用各自启动快照，运行期间的磁盘修改保持当前Agent。
 
 ** SKILL.md 格式
 :PROPERTIES:

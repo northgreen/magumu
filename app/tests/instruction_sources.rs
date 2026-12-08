@@ -1,5 +1,6 @@
 use magumu::sources::*;
 use magumu_context::InstructionSnapshotExt;
+use proptest::prelude::*;
 use std::{fs, path::Path, rc::Rc};
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -14,6 +15,126 @@ fn loader(root: &Path, trusted: bool) -> InstructionLoader {
         global: root.join("global"),
         project: ProjectScope::discover(&project, &active, trusted).unwrap(),
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(25))]
+
+    #[test]
+    fn agent_freeze_reads_latest_without_mutating_existing_snapshots(
+        body in "[\\p{L}\\p{N}]{1,48}",
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let loader = loader(temp.path(), true);
+        let paths = [
+            loader.global.join("AGENTS.md"),
+            loader.project.root.join("AGENTS.md"),
+            loader.project.active.join("AGENTS.md"),
+            loader.project.root.join(".magumu/APPEND_SYSTEM.md"),
+        ];
+        for (index, path) in paths.iter().enumerate() {
+            write(path, &format!("initial_{index}_{body}"));
+        }
+        let store = InstructionStore::open(loader.clone()).unwrap();
+        let published = store.snapshot();
+        let first = store.freeze_for_agent(
+            &loader.project.workspace, &loader.project.active,
+        ).unwrap();
+        let original = first.system_for_role("");
+        for (index, path) in paths.iter().enumerate() {
+            write(path, &format!("updated_{index}_{body}"));
+        }
+        let second = store.freeze_for_agent(
+            &loader.project.workspace, &loader.project.active,
+        ).unwrap();
+        prop_assert_eq!(&first.system_for_role(""), &original);
+        prop_assert!(Rc::ptr_eq(&published, &store.snapshot()));
+        prop_assert_ne!(&first.digest, &second.digest);
+        let latest = second.system_for_role("");
+        for index in 0..paths.len() {
+            let old = format!("initial_{index}_{body}");
+            let new = format!("updated_{index}_{body}");
+            prop_assert!(original.contains(&old));
+            prop_assert!(latest.contains(&new));
+            prop_assert!(!latest.contains(&old));
+        }
+        fs::write(&paths[0], [0xff]).unwrap();
+        prop_assert_eq!(
+            store.freeze_for_agent(
+                &loader.project.workspace, &loader.project.active,
+            ).unwrap_err().kind,
+            SourceErrorKind::InvalidEncoding,
+        );
+        prop_assert_eq!(first.system_for_role(""), original);
+        prop_assert_eq!(second.system_for_role(""), latest);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reader_replacement_keeps_frozen_agent_text_without_reading_disk() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use composition_host::Application;
+            use magumu::sources::reader::Reader;
+            use magumu_document_formats::{Formats, FormatsInputs};
+
+            let temp = tempfile::tempdir().unwrap();
+            let loader = loader(temp.path(), true);
+            let path = loader.global.join("AGENTS.rst");
+            let body = format!("冻结指令_{}", temp.path().display());
+            write(&path, &body);
+            let app = Application::new();
+            app.start().await.unwrap();
+            let original =
+                app.install::<Formats>(FormatsInputs {}).await.unwrap();
+            let reader = Reader::connect(&app).await.unwrap();
+            let store = InstructionStore::open_async(
+                loader.clone(),
+                Some(reader.clone()),
+            )
+            .await
+            .unwrap();
+            let frozen = store
+                .freeze_for_agent_async(
+                    &loader.project.workspace,
+                    &loader.project.active,
+                )
+                .await
+                .unwrap();
+            let system = frozen.system_for_role("");
+            fs::write(&path, [0xff]).unwrap();
+            reader.retire().await.unwrap();
+            original.retire().await.unwrap();
+            let replacement =
+                app.install::<Formats>(FormatsInputs {}).await.unwrap();
+            let next_reader = Reader::connect(&app).await.unwrap();
+            let cached = store
+                .snapshot_for_async(
+                    &loader.project.workspace,
+                    &loader.project.active,
+                )
+                .await
+                .unwrap();
+            assert_eq!(cached.digest, frozen.digest);
+            assert_eq!(frozen.system_for_role(""), system);
+            assert!(system.contains(&body));
+            assert_eq!(
+                store
+                    .freeze_for_agent_async(
+                        &loader.project.workspace,
+                        &loader.project.active,
+                    )
+                    .await
+                    .unwrap_err()
+                    .kind,
+                SourceErrorKind::InvalidEncoding,
+            );
+            next_reader.retire().await.unwrap();
+            replacement.retire().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
 }
 #[test]
 fn only_ancestor_rules_accumulate_and_append_is_project_first() {

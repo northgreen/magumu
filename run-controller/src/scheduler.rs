@@ -11,7 +11,6 @@ impl Engine {
         if self.stopping {
             return;
         }
-        self.schedule_task_reviews();
         self.schedule_task_integrations();
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
         for id in agents {

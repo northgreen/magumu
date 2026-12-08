@@ -27,6 +27,44 @@ pub(crate) struct TaskDraft {
 }
 
 impl Engine {
+    /// 生命周期准备完成后才进入状态提交；其余命令沿同步单写者路径。
+    pub(crate) async fn prepared_command(
+        &mut self,
+        command: Command,
+    ) -> Result<Id> {
+        let result = match command {
+            Command::CreateAgent {
+                name,
+                role,
+                model,
+                workspace,
+            } => {
+                self.command_create_agent(name, role, model, workspace)
+                    .await
+            }
+            Command::CreateExternalAgent {
+                name,
+                role,
+                backend,
+                workspace,
+            } => {
+                self.command_create_external_agent(
+                    name, role, backend, workspace,
+                )
+                .await
+            }
+            Command::CreateIndependentAgent(request) => {
+                self.create_independent_agent(request, None).await
+            }
+            Command::ClearSession { agent } => self.clear_session(agent).await,
+            Command::StartBtw { agent, text } => {
+                self.start_btw(agent, text).await
+            }
+            command => self.command(command),
+        };
+        let cleanup = self.drain_instruction_releases().await;
+        result.and_then(|id| cleanup.map(|()| id))
+    }
     /// Flush只失效派生缓存；不撤销pending操作，也不重新执行任何模型或工具。
     fn flush_context(&mut self, agent: Id) -> Result<Id> {
         let owner = self
@@ -198,8 +236,8 @@ impl Engine {
             ));
         }
         match command {
-            Command::CreateIndependentAgent(request) => {
-                self.create_independent_agent(request, None)
+            Command::CreateIndependentAgent(_) => {
+                Err(Error::Protocol("Agent创建需要异步指令准备".into()))
             }
             Command::Collaborate(action) => {
                 let value = self.collaborate(
@@ -220,12 +258,16 @@ impl Engine {
                 text,
                 blocks,
             } => self.send_message(agent, text, blocks),
-            Command::ClearSession { agent } => self.clear_session(agent),
+            Command::ClearSession { .. } => {
+                Err(Error::Protocol("会话切换需要异步指令准备".into()))
+            }
             Command::Interject { agent, text } => self.interject(agent, text),
             Command::WithdrawInput { agent, id } => {
                 self.withdraw_input(agent, id)
             }
-            Command::StartBtw { agent, text } => self.start_btw(agent, text),
+            Command::StartBtw { .. } => {
+                Err(Error::Protocol("btw创建需要异步指令准备".into()))
+            }
             Command::CloseBtw { run } => self.close_btw(run),
             Command::UpdateInput {
                 agent,
@@ -636,19 +678,10 @@ impl Engine {
             Command::SetSupervisor { agent, enabled } => {
                 self.command_set_supervisor(agent, enabled)
             }
-            Command::CreateAgent {
-                name,
-                role,
-                model,
-                workspace,
-            } => self.command_create_agent(name, role, model, workspace),
-            Command::CreateExternalAgent {
-                name,
-                role,
-                backend,
-                workspace,
-            } => self
-                .command_create_external_agent(name, role, backend, workspace),
+            Command::CreateAgent { .. }
+            | Command::CreateExternalAgent { .. } => {
+                Err(Error::Protocol("Agent创建需要异步指令准备".into()))
+            }
             Command::SetAgentEnabled { agent, enabled } => {
                 self.command_set_agent_enabled(agent, enabled)
             }
@@ -684,12 +717,27 @@ impl Engine {
     /// 创建新的 Agent、会话和可选模型选择记录。
     ///
     /// 角色、名称、工作区和模型都校验完成后再写入快照并发布。
-    pub(crate) fn command_create_agent(
+    pub(crate) async fn command_create_agent(
         &mut self,
         name: String,
         role: String,
         model: String,
         workspace: PathBuf,
+    ) -> Result<Id> {
+        let cancel = self.client.application().cancellation();
+        self.command_create_agent_with_cancel(
+            name, role, model, workspace, cancel,
+        )
+        .await
+    }
+
+    pub(crate) async fn command_create_agent_with_cancel(
+        &mut self,
+        name: String,
+        role: String,
+        model: String,
+        workspace: PathBuf,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Id> {
         if !self.snapshot.roles.contains_key(&role)
             || name.trim().is_empty()
@@ -707,6 +755,12 @@ impl Engine {
             Err(error) => return Err(error.clone()),
         };
         let session = self.id();
+        if let Err(error) =
+            self.freeze_instructions(session, &workspace, &cancel).await
+        {
+            self.discard_instructions(session).await;
+            return Err(error);
+        }
         let id = self.id();
         let notices = self.snapshot.notices.len();
         if let Ok(choice) = choice {
@@ -747,6 +801,7 @@ impl Engine {
             self.snapshot.sessions.remove(&session);
             self.snapshot.model_selections.remove(&id);
             self.snapshot.notices.truncate(notices);
+            self.discard_instructions(session).await;
             return Err(error);
         }
         self.publish(EventKind::Changed);
@@ -756,7 +811,7 @@ impl Engine {
     /// 创建由外部执行提供者驱动的 Agent。
     ///
     /// 先确认执行组件已装配，再复用普通创建分支并清空模型绑定。
-    fn command_create_external_agent(
+    async fn command_create_external_agent(
         &mut self,
         name: String,
         role: String,
@@ -771,12 +826,9 @@ impl Engine {
             .interfaces()
             .describe(crate::components::execution::INTERFACE)
             .map_err(|_| Error::Configuration("外部执行组件尚未装配".into()))?;
-        let id = self.command(Command::CreateAgent {
-            name,
-            role,
-            model: String::new(),
-            workspace,
-        })?;
+        let id = self
+            .command_create_agent(name, role, String::new(), workspace)
+            .await?;
         let agent = self.snapshot.agents.get_mut(&id).unwrap();
         agent.backend = Some(backend);
         agent.model.clear();

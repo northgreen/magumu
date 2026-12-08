@@ -141,7 +141,7 @@ pub(crate) struct Candidate {
 }
 
 impl Engine {
-    pub(crate) fn start_subagent(
+    pub(crate) async fn start_subagent(
         &mut self,
         parent_run: Id,
         call: &ToolCall,
@@ -149,6 +149,7 @@ impl Engine {
         let owner = self.run_of(parent_run)?.agent;
         let candidate = self.prepare_subagent(Some(parent_run), owner, call)?;
         self.spawn_subagent(Some(parent_run), candidate)
+            .await
             .map(|(_, answer)| answer)
     }
 
@@ -287,7 +288,7 @@ impl Engine {
         })
     }
 
-    fn spawn_subagent(
+    async fn spawn_subagent(
         &mut self,
         parent_run: Option<Id>,
         candidate: Candidate,
@@ -366,6 +367,17 @@ impl Engine {
             snapshot_session.summaries = parent_summaries;
             snapshot_session.recovery = recovery;
             snapshot_session.context_revision = parent_revision + 1;
+        }
+        let preparation = if read_only {
+            self.inherit_instructions(session, owner.session, &cancel)
+                .await
+        } else {
+            self.freeze_instructions(session, &owner.workspace, &cancel)
+                .await
+        };
+        if let Err(error) = preparation {
+            self.discard_instructions(session).await;
+            return Err(error);
         }
         self.snapshot.sessions.insert(session, snapshot_session);
         let child = Agent {
@@ -506,7 +518,7 @@ impl Engine {
     }
 
     /// 可信用户入口：从会话快照启动只读旁路，活动父 Run 沿用取消链。
-    pub(crate) fn start_btw(
+    pub(crate) async fn start_btw(
         &mut self,
         agent: Id,
         prompt: String,
@@ -567,7 +579,7 @@ impl Engine {
         };
         let mut candidate = self.prepare_subagent(parent, agent, &call)?;
         candidate.read_only = true;
-        let (run, _) = self.spawn_subagent(parent, candidate)?;
+        let (run, _) = self.spawn_subagent(parent, candidate).await?;
         self.child_answers.remove(&run);
         Ok(run)
     }

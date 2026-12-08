@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""真实短 PTY：三项审批、重启、增量审查、失败恢复与终端回收。"""
+"""真实主界面 PTY：信任模态、启动快照、失败留屏与终端回收。"""
 
 import fcntl
 import os
 from pathlib import Path
 import pty
-import re
+import pyte
 import select
 import shutil
 import struct
@@ -24,7 +24,7 @@ BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
 
 def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
             mutate=False, revoke=False, ordinary_write=False,
-            startup_timeout=15):
+            startup_timeout=15, close_pending=False):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 110, 0, 0))
@@ -43,25 +43,40 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
         preexec_fn=setup,
     )
     output = bytearray()
+    screen = pyte.Screen(110, 26)
+    stream = pyte.ByteStream(screen)
 
     def until(text):
         deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
-                output.extend(os.read(master, 65536))
-            plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
-            if text.encode() in plain:
+                chunk = os.read(master, 65536)
+                output.extend(chunk)
+                stream.feed(chunk)
+            if text in "\n".join(screen.display):
                 return
             if child.poll() is not None:
                 break
-        raise AssertionError(f"等待 {text} 失败：{output[-3000:]!r}")
+        raise AssertionError(f"等待 {text} 失败：{screen.display!r}")
 
     try:
         if choice:
             until("项目信任审查")
+            # 同一终端先提交主页面，随后才出现深色确认浮窗。
+            before_panel = output.split("项目信任审查".encode())[0]
+            assert b"MAGUMU" in before_panel, output[-3000:]
+            assert output.count(b"\x1b[?1049h") == 1, output[-3000:]
             os.write(master, choice.encode())
-        until(expected)
+        if close_pending:
+            child.wait(timeout=15)
+            assert child.returncode == 0, output[-3000:]
+            assert termios.tcgetattr(slave) == original
+            return bytes(output)
+        # 临时目录长路径可能占满状态栏，使用可见的错误类型识别失败。
+        until("启动失败：Configuration" if "unknown" in expected else expected)
         if "unknown" in expected:
+            assert child.poll() is None, "装配失败应保留基础主界面"
+            os.write(master, b"\x04")
             child.wait(timeout=10)
             assert child.returncode != 0
         else:
@@ -76,20 +91,25 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
                     assert revoker.returncode == 0, revoker.stderr
                 else:
                     (root / ".magumu/runtime-change.json").write_text('{}')
-                child.wait(timeout=15)
-                assert child.returncode != 0, output[-3000:]
-            else:
+                if mutate:
+                    (root / "AGENTS.md").write_text("runtime instruction\n")
+                    (root / "APPEND_SYSTEM.md").write_text("runtime appendix\n")
+                    (root / ".magumu/config.json").write_text('{invalid')
+            if mutate or revoke or ordinary_write:
                 if ordinary_write:
                     (root / "new-code.rs").write_text("fn main() {}\n")
                     (root / "runtime-state").mkdir()
-                    deadline = time.monotonic() + 1.6
-                    while time.monotonic() < deadline:
-                        if select.select([master], [], [], 0.1)[0]:
-                            output.extend(os.read(master, 65536))
-                        assert child.poll() is None, output[-3000:]
-                os.write(master, b"\x04")
-                child.wait(timeout=15)
-                assert child.returncode == 0, output[-3000:]
+                pid = child.pid
+                deadline = time.monotonic() + 1.6
+                while time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.1)[0]:
+                        output.extend(os.read(master, 65536))
+                    assert child.poll() is None, output[-3000:]
+                    assert child.pid == pid
+                assert output.count(b"\x1b[?1049h") == 1
+            os.write(master, b"\x04")
+            child.wait(timeout=15)
+            assert child.returncode == 0, output[-3000:]
         assert termios.tcgetattr(slave) == original
         return bytes(output)
     finally:
@@ -119,6 +139,8 @@ def main():
         launch(binary, root, env, "1", "项目：仅本次信任")
         assert not list(temporary.rglob("project-trust/*.json"))
         launch(binary, root, env, "3")
+        launch(binary, root, env, "\x1b")
+        launch(binary, root, env, "\x04", close_pending=True)
         launch(binary, root, env, "2", "项目：已审查 worktree")
         records = list(temporary.rglob("project-trust/*.json"))
         assert len(records) == 1
@@ -128,9 +150,9 @@ def main():
         launch(binary, root, env, expected="项目：已审查 worktree", revoke=True)
         assert not records[0].exists(), "旧进程复活了已撤销批准"
         launch(binary, root, env, "2", "项目：已审查 worktree")
-        (root / ".magumu/new.json").write_text("{}")
+        (root / ".magumu/config.json").write_text("{}")
         output = launch(binary, root, env, "3")
-        assert b"new.json" in output
+        assert b"config.json" in output
         launch(binary, root, env, extra=("--restrict-project",))
         assert not records[0].exists()
         (root / ".magumu/config.json").write_text('{"unknown":true}')
@@ -140,6 +162,9 @@ def main():
         (root / ".magumu/config.json").unlink()
         launch(binary, root, env, "1", "项目：仅本次信任", mutate=True)
         (root / ".magumu/runtime-change.json").unlink()
+        (root / ".magumu/config.json").unlink()
+        (root / "AGENTS.md").unlink()
+        (root / "APPEND_SYSTEM.md").unlink()
         journal = root / "local-journal.jsonl"
         launch(binary, root, env, expected="项目：仅本次信任", extra=(
             "--trust-project", "--journal", str(journal),
@@ -147,7 +172,8 @@ def main():
         assert journal.is_file(), "工作区内 Journal 未创建"
         print(
             "PASS: 3 choices / restart / incremental review / revocation / "
-            "failed assembly / live invalidation / two-process revocation / visible status / "
+            "failed assembly stays visible / frozen live sources / "
+            "two-process revocation / visible status / "
             "workspace Journal / ordinary source writes / terminal restoration; zero model requests"
         )
 

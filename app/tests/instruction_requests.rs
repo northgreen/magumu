@@ -66,6 +66,151 @@ async fn send_message(client: &Client, agent: Id, text: &str) -> Id {
         .await
         .unwrap()
 }
+
+/// 创建后立即改盘；首请求、后续请求和新 Agent 的正文分别可观测。
+#[tokio::test(flavor = "current_thread")]
+async fn agent_creation_freezes_before_first_request_and_new_agent_reads_latest()
+ {
+    tokio::task::LocalSet::new()
+        .run_until(agent_creation_requests())
+        .await;
+}
+
+async fn agent_creation_requests() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let global = temp.path().join("global");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    let seed = temp.path().file_name().unwrap().to_string_lossy();
+    let initial = format!("创建时指令_{seed}");
+    let updated = format!("后续创建指令_{seed}");
+    let paths = [
+        global.join("AGENTS.md"),
+        project.join("AGENTS.md"),
+        project.join(".magumu/APPEND_SYSTEM.md"),
+    ];
+    for (index, path) in paths.iter().enumerate() {
+        write(path, &format!("{initial}_{index}"));
+    }
+    let store = InstructionStore::open(InstructionLoader {
+        global: global.clone(),
+        project: ProjectScope::discover(&project, &project, true).unwrap(),
+    })
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (captured, mut requests) = mpsc::channel(3);
+    let server = tokio::task::spawn_local(async move {
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            captured
+                .send(read_request(&mut stream).await)
+                .await
+                .unwrap();
+            respond(&mut stream).await;
+        }
+    });
+    let mut config = Config::demo();
+    config.roles.truncate(1);
+    config.roles[0].tools.clear();
+    config.providers = serde_json::from_value(serde_json::json!([{
+        "name": "loopback", "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "models": [{
+            "name": "main", "model": "generated-snapshot-test",
+            "context_length": 128000, "output_reserve": 1024
+        }]
+    }]))
+    .unwrap();
+    let role = config.roles[0].name.clone();
+    let mut source_config = ConfigSnapshot::demo();
+    source_config.config = config.clone();
+    let app = Application::new();
+    app.start().await.unwrap();
+    install_prompt_host(&app, &global, &project, store, &source_config).await;
+    let model = HttpModel::new(&HttpModelSettings {
+        name: "loopback".into(),
+        endpoint,
+        model: "generated-snapshot-test".into(),
+        api_key_env: None,
+        api_key: None,
+        timeouts: ModelTimeouts::default(),
+    })
+    .unwrap();
+    let models = BTreeMap::from([(
+        "loopback/main".into(),
+        Rc::new(model) as Rc<dyn Model>,
+    )]);
+    let client = start_in_application(
+        app.clone(),
+        config.agent,
+        models,
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap()
+    .client;
+    let agent = client
+        .command(Command::CreateAgent {
+            name: format!("first-{seed}"),
+            role: role.clone(),
+            model: "loopback/main".into(),
+            workspace: project.clone(),
+        })
+        .await
+        .unwrap();
+    for path in &paths {
+        fs::write(path, [0xff]).unwrap();
+    }
+    let mut systems = Vec::new();
+    for index in 0..2 {
+        let turn =
+            send_message(&client, agent, &format!("业务输入_{index}_{seed}"))
+                .await;
+        let request =
+            tokio::time::timeout(Duration::from_secs(15), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        for source in 0..paths.len() {
+            assert!(system.contains(&format!("{initial}_{source}")));
+        }
+        assert!(!system.contains(&updated));
+        systems.push(system.to_owned());
+        completed(&client, turn).await;
+    }
+    assert_eq!(systems[0], systems[1]);
+    for (index, path) in paths.iter().enumerate() {
+        write(path, &format!("{updated}_{index}"));
+    }
+    let next = client
+        .command(Command::CreateAgent {
+            name: format!("next-{seed}"),
+            role,
+            model: "loopback/main".into(),
+            workspace: project,
+        })
+        .await
+        .unwrap();
+    let turn = send_message(&client, next, &format!("新业务输入_{seed}")).await;
+    let request =
+        tokio::time::timeout(Duration::from_secs(15), requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    assert!(!system.contains(&initial));
+    for source in 0..paths.len() {
+        assert!(system.contains(&format!("{updated}_{source}")));
+    }
+    completed(&client, turn).await;
+    server.await.unwrap();
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
 async fn completed(client: &Client, turn: Id) -> Snapshot {
     let mut events = client.subscribe();
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -127,7 +272,7 @@ async fn install_prompt_host(
         .unwrap();
 }
 #[tokio::test(flavor = "current_thread")]
-async fn reload_changes_next_http_request_and_not_in_flight_request_record() {
+async fn explicit_reload_keeps_existing_agent_http_requests_frozen() {
     tokio::task::LocalSet::new()
         .run_until(actual_requests(false))
         .await;
@@ -621,13 +766,9 @@ async fn actual_requests(file_role: bool) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(new_system.contains("GLOBAL_NEW"));
-    assert!(new_system.contains(&model_marker));
-    assert!(!new_system.contains(expected_model_layer));
-    assert!(new_system.contains(&role_marker));
-    assert!(!new_system.contains("ROLE_SECTION"));
+    assert_eq!(new_system, old_system);
     assert_eq!(new_system.matches(RUNTIME_RULES).count(), 1);
-    assert!(!new_system.contains("GLOBAL_OLD"));
+    assert!(new_system.contains("GLOBAL_OLD"));
     assert!(!new_system.contains("instruction snapshot generation="));
     let second_snapshot = completed(&client, second_turn).await;
     let second_record = &second_snapshot
@@ -638,8 +779,8 @@ async fn actual_requests(file_role: bool) {
         })
         .unwrap()
         .requests[0];
-    assert_eq!(second_record.instructions.as_ref().unwrap().generation, 2);
-    assert_ne!(
+    assert_eq!(second_record.instructions.as_ref().unwrap().generation, 1);
+    assert_eq!(
         second_record.instructions.as_ref().unwrap().digest,
         provenance.digest
     );
@@ -763,7 +904,7 @@ async fn actual_requests(file_role: bool) {
         .requests[0];
     assert_eq!(
         third_record.instructions.as_ref().unwrap().generation,
-        reloaded.generation
+        provenance.generation
     );
     let previous = second["messages"].as_array().unwrap();
     let current = third["messages"].as_array().unwrap();
@@ -797,10 +938,10 @@ async fn actual_requests(file_role: bool) {
             .unwrap();
         let turn = send_message(&client, agent, "MIRROR_DATA").await;
         let mirrored = requests.recv().await.unwrap();
-        assert_eq!(
-            mirrored["messages"][0]["content"].as_str().unwrap(),
-            new_system
-        );
+        let mirrored_system =
+            mirrored["messages"][0]["content"].as_str().unwrap();
+        assert!(mirrored_system.contains("GLOBAL_OLD"));
+        assert!(!mirrored_system.contains("GLOBAL_NEW"));
         assert!(
             mirrored["messages"].as_array().unwrap().last().unwrap()["content"]
                 .as_str()
@@ -834,9 +975,9 @@ async fn actual_requests(file_role: bool) {
         send_message(&client, other_agent, "OTHER_TASK_DATA").await;
     let fourth = requests.recv().await.unwrap();
     let other_system = fourth["messages"][0]["content"].as_str().unwrap();
-    assert!(other_system.contains("GLOBAL_NEW"));
+    assert!(other_system.contains("NOT_PUBLISHED"));
     assert!(other_system.contains("GLOBAL_APPEND_SHADOWED"));
-    assert!(!other_system.contains("NOT_PUBLISHED"));
+    assert!(!other_system.contains("GLOBAL_NEW"));
     assert!(!other_system.contains("PROJECT_RULE"));
     assert!(other_system.contains("GLOBAL_SKILL_METADATA"));
     assert!(!other_system.contains("PROJECT_SKILL_METADATA"));

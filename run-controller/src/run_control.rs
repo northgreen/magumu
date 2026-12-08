@@ -72,7 +72,7 @@ impl Engine {
         self.publish(EventKind::Changed);
         Ok(id)
     }
-    pub(crate) fn clear_session(&mut self, agent: Id) -> Result<Id> {
+    pub(crate) async fn clear_session(&mut self, agent: Id) -> Result<Id> {
         let owner = self
             .snapshot
             .agents
@@ -94,6 +94,18 @@ impl Engine {
             .revision
             .checked_add(1)
             .ok_or_else(|| Error::InvalidTransition("主体修订号耗尽".into()))?;
+        let session = self.id();
+        if let Err(error) = self
+            .inherit_instructions(
+                session,
+                old,
+                &self.client.application().cancellation(),
+            )
+            .await
+        {
+            self.discard_instructions(session).await;
+            return Err(error);
+        }
         for domain in self.snapshot.subagents.values().filter(|domain| {
             domain.read_only
                 && domain.owner_agent == Some(agent)
@@ -106,7 +118,6 @@ impl Engine {
         if let Some(job) = self.historians.get(&old) {
             job.cancel.cancel();
         }
-        let session = self.id();
         for run in self.snapshot.runs.values().filter(|run| run.agent == agent)
         {
             self.snapshot.run_sessions.entry(run.id).or_insert(old);
@@ -142,6 +153,7 @@ impl Engine {
         ));
         self.collaboration_session_changed(agent, old);
         self.publish(EventKind::Changed);
+        self.discard_instructions(old).await;
         Ok(session)
     }
 

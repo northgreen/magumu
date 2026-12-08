@@ -7,7 +7,7 @@ use crate::coordinator::Engine;
 use crate::*;
 
 impl Engine {
-    pub(crate) fn create_independent_agent(
+    pub(crate) async fn create_independent_agent(
         &mut self,
         request: CreateAgentRequest,
         grant: Option<CreatedAgentGrant>,
@@ -29,6 +29,21 @@ impl Engine {
         )?;
         let workspace = std::path::PathBuf::try_from(request.workspace)
             .map_err(|error| Error::InvalidArguments(error.to_string()))?;
+        let cancel = match &grant {
+            Some(grant) => {
+                let run = self
+                    .snapshot
+                    .execution(grant.source_execution)
+                    .and_then(|execution| execution.attempts.last())
+                    .ok_or(Error::Cancelled)?;
+                self.controls
+                    .get(run)
+                    .ok_or(Error::Cancelled)?
+                    .cancel
+                    .child_token()
+            }
+            None => self.client.application().cancellation(),
+        };
         // 创建前的所有业务校验先完成，随后同步装配且不暴露中间检查点。
         let previous_config = self.config.clone();
         if dedicated {
@@ -44,12 +59,15 @@ impl Engine {
         let sequence = self.snapshot.sequence;
         let checkpoints = self.checkpoints.len();
         let outgoing = self.outgoing.len();
-        let result = self.command_create_agent(
-            request.name,
-            role.name.clone(),
-            request.model,
-            workspace,
-        );
+        let result = self
+            .command_create_agent_with_cancel(
+                request.name,
+                role.name.clone(),
+                request.model,
+                workspace,
+                cancel,
+            )
+            .await;
         let id = match result {
             Ok(id) => id,
             Err(error) => {

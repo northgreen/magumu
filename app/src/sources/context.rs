@@ -119,11 +119,21 @@ impl InstructionContext {
                 alias: input.model.clone(),
                 model: model.clone(),
             });
-        let published = match self
-            .sources
-            .prompt_snapshot_for(scope, input.role.clone(), target)
-            .await?
-        {
+        let result = if input.role.is_some() {
+            self.sources
+                .prompt_snapshot_for_agent(
+                    input.session.id,
+                    scope,
+                    input.role.clone(),
+                    target,
+                )
+                .await?
+        } else {
+            self.sources
+                .prompt_snapshot_for(scope, None, target)
+                .await?
+        };
+        let published = match result {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };

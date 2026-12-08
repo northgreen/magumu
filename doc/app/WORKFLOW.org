@@ -363,7 +363,7 @@ magumu config check --component keymap --config /绝对路径/keys.json
 #+end_src
 
 静态校验成功后，用当前 TUI 的候选、通知与请求结果确认运行时能力。
-配置分层、Schema 关联及重载范围见[[file:CONFIGURATION.org][配置指南]]。
+配置分层、Schema关联及启动快照生命周期见[[file:CONFIGURATION.org][配置指南]]。
 
 可选模块的可用性取决于实际安装与装配，扩展工具还须经过角色及权限选择。
 组件加载、替换与退役见[[../../app/components/README.md][动态组件]]，

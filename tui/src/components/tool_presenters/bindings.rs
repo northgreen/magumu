@@ -80,6 +80,8 @@ pub(super) async fn ensure(
     directory: &Directory,
     specs: Vec<ToolSpec>,
 ) -> Result<()> {
+    // 首屏准备与 Agent 接入共享目录，检查和安装须作为同一次提交。
+    let _install = directory.binding_install.lock().await;
     for spec in specs {
         let name = interface(&spec);
         if directory.bindings.borrow().contains(&name) {

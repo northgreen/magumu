@@ -1,16 +1,23 @@
 # 应用装配
 
-信任门在项目来源装配前提供仅本次、记住当前worktree、保持受限三选择。
-批准绑定目录身份及来源摘要；运行期来源变化或持久批准撤销沿关闭链安全退出。
+基础可信主UI首屏后，以深色模态浮窗提供仅本次、记住当前worktree、保持受限
+三选择；项目来源获批后才装配。保持受限或关闭确认窗保留基础UI，等待与失败
+在当前UI反馈。同一Application、Desktop和Terminal承载整个启动生命周期。
+批准绑定目录身份、配置及可执行来源摘要；AGENTS、APPEND_SYSTEM及支持格式
+的文档变化独立于信任摘要，文档引起的目录mtime变化保持已有批准。
+保留首次装配前后的来源一致性检查，运行期间沿用启动快照；配置及指令文件
+扫描、watch和reload退出运行循环。磁盘修改后Agent、会话、窗口和草稿继续保留。
 --review-project重新审查，--restrict-project撤销并保持受限；LSP、凭据argv及
-项目组件的可执行来源须纳入同一来源审批边界。用户语义见doc/app/CONFIGURATION.org。
+项目组件的可执行来源须纳入同一来源审批。headless及显式信任参数沿用原语义，
+持久批准变化在下一次启动读取。用户语义见doc/app/CONFIGURATION.org。
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
 透传参数位于--后，使用共享target，退出回收装配目录。
 
-Startup从信任选择结束开始记录`app_startup_stage`；`elapsed_ms`为累计值，
+Startup通过`app_startup_stage`记录启动阶段；`elapsed_ms`为累计值，
 `duration_ms`为相邻检查点差值。诊断前只缓存阶段名和数值，日志仍在严格配置
 校验后创建，再回填早期阶段。来源加载至配置bootstrap共用有界跨线程Schema
-编译批次，Reader就绪后释放缓存；配置值与授权仍沿原调用边界逐次校验。
+编译批次，Reader就绪后释放缓存；文件配置启动时读取校验一次，实时授权沿
+原受管调用路径逐次校验。
 
 Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 路径按参数原样传递，编译并发由Cargo协调。两入口按发行规格构建应用、worker、
@@ -143,8 +150,9 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 
 `components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v2直接返回enabled/dropped/write_errors结构化计数，subscriber守卫仍覆盖整个应用关闭
 
-完整应用通过 `run_with_setup` 在首屏与业务输入前完成官方 UI 提供者、命令、
-图片预算、语言和主题装配；可选代码仍经 Manager/C ABI 加载。package.sh
+完整应用先装配基础可信UI并显示首屏，再完成项目信任选择与获批来源装配。
+官方UI提供者、命令、图片预算、语言和主题按来源授权分阶段准备；项目代码的
+执行始于批准之后，可选代码仍经Manager/C ABI加载。package.sh
 通过 cargo metadata 精确选择目标，按共享缓存身份决定入口刷新，再构建与复制发布物。
 `tui_startup_stage` 分开记录 Desktop、setup、Terminal、首帧及首输入，
 `official_startup_stage` 和 `native_image_stage` 仅记录阶段、身份、字节数与耗时
@@ -181,7 +189,8 @@ magumu_document_formats_module，源码执行缺少官方清单时仅内置格�
 sources/reader.rs在原Application受保护初始化段内加载受管portable组件，
 再异步初始化来源；instruction-sources查询也经过真实shutdown且保持零模型装配。
 扩展名完全由Reader.describe发现，调用只传已授权text/format，文件路径留在宿主。
-异步reload整批构建后检查代次再发布；调用失败保留全部旧快照。
+指令在每个Agent启动时经Reader异步读取并冻结，读取失败放弃该启动候选。
+技能与预设的显式目录刷新沿各自受管入口执行。
 同目录AGENTS或APPEND_SYSTEM出现多个格式时返回AmbiguousFormat。
 Org技能元数据取文件顶部#+NAME/#+DESCRIPTION、#+PROPERTY或property drawer，
 字段名忽略大小写并将下划线规范为连字符；重复字段拒绝，布尔值仅true/false。
@@ -207,15 +216,17 @@ Keymap自动读取平台config目录keys.jsonc或keys.json，双文件歧义，�
 `model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读有界常规JSON文件及元数据白名单；Unix非阻塞open防止预检后被替换为FIFO。不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据
 
 全局AGENTS.md与工作树根到agent.workspace/明确active祖先链累加，APPEND项目优先全局回退。
-InstructionStore保存Rc不可变快照；SHA-256/generation仅留审计清单，正文变化才更新系统前缀。
-reload对全部已发现作用域成功后一次发布，错误保留旧版；在途请求及旧RequestRecord不改。
-`app.sources/v2`的手动重载经core取得当前角色配置，预先验证全部已使用模型目标，
-再把角色正文、模型层和来源作为同批快照发布；任一候选失败保留整批旧值。
-`app.prompt_snapshot/v1`同时返回来源指令、匹配角色及模型层，避免异步读取混用代次。
+InstructionStore按Agent身份保存不可变快照；每个Agent启动时独立读取最新指令，
+同一工作区的新Agent也须重新读取。后续请求、检视及在途请求复用原快照，旧
+RequestRecord保持原值。SHA-256/generation记录冻结来源身份。
+受管来源组件提供配置来源与指令清单查询，检视只读取冻结数据。
+指令、匹配角色及已选模型层保持同一Agent的快照身份，避免异步读取混用正文。
 每文件2MiB/每作用域8MiB，检查常规UTF-8/BOM及symlink根；来源查询默认仅返回元数据。
 文件发现范围及信任规则见doc/app/CONFIGURATION.org。
 
-Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局APPEND也计入每作用域8MiB。初次scoped准备超限不缓存候选，reload任一作用域超限返回TooLarge并保留所有旧Rc、generation和digest，不截断指令
+冻结来源复制与磁盘读取共用总预算校验；全局APPEND也计入每作用域8MiB。
+Agent启动准备超限返回TooLarge并放弃候选，已有Agent快照及generation/digest
+继续保留，指令按完整正文校验预算。
 
 `sources/context.rs`装饰完整agent.context/v6，复用原恢复、检索、Historian、计数与压缩取消。
 装饰前在原受管来源中冻结指令、角色、模型、技能及语言；纯拥有型装饰交共享计算池，
@@ -228,10 +239,12 @@ PromptInstructions v3按公共规范、模型层、
 `sources/model_prompts.rs`按远端ID选择可信项目、标准全局目录或内置层，
 显式prompt_file整层覆盖并以声明文件确定批准根。语言逐请求读取有效UI快照，
 headless使用启动配置；实时变化保持在尾部数据段。规则见doc/app/MODEL_PROMPTS.org。
-同代次、同工作区和目标模型复用已选正文，指令重载先冻结对应的新模型层再发布；
-角色提示词修改保留当前已发布正文，权限与工具准入仍按当前配置检查。
+同一Agent及目标模型复用已选正文，角色提示词修改保留已有Agent的冻结正文；
+新Agent按当时有效角色与最新指令准备快照。权限与工具准入仍按当前配置检查。
 
-默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/inspect instructions reload仅重载指令，不声称Provider或组件图已动态切换
+默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory
+禁用磁盘持久化，两者互斥；文件配置变更随应用重启生效，指令更新通过启动
+新Agent生效，/inspect instructions读取当前Agent的冻结清单。
 
 示例位于 config.example.json、roles/、prompts/、tools/greet.json 和 keys.example.json。提示词路径相对于配置或角色文件，不相对于进程工作目录
 

@@ -72,9 +72,9 @@ buffers 列出当前及后台内容引用，buffer 标识当前内容。TabSnaps
 
 Window返回能力升级为v3，返回Window的Buffer和返回Buffer的Desktop一并升级v3；
 其余未变化DTO（Viewport、FloatPlacement等）保留各自v2稳定身份。
-旧v2接口名没有兼容别名。宿主指令页窄接口为application.instruction_inspector/v1，
-inspect(bool reload)返回双层Result，读清单和原子发布仍归宿主来源组件。
-application命名空间沿用已有管理权限限制，普通扩展无法直接取得重载能力
+旧v2接口名没有兼容别名。宿主指令页通过受管接口读取当前Agent冻结的来源清单，
+指令快照由宿主在Agent启动时准备。检视保持只读；更新指令通过启动新Agent生效。
+application命名空间沿用已有管理权限限制
 
 DTO均声明显式稳定名义身份，例如=ui.document/v2=、=ui.scene.batch/v2=、=ui.input.action/v2=，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
 

@@ -5,6 +5,7 @@ pub mod control;
 pub mod execution;
 pub mod execution_observer;
 pub mod inspection;
+pub mod instruction_preparation;
 pub mod model_directory;
 pub mod path_catalog;
 pub mod policy;
