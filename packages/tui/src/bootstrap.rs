@@ -27,7 +27,7 @@ where
 {
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(Error::Configuration(
-            "TUI requires a terminal; use --headless for redirected IO".into(),
+            "当前标准输入/输出不是交互终端，请改用 --headless 模式运行".into(),
         ));
     }
     let previous = std::panic::take_hook();

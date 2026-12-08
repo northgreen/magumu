@@ -126,7 +126,7 @@ fn long_stdout_does_not_hide_stderr_and_compact_marks_folded_sections() {
         "STDERR",
         "IMPORTANT_ERROR",
         "折叠 38 行",
-        "执行器已标记输出截断",
+        "输出已截断（超出显示长度限制）",
     ] {
         assert!(output.contains(marker), "{output}");
     }

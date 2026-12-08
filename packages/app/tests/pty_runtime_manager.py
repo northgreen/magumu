@@ -62,17 +62,20 @@ def cleanup(package):
 
 def compile_module(terminal, root, package, digest):
     """宿主启动后才构建；同源二进制只输出声明，不安装组件"""
-    source = (
-        ROOT / "packages/app/tests/fixtures/runtime_manager.rs"
-    ).read_text()
+    source = (ROOT / "packages/app/tests/fixtures/runtime_manager.rs").read_text()
     source = source.replace("//!", "//")
-    (root / "lib.rs").write_text(source + """
+    (root / "lib.rs").write_text(
+        source
+        + """
 fn module() -> composition_native::sdk::Module {
     composition_native::sdk::Module::from_component::<RuntimePanel>()
 }
 composition_native::export_module!(module);
-""")
-    (root / "metadata.rs").write_text(source + """
+"""
+    )
+    (root / "metadata.rs").write_text(
+        source
+        + """
 fn main() {
     let label = std::env::args().nth(1).unwrap();
     let prepared = RuntimePanel::prepare_portable(label.clone()).unwrap();
@@ -83,7 +86,8 @@ fn main() {
             "inputs": label, "ui": false}
     }));
 }
-""")
+"""
+    )
     (root / "Cargo.toml").write_text(f"""[package]
 name={json.dumps(package)}
 version="0.1.0"
@@ -201,10 +205,12 @@ def main():
                     "真实本地SSE",
                 )
                 terminal.until(
-                    lambda: len(terminal.snapshot().get("runs", {})) == 1
-                    and all(
-                        run["state"] == "Completed"
-                        for run in terminal.snapshot()["runs"].values()
+                    lambda: (
+                        len(terminal.snapshot().get("runs", {})) == 1
+                        and all(
+                            run["state"] == "Completed"
+                            for run in terminal.snapshot()["runs"].values()
+                        )
                     ),
                     "任务完成",
                 )
@@ -269,8 +275,10 @@ def main():
                 command("/component unload late-runtime", "组件 late-runtime 已退役")
                 command("/component list ", "受管组件清单已更新")
                 terminal.until(
-                    lambda: "保留代码租约" in terminal.visible()
-                    and "late-runtime |" not in terminal.visible(),
+                    lambda: (
+                        "保留旧版本实例" in terminal.visible()
+                        and "late-runtime |" not in terminal.visible()
+                    ),
                     "真实卸载",
                 )
                 after = terminal.snapshot()

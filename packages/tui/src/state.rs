@@ -389,7 +389,7 @@ impl Ui {
         if let Some(window) = self.desktop.focused() {
             let viewport =
                 self.desktop.viewport_mut(window).map_err(|error| {
-                    Error::InvalidTransition(format!("{error:?}"))
+                    Error::InvalidTransition(format!("窗口操作失败：{error}"))
                 })?;
             // 检视是自上而下的有界文档，不继承对话窗口的自动跟尾策略。
             viewport.follow = false;
@@ -435,7 +435,9 @@ impl Ui {
             .update_buffer(buffer, |content| {
                 content.lines = lines;
             })
-            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+            .map_err(|error| {
+                Error::InvalidTransition(format!("窗口操作失败：{error}"))
+            })?;
         let tab = self
             .desktop
             .active_tab()
@@ -443,7 +445,9 @@ impl Ui {
         let window = self
             .desktop
             .open_float(tab, buffer, FloatPlacement::default(), true)
-            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+            .map_err(|error| {
+                Error::InvalidTransition(format!("窗口操作失败：{error}"))
+            })?;
         self.desktop
             .set_window_options(
                 window,
@@ -452,10 +456,12 @@ impl Ui {
                     ..Default::default()
                 },
             )
-            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
-        self.desktop
-            .focus(window)
-            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+            .map_err(|error| {
+                Error::InvalidTransition(format!("窗口操作失败：{error}"))
+            })?;
+        self.desktop.focus(window).map_err(|error| {
+            Error::InvalidTransition(format!("窗口操作失败：{error}"))
+        })?;
         Ok(())
     }
     /// 按焦点Buffer类别和视图模式覆盖返回主模式，无焦点时browse
@@ -1067,14 +1073,11 @@ impl Ui {
         }
         if name.starts_with('/') {
             return Err(Error::InvalidArguments(format!(
-                "unknown command {name}"
+                "未知命令 {name}，请输入 /help 查看可用命令"
             )));
         }
         let command = Command::SendMessage {
-            agent: self
-                .agent()
-                .ok_or_else(|| Error::Unknown("agent".into()))?
-                .id,
+            agent: self.agent().ok_or_else(missing_agent)?.id,
             text,
             blocks: vec![],
         };
@@ -1136,9 +1139,18 @@ impl Ui {
         for key in keys {
             let sources =
                 self.keymaps.describe(&self.input_state, key).join("\n");
-            let plan = crate::keys::resolve(self, key);
+            let plan = crate::keys::resolve(self, key).map_or_else(
+                || "未绑定动作".to_owned(),
+                |(action, args)| {
+                    if args.is_null() {
+                        action
+                    } else {
+                        format!("{action} {args}")
+                    }
+                },
+            );
             explanations.push(format!(
-                "{} → {plan:?}\n{sources}",
+                "{} → {plan}\n{sources}",
                 crate::keymap::key_name(key)
             ));
         }
@@ -1152,10 +1164,7 @@ impl Ui {
     }
     /// 展示当前焦点 agent 的内部子域运行树
     fn command_subagents(&mut self) -> Result<Option<Command>> {
-        let agent = self
-            .agent()
-            .ok_or_else(|| Error::Unknown("agent".into()))?
-            .id;
+        let agent = self.agent().ok_or_else(missing_agent)?.id;
         let mut rows =
             vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
         for domain in self.snapshot.subagents.values().filter(|d| !d.read_only)
@@ -1179,7 +1188,7 @@ impl Ui {
                 continue;
             };
             rows.push(format!(
-                "{} / {} / {} / {} · {:?} · {} · {}\n{}",
+                "{} / {} / {} / {} · {} · {} · {}\n{}",
                 domain
                     .parent_run
                     .map_or_else(|| "会话".into(), |id| id.to_string(),),
@@ -1190,7 +1199,7 @@ impl Ui {
                 } else {
                     "执行中"
                 },
-                run.state,
+                run_state_label(&run.state),
                 domain.agent.role,
                 domain.agent.model,
                 run.text,
@@ -1202,10 +1211,7 @@ impl Ui {
     /// 展示待发送输入队列；可选ID限定单条记录
     fn command_inputs(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
-        let agent = self
-            .agent()
-            .ok_or_else(|| Error::Unknown("agent".into()))?
-            .id;
+        let agent = self.agent().ok_or_else(missing_agent)?.id;
         let id = words
             .next()
             .map(|id| id.parse::<Id>())
@@ -1220,7 +1226,9 @@ impl Ui {
     /// 解析命令参数中的记录数字ID
     fn parse_id(value: Option<&str>) -> Result<u64> {
         value.and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| {
-            Error::InvalidArguments("expected numeric ID".into())
+            Error::InvalidArguments(
+                "缺少或无效的数字 ID，请传入正整数 ID".into(),
+            )
         })
     }
     /// 解析输入队列的查看与编辑命令
@@ -1233,40 +1241,25 @@ impl Ui {
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
         let command = match name {
             "/clear" => Command::ClearSession {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
             },
             "/interject" => Command::Interject {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
                 text: raw_after(text, tokens, 1),
             },
             "/btw" => Command::StartBtw {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
                 text: raw_after(text, tokens, 1),
             },
             "/withdraw" => Command::WithdrawInput {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
                 id: words
                     .next()
                     .map(|id| Self::parse_id(Some(id)))
                     .transpose()?,
             },
             "/input-edit" => Command::UpdateInput {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
                 id: Self::parse_id(words.next())?,
                 text: raw_after(text, tokens, 2),
                 blocks: vec![],
@@ -1279,16 +1272,10 @@ impl Ui {
     fn command_context(&mut self, name: &str) -> Result<Option<Command>> {
         let command = match name {
             "/rebuild" => Command::RebuildContext {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
             },
             "/ctx-flush" => Command::FlushContext {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
+                agent: self.agent().ok_or_else(missing_agent)?.id,
             },
             _ => return Ok(None),
         };
@@ -1304,13 +1291,11 @@ impl Ui {
             return Ok(None);
         }
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
-        let root = self
-            .agent()
-            .ok_or_else(|| Error::Unknown("agent".into()))?
-            .workspace
-            .clone();
+        let root = self.agent().ok_or_else(missing_agent)?.workspace.clone();
         let destination = words.next().ok_or_else(|| {
-            Error::InvalidArguments("/worktree DESTINATION".into())
+            Error::InvalidArguments(
+                "缺少参数：请按 /worktree <目标路径> 格式输入".into(),
+            )
         })?;
         Ok(Some(Command::CreateWorkspace {
             root,
@@ -1346,9 +1331,11 @@ impl Ui {
             return Ok(None);
         }
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
-        let path = words
-            .next()
-            .ok_or_else(|| Error::InvalidArguments("/role role.json".into()))?;
+        let path = words.next().ok_or_else(|| {
+            Error::InvalidArguments(
+                "缺少参数：请按 /role <角色配置文件路径> 格式输入".into(),
+            )
+        })?;
         let mut role: Role =
             serde_json::from_str(&std::fs::read_to_string(path)?)?;
         if let Some(file) = &role.system_prompt_file {
@@ -1386,7 +1373,9 @@ impl Ui {
         let command = match name {
             "/load" => {
                 let path = words.next().ok_or_else(|| {
-                    Error::InvalidArguments("/load definition.json".into())
+                    Error::InvalidArguments(
+                        "缺少参数：请按 /load <工具定义路径> 格式输入".into(),
+                    )
                 })?;
                 let definition: LuaToolDefinition =
                     serde_json::from_str(&std::fs::read_to_string(path)?)?;
@@ -1396,7 +1385,9 @@ impl Ui {
                 name: words
                     .next()
                     .ok_or_else(|| {
-                        Error::InvalidArguments("/unload tool.name".into())
+                        Error::InvalidArguments(
+                            "缺少参数：请按 /unload <工具名称> 格式输入".into(),
+                        )
                     })?
                     .into(),
             },
@@ -1436,14 +1427,24 @@ impl Ui {
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
         let agent_name = words
             .next()
-            .ok_or_else(|| Error::InvalidArguments("agent name".into()))?
+            .ok_or_else(|| {
+                Error::InvalidArguments(
+                    "缺少 agent 名称，请按 /agent <名称> <角色> 格式输入"
+                        .into(),
+                )
+            })?
             .into();
         let role = words
             .next()
             .map(str::to_owned)
             .or_else(|| self.default_role.clone())
             .or_else(|| self.snapshot.roles.keys().next().cloned())
-            .ok_or_else(|| Error::InvalidArguments("role".into()))?;
+            .ok_or_else(|| {
+                Error::InvalidArguments(
+                    "缺少角色参数且无可用默认角色，请按 /agent <名称> <角色> 格式输入"
+                        .into(),
+                )
+            })?;
         let model = words.next().map(str::to_owned).unwrap_or_default();
         let workspace = words
             .next()
@@ -1524,10 +1525,7 @@ impl Ui {
                 answer: raw_after(text, tokens, 2),
             },
             "/send" => Command::Send {
-                from: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("focused agent".into()))?
-                    .id,
+                from: self.agent().ok_or_else(missing_agent)?.id,
                 to: Self::parse_id(words.next())?,
                 task: None,
                 reply_to: None,
@@ -1540,9 +1538,12 @@ impl Ui {
     /// 查询默认模型或构造默认与当前模型切换命令
     fn command_model(&mut self, tokens: &[Token]) -> Result<Option<Command>> {
         let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
-        let model = words
-            .next()
-            .ok_or_else(|| Error::InvalidArguments("model name".into()))?;
+        let model = words.next().ok_or_else(|| {
+            Error::InvalidArguments(
+                "缺少模型名称，请按 /model <模型名> 或 /model default 查看"
+                    .into(),
+            )
+        })?;
         if model == "default" {
             if let Some(model) = words.next() {
                 return Ok(Some(Command::SetDefaultModel(model.into())));
@@ -1591,10 +1592,7 @@ impl Ui {
         if name != "/task" {
             return Ok(None);
         }
-        let agent = self
-            .agent()
-            .ok_or_else(|| Error::Unknown("agent".into()))?
-            .id;
+        let agent = self.agent().ok_or_else(missing_agent)?.id;
         Ok(Some(magumu_session_api::command_syntax::task::command(
             text,
             agent,
@@ -1607,10 +1605,7 @@ impl Ui {
         text: String,
     ) -> Result<Option<Command>> {
         let command = Command::SendMessage {
-            agent: self
-                .agent()
-                .ok_or_else(|| Error::Unknown("agent".into()))?
-                .id,
+            agent: self.agent().ok_or_else(missing_agent)?.id,
             text,
             blocks: vec![],
         };
@@ -1738,4 +1733,26 @@ fn raw_after(
         .get(index)
         .map(|token| text[token.range.start..].to_owned())
         .unwrap_or_default()
+}
+
+fn missing_agent() -> Error {
+    Error::Unknown(
+        "未找到当前 agent，请先通过 /agent <名称> <角色> 创建或选择".into(),
+    )
+}
+
+fn run_state_label(state: &magumu_session_api::RunState) -> &'static str {
+    use magumu_session_api::RunState;
+    match state {
+        RunState::Compressing => "压缩中",
+        RunState::Queued => "排队中",
+        RunState::Generating => "生成中",
+        RunState::ExecutingTools => "执行工具中",
+        RunState::AwaitingInput => "等待输入",
+        RunState::Cancelling => "取消中",
+        RunState::Completed => "已完成",
+        RunState::Cancelled => "已取消",
+        RunState::Failed => "失败",
+        RunState::Interrupted => "已中断",
+    }
 }

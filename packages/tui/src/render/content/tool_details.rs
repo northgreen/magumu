@@ -21,7 +21,7 @@ pub(super) fn build(
     let mut blocks = vec![NativeBlock {
         lines: vec![Line::styled(
             format!(
-                "工具详情 · {} · {} · Run #{} · 代次 {} · {}",
+                "工具详情 · {} · {} · Run #{} · 版本 {} · {}",
                 safe(&source.name),
                 safe(&source.id),
                 source.run,

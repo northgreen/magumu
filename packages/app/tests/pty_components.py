@@ -21,10 +21,19 @@ from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGES_ROOT = ROOT / "packages"
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
+COMMON = Path(
+    subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        text=True,
+    ).strip()
+)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", COMMON.parent / "target"))
 BINARY = Path(os.environ.get("MAGUMU_BIN", TARGET / "debug/magumu"))
 
@@ -37,8 +46,12 @@ def inherit_component_lock(package, name, pump):
     with tempfile.TemporaryFile() as log:
         metadata = subprocess.Popen(
             [
-                "cargo", "metadata", "--offline",
-                "--format-version", "1", "--manifest-path",
+                "cargo",
+                "metadata",
+                "--offline",
+                "--format-version",
+                "1",
+                "--manifest-path",
                 str(package / "Cargo.toml"),
             ],
             stdout=subprocess.DEVNULL,
@@ -53,13 +66,16 @@ def inherit_component_lock(package, name, pump):
     for lock in (root_lock, package / "Cargo.lock"):
         with lock.open("rb") as stream:
             packages = tomllib.load(stream)["package"]
-        identities.append({
-            (p["name"], p["version"], p.get("source"), p.get("checksum"))
-            for p in packages
-        })
+        identities.append(
+            {
+                (p["name"], p["version"], p.get("source"), p.get("checksum"))
+                for p in packages
+            }
+        )
     added = identities[1] - identities[0]
     assert added == {(name, "0.1.0", None, None)}, (
-        "fixture dependency identity differs from root lock", added
+        "fixture dependency identity differs from root lock",
+        added,
     )
 
 
@@ -71,15 +87,15 @@ def digest():
 def main():
     """在临时项目运行真实PTY，最终杀进程组并回收本测试的模块产物。"""
     before = digest()
-    with tempfile.TemporaryDirectory(prefix="magumu-component-app-") as temporary, \
-            scripted_model(temporary) as configuration:
+    with (
+        tempfile.TemporaryDirectory(prefix="magumu-component-app-") as temporary,
+        scripted_model(temporary) as configuration,
+    ):
         directory = Path(temporary)
         journal = directory / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
         screen = pyte.Screen(120, 35)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -104,11 +120,14 @@ def main():
             stdout=slave,
             stderr=slave,
             preexec_fn=child,
-            env={**os.environ, "TERM": "xterm-256color",
-                 "HOME": str(directory / "home"),
-                 "XDG_CONFIG_HOME": str(directory / "global"),
-                 "XDG_STATE_HOME": str(directory / "state"),
-                 "XDG_CACHE_HOME": str(directory / "cache")},
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                "HOME": str(directory / "home"),
+                "XDG_CONFIG_HOME": str(directory / "global"),
+                "XDG_STATE_HOME": str(directory / "state"),
+                "XDG_CACHE_HOME": str(directory / "cache"),
+            },
         )
 
         def pump(timeout=0.04):
@@ -142,9 +161,7 @@ def main():
                     )
             # 状态栏按列裁剪；失败时扩宽后读取同一VT，保留完整错误类型供定位。
             before_resize = visible()
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0))
             screen.resize(lines=35, columns=1200)
             os.kill(process.pid, signal.SIGWINCH)
             deadline = time.monotonic() + 0.5
@@ -154,10 +171,7 @@ def main():
                 (
                     label,
                     before_resize,
-                    "\n".join(
-                        line.rstrip()
-                        for line in visible().splitlines()[:3]
-                    ),
+                    "\n".join(line.rstrip() for line in visible().splitlines()[:3]),
                     output[-2000:],
                 )
             )
@@ -184,9 +198,7 @@ def main():
                 text,
             )
 
-        fixture = (
-            PACKAGES_ROOT / "app/tests/fixtures/component_module.rs"
-        ).read_text()
+        fixture = (PACKAGES_ROOT / "app/tests/fixtures/component_module.rs").read_text()
         suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
 
         def build(kind, version):
@@ -202,18 +214,19 @@ def main():
                 'crate-type=["cdylib"]\n'
                 'path="lib.rs"\n'
                 "[dependencies]\n"
-                'composition_compat={path='
-                + json.dumps(str(PACKAGES_ROOT / "compat")) + '}\n'
-                'composition_native={path='
-                + json.dumps(str(PACKAGES_ROOT / "compat-native")) + '}\n'
+                "composition_compat={path="
+                + json.dumps(str(PACKAGES_ROOT / "compat"))
+                + "}\n"
+                "composition_native={path="
+                + json.dumps(str(PACKAGES_ROOT / "compat-native"))
+                + "}\n"
                 "[profile.dev]\n"
                 "debug=0\n"
                 "incremental=false\n"
             )
             source = (
                 (
-                    (PACKAGES_ROOT / "app/tests/fixtures/adapter_module.rs")
-                    .read_text()
+                    (PACKAGES_ROOT / "app/tests/fixtures/adapter_module.rs").read_text()
                     if kind == "adapter"
                     else fixture
                 )
@@ -240,14 +253,10 @@ def main():
                     (ROOT / "packages/tui/tests/fixtures/tool_presenter.rs")
                     .read_text()
                     .replace("TOOL_NAME", json.dumps(tool_registration["tool"]))
-                    .replace(
-                        "TOOL_GENERATION", str(tool_registration["generation"])
-                    )
+                    .replace("TOOL_GENERATION", str(tool_registration["generation"]))
                     .replace("NATIVE_DISPLAY_VERSION", "NativeTool" + version)
                 )
-                tool_type = tool_interface.removeprefix("ui.").removesuffix(
-                    "/v2"
-                )
+                tool_type = tool_interface.removeprefix("ui.").removesuffix("/v2")
                 source = source.replace(
                     "Shape::Dynamic",
                     'Shape::Object(InterfaceId{namespace:"ui".into(),name:'
@@ -277,10 +286,14 @@ def main():
             with tempfile.TemporaryFile() as log:
                 build = subprocess.Popen(
                     [
-                        "cargo", "build", "--offline", "--locked",
+                        "cargo",
+                        "build",
+                        "--offline",
+                        "--locked",
                         "--manifest-path",
                         str(package / "Cargo.toml"),
-                        "--target-dir", str(TARGET),
+                        "--target-dir",
+                        str(TARGET),
                     ],
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -353,12 +366,10 @@ def main():
             build("tool_display", "Two")
             command("/component reload late-tool-view", "NativeToolTwo")
             assert snapshots()["tools"][-1]["output"] == tool_output
-            assert (
-                len(snapshots()["runs"]) == run_count
-            ), "display replacement replayed the tool"
-            command(
-                "/component unload late-tool-view", "组件 late-tool-view 已退役"
+            assert len(snapshots()["runs"]) == run_count, (
+                "display replacement replayed the tool"
             )
+            command("/component unload late-tool-view", "组件 late-tool-view 已退役")
             until(
                 lambda: "NativeToolTwo" not in visible(),
                 "tool display fell back after unload",
@@ -418,7 +429,9 @@ def main():
             )
             command("/component load " + str(panel_manifest), "NativePanelOne")
             send("/native-argument na")
-            until(lambda: "晚编译 · 原生值" in visible(), "late native argument candidate")
+            until(
+                lambda: "晚编译 · 原生值" in visible(), "late native argument candidate"
+            )
             send("\t")
             until(
                 lambda: '/native-argument "native value"' in visible(),
@@ -447,13 +460,14 @@ def main():
             command("/component reload late-panel", "NativePanelTwo")
             command("/native-probe ", "NativeCommandTwo")
             command("/component unload late-panel", "组件 late-panel 已退役")
-            assert (
-                "NativeCommandTwo" in visible()
-            ), "unload removed retained panel content"
+            assert "NativeCommandTwo" in visible(), (
+                "unload removed retained panel content"
+            )
             # 保留并排面板内容，扩宽真实终端核对完整错误后恢复原尺寸。
             previous_columns, previous_rows = screen.columns, screen.lines
             fcntl.ioctl(
-                slave, termios.TIOCSWINSZ,
+                slave,
+                termios.TIOCSWINSZ,
                 struct.pack("HHHH", previous_rows, 1200, 0, 0),
             )
             screen.resize(lines=previous_rows, columns=1200)
@@ -464,7 +478,8 @@ def main():
                 "unloaded callback rejected",
             )
             fcntl.ioctl(
-                slave, termios.TIOCSWINSZ,
+                slave,
+                termios.TIOCSWINSZ,
                 struct.pack("HHHH", previous_rows, previous_columns, 0, 0),
             )
             screen.resize(lines=previous_rows, columns=previous_columns)
@@ -500,13 +515,14 @@ def main():
             send("\x17i")
             send("/component unload late-keys\r")
             until(
-                lambda: "组件 late-keys " in visible()
-                and "内容提供者离线" in visible(),
+                lambda: (
+                    "组件 late-keys " in visible() and "内容提供者离线" in visible()
+                ),
                 "native Action/keymap retired and retained panel offline",
             )
-            assert (
-                len(snapshots()["runs"]) == baseline_runs + 2
-            ), "panel/command operations created extra runs"
+            assert len(snapshots()["runs"]) == baseline_runs + 2, (
+                "panel/command operations created extra runs"
+            )
             send("\x1b2")
             until(
                 lambda: "TASKS" in visible(),
@@ -552,15 +568,13 @@ def main():
                     }
                 )
             )
-            command(
-                "/provider load " + str(provider_path), "Provider late 已加载"
-            )
+            command("/provider load " + str(provider_path), "Provider late 已加载")
             send("/model late/fast\r")
             until(
-                lambda: next(
-                    iter(snapshots().get("agents", {}).values()), {}
-                ).get("model")
-                == "late/fast",
+                lambda: (
+                    next(iter(snapshots().get("agents", {}).values()), {}).get("model")
+                    == "late/fast"
+                ),
                 "new Adapter Provider model selected",
             )
             send("verify unknown api type\r")
@@ -581,23 +595,27 @@ def main():
                 ),
                 "replaced Adapter used without host rebuild",
             )
-            assert (
-                len(snapshots()["runs"]) == baseline_runs + 4
-            ), "Adapter replacement replayed a Run"
+            assert len(snapshots()["runs"]) == baseline_runs + 4, (
+                "Adapter replacement replayed a Run"
+            )
             build("adapter", "Bad")
-            command("/component reload late-api", "配置InvalidValue [adapter.parameters]")
+            command(
+                "/component reload late-api", "配置InvalidValue [adapter.parameters]"
+            )
             send("verify failed adapter rollback\r")
             until(
-                lambda: sum(
-                    run.get("text") == "NativeModelAdapterTwo:remote-new"
-                    for run in snapshots().get("runs", {}).values()
-                )
-                == 2,
+                lambda: (
+                    sum(
+                        run.get("text") == "NativeModelAdapterTwo:remote-new"
+                        for run in snapshots().get("runs", {}).values()
+                    )
+                    == 2
+                ),
                 "failed Adapter replacement restored previous implementation",
             )
-            assert (
-                len(snapshots()["runs"]) == baseline_runs + 5
-            ), "failed replacement replayed work"
+            assert len(snapshots()["runs"]) == baseline_runs + 5, (
+                "failed replacement replayed work"
+            )
             command("/component unload late-api", "组件 late-api 已退役")
             # 固定宿主不链接Lua；启动后才构建并载入语言支持组件
             runtime_build = subprocess.run(
@@ -670,21 +688,20 @@ def main():
             )
             command("/component list ", "受管组件")
             until(
-                lambda: "native_instances=" in visible()
-                and "epoch=" in visible(),
+                lambda: "活跃实例 " in visible() and "批次 " in visible(),
                 "typed manager inventory displayed as human text",
             )
-            assert (
-                len(snapshots()["runs"]) == baseline_runs + 5
-            ), "listing replayed work"
+            assert len(snapshots()["runs"]) == baseline_runs + 5, (
+                "listing replayed work"
+            )
             # 清单使用可滚动浮窗，关闭后回到输入，不让后续命令被只读窗口吞掉。
             send("\x17c\x17i")
             send("/model demo\r")
             until(
-                lambda: next(
-                    iter(snapshots().get("agents", {}).values()), {}
-                ).get("model")
-                == "demo",
+                lambda: (
+                    next(iter(snapshots().get("agents", {}).values()), {}).get("model")
+                    == "demo"
+                ),
                 "language model selected",
             )
 
@@ -697,18 +714,18 @@ def main():
                     ),
                     expected,
                 )
-                assert (
-                    len(snapshots()["runs"]) == baseline_runs + count
-                ), "language runtime transition replayed a Run"
+                assert len(snapshots()["runs"]) == baseline_runs + count, (
+                    "language runtime transition replayed a Run"
+                )
 
             language_run("LANGUAGE_MODEL_A:1", 6)
             command("/component reload lua-runtime", "组件 lua-runtime 已加载")
             language_run("LANGUAGE_MODEL_A:2", 7)
             command("/component unload lua-runtime", "组件 lua-runtime 已退役")
-            command("/component list ", "lua-runtime | native_instances=")
-            assert (
-                "保留代码租约" in visible()
-            ), "active Lua factory must retain runtime code"
+            command("/component list ", "lua-runtime | 活跃实例 ")
+            assert "保留旧版本实例" in visible(), (
+                "active Lua factory must retain runtime code"
+            )
             send("\x17c\x17i")
             language_run("LANGUAGE_MODEL_A:3", 8)
             command("/component reload lua-model", "UnknownBackend")
@@ -756,11 +773,10 @@ def main():
                 for y, row in screen.buffer.items()
                 for x, cell in row.items()
                 if cell.data == "N"
-                and "".join(row[x + i].data for i in range(14))
-                == "NativeSceneOne"
+                and "".join(row[x + i].data for i in range(14)) == "NativeSceneOne"
             )
             send(
-                f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m"
+                f"\x1b[<0;{point[0] + 1};{point[1] + 1}M\x1b[<0;{point[0] + 1};{point[1] + 1}m"
             )
             until(
                 lambda: "NativeNodeClicked" in visible(),
@@ -769,17 +785,13 @@ def main():
             send("\x17i")
             command("/component unload late-scene", "组件 late-scene 已退役")
             command(
-                "/component load "
-                + str(PACKAGES_ROOT / "app/components/scene.json"),
+                "/component load " + str(PACKAGES_ROOT / "app/components/scene.json"),
                 "组件 example-scene 已加载",
             )
-            until(
-                lambda: "组件定义结构" in visible(), "unknown retained layout"
-            )
+            until(lambda: "组件定义结构" in visible(), "unknown retained layout")
             send("\x17i")
             command(
-                "/component load "
-                + str(PACKAGES_ROOT / "app/components/theme.json"),
+                "/component load " + str(PACKAGES_ROOT / "app/components/theme.json"),
                 "组件 example-theme 已加载",
             )
             until(
@@ -797,22 +809,18 @@ def main():
                 if cell.data == "组" and cell.fg == "76d7b4"
             )
             send(
-                f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m"
+                f"\x1b[<0;{point[0] + 1};{point[1] + 1}M\x1b[<0;{point[0] + 1};{point[1] + 1}m"
             )
             until(
                 lambda: "已点击原节点 #4" in visible(),
                 "retained node click uses ActionRegistry and original node identity",
             )
             send("\x17i")
-            assert (
-                len(snapshots()["runs"]) == baseline_runs + 10
-            ), "theme/scene caused a model Run"
-            command(
-                "/component unload example-scene", "组件 example-scene 已退役"
+            assert len(snapshots()["runs"]) == baseline_runs + 10, (
+                "theme/scene caused a model Run"
             )
-            command(
-                "/component unload example-theme", "组件 example-theme 已退役"
-            )
+            command("/component unload example-scene", "组件 example-scene 已退役")
+            command("/component unload example-theme", "组件 example-theme 已退役")
             command("/component unload lua-model", "组件 lua-model 已退役")
             send("\x1b3")
             until(lambda: "INBOX" in visible(), "无扩展覆盖的收件箱Tab")
@@ -824,9 +832,7 @@ def main():
             while process.poll() is None and time.monotonic() < deadline:
                 pump()
             assert process.poll() == 0, (process.poll(), visible())
-            assert (
-                termios.tcgetattr(slave) == original
-            ), "terminal flags not restored"
+            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
                 "PTY PASS: fixed non-Lua app -> late tools/model/Adapter/runtime"
@@ -848,9 +854,7 @@ def main():
                 for artifact in (target / "deps").glob("*" + package + "*"):
                     if artifact.is_file():
                         artifact.unlink(missing_ok=True)
-                for fingerprint in (target / ".fingerprint").glob(
-                    package + "-*"
-                ):
+                for fingerprint in (target / ".fingerprint").glob(package + "-*"):
                     shutil.rmtree(fingerprint)
 
 

@@ -60,15 +60,15 @@ commands![
     ("/which-key", "切换右下角键位提示"),
     ("/editor", "使用外部编辑器修改草稿或角色提示词"),
     ("/theme", "主题选择、重载与来源"),
-    ("/describe-key", "解释按键，不执行动作"),
-    ("/buffers", "查看 Buffer 和 Window 身份"),
+    ("/describe-key", "查看按键对应的动作说明"),
+    ("/buffers", "查看当前窗口与内容视图"),
     ("/agent", "创建 agent"),
     ("/task", "按预算交给当前 agent 执行显式任务"),
     ("/new-task", "创建未分配任务：目标|验收标准"),
-    ("/inspect-task", "查看任务成果、预算及审查参考"),
+    ("/inspect-task", "查看任务成果、预算与基准信息"),
     ("/run-task", "开始已分配任务，依赖满足后自动调度"),
     ("/dependencies", "修改任务依赖，none 清空"),
-    ("/split-task", "按 JSON 子图拆分任务并保留影子参考"),
+    ("/split-task", "按 JSON 子图拆分任务"),
     ("/stop-task", "以明确理由将任务停止为阻塞或失败"),
     ("/taskdep", "创建依赖任务"),
     ("/assign", "分配任务，使用 /run-task 开始"),
@@ -81,10 +81,7 @@ commands![
     ("/answer", "回答授权或提问"),
     ("/send", "向其他 agent 发消息"),
     ("/model", "切换模型；default 查询或设置本实例默认模型"),
-    (
-        "/thinking",
-        "查询或设置当前 agent 推理等级；default 管理普通默认值"
-    ),
+    ("/thinking", "查看或设置当前 agent 的思考等级"),
     ("/stop", "停用 agent 并取消其任务"),
     ("/start", "启用 agent"),
     ("/worktree", "创建独立版本管理工作区"),
@@ -94,7 +91,7 @@ commands![
     ("/compress", "压缩当前 agent 的上下文"),
     (
         "/inspect",
-        "检视上下文、指令与network网络审计；network支持list/body/export"
+        "检视上下文、指令与网络请求记录（支持 list/body/export）"
     ),
     ("/rebuild", "停用摘要并从原始历史重建"),
     ("/clear", "空闲时切换新会话，归档原文并保留草稿与附件"),
@@ -104,14 +101,8 @@ commands![
     ("/input-edit", "按稳定 ID 修改待发输入正文和附件"),
     ("/inputs", "查询输入稳定 ID、正文和交付状态"),
     ("/subagents", "查看父 Run 内部子域、结果与资源排空状态"),
-    (
-        "/ctx",
-        "memory/note/search/expand/reduce共用知识权威与实时权限"
-    ),
-    (
-        "/ctx-flush",
-        "保留原文和摘要，下一请求集中物化并应用待回收项"
-    ),
+    ("/ctx", "查询、检索与管理上下文知识（需实时权限）"),
+    ("/ctx-flush", "立即应用待回收的上下文精简项"),
     ("/help", "显示命令帮助"),
     ("/messages", "查看全部等级的通知历史"),
     ("/quit", "关闭运行时并退出"),

@@ -427,7 +427,7 @@ pub fn format_configuration(info: ConfigInventory) -> String {
 /// 格式化指令代次、摘要与来源元数据，不输出指令正文
 pub fn format_instructions(info: InstructionInventory) -> String {
     let mut lines = vec![format!(
-        "指令 generation={} digest={}",
+        "指令版本 {} · 摘要 {}",
         info.generation, info.digest
     )];
     for source in info.sources {

@@ -203,7 +203,11 @@ pub(super) async fn prepare(
             && expected.fingerprint().map_err(bridge)?
                 != library.contract().fingerprint().map_err(bridge)?
         {
-            return Err(Error::Configuration("原生模块契约指纹不匹配".into()));
+            return Err(Error::Configuration(
+                "原生模块契约指纹不匹配，\
+                请检查模块版本是否与当前宿主一致或重新构建该模块"
+                    .into(),
+            ));
         }
         global
             .declare_contract(library.contract().clone())

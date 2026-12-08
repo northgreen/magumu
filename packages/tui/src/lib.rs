@@ -989,7 +989,8 @@ mod tests {
             assert!(matches!(
                 ui.command(name.into()),
                 Err(magumu_session_api::Error::InvalidArguments(message))
-                    if message == format!("unknown command {name}")
+                    if message
+                        == format!("未知命令 {name}，请输入 /help 查看可用命令")
             ));
             assert_eq!(ui.desktop.windows().count(), windows);
             assert_eq!(ui.desktop.focused(), focused);

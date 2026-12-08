@@ -16,13 +16,20 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
-BINARY = Path(os.environ.get(
-    "MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
-))
+COMMON = Path(
+    subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        text=True,
+    ).strip()
+)
+BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"))
 
 
 def main():
@@ -35,14 +42,10 @@ def main():
         global_root.mkdir(parents=True)
         rule = global_root / "AGENTS.md"
         rule.write_text("GLOBAL_PRIVATE_BODY", encoding="utf-8")
-        (project / "AGENTS.md").write_text(
-            "PROJECT_PRIVATE_BODY", encoding="utf-8"
-        )
+        (project / "AGENTS.md").write_text("PROJECT_PRIVATE_BODY", encoding="utf-8")
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 160, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 160, 0, 0))
         screen = pyte.Screen(160, 45)
         stream = pyte.ByteStream(screen)
 
@@ -97,9 +100,7 @@ def main():
                 if marker in visible():
                     return
                 if process.poll() is not None:
-                    raise AssertionError(
-                        (marker, process.returncode, visible())
-                    )
+                    raise AssertionError((marker, process.returncode, visible()))
             log = root / "log/diagnostic.jsonl"
             tail = log.read_text().splitlines()[-15:] if log.exists() else []
             raise AssertionError((marker, visible(), tail))
@@ -120,34 +121,25 @@ def main():
             deadline = time.monotonic() + 0.2
             while time.monotonic() < deadline:
                 pump()
-            if (
-                log.read_text().count('"event":"source_command_started"')
-                == before
-            ):
+            if log.read_text().count('"event":"source_command_started"') == before:
                 os.write(master, b"\r")
             deadline = time.monotonic() + 12
-            while (
-                log.read_text().count('"event":"source_command_started"')
-                <= before
-            ):
+            while log.read_text().count('"event":"source_command_started"') <= before:
                 assert time.monotonic() < deadline, (text, visible())
                 pump()
             until(marker)
-            assert (
-                log.read_text().count('"event":"source_command_started"')
-                > before
-            )
+            assert log.read_text().count('"event":"source_command_started"') > before
 
         try:
             until("Builder")
-            command("/inspect instructions", "generation=1")
+            command("/inspect instructions", "指令版本 1")
             assert "GLOBAL_PRIVATE_BODY" not in visible()
             assert "PROJECT_PRIVATE_BODY" not in visible()
             rule.write_text("GLOBAL_CHANGED_PRIVATE_BODY", encoding="utf-8")
-            command("/inspect instructions reload", "generation=2")
+            command("/inspect instructions reload", "指令版本 2")
             rule.write_bytes(b"\xff")
             command("/inspect instructions reload", "InvalidEncoding")
-            command("/inspect instructions", "generation=2")
+            command("/inspect instructions", "指令版本 2")
             command("/config-sources", "<builtin>")
             assert not (root / "state").exists()
             log = (root / "log/diagnostic.jsonl").read_text()

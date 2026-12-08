@@ -60,7 +60,8 @@ composition_compat={{path={json.dumps(str(pkgs / "compat"))}}}
 composition_dual_components={{path={json.dumps(str(pkgs / "dual-components"))}}}
 serde_json="1"
 """
-    (root / "Cargo.toml").write_text(f"""[package]
+    (root / "Cargo.toml").write_text(
+        f"""[package]
 name="{package}"
 version="0.1.0"
 edition="2024"
@@ -75,7 +76,9 @@ path="metadata.rs"
 [profile.dev]
 debug=0
 incremental=false
-""" + common)
+"""
+        + common
+    )
     (root / "lib.rs").write_text(
         (ROOT / "packages/dual-components/module.rs").read_text()
     )
@@ -85,20 +88,26 @@ incremental=false
     (root / "metadata.rs").write_text(METADATA)
     folder = root / "observer"
     folder.mkdir()
-    (folder / "Cargo.toml").write_text(f"""[package]
+    (folder / "Cargo.toml").write_text(
+        f"""[package]
 name="{observer}"
 version="0.1.0"
 edition="2024"
 [lib]
 crate-type=["cdylib"]
 path="lib.rs"
-""" + common)
-    (folder / "lib.rs").write_text(source + """
+"""
+        + common
+    )
+    (folder / "lib.rs").write_text(
+        source
+        + """
 fn module() -> composition_native::sdk::Module {
     composition_native::sdk::Module::from_component::<Observer>()
 }
 composition_native::export_module!(module);
-""")
+"""
+    )
     with (root / "build.log").open("wb") as log:
         process = subprocess.Popen(
             [
@@ -153,9 +162,11 @@ def inventory(terminal):
     """每次真正刷新，不把旧成功提示或旧画面作为这轮状态"""
     command(terminal, "/component list ", "受管组件清单已更新")
     terminal.until(
-        lambda: "受管组件" in terminal.visible()
-        and "保留代码租约" in terminal.visible()
-        and "组件操作" in terminal.visible(),
+        lambda: (
+            "受管组件" in terminal.visible()
+            and "保留旧版本实例" in terminal.visible()
+            and "组件操作" in terminal.visible()
+        ),
         "清单正文已准备完成",
     )
     return terminal.visible()
@@ -229,14 +240,14 @@ def run(terminal, root, package, frozen):
         for line in loaded.splitlines()
         if "dual-components |" in line and "Active" in line
     )
-    assert "native_instances=0" not in first, first
+    assert "活跃实例 0" not in first, first
     before = observe(terminal, root, package, observer, "first", "First:PTY!")
     print(
         "FIRST_OBSERVED",
         [
             line.strip()
             for line in inventory(terminal).splitlines()
-            if "native_instances=" in line
+            if "活跃实例 " in line
         ],
     )
     _, second_manifest = manifest(root, package, "deployment", library, "Second:", "?")
@@ -258,7 +269,7 @@ def run(terminal, root, package, frozen):
         [
             line.strip()
             for line in inventory(terminal).splitlines()
-            if "native_instances=" in line
+            if "活跃实例 " in line
         ],
     )
     command(
@@ -278,7 +289,7 @@ def run(terminal, root, package, frozen):
 
     terminal.until(code_released, "完整业务退役后代码租约归零", timeout=10)
     unloaded = screens[-1]
-    assert "保留代码租约" in unloaded, unloaded
+    assert "保留旧版本实例" in unloaded, unloaded
     snapshot = terminal.snapshot()
     assert not snapshot.get("runs") and not snapshot.get("tools"), snapshot
     assert hashlib.sha256(BINARY.read_bytes()).hexdigest() == frozen

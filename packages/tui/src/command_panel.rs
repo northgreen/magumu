@@ -243,6 +243,29 @@ pub(crate) fn action(
     Ok(())
 }
 
+pub(crate) fn parameters_label(
+    shape: &composition_compat::Shape,
+) -> &'static str {
+    use composition_compat::Shape;
+    match shape {
+        Shape::Null => "无参数",
+        Shape::Bool => "布尔值",
+        Shape::Integer { .. } => "整数",
+        Shape::Float { .. } => "浮点数",
+        Shape::String => "字符串",
+        Shape::Bytes => "字节",
+        Shape::List(_) => "列表",
+        Shape::Map(_) => "映射",
+        Shape::Tuple(_) => "元组",
+        Shape::Record(_) => "JSON 对象",
+        Shape::Variant(_) => "枚举变体",
+        Shape::Ref(_) => "引用类型",
+        Shape::Dynamic => "动态值",
+        Shape::Callable => "回调",
+        Shape::Object(_) => "对象",
+    }
+}
+
 pub(crate) fn is_panel(ui: &Ui) -> bool {
     ui.focused_kind() == Some(BufferKind::Palette)
 }

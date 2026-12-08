@@ -19,12 +19,12 @@ mod tool_preview;
 fn context_summary(session: &magumu_session_api::Session) -> String {
     let stats = &session.recovery.stats;
     let mut output = format!(
-        "待回收 {} 字节 · 已应用 {} 字节 · 投影修订 {}\n",
+        "待回收 {} 字节 · 已应用 {} 字节 · 摘要版本 {}\n",
         stats.pending_tokens, stats.applied_tokens, session.recovery.revision,
     );
     if let Some(view) = &session.recovery.materialized {
         output.push_str(&format!(
-            "物化代次 {} · {} · 历史边界 {}\n\nM0\n{}\n\nM1\n{}\n\n",
+            "摘要批次 {} · {} · 历史条目 {}\n\n基础摘要\n{}\n\n近期摘要\n{}\n\n",
             view.epoch,
             view.reason.key(),
             view.source_count,
@@ -32,7 +32,7 @@ fn context_summary(session: &magumu_session_api::Session) -> String {
             view.m1,
         ));
     } else {
-        output.push_str("尚未物化\n\n");
+        output.push_str("尚未生成摘要\n\n");
     }
     output.push_str("摘要原记录\n");
     output.push_str(

@@ -14,6 +14,15 @@ impl View {
         if !builtin {
             return original.into();
         }
-        self.label(&format!("command-{}", name.trim_start_matches('/')))
+        let id = format!("command-{}", name.trim_start_matches('/'));
+        let message = magumu_i18n::Message {
+            namespace: "ui".into(),
+            id,
+            arguments: Default::default(),
+        };
+        self.catalog
+            .format(self.language, &message)
+            .map(|value| value.text)
+            .unwrap_or_else(|_| original.into())
     }
 }

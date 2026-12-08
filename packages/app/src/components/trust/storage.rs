@@ -101,10 +101,11 @@ where
     lock.lock()?;
     let mut saved = read(path)?;
     update(&mut saved)?;
-    saved.generation = saved
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| Error::Configuration("信任代次耗尽".into()))?;
+    saved.generation = saved.generation.checked_add(1).ok_or_else(|| {
+        Error::Configuration(
+            "项目信任版本已达上限，请清理旧工作区信任记录后重试".into(),
+        )
+    })?;
     save(path, &saved)?;
     Ok(saved)
 }

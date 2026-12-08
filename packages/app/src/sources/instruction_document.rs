@@ -25,7 +25,7 @@ pub(super) fn build(
     let loaded = info.sources.iter().filter(|s| s.status == "loaded").count();
     let mut lines = vec![line(
         format!(
-            "指令 generation={} · {}个来源 · {}已载入",
+            "指令版本 {} · {} 个来源 · {} 已载入",
             info.generation,
             info.sources.len(),
             loaded

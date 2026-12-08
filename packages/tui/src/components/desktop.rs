@@ -158,7 +158,9 @@ impl PreparedSnapshots {
         caller: composition_core::BindingId,
     ) -> Result<u64> {
         if self.pending.is_some() {
-            return Err(Error::InvalidTransition("快照提交槽正在使用".into()));
+            return Err(Error::InvalidTransition(
+                "快照正在更新中，请稍后重试".into(),
+            ));
         }
         let ticket = self.next.checked_add(1).ok_or_else(|| {
             Error::InvalidTransition("快照提交票据已耗尽".into())

@@ -99,7 +99,11 @@ pub(super) async fn preflight(
                 .fingerprint()
                 .map_err(bridge)?
         {
-            return Err(Error::Configuration("语言组件契约不匹配".into()));
+            return Err(Error::Configuration(
+                "语言组件契约不匹配，\
+                请检查模块版本是否与当前宿主一致或重新构建该模块"
+                    .into(),
+            ));
         }
         let backend =
             composition_compat::language::BackendInterfaceClient::new_at(

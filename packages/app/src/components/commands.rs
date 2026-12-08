@@ -206,7 +206,7 @@ fn format_inventory(inventory: inventory::Inventory) -> String {
             .epoch
             .map_or_else(|| "无".into(), |value| value.to_string());
         lines.push(format!(
-            "{} | {} | {} | {:?} | epoch={} | native_instances={}",
+            "{} | {} | {} | {:?} | 批次 {} · 活跃实例 {}",
             module.name,
             module.interface,
             module.id,
@@ -215,10 +215,10 @@ fn format_inventory(inventory: inventory::Inventory) -> String {
             module.native_instances,
         ));
     }
-    lines.push("保留代码租约".into());
+    lines.push("保留旧版本实例".into());
     for retained in inventory.retained_code {
         lines.push(format!(
-            "{} | native_instances={}",
+            "{} | 活跃实例 {}",
             retained.name, retained.native_instances,
         ));
     }
@@ -381,7 +381,10 @@ impl ParsedCommand {
             .iter()
             .find(|command| command.name == name && subcommand(command) == sub)
             .ok_or_else(|| {
-                Error::InvalidArguments("未知组件管理命令".into())
+                Error::InvalidArguments(
+                    "未知组件管理命令，请使用 /component list 或 /help 查看"
+                        .into(),
+                )
             })?;
         let parsed = command_syntax(name)
             .parse(text)
@@ -392,7 +395,10 @@ impl ParsedCommand {
             .map(|argument| argument.value.clone())
             .unwrap_or_default();
         if !command.usage.is_empty() && argument.is_empty() {
-            return Err(Error::InvalidArguments("组件管理命令缺少参数".into()));
+            return Err(Error::InvalidArguments(
+                "组件管理命令缺少参数，请使用 /component list 或 /help 查看"
+                    .into(),
+            ));
         }
         Ok(Self {
             method: command.method,
@@ -424,10 +430,8 @@ mod tests {
         };
         let text = format_inventory(inventory);
         assert!(text.contains("module | test.module/v1 | opaque-id | Faulted"));
-        assert!(
-            text.contains(&format!("epoch={} | native_instances=2", u64::MAX))
-        );
-        assert!(text.contains("保留代码租约\nold-module | native_instances=3"));
+        assert!(text.contains(&format!("批次 {} · 活跃实例 2", u64::MAX)));
+        assert!(text.contains("保留旧版本实例\nold-module | 活跃实例 3"));
         assert!(!text.contains("{\""));
     }
     #[test]

@@ -101,7 +101,7 @@ async fn commands(
         registry::CommandHandlerClient::new(object, scope.context()).unwrap();
     for (text, expected) in [
         ("/mcp list", "local"),
-        ("/mcp open local", "generation=0"),
+        ("/mcp open local", "版本 0"),
         ("/mcp resources local", "mcp://fixture/note"),
         ("/mcp read local mcp://fixture/note", "明确选取的资源"),
         ("/mcp prompts local", "review"),

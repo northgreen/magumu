@@ -12,9 +12,9 @@ context-candidate = Candidate estimate
 context-request = Request estimate
 language-selected = Interface language: { $language }
 language-title = Interface language
-language-description = Inspect or change interface language; model prompts stay unchanged
+language-description = Inspect or change interface language
 language-usage = [zh-CN|en-US]
-language-current = Language: { $language } · Resource revision { $revision }
+language-current = Language: { $language } · Resource version { $revision }
 language-fallback = Missing English messages fall back to Chinese
 state-pending = Pending
 state-running = Running
@@ -96,14 +96,14 @@ window-tools = TOOL DETAILS · Esc close
 window-diff = Diff · Esc close
 window-summary = Context summary · Esc close
 window-prompt = Prompt and tool snapshot · Esc close
-window-buffers = BUFFERS / WINDOWS · Search:{ $query } · Enter open/focus · Delete close window · Esc close
+window-buffers = BUFFERS / WINDOWS · Search: { $query } · Enter open/focus · Delete close window · Esc close
 context-estimated = { $source } · Estimated breakdown
 command-keymap = Inspect effective Keymap definitions
 command-which-key = Toggle bottom-right key hints
 command-editor = Edit a draft or role prompt with an external editor
 command-theme = Select, reload and inspect theme sources
-command-describe-key = Explain a key without executing its action
-command-buffers = Inspect Buffer and Window identities
+command-describe-key = Explain a key's bound action
+command-buffers = Inspect open windows and views
 command-agent = Create an agent
 command-btw = Start a read-only side question from the active Run
 command-withdraw = Withdraw the last pending input into the editor
@@ -111,7 +111,7 @@ command-input-edit = Edit a pending input by stable ID
 command-inputs = Inspect the pending input queue
 command-task = Create and start an explicit task
 command-new-task = Create an unassigned task
-command-inspect-task = Inspect task results, budget and shadow reference
+command-inspect-task = Inspect task results, budget and baseline
 command-run-task = Start an assigned task
 command-dependencies = Edit task dependencies
 command-split-task = Split a task into a subgraph
@@ -136,36 +136,37 @@ command-unload = Unload a dynamic tool
 command-compress = Compress this agent's context
 command-inspect = Inspect context, instructions and network list/body/export
 command-rebuild = Disable summaries and rebuild from original history
-command-ctx = memory/note/search/expand/reduce use live knowledge permissions
-command-ctx-flush = Keep originals and summaries; materialize reductions next request
+command-ctx = Query, search and manage context knowledge with live permissions
+command-ctx-flush = Apply pending context reductions on the next request
 command-help = Show command help
+command-messages = View notification history across all levels
 command-quit = Shut down the runtime and exit
 help-command-list = Commands (F9 for descriptions and usage): { $commands }
 command-yolo = Toggle automatic approval for the current agent by default
-command-approve = Manage legacy whole-argument JSON approval regex rules
+command-approve = Manage whole-argument JSON approval regex rules
 command-permission = Inspect, explain or replace permission policy
 command-prompt = List, inspect, reload or explicitly use prompt presets
-command-language = Inspect or change interface language; model prompts stay unchanged
+command-language = Inspect or change interface language
 prompt-title = Prompt presets
 prompt-shown = Prompt metadata shown
 prompt-changed = Prompt directory reloaded
-prompt-reloaded = Prompt directory reloaded generation={ $generation }
-prompt-heading = Prompt presets generation={ $generation }
+prompt-reloaded = Prompt directory reloaded (v{ $generation })
+prompt-heading = Prompt presets (v{ $generation })
 inspect-undetermined = Undetermined
 inspect-unavailable = Unavailable
 inspect-overview = Context overview
     Agent #{ $agent } · Session #{ $session }
-    Model { $model } · Revision { $revision }
+    Model { $model } · Version { $revision }
     Task { $task } · Run { $run }
 inspect-budget = Input budget  { $tokens } / { $budget } tokens
     Pending reductions  { $pending } (simulation only)
 inspect-capacity = { $source } · Hard window { $capacity } · Output reserve { $reserve } · Input budget { $budget }
 inspect-occupancy = Input usage { $capacity }% · Available input budget { $budget }%
 inspect-composition = Input composition (estimated shares of total input)
-inspect-materialization = Candidate materialization { $epoch } · { $reason } (uncommitted)
+inspect-materialization = Candidate summary batch { $epoch } · { $reason } (preview)
 inspect-warning = Warning: { $diagnostic }
 inspect-error = Preparation failed: { $diagnostic }
-inspect-compression = A summary may precede sending; inspection has not called a summary model
+inspect-compression = A summary may precede sending; this preview has not run summarization
 inspect-request = Output limit  { $limit } tokens
     Cache identity  { $cache }
 
@@ -174,8 +175,8 @@ inspect-provider-limit = Provider default
 inspect-cache-known = Determined; key hidden
 inspect-cache-unknown = Undetermined or unused
 inspect-tools = Tool definitions ({ $count })
-inspect-no-candidate = No candidate passed projection validation; original context and requests are preserved
-inspect-instructions = Instruction sources (audit metadata; system text preserved)
+inspect-no-candidate = Unable to prepare a request from the current context
+inspect-instructions = Instruction sources
 inspect-header = Read-only unified context preview
     Page { $page }/{ $pages } · { $bytes } bytes
     Esc close; /inspect context --page N

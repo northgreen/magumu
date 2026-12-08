@@ -17,10 +17,19 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
+COMMON = Path(
+    subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        text=True,
+    ).strip()
+)
 
 
 def usage_frame():
@@ -54,9 +63,9 @@ class Model(BaseHTTPRequestHandler):
         assert len(request.get("prompt_cache_key", "")) == 64
         assert request.get("stream_options") == {"include_usage": True}
         if request["model"] == "truncated-model":
-            assert (
-                request.get("max_tokens") == 8192
-            ), "null输出上限应使用模型最大输出能力"
+            assert request.get("max_tokens") == 8192, (
+                "null输出上限应使用模型最大输出能力"
+            )
             status = 200
             body = (
                 "data: "
@@ -263,8 +272,10 @@ def main(truncated=False):
                 assert not snapshot()["tools"], "模型失败测试不应执行工具"
                 os.write(master, b"/model local/good\r")
                 until(
-                    lambda: next(iter(snapshot()["agents"].values()))["model"]
-                    == "local/good"
+                    lambda: (
+                        next(iter(snapshot()["agents"].values()))["model"]
+                        == "local/good"
+                    )
                 )
                 output.clear()
                 os.write(master, "再试\r".encode())
@@ -285,12 +296,14 @@ def main(truncated=False):
                 assert completed["requests"][-1]["usage"]["cache_read"] == 60
                 os.write(master, b"\x1b[18~")
                 until(
-                    lambda: "物化代次".encode() in visible()
-                    and b"M0" in visible()
-                    and b"M1" in visible()
+                    lambda: (
+                        "摘要批次".encode() in visible()
+                        and b"M0" in visible()
+                        and b"M1" in visible()
+                    )
                 )
                 os.write(master, b"\x1b")
-                until(lambda: "物化代次".encode() not in visible())
+                until(lambda: "摘要批次".encode() not in visible())
                 before_flush = Model.request_count
                 os.write(master, b"/ctx-flush \r")
                 until(
@@ -304,8 +317,10 @@ def main(truncated=False):
                 before_inspect = snapshot()
                 os.write(master, b"/inspect context -- PTY_INSPECT_DRAFT\r")
                 until(
-                    lambda: b"INSPECT CONTEXT" in visible()
-                    and "没有发送生成请求或提交回收".encode() in visible()
+                    lambda: (
+                        b"INSPECT CONTEXT" in visible()
+                        and "没有发送生成请求或提交回收".encode() in visible()
+                    )
                 )
                 assert "只读统一上下文预览".encode() in visible()
                 until(lambda: "上下文概览".encode() in visible())
@@ -321,9 +336,9 @@ def main(truncated=False):
                                     return row[x].fg, row[x].bg, row[x].bold
                     raise AssertionError(f"检视文字不可见：{label}")
 
-                assert label_style("上下文概览") != label_style(
-                    "只读统一上下文预览"
-                ), "概览标题和辅助说明应由主题呈现不同层级"
+                assert label_style("上下文概览") != label_style("只读统一上下文预览"), (
+                    "概览标题和辅助说明应由主题呈现不同层级"
+                )
                 assert Model.request_count == before_flush
                 assert snapshot()["sessions"] == before_inspect["sessions"]
                 assert snapshot()["runs"] == before_inspect["runs"]

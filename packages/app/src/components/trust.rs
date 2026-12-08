@@ -48,10 +48,13 @@ impl TrustStore {
             {
                 return Ok(());
             }
-            let generation = saved
-                .generation
-                .checked_add(1)
-                .ok_or_else(|| Error::Configuration("信任代次耗尽".into()))?;
+            let generation =
+                saved.generation.checked_add(1).ok_or_else(|| {
+                    Error::Configuration(
+                        "项目信任版本已达上限，请清理旧工作区信任记录后重试"
+                            .into(),
+                    )
+                })?;
             saved
                 .full_product
                 .insert(path, Approval { name, generation });

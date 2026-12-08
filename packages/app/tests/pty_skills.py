@@ -19,13 +19,20 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
-BINARY = Path(os.environ.get(
-    "MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
-))
+COMMON = Path(
+    subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        text=True,
+    ).strip()
+)
+BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"))
 REQUESTS = []
 
 
@@ -40,14 +47,15 @@ class Model(BaseHTTPRequestHandler):
         REQUESTS.append(request)
         messages = request["messages"]
         # 请求可追加运行时数据尾部；按真实用户正文识别这一步。
-        read_requested = any(message["role"] == "user"
-                             and "READ_SKILL" in message["content"]
-                             for message in messages)
+        read_requested = any(
+            message["role"] == "user" and "READ_SKILL" in message["content"]
+            for message in messages
+        )
         if len(REQUESTS) == 2 and read_requested:
             tool = next(
-                t["function"]["name"] for t in request["tools"]
-                if "start_line" in
-                t["function"]["parameters"].get("properties", {})
+                t["function"]["name"]
+                for t in request["tools"]
+                if "start_line" in t["function"]["parameters"].get("properties", {})
             )
             delta = {
                 "tool_calls": [
@@ -93,7 +101,9 @@ def main():
         project_skill = project / ".magumu/skills/project/SKILL.md"
         project_skill.parent.mkdir(parents=True)
 
-        def save(body="GLOBAL_BODY_ONLY_ON_USE @secret.txt", desc="Alpha skill metadata"):
+        def save(
+            body="GLOBAL_BODY_ONLY_ON_USE @secret.txt", desc="Alpha skill metadata"
+        ):
             skill.write_text(f"---\nname: alpha\ndescription: {desc}\n---\n{body}\n")
 
         save()
@@ -286,26 +296,30 @@ def main():
             task("READ_SKILL", 3)
             encoded = json.dumps(REQUESTS[2]["messages"])
             assert "PROJECT_BODY_ONLY_ON_READ" in encoded, [
-                message for message in REQUESTS[2]["messages"]
+                message
+                for message in REQUESTS[2]["messages"]
                 if message["role"] == "tool"
             ]
             args = " --flag='two words'  trailing  "
             task("/skill use alpha -- " + args, 4)
-            user = next(message["content"]
-                        for message in REQUESTS[3]["messages"]
-                        if message["role"] == "user"
-                        and "GLOBAL_BODY_ONLY_ON_USE" in message["content"])
+            user = next(
+                message["content"]
+                for message in REQUESTS[3]["messages"]
+                if message["role"] == "user"
+                and "GLOBAL_BODY_ONLY_ON_USE" in message["content"]
+            )
             assert "GLOBAL_BODY_ONLY_ON_USE" in user
             assert args in user and str(skill) in user
             assert "相对路径基准" in user
             task("/skill:alpha pi-args", 5)
-            pi_user = next(message["content"]
-                           for message in reversed(REQUESTS[4]["messages"])
-                           if message["role"] == "user"
-                           and "pi-args" in message["content"])
+            pi_user = next(
+                message["content"]
+                for message in reversed(REQUESTS[4]["messages"])
+                if message["role"] == "user" and "pi-args" in message["content"]
+            )
             assert "GLOBAL_BODY_ONLY_ON_USE" in pi_user
             save(body="BODY_CHANGED_WITHOUT_METADATA")
-            command("/skill reload", "generation=2")
+            command("/skill reload", "技能目录已重载（版本 2）")
             task("AFTER_BODY_RELOAD", 6)
             assert REQUESTS[5]["messages"][0]["content"] == system
             assert materialization_epoch() == initial_epoch
@@ -315,17 +329,19 @@ def main():
                 == REQUESTS[4]["messages"][:-1]
             )
             save(body="BODY_CHANGED_WITHOUT_METADATA", desc="Updated alpha metadata")
-            command("/skill reload", "generation=3")
+            command("/skill reload", "技能目录已重载（版本 3）")
             task("AFTER_METADATA_RELOAD", 7)
             assert "Updated alpha metadata" in REQUESTS[6]["messages"][0]["content"]
             assert REQUESTS[6]["messages"][0]["content"] != system
             assert materialization_epoch() > initial_epoch
             task("/skill:alpha after-reload-args", 8)
-            assert any(message["role"] == "user"
-                       and "BODY_CHANGED_WITHOUT_METADATA" in message["content"]
-                       for message in REQUESTS[7]["messages"])
+            assert any(
+                message["role"] == "user"
+                and "BODY_CHANGED_WITHOUT_METADATA" in message["content"]
+                for message in REQUESTS[7]["messages"]
+            )
             hidden.unlink()
-            command("/skill reload", "generation=4")
+            command("/skill reload", "技能目录已重载（版本 4）")
             command("/skill:hidden rejected", "命令不存在或已卸载")
             assert len(REQUESTS) == 8
             for request in REQUESTS:

@@ -62,7 +62,7 @@ pub(super) fn project(
             )));
             if fragment > 0 {
                 lines.push(Line::raw(format!(
-                    "首行续片 · 行内字节偏移 {fragment}"
+                    "首行续接（第 {fragment} 字节起）"
                 )));
             }
             if let Some(value) = output {
@@ -73,7 +73,10 @@ pub(super) fn project(
                 };
                 lines.push(Line::raw(status));
                 if value["complete"] == false && !value["next"].is_null() {
-                    lines.push(Line::raw(format!("next {}", value["next"])));
+                    lines.push(Line::raw(format!(
+                        "下一页起始：{}",
+                        value["next"]
+                    )));
                 }
             }
             let source_code =
@@ -162,9 +165,7 @@ pub(super) fn project(
                     }
                 }
                 if output["truncated"].as_bool() == Some(true) {
-                    lines.push(Line::raw(
-                        "执行器已标记输出截断；未捕获部分不在本记录内",
-                    ));
+                    lines.push(Line::raw("输出已截断（超出显示长度限制）"));
                 }
             }
         }

@@ -53,8 +53,8 @@ impl Handler {
         let output = match args.as_slice() {
             ["/mcp", "group", server] => self.mcp.group((*server).into()).await?.map(|revision| {
                 format!(
-                    "候选能力 {} revision={revision}；\
-                    显式group-approve后才发布",
+                    "候选能力 {}（版本 {revision}），\
+                    需执行 /mcp group-approve 后生效",
                     magumu_mcp_protocol::identity::group_name(server)
                 )
             }),
@@ -66,7 +66,7 @@ impl Handler {
                         revision,
                     })
                     .await
-                    .map(|_| "能力批准已通过Journal确认".into()),
+                    .map(|_| "能力批准已记录并生效".into()),
                 Err(_) => Err(invalid()),
             },
             ["/mcp", "group-revoke", server] => self
@@ -75,7 +75,7 @@ impl Handler {
                     name: magumu_mcp_protocol::identity::group_name(server),
                 })
                 .await
-                .map(|_| "能力撤销已通过Journal确认".into()),
+                .map(|_| "能力撤销已记录并生效".into()),
             ["/mcp", "login", server] => self.mcp.login((*server).into()).await?.map(|url| {
                 format!("在浏览器手动打开以下授权地址，再执行/mcp authorize {server}。\n{url}")
             }),
@@ -215,7 +215,7 @@ fn tools(specs: Vec<magumu_run_controller::ToolSpec>) -> String {
         .into_iter()
         .map(|spec| {
             format!(
-                "{} generation={}\n{}",
+                "{}（版本 {}）\n{}",
                 spec.name, spec.generation, spec.description
             )
         })

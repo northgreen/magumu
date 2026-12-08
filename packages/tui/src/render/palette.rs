@@ -89,7 +89,10 @@ fn action_item(
         )),
         Line::from(Span::styled(action.description, theme.style("ui.muted"))),
         Line::from(Span::styled(
-            format!("参数：{:?} · Tab补全 · :: JSON参数", action.parameters),
+            format!(
+                "参数：{} · Tab补全 · :: JSON参数",
+                crate::command_panel::parameters_label(&action.parameters)
+            ),
             theme.style("ui.muted"),
         )),
     ];

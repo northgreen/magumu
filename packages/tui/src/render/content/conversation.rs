@@ -8,7 +8,7 @@ const TOOL_BG: &str = "tool.surface";
 pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     let Some(agent) = ui.snapshot.agents.get(&agent) else {
         return vec![text(styled_text(
-            "Create an agent with /agent NAME ROLE",
+            "请先使用 /agent <名称> <角色> 创建 agent",
         ))];
     };
     let index = ToolIndex::cached(ui, agent.id, agent.session);
@@ -82,7 +82,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
                 ui,
                 reference,
                 vec![
-                    Line::raw(format!("TOOL {}", execution.name)),
+                    Line::raw(format!("工具 {}", execution.name)),
                     Line::raw(arguments(&execution.arguments)),
                 ]
                 .into(),
@@ -115,8 +115,10 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             }
             blocks.push(text(vec![Line::styled(
                 format!(
-                    "执行未完成 · {:?} · Run #{} · {:?}",
-                    run.subject, run.id, run.state
+                    "执行未完成 · {} · Run #{} · {}",
+                    subject_label(&run.subject),
+                    run.id,
+                    run_state_label(&run.state),
                 ),
                 Style::group("diagnostic.error").add_modifier(Modifier::BOLD),
             )]));
@@ -216,10 +218,7 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     if !session.summaries.is_empty() {
         blocks.push(text(vec![Line::styled(
             format!(
-                concat!(
-                    "Context: {} tokens · {} compression records ",
-                    "(history preserved)"
-                ),
+                "上下文：{} tokens · {} 条压缩记录（已保留原文）",
                 session.context_tokens,
                 session.summaries.len()
             ),
@@ -227,6 +226,33 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
         )]));
     }
     blocks
+}
+fn subject_label(subject: &magumu_session_api::ExecutionSubject) -> String {
+    match subject {
+        magumu_session_api::ExecutionSubject::ConversationTurn(id) => {
+            format!("会话轮次 #{id}")
+        }
+        magumu_session_api::ExecutionSubject::Task(id) => {
+            format!("任务 #{id}")
+        }
+        magumu_session_api::ExecutionSubject::Subagent(id) => {
+            format!("子任务 #{id}")
+        }
+    }
+}
+fn run_state_label(state: &RunState) -> &'static str {
+    match state {
+        RunState::Compressing => "压缩中",
+        RunState::Queued => "排队中",
+        RunState::Generating => "生成中",
+        RunState::ExecutingTools => "执行工具中",
+        RunState::AwaitingInput => "等待输入",
+        RunState::Cancelling => "取消中",
+        RunState::Completed => "已完成",
+        RunState::Cancelled => "已取消",
+        RunState::Failed => "失败",
+        RunState::Interrupted => "已中断",
+    }
 }
 fn message_blocks(
     message: &Message,

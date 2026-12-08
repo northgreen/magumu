@@ -96,12 +96,14 @@ impl Ui {
                     .map(|a| format!("{} #{}", a.name, agent))
                     .unwrap_or_else(|| format!("Agent #{agent}")),
             };
+            let reply = message
+                .reply_to
+                .map_or_else(|| "无".into(), |id| format!("#{id}"));
             lines.push(format!(
-                "{} #{} · {} · 回复 {:?}",
+                "{} #{} · {} · 回复 {reply}",
                 if selection == Some(index) { "▶" } else { " " },
                 message.id,
                 author,
-                message.reply_to
             ));
             lines.extend(message.text.lines().map(str::to_owned));
             if !message.blocks.is_empty() {
@@ -117,7 +119,7 @@ impl Ui {
                             DeliveryState::Inserted { .. } => "已插入".into(),
                             DeliveryState::Processed { .. } => "已处理".into(),
                             DeliveryState::Blocked { reason } => {
-                                format!("受阻 {reason:?}")
+                                format!("受阻：{}", block_reason_label(reason))
                             }
                         };
                         format!("#{} {state}", delivery.agent)
@@ -206,5 +208,18 @@ impl Ui {
             .map(|w| w.id)
             .ok_or_else(|| failure("群输入窗口已关闭"))?;
         self.focus_window(window)
+    }
+}
+
+fn block_reason_label(
+    reason: &magumu_session_api::collaboration::DeliveryBlock,
+) -> &'static str {
+    use magumu_session_api::collaboration::DeliveryBlock;
+    match reason {
+        DeliveryBlock::Removed => "成员已移除",
+        DeliveryBlock::Disabled => "Agent 已禁用",
+        DeliveryBlock::SessionChanged => "会话已切换",
+        DeliveryBlock::Budget => "预算耗尽",
+        DeliveryBlock::Paused => "群组已暂停",
     }
 }

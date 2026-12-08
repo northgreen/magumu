@@ -168,7 +168,7 @@ impl Handler {
             handler.register_aliases().await?;
         }
         Ok(Ok(registry::Execution::Notice(format!(
-            "技能目录已重载 generation={}",
+            "技能目录已重载（版本 {}）",
             snapshot.generation,
         ))))
     }
@@ -180,7 +180,7 @@ impl Handler {
         magumu_run_controller::Result<registry::Execution>,
     > {
         let mut lines =
-            vec![format!("技能目录 generation={}", snapshot.generation)];
+            vec![format!("技能目录（版本 {}）", snapshot.generation)];
         for skill in snapshot
             .skills
             .iter()

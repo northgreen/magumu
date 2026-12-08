@@ -20,7 +20,9 @@ pub async fn execute(
         ));
     }
     if provider.is_some_and(|name| !providers.iter().any(|p| p.name == name)) {
-        return Err(Error::Unknown("Provider不存在".into()));
+        return Err(Error::Unknown(
+            "指定的模型提供方不存在，请检查配置文件中的 providers 字段".into(),
+        ));
     }
     let selected: Vec<_> = providers
         .iter()
@@ -28,7 +30,10 @@ pub async fn execute(
         .filter(|p| p.discovery.is_some())
         .collect();
     if selected.is_empty() {
-        return Err(Error::Configuration("没有启用发现的Provider".into()));
+        return Err(Error::Configuration(
+            "没有启用模型发现的提供方，请检查配置文件中的 providers 字段"
+                .into(),
+        ));
     }
     let mut output = String::from("模型发现候选（待配置；尚未发布）\n");
     for provider in selected {

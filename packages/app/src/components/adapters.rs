@@ -49,7 +49,11 @@ pub(super) async fn preflight(
                 .fingerprint()
                 .map_err(bridge)?
         {
-            return Err(Error::Configuration("Adapter工厂契约不匹配".into()));
+            return Err(Error::Configuration(
+                "Adapter工厂契约不匹配，\
+                请检查模块版本是否与当前宿主一致或重新构建该模块"
+                    .into(),
+            ));
         }
         let factory =
             magumu_run_controller::components::adapter::AdapterFactoryClient::new_at(

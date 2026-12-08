@@ -650,7 +650,9 @@ impl Manager {
         };
         self.retain_code(record);
         directory?;
-        Ok(format!("组件 {name} 已退役；在途旧句柄释放前保留代码租约"))
+        Ok(format!(
+            "组件 {name} 已退役；在途旧句柄释放前保留旧版本实例"
+        ))
     }
     fn retain_code(&self, record: Record) {
         if let Some(library) = record.prepared.library

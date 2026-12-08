@@ -27,7 +27,9 @@ impl Ui {
             vec![],
         )?;
         let window = self.desktop.focused().ok_or_else(|| {
-            Error::InvalidTransition("Keymap window missing".into())
+            Error::InvalidTransition(
+                "未找到当前焦点窗口，无法打开键位目录".into(),
+            )
         })?;
         let buffer = self.desktop.window(window).unwrap().buffer;
         self.desktop
@@ -57,7 +59,7 @@ impl Ui {
             .is_none_or(|w| w.buffer != buffer)
         {
             return Err(Error::InvalidTransition(
-                "Keymap action outside browser".into(),
+                "当前焦点不在键位目录窗口，请先切回键位目录".into(),
             ));
         }
         match action {
@@ -84,7 +86,7 @@ impl Ui {
             }
             _ => {
                 return Err(Error::InvalidArguments(
-                    "Unknown Keymap action".into(),
+                    "未知的键位目录操作，请检查按键配置".into(),
                 ));
             }
         }

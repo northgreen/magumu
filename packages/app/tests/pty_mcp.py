@@ -34,8 +34,10 @@ def main():
         def command(text, marker):
             if "[edit] Builder" not in terminal.visible():
                 terminal.send("\x1b")
-                terminal.until(lambda: "[edit] Builder" in terminal.visible(),
-                               "元数据视图关闭后恢复输入焦点")
+                terminal.until(
+                    lambda: "[edit] Builder" in terminal.visible(),
+                    "元数据视图关闭后恢复输入焦点",
+                )
             terminal.send("\x1b[200~" + text + "\x1b[201~")
             terminal.until(lambda: text in terminal.visible(), "命令草稿")
             terminal.send("\x1b")
@@ -46,9 +48,9 @@ def main():
         try:
             terminal.until(lambda: "MAGUMU" in terminal.visible(), "启动")
             command("/mcp list", "已声明服务器")
-            command("/mcp open local", "generation=0")
+            command("/mcp open local", "版本 0")
             # open已显示同一说明；批准必须等待实际注册后的工具代次。
-            command("/mcp approve local", "generation=1")
+            command("/mcp approve local", "版本 1")
             command("/mcp resources local", "mcp://fixture/note")
             command("/mcp prompts local", "review")
             target = root / "saved-server.json"

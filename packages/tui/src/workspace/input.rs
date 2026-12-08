@@ -29,7 +29,9 @@ impl Ui {
             target.content.kind,
             BufferKind::Editor | BufferKind::Extension
         ) {
-            return Err(Error::InvalidArguments("Buffer不是编辑器".into()));
+            return Err(Error::InvalidArguments(
+                "当前视图不是可编辑区域，请先聚焦输入框".into(),
+            ));
         }
         let pane = target.content.pane.get_or_insert_with(Default::default);
         let before = pane.editor.text.clone();

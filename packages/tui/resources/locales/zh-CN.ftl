@@ -6,15 +6,15 @@ command-subagents = 查看父 Run 内部子域、结果与资源排空状态
 no-tab = 无Tab
 no-agent = 无agent
 configure-model = 配置模型后开始
-header-counts = { $running } running · { $requests } requests
+header-counts = { $running } 个运行中 · { $requests } 个请求
 approval-status = YOLO { $enabled } · 自动规则 { $count }
 context-candidate = 候选估算
 context-request = 请求估算
 language-selected = 界面语言：{ $language }
 language-title = 界面语言
-language-description = 查看或切换界面语言，不修改模型提示词
+language-description = 查看或切换界面语言
 language-usage = [zh-CN|en-US]
-language-current = 当前语言：{ $language } · 资源修订 { $revision }
+language-current = 当前语言：{ $language } · 资源版本 { $revision }
 language-fallback = 英文缺译时使用中文基线
 state-pending = 待处理
 state-running = 执行中
@@ -66,10 +66,10 @@ which-key-title = 下一键
 which-key-footer = Backspace 返回 · Esc 关闭 · 滚轮滚动
 which-key-group = 分组 · { $count } 项可用
 keymap-title = 键位目录
-keymap-heading = 键位目录 · 搜索: { $query } · { $count }
+keymap-heading = 键位目录 · 搜索：{ $query } · { $count }
 keymap-active = 当前生效
 keymap-inactive = 当前上下文未启用
-keymap-unbound = 本层撤销
+keymap-unbound = 本层未绑定
 keymap-unavailable = 动作提供者当前不可用
 keymap-shadowed = 被 { $layer } 覆盖
 keymap-details = Enter 详情 · Esc 返回 · /keymap export 原始导出
@@ -96,14 +96,14 @@ window-tools = 工具详情 · Esc关闭
 window-diff = 差异 · Esc关闭
 window-summary = 上下文摘要 · Esc关闭
 window-prompt = 提示词与工具快照 · Esc关闭
-window-buffers = BUFFERS / WINDOWS · 搜索:{ $query } · Enter打开/焦点 · Delete关窗口 · Esc关闭
+window-buffers = BUFFERS / WINDOWS · 搜索：{ $query } · Enter打开/焦点 · Delete关窗口 · Esc关闭
 context-estimated = { $source } · 分项估算
 command-keymap = 查看当前有效Keymap定义
 command-which-key = 切换右下角键位提示
 command-editor = 使用外部编辑器修改草稿或角色提示词
 command-theme = 主题选择、重载与来源
-command-describe-key = 解释按键，不执行动作
-command-buffers = 查看 Buffer 和 Window 身份
+command-describe-key = 查看按键对应的动作说明
+command-buffers = 查看当前窗口与内容视图
 command-agent = 创建 agent
 command-btw = 从活动主 Run 创建只读支线问题
 command-withdraw = 撤回最后待发输入到编辑器
@@ -111,7 +111,7 @@ command-input-edit = 按稳定 ID 修改待发输入
 command-inputs = 查看待发输入队列
 command-task = 创建并开始当前 agent 的显式任务
 command-new-task = 创建未分配任务
-command-inspect-task = 查看任务成果、预算及影子参考
+command-inspect-task = 查看任务成果、预算与基准信息
 command-run-task = 开始已分配任务
 command-dependencies = 修改任务前置依赖
 command-split-task = 按子图拆分任务
@@ -136,36 +136,37 @@ command-unload = 卸载动态工具
 command-compress = 压缩当前 agent 的上下文
 command-inspect = 检视上下文、指令与network网络审计；network支持list/body/export
 command-rebuild = 停用摘要并从原始历史重建
-command-ctx = memory/note/search/expand/reduce共用知识权威与实时权限
-command-ctx-flush = 保留原文和摘要，下一请求集中物化并应用待回收项
+command-ctx = 查询、检索与管理上下文知识（需实时权限）
+command-ctx-flush = 立即应用待回收的上下文精简项
 command-help = 显示命令帮助
+command-messages = 查看全部等级的通知历史
 command-quit = 关闭运行时并退出
 help-command-list = 命令（F9查看说明与用法）：{ $commands }
 command-yolo = 开关自动批准，默认当前agent
-command-approve = 管理Legacy整份参数JSON自动批准正则
+command-approve = 管理全局参数正则自动批准规则
 command-permission = 查询、解释或替换统一权限策略
 command-prompt = 列出、查看、重载及显式使用预设提示词
-command-language = 查看或切换界面语言，不修改模型提示词
+command-language = 查看或切换界面语言
 prompt-title = 预设提示词
 prompt-shown = 提示词元数据已显示
 prompt-changed = 提示词目录已重载
-prompt-reloaded = 提示词目录已重载 generation={ $generation }
-prompt-heading = 预设提示词 generation={ $generation }
+prompt-reloaded = 提示词目录已重载（版本 { $generation }）
+prompt-heading = 预设提示词（版本 { $generation }）
 inspect-undetermined = 尚未确定
 inspect-unavailable = 不可用
 inspect-overview = 上下文概览
     Agent #{ $agent } · Session #{ $session }
-    模型 { $model } · 修订 { $revision }
+    模型 { $model } · 版本 { $revision }
     Task { $task } · Run { $run }
 inspect-budget = 输入预算  { $tokens } / { $budget } tokens
     待回收    { $pending } 项（仅模拟）
 inspect-capacity = { $source } · 硬窗口 { $capacity } · 输出预留 { $reserve } · 输入上限 { $budget }
 inspect-occupancy = 输入占用 { $capacity }% · 可用输入预算 { $budget }%
 inspect-composition = 输入组成（各项占输入总量，估算）
-inspect-materialization = 候选物化代次 { $epoch } · { $reason }（未提交）
+inspect-materialization = 候选摘要批次 { $epoch } · { $reason }（预览）
 inspect-warning = 提示：{ $diagnostic }
 inspect-error = 无法准备：{ $diagnostic }
-inspect-compression = 实际发送前可能先摘要；检视没有调用摘要模型，之后的上下文仍待确定
+inspect-compression = 实际发送前可能先压缩摘要；当前预览未触发摘要生成
 inspect-request = 输出上限  { $limit } tokens
     缓存身份  { $cache }
 
@@ -174,8 +175,8 @@ inspect-provider-limit = 由供应商决定
 inspect-cache-known = 已确定，不展示键
 inspect-cache-unknown = 尚未确定或不使用
 inspect-tools = 工具定义（{ $count }个）
-inspect-no-candidate = 没有通过投影校验的可发送候选；原始上下文和旧请求保持原样
-inspect-instructions = 指令来源（审计元数据，保持system原文）
+inspect-no-candidate = 当前上下文未能生成可发送请求，请检查上下文内容
+inspect-instructions = 指令来源
 inspect-header = 只读统一上下文预览
     第 { $page }/{ $pages } 页 · 共 { $bytes } 字节
     Esc关闭；/inspect context --page N 翻页

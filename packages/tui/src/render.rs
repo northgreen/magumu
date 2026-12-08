@@ -645,11 +645,11 @@ pub(crate) fn project_buffer(
             .into_iter()
             .map(|command| {
                 content::ContentItem::new(format!(
-                    "{} · {}\n{}\n参数：{:?} · Tab补全 · :: JSON参数",
+                    "{} · {}\n{}\n参数：{} · Tab补全 · :: JSON参数",
                     command.name,
                     command.id,
                     command.description,
-                    command.parameters,
+                    crate::command_panel::parameters_label(&command.parameters),
                 ))
             })
             .collect();

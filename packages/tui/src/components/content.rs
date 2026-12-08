@@ -32,7 +32,7 @@ impl ContentSource {
     ) -> composition_compat::Result<Result<ReadReply>> {
         if self.token.is_cancelled() || *self.changes.borrow() != self.revision
         {
-            return Err(foreign("内容快照已过期"));
+            return Err(foreign("内容快照已过期，正在等待刷新，请稍后重试"));
         }
         Ok(read(&self.state.borrow(), query))
     }

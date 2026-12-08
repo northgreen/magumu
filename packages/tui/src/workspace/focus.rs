@@ -103,7 +103,9 @@ impl Ui {
             .default_view_window
             .filter(|id| self.desktop.window(*id).is_some())
             .ok_or_else(|| {
-                Error::InvalidTransition("默认业务视图窗口已关闭或缺失".into())
+                Error::InvalidTransition(
+                    "默认业务视图窗口已关闭，请重新打开或切换视图".into(),
+                )
             })?;
         self.desktop
             .check_bind(window, self.desktop.window(window).unwrap().buffer)
@@ -184,7 +186,7 @@ impl Ui {
                 .filter(|id| self.desktop.window(*id).is_some())
                 .ok_or_else(|| {
                     Error::InvalidTransition(
-                        "默认业务视图窗口已关闭或缺失".into(),
+                        "默认业务视图窗口已关闭，请重新打开或切换视图".into(),
                     )
                 })?;
             Some((window, BufferKind::Conversation))

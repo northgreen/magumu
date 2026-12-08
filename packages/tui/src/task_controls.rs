@@ -81,7 +81,9 @@ impl Ui {
                 return Ok(None);
             }
             _ => {
-                return Err(Error::InvalidArguments("未知任务管理命令".into()));
+                return Err(Error::InvalidArguments(
+                    "未知的任务管理命令，请输入 /help 查看可用任务命令".into(),
+                ));
             }
         };
         Ok(Some(command))

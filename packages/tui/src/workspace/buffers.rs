@@ -45,11 +45,16 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
             };
             items.push(item(
                 format!(
-                    "窗口 / {} · {current}{focused} · {}\n{:?} · agent {:?} · W{} B{}",
+                    concat!(
+                        "窗口 / {} · {}{} · {}\n",
+                        "{} · agent {} · W{} B{}"
+                    ),
                     tab.name,
+                    current,
+                    focused,
                     buffer.title,
-                    buffer.content.kind,
-                    buffer.content.agent,
+                    kind_label(buffer.content.kind),
+                    agent_label(buffer.content.agent),
                     window.id.0,
                     buffer.id.0
                 ),
@@ -105,10 +110,10 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
         };
         items.push(item(
             format!(
-                "内容 / {:?} · {} · {state}\nagent {:?} · {}个视图 · B{}",
-                buffer.content.kind,
+                "内容 / {} · {} · {state}\nagent {} · {}个视图 · B{}",
+                kind_label(buffer.content.kind),
                 buffer.title,
-                buffer.content.agent,
+                agent_label(buffer.content.agent),
                 windows.len(),
                 buffer.id.0
             ),
@@ -123,6 +128,32 @@ pub(crate) fn project(ui: &Ui, query: &str) -> Projection {
         items,
         pages: vec![],
     }
+}
+
+fn kind_label(kind: BufferKind) -> &'static str {
+    match kind {
+        BufferKind::Header => "概览栏",
+        BufferKind::Status => "状态栏",
+        BufferKind::Agents => "Agents",
+        BufferKind::Conversation => "对话",
+        BufferKind::Editor => "输入框",
+        BufferKind::Tasks => "Tasks",
+        BufferKind::Inbox => "Inbox",
+        BufferKind::Runtime => "Runtime",
+        BufferKind::Tools => "工具详情",
+        BufferKind::Diff => "差异",
+        BufferKind::Summary => "上下文摘要",
+        BufferKind::Prompt => "提示词预览",
+        BufferKind::Palette => "命令面板",
+        BufferKind::Candidates => "命令候选",
+        BufferKind::Buffers => "Buffers",
+        BufferKind::Extension => "扩展视图",
+        BufferKind::Terminal => "终端",
+    }
+}
+
+fn agent_label(agent: Option<magumu_session_api::Id>) -> String {
+    agent.map_or_else(|| "无".into(), |id| format!("#{id}"))
 }
 
 /// 发布新清单时按目标重定位，已消失目标保留失效行，避免刷新后误关相邻项。

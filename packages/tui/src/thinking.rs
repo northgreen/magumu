@@ -23,7 +23,12 @@ impl Ui {
         } else {
             Some(
                 self.agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .ok_or_else(|| {
+                        Error::Unknown(
+                            "未找到当前 agent，请先通过 /agent <名称> <角色> 创建或选择"
+                                .into(),
+                        )
+                    })?
                     .id,
             )
         };

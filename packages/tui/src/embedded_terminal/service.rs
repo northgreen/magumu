@@ -42,7 +42,9 @@ impl TerminalService {
                 self.state.borrow_mut().embedded_terminal.capture = false;
                 Ok(())
             }
-            _ => Err(Error::InvalidArguments("unknown terminal action".into())),
+            _ => Err(Error::InvalidArguments(
+                "未知的终端操作，请检查动作名称".into(),
+            )),
         };
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
         Ok(result)
@@ -67,7 +69,7 @@ impl TerminalService {
     fn open(&self) -> Result<()> {
         if self.sessions.borrow().len() >= self.settings.max_sessions {
             return Err(Error::InvalidTransition(
-                "terminal session limit reached".into(),
+                "已达到终端会话数量上限，请先关闭部分终端窗口".into(),
             ));
         }
         let argv = if self.settings.argv.is_empty() {

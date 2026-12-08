@@ -85,11 +85,10 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                         "enabled".into(),
                         magumu_i18n::Argument::Text(
                             if ui.snapshot.approval.yolo(a.id) {
-                                "ON"
+                                ui.translation.label("enabled")
                             } else {
-                                "OFF"
-                            }
-                            .into(),
+                                ui.translation.label("disabled")
+                            },
                         ),
                     ),
                     (
@@ -105,12 +104,12 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
     let middle = agent
         .map(|a| {
             format!(
-                "{} · thinking {} · {}",
+                "{} · 思考 {} · {}",
                 a.model,
                 magumu_session_api::thinking::effective(&ui.snapshot, a.id)
                     .as_ref()
                     .map(magumu_session_api::thinking::name)
-                    .unwrap_or("model"),
+                    .unwrap_or("模型默认"),
                 a.workspace
                     .file_name()
                     .unwrap_or(a.workspace.as_os_str())

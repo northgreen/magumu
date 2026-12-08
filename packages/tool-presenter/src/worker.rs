@@ -83,7 +83,9 @@ pub(crate) async fn run<T: Send + 'static>(
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < 4).then_some(active + 1)
         })
-        .map_err(|_| foreign("工具展示计算队列已满"))?;
+        .map_err(|_| {
+            foreign("工具展示任务繁忙，请稍后重试或按 F5 查看原始输出")
+        })?;
     let permit = Arc::new(Permit);
     let state = Arc::new(Mutex::new(Completion {
         result: None,
@@ -95,7 +97,9 @@ pub(crate) async fn run<T: Send + 'static>(
         let _permit = thread_permit;
         let result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(compute))
-                .unwrap_or_else(|_| Err(foreign("工具展示计算线程异常")));
+                .unwrap_or_else(|_| {
+                    Err(foreign("工具展示渲染异常，请按 F5 查看原始输出"))
+                });
         let waker = {
             let mut state = state.lock().expect("presenter completion");
             state.result = Some(result);

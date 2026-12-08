@@ -38,9 +38,9 @@ fn read_cursor_uses_actual_line_and_fragment_and_exposes_next() {
     }));
     assert!(text.contains("   72 │"), "{text}");
     assert!(text.contains("   73 │"), "{text}");
-    assert!(text.contains("行内字节偏移 4096"));
+    assert!(text.contains("第 4096 字节起"));
     assert!(text.contains("分页未完成"));
-    assert!(text.contains("next {"));
+    assert!(text.contains("下一页起始：{"));
 }
 
 #[test]
