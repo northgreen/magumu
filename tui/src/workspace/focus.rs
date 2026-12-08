@@ -115,10 +115,17 @@ impl Ui {
                     .window(window)
                     .and_then(|w| self.desktop.buffer(w.buffer))
                     .and_then(|b| b.content.agent)
-                    .or_else(|| self.window_agents.get(&window).copied())
-                    .unwrap_or(0);
-                self.ensure_agent_buffers(agent);
-                self.agent_buffers[&agent].conversation
+                    .or_else(|| self.window_agents.get(&window).copied());
+                if let Some(agent) = agent {
+                    self.ensure_agent_buffers(agent);
+                    self.agent_buffers[&agent].conversation
+                } else {
+                    self.current_agent_buffers()
+                        .ok_or_else(|| {
+                            Error::InvalidTransition("没有会话内容".into())
+                        })?
+                        .conversation
+                }
             }
             View::Tasks => self.ensure_shared_buffer(BufferKind::Tasks),
             View::Inbox => self.ensure_shared_buffer(BufferKind::Inbox),
@@ -244,8 +251,12 @@ impl Ui {
         let Some(tab) = self.desktop.active_tab() else {
             return Err(Error::InvalidTransition("没有活动 Tab".into()));
         };
-        let agent = self.focused_agent().unwrap_or(0);
-        self.ensure_agent_buffers(agent);
+        let editor = self
+            .current_agent_buffers()
+            .ok_or_else(|| {
+                Error::InvalidTransition("没有可用的输入内容".into())
+            })?
+            .editor;
         if let Some(modal) = self.desktop.modal() {
             let layer = match &self.desktop.active_member(modal).unwrap().mode {
                 WindowMode::Floating(p) => p.layer.saturating_add(1),
@@ -256,7 +267,7 @@ impl Ui {
                 .desktop
                 .open_float(
                     tab,
-                    self.agent_buffers[&agent].editor,
+                    editor,
                     FloatPlacement {
                         anchor: Anchor::Window(modal),
                         align: Align::BottomRight,
@@ -270,7 +281,6 @@ impl Ui {
                 .map_err(framework_error)?;
             return self.focus_window(id);
         }
-        let editor = self.agent_buffers[&agent].editor;
         let found = self
             .desktop
             .windows()
@@ -279,17 +289,12 @@ impl Ui {
             })
             .map(|w| w.id);
         if let Some(id) = found {
-            self.bind_window(id, self.agent_buffers[&agent].editor)?;
+            self.bind_window(id, editor)?;
             return self.focus_window(id);
         }
         let id = self
             .desktop
-            .open_float(
-                tab,
-                self.agent_buffers[&agent].editor,
-                FloatPlacement::default(),
-                true,
-            )
+            .open_float(tab, editor, FloatPlacement::default(), true)
             .map_err(framework_error)?;
         self.focus_window(id)
     }

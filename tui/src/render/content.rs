@@ -280,7 +280,9 @@ pub(crate) fn build(
 ) -> Projection {
     match kind {
         BufferKind::Conversation => Projection {
-            blocks: conversation::build(ui, agent.unwrap_or(0)),
+            blocks: agent
+                .map(|id| conversation::build(ui, id))
+                .unwrap_or_default(),
             lines: vec![],
             items: vec![],
             pages: vec![],

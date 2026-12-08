@@ -407,9 +407,10 @@ impl Ui {
         }
         let editor = editor.unwrap();
         let tab = self.desktop.active_tab().unwrap();
-        let agent = self.focused_agent().unwrap_or(0);
-        self.ensure_agent_buffers(agent);
-        let buffer = self.agent_buffers[&agent].candidates;
+        let Some(buffers) = self.current_agent_buffers() else {
+            return;
+        };
+        let buffer = buffers.candidates;
         let count = {
             let pane = self.pane();
             pane.completion.candidates(&pane.editor).len()

@@ -2,6 +2,7 @@
 
 - `mod.rs`：AppBuffer、BufferKind、默认布局、agent 的会话/输入/候选身份及内容绑定
 - `focus.rs`：焦点与业务选择同步、默认窗口业务切换、agent 切换及编辑器缓存
+- `bootstrap.rs`：未绑定启动内容及首次权威快照的原地接管
 - `windows.rs`：分割、浮动平铺转换、浮层、布局继承及 Window/Tab/内容引用关闭
 - `buffers.rs`：内容与窗口管理页、真实目标身份、选择保持及重新挂载
 - `input.rs`：共享文本修改的光标重定位、粘贴、鼠标及候选浮窗生命周期
@@ -17,6 +18,12 @@ inbox/runtime，通过 default_view_window 固定初始会话 WindowId，将业�
 绑定到该目标，使用其自身 agent 上下文，保留当前 Tab、布局及焦点。目标销毁后
 返回 InvalidTransition 并反馈缺失；detach 保留目标身份，切换保持布局引用。
 绑定新内容追加引用。Alt+Left/Right 沿焦点窗口的内容列表切换。
+
+空快照使用独立的未绑定会话、编辑及候选 Buffer，agent 为 None，
+agent_buffers 保持为空。首次权威快照先原地接管这些内容，再创建其余
+agent 的 Buffer；保持原 BufferId、WindowId、草稿、选区、焦点和跨 Tab
+引用。重复快照沿用已有归属。数字 0 可作为真实 agent ID，启动阶段使用
+显式未绑定状态；普通 bind 的多标签行为保持原样。
 
 会话和编辑内容归对应 agent 的 Buffer；任务、收件箱、运行时及概览等为共享
 Buffer。工具详情、差异、摘要和提示词归对应 agent 内容。Ui.view 从焦点绑定的

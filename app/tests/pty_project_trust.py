@@ -46,6 +46,12 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
     screen = pyte.Screen(110, 26)
     stream = pyte.ByteStream(screen)
 
+    def assert_no_startup_agent():
+        # 此真实事故中的 0 来自空启动快照；当前夹具首个 Agent 为 2。
+        visible = "\n".join(screen.display)
+        for phantom in ("会话 0", "输入 0", "候选 0"):
+            assert phantom not in visible, (phantom, screen.display)
+
     def until(text):
         deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
@@ -66,6 +72,7 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
             before_panel = output.split("项目信任审查".encode())[0]
             assert b"MAGUMU" in before_panel, output[-3000:]
             assert output.count(b"\x1b[?1049h") == 1, output[-3000:]
+            assert_no_startup_agent()
             os.write(master, choice.encode())
         if close_pending:
             child.wait(timeout=15)
@@ -82,6 +89,7 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
         else:
             # 等待业务终端接管，避免 Ctrl+D 落在终端交接间隙。
             until("MAGUMU " + expected)
+            assert_no_startup_agent()
             if mutate or revoke:
                 if revoke:
                     revoker = subprocess.run([

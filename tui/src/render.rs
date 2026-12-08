@@ -674,11 +674,14 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         .agent
         .and_then(|id| ui.snapshot.agents.get(&id));
     let title = match kind {
+        BufferKind::Conversation if buffer.content.agent.is_none() => {
+            format!(" {} ", buffer.title)
+        }
         BufferKind::Conversation => format!(
             " {} ",
             ui.translation.fields(
                 "window-conversation",
-                [("agent", buffer.content.agent.unwrap_or(0).to_string()),]
+                [("agent", buffer.content.agent.unwrap().to_string()),]
             )
         ),
         BufferKind::Editor => agent

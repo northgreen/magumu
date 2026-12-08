@@ -1,4 +1,7 @@
 //! agent 业务到通用窗口框架的适配；框架不依赖这些内容类型
+mod bootstrap;
+#[cfg(test)]
+mod bootstrap_binding;
 pub(crate) mod buffers;
 mod focus;
 mod input;
@@ -232,8 +235,12 @@ impl Ui {
         for id in agents {
             self.ensure_agent_buffers(id);
         }
-        self.ensure_agent_buffers(0);
-        let agent = self.snapshot.agents.keys().next().copied().unwrap_or(0);
+        let agent = self.snapshot.agents.keys().next().copied();
+        let buffers = if let Some(agent) = agent {
+            self.agent_buffers[&agent]
+        } else {
+            self.create_bootstrap_buffers()
+        };
         {
             let tab = self.desktop.create_tab("Workspace");
             let h = self.desktop.add_tiled(tab, header, false).unwrap();
@@ -246,16 +253,18 @@ impl Ui {
                     true,
                 )
                 .unwrap();
-            let main_buffer = self.agent_buffers[&agent].conversation;
+            let main_buffer = buffers.conversation;
             let main = self.desktop.add_tiled(tab, main_buffer, true).unwrap();
             self.default_view_window = Some(main);
-            self.window_agents.insert(main, agent);
+            if let Some(agent) = agent {
+                self.window_agents.insert(main, agent);
+            }
             {
                 self.desktop
                     .set_buffer_tabs(
                         main,
                         Some(vec![
-                            self.agent_buffers[&agent].conversation,
+                            buffers.conversation,
                             self.shared_buffers[&(BufferKind::Tasks as u8)],
                             self.shared_buffers[&(BufferKind::Inbox as u8)],
                             self.shared_buffers[&(BufferKind::Runtime as u8)],
@@ -263,10 +272,8 @@ impl Ui {
                     )
                     .unwrap();
             }
-            let input = self
-                .desktop
-                .add_tiled(tab, self.agent_buffers[&agent].editor, true)
-                .unwrap();
+            let input =
+                self.desktop.add_tiled(tab, buffers.editor, true).unwrap();
             for window in [h, f, sidebar, main, input] {
                 let chrome = window == h || window == f;
                 self.desktop
@@ -484,9 +491,10 @@ impl Ui {
                 .as_mut()
                 .unwrap();
         }
-        let agent = self.focused_agent().unwrap_or(0);
-        self.ensure_agent_buffers(agent);
-        let id = self.agent_buffers[&agent].editor;
+        let id = self
+            .current_agent_buffers()
+            .expect("编辑内容需要真实Agent或启动草稿")
+            .editor;
         self.desktop
             .buffer_mut(id)
             .unwrap()
@@ -506,8 +514,11 @@ impl Ui {
         {
             return Some(pane);
         }
-        let agent = self.focused_agent().unwrap_or(0);
-        let id = self.agent_buffers.get(&agent)?.editor;
+        let id = self
+            .focused_agent()
+            .and_then(|agent| self.agent_buffers.get(&agent).copied())
+            .or(self.bootstrap_buffers)?
+            .editor;
         self.desktop.buffer(id)?.content.pane.as_ref()
     }
     /// 读取agent未读数；尚无输入Buffer时返回零

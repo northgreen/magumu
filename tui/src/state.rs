@@ -168,6 +168,7 @@ pub struct Ui {
     /// 共享内容、窗口独立视口和Tab拓扑的唯一权威
     pub desktop: crate::framework::Desktop<crate::workspace::AppBuffer>,
     pub(crate) agent_buffers: BTreeMap<Id, crate::workspace::AgentBuffers>,
+    pub(crate) bootstrap_buffers: Option<crate::workspace::AgentBuffers>,
     pub(crate) shared_buffers: BTreeMap<u8, crate::framework::BufferId>,
     pub(crate) candidate_window: Option<crate::framework::WindowId>,
     pub(crate) last_area: ratatui::layout::Rect,
@@ -675,6 +676,7 @@ impl Ui {
             view: View::Agents,
             desktop: Default::default(),
             agent_buffers: BTreeMap::new(),
+            bootstrap_buffers: None,
             shared_buffers: BTreeMap::new(),
             candidate_window: None,
             last_area: Default::default(),
@@ -847,15 +849,13 @@ impl Ui {
             }
         }
         self.context_status = None;
+        self.bind_bootstrap_buffers();
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
         for agent in agents {
             self.ensure_agent_buffers(agent);
         }
         for agent in unread {
             self.increment_unread(agent);
-        }
-        if self.focused_agent() == Some(0) && !self.snapshot.agents.is_empty() {
-            self.navigate_agent(0);
         }
         self.selected_agent = self
             .selected_agent
