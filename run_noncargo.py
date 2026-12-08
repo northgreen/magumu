@@ -19,7 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = Path("/tmp/magumu-run-domains-results-20261207/fixtures")
-TARGET = Path("/home/ictye/Projects/next-agents/target")
+TARGET = Path(subprocess.check_output([
+    "git", "-C", str(ROOT), "rev-parse",
+    "--path-format=absolute", "--git-common-dir",
+], text=True).strip()).parent / "target"
 HELPERS = {
     "performance_fixture_selftest",
     "model_fixture",
@@ -63,12 +66,12 @@ def digest(path):
 
 def source_paths():
     """枚举测试和规则入口；fixture/helper 保留排除记录。"""
-    paths = list((ROOT / "app/tests").rglob("*.py"))
-    paths += list((ROOT / "app/tests").glob("*.sh"))
+    paths = list((ROOT / "packages/app/tests").rglob("*.py"))
+    paths += list((ROOT / "packages/app/tests").glob("*.sh"))
     paths += list((ROOT / "scripts").glob("*.py"))
     paths += [
-        ROOT / "tui/tests/pty_diagram.py",
-        ROOT / "mcp-protocol/tests/run_external.py",
+        ROOT / "packages/tui/tests/pty_diagram.py",
+        ROOT / "packages/mcp-protocol/tests/run_external.py",
     ]
     return sorted(set(paths))
 
@@ -181,15 +184,17 @@ def inventory():
             "cargo" if category == "build-package" else "none"
         )
         if name in {"packaged_diagram", "packaged_presentation"}:
-            for extra in ("app/package.sh",):
+            for extra in ("packages/app/package.sh",):
                 hashes[extra] = digest(ROOT / extra)
         if name in {"packaged_diagram", "packaged_presentation", "dev_run",
                     "pty_dev_run", "dev_run_contract", "package_paths",
                     "document_formats_cli", "local_install",
                     "distribution_inventory", "distribution_build_contract"}:
-            for extra in ("app/distribution.json", "app/distribution_build.py",
-                          "app/distribution_freshness.py",
-                          "app/distribution_contract.py", "app/release_inventory.py",
+            for extra in ("packages/app/distribution.json",
+                          "packages/app/distribution_build.py",
+                          "packages/app/distribution_freshness.py",
+                          "packages/app/distribution_contract.py",
+                          "packages/app/release_inventory.py",
                           "scripts/dev-run"):
                 hashes[extra] = digest(ROOT / extra)
         rows.append(
@@ -651,16 +656,20 @@ def self_test():
     assert len(rows) >= len(binary)
     assert all(row["safety"]["build_coordination"] == "none" for row in binary)
     assert "flock" not in document["dependency_evidence"]
-    assert all("app/build_lock.py" not in row["safety"]["source_sha256"]
-               for row in rows.values())
+    assert all(
+        "packages/app/build_lock.py" not in row["safety"]["source_sha256"]
+        for row in rows.values()
+    )
     for name in ("distribution_build_contract", "dev_run_contract",
                  "distribution_inventory", "package_paths"):
         hashes = rows[name]["safety"]["source_sha256"]
-        assert hashes["app/distribution_freshness.py"] == digest(
-            ROOT / "app/distribution_freshness.py")
-    assert rows["run_external"]["path"] == "mcp-protocol/tests/run_external.py"
+        assert hashes["packages/app/distribution_freshness.py"] == digest(
+            ROOT / "packages/app/distribution_freshness.py")
+    assert rows["run_external"]["path"] == (
+        "packages/mcp-protocol/tests/run_external.py"
+    )
     assert rows["run_external"]["command"][1] == str(
-        ROOT / "mcp-protocol/tests/run_external.py")
+        ROOT / "packages/mcp-protocol/tests/run_external.py")
     report = {
         "syntax": "passed", "classification": "passed",
         "entries": len(rows), "binary_only_entries": len(binary),

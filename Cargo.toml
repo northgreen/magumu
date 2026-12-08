@@ -1,41 +1,41 @@
 [workspace]
 members = [
-    "acp",
-    "acp-protocol",
-    "acp-module",
-    "core",
-    "config",
-    "compat",
-    "host",
-    "compat-macros",
-    "compat-native",
-    "compat-lua",
-    "language-lua",
-    "agent",
-    "run-controller",
-    "session-api",
-    "context",
-    "tasks",
-    "collaboration",
-    "model",
-    "tools-provider",
-    "tui",
-    "app",
-    "knowledge",
-    "diagram-worker",
-    "diagram-protocol",
-    "dual-components",
-    "tool-presenter",
-    "tool-presenter-module",
-    "theme-module",
-    "syntax-engine",
-    "syntax-module",
-    "vcs-provider",
-    "mcp-protocol",
-    "mcp",
-    "i18n",
-    "document-reader",
-    "document-formats",
+    "packages/acp",
+    "packages/acp-protocol",
+    "packages/acp-module",
+    "packages/core",
+    "packages/config",
+    "packages/compat",
+    "packages/host",
+    "packages/compat-macros",
+    "packages/compat-native",
+    "packages/compat-lua",
+    "packages/language-lua",
+    "packages/agent",
+    "packages/run-controller",
+    "packages/session-api",
+    "packages/context",
+    "packages/tasks",
+    "packages/collaboration",
+    "packages/model",
+    "packages/tools-provider",
+    "packages/tui",
+    "packages/app",
+    "packages/knowledge",
+    "packages/diagram-worker",
+    "packages/diagram-protocol",
+    "packages/dual-components",
+    "packages/tool-presenter",
+    "packages/tool-presenter-module",
+    "packages/theme-module",
+    "packages/syntax-engine",
+    "packages/syntax-module",
+    "packages/vcs-provider",
+    "packages/mcp-protocol",
+    "packages/mcp",
+    "packages/i18n",
+    "packages/document-reader",
+    "packages/document-formats",
 ]
 resolver = "3"
 
@@ -44,28 +44,28 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-composition_core = { package = "core", path = "core" }
-composition_config = { path = "config" }
+composition_core = { package = "core", path = "packages/core" }
+composition_config = { path = "packages/config" }
 schemars = "1.2.2"
 jsonschema = { version = "0.63.1", default-features = false }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 proptest = "1"
-composition_compat = { path = "compat" }
-composition_host = { path = "host" }
-composition_lua = { path = "compat-lua" }
+composition_compat = { path = "packages/compat" }
+composition_host = { path = "packages/host" }
+composition_lua = { path = "packages/compat-lua" }
 mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }
-magumu_run_controller = { path = "run-controller" }
-magumu_session_api = { path = "session-api" }
-magumu_context = { path = "context" }
-magumu_tasks = { path = "tasks" }
-magumu_collaboration = { path = "collaboration" }
-magumu_agent = { path = "agent" }
-magumu_model = { path = "model" }
-magumu_tools_provider = { path = "tools-provider", default-features = false }
-magumu_tui = { path = "tui" }
-magumu_i18n = { path = "i18n" }
-magumu_diagram_worker = { path = "diagram-worker" }
+magumu_run_controller = { path = "packages/run-controller" }
+magumu_session_api = { path = "packages/session-api" }
+magumu_context = { path = "packages/context" }
+magumu_tasks = { path = "packages/tasks" }
+magumu_collaboration = { path = "packages/collaboration" }
+magumu_agent = { path = "packages/agent" }
+magumu_model = { path = "packages/model" }
+magumu_tools_provider = { path = "packages/tools-provider", default-features = false }
+magumu_tui = { path = "packages/tui" }
+magumu_i18n = { path = "packages/i18n" }
+magumu_diagram_worker = { path = "packages/diagram-worker" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio-util = { version = "0.7", features = ["rt"] }

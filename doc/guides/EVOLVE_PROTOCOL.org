@@ -12,11 +12,11 @@
 :END:
 | 层                | 位置                                                                            | 版本载体                                       |
 |-------------------+---------------------------------------------------------------------------------+------------------------------------------------|
-| 应用会话 wire DTO | =session-api/src/protocol/= | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
-| 最小内核合同      | =agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs=、=model.rs= | =agent.kernel.*= 身份与接口指纹                |
+| 应用会话 wire DTO | =packages/session-api/src/protocol/= | =wire_struct!= 的 =version=、=agent.*/vN= 名称 |
+| 最小内核合同      | =packages/agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs=、=model.rs= | =agent.kernel.*= 身份与接口指纹                |
 | 组件接口          | =#[component_interface]=                                                        | =version= 与契约指纹                           |
-| 原生 ABI          | =compat-native/=                                                                | MessagePack ABI 版本、模块接口 major           |
-| TUI 协议          | =tui/src/components/=、=doc/tui/PROTOCOLS.org=                                  | =ui.*/vN=                                      |
+| 原生 ABI          | =packages/compat-native/=                                                                | MessagePack ABI 版本、模块接口 major           |
+| TUI 协议          | =packages/tui/src/components/=、=doc/tui/PROTOCOLS.org=                                  | =ui.*/vN=                                      |
 | 配置 Schema       | 各 owner 的 =Settings=                                                          | 无版本 JSONC + Schema 指纹                     |
 
 只改业务内部类型、日志字段或测试夹具时，不需要升协议版本。
@@ -26,7 +26,7 @@
 :PROPERTIES:
 :CUSTOM_ID: agent-wire-dto
 :END:
-应用会话声明位于 =session-api/src/protocol/records.rs=、=variants.rs= 和 =fields.rs=。
+应用会话声明位于 =packages/session-api/src/protocol/records.rs=、=variants.rs= 和 =fields.rs=。
 源码包为 =magumu_session_api=；公开 Error 与受管 Client 同属该包，运行私有句柄归 run-controller。
 现有 =agent.*= 与 =api.*= 身份保持原合同：
 
@@ -97,11 +97,11 @@ cargo test -p composition_native --test dual_contract
 :END:
 - 当前稳定消息格式为 MessagePack ABI v2，布局与限制见
   [[file:../compat-native/WIRE.org][doc/compat-native/WIRE.org]]。
-- ABI 版本变化需要重新构建所有模块，并更新 =app/distribution.json= 中
+- ABI 版本变化需要重新构建所有模块，并更新 =packages/app/distribution.json= 中
   =modules[].interface.major=。
 - 模块清单的接口身份、导出符号、代码租约和关闭顺序一起校验。
 - 旧模块与新宿主主版本不匹配时明确拒绝。同名库后备不会启用。
-- 多实例、异步回调和取消顺序的修改要补 =compat-native/tests/dynamic.rs= 类回归。
+- 多实例、异步回调和取消顺序的修改要补 =packages/compat-native/tests/dynamic.rs= 类回归。
 
 ** 5. TUI 协议
 :PROPERTIES:
@@ -110,7 +110,7 @@ cargo test -p composition_native --test dual_contract
 - 命令、Action、补全、Buffer、Desktop 等接口在 =doc/tui/PROTOCOLS.org= 登记。
 - 新增字段或方法时提升对应 =ui.*= 主版本，并同步生成客户端。
 - 扩展注册、代次、退役和关闭排空按 [[file:ADD_TUI_SURFACE.org][ADD_TUI_SURFACE]] 的约束处理。
-- 涉及界面行为时补 =tui/tests/= 与对应 PTY。
+- 涉及界面行为时补 =packages/tui/tests/= 与对应 PTY。
 
 ** 6. 兼容性规则
 :PROPERTIES:
@@ -131,5 +131,5 @@ cargo test -p composition_native --test dual_contract
 - [ ] =ProtocolField= 映射与身份字段完整
 - [ ] 协议表、AGENTS 版本表和 TUI 协议文档已同步
 - [ ] 宿主、模块、客户端一起重建
-- [ ] =app/distribution.json= 的接口 major 已更新
+- [ ] =packages/app/distribution.json= 的接口 major 已更新
 - [ ] 协议、兼容、快照与 PTY 测试通过

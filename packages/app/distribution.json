@@ -1,0 +1,107 @@
+{
+  "format": 2,
+  "build_targets": [
+    {"package": "magumu", "kind": "bin", "name": "magumu"},
+    {"package": "magumu_diagram_worker", "kind": "bin", "name": "magumu-diagram-worker"},
+    {"package": "composition_language_lua", "kind": "lib", "name": "composition_language_lua"},
+    {"package": "magumu_tool_presenter_module", "kind": "lib", "name": "magumu_tool_presenter_module"},
+    {"package": "magumu_theme_module", "kind": "lib", "name": "magumu_theme_module"},
+    {"package": "magumu_syntax_module", "kind": "lib", "name": "magumu_syntax_module"},
+    {"package": "magumu_vcs_provider", "kind": "example", "name": "magumu_vcs_module"},
+    {"package": "magumu_mcp", "kind": "example", "name": "magumu_mcp_module"},
+    {"package": "magumu_acp_module", "kind": "lib", "name": "magumu_acp_module"},
+    {"package": "magumu_document_formats", "kind": "example", "name": "magumu_document_formats_module"}
+  ],
+  "binaries": ["magumu", "magumu-diagram-worker"],
+  "modules": [
+    {
+      "name": "composition_language_lua", "role": "language",
+      "interface": {"namespace": "composition", "name": "backend_6c7561", "major": 2}
+    },
+    {
+      "name": "magumu_tool_presenter_module", "role": "tool-presenter",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_theme_module", "role": "themes",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_syntax_module", "role": "syntax",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_vcs_module", "role": "vcs",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_mcp_module", "role": "mcp",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_acp_module", "role": "acp",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    },
+    {
+      "name": "magumu_document_formats_module", "role": "document-reader",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 2}
+    }
+  ],
+  "module_manifests": [
+    {
+      "path": "components/lua-runtime.json",
+      "module": "composition_language_lua"
+    }
+  ],
+  "resources": [
+    {
+      "source": "packages/app/config.example.json",
+      "destination": "config.example.json"
+    },
+    {"source": "packages/app/roles", "destination": "roles"},
+    {"source": "packages/run-controller/prompts", "destination": "prompts"},
+    {"source": "packages/app/presets", "destination": "presets"},
+    {"source": "packages/app/components", "destination": "components"},
+    {"source": "packages/app/tools", "destination": "tools"},
+    {
+      "source": "packages/theme-module/resources",
+      "destination": "themes/catppuccin"
+    },
+    {
+      "source": "packages/tui/themes/catppuccin/LICENSE",
+      "destination": "themes/catppuccin/LICENSE"
+    },
+    {
+      "source": "packages/app/install.py",
+      "destination": "installer/install.py"
+    },
+    {
+      "source": "packages/app/distribution_build.py",
+      "destination": "installer/distribution_build.py"
+    },
+    {
+      "source": "packages/app/distribution_freshness.py",
+      "destination": "installer/distribution_freshness.py"
+    },
+    {
+      "source": "packages/app/distribution_contract.py",
+      "destination": "installer/distribution_contract.py"
+    },
+    {
+      "source": "packages/app/installation_validation.py",
+      "destination": "installer/installation_validation.py"
+    },
+    {
+      "source": "packages/app/release_inventory.py",
+      "destination": "installer/release_inventory.py"
+    }
+  ],
+  "documents": [
+    "README.org", "packages/app/README.md", "packages/app/AGENTS.md",
+    "doc/app/*.org", "packages/tui/README.md", "packages/tui/AGENTS.md",
+    "doc/tui/*.org",
+    "packages/language-lua/README.md", "packages/tool-presenter/README.md",
+    "packages/document-formats/README.md"
+  ],
+  "generated": ["schema", "reference"]
+}

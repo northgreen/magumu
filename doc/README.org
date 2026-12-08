@@ -36,7 +36,7 @@
 [[file:compat/COMPONENTS.org][doc/compat/COMPONENTS.org]]、[[file:app/PROVIDERS.org][doc/app/PROVIDERS.org]]
 等深度文档。
 
-*内核维护者*：REPO_MAP → [[../core/AGENTS.md][core/AGENTS.md]] →
+*内核维护者*：REPO_MAP → [[../packages/core/AGENTS.md][packages/core/AGENTS.md]] →
 [[file:compat/PORTABLE.org][doc/compat/PORTABLE.org]] → [[file:compat-native/WIRE.org][doc/compat-native/WIRE.org]]
 → 协议文档。
 
@@ -55,16 +55,16 @@
 :END:
 | 领域                                   | 当前入口                                                               | 基本命令                                                                                                                     |
 |----------------------------------------+------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------|
-| 最小循环、事实与内存会话               | [[../agent/AGENTS.md][agent/AGENTS.md]]                                | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                                   |
-| Run 控制与原子提交                     | [[../run-controller/AGENTS.md][run-controller/AGENTS.md]] | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
-| 会话数据、公开 Error、wire 与 Client    | =session-api/src/= | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
-| 上下文算法                             | =context/src/= | =cargo test -p magumu_context --lib= |
-| 任务图、预算与审查规则                 | =tasks/src/= | =cargo test -p magumu_tasks --lib= |
-| 协作成员、路由与投递规则               | =collaboration/src/= | =cargo test -p magumu_collaboration --lib= |
-| 中立模型、Provider 设置与 HTTP         | [[../model/AGENTS.md][model/AGENTS.md]]                                | =cargo test -p magumu_model=                                                                                                 |
-| 工具合同与运行实现                     | [[../tools-provider/AGENTS.md][tools-provider/AGENTS.md]]              | =cargo check -p magumu_tools_provider --lib --no-default-features=；=cargo test -p magumu_tools_provider --features runtime= |
-| 完整 Config、Schema 聚合与来源         | =app/src/configuration/=、=app/src/sources/=                           | =cargo run -p magumu -- config check --config app/config.example.json=                                                       |
-| 主题、平台剪贴板与窗口                 | =tui/src/configuration/=、=tui/src/clipboard.rs=、=tui/src/framework/= | =cargo test -p magumu_tui=                                                                                                   |
+| 最小循环、事实与内存会话               | [[../packages/agent/AGENTS.md][packages/agent/AGENTS.md]]                                | =cargo test -p magumu_agent=；=cargo run -p magumu_agent --example memory=                                                   |
+| Run 控制与原子提交                     | [[../packages/run-controller/AGENTS.md][packages/run-controller/AGENTS.md]] | =cargo test -p magumu_run_controller --test task_publication --test task_execution= |
+| 会话数据、公开 Error、wire 与 Client    | =packages/session-api/src/= | =cargo test -p magumu_session_api=；=cargo test -p magumu_run_controller --test typed_protocol --test page_wire= |
+| 上下文算法                             | =packages/context/src/= | =cargo test -p magumu_context --lib= |
+| 任务图、预算与审查规则                 | =packages/tasks/src/= | =cargo test -p magumu_tasks --lib= |
+| 协作成员、路由与投递规则               | =packages/collaboration/src/= | =cargo test -p magumu_collaboration --lib= |
+| 中立模型、Provider 设置与 HTTP         | [[../packages/model/AGENTS.md][packages/model/AGENTS.md]]                                | =cargo test -p magumu_model=                                                                                                 |
+| 工具合同与运行实现                     | [[../packages/tools-provider/AGENTS.md][packages/tools-provider/AGENTS.md]]              | =cargo check -p magumu_tools_provider --lib --no-default-features=；=cargo test -p magumu_tools_provider --features runtime= |
+| 完整 Config、Schema 聚合与来源         | =packages/app/src/configuration/=、=packages/app/src/sources/=                           | =cargo run -p magumu -- config check --config packages/app/config.example.json=                                                       |
+| 主题、平台剪贴板与窗口                 | =packages/tui/src/configuration/=、=packages/tui/src/clipboard.rs=、=packages/tui/src/framework/= | =cargo test -p magumu_tui=                                                                                                   |
 
 领域 Settings 是字段、默认值与 Schema 的唯一声明源，app 负责聚合。
 工具默认 Rule 数据归 tools-provider，运行控制器在准入与提交时复核实时授权。
@@ -116,11 +116,11 @@
 :END:
 | 专题                             | 源码位置                                                                      |
 |----------------------------------+-------------------------------------------------------------------------------|
-| 工具扩展                         | =tools-provider/src/= 的合同与 runtime，=run-controller/src/tools.rs= 的准入适配 |
-| Adapter 扩展                     | =model/src/= 的模型实现，=run-controller/src/components/adapter.rs= 的受管工厂接线 |
-| 配置字段                         | 对应领域 Settings，=app/src/configuration/= 聚合及 Catalog                    |
-| 会话协议演进                     | =session-api/src/protocol/= |
-| 内置提示词                       | =context/prompts/= |
+| 工具扩展                         | =packages/tools-provider/src/= 的合同与 runtime，=packages/run-controller/src/tools.rs= 的准入适配 |
+| Adapter 扩展                     | =packages/model/src/= 的模型实现，=packages/run-controller/src/components/adapter.rs= 的受管工厂接线 |
+| 配置字段                         | 对应领域 Settings，=packages/app/src/configuration/= 聚合及 Catalog                    |
+| 会话协议演进                     | =packages/session-api/src/protocol/= |
+| 内置提示词                       | =packages/context/prompts/= |
 | 原生 MCP/VCS/文档格式/双部署入口 | 对应业务包 =module.rs=，作为 cdylib example 构建                              |
 
 协议、C ABI 和发布模块使用各自稳定身份；源码定位以本页与仓库地图为入口。

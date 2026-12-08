@@ -324,9 +324,9 @@ portable 激活接收 =Vec<Option<ServiceObject>>=，按合并后的 =requires= 
 新实例重新构造状态并绑定新代次；清理失败继续保留 Faulted 和代码租约。
 
 装配名义类型使用 =composition.assembly.definition/v2= 与
-=composition.assembly.instance/v2=（=compat/src/assembly.rs=）；
-Kernel 上下文族使用 v3（=compat/src/kernel.rs=）。原生传输仍使用 C ABI v2
-（=compat-native/src/abi.rs= 的 =ABI_VERSION=），装配类型版本与 C ABI 版本分别校验。
+=composition.assembly.instance/v2=（=packages/compat/src/assembly.rs=）；
+Kernel 上下文族使用 v3（=packages/compat/src/kernel.rs=）。原生传输仍使用 C ABI v2
+（=packages/compat-native/src/abi.rs= 的 =ABI_VERSION=），装配类型版本与 C ABI 版本分别校验。
 
 ** 同语义能力与回执
 :PROPERTIES:
@@ -373,6 +373,6 @@ Kernel 上下文族使用 v3（=compat/src/kernel.rs=）。原生传输仍使用
 特殊 SDK 模块入口。以上 Rust trait 和 future 都只在各自二进制内部使用，
 C ABI 仍交换二进制消息，不传 Rust ABI
 
-装配入口见 [[../../host/README.md][host]]，动态模块入口见
-[[../../compat-native/README.md][compat-native]]。完整同源运行用例位于
-=compat-native/tests/fixtures/shared_component.rs= 和 =tests/shared.rs=
+装配入口见 [[../../packages/host/README.md][host]]，动态模块入口见
+[[../../packages/compat-native/README.md][compat-native]]。完整同源运行用例位于
+=packages/compat-native/tests/fixtures/shared_component.rs= 和 =tests/shared.rs=

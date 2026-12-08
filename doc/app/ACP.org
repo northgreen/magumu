@@ -102,15 +102,15 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 :PROPERTIES:
 :CUSTOM_ID: 本地验收
 :END:
-=acp/tests=使用独立stdio假Agent及官方SDK客户端，覆盖真实Run、默认拒绝、
+=packages/acp/tests=使用独立stdio假Agent及官方SDK客户端，覆盖真实Run、默认拒绝、
 人工授权取消竞态、根退役、进程回收、坏JSON-RPC、超大帧、stdout污染及会话攻击。
-=app/tests/acp_stdio.rs=通过真实magumu子进程与独立官方SDK互通，使用回环模型
+=packages/app/tests/acp_stdio.rs=通过真实magumu子进程与独立官方SDK互通，使用回环模型
 验证图片、工具、permission、文字及Journal重开；全部零付费
 
-=acp/examples/sdk_peer.rs=是独立官方SDK Agent进程。
+=packages/acp/examples/sdk_peer.rs=是独立官方SDK Agent进程。
 =official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds=每轮验证
 图片、文字/远端工具、权限拒绝、取消、父根关闭及意外EOF，重复8轮。
-=acp/tests/provider.rs=重复8轮官方SDK客户端、真实工具及Journal原文恢复，
+=packages/acp/tests/provider.rs=重复8轮官方SDK客户端、真实工具及Journal原文恢复，
 逐轮观察实例归零、冻结映像删除和Linux映射移除。
 构建及测试使用唯一根target和JOBS=1，由Cargo自身协调；固定宿主后可晚编译DLL，
 真实协议与PTY使用固定私有安装副本，用户HOME和凭据均与验收隔离
@@ -137,7 +137,7 @@ backend的进程级读写锁允许普通用例并发，物理卸载用例独占�
 provider各用例也隔离进程级映射观测，单个用例内的多连接重叠继续保留。
 Linux的=/proc/self/maps=断言覆盖整个测试进程，须在其他用例释放映像后核验。
 
-=python3 app/tests/pty_acp.py=验收真实Linux终端任务、远端报告卡片、回复可见、
+=python3 packages/app/tests/pty_acp.py=验收真实Linux终端任务、远端报告卡片、回复可见、
 最小环境、子进程回收和终端恢复。Windows/macOS尚无实机验收
 
 协议参考：

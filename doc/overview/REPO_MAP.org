@@ -3,7 +3,7 @@
 :CUSTOM_ID: 仓库地图
 :END:
 读者：需要定位代码、判断改动影响面或寻找验证入口的人。
-本表覆盖 =Cargo.toml= 的全部 36 个成员，职责基准为 2026-12-07；非成员目录列在文末。
+本表覆盖根 =Cargo.toml= 的全部 36 个成员，职责基准为 2026-12-08。成员表的目录相对根 =packages/=，关键入口相对对应包目录；非成员目录列在文末。
 
 ** 怎么用
 :PROPERTIES:
@@ -19,14 +19,14 @@
 :END:
 | 目录             | 包名                        | 职责                                                         | 关键入口                                            | 文档                                                                                | 主要验证                                  |
 |------------------+-----------------------------+--------------------------------------------------------------+-----------------------------------------------------+-------------------------------------------------------------------------------------+-------------------------------------------|
-| =core/=          | =core=                      | 组合内核：组件、激活、作用域、Effect/Undo、代次与清理        | =src/runtime/=、=src/context.rs=                    | [[../../core/README.md][README]]、[[../../core/AGENTS.md][AGENTS]]                  | =cargo test -p core=                      |
-| =config/=        | =composition_config=        | 严格 JSONC 文档、Schema、合并、配置绑定                      | =src/document.rs=、=src/schema.rs=                  | [[../../config/README.md][README]]                                                  | =cargo test -p composition_config=        |
-| =compat/=        | =composition_compat=        | 语言无关的接口、值、对象、PathValue 与本地执行器             | =src/contract.rs=、=src/executor.rs=、=src/path.rs= | [[../../compat/README.md][README]]、[[file:../compat/COMPONENTS.org][组件指南]]     | =cargo test -p composition_compat=        |
-| =compat-macros/= | =composition_compat_macros= | =ComponentValue=、=component_interface=、portable 装配派生宏 | =src/lib.rs=、=src/interface/=                      | [[../../compat-macros/README.md][README]]                                           | =cargo test -p composition_compat_macros= |
-| =host/=          | =composition_host=          | =Application= 组合根、服务装配、Scope、配置与所有权权威      | =src/lib.rs=、=src/assembly.rs=                     | [[../../host/README.md][README]]                                                    | =cargo test -p composition_host=          |
-| =compat-native/= | =composition_native=        | 稳定 C ABI、MessagePack、代码租约、加载器与 SDK              | =src/loader.rs=、=src/abi.rs=                       | [[../../compat-native/README.md][README]]、[[file:../compat-native/WIRE.org][WIRE]] | =cargo test -p composition_native=        |
-| =compat-lua/=    | =composition_lua=           | 嵌入式 LuaJIT 后端，内置 mlua，线程绑定执行                  | =src/lib.rs=                                        | [[../../compat-lua/README.md][README]]                                              | =cargo test -p composition_lua=           |
-| =language-lua/=  | =composition_language_lua=  | 可独立发行的 Lua 语言后端 cdylib                             | =src/lib.rs=                                        | [[../../language-lua/README.md][README]]                                            | =cargo test -p composition_language_lua=  |
+| =core/=          | =core=                      | 组合内核：组件、激活、作用域、Effect/Undo、代次与清理        | =src/runtime/=、=src/context.rs=                    | [[../../packages/core/README.md][README]]、[[../../packages/core/AGENTS.md][AGENTS]]                  | =cargo test -p core=                      |
+| =config/=        | =composition_config=        | 严格 JSONC 文档、Schema、合并、配置绑定                      | =src/document.rs=、=src/schema.rs=                  | [[../../packages/config/README.md][README]]                                                  | =cargo test -p composition_config=        |
+| =compat/=        | =composition_compat=        | 语言无关的接口、值、对象、PathValue 与本地执行器             | =src/contract.rs=、=src/executor.rs=、=src/path.rs= | [[../../packages/compat/README.md][README]]、[[file:../compat/COMPONENTS.org][组件指南]]     | =cargo test -p composition_compat=        |
+| =compat-macros/= | =composition_compat_macros= | =ComponentValue=、=component_interface=、portable 装配派生宏 | =src/lib.rs=、=src/interface/=                      | [[../../packages/compat-macros/README.md][README]]                                           | =cargo test -p composition_compat_macros= |
+| =host/=          | =composition_host=          | =Application= 组合根、服务装配、Scope、配置与所有权权威      | =src/lib.rs=、=src/assembly.rs=                     | [[../../packages/host/README.md][README]]                                                    | =cargo test -p composition_host=          |
+| =compat-native/= | =composition_native=        | 稳定 C ABI、MessagePack、代码租约、加载器与 SDK              | =src/loader.rs=、=src/abi.rs=                       | [[../../packages/compat-native/README.md][README]]、[[file:../compat-native/WIRE.org][WIRE]] | =cargo test -p composition_native=        |
+| =compat-lua/=    | =composition_lua=           | 嵌入式 LuaJIT 后端，内置 mlua，线程绑定执行                  | =src/lib.rs=                                        | [[../../packages/compat-lua/README.md][README]]                                              | =cargo test -p composition_lua=           |
+| =language-lua/=  | =composition_language_lua=  | 可独立发行的 Lua 语言后端 cdylib                             | =src/lib.rs=                                        | [[../../packages/language-lua/README.md][README]]                                            | =cargo test -p composition_language_lua=  |
 
 ** 业务运行时
 :PROPERTIES:
@@ -34,17 +34,17 @@
 :END:
 | 目录              | 包名                    | 职责                                                    | 关键入口                                                              | 文档                                                                                | 主要验证                                                 |
 |-------------------+-------------------------+---------------------------------------------------------+-----------------------------------------------------------------------+-------------------------------------------------------------------------------------+----------------------------------------------------------|
-| =agent/=          | =magumu_agent=          | 最小 Loop、内容、事件、取消、Facts 与 MemorySession     | =src/engine.rs=、=src/interfaces.rs=、=src/facts.rs=、=src/memory.rs= | [[../../agent/AGENTS.md][AGENTS]]                                                   | =cargo test -p magumu_agent=                             |
+| =agent/=          | =magumu_agent=          | 最小 Loop、内容、事件、取消、Facts 与 MemorySession     | =src/engine.rs=、=src/interfaces.rs=、=src/facts.rs=、=src/memory.rs= | [[../../packages/agent/AGENTS.md][AGENTS]]                                                   | =cargo test -p magumu_agent=                             |
 | =session-api/=    | =magumu_session_api=    | 会话数据、公开 Error、wire 与受管 Client                | =src/lib.rs=、=src/control.rs=、=src/protocol/=                       | [[file:../agent/PROTOCOL.org][会话协议]] | =cargo test -p magumu_session_api= |
 | =context/=        | =magumu_context=        | 历史投影、物化、恢复、压缩和冻结候选准备                 | =src/lib.rs=、=src/prepare.rs=、=src/context/=                       | [[file:../agent/CONTEXT.org][上下文]] | =cargo test -p magumu_context --lib= |
 | =tasks/=          | =magumu_tasks=          | 任务图、预算、完成、审查和生命周期规则                   | =src/graph.rs=、=src/budget.rs=、=src/review.rs=                      | [[file:../agent/TASKS.org][任务]] | =cargo test -p magumu_tasks --lib= |
 | =collaboration/=  | =magumu_collaboration=  | 成员、路由、可见性、投递和协作任务规则                   | =src/membership.rs=、=src/routing.rs=、=src/delivery.rs=              | [[file:ARCHITECTURE.org][架构]] | =cargo test -p magumu_collaboration --lib= |
-| =run-controller/= | =magumu_run_controller= | Run 准入、租约、取消、排空和候选原子提交                 | =src/coordinator.rs=、=src/runner/kernel_adapter/=、=src/checkpoint/= | [[../../run-controller/AGENTS.md][AGENTS]] | =cargo test -p magumu_run_controller= |
-| =model/=          | =magumu_model=          | 中立模型服务、Provider/Model 设置、凭据与 HTTP 传输     | =src/service.rs=、=src/settings/=、=src/transport/=                   | [[../../model/AGENTS.md][AGENTS]]、[[file:../app/PROVIDERS.org][Provider]]          | =cargo test -p magumu_model=                             |
-| =tools-provider/= | =magumu_tools_provider= | 默认工具合同与可选 runtime 工具实现                     | =src/spec.rs=、=src/hosting.rs=、=src/runtime/=                       | [[../../tools-provider/AGENTS.md][AGENTS]]、[[file:../app/TOOLS.org][工具]]         | =cargo test -p magumu_tools_provider --features runtime= |
-| =knowledge/=      | =magumu_knowledge=      | SQLite 项目事实、note、primer、检索与默认关闭的维护任务 | =src/store.rs=、=src/component.rs=                                    | [[../../knowledge/README.md][README]]                                               | =cargo test -p magumu_knowledge=                         |
-| =vcs-provider/=   | =magumu_vcs_provider=   | Git/Jujutsu 工作区、状态、身份与受管写操作              | =src/lib.rs=、=src/status.rs=                                         | [[file:../agent/VCS.org][VCS 指南]]、[[../../vcs-provider/AGENTS.md][AGENTS]]       | =cargo test -p magumu_vcs_provider=                      |
-| =i18n/=           | =magumu_i18n=           | Fluent 目录、界面语言设置与消息解析                     | =src/catalog.rs=                                                      | [[file:../app/LOCALIZATION.org][本地化]]、[[../../i18n/AGENTS.md][AGENTS]]          | =cargo test -p magumu_i18n=                              |
+| =run-controller/= | =magumu_run_controller= | Run 准入、租约、取消、排空和候选原子提交                 | =src/coordinator.rs=、=src/runner/kernel_adapter/=、=src/checkpoint/= | [[../../packages/run-controller/AGENTS.md][AGENTS]] | =cargo test -p magumu_run_controller= |
+| =model/=          | =magumu_model=          | 中立模型服务、Provider/Model 设置、凭据与 HTTP 传输     | =src/service.rs=、=src/settings/=、=src/transport/=                   | [[../../packages/model/AGENTS.md][AGENTS]]、[[file:../app/PROVIDERS.org][Provider]]          | =cargo test -p magumu_model=                             |
+| =tools-provider/= | =magumu_tools_provider= | 默认工具合同与可选 runtime 工具实现                     | =src/spec.rs=、=src/hosting.rs=、=src/runtime/=                       | [[../../packages/tools-provider/AGENTS.md][AGENTS]]、[[file:../app/TOOLS.org][工具]]         | =cargo test -p magumu_tools_provider --features runtime= |
+| =knowledge/=      | =magumu_knowledge=      | SQLite 项目事实、note、primer、检索与默认关闭的维护任务 | =src/store.rs=、=src/component.rs=                                    | [[../../packages/knowledge/README.md][README]]                                               | =cargo test -p magumu_knowledge=                         |
+| =vcs-provider/=   | =magumu_vcs_provider=   | Git/Jujutsu 工作区、状态、身份与受管写操作              | =src/lib.rs=、=src/status.rs=                                         | [[file:../agent/VCS.org][VCS 指南]]、[[../../packages/vcs-provider/AGENTS.md][AGENTS]]       | =cargo test -p magumu_vcs_provider=                      |
+| =i18n/=           | =magumu_i18n=           | Fluent 目录、界面语言设置与消息解析                     | =src/catalog.rs=                                                      | [[file:../app/LOCALIZATION.org][本地化]]、[[../../packages/i18n/AGENTS.md][AGENTS]]          | =cargo test -p magumu_i18n=                              |
 
 ** 协议与集成
 :PROPERTIES:
@@ -52,11 +52,11 @@
 :END:
 | 目录            | 包名                  | 职责                                             | 关键入口                           | 文档                                                               | 主要验证                                 |
 |-----------------+-----------------------+--------------------------------------------------+------------------------------------+--------------------------------------------------------------------+------------------------------------------|
-| =mcp/=          | =magumu_mcp=          | MCP 会话、远端服务器、工具目录、OAuth 与审计边缘 | =src/remote.rs=、=src/external.rs= | [[file:../app/MCP.org][MCP 指南]]、[[../../mcp/AGENTS.md][AGENTS]] | =cargo test -p magumu_mcp=               |
+| =mcp/=          | =magumu_mcp=          | MCP 会话、远端服务器、工具目录、OAuth 与审计边缘 | =src/remote.rs=、=src/external.rs= | [[file:../app/MCP.org][MCP 指南]]、[[../../packages/mcp/AGENTS.md][AGENTS]] | =cargo test -p magumu_mcp=               |
 | =mcp-protocol/= | =magumu_mcp_protocol= | MCP 声明、身份、设置、OAuth 与服务的纯 DTO       | =src/lib.rs=                       | [[file:../app/MCP.org][MCP 指南]]                                  | =cargo test -p magumu_mcp_protocol=      |
-| =acp/=          | =magumu_acp=          | ACP v1 stdio 连接、完整外部 Agent 后端与取消     | =src/backend.rs=、=src/stdio.rs=   | [[file:../app/ACP.org][ACP 指南]]、[[../../acp/AGENTS.md][AGENTS]] | =cargo test -p magumu_acp=、=pty_acp.py= |
+| =acp/=          | =magumu_acp=          | ACP v1 stdio 连接、完整外部 Agent 后端与取消     | =src/backend.rs=、=src/stdio.rs=   | [[file:../app/ACP.org][ACP 指南]]、[[../../packages/acp/AGENTS.md][AGENTS]] | =cargo test -p magumu_acp=、=pty_acp.py= |
 | =acp-protocol/= | =magumu_acp_protocol= | ACP 协议 DTO 与身份                              | =src/lib.rs=                       | [[file:../app/ACP.org][ACP 指南]]                                  | =cargo test -p magumu_acp_protocol=      |
-| =acp-module/=   | =magumu_acp_module=   | 官方 SDK 桥接与 ACP 模块 cdylib                  | =src/lib.rs=、=src/bridge.rs=      | [[../../acp-module/AGENTS.md][AGENTS]]                             | 父 crate + =pty_acp.py=                  |
+| =acp-module/=   | =magumu_acp_module=   | 官方 SDK 桥接与 ACP 模块 cdylib                  | =src/lib.rs=、=src/bridge.rs=      | [[../../packages/acp-module/AGENTS.md][AGENTS]]                             | 父 crate + =pty_acp.py=                  |
 
 ** 文档、语法与呈现
 :PROPERTIES:
@@ -64,9 +64,9 @@
 :END:
 | 目录                     | 包名                           | 职责                                                         | 关键入口                          | 文档                                           | 主要验证                                                      |
 |--------------------------+--------------------------------+--------------------------------------------------------------+-----------------------------------+------------------------------------------------+---------------------------------------------------------------|
-| =document-reader/=       | =magumu_document_reader=       | 指令、技能、预设的 Reader 协议与 =documents= 设置            | =src/lib.rs=                      | [[../../document-formats/README.md][格式指南]] | =cargo test -p magumu_document_reader=                        |
-| =document-formats/=      | =magumu_document_formats=      | 可选格式解释器：textile、rdoc、creole、rst、asciidoc、pod 等 | =src/lib.rs=                      | [[../../document-formats/README.md][README]]   | =cargo test -p magumu_document_formats=                       |
-| =syntax-engine/=         | =magumu_syntax_engine=         | tree-sitter 语法高亮与代码页投影                             | =src/highlight.rs=                | [[../../syntax-engine/AGENTS.md][AGENTS]]      | =cargo test -p magumu_syntax_engine=                          |
+| =document-reader/=       | =magumu_document_reader=       | 指令、技能、预设的 Reader 协议与 =documents= 设置            | =src/lib.rs=                      | [[../../packages/document-formats/README.md][格式指南]] | =cargo test -p magumu_document_reader=                        |
+| =document-formats/=      | =magumu_document_formats=      | 可选格式解释器：textile、rdoc、creole、rst、asciidoc、pod 等 | =src/lib.rs=                      | [[../../packages/document-formats/README.md][README]]   | =cargo test -p magumu_document_formats=                       |
+| =syntax-engine/=         | =magumu_syntax_engine=         | tree-sitter 语法高亮与代码页投影                             | =src/highlight.rs=                | [[../../packages/syntax-engine/AGENTS.md][AGENTS]]      | =cargo test -p magumu_syntax_engine=                          |
 | =syntax-module/=         | =magumu_syntax_module=         | 语法引擎的薄 cdylib 入口                                     | =src/lib.rs=                      | 父 crate 文档                                  | =pty_components.py=                                           |
 | =tool-presenter/=        | =magumu_tool_presenter=        | 工具结果页、文本/高亮投影与有界分页                          | =src/lib.rs=、=src/page_tests.rs= | [[file:../tui/TOOL_PRESENTERS.org][展示器]]    | =cargo test -p magumu_tool_presenter=                         |
 | =tool-presenter-module/= | =magumu_tool_presenter_module= | 展示器的薄 cdylib 入口                                       | =src/lib.rs=                      | 父 crate 文档                                  | =pty_presentation.py=                                         |
@@ -78,10 +78,10 @@
 :END:
 | 目录                | 包名                      | 职责                                                      | 关键入口                                                   | 文档                                                             | 主要验证                                    |
 |---------------------+---------------------------+-----------------------------------------------------------+------------------------------------------------------------+------------------------------------------------------------------+---------------------------------------------|
-| =tui/=              | =magumu_tui=              | Ratatui 客户端、Buffer/Window/Tab、主题、平台剪贴板与渲染 | =src/framework/=、=src/configuration/=、=src/clipboard.rs= | [[../../tui/README.md][README]]、[[../../tui/AGENTS.md][AGENTS]] | =cargo test -p magumu_tui=、=pty_keymap.py= |
-| =app/=              | =magumu=                  | 可执行程序、CLI、配置目录、来源信任、日志与最终装配       | =src/main.rs=、=src/configuration/=                        | [[../../app/README.md][README]]、[[../../app/AGENTS.md][AGENTS]] | =cargo test -p magumu=、PTY 脚本            |
+| =tui/=              | =magumu_tui=              | Ratatui 客户端、Buffer/Window/Tab、主题、平台剪贴板与渲染 | =src/framework/=、=src/configuration/=、=src/clipboard.rs= | [[../../packages/tui/README.md][README]]、[[../../packages/tui/AGENTS.md][AGENTS]] | =cargo test -p magumu_tui=、=pty_keymap.py= |
+| =app/=              | =magumu=                  | 可执行程序、CLI、配置目录、来源信任、日志与最终装配       | =src/main.rs=、=src/configuration/=                        | [[../../packages/app/README.md][README]]、[[../../packages/app/AGENTS.md][AGENTS]] | =cargo test -p magumu=、PTY 脚本            |
 | =diagram-protocol/= | =magumu_diagram_protocol= | Mermaid 协议、布局数据与平台相关的纯数据类型              | =src/lib.rs=                                               | [[file:../tui/MERMAID.org][Mermaid]]                             | =cargo test -p magumu_diagram_protocol=     |
-| =diagram-worker/=   | =magumu_diagram_worker=   | 独立 Mermaid 布局进程，二进制 =magumu-diagram-worker=     | =src/main.rs=、=src/flowchart.rs=                          | [[../../diagram-worker/README.md][README]]                       | =cargo test -p magumu_diagram_worker=       |
+| =diagram-worker/=   | =magumu_diagram_worker=   | 独立 Mermaid 布局进程，二进制 =magumu-diagram-worker=     | =src/main.rs=、=src/flowchart.rs=                          | [[../../packages/diagram-worker/README.md][README]]                       | =cargo test -p magumu_diagram_worker=       |
 
 ** 示例与模块入口
 :PROPERTIES:
@@ -100,10 +100,10 @@
 
 | 包                            | 源码                         | cdylib example                       |
 |-------------------------------+------------------------------+--------------------------------------|
-| =magumu_mcp=                  | =mcp/module.rs=              | =magumu_mcp_module=                  |
-| =magumu_vcs_provider=         | =vcs-provider/module.rs=     | =magumu_vcs_module=                  |
-| =magumu_document_formats=     | =document-formats/module.rs= | =magumu_document_formats_module=     |
-| =composition_dual_components= | =dual-components/module.rs=  | =composition_dual_components_module= |
+| =magumu_mcp=                  | =packages/mcp/module.rs=              | =magumu_mcp_module=                  |
+| =magumu_vcs_provider=         | =packages/vcs-provider/module.rs=     | =magumu_vcs_module=                  |
+| =magumu_document_formats=     | =packages/document-formats/module.rs= | =magumu_document_formats_module=     |
+| =composition_dual_components= | =packages/dual-components/module.rs=  | =composition_dual_components_module= |
 
 #+begin_src sh
 cargo build -p magumu_mcp --example magumu_mcp_module
@@ -125,19 +125,19 @@ ACP、语法、主题与工具展示模块继续使用各自独立包。
 | =rules/=                                | ast-grep 规则与说明，配置入口 =sgconfig.yml= |
 | =rule-tests/=                           | 规则正反例与诊断快照                         |
 | =scripts/=                              | =dev-run= 临时装配、行宽检查与小工具         |
-| =test-support/=                         | 跨 crate 测试辅助，例如语言夹具              |
-| =config/editor-tests/=                  | JSON Schema 编辑器互操作与诊断验证           |
+| =packages/test-support/=                | 跨 crate 测试辅助，例如语言夹具              |
+| =packages/config/editor-tests/=         | JSON Schema 编辑器互操作与诊断验证           |
 | =utils/=                                | 占位目录，目前只有 =.gitkeep=                |
 | =doc/=                                  | 说明文档；本文件所在目录                     |
-| =context/prompts/=                      | 上下文运行规范与模型提示词资源               |
-| =run-controller/prompts/=               | 内置角色提示词资源                           |
-| =app/{roles,presets,tools,components}/= | 角色、预设、工具和组件清单资源               |
+| =packages/context/prompts/=             | 上下文运行规范与模型提示词资源               |
+| =packages/run-controller/prompts/=      | 内置角色提示词资源                           |
+| =packages/app/{roles,presets,tools,components}/= | 角色、预设、工具和组件清单资源               |
 
 ** 依赖方向
 :PROPERTIES:
 :CUSTOM_ID: 依赖方向
 :END:
-下图只保留主要方向，细节以各 =Cargo.toml= 为准。
+下图只保留主要方向，细节以各 =Cargo.toml= 为准。改动影响面表中的包目录同样相对 =packages/=。
 
 #+begin_src mermaid
 flowchart TD
@@ -199,7 +199,7 @@ flowchart TD
 | =tools-provider/=           | 默认合同独立链接、runtime、外围权限与 app 工厂                   |
 | =tui/=                      | 按键、场景、协议文档与真实 PTY 脚本                              |
 | =app/=                      | 配置 Schema、来源信任、日志、打包清单与 PTY                      |
-| 动态 lib/example 入口       | =app/distribution.json=、模块清单、打包验收                      |
+| 动态 lib/example 入口       | =packages/app/distribution.json=、模块清单、打包验收                      |
 | 协议 crate                  | 宿主与模块同时重建，更新 =doc/agent/PROTOCOL.org= 或对应协议文档 |
 
 ** 构建顺序
@@ -212,8 +212,8 @@ cargo build -p composition_language_lua -p magumu_acp_module
 cargo check -p magumu_tools_provider --lib --no-default-features
 #+end_src
 
-发行构建由 =app/package.sh=（Windows 为 =app/package.ps1=）读取
-=app/distribution.json= 的 format 2 / =build_targets=，按 package/kind/name 选择真实
+发行构建由 =packages/app/package.sh=（Windows 为 =packages/app/package.ps1=）读取
+=packages/app/distribution.json= 的 format 2 / =build_targets=，按 package/kind/name 选择真实
 bin/lib/example 目标。发布 manifest 保持 format 1。编译并发由Cargo协调；
 复制、Schema/参考文档及清单核验使用本次独立装配目录。模块清单和安装细节见
 [[file:../RELEASE.org][RELEASE.md]]。

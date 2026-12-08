@@ -22,7 +22,7 @@
 :PROPERTIES:
 :CUSTOM_ID: 发布规格
 :END:
-=app/distribution.json= 是唯一发布规格：
+=packages/app/distribution.json= 是唯一发布规格：
 
 | 字段               | 作用                                               |
 |--------------------+----------------------------------------------------|
@@ -44,13 +44,13 @@
 Linux/macOS：
 
 #+begin_src sh
-app/package.sh /path/to/release
+packages/app/package.sh /path/to/release
 #+end_src
 
 Windows：
 
 #+begin_src powershell
-app/package.ps1 D:\path\to\release
+packages/app/package.ps1 D:\path\to\release
 #+end_src
 
 脚本行为：
@@ -63,14 +63,14 @@ app/package.ps1 D:\path\to\release
 6. 导出完整 Schema 与各段 Schema：
    =agent=、=theme=、=knowledge=、=keymap=、=startup=、=skills=、=documents=。
 7. 导出 =config docs= 参考。
-8. 调用 =app/release_inventory.py package= 装配、写清单并自校验。
+8. 调用 =packages/app/release_inventory.py package= 装配、写清单并自校验。
 
 ** 4. 校验发布物
 :PROPERTIES:
 :CUSTOM_ID: 校验发布物
 :END:
 #+begin_src sh
-python3 app/release_inventory.py verify /path/to/release
+python3 packages/app/release_inventory.py verify /path/to/release
 #+end_src
 
 校验内容：
@@ -88,7 +88,7 @@ python3 app/release_inventory.py verify /path/to/release
 :CUSTOM_ID: 安装
 :END:
 #+begin_src sh
-python3 app/install.py install --prefix /usr/local --release /path/to/release
+python3 packages/app/install.py install --prefix /usr/local --release /path/to/release
 #+end_src
 
 安装器使用受管布局：
@@ -115,7 +115,7 @@ python3 app/install.py install --prefix /usr/local --release /path/to/release
 =--destdir= 用于打包暂存，路径按 =DESTDIR + PREFIX= 计算。卸载：
 
 #+begin_src sh
-python3 app/install.py uninstall --prefix /usr/local
+python3 packages/app/install.py uninstall --prefix /usr/local
 #+end_src
 
 卸载前会校验每个受管 release，只删除清单内文件；检测到额外内容时保留现场并报错。
@@ -163,8 +163,8 @@ cargo run -p magumu -- config docs --out dist/reference
 :END:
 - [ ] =make check= 通过
 - [ ] =cargo test -p magumu= 与相关 PTY 通过
-- [ ] 新增模块、资源、文档已加入 =app/distribution.json=
-- [ ] =python3 app/release_inventory.py verify <release>= 通过
-- [ ] =python3 app/tests/local_install.py= 通过
+- [ ] 新增模块、资源、文档已加入 =packages/app/distribution.json=
+- [ ] =python3 packages/app/release_inventory.py verify <release>= 通过
+- [ ] =python3 packages/app/tests/local_install.py= 通过
 - [ ] 安装后 =magumu modules verify= 通过
 - [ ] 安装目录无清单外文件

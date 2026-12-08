@@ -72,7 +72,7 @@ magumu --config ./config.json --model proxy/org/model-id
 cargo test -p magumu_model
 cargo test -p magumu_run_controller --test model_catalog_properties
 cargo test -p magumu --test model_catalog
-node app/tests/model_catalog_jsonls.mjs
+node packages/app/tests/model_catalog_jsonls.mjs
 #+end_src
 
 测试仅用合成目录、临时历史和回环 HTTP；真实安装导入验收通过隔离

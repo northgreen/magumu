@@ -307,8 +307,8 @@ which-key 在合法前缀或 Hydra 出现后延迟显示下一键，默认开启
 /prompt list
 /prompt show review
 /prompt reload
-/prompt use review -- "agent/src" "权限与清理"
-/prompt:review "agent/src" "权限与清理"
+/prompt use review -- "packages/agent/src" "权限与清理"
+/prompt:review "packages/agent/src" "权限与清理"
 #+end_src
 
 =/prompt use= 和别名展开后走普通用户消息入口，创建独立会话轮次。
@@ -366,6 +366,6 @@ magumu config check --component keymap --config /绝对路径/keys.json
 配置分层、Schema关联及启动快照生命周期见[[file:CONFIGURATION.org][配置指南]]。
 
 可选模块的可用性取决于实际安装与装配，扩展工具还须经过角色及权限选择。
-组件加载、替换与退役见[[../../app/components/README.md][动态组件]]，
-Lua 工具的运行支持见[[../../language-lua/README.md][Lua 语言组件]]。
+组件加载、替换与退役见[[../../packages/app/components/README.md][动态组件]]，
+Lua 工具的运行支持见[[../../packages/language-lua/README.md][Lua 语言组件]]。
 MCP/ACP 外置模块的安装与配置由其专门指南维护，本页聚焦宿主已接通的交互入口。

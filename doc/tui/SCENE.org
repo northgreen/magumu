@@ -23,8 +23,8 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 加载Lua运行时后可直接运行：
 
 #+begin_src text
-/component load app/components/scene.json
-/component load app/components/theme.json
+/component load packages/app/components/scene.json
+/component load packages/app/components/theme.json
 #+end_src
 
 scene组件声明example.panel.*并创建布局；theme组件激活时注册example-theme，加载后使用=/theme select example-theme=选择配色。两者分别持有各自能力，执行只涉及界面状态。

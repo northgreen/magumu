@@ -111,7 +111,7 @@ worktree、保持受限。项目来源获批后才装配；保持受限或关闭
   和组件内联控制流规则
 - 定向测试：`cargo test -p <crate>`，按改动范围选择
 - 真实终端：先 `cargo build -p magumu`，再运行
-  `python3 app/tests/pty_smoke.py` 等脚本
+  `python3 packages/app/tests/pty_smoke.py` 等脚本
 
 全量 `cargo test --workspace` 代价很高。日常验收按改动范围选择，
 提交前至少运行 `make check`。测试数据优先使用属性测试或临时目录；
@@ -131,21 +131,21 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 - 开发流程：`doc/CONTRIBUTING.org`、`doc/TESTING.org`、`doc/TROUBLESHOOTING.org`、`doc/RELEASE.org`
 - 任务指南：`doc/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
 - 说明文档：`doc/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
-- 应用与配置：`app/AGENTS.md`、`doc/app/CONFIGURATION.org`
-- 最小执行内核：`agent/AGENTS.md`；Run 控制：`run-controller/AGENTS.md`
-- 会话数据与公共客户端：`session-api/src/`；上下文算法：`context/src/`
-- 任务规则：`tasks/src/`；协作规则：`collaboration/src/`
-- 模型与工具领域：`model/AGENTS.md`、`tools-provider/AGENTS.md`
-- 会话协议：`doc/agent/PROTOCOL.org`，源码所有者为 `session-api/`
-- TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.org`
+- 应用与配置：`packages/app/AGENTS.md`、`doc/app/CONFIGURATION.org`
+- 最小执行内核：`packages/agent/AGENTS.md`；Run 控制：`packages/run-controller/AGENTS.md`
+- 会话数据与公共客户端：`packages/session-api/src/`；上下文算法：`packages/context/src/`
+- 任务规则：`packages/tasks/src/`；协作规则：`packages/collaboration/src/`
+- 模型与工具领域：`packages/model/AGENTS.md`、`packages/tools-provider/AGENTS.md`
+- 会话协议：`doc/agent/PROTOCOL.org`，源码所有者为 `packages/session-api/`
+- TUI 与窗口框架：`packages/tui/AGENTS.md`、`packages/tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.org`
 - 任务图与审查操作：`doc/tui/TASKS.org`
-- 组合内核：`core/AGENTS.md`、`compat/README.md`、`doc/compat/COMPONENTS.org`
-- 动态模块：`compat-native/AGENTS.md`、`doc/compat-native/WIRE.org`
-- 项目知识：`knowledge/AGENTS.md`
-- ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
+- 组合内核：`packages/core/AGENTS.md`、`packages/compat/README.md`、`doc/compat/COMPONENTS.org`
+- 动态模块：`packages/compat-native/AGENTS.md`、`doc/compat-native/WIRE.org`
+- 项目知识：`packages/knowledge/AGENTS.md`
+- ACP：`packages/acp/AGENTS.md`、`packages/acp-module/AGENTS.md`
 
 # 项目组成
-Cargo 工作区共有 36 个包，使用 Rust 2024，resolver 为 3。
+Cargo 工作区的 36 个包与共享测试源码 `test-support/` 统一位于 `packages/`，使用 Rust 2024，resolver 为 3。
 完整成员与包名见 `doc/overview/REPO_MAP.org`。
 
 ## 执行与领域边界
@@ -164,52 +164,52 @@ Cargo 工作区共有 36 个包，使用 Rust 2024，resolver 为 3。
 
 ## 目录
 
-- `document-reader/`：文档Reader固定拥有型协议与配置声明
-- `document-formats/`：可选指令、技能及预设元数据解释器；业务库为rlib，
+- `packages/document-reader/`：文档Reader固定拥有型协议与配置声明
+- `packages/document-formats/`：可选指令、技能及预设元数据解释器；业务库为rlib，
   `module.rs`为`magumu_document_formats_module`独立cdylib example
-- `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
-- `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
-- `core/examples/`：仅通过公开 API 使用内核的可执行示例，依赖列入 core 的 dev-dependencies
-- `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
-- `host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
-- `compat-macros/`：目标语言无关的ComponentValue派生及
+- `packages/acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`packages/acp/AGENTS.md`
+- `packages/core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `packages/core/AGENTS.md`
+- `packages/core/examples/`：仅通过公开 API 使用内核的可执行示例，依赖列入 core 的 dev-dependencies
+- `packages/compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
+- `packages/host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
+- `packages/compat-macros/`：目标语言无关的ComponentValue派生及
   component_interface对象/客户端生成；包名composition_compat_macros
-- `compat-native/`：稳定C ABI动态模块、异步宿主回调、代码租约及安全卸载；
+- `packages/compat-native/`：稳定C ABI动态模块、异步宿主回调、代码租约及安全卸载；
   固定宿主加载未知模块验收见tests/dynamic.rs。旧原生Key<S>通过
   Interfaces::bind_native复用原服务槽，内核能力通过
   compat::Kernel的通用Object提供
-- `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，
+- `packages/compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，
   不启用 send；包名 `composition_lua`
-- `language-lua/`：可独立编译的Lua语言支持cdylib，
+- `packages/language-lua/`：可独立编译的Lua语言支持cdylib，
   包名composition_language_lua；app和agent正常依赖不链接解释器，
   须通过backend目标显式装配
-- `agent/`：最小模型工具循环、事实屏障及独立内存会话；包名 `magumu_agent`
-- `session-api/`：稳定会话数据、公开错误、协议与受管客户端；包名 `magumu_session_api`
-- `context/`：冻结输入上的上下文算法与候选；包名 `magumu_context`
-- `tasks/`：任务图、预算、完成、审查和生命周期规则；包名 `magumu_tasks`
-- `collaboration/`：成员、路由、投递和可见性规则；包名 `magumu_collaboration`
-- `run-controller/`：Run 生命周期、运行私有句柄、事实与候选原子提交；包名 `magumu_run_controller`
-- `model/`：中立模型服务、配置目录、凭据与 HTTP 传输；包名 `magumu_model`
-- `tools-provider/`：默认工具合同与可选 runtime 实现；包名 `magumu_tools_provider`
-- `mcp/`：官方SDK协议边缘、受管服务器会话、工具目录与显式
+- `packages/agent/`：最小模型工具循环、事实屏障及独立内存会话；包名 `magumu_agent`
+- `packages/session-api/`：稳定会话数据、公开错误、协议与受管客户端；包名 `magumu_session_api`
+- `packages/context/`：冻结输入上的上下文算法与候选；包名 `magumu_context`
+- `packages/tasks/`：任务图、预算、完成、审查和生命周期规则；包名 `magumu_tasks`
+- `packages/collaboration/`：成员、路由、投递和可见性规则；包名 `magumu_collaboration`
+- `packages/run-controller/`：Run 生命周期、运行私有句柄、事实与候选原子提交；包名 `magumu_run_controller`
+- `packages/model/`：中立模型服务、配置目录、凭据与 HTTP 传输；包名 `magumu_model`
+- `packages/tools-provider/`：默认工具合同与可选 runtime 实现；包名 `magumu_tools_provider`
+- `packages/mcp/`：官方SDK协议边缘、受管服务器会话、工具目录与显式
   资源/prompt选择；包名`magumu_mcp`，工具接入外围受管目录，
   在原Application中运行；业务库为rlib，`module.rs`为
   `magumu_mcp_module`独立cdylib example
-- `vcs-provider/`：Git/Jujutsu进程后端；包名`magumu_vcs_provider`，
+- `packages/vcs-provider/`：Git/Jujutsu进程后端；包名`magumu_vcs_provider`，
   业务库为rlib，`module.rs`为`magumu_vcs_module`独立cdylib example
-- `dual-components/`：Echo/Greeter共享双部署示例；包名
+- `packages/dual-components/`：Echo/Greeter共享双部署示例；包名
   `composition_dual_components`，业务库为rlib，`module.rs`为
   `composition_dual_components_module`独立cdylib example
-- `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和
+- `packages/knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和
   默认关闭的维护任务；包名`magumu_knowledge`，不修改业务Snapshot；
-  约束见knowledge/AGENTS.md
-- `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab
-  框架；包名 `magumu_tui`。框架契约见 tui/src/framework/AGENTS.md，
-  业务适配见 tui/src/workspace/AGENTS.md
-- `diagram-protocol/`：Mermaid 协议与布局 DTO；包名 `magumu_diagram_protocol`
-- `diagram-worker/`：独立 Mermaid 布局与平台隔离；包名`magumu_diagram_worker`，二进制
+  约束见packages/knowledge/AGENTS.md
+- `packages/tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab
+  框架；包名 `magumu_tui`。框架契约见 packages/tui/src/framework/AGENTS.md，
+  业务适配见 packages/tui/src/workspace/AGENTS.md
+- `packages/diagram-protocol/`：Mermaid 协议与布局 DTO；包名 `magumu_diagram_protocol`
+- `packages/diagram-worker/`：独立 Mermaid 布局与平台隔离；包名`magumu_diagram_worker`，二进制
   `magumu-diagram-worker`，与app邻接安装
-- `app/`：`magumu` 可执行程序、严格配置、示例和真实 PTY 回归测试
+- `packages/app/`：`magumu` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
 - 根 `Cargo.lock`：唯一纳入版本管理的依赖锁文件
 - 根 `target/`：共享构建产物，由 Git 忽略
@@ -229,9 +229,9 @@ cargo build -p magumu_vcs_provider --example magumu_vcs_module
 cargo build -p magumu_document_formats --example magumu_document_formats_module
 cargo build -p composition_dual_components --example composition_dual_components_module
 
-python3 app/tests/pty_smoke.py
-python3 app/tests/pty_approval.py
-python3 app/tests/pty_windows.py
+python3 packages/app/tests/pty_smoke.py
+python3 packages/app/tests/pty_approval.py
+python3 packages/app/tests/pty_windows.py
 ast-grep test
 ast-grep scan \
   --filter '^rust-component-inline-control-flow$' \
@@ -241,7 +241,7 @@ ast-grep scan \
 四个example独立导出C ABI入口，业务rlib供Rust消费者链接；
 `composition_native`列为这些包的dev-dependency。开发产物位于共享
 `target/debug/examples/`，`--profile release`对应`target/release/examples/`。
-官方发行由`app/distribution.json`的format 2及`build_targets`选择真实目标，
+官方发行由`packages/app/distribution.json`的format 2及`build_targets`选择真实目标，
 模块仍安装到`modules/`，`release-manifest.json`保持format 1。
 固定宿主fixture保持独立临时cdylib，在宿主固定后单独编译。
 
@@ -252,7 +252,7 @@ sgconfig.yml。默认warning扫描组件工厂/回调的大型内联分派和深
 显式--error可作失败门禁，不能用自动fix改资源清理。规则边界见
 rules/README.md
 
-不要引入成员级锁文件；可执行示例统一位于 core/examples。根 README 面向
+不要引入成员级锁文件；可执行示例统一位于 packages/core/examples。根 README 面向
 使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块
 
 源码和测试都必须正常分行。tracing!/select!/json!等宏内部不能因
@@ -281,6 +281,6 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
 交互、角色和工具不变量见doc/app/WORKFLOW.org、doc/app/CONFIGURATION.org、
-run-controller/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
+packages/run-controller/AGENTS.md及packages/tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去而不是处处设置障碍

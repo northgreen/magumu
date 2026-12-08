@@ -4,10 +4,10 @@
 :END:
 应用采用无版本 JSONC。本文描述当前格式；配置、会话状态和缓存是三个独立目录
 
-完整 =Config= 位于 =app/src/configuration/application.rs=，各领域类型提供唯一的
-字段、默认值和 Schema 声明。Model/Provider 设置归 =model/src/settings/=，
-角色与运行调度设置归 =run-controller/src/config/=；上下文算法归 context，任务规则归 tasks，协作规则归 collaboration。工具合同和默认规则归
-=tools-provider/src/=，主题与平台剪贴板归 =tui/src/configuration/=。
+完整 =Config= 位于 =packages/app/src/configuration/application.rs=，各领域类型提供唯一的
+字段、默认值和 Schema 声明。Model/Provider 设置归 =packages/model/src/settings/=，
+角色与运行调度设置归 =packages/run-controller/src/config/=；上下文算法归 context，任务规则归 tasks，协作规则归 collaboration。工具合同和默认规则归
+=packages/tools-provider/src/=，主题与平台剪贴板归 =packages/tui/src/configuration/=。
 app Catalog 挂载这些声明并聚合用户配置，专题文档继续使用当前 =doc/= 路径。
 
 用户配置与 Keymap 接受 =//= 行注释、=/* ... */= 块注释及对象/数组的
@@ -226,7 +226,7 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 秘密表256项/1MiB、来源表256项/2MiB，满额返回=Credential(RegistryFull)=
 并保留旧值以保护迟到日志，已有来源仍可复用；长期运行达到上限须重启。
 完整错误分类、取消回收和脱敏边界见[[file:PROVIDERS.org::#凭据来源与首次请求][Provider说明]]，
-完整配置见[[../../app/config.credentials.example.json][凭据示例]]。
+完整配置见[[../../packages/app/config.credentials.example.json][凭据示例]]。
 
 ** 默认角色与内置提示词
 :PROPERTIES:
@@ -281,7 +281,7 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 角色、模型和摘要路由分别配置；默认选择沿用角色原权限和工具白名单。
 
 内置=implementer=和=reviewer=的中文提示词分别来自
-=run-controller/prompts/implementer.md=与=run-controller/prompts/reviewer.md=，用=include_str!=
+=packages/run-controller/prompts/implementer.md=与=packages/run-controller/prompts/reviewer.md=，用=include_str!=
 编译到应用内。安装后的程序无需源码目录；模板为固定UTF-8文本，无变量展开
 及代码执行。它们说明先检查、依据证据验证、外部内容作为数据、只读边界和
 资源使用原则，具体可用工具仍以请求Schema及实时角色权限为准。
@@ -448,11 +448,11 @@ cargo run -p magumu -- --instruction-sources
 #+begin_src sh
 magumu config schema --out config.schema.json
 magumu config docs --out configuration-reference
-magumu config check --config app/config.example.json
+magumu config check --config packages/app/config.example.json
 magumu config schema --component agent --out agent.schema.json
-magumu config schema --config app/config.example.json --out selected.schema.json
+magumu config schema --config packages/app/config.example.json --out selected.schema.json
 magumu config schema --component keymap --out keymap.schema.json
-magumu config check --component keymap --config app/keys.example.json
+magumu config check --component keymap --config packages/app/keys.example.json
 magumu config schema --component startup --out startup.schema.json
 #+end_src
 
@@ -474,7 +474,7 @@ check、schema与docs均为离线静态操作，环境凭据缺失仍可校验�
 }
 #+end_src
 
-这里只展示关联字段，不是完整可运行配置，其余字段参考 app/config.example.json。
+这里只展示关联字段，其余字段参考 packages/app/config.example.json。
 也可以用编辑器的关联设置：
 
 #+begin_src json
@@ -598,13 +598,13 @@ Rust和原生FFI还会在加载前核对冻结代码映像摘要，拒绝与发�
 文件层合成使用Schema结构：普通对象逐键合成，数组、标量、null和
 oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字段。主题组路径由展示装配决定。
 
-=app/package.sh=及=app/package.ps1=同时导出并安装schema/与reference/。
+=packages/app/package.sh=及=packages/app/package.ps1=同时导出并安装schema/与reference/。
 打包在复制产物前完成文档生成，失败不安装半份Schema。
 ​# 指令文档格式
 
 =documents: {"optional_formats": true}=由文档Reader所有者Schema校验，
 官方发布物包含可选格式组件及其离线依赖。设为=false=只启用内置格式。
-可选元数据写法见=document-formats/README.md=；来源仅向Reader传递已授权文本，
+可选元数据写法见=packages/document-formats/README.md=；来源仅向Reader传递已授权文本，
 所有Reader初始化错误、来源失败及查询出口统一进入原Application关闭路径。
 
 =AGENTS=及=APPEND_SYSTEM=支持=md/markdown/mdown/mkdn/org=扩展名，

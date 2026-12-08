@@ -4,7 +4,7 @@
 :END:
 读者：准备接入新供应商、增加模型，或实现新的模型协议 Adapter 的人。
 前置：[[file:../app/PROVIDERS.org][Provider 指南]]、[[file:../overview/ARCHITECTURE.org][ARCHITECTURE]]、
-=run-controller/src/components/adapter.rs=、=model/AGENTS.md=。
+=packages/run-controller/src/components/adapter.rs=、=packages/model/AGENTS.md=。
 
 ** 1. 先判断范围
 :PROPERTIES:
@@ -70,8 +70,8 @@
 :CUSTOM_ID: 实现-adapter
 :END:
 会话模型 DTO 与 wire 投影归 =magumu_session_api=；受管 Adapter 工厂接线位于
-=run-controller/src/components/adapter.rs=。模型服务、HTTP、计算与网络记录归
-=magumu_model=，设置唯一声明位于 =model/src/settings/=。
+=packages/run-controller/src/components/adapter.rs=。模型服务、HTTP、计算与网络记录归
+=magumu_model=，设置唯一声明位于 =packages/model/src/settings/=。
 下表描述现有应用 Adapter 合同，=api.*= 身份保持原样。
 
 Adapter 是可信组件，接口为 =api.adapter_<UTF-8 hex>/v<major>=；内置 Adapter 使用 v8。需要实现：
@@ -141,7 +141,7 @@ cargo test -p magumu_model
 cargo test -p magumu_run_controller --test providers
 cargo test -p magumu_run_controller --test adapter_lua
 cargo test -p magumu_run_controller --test discovery_api_types
-python3 app/tests/pty_components.py
+python3 packages/app/tests/pty_components.py
 #+end_src
 
 覆盖：

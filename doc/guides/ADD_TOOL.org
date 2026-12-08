@@ -4,7 +4,7 @@
 :END:
 读者：准备给 agent 增加一个内置工具或动态工具的人。
 前置：[[file:../overview/ARCHITECTURE.org][ARCHITECTURE]] 的“模型与工具边界”、
-[[file:../app/TOOLS.org][工具参考]]、=tools-provider/AGENTS.md=。
+[[file:../app/TOOLS.org][工具参考]]、=packages/tools-provider/AGENTS.md=。
 
 ** 1. 选择形态
 :PROPERTIES:
@@ -12,7 +12,7 @@
 :END:
 | 形态           | 适用                                         | 入口                                                                         |
 |----------------+----------------------------------------------+------------------------------------------------------------------------------|
-| 内置 Rust 工具 | 需要访问宿主能力、工作区、进程或附件         | =tools-provider/src/builtin.rs=、=tools-provider/src/runtime/=               |
+| 内置 Rust 工具 | 需要访问宿主能力、工作区、进程或附件         | =packages/tools-provider/src/builtin.rs=、=packages/tools-provider/src/runtime/=               |
 | 动态组件工具   | 通过 Lua/native 组件安装，运行时可加载或退役 | =agent.tools/v2= 契约与 =magumu_run_controller::Tools::register_service= |
 
 两条路径共用同一套 =ToolSpec=、权限检查、工作区锁和调用记录。
@@ -103,8 +103,8 @@ let registration = directory.register(spec, CountLines)?;
 - =Registration= 必须保持存活；drop 撤销自身代次，已接受调用继续履行回收责任。
 - 同名重复注册返回 =duplicate tool=；替换工具产生新代次，旧快照不会重定向。
 - 实现目录为 =magumu_tools_provider::Directory=。内置声明位于
-  =tools-provider/src/builtin.rs=，实现与工厂装配位于 =tools-provider/src/runtime/=；
-  app 签发工厂能力，运行控制器在 =run-controller/src/tools.rs= 接入准入策略目录。
+  =packages/tools-provider/src/builtin.rs=，实现与工厂装配位于 =packages/tools-provider/src/runtime/=；
+  app 签发工厂能力，运行控制器在 =packages/run-controller/src/tools.rs= 接入准入策略目录。
 - 动态工具继续使用 =agent.tools/v2= 的注册契约。
 
 ** 5. 让角色可见
@@ -137,14 +137,14 @@ cargo test -p magumu_run_controller --test component_tools
 - 工作区：越界路径、符号链接逃逸、共享锁。
 - 代次：同名替换后旧句柄失败。
 
-涉及界面的工具再加 =python3 app/tests/pty_components.py= 或对应 PTY 脚本。
+涉及界面的工具再加 =python3 packages/app/tests/pty_components.py= 或对应 PTY 脚本。
 
 ** 7. 同步文档
 :PROPERTIES:
 :CUSTOM_ID: 同步文档
 :END:
 - 工具目录与权限说明：[[file:../app/TOOLS.org][doc/app/TOOLS.org]]
-- 工具实现与运行准入约束：=tools-provider/AGENTS.md=、=run-controller/AGENTS.md=
+- 工具实现与运行准入约束：=packages/tools-provider/AGENTS.md=、=packages/run-controller/AGENTS.md=
 - 用户可见行为变化：=doc/app/WORKFLOW.org= 或对应操作文档
 - 新增配置字段时走 [[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD]]
 

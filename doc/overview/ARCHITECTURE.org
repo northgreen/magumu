@@ -4,7 +4,7 @@
 :END:
 读者：已经运行应用，准备理解执行链或做跨目录改动的人。
 本文说明各层拥有的状态、一次执行的确认边界和扩展位置。
-术语见 [[file:CONCEPTS.org][CONCEPTS.org]]，完整 36 包清单见 [[file:REPO_MAP.org][REPO_MAP.org]]。职责基准：2026-12-07。
+术语见 [[file:CONCEPTS.org][CONCEPTS.org]]，完整 36 包清单见 [[file:REPO_MAP.org][REPO_MAP.org]]。职责基准：2026-12-08。
 
 ** 1. 分层与所有者
 :PROPERTIES:
@@ -12,6 +12,7 @@
 :END:
 Magumu 将最小执行循环与应用策略分开。组件通过同一个
 =composition_host::Application= 装配，调用沿 core 的作用域、所有权和代次管理执行。
+全部包源码统一位于根 =packages/=；下表的目录相对 =packages/=。根目录保留 Cargo 清单、文档、脚本、规则与共享 =target/=。
 
 | 层             | 目录 / 包                                        | 拥有的职责                                                                           |
 |----------------+--------------------------------------------------+--------------------------------------------------------------------------------------|
@@ -140,18 +141,18 @@ Journal 保持单写者，检查点确认构成持久化边界。
 :PROPERTIES:
 :CUSTOM_ID: 模型
 :END:
-=model/src/service.rs= 提供受管 =Factory=、=Admission= 和 =Bindings=。
+=packages/model/src/service.rs= 提供受管 =Factory=、=Admission= 和 =Bindings=。
 工厂持有共享 HTTP 连接与 Provider 并发槽；首次及重试尝试携带显式准入能力。
 =AuditLink= 使用有界标量与 =TaggedId=，业务 Run/Task/子域身份由外围映射。
 HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存。
 
-=run-controller/src/model_bridge/service.rs= 调用 Factory，投影会话请求、Observer、取消与错误；
+=packages/run-controller/src/model_bridge/service.rs= 调用 Factory，投影会话请求、Observer、取消与错误；
 会话数据合同归 =session-api=，模型设置、传输、重试、计算和网络记录归 =model=，Run 费用准入与业务身份复核归控制器。
 =agent.model_request/v3=、=api.model_client/v6=及Adapter/v8保持各自合同；
 =agent.error/v9=表达请求插话，内核=agent.kernel.failure_kind/v2=区分
 当前请求中断与执行取消。源码包名与协议命名空间分别管理。
 
-=model/src/calculation.rs= 提供同步 =input=、=weights=、=text_tokens= 与 =Snapshot=；
+=packages/model/src/calculation.rs= 提供同步 =input=、=weights=、=text_tokens= 与 =Snapshot=；
 =calculation/calibration.rs= 唯一实现实际输入用量校准，状态随模型服务代次释放。
 运行侧 =model_bridge/token_estimate= 适配会话 DTO 并持有领域快照，
 =components/model_calibration= 只将 Usage 和终态转换为领域 Sample。同步计算无需打开传输，
@@ -165,8 +166,8 @@ HTTP 编码处读取获授的附件能力，凭据成功值缓存在有界内存
 文件错误、LSP/VCS 声明由工具领域拥有；策略匹配及审批裁决由外围拥有。
 开启 =runtime= 才装配文件、进程、附件、LSP 与 Lua 运行实现。
 
-=tools-provider/src/hosting.rs= 提供 =Factory=、固定代次 =Binding= 和
-LSP 生命周期合同。=app/src/tool_runtime.rs= 装配唯一附件存储和 runtime 工厂，
+=packages/tools-provider/src/hosting.rs= 提供 =Factory=、固定代次 =Binding= 和
+LSP 生命周期合同。=packages/app/src/tool_runtime.rs= 装配唯一附件存储和 runtime 工厂，
 外围 =tools/provider= 将授权后的调用投影为受限能力，TUI 负责平台剪贴板读取。
 原生路径采用 =compat::path::PathValue=，保留原生字节或 UTF-16；异平台表达失败明确拒绝。
 
@@ -174,8 +175,8 @@ LSP 生命周期合同。=app/src/tool_runtime.rs= 装配唯一附件存储和 r
 :PROPERTIES:
 :CUSTOM_ID: lsp-共享进程
 :END:
-LSP 协议、文档版本、诊断缓存与真实进程操作归 =tools-provider/src/runtime/lsp/=。
-运行侧 =run-controller/src/lsp/state.rs= 创建应用级 =lsp.owner= root Scope，
+LSP 协议、文档版本、诊断缓存与真实进程操作归 =packages/tools-provider/src/runtime/lsp/=。
+运行侧 =packages/run-controller/src/lsp/state.rs= 创建应用级 =lsp.owner= root Scope，
 发布长期记账能力并持有跨 Run 复用的会话。工具关闭依次终止进程树、读取终态 CPU、
 等待真实 reap，再核销登记；外围随后关闭 root Scope。Run 结束只释放观测关联。
 
@@ -190,7 +191,7 @@ LSP 协议、文档版本、诊断缓存与真实进程操作归 =tools-provider
 :PROPERTIES:
 :CUSTOM_ID: config-与-schema
 :END:
-完整 =Config= 位于 =app/src/configuration/application.rs=，聚合各领域设置。
+完整 =Config= 位于 =packages/app/src/configuration/application.rs=，聚合各领域设置。
 字段、默认值、中文说明和 Schema 由领域类型唯一声明，app Catalog 挂载同一来源。
 =AgentSettings= 只承载外围执行策略；模型/Provider 声明归 model，工具合同归
 tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-reader。
@@ -226,7 +227,7 @@ ACP 外部后端经独立 stdio 子进程接入。原生/Lua 的既有线程隔�
 
 MCP、VCS、文档格式与双部署示例各使用一个业务 rlib，加同包 =module.rs= cdylib example。
 =composition_native= 只列为这些包的 dev-dependency。动态产物名称及 =modules/= 安装位置保持固定。
-内部 =app/distribution.json= 使用 format 2 与 =build_targets= 选择真实目标，
+内部 =packages/app/distribution.json= 使用 format 2 与 =build_targets= 选择真实目标，
 发布 =release-manifest.json= 使用 format 1，只包含发布所需投影。
 具体命令见 [[file:REPO_MAP.org::#动态构建目标][仓库地图]]。
 
@@ -252,17 +253,17 @@ worker 根入口停止后，已受理票据、私有调用链延续和清理仍�
 :END:
 | 改动                                   | 所有者与入口                                                                          |
 |----------------------------------------+---------------------------------------------------------------------------------------|
-| 循环、配对、事实确认                   | =agent/src/=、[[../../agent/AGENTS.md][agent/AGENTS.md]]                              |
-| Run、取消、事实与候选原子提交          | =run-controller/src/=、[[../../run-controller/AGENTS.md][run-controller/AGENTS.md]] |
-| 上下文投影、物化、恢复和压缩           | =context/src/=                                                                       |
-| 任务图、预算、完成与审查               | =tasks/src/=                                                                         |
-| 成员、路由、可见性和投递               | =collaboration/src/=                                                                 |
-| 模型传输、Provider、同步计算与校准     | =model/src/=、[[../../model/AGENTS.md][model/AGENTS.md]]                              |
-| 工具合同与实现                         | =tools-provider/src/=、[[../../tools-provider/AGENTS.md][tools-provider/AGENTS.md]]   |
-| 配置聚合和来源                         | =app/src/configuration/=、=app/src/sources/=                                          |
-| 主题、剪贴板、窗口与按键               | =tui/src/configuration/=、=tui/src/clipboard.rs=、=tui/src/framework/=                |
-| 会话数据、公开 Error、Client 与 wire    | =session-api/src/=、[[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]              |
-| C ABI                                  | =compat-native/src/=、[[file:../compat-native/WIRE.org][WIRE.md]]                     |
+| 循环、配对、事实确认                   | =packages/agent/src/=、[[../../packages/agent/AGENTS.md][packages/agent/AGENTS.md]]                              |
+| Run、取消、事实与候选原子提交          | =packages/run-controller/src/=、[[../../packages/run-controller/AGENTS.md][packages/run-controller/AGENTS.md]] |
+| 上下文投影、物化、恢复和压缩           | =packages/context/src/=                                                                       |
+| 任务图、预算、完成与审查               | =packages/tasks/src/=                                                                         |
+| 成员、路由、可见性和投递               | =packages/collaboration/src/=                                                                 |
+| 模型传输、Provider、同步计算与校准     | =packages/model/src/=、[[../../packages/model/AGENTS.md][packages/model/AGENTS.md]]                              |
+| 工具合同与实现                         | =packages/tools-provider/src/=、[[../../packages/tools-provider/AGENTS.md][packages/tools-provider/AGENTS.md]]   |
+| 配置聚合和来源                         | =packages/app/src/configuration/=、=packages/app/src/sources/=                                          |
+| 主题、剪贴板、窗口与按键               | =packages/tui/src/configuration/=、=packages/tui/src/clipboard.rs=、=packages/tui/src/framework/=                |
+| 会话数据、公开 Error、Client 与 wire    | =packages/session-api/src/=、[[file:../agent/PROTOCOL.org][doc/agent/PROTOCOL.org]]              |
+| C ABI                                  | =packages/compat-native/src/=、[[file:../compat-native/WIRE.org][WIRE.md]]                     |
 
 领域 AGENTS 列出具体 Cargo 入口。同步计算及 DTO 一致性见 model 单元测试、
 外围 =model_bridge::dto_tests= 和 =components::model::calibration=；模型准入与审计见

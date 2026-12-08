@@ -3,7 +3,7 @@
 :CUSTOM_ID: 新增-tui-界面
 :END:
 读者：准备增加斜杠命令、全局 Action、Buffer 内容或工具展示器的人。
-前置：[[../../tui/README.md][TUI 指南]]、[[file:../tui/KEYMAP.org][按键指南]]、
+前置：[[../../packages/tui/README.md][TUI 指南]]、[[file:../tui/KEYMAP.org][按键指南]]、
 [[file:../tui/COMPLETION.org][补全]]、[[file:../tui/SCENE.org][窗口场景]]。
 
 ** 1. 选择界面形态
@@ -12,12 +12,12 @@
 :END:
 | 目标               | 契约                                       | 入口                                                           |
 |--------------------+--------------------------------------------+----------------------------------------------------------------|
-| 斜杠命令           | =ui.commands/v3= + =ui.command_handler/v2= | =tui/src/components/command_registry.rs=                       |
+| 斜杠命令           | =ui.commands/v3= + =ui.command_handler/v2= | =packages/tui/src/components/command_registry.rs=                       |
 | 命令参数补全       | =ui.argument_completer/v1=                 | 同上，=register_completed=                                     |
-| 全局或局部 Action  | =ui.actions/v3= + =ui.action_handler/v2=   | =tui/src/actions.rs=                                           |
-| Buffer/Window 内容 | Buffer/Window/Tab 框架                     | =tui/src/framework/=、=tui/src/workspace/=                     |
-| 工具结果展示       | =tool-presenter= 契约                      | =tool-presenter/=、[[file:../tui/TOOL_PRESENTERS.org][展示器]] |
-| 主题与语法         | 主题/语法组件                              | [[file:../tui/THEMES.org][主题]]、=syntax-engine/=             |
+| 全局或局部 Action  | =ui.actions/v3= + =ui.action_handler/v2=   | =packages/tui/src/actions.rs=                                           |
+| Buffer/Window 内容 | Buffer/Window/Tab 框架                     | =packages/tui/src/framework/=、=packages/tui/src/workspace/=                     |
+| 工具结果展示       | =tool-presenter= 契约                      | =packages/tool-presenter/=、[[file:../tui/TOOL_PRESENTERS.org][展示器]] |
+| 主题与语法         | 主题/语法组件                              | [[file:../tui/THEMES.org][主题]]、=packages/syntax-engine/=             |
 
 ** 2. 斜杠命令
 :PROPERTIES:
@@ -93,8 +93,8 @@ buffer.keymap(config).await?;
 - 长内容分页、滚动、选择和文档页使用 =ui.document/*=、=doc/tui/DOCUMENT.org= 的约定。
 - 工具卡片、Markdown、Mermaid 和图片走已有展示器与场景类型。
 
-新增窗口或面板时，先读 =tui/src/framework/AGENTS.md= 与
-=tui/src/workspace/AGENTS.md=，确认身份、布局、焦点和关闭顺序。
+新增窗口或面板时，先读 =packages/tui/src/framework/AGENTS.md= 与
+=packages/tui/src/workspace/AGENTS.md=，确认身份、布局、焦点和关闭顺序。
 
 ** 5. 工具展示器与主题
 :PROPERTIES:
@@ -103,7 +103,7 @@ buffer.keymap(config).await?;
 - 工具结果页实现 =tool-presenter= 契约，返回有界页面和投影；
   不重新读取文件或执行命令。
 - 主题组件声明颜色、样式和旧主题迁移；语法高亮由 =syntax-engine= 提供。
-- 官方模块通过 =app/distribution.json= 分发；运行中加载使用组件清单。
+- 官方模块通过 =packages/app/distribution.json= 分发；运行中加载使用组件清单。
 
 ** 6. 测试
 :PROPERTIES:
@@ -113,16 +113,16 @@ buffer.keymap(config).await?;
 cargo test -p magumu_tui
 cargo test -p magumu_tui --test argument_completion
 cargo test -p magumu_tui --test component_commands
-python3 app/tests/pty_keymap.py
-python3 app/tests/pty_presentation.py
-python3 app/tests/pty_components.py
+python3 packages/app/tests/pty_keymap.py
+python3 packages/app/tests/pty_presentation.py
+python3 packages/app/tests/pty_components.py
 #+end_src
 
 参考实现：
 
-- Rust 命令与补全：=tui/tests/argument_completion/extensions.rs=
-- Lua 补全：=tui/tests/argument_completion/fixtures/complete.lua=
-- 原生晚编译：=app/tests/fixtures/component_module.rs=
+- Rust 命令与补全：=packages/tui/tests/argument_completion/extensions.rs=
+- Lua 补全：=packages/tui/tests/argument_completion/fixtures/complete.lua=
+- 原生晚编译：=packages/app/tests/fixtures/component_module.rs=
 
 覆盖注册、重复名、代次、补全预算、按键冲突、关闭排空和迟到结果。
 

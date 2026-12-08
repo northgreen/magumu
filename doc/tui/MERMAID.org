@@ -20,7 +20,7 @@ cargo build -p magumu -p magumu_diagram_worker --bins
 
 独立worker只需=cargo build -p magumu_diagram_worker --bin magumu-diagram-worker=，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；=component= feature仅为宿主生成组件契约描述
 
-分发命令、平台入口和构建模式见[[../../app/README.md#离线启动][应用打包步骤]]。
+分发命令、平台入口和构建模式见[[../../packages/app/README.md#离线启动][应用打包步骤]]。
 安装时必须同时携带应用与worker，避免只复制magumu而遗漏worker。
 标准安装优先查找宿主邻接的worker；
 特殊部署可用=MAGUMU_DIAGRAM_WORKER=指定绝对可执行路径，拒绝相对路径。
@@ -120,12 +120,12 @@ cargo test -p magumu_tui --test diagram_desktop
 cargo test -p magumu_tui --lib diagram
 cargo clippy -p magumu_tui --all-targets -- -D warnings
 cargo build -p magumu_tui --example diagram_fixture
-python3 tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
-python3 app/tests/pty_presentation.py
-sh app/tests/packaged_diagram.sh
+python3 packages/tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
+python3 packages/app/tests/pty_presentation.py
+sh packages/app/tests/packaged_diagram.sh
 #+end_src
 
-PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
+PTY需要pyte，依赖见packages/app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
 
 worker 的 =tests/compact.rs= 使用 Cargo 产物验证截图同类夹具的尺寸、
 判断框两侧显示列、分叉/合流箭头、四方向循环与独立方向的嵌套子图，

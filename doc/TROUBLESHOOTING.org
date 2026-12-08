@@ -138,13 +138,13 @@ magumu modules verify
 *界面没有启动*
 
 - 无 TTY 或需要脚本化时用 =--headless=。
-- 真实终端测试需要构建后的 =magumu=，并准备 =python3 app/tests/pty_smoke.py= 的环境。
+- 真实终端测试需要构建后的 =magumu=，并准备 =python3 packages/app/tests/pty_smoke.py= 的环境。
 - 启动失败先看 stderr；日志写入用户状态目录，不直接写终端。
 
 *退出后终端状态异常*
 
 正常关闭会恢复光标、备用屏幕和原始模式。异常终止后可以重置终端，或用
-=python3 app/tests/pty_smoke.py= 验证真实终端路径。
+=python3 packages/app/tests/pty_smoke.py= 验证真实终端路径。
 
 *按键或命令没有反应*
 

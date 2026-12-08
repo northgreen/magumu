@@ -1,0 +1,74 @@
+# agent能力组件
+
+这里实现真正经core调用的能力提供者与客户端，依赖composition_host::Application，不能在组件内部创建隐藏Runtime
+
+安装统一通过derive(Component)/install：inject字段一次声明服务依赖，input字段接收宿主配置/共享资源。复杂Provider/Coordinator/Tool使用具名Assembly及初始化/导出函数；运行时模型/工具描述挂载前固定。不能重新手写依赖列表和require_object来重复字段声明。普通Observer/Answer等调用级对象不安装成core组件；短调用Scope仍归原Run，不因宏迁移长寿命化
+
+- model.rs：每模型别名对应一个自描述core服务；v6 generate接ModelRequest/v3，
+  thinking为可空knowledge.thinking/v1。观察者v4的admit_retry保留逐次费用准入，原生实现只留在提供者内。
+  tokens接TokenInput并返回精确无符号计数，组件边界没有JSON文本封包
+- adapter.rs：开放API type的describe/open契约及Chat Completions/Responses组件。
+  内置Adapter为v8，公共api.model_client为v6，open接OpenRequest/v4，
+  仅创建受管客户端；配置Schema
+  与运行时共用登记表，同Provider连接池和观察/取消桥保持共享
+
+内置安装及应用离线Catalog共用adapter::builtin_registry，包含Chat Completions和Responses。第三方API type保留开放引用，专属options/parameters仅由对应发布物声明
+- providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务
+
+providers::prepare先解析实际Adapter并校验配置、Schema和重试策略；
+readiness统一Ready，MissingCredential仅保留Readiness/v1兼容身份。
+ProviderConfig/v4的api_key接直接字符串或argv对象，与api_key_env互斥；
+来源省略允许匿名。真实HTTP发送前才获取环境值或命令输出，
+启动、open、token计数和配置查询仅检查声明。
+同Provider名称、Provider.endpoint和完整来源声明在进程内共享成功值，
+覆盖Chat/Responses、语义与发现；首次并发串行，成功环境值也冻结。
+失败允许后续重取，成功缓存重启清空；直接值本身仍由用户写入源配置。
+受信命令argv最多128项、stdout最多16KiB，timeout_ms默认10000，
+合法范围1..300000；取消先唤醒局部token并等待命令回收，再排空Scope。
+Error/v8携带CredentialFailure与Lsp固定分类，Authorization头标记sensitive，
+已登记值在错误、诊断与审计出口按最长优先脱敏。
+秘密表256项/1MiB、来源表256项/2MiB；满额返回RegistryFull，保留旧值，
+已有来源及重复秘密继续复用；长期运行达到上限须重启。
+完整字段及信任边界见[Provider说明](../../../../doc/app/PROVIDERS.org#凭据来源与首次请求)。
+
+每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
+- model_budget.rs：配额属于应用，不能在原生Model适配器中单独限流而漏掉外部服务；每次短ModelScope获得配额回执并在请求结束释放，压缩与生成共用；根关闭也唤醒模型观察者和背压发送
+- context.rs：ContextPipeline的project与compress；Coordinator只给出不可变输入，耗时工作在事件循环外完成。投影使用原有字节保守预算，并核对真实ModelProvider计数；摘要走同一个模型服务和并发上限
+- 默认project的context_projected/v2返回结构化物化候选；Coordinator核对
+  revision/lease/取消后提交。回收若改变可见性，旧候选必须拒绝重建。
+  原文与cache分别持久化，None仅表示外部上下文实现不使用默认物化。
+- inspection.rs发布私有agent.context_inspection/v1，依赖当前ContextService；
+  只读API不调用prepare或Coordinator.confirm，普通requires必须拒绝。
+- context.rs另提供expand/search/historian的ComponentValue契约。expand/search输入必须是调用者已授权的不可变Session，不自行打开存储；HistorianWork不产生隐式定时任务，显式调用共用模型配额、取消和调用作用域，发布由Coordinator持有的revision/generation检查完成
+- 显式Historian任务登记在Coordinator.historians，每Session仅一项；/rebuild取消并失效旧代次，关闭等待任务取消、模型请求和Scope回收完成，不能把任务从spawn_local丢出去后只等待前台Run
+- control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待
+- tool.rs：工具提供者、调用观察者及外部服务适配。v3 execute返回ToolOutput，value维持原业务Schema，content类型化图片块经Worker进入下一轮；真实实现只留在core组件内部；调用前通过authorize回调检查当前角色/lease/generation，进度和取消走对象。工具Scope持有工作区锁回执，Lua IO/执行组件归其所有权子树
+- workspace.rs：应用级规范路径与锁权威，独立工具目录也不能复制锁实例；锁等待可取消，锁后再授权
+- coordinator.rs：命令/快照/事件服务，公开Client命令和快照经core调用；单写者Actor仍持业务状态，组件逆操作停止Actor并等待退出，异常终止不伪装成正常清理
+
+可信宿主的Snapshot查询复用根下只读Scope与类型化绑定，不缓存业务快照。
+每次查询复核授权链、Scope及门面存活代次；撤权或依赖替换后关闭旧Scope并
+重新绑定。能力目录刷新与工具目录的Active代次检查仍逐次经core调用。
+命令和已有受管caller中的Snapshot保留调用级Scope及原资源归属。
+停止Actor前显式回收只读会话；直接关闭Application也须排空全部端点。
+
+组件装配闭包只捕获依赖并调用具名装配函数；生命周期清理、方法和事件流分别实现，不把异步业务逻辑堆进一行嵌套闭包。coordinator.rs的register_shutdown登记回执、shutdown_actor等待权威终态，CoordinatorService与EventStream以component_interface声明方法；业务错误以ComponentValue的内层Result传递，关闭等待必须沿清理上下文保留Journal依赖
+
+固定接口和子对象以component_interface生成契约/分派/Client，Rust消费者使用生成客户端，不另写Contract和字符串match。模型别名、工具名和API type仍以contract_at/new_at绑定运行时身份；客户端in_context保留原目标，传入本轮真正的caller。TypedEffect传回资源回执，不能因业务结果失败而丢undo；内层业务Result不改成桥接Err。固定DTO通过protocol显式字段映射，业务JSON字段转Data，不使用serde DTO中转。测试保留独立旧契约并断言拒绝，同时检查新契约字段和实际v2行为
+
+源码注释说明资源归属、异步等待与失败边界；公开能力需交代代次、清理和调用限制。不要用目录文档替代源码旁约束，不逐行翻译显然代码，不记录修改历史
+- policy.rs：将实时Authorize请求送到单写者，返回允许、拒绝、特殊结果或受管回答对象；Answer明确区分User正文、Approval布尔与PreparedLua完成信号，错误保留业务Result，不通过字符串反解析。等待回答可取消，权限不复制成缓存，Journal确认后才发送回答和准备结果
+- catalog.rs：应用级工具目录，注册回执归实际提供者，查询只返回当前Active代次；不同Tools门面使用同一目录，模型可见快照和授权检查核对完整描述
+- journal.rs：稳定agent.journal_storage/v2持有文件、独占锁与最后成功序号；可替换agent.journal/v2策略门面与composition.authority_journal/v1一同发布。Coordinator仅硬依赖稳定storage，正常检查点由有序提交泵逐次短Scope发现当前策略，不能缓存门面epoch或让策略替换退役Actor。迁移使用journal-v2026领域快照与原服务连续性能力：quiesce/drain后校验版本、identity、revision与完整服务集合，import失败同步abort保旧；新策略必须把append转交导入的原服务才能获得原文件的持久化确认，不得自行重建Journal或重放Run。原生写入在spawn_blocking执行，命令/授权/回答确认在落盘后发送。根退役时策略可能已撤下或撤权，最终检查点经Coordinator清理上下文直接使用已提交storage依赖，不重新发现策略，也不移除依赖来规避shutdown
+
+检查点发现和短Scope创建必须整体继承应用取消；取消发生在策略append调用前时，释放发现租约并等待Coordinator绑定清理上下文，再将同一检查点交给storage。append开始后完整等待原调用及Scope排空，错误保持失败，不因取消重放写入。关闭回归须核对Closed事件序号与真实文件末条一致、序号无重复、文件锁释放及端点归零
+
+模型观察者不可仅依赖Lua GC释放事件发送端。通用代理可能在调用完成后仍被语言运行时持有，必须通过调用级撤销槽清除Sender，显式结束接收；CancelOnDrop同时取消及撤销发送权。不能把收到Finished与所有资源已释放混为一谈
+
+组件注册前校验同名契约指纹。外部Lua/原生服务已提供相同契约时，原生装配入口只创建客户端，不再包一层同名实现。所有接口值严格校验，没有内部JSON旧协议回退，不解析日志文字判断状态。变更结构的方法及其对象引用统一使用v2；仅未改变Shape的CancellationService仍为v1
+
+上下文返回后由Coordinator检查session revision、agent revision、task lease及取消状态再提交。不得在Coordinator事件循环中await会反过来查询Coordinator的服务
+
+Run通过一次性Endpoint进入core，工厂只建立空作用域，不会因重新激活而重放请求。compat在受管future中传播active_context，后代Model/Context/Tool/Policy作用域属于Run；原生spawn的future也需显式继承该上下文和tracing span
+
+snapshot.components仅用于当前进程的诊断，包括所有权父级、已提交依赖、epoch、在途操作和清理故障；Journal落盘排除这些临时身份。不同能力的契约替换必须分别验证实际行为，不能以目录中存在注册项作为验收

@@ -3,8 +3,8 @@
 :CUSTOM_ID: 新增配置字段
 :END:
 读者：准备给应用或组件增加严格配置字段的人。
-前置：[[file:../app/CONFIGURATION.org][配置指南]]、[[../../config/README.md][config/README.md]]、
-=app/src/configuration/catalog.rs=。
+前置：[[file:../app/CONFIGURATION.org][配置指南]]、[[../../packages/config/README.md][packages/config/README.md]]、
+=packages/app/src/configuration/catalog.rs=。
 
 ** 1. 先确定字段属于谁
 :PROPERTIES:
@@ -12,17 +12,17 @@
 :END:
 | 字段类型                                 | 声明位置                                                       | 挂载方式                                       |
 |------------------------------------------+----------------------------------------------------------------+------------------------------------------------|
-| 角色、调度、上下文预算与权限策略         | =run-controller/src/config/declarations.rs= 的 =AgentSettings=；算法分别归 context/tasks/collaboration | 定义名 =agent=，字段直接位于根对象 |
-| Model/Provider、目录与传输设置           | =model/src/settings/=、=model/src/model_catalog/=              | 由应用聚合及外围桥引用领域声明，保持现有根字段 |
-| 工具声明与默认规则                       | =tools-provider/src/spec.rs=、=permission.rs=、对应工具合同    | 领域类型声明，外围策略消费                     |
-| TUI 主题、剪贴板、终端、外部编辑器、图片 | =tui/src/configuration/= 等                                    | 顶层段，例如 =theme=、=clipboard=、=terminal=  |
-| 知识维护与检索                           | =knowledge/src/configuration.rs=                               | 顶层段 =knowledge=                             |
-| MCP                                      | =mcp-protocol/src/settings.rs=                                 | 顶层段 =mcp=                                   |
-| 文档格式与来源                           | =document-reader/src/lib.rs= 的 =Settings=                     | 顶层段 =documents=                             |
-| 网络审计                                 | =model/src/network_audit/= 的 =Settings=，外围保留应用协议投影 | 顶层段 =network_audit=                         |
+| 角色、调度、上下文预算与权限策略         | =packages/run-controller/src/config/declarations.rs= 的 =AgentSettings=；算法分别归 context/tasks/collaboration | 定义名 =agent=，字段直接位于根对象 |
+| Model/Provider、目录与传输设置           | =packages/model/src/settings/=、=packages/model/src/model_catalog/=              | 由应用聚合及外围桥引用领域声明，保持现有根字段 |
+| 工具声明与默认规则                       | =packages/tools-provider/src/spec.rs=、=permission.rs=、对应工具合同    | 领域类型声明，外围策略消费                     |
+| TUI 主题、剪贴板、终端、外部编辑器、图片 | =packages/tui/src/configuration/= 等                                    | 顶层段，例如 =theme=、=clipboard=、=terminal=  |
+| 知识维护与检索                           | =packages/knowledge/src/configuration.rs=                               | 顶层段 =knowledge=                             |
+| MCP                                      | =packages/mcp-protocol/src/settings.rs=                                 | 顶层段 =mcp=                                   |
+| 文档格式与来源                           | =packages/document-reader/src/lib.rs= 的 =Settings=                     | 顶层段 =documents=                             |
+| 网络审计                                 | =packages/model/src/network_audit/= 的 =Settings=，外围保留应用协议投影 | 顶层段 =network_audit=                         |
 | Skills、Keymap、启动                     | 各自 owner                                                     | 顶层段或独立配置                               |
 
-完整 =Config= 位于 =app/src/configuration/application.rs=，只组合各 owner 的段。
+完整 =Config= 位于 =packages/app/src/configuration/application.rs=，只组合各 owner 的段。
 字段、默认值、说明和 Schema 由同一领域类型声明；外围桥保持应用合同投影。
 
 ** 2. 声明字段
@@ -51,7 +51,7 @@ pub tool_batch: usize,
 :CUSTOM_ID: 挂载定义
 :END:
 已有段直接加字段即可。新增独立段时，在
-=app/src/configuration/catalog.rs= 的 =build_builtin= 中登记：
+=packages/app/src/configuration/catalog.rs= 的 =build_builtin= 中登记：
 
 #+begin_src rust
 catalog.mount(
@@ -81,7 +81,7 @@ catalog.mount(
 :PROPERTIES:
 :CUSTOM_ID: 示例与文档
 :END:
-1. 更新 =app/config.example.json=，放入最小可用示例。
+1. 更新 =packages/app/config.example.json=，放入最小可用示例。
 2. 更新 [[file:../app/CONFIGURATION.org][doc/app/CONFIGURATION.org]] 的对应段落。
 3. 需要新段时，在配置指南中说明字段归属、默认值和重启要求。
 4. 重新导出 Schema 与参考：
@@ -103,7 +103,7 @@ cargo test -p magumu
 cargo test -p magumu_run_controller
 cargo test -p magumu_model
 cargo test -p composition_config
-cargo run -p magumu -- config check --config app/config.example.json
+cargo run -p magumu -- config check --config packages/app/config.example.json
 #+end_src
 
 覆盖：
@@ -117,8 +117,8 @@ cargo run -p magumu -- config check --config app/config.example.json
 :PROPERTIES:
 :CUSTOM_ID: 同步文档与发行
 :END:
-- 新段加入 =app/src/configuration/catalog.rs=。
-- 需要随发行包分发示例时，更新 =app/distribution.json= 的 =resources=。
+- 新段加入 =packages/app/src/configuration/catalog.rs=。
+- 需要随发行包分发示例时，更新 =packages/app/distribution.json= 的 =resources=。
 - 字段影响用户操作时，同步 =doc/app/WORKFLOW.org= 或对应指南。
 - 改协议字段时走 [[file:EVOLVE_PROTOCOL.org][EVOLVE_PROTOCOL]]。
 

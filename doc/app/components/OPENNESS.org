@@ -41,7 +41,7 @@
 
 宿主从旧提供者真实导出反查迁移协议。候选只声明业务接口、故意省略authority sidecar，会在迁移前拒绝；不能通过改名字绕过旧状态合同。领域协议和snapshot可由扩展自行定义，不需要宿主认识队列字段
 
-连续性示例位于=app/tests/fixtures/openness_facade.lua=：输入含authority、services、version、fail_import。它保留稳定服务对象，校验领域版本；测试使用未知=plugin.scheduler_state/v1=并检查队列、计数、失败保旧和旧epoch拒绝。生产清单应把输入描述为明确的 Shape；Dynamic 只用于测试的故障注入
+连续性示例位于=packages/app/tests/fixtures/openness_facade.lua=：输入含authority、services、version、fail_import。它保留稳定服务对象，校验领域版本；测试使用未知=plugin.scheduler_state/v1=并检查队列、计数、失败保旧和旧epoch拒绝。生产清单应把输入描述为明确的 Shape；Dynamic 只用于测试的故障注入
 
 ** 生命周期边界
 :PROPERTIES:

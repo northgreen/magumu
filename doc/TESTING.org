@@ -6,6 +6,7 @@
 :PROPERTIES:
 :CUSTOM_ID: 先选层级
 :END:
+下表中的包目录相对根 =packages/=。包名与 =cargo -p= 命令沿用现有名称，命令从仓库根目录运行。
 | 改动范围                          | 建议命令                                                                                                                |
 |-----------------------------------+-------------------------------------------------------------------------------------------------------------------------|
 | 任意代码                          | =make check=                                                                                                            |
@@ -65,7 +66,7 @@ cargo test -p composition_config
 cargo test -p composition_native --test dynamic
 #+end_src
 
-工作区测试目录包括：=acp=、=agent=、=app=、=compat=、=compat-lua=、=compat-native=、
+根 =packages/= 下的工作区测试目录包括：=acp=、=agent=、=app=、=compat=、=compat-lua=、=compat-native=、
 =config=、=core=、=diagram-worker=、=host=、=knowledge=、=language-lua=、=model=、=run-controller=、=tools-provider=、=mcp=、
 =mcp-protocol=、=syntax-engine=、=theme-module=、=tui=、=vcs-provider=。
 
@@ -103,10 +104,10 @@ PTY 测试启动真实 =magumu= 进程，通过伪终端驱动按键和渲染，
 
 #+begin_src sh
 cargo build -p magumu
-python3 app/tests/pty_smoke.py
+python3 packages/app/tests/pty_smoke.py
 #+end_src
 
-脚本都在 =app/tests/=，按行为分组：
+脚本都在 =packages/app/tests/=，按行为分组：
 
 | 类别            | 代表脚本                                                                                               |
 |-----------------+--------------------------------------------------------------------------------------------------------|
@@ -145,11 +146,11 @@ PTY 脚本依赖 =pyte=，通常使用隔离的 =HOME=、=XDG_*= 和临时工作
 :CUSTOM_ID: 打包安装与发行
 :END:
 #+begin_src sh
-python3 app/tests/distribution_inventory.py
-python3 app/tests/distribution_build_contract.py
-python3 app/tests/local_install.py
-bash app/tests/packaged_presentation.sh
-bash app/tests/packaged_diagram.sh
+python3 packages/app/tests/distribution_inventory.py
+python3 packages/app/tests/distribution_build_contract.py
+python3 packages/app/tests/local_install.py
+bash packages/app/tests/packaged_presentation.sh
+bash packages/app/tests/packaged_diagram.sh
 #+end_src
 
 这些脚本验证发行清单哈希、文件布局、安装候选、=current= 指针、模块邻接安装与
@@ -165,18 +166,18 @@ cargo build -p composition_dual_components --example composition_dual_components
 #+end_src
 
 业务 lib 为 rlib；example 产物位于对应 profile 的 =examples/=，安装位置为 =modules/=。
-构建目标以 =app/distribution.json= 的 format 2 / =build_targets= 为准，发布 manifest 保持 format 1。
+构建目标以 =packages/app/distribution.json= 的 format 2 / =build_targets= 为准，发布 manifest 保持 format 1。
 
 ** 8. 命令行与迁移
 :PROPERTIES:
 :CUSTOM_ID: 命令行与迁移
 :END:
 #+begin_src sh
-python3 app/tests/document_formats_cli.py
-python3 app/tests/migration_cli.py
-python3 app/tests/dev_run.py
-python3 app/tests/model_catalog_discovery.py
-python3 app/tests/model_catalog_runtime.py
+python3 packages/app/tests/document_formats_cli.py
+python3 packages/app/tests/migration_cli.py
+python3 packages/app/tests/dev_run.py
+python3 packages/app/tests/model_catalog_discovery.py
+python3 packages/app/tests/model_catalog_runtime.py
 #+end_src
 
 这些脚本验证 =config=、=migrate=、=models=、=scripts/dev-run= 等命令的离线行为。

@@ -79,8 +79,8 @@ language-selected = Locale selected: { $language }
 #+begin_src sh
 cargo test -p magumu_i18n -p magumu_tui
 cargo test -p magumu --test localization_config --test localization_sources
-MAGUMU_BIN=/固定副本/magumu python3 app/tests/pty_localization.py
-MAGUMU_BIN=/固定副本/magumu python3 app/tests/pty_locale_interaction.py
+MAGUMU_BIN=/固定副本/magumu python3 packages/app/tests/pty_localization.py
+MAGUMU_BIN=/固定副本/magumu python3 packages/app/tests/pty_locale_interaction.py
 #+end_src
 
 =localization_requests= 经真实 Actor 冻结、受管模型组件和回环 HTTP，

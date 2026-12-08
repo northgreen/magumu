@@ -3,14 +3,14 @@
 :CUSTOM_ID: 运行时提示词与模型层
 :END:
 交互请求由公共运行规范、模型专属规则、项目与角色规则共同组成
-=context/prompts/runtime.md= 是内嵌公共规范，所有交互角色共用
+=packages/context/prompts/runtime.md= 是内嵌公共规范，所有交互角色共用
 摘要、Historian 等后台生成沿用各自任务规则
 
 ** 当前请求的信息
 :PROPERTIES:
 :CUSTOM_ID: 当前请求的信息
 :END:
-=context/prompts/runtime-context.md= 是统一内嵌数据模板，提供 UTC 日期、规范工作区、
+=packages/context/prompts/runtime-context.md= 是统一内嵌数据模板，提供 UTC 日期、规范工作区、
 工具描述使用指南、有效语言、真实远端模型 ID 和本次 Provider 名称槽位
 具名 =RuntimePrompt= 按一次扫描渲染，槽位值以 JSON 字符串编码，花括号与控制符保留为字面数据
 

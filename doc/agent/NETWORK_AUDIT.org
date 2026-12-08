@@ -24,7 +24,7 @@ SDK只交付解析后协议消息时为=None=。持久JSON分别编码为数字�
 旧记录中曾被写成零的SDK未知量无法可靠反推，读取时没有猜测性重写。
 嵌套组件类型由v1升至v2，引用该类型的契约指纹随之变化，组件客户端与宿主
 须一起编译；=network.audit/v1=服务方法名保持原样，旧指纹由绑定边缘拒绝。
-=run-controller/tests/audit_unknown.rs= 覆盖 null 往返和历史数字记录往返
+=packages/run-controller/tests/audit_unknown.rs= 覆盖 null 往返和历史数字记录往返
 
 ** 配置
 :PROPERTIES:
@@ -112,8 +112,8 @@ Esc关闭，窗口滚动继续使用全局快捷键与现有窗口视口
 :CUSTOM_ID: sdk复用api
 :END:
 应用 SDK 数据合同依赖 =magumu_session_api=，运行侧门面签名位于
-=run-controller/src/network_audit/=；中立审计 API 位于
-=model/src/network_audit/=，使用 =magumu_model::Result= 和 =AuditLink=。
+=packages/run-controller/src/network_audit/=；中立审计 API 位于
+=packages/model/src/network_audit/=，使用 =magumu_model::Result= 和 =AuditLink=。
 下例使用应用门面的业务类型；=perform_request= 代表集成方的受管传输操作。
 
 #+begin_src rust :rustdoc rust,ignore
@@ -178,7 +178,7 @@ Provider为逻辑request分配身份并递增attempt，失败后记录首事件�
 发现和语义协议缺少业务身份时保持None，不伪造Run；其HTTP仍有独立request身份
 
 中立模型通过 =magumu_model::Factory= 的显式审计客户端参数接入；
-传输实现留在 =model/src/transport/=，应用业务关联由外围桥转换
+传输实现留在 =packages/model/src/transport/=，应用业务关联由外围桥转换
 第三方Adapter、扩展或独立SDK自发IO无法由此组件强制拦截；TUI明确提示该边界
 MCP/OAuth提供公开接入API及内容策略，实际协议产品须在自身HTTP边缘调用
 本组件不提供OS级网络封锁，也不声称任意第三方网络均受强制审计

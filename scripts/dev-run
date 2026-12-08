@@ -12,9 +12,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT / "packages/app"))
 spec = importlib.util.spec_from_file_location(
-    "release_inventory", ROOT / "app/release_inventory.py"
+    "release_inventory", ROOT / "packages/app/release_inventory.py"
 )
 inventory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inventory)
@@ -75,7 +75,7 @@ def build(options, selected, target):
         return
     command = [
         sys.executable,
-        str(ROOT / "app/release_inventory.py"),
+        str(ROOT / "packages/app/release_inventory.py"),
         "build",
         "--root",
         str(ROOT),

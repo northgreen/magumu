@@ -128,7 +128,7 @@ HTTP 前返回明确错误；退避和执行过程保持可取消。
 :CUSTOM_ID: schema-与协议
 :END:
 =magumu config schema= 从同一 RetryRule/RetryPolicy 类型生成说明、默认值与示例。
-领域声明位于 =model/src/settings/=，会话合同投影归 =session-api=，Run 准入接线位于 =run-controller/src/model_bridge/=。
+领域声明位于 =packages/model/src/settings/=，会话合同投影归 =session-api=，Run 准入接线位于 =packages/run-controller/src/model_bridge/=。
 JSONLS 提供规则字段补全、中文悬浮、类型与范围诊断。
 Rust 正则有效性和跨字段退避关系由 =magumu config check --config 文件.json=
 及实际装配校验，编辑器的静态范围检查仅覆盖可表达的 Schema 约束。
@@ -147,8 +147,8 @@ RetryPolicy DTO 为 v4，RetryRule DTO 为 v2，分别承载可空次数和规�
 cargo test -p magumu_model
 cargo test -p magumu_run_controller --test providers --test knowledge_wiring
 cargo test -p magumu_run_controller --test http_errors --test summary_routing
-node app/tests/provider_retry_jsonls.mjs target/debug/magumu
-python3 app/tests/pty_model_error.py
+node packages/app/tests/provider_retry_jsonls.mjs target/debug/magumu
+python3 packages/app/tests/pty_model_error.py
 #+end_src
 
 网络验收只使用临时配置与回环 HTTP。测试核对真实请求次数、AND 排除、首条命中、

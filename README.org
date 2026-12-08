@@ -38,7 +38,7 @@ cargo run -p magumu -- --memory
 从示例配置开始，设置自己的 Provider、模型与凭据来源：
 
 #+begin_src sh
-cargo run -p magumu -- --config app/config.example.json
+cargo run -p magumu -- --config packages/app/config.example.json
 #+end_src
 
 Provider 定义连接、鉴权、超时与重试，模型定义身份、预算和模态。
@@ -70,7 +70,7 @@ t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/K
 =~/.local/state/magumu/logs/diagnostic.jsonl=，可由 XDG 状态目录覆盖。
 日志与业务历史分离并按大小轮转；使用
 ~--log-dir PATH --log-level debug~ 调整，~--no-log~ 关闭。
-详见[[file:app/README.md][应用指南]]的“运行诊断日志”一节。
+详见[[file:packages/app/README.md][应用指南]]的“运行诊断日志”一节。
 
 * 本地装配与 Schema
 
@@ -79,7 +79,7 @@ t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/K
 #+begin_src sh
 scripts/dev-run --list
 scripts/dev-run --all -- --memory
-scripts/dev-run --component mcp --profile dev -- --config app/config.example.json
+scripts/dev-run --component mcp --profile dev -- --config packages/app/config.example.json
 scripts/dev-run --all --no-build --profile release -- --memory
 #+end_src
 
@@ -93,9 +93,8 @@ scripts/dev-run --all --no-build --profile release -- --memory
 #+begin_src sh
 cargo run -p magumu -- config schema --out dist/schema/application.schema.json
 cargo run -p magumu -- config docs --out dist/reference
-cargo run -p magumu -- config check --config app/config.example.json
+cargo run -p magumu -- config check --config packages/app/config.example.json
 #+end_src
 
 导出和校验在本地完成。
 第三方配置、离线发布物与读取授权见[[file:doc/app/CONFIGURATION.org][配置指南]]。
-

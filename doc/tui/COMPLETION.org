@@ -98,7 +98,7 @@ Rust 示例与安全回归：=tests/argument_completion/extensions.rs=
 
 Lua 示例：=tests/argument_completion/fixtures/complete.lua=
 
-原生晚编译示例：=../app/tests/fixtures/component_module.rs=
+原生晚编译示例：=packages/app/tests/fixtures/component_module.rs=
 
 ** 调度与失效
 :PROPERTIES:
