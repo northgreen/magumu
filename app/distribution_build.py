@@ -1,8 +1,10 @@
 """发行构建规格 format 2：严格边界、Cargo 目标绑定及产物路径。"""
 
 import json
+import os
 import re
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 
 from distribution_freshness import BuildFreshness
@@ -248,6 +250,22 @@ def build_commands(specification, profile, metadata):
     return commands
 
 
+def unified_command(specification, profile, metadata):
+    """完整发行目标一次求解features，额外rlib限于已选包。"""
+    profile_directory(profile)
+    validate_metadata(specification, metadata)
+    targets = specification["build_targets"]
+    command = ["cargo", "build", "--profile", profile]
+    for package in dict.fromkeys(t["package"] for t in targets):
+        command += ["-p", package]
+    if any(t["kind"] == "lib" for t in targets):
+        command.append("--lib")
+    for target in targets:
+        if target["kind"] != "lib":
+            command += ["--" + target["kind"], target["name"]]
+    return command
+
+
 def profile_directory(profile):
     identifier(profile)
     return {"dev": "debug", "test": "debug", "bench": "release"}.get(
@@ -265,11 +283,37 @@ def artifact_path(specification, artifacts, name, kinds):
     return base / library_name(name)
 
 
-def build(root, profile, module_names=None):
+def run_build(command, root, locked, collect_artifacts):
+    """构建诊断始终可见；成功后返回本轮完整产物链。"""
+    if collect_artifacts:
+        command = [*command, "--message-format=json"]
+    options = {} if locked is None else {
+        "env": {**os.environ, "CARGO_TARGET_DIR": str(locked.target)},
+    }
+    result = subprocess.run(
+        command, cwd=root, check=not collect_artifacts,
+        **({"stdout": subprocess.PIPE, "text": True}
+           if collect_artifacts else {}), **options,
+    )
+    if not collect_artifacts:
+        return []
+    artifacts = []
+    for line in result.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact":
+            artifacts.append(message)
+        elif message.get("reason") == "compiler-message":
+            print(message["message"].get("rendered", ""), end="")
+    result.check_returncode()
+    return artifacts
+
+
+def build(root, profile, module_names=None, *, locked=None, unified=False,
+          collect_artifacts=False):
     """调用方持有共享构建锁；缓存身份变化时纠正入口时间戳。"""
     profile_directory(profile)
     specification = load_specification(root)
-    metadata = cargo_metadata(root)
+    metadata = locked.metadata if locked is not None else cargo_metadata(root)
     validate_metadata(specification, metadata)
     if module_names is not None:
         known = {m["name"] for m in specification["modules"]}
@@ -281,11 +325,29 @@ def build(root, profile, module_names=None):
             for t in specification["build_targets"]
             if t["kind"] == "bin" or t["name"] in module_names
         ]
-    commands = build_commands(specification, profile, metadata)
+    unified = unified or module_names is None or set(module_names) == {
+        m["name"] for m in load_specification(root)["modules"]
+    }
+    commands = (
+        [unified_command(specification, profile, metadata)] if unified
+        else build_commands(specification, profile, metadata)
+    )
     freshness = BuildFreshness(root, profile_directory(profile), metadata)
-    with freshness.lock():
+    if locked is not None:
+        if (
+            not locked.lock_held
+            or locked.root != freshness.root
+            or locked.marker != freshness.marker
+        ):
+            raise DistributionError("已持构建锁与当前工作区或profile不匹配")
+        freshness = locked
+    with nullcontext() if locked is not None else freshness.lock():
         for source in freshness.refresh_roots():
             source.touch()
+        artifacts = []
         for command in commands:
-            subprocess.run(command, cwd=root, check=True)
+            artifacts.extend(
+                run_build(command, root, locked, collect_artifacts)
+            )
         freshness.save()
+        return artifacts

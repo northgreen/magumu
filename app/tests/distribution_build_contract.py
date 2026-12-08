@@ -792,9 +792,7 @@ with state.lock():
                 (root / "modified.rs").write_text("new input")
                 marker = root / "target/.magumu-build-debug.json"
                 previous = marker.read_bytes()
-                run.side_effect = [None] * (
-                    len(build_commands(specification, "dev", metadata)) - 1
-                ) + [subprocess.CalledProcessError(17, ["cargo"])]
+                run.side_effect = subprocess.CalledProcessError(17, ["cargo"])
                 with self.assertRaises(subprocess.CalledProcessError):
                     build(root, "dev")
                 self.assertEqual(marker.read_bytes(), previous)

@@ -4,10 +4,15 @@ RELEASE ?=
 DESTINATION ?=
 MAGUMU_PROFILE ?= release
 PYTHON ?= python3
+DRY_RUN ?= 0
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 export PREFIX DESTDIR RELEASE DESTINATION MAGUMU_PROFILE
 
-.PHONY: install uninstall package check
+.PHONY: install uninstall package check dev sweep
+
+dev sweep:
+	@"$(PYTHON)" "$(ROOT)app/dev_maintenance.py" $@ \
+		$(if $(filter 1,$(DRY_RUN)),--dry-run,)
 
 install:
 	@set -eu; \

@@ -21,7 +21,8 @@ Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 每项仅含`package/kind/name`，kind为bin/lib/example。`distribution_build.py`
 按真实Cargo metadata校验包、目标及crate-type，拒绝未知字段、重复目标、
 缺失、歧义和种类错配；二进制唯一绑定bin，模块唯一绑定lib或example。
-同种类目标按metadata核对精确选择集合后合批构建，避免交叉选择额外目标。
+完整发行目标一次Cargo调用统一求解features；部分模块选择按同种类目标核对
+精确选择集合后合批构建，避免交叉选择额外目标。
 共享target按profile记录源码内容摘要和按本地包归属的产物状态。
 同工作区、共享输入及包集合一致时，仅刷新源码或本包产物变化的入口；
 外部依赖的产物变体交给Cargo核验。工作区切换或共享身份变化刷新全部入口。
@@ -29,6 +30,19 @@ Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 脚本构建按共享target/profile互斥；装配期间的直接Cargo调用须串行安排。
 真实缓存回归：`python3 app/tests/build_cache_runtime.py`，覆盖旧mtime回切、
 回拨时间戳修改、外部Cargo单包纠正、同路径源码恢复及热构建入口mtime保持。
+
+`make dev`与`make sweep`均调用`dev_maintenance.py`：持BuildFreshness锁构建
+完整dev binaries和全部官方模块，保护当前产物链的指纹atime，再预览、回收并
+重建复验。扫描通过临时metadata视图限定到debug，release位于扫描根之外；
+examples和incremental全部保留，旧测试可回收。`DRY_RUN=1`仍执行热身构建、
+保护atime及构建状态更新，旧产物保持原样。要求cargo-sweep 0.8.x；截至
+2026-12-08该系列已停止维护，项目接受此选择。
+默认CARGO_TARGET_DIR从Git common-dir定位主仓库根target，显式配置可覆盖。
+外层锁仅约束遵守脚本入口的操作，裸cargo clean/build/check/test须与整轮维护
+串行协调；起步前进程列表检查仅作辅助。维护失败以DevMaintenanceError报告。
+定向回归：`python3 app/tests/dev_sweep.py`与
+`python3 app/tests/dev_sweep_runtime.py`；后者使用隔离真实夹具验证保留与fresh。
+维护步骤见`doc/CONTRIBUTING.org`第6节。
 
 MCP、VCS和文档格式业务库为rlib，同包module.rs通过独立cdylib example
 导出magumu_mcp_module、magumu_vcs_module和magumu_document_formats_module。
