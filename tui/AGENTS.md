@@ -2,6 +2,12 @@
 
 ## 群窗口
 
+群表单在当前Tab中使用模态浮窗，主题底色复用command.surface与
+command.input，外围保留原页面并黯淡。关闭表单回收附属字段窗口，
+恢复有效旧焦点及原草稿。左侧提供会话与Agents页签；会话以类型化身份
+合并Agent和群组，列表焦点的/打开临时搜索，退出后保留最后选中身份。
+编辑区的/继续使用原斜杠命令入口。
+
 `groups/`拥有群列表、消息选择、独立编辑Buffer及群专用表单。
 `components/group_control.rs`提供受管导航，app仅解析/group并调用。
 群发送在首个await前冻结Window、Buffer、revision、群ID、正文、

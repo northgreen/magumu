@@ -92,33 +92,37 @@ pub(crate) struct Form {
 }
 impl Form {
     pub(super) fn lines(&self, ui: &Ui) -> Vec<String> {
+        let field = &self.fields[self.active];
         let mut lines = vec![
-            format!("状态：{}", ui.message),
-            "群表单 · Tab/ShiftTab切项 · Enter提交 · Esc取消".into(),
-            "↑↓移动 Space选择 · Ctrl+r刷新修订后重试 · 文字直接编辑".into(),
-            format!("提交修订 r{}", self.revision),
-        ];
-        let order = std::iter::once(self.active)
-            .chain((0..self.fields.len()).filter(|i| *i != self.active));
-        for index in order {
-            let field = &self.fields[index];
-            lines.push(format!(
-                "{} {}：{}",
-                if index == self.active { "▶" } else { " " },
+            format!(
+                "▶ {} · {}/{} · r{}",
                 field.label,
-                field.value()
-            ));
-            for (cursor, (id, label)) in field.choices.iter().enumerate() {
-                if index != self.active {
-                    continue;
-                }
+                self.active + 1,
+                self.fields.len(),
+                self.revision
+            ),
+            "Tab切项 Enter提交 Esc返回".into(),
+        ];
+        let visible = ui.group_form_rows(self.window).saturating_sub(3).max(1);
+        if field.choices.is_empty() {
+            lines.extend(
+                self.fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| *index != self.active)
+                    .take(visible)
+                    .map(|(_, field)| {
+                        format!("  {}：{}", field.label, field.value())
+                    }),
+            );
+        } else {
+            let start = field.cursor.saturating_sub(visible - 1);
+            for (cursor, (id, label)) in
+                field.choices.iter().enumerate().skip(start).take(visible)
+            {
                 lines.push(format!(
                     "  {} [{}] {} #{}",
-                    if index == self.active && cursor == field.cursor {
-                        "›"
-                    } else {
-                        " "
-                    },
+                    if cursor == field.cursor { "›" } else { " " },
                     if field.selected.contains(id) {
                         "✓"
                     } else {
@@ -128,7 +132,17 @@ impl Form {
                     id
                 ));
             }
+            lines.push(format!(
+                "↑↓ Space选择 · {}/{} · 已选{}",
+                field.cursor + 1,
+                field.choices.len(),
+                field.selected.len()
+            ));
         }
+        if !ui.message.is_empty() {
+            lines.push(format!("状态：{}", ui.message));
+        }
+        lines.push("Ctrl+r刷新修订 · 文字直接编辑".into());
         lines
     }
     pub(super) fn command(&self, ui: &Ui) -> Result<Command> {

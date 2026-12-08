@@ -173,8 +173,9 @@ impl Ui {
         if kind == BufferKind::Agents {
             // 按当前换行索引与视口定位真实条目，标题和空白处保持选择。
             if let Some(index) = self.agent_row_at(id, x, y) {
-                self.select_agent(index, true)?;
-                if window.focusable {
+                self.sidebar_select(index)?;
+                if window.focusable && self.desktop.active_member(id).is_some()
+                {
                     self.focus_window(id)?;
                 }
             }
@@ -280,7 +281,9 @@ impl Ui {
         if screen >= layout.count() {
             return None;
         }
-        let mut row = layout.logical_line(screen);
+        let mut row = layout
+            .logical_line(screen)
+            .checked_sub(buffer.content.lines.len())?;
         buffer.content.items.iter().position(|item| {
             let height = item.text.split('\n').count();
             if row < height {
@@ -313,12 +316,7 @@ impl Ui {
             let window = self.desktop.window(id).unwrap();
             let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
             if buffer.kind == BufferKind::Agents {
-                let index = window
-                    .viewport
-                    .selection
-                    .saturating_add_signed(delta as isize)
-                    .min(self.snapshot.agents.len().saturating_sub(1));
-                if let Err(error) = self.select_agent(index, true) {
+                if let Err(error) = self.sidebar_move(delta as isize) {
                     self.message = error.to_string();
                 }
                 return;

@@ -1,12 +1,46 @@
 //! 原生动作只处理语义操作，不解析物理按键
 use crate::{BufferKind, Ui, View, framework};
 use magumu_session_api::{Command, Error, Result};
+use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Done(Option<Box<Command>>),
     Submit(String),
     Complete,
     AcceptCandidate,
+}
+fn sidebar_action(
+    ui: &mut Ui,
+    id: &str,
+    args: &serde_json::Value,
+) -> Result<Outcome> {
+    if ui.focused_kind() != Some(BufferKind::Agents) {
+        return Err(Error::InvalidTransition("请先聚焦会话列表".into()));
+    }
+    match id {
+        "sidebar.search" => ui.sidebar.searching = true,
+        "sidebar.insert" => {
+            let text =
+                args.get("text").and_then(|v| v.as_str()).ok_or_else(|| {
+                    Error::InvalidTransition("缺少搜索文字".into())
+                })?;
+            ui.sidebar.query.push_str(text);
+        }
+        "sidebar.backspace" => {
+            if let Some((start, _)) =
+                ui.sidebar.query.grapheme_indices(true).next_back()
+            {
+                ui.sidebar.query.truncate(start);
+            }
+        }
+        "sidebar.exit" => ui.sidebar_search_exit()?,
+        "sidebar.open" => ui.sidebar_move(0)?,
+        _ => {
+            return Err(Error::InvalidTransition(format!("未知侧栏动作 {id}")));
+        }
+    }
+    ui.sidebar_refresh();
+    Ok(Outcome::Done(None))
 }
 #[test]
 fn action_outcome_keeps_large_commands_off_the_input_stack() {
@@ -17,6 +51,11 @@ pub(crate) fn descriptors()
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
+        "sidebar.search",
+        "sidebar.insert",
+        "sidebar.backspace",
+        "sidebar.exit",
+        "sidebar.open",
         "group.create",
         "group.open",
         "group.rename",
@@ -208,6 +247,15 @@ pub(crate) fn execute(
     args: &serde_json::Value,
 ) -> Result<Outcome> {
     validate(id, args)?;
+    if id.starts_with("sidebar.") {
+        return sidebar_action(ui, id, args);
+    }
+    if ui.focused_kind() == Some(BufferKind::Agents)
+        && matches!(id, "ui.buffer.next" | "ui.buffer.previous")
+    {
+        ui.sidebar_cycle();
+        return Ok(Outcome::Done(None));
+    }
     if id.starts_with("group.") {
         return ui.group_action(id);
     }
@@ -297,11 +345,13 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                     .is_some_and(|key| crate::keymap::parse_key(key).is_ok())
         }),
         "ui.tool.details" => tool_reference(args).is_ok(),
-        "edit.insert" | "palette.insert" | "buffers.insert"
-        | "keymap.insert" => args.as_object().is_some_and(|args| {
-            args.len() == 1
-                && args.get("text").is_some_and(|text| text.is_string())
-        }),
+        "sidebar.insert" | "edit.insert" | "palette.insert"
+        | "buffers.insert" | "keymap.insert" => {
+            args.as_object().is_some_and(|args| {
+                args.len() == 1
+                    && args.get("text").is_some_and(|text| text.is_string())
+            })
+        }
         "ui.scroll" => args.as_object().is_some_and(|args| {
             args.len() == 1
                 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
@@ -520,7 +570,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.select.up" | "ui.select.down" => {
             let direction = if id.ends_with("up") { -1 } else { 1 };
             match ui.focused_kind() {
-                Some(BufferKind::Agents) => ui.navigate_agent(direction),
+                Some(BufferKind::Agents) => ui.sidebar_move(direction)?,
                 Some(BufferKind::Tasks | BufferKind::Inbox) => {
                     ui.navigate(direction)
                 }

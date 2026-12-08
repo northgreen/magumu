@@ -1,6 +1,8 @@
 //! 群动作专属的字段装配，字段顺序与显示使用同一声明。
 use super::*;
 use magumu_session_api::collaboration::{DeliveryState, Mention};
+#[path = "form_overlay.rs"]
+mod form_overlay;
 impl Ui {
     fn agent_choices(&self) -> Vec<(Id, String)> {
         self.snapshot
@@ -235,24 +237,19 @@ impl Ui {
             }
             _ => 0,
         };
-        let tab = self.desktop.create_tab("群表单");
-        self.desktop.select_tab(tab).map_err(failure)?;
-        let summary = self
+        let tab = self
             .desktop
-            .create_buffer("群表单说明", AppBuffer::extension());
-        let window = self
-            .desktop
-            .add_tiled(tab, summary, true)
-            .map_err(failure)?;
+            .active_tab()
+            .ok_or_else(|| failure("请先打开工作区"))?;
+        self.save_cursor();
+        let summary =
+            self.desktop.create_buffer("群表单", AppBuffer::extension());
+        let window = self.open_group_overlay(tab, summary)?;
         let mut content = AppBuffer::extension();
         content.pane = Some(Default::default());
         content.pane.as_mut().unwrap().editor = fields[0].editor.clone();
         let buffer = self.desktop.create_buffer("当前字段", content);
-        let input = self
-            .desktop
-            .split(window, Axis::Vertical, SplitSize::Second(6))
-            .map_err(failure)?;
-        self.bind_window(input, buffer)?;
+        let input = self.open_group_field(tab, window, buffer)?;
         self.groups.pages.insert(summary, Page::Summary(buffer));
         self.groups.pages.insert(
             buffer,

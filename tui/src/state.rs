@@ -7,6 +7,8 @@ use crate::editor::Editor;
 use magumu_session_api::*;
 use std::collections::BTreeMap;
 
+#[path = "sidebar.rs"]
+pub(crate) mod sidebar;
 #[path = "task_controls.rs"]
 mod task_controls;
 
@@ -45,6 +47,7 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    pub(crate) sidebar: sidebar::Sidebar,
     pub(crate) groups: crate::groups::Groups,
     /// 四业务视图固定绑定的初始会话窗口；销毁后保留失效身份。
     pub(crate) default_view_window: Option<crate::framework::WindowId>,
@@ -581,6 +584,7 @@ impl Ui {
         let mut ui = Self::empty(snapshot);
         ui.commands = crate::commands::builtins();
         ui.initialize_workspace();
+        ui.sidebar_refresh();
         ui
     }
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
@@ -601,6 +605,7 @@ impl Ui {
         Self {
             viewport_changes: tokio::sync::watch::channel(0).0,
             groups: Default::default(),
+            sidebar: Default::default(),
             notifications: Default::default(),
             stop_press: None,
             localization: None,
@@ -814,6 +819,7 @@ impl Ui {
             }
         }
         let retired = std::mem::replace(&mut self.snapshot, snapshot);
+        self.sidebar_refresh();
         if retired.collaboration != self.snapshot.collaboration {
             self.refresh_groups();
         }

@@ -391,7 +391,12 @@ fn prepared_viewport(
                 let start = buffer.items[..view.selection]
                     .iter()
                     .map(|item| item.text.split('\n').count())
-                    .sum();
+                    .sum::<usize>()
+                    + if buffer.kind == BufferKind::Agents {
+                        buffer.lines.len()
+                    } else {
+                        0
+                    };
                 let count = buffer
                     .items
                     .get(view.selection)
@@ -541,8 +546,33 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
             frame.render_widget(Clear, placement.area);
         }
         render_window(frame, ui, placement.window, placement.area);
+        if let Some(surface) = ui.group_form_surface(placement.window) {
+            group_form_surface(frame, ui, placement.area, surface);
+        }
     }
     ui.render_notifications(frame);
+}
+
+// 在复制缓存之后替换默认底色，文字缓存与显式选中色继续复用。
+fn group_form_surface(frame: &mut Frame, ui: &Ui, area: Rect, surface: &str) {
+    let theme = theme(ui);
+    let Some(background) = theme.style(surface).bg else {
+        return;
+    };
+    let default = theme
+        .style("ui.surface")
+        .bg
+        .unwrap_or(ratatui::style::Color::Reset);
+    let area = area.intersection(frame.area());
+    let cells = frame.buffer_mut();
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            let cell = &mut cells[(x, y)];
+            if cell.bg == default || cell.bg == ratatui::style::Color::Reset {
+                cell.set_bg(background);
+            }
+        }
+    }
 }
 
 fn refresh_buffers(ui: &mut Ui) {
@@ -577,7 +607,11 @@ fn refresh_buffers(ui: &mut Ui) {
         buffer.content.lines = projection.lines;
         buffer.content.items = projection.items.into_iter().collect();
         buffer.content.pages = projection.pages;
-        buffer.revision = ui.snapshot.sequence;
+        buffer.revision = if kind == BufferKind::Agents {
+            ui.content_generation
+        } else {
+            ui.snapshot.sequence
+        };
     }
 }
 pub(crate) fn project_buffer(
@@ -898,7 +932,11 @@ pub(crate) fn document_lines(
         return std::borrow::Cow::Owned(lines);
     }
     if !content.items.is_empty() {
-        let mut lines = Vec::new();
+        let mut lines = if content.kind == BufferKind::Agents {
+            content.lines.clone()
+        } else {
+            Vec::new()
+        };
         for (index, item) in content.items.iter().enumerate() {
             let style = if index == selection {
                 item.style

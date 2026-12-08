@@ -187,18 +187,8 @@ impl Ui {
         let Some(Page::Form(form)) = self.group_page().cloned() else {
             return Ok(());
         };
-        let tab = self
-            .desktop
-            .active_tab()
-            .ok_or_else(|| failure("表单已关闭"))?;
-        let buffers: Vec<_> = self.groups.pages.iter().filter_map(|(id, page)|
-            (matches!(page, Page::Form(f) if f.window == form.window)
-                || matches!(page, Page::Summary(id2) if self.desktop.window(form.window)
-                    .is_some_and(|w| w.buffer == *id2))).then_some(*id)).collect();
-        self.desktop.close_tab(tab).map_err(failure)?;
-        for buffer in buffers {
-            self.desktop.release_buffer_views(buffer).map_err(failure)?;
-        }
+        self.close_group_overlay(form.window)?;
+        self.refresh_groups();
         if let Some((tab, window)) = form.return_focus
             && self.desktop.member(tab, window).is_some()
         {

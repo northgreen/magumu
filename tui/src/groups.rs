@@ -45,6 +45,14 @@ impl Ui {
         let window = self.desktop.window(self.desktop.focused()?)?;
         self.groups.pages.get(&window.buffer)
     }
+    /// 按群身份查找已有输入窗口，导航继续保留该 Buffer 的草稿。
+    pub(crate) fn group_composer_window(&self, group: Id) -> Option<WindowId> {
+        self.desktop.windows().find_map(|window| {
+            matches!(self.groups.pages.get(&window.buffer),
+                Some(Page::Composer(id)) if *id == group)
+            .then_some(window.id)
+        })
+    }
     pub(crate) fn group_list(&mut self, name: Option<&str>) -> Result<()> {
         let tab = self.desktop.create_tab("群列表");
         let buffer =

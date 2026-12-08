@@ -20,6 +20,13 @@ pub(crate) fn resolve(
         ui.input_state.reset();
         return Some(plan);
     }
+    if ui.focused_kind() == Some(BufferKind::Agents)
+        && ui.input_state.pending.is_empty()
+        && ui.input_state.hydra.is_none()
+        && let Some(plan) = sidebar_key(ui, key)
+    {
+        return Some(plan);
+    }
     let plan = resolve_context(ui, key);
     if plan
         .as_ref()
@@ -28,6 +35,30 @@ pub(crate) fn resolve(
         ui.stop_press = None;
     }
     plan
+}
+fn sidebar_key(ui: &Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    let action = match key.code {
+        KeyCode::Esc | KeyCode::Enter if ui.sidebar.searching => "sidebar.exit",
+        KeyCode::Backspace if ui.sidebar.searching => "sidebar.backspace",
+        KeyCode::Char(c) if ui.sidebar.searching => {
+            return Some((
+                "sidebar.insert".into(),
+                serde_json::json!({"text":c.to_string()}),
+            ));
+        }
+        KeyCode::Char('/') => "sidebar.search",
+        KeyCode::Left if !ui.sidebar.searching => "ui.buffer.previous",
+        KeyCode::Right if !ui.sidebar.searching => "ui.buffer.next",
+        KeyCode::Enter => "sidebar.open",
+        _ => return None,
+    };
+    Some((action.into(), serde_json::Value::Null))
 }
 pub(crate) fn safety(
     ui: &Ui,

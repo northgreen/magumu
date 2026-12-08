@@ -49,7 +49,7 @@ impl Ui {
             pane.completion.selected = w.viewport.selection;
         }
         match buffer.kind {
-            BufferKind::Agents => self.selected_agent = w.viewport.selection,
+            BufferKind::Agents => {}
             BufferKind::Tasks => self.selected_task = w.viewport.selection,
             BufferKind::Inbox => {
                 self.selected_interaction = w.viewport.selection
@@ -227,7 +227,15 @@ impl Ui {
             .map(|w| w.id)
             .collect::<Vec<_>>();
         for id in rails {
-            self.desktop.viewport_mut(id).unwrap().selection = index;
+            let target = crate::state::sidebar::Target::Agent(agent);
+            if let Some(index) = self
+                .sidebar
+                .targets(&self.snapshot)
+                .iter()
+                .position(|item| *item == target)
+            {
+                self.desktop.viewport_mut(id).unwrap().selection = index;
+            }
         }
         Ok(())
     }

@@ -287,48 +287,77 @@ pub(crate) fn build(
         },
         BufferKind::Header | BufferKind::Status => chrome::build(ui, kind),
         BufferKind::Agents => {
-            let items =
-                ui.snapshot
-                    .agents
-                    .values()
-                    .map(|a| {
-                        let failed = ui
-                            .snapshot
-                            .runs
-                            .values()
-                            .rev()
-                            .find(|r| r.agent == a.id)
-                            .is_some_and(|r| r.state == RunState::Failed);
-                        let state = if !a.enabled {
-                            "OFF"
-                        } else if a.current.is_some() {
-                            "RUN"
-                        } else if failed {
-                            "FAILED"
-                        } else {
-                            "IDLE"
+            let targets = ui.sidebar.targets(&ui.snapshot);
+            let items = targets
+                .iter()
+                .map(|target| {
+                    let crate::state::sidebar::Target::Agent(id) = target
+                    else {
+                        let crate::state::sidebar::Target::Group(id) = target
+                        else {
+                            unreachable!()
                         };
-                        let unread = ui.unread(a.id);
-                        ContentItem::new(safe(&format!(
-                            "{} {}\n{} · {}{}",
-                            a.id,
-                            a.name,
-                            a.role,
-                            state,
-                            if unread > 0 {
-                                format!(" +{unread}")
-                            } else {
-                                String::new()
-                            }
+                        let group = ui
+                            .snapshot
+                            .collaboration
+                            .groups
+                            .iter()
+                            .find(|group| group.id == *id)
+                            .unwrap();
+                        return ContentItem::new(safe(&format!(
+                            "群 {} · {}",
+                            group.id, group.name,
                         )))
-                        .style(Style::group(
-                            if failed { "diagnostic.error" } else { INK },
-                        ))
-                    })
-                    .collect();
+                        .style(Style::group(INK));
+                    };
+                    let a = &ui.snapshot.agents[id];
+                    let failed = ui
+                        .snapshot
+                        .runs
+                        .values()
+                        .rev()
+                        .find(|r| r.agent == a.id)
+                        .is_some_and(|r| r.state == RunState::Failed);
+                    let state = if !a.enabled {
+                        "OFF"
+                    } else if a.current.is_some() {
+                        "RUN"
+                    } else if failed {
+                        "FAILED"
+                    } else {
+                        "IDLE"
+                    };
+                    let unread = ui.unread(a.id);
+                    ContentItem::new(safe(&format!(
+                        "{} {}\n{} · {}{}",
+                        a.id,
+                        a.name,
+                        a.role,
+                        state,
+                        if unread > 0 {
+                            format!(" +{unread}")
+                        } else {
+                            String::new()
+                        }
+                    )))
+                    .style(Style::group(if failed {
+                        "diagnostic.error"
+                    } else {
+                        INK
+                    }))
+                })
+                .collect();
             Projection {
                 blocks: vec![],
-                lines: vec![],
+                lines: styled_text(&format!(
+                    "{}{}",
+                    ui.sidebar.heading(),
+                    if targets.is_empty() {
+                        "\n没有匹配的会话"
+                    } else {
+                        ""
+                    }
+                )),
                 items,
                 pages: vec![],
             }

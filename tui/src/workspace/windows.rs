@@ -194,6 +194,9 @@ impl Ui {
     }
     /// 关闭焦点视图及附属浮层并保留共享内容；无焦点返回InvalidTransition
     pub fn close_focused(&mut self) -> Result<()> {
+        if self.group_mode() == Some("group_form") {
+            return self.group_close_form();
+        }
         let id = self
             .desktop
             .focused()
