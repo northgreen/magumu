@@ -756,7 +756,7 @@ impl DesktopSession {
         if matches!(action, InputAction::Prepare { .. }) {
             self.sync_btw()?;
         }
-        let reply = match input.dispatch(action.clone()).await {
+        let mut reply = match input.dispatch(action.clone()).await {
             Err(composition_compat::Error::Core(
                 composition_core::Error::StaleActivation
                 | composition_core::Error::TargetChanged,
@@ -767,12 +767,26 @@ impl DesktopSession {
             }
             result => result.map_err(bridge)?,
         }?;
-        if let Some(Command::StartBtw { agent, .. }) = &reply.command {
-            self.btw
-                .borrow_mut()
-                .remember(&self.state.borrow().desktop, *agent);
-        }
+        self.route_btw_reply(&mut reply)?;
         Ok(reply)
+    }
+    fn route_btw_reply(&self, reply: &mut InputReply) -> Result<()> {
+        let Some(Command::StartBtw { agent, text }) = &reply.command else {
+            return Ok(());
+        };
+        let opening = text.trim().is_empty();
+        let mut state = self.state.borrow_mut();
+        let Ui {
+            desktop, snapshot, ..
+        } = &mut *state;
+        self.btw
+            .borrow_mut()
+            .request(desktop, snapshot, *agent, opening)
+            .map_err(|error| Error::InvalidTransition(error.to_string()))?;
+        if opening {
+            reply.command = None;
+        }
+        Ok(())
     }
     fn sync_btw(&self) -> Result<()> {
         let mut state = self.state.borrow_mut();
@@ -1011,11 +1025,12 @@ impl DesktopSession {
     }
     /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
     pub fn take_action_reply(&self) -> Option<InputReply> {
-        let reply = self.state.borrow_mut().pending_actions.pop_front()?;
-        if let Some(Command::StartBtw { agent, .. }) = &reply.command {
-            self.btw
+        let mut reply = self.state.borrow_mut().pending_actions.pop_front()?;
+        if let Err(error) = self.route_btw_reply(&mut reply) {
+            self.state
                 .borrow_mut()
-                .remember(&self.state.borrow().desktop, *agent);
+                .notify(crate::notifications::Level::Error, error.to_string());
+            reply.command = None;
         }
         Some(reply)
     }

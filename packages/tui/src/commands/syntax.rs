@@ -28,7 +28,7 @@ pub(super) fn builtin(name: &str) -> S {
     }
     let arguments = match name {
         "/interject" => vec![raw("用户正文")],
-        "/btw" => vec![raw("旁路问题")],
+        "/btw" => vec![raw("旁路问题").optional()],
         "/withdraw" => vec![
             A::required(
                 "ID",

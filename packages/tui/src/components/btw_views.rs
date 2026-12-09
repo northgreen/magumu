@@ -8,6 +8,7 @@ pub(super) struct Views {
     seen: BTreeSet<Id>,
     buffers: BTreeMap<Id, BufferId>,
     origins: BTreeMap<Id, (WindowId, BufferId)>,
+    drafts: BTreeMap<(Id, Id), BufferId>,
 }
 
 impl Views {
@@ -46,6 +47,49 @@ impl Views {
         if let Some(window) = origin {
             self.origins.insert(agent, (window.id, window.buffer));
         }
+    }
+
+    pub(super) fn request(
+        &mut self,
+        desktop: &mut Desktop<AppBuffer>,
+        snapshot: &Snapshot,
+        agent: Id,
+        opening: bool,
+    ) -> FrameworkResult<()> {
+        self.remember(desktop, agent);
+        let Some(owner) = snapshot.agents.get(&agent) else {
+            return Ok(());
+        };
+        if let Some(domain) = snapshot.subagents.values().find(|domain| {
+            domain.read_only
+                && domain.owner_agent == Some(agent)
+                && domain.owner_session == Some(owner.session)
+        }) {
+            if !self.buffers.get(&domain.agent.session).is_some_and(|id| {
+                desktop.windows().any(|window| window.buffer == *id)
+            }) {
+                self.seen.remove(&domain.agent.session);
+            }
+            return self.sync(desktop, snapshot);
+        }
+        if !opening {
+            return Ok(());
+        }
+        let key = (agent, owner.session);
+        if self.drafts.get(&key).is_some_and(|id| {
+            desktop.windows().any(|window| window.buffer == *id)
+        }) {
+            return Ok(());
+        }
+        let Some((origin, _)) = self.origins.get(&agent).copied() else {
+            return Ok(());
+        };
+        let buffer = open(desktop, origin, owner.session)?;
+        desktop.update_buffer(buffer, |content| {
+            content.lines = vec!["使用 /btw 问题 发起只读支线提问。".into()];
+        })?;
+        self.drafts.insert(key, buffer);
+        Ok(())
     }
 
     pub(super) fn sync(
@@ -96,7 +140,18 @@ impl Views {
                         .and_then(|id| desktop.tab(id))
                         .is_some_and(|tab| tab.members.contains_key(&window))
                 {
-                    let buffer = open(desktop, window, domain.agent.session)?;
+                    let draft = owner
+                        .zip(domain.owner_session)
+                        .and_then(|key| self.drafts.remove(&key))
+                        .filter(|id| desktop.buffer(*id).is_some());
+                    let buffer = match draft {
+                        Some(buffer) => {
+                            desktop.buffer_mut(buffer).unwrap().title =
+                                format!("BTW #{}", domain.agent.session);
+                            buffer
+                        }
+                        None => open(desktop, window, domain.agent.session)?,
+                    };
                     self.buffers.insert(domain.agent.session, buffer);
                 }
             }

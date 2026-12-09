@@ -188,6 +188,7 @@ YOLO 模式由独立 reviewer agent 调用 =task_review= 提交自动审查结�
 :PROPERTIES:
 :CUSTOM_ID: 主线运行中的只读提问
 :END:
+=/btw=打开右侧支线面板，并可重新打开已关闭的支线视图。
 =/btw 问题=为当前活动主Run创建快照隔离的只读支线，主线继续运行。
 支线可通过=btw.parent=读取绑定主线状态、后续信息并反馈；主上下文保持独立。
 父Run结束、取消或权限修订会回收支线，工具范围受只读ceiling约束。

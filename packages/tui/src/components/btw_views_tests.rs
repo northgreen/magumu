@@ -50,6 +50,25 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                 })
                 .await;
             assert!(reply.is_ok());
+            // 裸命令只开面板，保留主会话及原焦点。
+            let blank = || Command::StartBtw {
+                agent,
+                text: String::new(),
+            };
+            for _ in 0..2 {
+                desktop.state.borrow_mut().pending_actions.push_back(
+                    InputReply {
+                        command: Some(blank()),
+                        auto_assign: None,
+                        quitting: false,
+                    },
+                );
+                assert!(desktop.take_action_reply().unwrap().command.is_none());
+                let opened = desktop.inspect().await.unwrap();
+                assert_eq!(opened.windows.len(), before.windows.len() + 1);
+                assert_eq!(opened.focused, before.focused);
+                assert!(client.snapshot().await.unwrap().runs.is_empty());
+            }
             // 异步命令与直接输入共用真实待提交回执入口。
             let command = Command::StartBtw {
                 agent,
@@ -67,7 +86,7 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
             let reply = desktop.take_action_reply().unwrap();
             assert_eq!(
                 desktop.inspect().await.unwrap().windows.len(),
-                before.windows.len()
+                before.windows.len() + 1
             );
             let run = client.command(reply.command.unwrap()).await.unwrap();
             let snapshot = client.snapshot().await.unwrap();
@@ -160,6 +179,31 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                     .iter()
                     .any(|w| { w.id == window && w.buffer == buffer.id })
             );
+            // 全局关闭只释放Window；显式裸命令恢复同一个支线会话。
+            desktop
+                .state
+                .borrow_mut()
+                .desktop
+                .close_window(crate::framework::WindowId(window))
+                .unwrap();
+            desktop
+                .state
+                .borrow_mut()
+                .pending_actions
+                .push_back(InputReply {
+                    command: Some(blank()),
+                    auto_assign: None,
+                    quitting: false,
+                });
+            assert!(desktop.take_action_reply().unwrap().command.is_none());
+            let reopened = desktop.inspect().await.unwrap();
+            assert_eq!(reopened.windows.len(), pane.windows.len());
+            assert!(
+                reopened
+                    .buffers
+                    .iter()
+                    .any(|b| { b.title == format!("BTW #{branch_session}") })
+            );
             let close = desktop
                 .dispatch(InputAction::Invoke {
                     action: "ui.escape".into(),
@@ -211,4 +255,16 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
             app.shutdown().await.unwrap();
         })
         .await;
+}
+
+proptest::proptest! {
+    #[test]
+    fn optional_btw_question_accepts_unicode_raw_tail(
+        question in "[^\\p{Cc}]{0,120}",
+    ) {
+        let syntax = crate::commands::builtin_syntax("/btw").unwrap();
+        proptest::prop_assert!(syntax.parse("/btw").is_ok());
+        let input = format!("/btw {question}");
+        proptest::prop_assert!(syntax.parse(&input).is_ok());
+    }
 }
