@@ -974,6 +974,7 @@ fn panel(ui: &Ui, title: &str) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .title(safe(title))
+        .title_alignment(ratatui::layout::Alignment::Center)
         .style(theme(ui).style("ui.surface"))
         .border_style(theme(ui).style("ui.muted"))
 }
@@ -1022,6 +1023,28 @@ fn styled_text(text: &str) -> Vec<crate::scene::text::Line<'static>> {
 #[cfg(test)]
 mod stable_frame_tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+        #[test]
+        fn window_titles_are_centered(
+            title in "[a-z]{1,16}", width in 30u16..120,
+        ) {
+            let ui = Ui::new(Default::default());
+            let area = Rect::new(0, 0, width, 5);
+            let mut cells = ratatui::buffer::Buffer::empty(area);
+            ratatui::widgets::Widget::render(
+                panel(&ui, &title), area, &mut cells,
+            );
+            let row = (0..width).map(|x| cells[(x, 0)].symbol())
+                .collect::<String>();
+            let start = row.chars().position(|c| c.is_ascii_lowercase())
+                .expect("窗口标题应当可见");
+            prop_assert_eq!(start, (usize::from(width) - title.len()) / 2);
+        }
+    }
+
     #[test]
     fn cleaning_fast_path_preserves_exact_control_character_mapping() {
         for text in ["中文 clean \n\t", "", "\u{85}\u{1b}[31m正文\0", "👩‍💻"]
