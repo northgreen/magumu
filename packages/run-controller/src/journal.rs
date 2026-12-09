@@ -76,6 +76,7 @@ impl Journal {
                     .set_len(complete as u64)?;
             }
         }
+        crate::btw_persistence::remove(&mut snapshot, None);
         for task in snapshot.tasks.values_mut() {
             if matches!(task.state, TaskState::Queued | TaskState::Blocked) {
                 task.state = TaskState::Paused;
@@ -207,16 +208,12 @@ impl Journal {
         let compact = self.appended_records >= 2
             && file.metadata()?.len().saturating_sub(self.baseline_bytes)
                 >= growth_limit;
-        // core身份只在当前进程有效，不将组件epoch/句柄写入业务恢复记录
-        let persisted = (!snapshot.components.is_empty()).then(|| {
-            let mut persisted = snapshot.clone();
-            persisted.components.clear();
-            persisted
-        });
-        let snapshot = persisted.as_ref().unwrap_or(snapshot);
         if compact {
             return self.checkpoint(snapshot);
         }
+        // core 身份和 BTW 内容仅保留在当前进程。
+        let persisted = crate::btw_persistence::persistent(snapshot);
+        let snapshot = &persisted;
         let file = self.file.as_mut().expect("checked file journal");
         write_snapshot(&mut *file, snapshot)?;
         measure(snapshot.sequence, "sync_data", || Ok(file.sync_data()?))?;
@@ -228,6 +225,8 @@ impl Journal {
         Ok(())
     }
     fn checkpoint(&mut self, snapshot: &Snapshot) -> Result<()> {
+        let persisted = crate::btw_persistence::persistent(snapshot);
+        let snapshot = &persisted;
         let path = self.path.as_ref().expect("file journal");
         let temporary = path.with_extension("checkpoint.tmp");
         let mut options = OpenOptions::new();
@@ -282,6 +281,10 @@ fn measure<T>(
     }
     result
 }
+
+#[cfg(test)]
+#[path = "journal/btw_tests.rs"]
+mod btw_tests;
 
 #[cfg(test)]
 mod tests {

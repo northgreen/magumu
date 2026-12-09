@@ -247,7 +247,7 @@ where
                                 if let Some(command) = response.command {
         ui.input_notice(notifications::Level::Debug, "Request pending…".into());
                                     queue_command(
-                                        &mut pending, &bridge, &completed,
+                            &mut pending, &bridge, &completed, &ui,
                                         command, response.auto_assign,
                                     );
                                 }
@@ -453,10 +453,11 @@ where
                         }
                         while let Some(response) = ui.take_action_reply() {
                             if let Some(command) = response.command {
-                                queue_command(
-                                    &mut pending,
-                                    &bridge,
-                                    &completed,
+                queue_command(
+                    &mut pending,
+                    &bridge,
+                    &completed,
+                    &ui,
                                     command,
                                     response.auto_assign,
                                 );
@@ -549,6 +550,7 @@ where
                     &mut pending,
                     &bridge,
                     &completed,
+                    &ui,
                     command,
                     None,
                 ),
@@ -648,17 +650,37 @@ fn queue_command(
     completed: &tokio::sync::mpsc::Sender<
         Result<(magumu_session_api::Id, bool)>,
     >,
+    ui: &components::DesktopSession,
     command: Command,
     agent: Option<magumu_session_api::Id>,
 ) {
     let bridge = bridge.clone();
     let completed = completed.clone();
+    let submission = ui.take_btw_submission(&command);
+    let btw_command =
+        matches!(command, Command::StartBtw { .. } | Command::CloseBtw { .. });
+    let gate = ui.btw_command_gate();
+    let ui = ui.clone();
     while pending.try_join_next().is_some() {}
     pending.spawn_local(async move {
+        // 同所有者的重开等待旧支线清理；只有提交任务等待，UI继续收键。
+        let _btw = if btw_command {
+            Some(gate.lock().await)
+        } else {
+            None
+        };
         let withdrawn = matches!(command, Command::WithdrawInput { .. });
         let result = submit(&bridge, command, agent)
             .await
             .map(|id| (id, withdrawn));
+        if let (Some(submission), Ok((run, _))) = (submission, &result)
+            && let Some(run) = ui.confirm_btw_submission(submission, *run)
+        {
+            let closed = bridge.command(Command::CloseBtw { run }).await;
+            if let Err(error) = closed {
+                let _ = completed.send(Err(error)).await;
+            }
+        }
         let _ = completed.send(result).await;
     });
 }

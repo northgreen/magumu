@@ -118,11 +118,8 @@ impl Engine {
     }
 
     pub(crate) fn close_btw(&mut self, run: Id) -> Result<Id> {
-        let run = self
-            .snapshot
-            .run_sessions
-            .get(&run)
-            .and_then(|session| {
+        let Some(current) =
+            self.snapshot.run_sessions.get(&run).and_then(|session| {
                 self.snapshot
                     .subagents
                     .values()
@@ -131,7 +128,10 @@ impl Engine {
                     })
                     .map(|domain| domain.run)
             })
-            .ok_or_else(|| Error::Unknown("btw".into()))?;
+        else {
+            return Ok(run);
+        };
+        let run = current;
         if !self
             .snapshot
             .subagents
@@ -152,21 +152,16 @@ impl Engine {
 
     pub(crate) fn finish_btw(&mut self, run: Id) {
         if self.btw_closing.remove(&run) {
-            if let Some(domain) = self.snapshot.subagents.remove(&run) {
+            if let Some(domain) = self.snapshot.subagents.get(&run) {
                 self.instruction_releases.insert(domain.agent.session);
-                self.snapshot.sessions.remove(&domain.agent.session);
-                self.snapshot.internal_executions.remove(&domain.task);
-                let runs = self
-                    .snapshot
-                    .run_sessions
-                    .iter()
-                    .filter(|(_, session)| **session == domain.agent.session)
-                    .map(|(run, _)| *run)
-                    .collect::<Vec<_>>();
-                for run in runs {
-                    self.snapshot.runs.remove(&run);
-                    self.snapshot.run_sessions.remove(&run);
-                }
+                let session = domain.agent.session;
+                let agent = domain.agent.id;
+                self.historians.remove(&session);
+                self.auto_grants.retain(|(id, _), _| *id != agent);
+                crate::btw_persistence::remove(
+                    &mut self.snapshot,
+                    Some(session),
+                );
             }
             self.btw_pending.remove(&run);
             return;
@@ -185,12 +180,12 @@ impl Engine {
             .get_mut(&run)
             .and_then(|queue| queue.pop_front());
         if let Some(text) = next
-            && let Err(error) = self.resume_btw(run, text.clone())
+            && self.resume_btw(run, text.clone()).is_err()
         {
             self.btw_pending.entry(run).or_default().push_front(text);
             self.snapshot
                 .notices
-                .push(format!("btw 续问失败：{error:?}"));
+                .push("btw 续问失败，请重新打开旁路".into());
         }
     }
 

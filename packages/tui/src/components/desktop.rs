@@ -276,6 +276,7 @@ pub struct InputReply {
 #[derive(Clone)]
 pub struct DesktopSession {
     btw: Rc<RefCell<super::btw_views::Views>>,
+    btw_commands: Rc<tokio::sync::Mutex<()>>,
     terminal_changes: tokio::sync::watch::Sender<u64>,
     embedded: Rc<
         RefCell<
@@ -688,6 +689,7 @@ impl DesktopSession {
         let btw = super::btw_views::Views::new(&state.borrow().snapshot);
         Ok(Self {
             btw: Rc::new(RefCell::new(btw)),
+            btw_commands: Rc::new(tokio::sync::Mutex::new(())),
             terminal_changes: changes.clone(),
             embedded: Rc::new(RefCell::new(None)),
             changed,
@@ -767,10 +769,36 @@ impl DesktopSession {
             }
             result => result.map_err(bridge)?,
         }?;
+        self.reap_btw()?;
         self.route_btw_reply(&mut reply)?;
         Ok(reply)
     }
     fn route_btw_reply(&self, reply: &mut InputReply) -> Result<()> {
+        self.reap_btw()?;
+        // 先把旧支线的关闭交给受管提交队列，再提交同所有者的新问题。
+        if matches!(&reply.command, Some(Command::StartBtw { text, .. })
+            if !text.trim().is_empty())
+            && self.state.borrow().pending_actions.iter().any(|reply| {
+                matches!(reply.command, Some(Command::CloseBtw { .. }))
+            })
+        {
+            self.state
+                .borrow_mut()
+                .pending_actions
+                .push_back(InputReply {
+                    command: reply.command.take(),
+                    auto_assign: reply.auto_assign,
+                    quitting: false,
+                });
+            return Ok(());
+        }
+        if let Some(Command::CloseBtw { run }) = &reply.command {
+            return self
+                .btw
+                .borrow_mut()
+                .close(&mut self.state.borrow_mut().desktop, *run)
+                .map_err(|e| Error::InvalidTransition(e.to_string()));
+        }
         let Some(Command::StartBtw { agent, text }) = &reply.command else {
             return Ok(());
         };
@@ -789,6 +817,7 @@ impl DesktopSession {
         Ok(())
     }
     fn sync_btw(&self) -> Result<()> {
+        self.reap_btw()?;
         let mut state = self.state.borrow_mut();
         let Ui {
             desktop, snapshot, ..
@@ -797,6 +826,70 @@ impl DesktopSession {
             .borrow_mut()
             .sync(desktop, snapshot)
             .map_err(|error| Error::InvalidTransition(error.to_string()))
+    }
+    fn reap_btw(&self) -> Result<()> {
+        let runs = self
+            .btw
+            .borrow_mut()
+            .reap(&mut self.state.borrow_mut().desktop)
+            .map_err(|e| Error::InvalidTransition(e.to_string()))?;
+        for run in runs {
+            self.queue_btw_close(run);
+        }
+        Ok(())
+    }
+    fn queue_btw_close(&self, run: magumu_session_api::Id) {
+        self.state
+            .borrow_mut()
+            .pending_actions
+            .push_back(InputReply {
+                command: Some(Command::CloseBtw { run }),
+                auto_assign: None,
+                quitting: false,
+            });
+        self.terminal_changes
+            .send_modify(|v| *v = v.wrapping_add(1));
+    }
+    pub(crate) fn take_btw_submission(
+        &self,
+        command: &Command,
+    ) -> Option<super::btw_views::Submission> {
+        let Command::StartBtw { agent, .. } = command else {
+            return None;
+        };
+        self.btw.borrow_mut().take_submission(*agent)
+    }
+    pub(crate) fn btw_command_gate(&self) -> Rc<tokio::sync::Mutex<()>> {
+        self.btw_commands.clone()
+    }
+    pub(crate) fn confirm_btw_submission(
+        &self,
+        submission: super::btw_views::Submission,
+        run: magumu_session_api::Id,
+    ) -> Option<magumu_session_api::Id> {
+        if let Err(error) = self.reap_btw() {
+            self.state
+                .borrow_mut()
+                .notify(crate::notifications::Level::Error, error.to_string());
+        }
+        let owner_matches = self
+            .state
+            .borrow()
+            .snapshot
+            .agents
+            .get(&submission.owner.0)
+            .is_some_and(|agent| agent.session == submission.owner.1);
+        let close = if owner_matches {
+            self.btw.borrow_mut().confirmed(submission, run)
+        } else {
+            Some(run)
+        };
+        if let Err(error) = self.sync_btw() {
+            self.state
+                .borrow_mut()
+                .notify(crate::notifications::Level::Error, error.to_string());
+        }
+        close
     }
     pub(crate) fn is_quit_key(&self, key: KeyEvent) -> bool {
         crate::keys::safety(&self.state.borrow(), key)

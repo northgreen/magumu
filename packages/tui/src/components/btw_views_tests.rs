@@ -84,11 +84,15 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                     quitting: false,
                 });
             let reply = desktop.take_action_reply().unwrap();
+            let submission = desktop
+                .take_btw_submission(reply.command.as_ref().unwrap())
+                .unwrap();
             assert_eq!(
                 desktop.inspect().await.unwrap().windows.len(),
                 before.windows.len() + 1
             );
             let run = client.command(reply.command.unwrap()).await.unwrap();
+            assert!(desktop.confirm_btw_submission(submission, run).is_none());
             let snapshot = client.snapshot().await.unwrap();
             let branch_session = snapshot.subagents[&run].agent.session;
             let session = snapshot.agents[&agent].session;
@@ -179,13 +183,30 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                     .iter()
                     .any(|w| { w.id == window && w.buffer == buffer.id })
             );
-            // 全局关闭只释放Window；显式裸命令恢复同一个支线会话。
+            // 最后展示关闭即释放支线；裸命令打开新的空面板。
             desktop
                 .state
                 .borrow_mut()
                 .desktop
                 .close_window(crate::framework::WindowId(window))
                 .unwrap();
+            desktop.reap_btw().unwrap();
+            let close = desktop.take_action_reply().unwrap().command.unwrap();
+            assert!(matches!(close, Command::CloseBtw { run: id }
+                if id == repeated));
+            client.command(close).await.unwrap();
+            desktop
+                .apply_prepared_snapshot(snapshot.clone())
+                .await
+                .unwrap();
+            assert!(
+                desktop
+                    .state
+                    .borrow()
+                    .desktop
+                    .buffer(crate::framework::BufferId(buffer.id))
+                    .is_none()
+            );
             desktop
                 .state
                 .borrow_mut()
@@ -202,21 +223,27 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
                 reopened
                     .buffers
                     .iter()
-                    .any(|b| { b.title == format!("BTW #{branch_session}") })
+                    .all(|b| b.title != format!("BTW #{branch_session}"))
             );
-            let close = desktop
-                .dispatch(InputAction::Invoke {
-                    action: "ui.escape".into(),
-                    args: serde_json::Value::Null,
-                })
-                .await
-                .unwrap()
-                .command
+            let new_buffer = desktop
+                .state
+                .borrow()
+                .desktop
+                .buffers()
+                .find(|b| b.title.starts_with("BTW #"))
+                .map(|b| b.id)
                 .unwrap();
             assert!(
-                matches!(close, Command::CloseBtw { run: id } if id == repeated)
+                !desktop
+                    .state
+                    .borrow()
+                    .desktop
+                    .buffer(new_buffer)
+                    .unwrap()
+                    .content
+                    .text()
+                    .contains("Explain this session")
             );
-            client.command(close).await.unwrap();
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
                     let snapshot = client.snapshot().await.unwrap();
@@ -232,7 +259,7 @@ async fn confirmed_idle_btw_opens_right_and_closed_view_stays_closed() {
             .unwrap();
             assert_eq!(
                 desktop.inspect().await.unwrap().windows.len(),
-                before.windows.len()
+                before.windows.len() + 1
             );
             assert!(
                 desktop

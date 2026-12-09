@@ -3,6 +3,7 @@
 extern crate self as magumu_run_controller;
 mod approval;
 mod btw;
+mod btw_persistence;
 mod btw_snapshot;
 pub mod capability;
 mod checkpoint;

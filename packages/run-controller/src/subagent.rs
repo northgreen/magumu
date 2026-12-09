@@ -538,6 +538,7 @@ impl Engine {
             .values()
             .find(|domain| {
                 domain.read_only
+                    && !self.btw_closing.contains(&domain.run)
                     && domain.owner_agent == Some(agent)
                     && domain.owner_session == Some(session)
             })
