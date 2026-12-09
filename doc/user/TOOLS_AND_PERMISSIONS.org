@@ -1,0 +1,205 @@
+* 工具、权限审批与网络审计
+:PROPERTIES:
+:CUSTOM_ID: 工具权限审批与网络审计
+:END:
+
+- *读者*：希望了解 Magumu 内置工具、配置角色权限与自动审批规则，或需要排查模型网络请求的最终用户。
+- *前置知识*：了解 Magumu 的基本启动方式、配置文件（=config.jsonc= / =config.json=）位置，以及 TUI 中的斜杠命令输入方式。
+- *读完能做什么*：查看工具详情与原始调用记录、配置角色工具白名单与字段级权限规则、使用 =/yolo= 与 =/approve= 管理自动批准、在收件箱处理交互式授权，以及开启和导出受管网络审计记录。
+
+** 内置工具一览与详情查看
+:PROPERTIES:
+:CUSTOM_ID: 内置工具一览与详情查看
+:END:
+
+Magumu 内置一组覆盖文件操作、进程执行与历史检索的基础工具，供已授权的角色在任务中调用：
+
+| 工具名         | 能力类别 | 主要用途                                                         |
+|----------------+----------+------------------------------------------------------------------|
+| =fs.read=      | Read     | 按行号或游标分页读取工作区文件内容，也支持读取图片并返回附件引用 |
+| =fs.list=      | Read     | 列出工作区目录条目                                               |
+| =fs.search=    | Read     | 按字面语义在工作区中搜索文本，返回路径、行号与上下文             |
+| =fs.patch=     | Write    | 按指定上下文与替换内容修改工作区文件                             |
+| =process.exec= | Execute  | 在受控工作区与参数边界内执行外部程序                             |
+| =history.read= | Read     | 按执行记录或消息范围分页恢复历史对话与工具输出                   |
+
+工具执行后，对话流中默认以 *Compact（紧凑）* 视图折叠展示较长的输出内容，并按工具类型高亮关键信息（例如 =fs.read= 显示行号与语法高亮，=fs.patch= 显示补丁差异，=process.exec= 分栏展示程序、参数、退出码与输出）。
+
+需要查看完整参数或原始返回结果时，可按以下方式打开 *Detail（详情）* 视图：
+
+1. 在对话流中选中目标工具卡片（未选中卡片时默认定位当前 Agent 最近一次工具调用）。
+2. 按 =F5= 打开工具详情页，查看完整的参数、格式化输出、错误分类以及末尾附加的原始 JSON 记录。
+3. 再次关闭详情页即可返回对话流；折叠或展开展示不会修改工具的原始执行记录。
+
+** 角色权限与统一策略
+:PROPERTIES:
+:CUSTOM_ID: 角色权限与统一策略
+:END:
+
+每次工具调用都会经过统一的权限检查，由以下三个维度共同决定最终是否放行：
+
+1. *工具可见性（=tools= 与 =capabilities=）*：决定模型能看到并调用哪些工具。角色配置中可通过 =tools= 列出精确工具名（如 =["fs.read", "fs.patch"]=），也可通过 =capabilities= 引入能力组（如 =["builtin.read"]=）。
+2. *角色权限位（=write=、=execute=、=manage=、=confirm_write=）*：决定该角色的能力上限。即使白名单中包含了写入或执行类工具，若对应权限位为 =false=，调用仍会被直接拒绝；=confirm_write= 控制写入操作在无其他规则覆盖时是否需要人工确认。
+3. *字段级权限策略（=permissions=）*：根据调用参数或上下文元数据决定允许（=allow=）、拒绝（=deny=）或按条件放行/拒绝（=conditional_allow= / =conditional_deny=）。
+
+*** 在配置中声明角色与权限规则
+
+以下配置示例定义了一个名为 =scoped-writer= 的角色：允许读取和修改文件，但禁止向路径包含 =/secrets/= 的目标写入，其余写入操作仍需人工确认：
+
+#+begin_src jsonc
+{
+  "roles": [
+    {
+      "name": "scoped-writer",
+      "system_prompt": "检查并修改获准的项目文件",
+      "tools": ["fs.read", "fs.patch"],
+      "capabilities": [],
+      "write": true,
+      "execute": false,
+      "manage": false,
+      "confirm_write": true,
+      "permissions": [
+        {
+          "id": "protect-secrets",
+          "tool": "fs.patch",
+          "effect": "conditional_deny",
+          "condition": {
+            "kind": "all",
+            "fields": [
+              {
+                "path": ["arguments", "path"],
+                "normalize_path": true,
+                "test": { "op": "regex", "value": "[/]secrets[/]" }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+#+end_src
+
+除角色内的 =permissions= 外，也可在配置文件根级别声明全局 =permissions= 数组。系统按 *agent 运行时状态 → workspace 运行时状态 → role 规则 → 全局配置 =permissions= → 工具默认策略* 的顺序查找，采用第一个命中的范围；同一范围内若同时命中拒绝与允许规则，拒绝优先。
+
+*** 使用 =/permission= 查询、解释与替换策略
+
+在 TUI 中可以直接通过 =/permission= 命令查看当前生效的字段策略或临时替换运行时规则（范围参数 =--workspace= 或 =--agent ID= 放在操作之前，省略时默认作用于当前 Agent）：
+
+#+begin_src text
+/permission list
+/permission explain
+/permission set [{"id":"deny-write","tool":"fs.patch","effect":"deny"}]
+/permission --workspace clear
+#+end_src
+
+- =/permission list=：列出当前范围内的字段级规则。
+- =/permission explain=：显示最近 20 条脱敏后的权限检查记录，包含命中的规则 ID、修订号与来源范围，便于排查某次调用为何被放行或拒绝。
+- =/permission set <JSON数组>=：用新的规则列表整体替换指定范围内的运行时字段规则。
+- =/permission clear=：清空指定范围内的运行时字段规则（配置文件中的静态规则与角色权限位仍保持不变）。
+
+** 自动批准与交互审批
+:PROPERTIES:
+:CUSTOM_ID: 自动批准与交互审批
+:END:
+
+当工具调用未命中明确的 =allow= 或 =deny= 规则、且属于需要人工确认的操作（如 =Write=、=Execute= 或 =Manage=）时，系统会挂起该次调用并等待用户审批。
+
+*** 交互式审批：收件箱与快捷键
+
+待处理的授权请求会出现在收件箱中，状态栏也会给出提示：
+
+- 按 =Alt+3= 切换到收件箱视图（或按 =m= 打开模态收件箱），选中待处理的授权请求后：
+  - 按 =y= 批准本次调用。
+  - 按 =n= 拒绝本次调用。
+- 也可以在输入栏直接使用 =/answer ID TEXT= 回复指定请求（例如 =/answer 12 yes= 或输入具体回答文本），=ID= 为收件箱中显示的请求编号。
+
+普通人工批准仅对当次调用有效，不会为后续同类操作自动放行。
+
+*** 使用 =/yolo= 开启或关闭自动批准
+
+=/yolo= 用于快速开关自动批准模式，替代人工确认步骤（范围参数放在 =on= / =off= / =status= 之后）：
+
+#+begin_src text
+/yolo on
+/yolo off
+/yolo status
+/yolo on --agent 2
+/yolo on --workspace
+/yolo off --workspace
+#+end_src
+
+- =/yolo on=：为当前 Agent 开启自动批准。
+- =/yolo on --workspace=：为当前工作区的所有 Agent 开启默认自动批准，并重置已有 Agent 的局部开关；之后仍可对单个 Agent 单独调整。
+- 明确拒绝（=deny= / =conditional_deny=）与角色权限位边界（如 =write: false=）始终优先于 =/yolo=，开启自动批准后这些限制依然生效。
+
+*** 使用 =/approve= 管理正则自动批准规则
+
+如果只想对特定工具和参数模式放行，可以使用 =/approve= 添加基于紧凑 JSON 参数的正则规则（范围参数放在子命令之前）：
+
+#+begin_src text
+/approve add fs.patch "path":"notes/[a-z0-9_-]+\.md"
+/approve list
+/approve remove 123
+/approve clear
+/approve --workspace add process.exec ^\{"args":\["--version"\],"program":"cargo"\}$
+/approve --workspace list
+/approve --agent 2 clear
+#+end_src
+
+使用正则规则时需注意以下细节：
+
+- 正则匹配的是工具调用参数的紧凑 JSON 字符串（对象键按字母排序，字符串保留 JSON 转义），匹配任意子串即放行；需要整串匹配时请显式加上 =^= 与 =$=。
+- 正则表达式尾部按原文读取，不要在最外层加 shell 引号，也不要使用 =/regex/= 分隔符。
+- 规则会随会话历史恢复并在状态栏显示生效数量；关闭 =/yolo= 不会删除已添加的 =/approve= 规则，需要清理时请执行 =/approve clear= 或 =/approve --workspace clear=。
+
+** 网络审计
+:PROPERTIES:
+:CUSTOM_ID: 网络审计
+:END:
+
+Magumu 会在受管模型传输与 MCP/OAuth 等请求边缘记录脱敏的生命周期审计元数据，默认保存在用户状态目录的 =network-audit/= 下（独立于诊断日志，即使启动时使用 =--no-log= 仍保留审计记录）。
+
+*** 在配置中设置 =network_audit=
+
+默认情况下，审计以 =best_effort= 模式保存最多 1024 条元数据记录（保留 24 小时），且默认关闭请求/响应正文采集。如需在严格模式或排错时采集正文，可在配置文件根部添加 =network_audit=：
+
+#+begin_src jsonc
+{
+  "network_audit": {
+    "mode": "required",
+    "max_records": 1024,
+    "retention_ms": 86400000,
+    "capture": {
+      "enabled": true,
+      "mode": "body",
+      "purposes": ["chat", "responses"],
+      "max_bytes": 65536,
+      "max_total_bytes": 8388608
+    }
+  }
+}
+#+end_src
+
+关键字段说明：
+
+- =mode=：可选 =best_effort=（默认，审计写入失败时继续发送请求并记录缺口）或 =required=（开始记录保存失败时直接拒绝发送请求）。
+- =max_records=：保留记录条数上限，范围为 =1..4096=。
+- =retention_ms=：记录保留时间（毫秒），范围为 =1..604800000=。
+- =capture.enabled=：是否采集请求/响应内容，默认 =false=。开启时必须通过 =purposes= 显式指定采集用途（支持 =chat=、=responses=、=discovery=、=embedding=、=rerank=、=mcp=、=oauth=）。
+- =capture.mode=：可选 =structure=（遮盖全部字符串，仅保留字段结构）或 =body=（保留脱敏后的文本内容与工具参数）。凭据字段、=Authorization=、=Cookie=、OAuth token 与已登记密钥在写入前会自动脱敏。
+
+*** 使用 =/inspect network= 查看与导出记录
+
+在 TUI 中可通过以下命令只读查看或脱敏导出审计记录（不会触发额外的网络请求）：
+
+#+begin_src text
+/inspect network
+/inspect network list 100
+/inspect network body 42 0
+/inspect network export 42 /tmp/request-42.jsonl
+#+end_src
+
+- =/inspect network= / =/inspect network list [after]=：列出最近的受管网络请求摘要（如请求 ID、状态、耗时与字节数）；传入 =after= 可从指定序号之后分页查看。
+- =/inspect network body <request> [part]=：在启用 =capture= 后，分页读取指定请求 ID 的脱敏正文块（=part= 默认为 =0=）。
+- =/inspect network export <request> <destination>=：将指定请求的脱敏记录与正文块以 JSONL 格式导出到目标路径（仅新建文件并设为 =0600= 权限，拒绝覆盖已有文件）。

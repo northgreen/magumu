@@ -1,0 +1,215 @@
+* 配置与命令行管理
+:PROPERTIES:
+:CUSTOM_ID: 配置与命令行管理
+:END:
+
+- *读者*：需要管理多环境配置、使用命令行批处理或排查配置校验错误的 Magumu 用户。
+- *前置知识*：已完成 [[file:GETTING_STARTED.org][快速开始]]，了解基本的 JSON/JSONC 语法与环境变量用法。
+- *读完能做什么*：掌握配置文件的存放位置、分层合并优先级与严格校验规则，熟练使用常用启动参数与 =config= / =modules= 子命令，并正确配置模型凭据与并发预算。
+
+** 配置文件位置与优先级
+:PROPERTIES:
+:CUSTOM_ID: 配置文件位置与优先级
+:END:
+
+Magumu 将*配置*、*会话状态*与*缓存*存放在三个独立目录中，各平台默认路径如下：
+
+| 平台 | 配置目录 | 状态目录（会话与日志） | 缓存目录 |
+|------+----------+------------------------+----------|
+| Linux / 其他 Unix | =$XDG_CONFIG_HOME/magumu=（默认 =~/.config/magumu=） | =$XDG_STATE_HOME/magumu=（默认 =~/.local/state/magumu=） | =$XDG_CACHE_HOME/magumu=（默认 =~/.cache/magumu=） |
+| macOS | =~/Library/Application Support/magumu= | 配置目录下的 =state/= | =~/Library/Caches/magumu= |
+| Windows | Roaming AppData 下的 =magumu= | Local AppData 下的 =magumu/state= | Local AppData 下的 =magumu/cache= |
+
+*** 加载顺序与覆盖方式
+:PROPERTIES:
+:CUSTOM_ID: 加载顺序与覆盖方式
+:END:
+
+Magumu 在启动时读取并冻结一次配置快照，运行期间保持该快照不变；修改磁盘上的配置文件后，将在下次启动时生效。
+
+*自动模式*按以下顺序从低到高合并：
+1. 内置离线默认值
+2. 用户配置目录下的 =config.jsonc= 或 =config.json=
+3. 已信任项目根目录下的 =.magumu/config.jsonc= 或 =.magumu/config.json=（仅当项目通过信任审查或指定 =--trust-project= 时加载）
+4. 本次命令行启动参数（如 =--workspace=、=--journal=、=--keys=、=--model= 等）
+
+*显式指定配置文件*：
+- 通过 =--config FILE= 或环境变量 =MAGUMU_CONFIG= 指定配置文件时（=--config= 优先于 =MAGUMU_CONFIG=），该文件将作为*唯一*外部配置文件加载，不再混入用户级或项目级的自动配置文件。
+- 显式指定的文件不存在或损坏会直接终止启动；自动模式下的配置文件缺失时可跳过，但若文件存在且损坏同样会终止启动。
+- 命令行中传递的相对路径（如 =--config= 与 =--keys=）按启动时的工作目录解析；配置文件内部的相对路径（如 =roles[].system_prompt_file= 或 =components[].path=）按该配置文件所在目录解析。
+
+*** JSONC 语法与严格校验规则
+:PROPERTIES:
+:CUSTOM_ID: jsonc-语法与严格校验规则
+:END:
+
+用户配置文件与快捷键文件（=keys.jsonc= / =keys.json=）均支持标准 JSONC 语法：
+- 支持 =//= 单行注释与 =/* ... */= 块注释（字符串字面量内的注释符号保持原文）
+- 支持对象与数组末尾的尾随逗号
+
+同时，Magumu 执行严格的配置文件校验：
+- *无版本格式*：配置文件根级禁止出现 =version= 字段（如存在会直接报错提示删除）。
+- *文件名无歧义*：在同一配置目录中，=config.jsonc= 与 =config.json= 只能保留其中一个，同时存在两个文件会报歧义错误（快捷键文件 =keys.jsonc= 与 =keys.json= 同理）。使用 =--config= 或 =--keys= 可显式指定具体文件。
+- *拒绝未知字段与重复键*：所有固定结构拒绝未知字段，所有 JSON 对象均拒绝重复键。
+- *显式 =null= 受限*：=null= 仅允许用于明确支持可空的字段（例如 =max_steps: null= 表示无限步数，=compression_timeout_ms: null= 表示无限等待），不可用于表示“继承”或“删除”。
+- *合并规则*：分层合并时，*对象递归合并，数组整体替换*。例如项目级配置若声明了 =roles= 数组，会完整替换用户级的 =roles= 列表（而空数组 =roles: []= 会因违反“至少包含一个角色”的约束被拒绝）。
+
+** 常用 CLI 启动参数与子命令全览
+:PROPERTIES:
+:CUSTOM_ID: 常用-cli-启动参数与子命令全览
+:END:
+
+*** 启动参数
+:PROPERTIES:
+:CUSTOM_ID: 启动参数
+:END:
+
+| 参数 | 说明 |
+|------+------|
+| =--config FILE= | 显式指定唯一配置文件路径（优先级高于 =MAGUMU_CONFIG=） |
+| =--workspace PATH= | 指定工作区目录（默认为当前工作目录） |
+| =--model PROVIDER/MODEL= | 本次启动默认使用的模型（不修改配置文件，仅作用于新建会话） |
+| =--memory= | 启用内存模式，不将对话历史写入磁盘（日志仍保留） |
+| =--journal PATH= | 显式指定或恢复特定路径的会话历史文件（与 =--memory= 互斥） |
+| =--keys FILE= | 显式指定快捷键配置文件路径（默认读取配置目录的 =keys.jsonc= 或 =keys.json=） |
+| =--headless= | 无界面批处理模式，执行后退出 |
+| =--prompt TEXT= | 指定初始提示词（常与 =--headless= 配合使用，默认为 ="Inspect this workspace"=） |
+| =--log-dir PATH= | 指定日志输出目录（默认位于用户状态目录） |
+| =--log-level LEVEL= | 设置日志级别（默认 =info=，也可通过环境变量 =MAGUMU_LOG= 设置） |
+| =--no-log= | 关闭日志落盘（与 =--log-dir= 互斥） |
+| =--trust-project= | 本次启动信任项目来源（与 =--restrict-project= 互斥） |
+| =--restrict-project= | 撤销当前 worktree 的持久信任并以受限状态启动 |
+| =--review-project= | 强制重新弹出项目信任审查 |
+| =--config-sources= | 打印当前生效的配置来源路径后直接退出 |
+| =--instruction-sources= | 打印当前生效的指令文件来源（如 =AGENTS.md=）后直接退出 |
+
+无界面批处理示例：
+
+#+begin_src sh
+magumu --headless --workspace /path/to/repo --trust-project \
+  --model local/default --prompt "检查 src/main.rs 中的错误处理"
+#+end_src
+
+*** 配置与模块子命令
+:PROPERTIES:
+:CUSTOM_ID: 配置与模块子命令
+:END:
+
+Subcommands 在不启动完整交互界面的情况下运行，适合日常检查、生成编辑器智能提示或集成到自动化脚本中：
+
+1. *校验配置文件（=config check=）*：
+   #+begin_src sh
+   magumu config check --config ./config.jsonc
+   # 单独校验快捷键文件
+   magumu config check --component keymap --config ./keys.jsonc
+   #+end_src
+
+2. *导出 JSON Schema（=config schema=）*：
+   可将完整配置 Schema 导出到本地文件，并在配置文件顶部通过 ="$schema": "./schema/application.schema.json"= 获得编辑器的字段补全与提示：
+   #+begin_src sh
+   magumu config schema --out ./application.schema.json
+   # 仅导出指定组件（如 agent）的 Schema
+   magumu config schema --component agent --out ./agent.schema.json
+   #+end_src
+
+3. *导出配置说明文档（=config docs=）*：
+   从同一 Schema 声明导出中文参考文档：
+   #+begin_src sh
+   magumu config docs --out ./reference
+   magumu config docs --component agent --out ./reference
+   #+end_src
+
+4. *发现与校验发行模块（=modules list= / =modules verify=）*：
+   查看或校验宿主可执行文件邻接目录中的模块清单（输出为 JSON）：
+   #+begin_src sh
+   magumu modules list
+   magumu modules verify
+   #+end_src
+
+5. *模型目录管理（=config models=）*：
+   从本机 Pi 安装导入离线模型目录并查看：
+   #+begin_src sh
+   magumu config models import-pi --out ./models/pi.catalog.json
+   magumu config models list --source ./models/pi.catalog.json
+   magumu config models show openai/gpt-4.1 --source ./models/pi.catalog.json
+   #+end_src
+
+** 凭据配置方式
+:PROPERTIES:
+:CUSTOM_ID: 凭据配置方式
+:END:
+
+在 =providers[]= 中，每个 Provider 通过 =api_key_env= 或 =api_key= 指定鉴权凭据。这两个字段互斥：
+- *省略两字段或设为 =null=*：允许匿名 HTTP 请求（适用于无鉴权的本地模型服务）。
+- *仅在首次发起真实 HTTP 请求时读取*：执行 =config check=、启动界面或查询配置来源时不会读取环境变量，也不会执行凭据命令。成功获取的值会在当前进程内存中缓存，并在重启后重新获取。
+
+三种凭据配置方式如下（完整示例见 =packages/app/config.credentials.example.json=）：
+
+#+begin_src jsonc
+{
+  "providers": [
+    // 方式 1：环境变量引用（推荐用于常规本地或 CI 环境）
+    {
+      "name": "env-provider",
+      "adapter": "openai-chat-completions",
+      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "api_key_env": "MAGUMU_API_KEY",
+      "models": [{"name": "local", "model": "local", "context_length": 8192}]
+    },
+    // 方式 2：直接字符串（1..16384 字节可见 ASCII）
+    {
+      "name": "literal-provider",
+      "adapter": "openai-chat-completions",
+      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "api_key": "sk-your-api-key",
+      "models": [{"name": "local", "model": "local", "context_length": 8192}]
+    },
+    // 方式 3：可信命令行来源（直接以参数数组执行，不经由 shell 展开）
+    {
+      "name": "command-provider",
+      "adapter": "openai-responses",
+      "endpoint": "http://127.0.0.1:8080/v1/responses",
+      "api_key": {
+        "argv": ["secret-tool", "lookup", "service", "magumu"],
+        "timeout_ms": 10000
+      },
+      "models": [{"name": "local", "model": "local", "context_length": 8192}]
+    }
+  ]
+}
+#+end_src
+
+命令行凭据的约束说明：
+- =argv= 须包含 1 到 128 项非空字符串（首项程序名须含非空白字符，参数中不能包含 NUL 字符）。
+- =timeout_ms= 为 1 到 300000 之间的正整数（毫秒），省略时默认 10000（10 秒）。
+- 命令标准输出最多允许 16 KiB，去除末尾换行符后须为非空可见 ASCII。
+- 凭据命令以当前应用权限运行，因此项目级配置中的凭据命令仅在项目获得信任后才允许执行。
+
+** 执行并发设置（=execution=）
+:PROPERTIES:
+:CUSTOM_ID: 执行并发设置execution
+:END:
+
+根字段 =execution= 用于调整工作线程与计算并发预算，修改后需重启 Magumu 生效。建议先根据机器核心数与工作负载设置较小预算并观察实际响应，再逐步调优：
+
+#+begin_src jsonc
+{
+  "execution": {
+    "workers": 2,
+    "cpu_concurrency": 2,
+    "queue_capacity": 64,
+    "max_waiters": 64,
+    "max_payload_bytes": 16777216
+  }
+}
+#+end_src
+
+各字段的默认值与合法范围如下（所有字段均须为正整数，省略时采用默认值）：
+
+| 字段 | 含义 | 省略时默认值 | 合法范围 |
+|------+------+--------------+----------|
+| =workers= | 共享业务工作线程数 | 可用逻辑 CPU 数（限制在 1..4） | 1..64 |
+| =cpu_concurrency= | 全应用纯计算并发上限（文件扫描、图片处理等） | 可用逻辑 CPU 数（限制在 1..4） | 1..64 |
+| =queue_capacity= | 单个 worker 或计算池的排队项数上限 | 64 | 1..65536 |
+| =max_waiters= | 等待准入的调用数量上限 | 64 | 1..65536 |
+| =max_payload_bytes= | 单次排队输入的字节上限 | 16777216（16 MiB） | 1..67108864（64 MiB） |

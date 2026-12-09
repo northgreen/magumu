@@ -3,7 +3,7 @@
 :CUSTOM_ID: 新增-tui-界面
 :END:
 - *读者*：准备为 TUI 增加斜杠命令、全局/局部 Action、Buffer 面板或工具展示器的开发者。
-- *前置知识*：了解 [[../../packages/tui/README.md][packages/tui/README.md]]、[[file:../tui/KEYMAP.org][按键指南]]、[[file:../tui/COMPLETION.org][补全]] 与 [[file:../tui/SCENE.org][窗口场景]]。
+- *前置知识*：了解 [[../../../packages/tui/README.md][packages/tui/README.md]]、[[file:../tui/KEYMAP.org][按键指南]]、[[file:../tui/COMPLETION.org][补全]] 与 [[file:../tui/SCENE.org][窗口场景]]。
 - *读完能做什么*：选择合适的 TUI 扩展契约，实现并注册带参数补全的斜杠命令或快捷键 Action，理解内容准备与渲染分离，并运行对应测试与 PTY 回归。
 
 ** 1. 选择界面形态
@@ -133,7 +133,7 @@ buffer.keymap(config).await?;
 - Buffer 保存内容与视图状态；Window 持有内容引用、视口、光标和选择。
 - Tab 保存窗口布局；同一 Buffer 可由多个 Window 展示。
 - 内容准备在绘制之外完成；=render= 只读已准备数据。
-- 长内容分页、滚动、选择和文档页使用 =ui.document/*=、=doc/tui/DOCUMENT.org= 的约定。
+- 长内容分页、滚动、选择和文档页使用 =ui.document/*=、=doc/dev/tui/DOCUMENT.org= 的约定。
 - 工具卡片、Markdown、Mermaid 和图片走已有展示器与场景类型。
 
 新增窗口或面板时，先读 =packages/tui/src/framework/AGENTS.md= 与
@@ -172,11 +172,11 @@ python3 packages/app/tests/pty_components.py
 :PROPERTIES:
 :CUSTOM_ID: 同步文档
 :END:
-- 命令与按键：[[file:../tui/KEYMAP.org][doc/tui/KEYMAP.org]]
-- 补全：[[file:../tui/COMPLETION.org][doc/tui/COMPLETION.org]]
-- 协议版本：[[file:../tui/PROTOCOLS.org][doc/tui/PROTOCOLS.org]]
-- 场景与文档页：[[file:../tui/SCENE.org][doc/tui/SCENE.org]]、[[file:../tui/DOCUMENT.org][DOCUMENT.org]]
-- 展示器：[[file:../tui/TOOL_PRESENTERS.org][doc/tui/TOOL_PRESENTERS.org]]
+- 命令与按键：[[file:../tui/KEYMAP.org][doc/dev/tui/KEYMAP.org]]
+- 补全：[[file:../tui/COMPLETION.org][doc/dev/tui/COMPLETION.org]]
+- 协议版本：[[file:../tui/PROTOCOLS.org][doc/dev/tui/PROTOCOLS.org]]
+- 场景与文档页：[[file:../tui/SCENE.org][doc/dev/tui/SCENE.org]]、[[file:../tui/DOCUMENT.org][DOCUMENT.org]]
+- 展示器：[[file:../tui/TOOL_PRESENTERS.org][doc/dev/tui/TOOL_PRESENTERS.org]]
 - 新增配置字段：[[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD.org]]
 
 ** 8. 清单

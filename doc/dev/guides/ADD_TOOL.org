@@ -147,9 +147,9 @@ cargo test -p magumu_run_controller --test component_tools
 :PROPERTIES:
 :CUSTOM_ID: 同步文档
 :END:
-- 工具目录与权限说明：[[file:../app/TOOLS.org][doc/app/TOOLS.org]]
+- 工具目录与权限说明：[[file:../app/TOOLS.org][doc/dev/app/TOOLS.org]]
 - 工具实现与运行准入约束：=packages/tools-provider/AGENTS.md=、=packages/run-controller/AGENTS.md=
-- 用户可见行为变化：=doc/app/WORKFLOW.org= 或对应操作文档
+- 用户可见行为变化：=doc/dev/app/WORKFLOW.org= 或对应操作文档
 - 新增配置字段时走 [[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD]]
 
 ** 8. 清单

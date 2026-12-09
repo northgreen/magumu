@@ -1,0 +1,193 @@
+* 显式任务、预算与协作（2026）
+:PROPERTIES:
+:CUSTOM_ID: 显式任务预算与协作2026
+:END:
+- *读者*：需要编排多步骤复杂任务、严格控制执行预算、组织多 Agent 群聊协作或管理并行隔离工作区的用户。
+- *前置知识*：已掌握 [[file:WORKFLOW_AND_AGENTS.org][日常对话与多 Agent 工作流]] 中的基础对话与 Agent 管理操作。
+- *读完能做什么*：使用 =/task= 创建带四维预算的显式任务、在任务图面板（=Alt+2=）中管理任务依赖与审查验收、通过群组窗口协调多个 Agent 协作，并使用 =/worktree= 创建独立版本控制工作区。
+
+对于步骤较多、需要明确验收标准或严格控制消耗的工作，可以使用显式任务与有向任务图（DAG）替代自由对话；当多个 Agent 需要共享上下文并分工推进时，可结合群组协作与隔离工作区并行作业。
+
+** 显式任务与四维预算：/task
+:PROPERTIES:
+:CUSTOM_ID: 显式任务与四维预算task
+:END:
+
+=/task= 用于直接将带有明确目标、验收标准和四维资源上限的任务交给当前 Agent 执行。
+
+*** 完整语法与示例
+:PROPERTIES:
+:CUSTOM_ID: 完整语法与示例
+:END:
+
+#+begin_src text
+/task [--max-model-requests N] [--max-input-tokens N] [--max-output-tokens N] [--max-tool-calls N] [--] 目标|验收标准
+#+end_src
+
+最简与带预算示例：
+
+#+begin_src text
+/task 核对登录流程|给出测试验证结果
+/task --max-model-requests 8 --max-tool-calls 20 -- 核对权限流程|所有权限测试通过
+#+end_src
+
+*** 四维预算选项
+:PROPERTIES:
+:CUSTOM_ID: 四维预算选项
+:END:
+
+| 选项 | 对应字段 | 限制维度 | 说明 |
+|------+----------+----------+------|
+| =--max-model-requests N= | =max_model_requests= | 实际模型请求次数 | 正整数；省略时若配置了 =max_steps= 则沿用，否则无上限 |
+| =--max-input-tokens N= | =max_input_tokens= | 累计输入 token 准入上限 | 正整数；按持久预留准入，失败或取消仍保留已用预留 |
+| =--max-output-tokens N= | =max_output_tokens= | 累计输出 token 预留上限 | 正整数；按持久预留准入 |
+| =--max-tool-calls N= | =max_tool_calls= | 工具调用次数 | 正整数；包含失败调用与 =task_complete= 调用 |
+
+*** 语法与执行规则
+:PROPERTIES:
+:CUSTOM_ID: 语法与执行规则
+:END:
+
+- *选项与分隔符*：所有预算选项必须位于任务正文之前；正文前可使用显式 =--= 分隔，避免正文内容被解析为选项。
+- *目标与验收标准*：正文中的首个 =|= 用于分隔任务目标与验收标准（目标与验收标准均不能为空白）；省略 =|= 时，系统自动采用默认验收标准“由可信用户验收执行结果”。
+- *预算归集与超限*：任务执行期间的模型请求、自动重试、超时故障转移、上下文生成以及内部子任务（=subagent=）均计入所属显式任务的预算。任一维度超限将立即停止并返回带具体维度的 =TaskBudgetExceeded=。
+- *完成与待审*：执行者完成任务后须调用 =task_complete= 提交成果摘要（最多 8192 字符），随后任务进入待审查状态（=AwaitingReview=），等待用户人工验收或 YOLO 模式下由独立 reviewer agent 自动审查。
+
+** 任务生命周期与任务图面板（Alt+2）
+:PROPERTIES:
+:CUSTOM_ID: 任务生命周期与任务图面板alt2
+:END:
+
+Tasks 面板将多个任务组织为支持分叉与汇聚的有向任务图（DAG），方便集中追踪依赖释放、执行队列与审查结果。
+
+*** 面板导航与快捷键
+:PROPERTIES:
+:CUSTOM_ID: 面板导航与快捷键
+:END:
+
+按 =Alt+2= 可将当前默认窗口切换至 Tasks 面板：
+- 使用方向键选择任务节点，按 =Enter= 查看任务详情。
+- 在列表模式下，可直接对当前选中任务执行快捷操作：=a= 验收通过（=/accept=）、=r= 退回返工或恢复执行（结合具体上下文提示）、=p= 暂停、=x= 取消。
+
+*** 创建、分配与启动
+:PROPERTIES:
+:CUSTOM_ID: 创建分配与启动
+:END:
+
+当需要先规划任务图再逐步执行时，可分步使用以下命令：
+
+#+begin_src text
+/new-task 实现核心模块|单元测试全部通过并提供验证输出
+/assign 1 2
+/run-task 1
+#+end_src
+
+- =/new-task 目标|验收标准=：创建尚未分配执行者的任务。
+- =/assign 任务ID agentID=：为任务指定执行 Agent。
+- =/run-task 任务ID=：打开任务执行门控；当所有前置依赖通过审查且运行资源可用时，调度器自动启动执行。
+
+*** 依赖编排与子图拆分
+:PROPERTIES:
+:CUSTOM_ID: 依赖编排与子图拆分
+:END:
+
+#+begin_src text
+/taskdep 1 编写集成测试|覆盖边界条件并通过
+/dependencies 3 1,2
+/dependencies 3 none
+#+end_src
+
+- =/taskdep 依赖任务ID 任务文本=：快速创建一个依赖指定前置任务的新任务。
+- =/dependencies 任务ID 依赖ID或none=：批量设置任务的直接前置依赖（逗号分隔多个 ID），或传入 =none= 清空依赖；提交前系统会校验无环且目标节点存在。
+- =/split-task 任务ID 子图JSON=：将一个复杂任务拆分为多节点子图（JSON 数组中通过零起点索引指定子任务间依赖）。拆分后原任务的目标、验收标准与预算作为影子参考保留，子任务、整合与返工共享原任务的预算域。
+
+*** 状态控制、交接与审查验收
+:PROPERTIES:
+:CUSTOM_ID: 状态控制交接与审查验收
+:END:
+
+| 命令 | 用途 | 示例 |
+|------+------+------|
+| =/inspect-task 任务ID= | 查看任务成果、预算消耗、停止原因、审查记录与影子参考 | =/inspect-task 1= |
+| =/pause 任务ID= | 阻断新的执行准入并暂停任务（运行中的调用自然收尾） | =/pause 1= |
+| =/resume 任务ID= | 重新检查依赖、权限与预算后恢复已暂停的任务 | =/resume 1= |
+| =/stop-task 任务ID blocked\|failed 理由\|证据= | 以明确原因将任务停止为阻塞（等待外部条件）或失败 | =/stop-task 1 blocked 缺少配置\|等待提供密钥= |
+| =/cancel 任务ID= | 取消任务及其关联子任务 | =/cancel 1= |
+| =/handoff 任务ID agentID= | 将任务执行权交接给其他 Agent | =/handoff 1 3= |
+| =/accept 任务ID= | 验收通过处于待审查状态的任务（面板快捷键 =a=），并释放后续依赖任务 | =/accept 1= |
+| =/rework 任务ID 返工要求= | 将待审查任务退回返工（面板操作对应 =r=），在原预算内继续修订 | =/rework 1 补充边界错误测试= |
+
+** 多 Agent 群组协作
+:PROPERTIES:
+:CUSTOM_ID: 多-agent-群组协作
+:END:
+
+群组窗口集中展示多个 Agent 的共同消息、成员列表、投递状态与关联任务，每个成员依然保留自己独立的工作会话。
+
+*** 打开群组视图与成员管理
+:PROPERTIES:
+:CUSTOM_ID: 打开群组视图与成员管理
+:END:
+
+| 命令 | 用途 |
+|------+------|
+| =/group= | 打开群列表 |
+| =/group create= | 打开创建群表单（设置群名称、协调者、成员多选、最大跳数与投递数） |
+| =/group ID= | 按正整数 ID 打开指定群窗口（如 =/group 9=） |
+| =/group 名称= | 按完整名称查找并打开群（名称含空格时加双引号，如 =/group "研发 协作群"=） |
+
+在群创建表单中，使用 =Tab= 切换字段，方向键选择候选，=Space= 勾选成员，=Enter= 提交，=Esc= 取消。
+在群消息浏览界面中，支持以下单键操作：
+- =i= 进入消息输入（输入时按 =Ctrl+g= 选择 =@提及= 目标）
+- =@= 选择提及成员
+- =r= 回复消息
+- =t= 基于当前消息关联创建群任务
+- =m= 管理群成员
+- =a= 设置自动加入的角色规则
+- =p= 暂停群聊
+- =e= 修改群名称
+
+*** =@提及= 路由与消息投递控制
+:PROPERTIES:
+:CUSTOM_ID: 提及路由与消息投递控制
+:END:
+
+- *路由规则*：消息中显式 =@提及= 个人或具名组时，重复提及会自动合并去重；用户发言未指定提及时，默认交由群协调者处理；Agent 发言的兴趣匹配采用区分大小写的逐字包含规则。默认单根消息最多传播 8 跳、累计最多 64 份投递。
+- *投递状态*：每份群消息投递均追踪明确状态，方便排查协作进度：
+  - =Queued=：等待目标 Agent 进入可接收时机（空闲立即投递，生成中沿插话流程进入，工具执行中等待批次收尾）。
+  - =Inserted=：消息原文已写入目标 Agent 的工作历史。
+  - =Processed=：目标 Agent 已通过回执确认处理完成，后续拒绝重复投递。
+  - =Blocked=：因成员被移除、接收者停用或会话不可用导致投递受阻，需由管理员或协调者显式重试。
+
+** 隔离版本控制工作区：/worktree
+:PROPERTIES:
+:CUSTOM_ID: 隔离版本控制工作区worktree
+:END:
+
+当多个 Agent 需要同时修改代码库时，可使用 =/worktree= 为并行任务创建独立的 Git 或 Jujutsu（JJ）工作区，防止文件修改互相干扰。
+
+*** 最简操作流程
+:PROPERTIES:
+:CUSTOM_ID: 最简操作流程
+:END:
+
+1. 创建隔离工作区（目标路径须尚不存在）：
+
+   #+begin_src text
+   /worktree /绝对路径/feature-auth
+   #+end_src
+
+2. 创建新 Agent 并绑定该工作区目录：
+
+   #+begin_src text
+   /agent 认证实现 implementer primary/fast /绝对路径/feature-auth
+   #+end_src
+
+*** 注意事项
+:PROPERTIES:
+:CUSTOM_ID: 注意事项
+:END:
+
+- *仓库后端选择*：若当前项目目录同时存在 Git 与 JJ 仓库，系统优先选择 JJ 创建隔离工作区。
+- *状态观测*：切换至对应 Agent 后，状态栏右下角会实时显示该工作区的短提交 ID、可用的 JJ change ID 以及表示存在未提交修改的 =*= 标记。
+- *保护与合并*：目标路径已存在（包含悬空符号链接）时会拒绝创建；存在未提交修改、未跟踪文件或被忽略文件的工作区受保护不会被误删。任务完成后，代码审查、提交与合并由用户显式执行。

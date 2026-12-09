@@ -66,7 +66,7 @@ Provider名称与模型本地名称只能包含ASCII字母、数字、点、下�
 全部参数均须排除NUL；时限为1..300000整数毫秒，省略默认10000。
 stdout原始输出最多16KiB，末尾CR/LF会移除，再校验Bearer值。
 未知字段、来源冲突、错误类型和非法值均由静态配置校验拒绝。
-三种来源的完整示例见[[../../packages/app/config.credentials.example.json][凭据配置示例]]。
+三种来源的完整示例见[[../../../packages/app/config.credentials.example.json][凭据配置示例]]。
 
 首次真实HTTP发送前才读取环境变量或执行命令；启动、Adapter.open、token计数、
 配置查询、Schema导出及发现describe/cache load/source查询仅检查声明。

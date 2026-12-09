@@ -1,0 +1,161 @@
+* 上下文管理与项目知识库
+:PROPERTIES:
+:CUSTOM_ID: 上下文管理与项目知识库
+:END:
+
+- *读者*：希望掌握上下文窗口容量管理、优化对话历史占用，以及启用和使用项目长期知识库的最终用户。
+- *前置知识*：了解 Magumu 的角色工具白名单配置、基本斜杠命令输入方式，以及会话历史的基本概念。
+- *读完能做什么*：看懂状态栏的上下文容量进度条、使用 =/inspect context= 与 =/inspect instructions= 检视请求内容、执行 =/compress= / =/rebuild= / =/ctx-flush= 管理上下文，并在配置中开启 =knowledge= 以及使用 =/ctx= 命令操作项目知识库。
+
+** 上下文容量与状态栏进度条解读
+:PROPERTIES:
+:CUSTOM_ID: 上下文容量与状态栏进度条解读
+:END:
+
+每次向模型发起请求时，Magumu 会将发送给模型的输入分为两大部分：
+
+- *稳定前缀*：包含可信系统规则、已冻结的项目指令、历史摘要基线（M0）、摘要增量（M1）以及保留的对话与工具历史。普通轮次会尽量保持前缀稳定，以复用模型服务端的 Prompt Cache、降低延迟与费用。
+- *易变尾部*：包含当前运行时的实时状态（如 Run ID、任务信息、工作区状态、实时工具与收件箱）。
+
+界面状态栏会实时展示当前 Agent 的上下文占用情况，包括 *已用 token 估算值 / 输入预算上限* 的色条进度条与百分比，帮助你判断何时接近窗口上限：
+
+- 当上下文占用较低时，进度条处于常规状态，普通对话轮次继续直接追加新消息。
+- 当占用接近或达到输入预算阈值时，系统会在合适的边界触发自动摘要或应用待回收项；你也可以随时通过下方命令手动检查与干预。
+
+** 上下文检查与常用操作
+:PROPERTIES:
+:CUSTOM_ID: 上下文检查与常用操作
+:END:
+
+*** 使用 =/inspect context= 检视当前上下文
+
+=/inspect context= 以只读模式展开当前 Agent 的上下文构成，显示系统指令、历史摘要、消息列表以及各部分的 token 预算分布：
+
+#+begin_src text
+/inspect context
+/inspect context --page 2
+/inspect context --page 1 -- 这是一段待发送的临时正文
+#+end_src
+
+- =--page N=：当上下文较长时，按页码（正整数）分页浏览消息内容。
+- =-- 临时正文=：在末尾附带一段假设输入，预览加入该正文后的上下文结构与预算变化，而不会真正发送模型请求。
+
+*** 使用 =/inspect instructions= 查看指令来源
+
+系统指令（全局与项目 =AGENTS.md=、角色提示词、=APPEND_SYSTEM.md=）在 Agent 启动时读取并冻结。执行以下命令可查看当前 Agent 冻结的指令来源清单、状态、路径、字节数与摘要：
+
+#+begin_src text
+/inspect instructions
+#+end_src
+
+*** 手动压缩、重建与立即应用回收
+
+当长对话导致上下文占用过高，或你希望主动整理历史投影时，可在当前 Agent 空闲时使用以下三条命令：
+
+- =/compress=：手动触发上下文压缩，为已闭合的对话前缀生成或更新摘要，释放原始消息占用的窗口空间。
+- =/rebuild=：停用当前派生的摘要与回收投影，直接从原始持久化历史（Journal）重新构建上下文投影（原始会话记录始终保留）。
+- =/ctx-flush=：使本地上下文缓存失效，保留摘要、原文与待回收项，等待下一次请求时集中重新物化并应用所有待回收的 =ctx_reduce= 操作（该命令本身不发起模型请求，Agent 运行期间调用会被拒绝）。
+
+** 项目知识库（=knowledge= 配置）
+:PROPERTIES:
+:CUSTOM_ID: 项目知识库knowledge配置
+:END:
+
+Magumu 使用独立的 SQLite 数据库（位于系统状态目录 =knowledge/<repository-digest>.sqlite3=）保存项目长期知识，与当前会话的实时上下文窗口分离。同一仓库下的多个工作区共享项目事实，而待办记录则保留各自工作区与会话作用域。
+
+*** 四类核心能力分工
+
+| 能力模块    | 核心职责                                                             | 典型用法                                   |
+|-------------+----------------------------------------------------------------------+--------------------------------------------|
+| =memory=    | 记录跨会话复用的项目规则、架构约定、配置约束与重要事实               | 通过 =ctx_memory= 工具或 =/ctx memory= 读写 |
+| =note=      | 记录待跟进的意图、决策依据，以及可按外部条件自动唤醒的智能笔记       | 通过 =ctx_note= 工具或 =/ctx note= 管理     |
+| =primer=    | 由后台任务从高频问题与已确认事实中提炼的可复用项目参考问答           | 随知识搜索自动命中并返回                   |
+| =historian= | 对已闭合的会话前缀生成一至四层分层历史摘要，兼顾压缩率与关键锚点保留 | 由后台任务或 =/compress= 触发生成           |
+
+*** 开启配置与查看状态
+
+默认情况下，后台知识维护处于关闭状态，不会创建后台任务或发送后台模型请求。如需开启，可在配置文件根部添加 =knowledge= 段，并指定用于维护任务的模型与预算限额：
+
+#+begin_src jsonc
+{
+  "knowledge": {
+    "enabled": true,
+    "jobs": {
+      "verify": true,
+      "deduplicate": true,
+      "extract_primer": true,
+      "evaluate_notes": true,
+      "historian": true
+    },
+    "model": "provider/fast",
+    "schedule_ms": 3600000,
+    "lease_ms": 120000,
+    "window_ms": 86400000,
+    "max_request_tokens": 16384,
+    "window_tokens": 131072,
+    "window_money_micros": 2000000,
+    "price_per_million_micros": 1000000
+  }
+}
+#+end_src
+
+配置完成后，可在 TUI 中执行以下命令查看知识库的开关状态、预留额度、实际 token 消耗以及最近一次错误（如有）：
+
+#+begin_src text
+/knowledge-status
+#+end_src
+
+*** 为角色授予知识工具权限
+
+若希望 Agent 或用户通过 =/ctx= 操作知识库，需在对应角色的 =tools= 白名单中显式加入所需工具名：
+
+- 只读与检索：=ctx_search=、=ctx_expand=、=ctx_reduce=
+- 读写事实与笔记：=ctx_memory=、=ctx_note=（执行写入或修改操作时，角色还需具备 =write: true= 权限位）
+
+** =/ctx= 命令实战
+:PROPERTIES:
+:CUSTOM_ID: ctx命令实战
+:END:
+
+在 TUI 中，用户可以通过 =/ctx <操作> <JSON参数>= 直接调用知识与上下文工具（与模型调用共用同一套权限校验与参数 Schema）。日常常用操作如下：
+
+1. *记录与查看长期事实（=memory=）*
+
+#+begin_src text
+/ctx memory {"action":"write","category":"CONSTRAINTS","content":"项目配置使用无版本 JSONC，禁止在根对象声明 version 字段"}
+/ctx memory {"action":"read"}
+#+end_src
+
+2. *记录与管理待办笔记（=note=）*
+
+#+begin_src text
+/ctx note {"action":"write","content":"重构完成后核对 config.example.json 是否同步更新"}
+/ctx note {"action":"read"}
+/ctx note {"action":"dismiss","note_ids":[1]}
+#+end_src
+
+3. *检索项目知识与历史归档（=search=）*
+
+检索同时覆盖项目事实、=primer=、=note= 以及已持久化的会话原文（支持按 =sources= 过滤，如 =memory=、=note=、=primer=、=message=、=git_commit=）：
+
+#+begin_src text
+/ctx search {"query":"如何配置 network_audit 内容采集模式","limit":5}
+/ctx search {"query":"权限规则顺序","sources":["memory","primer"]}
+#+end_src
+
+4. *按原位置展开历史原文（=expand=）*
+
+通过检索返回的条目编号、消息序号或被回收的占位标签（=tag=），分页读取完整的原始文本，而不用摘要替代原文：
+
+#+begin_src text
+/ctx expand {"tag":12}
+/ctx expand {"start":120,"end":145}
+#+end_src
+
+5. *标记不再需要的上下文条目（=reduce=）*
+
+将当前窗口中已处理完毕的大段工具输出或旧搜索结果标记为待回收（传入标签编号列表或范围），系统会在下一次重建边界（或执行 =/ctx-flush=）时集中应用回收，同时保持原始 Journal 记录完整不变：
+
+#+begin_src text
+/ctx reduce {"drop":"3-5,8"}
+#+end_src

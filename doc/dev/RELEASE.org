@@ -143,9 +143,10 @@ cargo run -p magumu -- config docs --out dist/reference
 :END:
 =documents= 中的 glob 决定哪些文档进入发布包。装配时：
 
-- =doc/app/*.org= → =docs/app/*.org=
-- =doc/tui/*.org= → =docs/tui/*.org=
-- =doc/overview/*.org= → =docs/overview/*.org=
+- =doc/user/*.org= → =docs/user/*.org=
+- =doc/dev/app/*.org= → =docs/dev/app/*.org=
+- =doc/dev/tui/*.org= → =docs/dev/tui/*.org=
+- =doc/dev/overview/*.org= → =docs/dev/overview/*.org=
 - 根 =README.org= → =docs/README.org=
 
 新增总览、指南或排错文档后，把对应 glob 加入 =documents=，否则安装包中缺少这些文件。

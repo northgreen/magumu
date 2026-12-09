@@ -51,7 +51,7 @@ Responses 选项要求 `capability: responses`，并与 `anthropic_control`、�
 Chat Completions 与 Responses 共用 `AuditLink` 的 project/session/agent 稳定域，
 忽略 run 与传输重试序号，再结合 Provider 和远端模型生成缓存键。
 缓存命中以服务端用量为准；未知读取或写入保留 `None`，显示为 `—`。
-底栏名称保持“缓存”。用户配置与解释统一维护于 `doc/app/PROVIDERS.org` 的
+底栏名称保持“缓存”。用户配置与解释统一维护于 `doc/dev/app/PROVIDERS.org` 的
 Prompt Cache 节，各领域文档只记录本领域职责。
 
 重试 Policy 的 max_attempts 使用 Option<u64>：省略为 1，null 无限。

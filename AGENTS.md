@@ -94,7 +94,7 @@ cargo run -p magumu -- --memory
 ```
 
 `--memory` 不写入磁盘历史。没有配置模型时，应用会打开配置引导。
-模型、Provider 与凭据见 `doc/app/MODELS.org` 和 `doc/app/PROVIDERS.org`。
+模型、Provider 与凭据见 `doc/dev/app/MODELS.org` 和 `doc/dev/app/PROVIDERS.org`。
 
 ### 启动配置与项目信任
 
@@ -107,7 +107,7 @@ watch和reload退出运行循环；磁盘修改后Agent、窗口、会话与草�
 worktree、保持受限。项目来源获批后才装配；保持受限或关闭确认窗时保留基础UI。
 首次装配前后的来源一致性检查继续保留，headless参数沿用原有语义。
 项目信任摘要覆盖配置、可执行来源和目录身份；AGENTS、APPEND_SYSTEM及支持
-格式的文档变化独立于摘要。详细规则见 `doc/app/CONFIGURATION.org`。
+格式的文档变化独立于摘要。详细规则见 `doc/dev/app/CONFIGURATION.org`。
 
 ### 改一处代码
 
@@ -129,7 +129,7 @@ worktree、保持受限。项目来源获批后才装配；保持受限或关闭
 提交前至少运行 `make check`。测试数据优先使用属性测试或临时目录；
 固定数据仅在复现真实事故时使用。
 
-构建缓存维护统一遵循`doc/CONTRIBUTING.org`第6节：普通工作区共用根target，
+构建缓存维护统一遵循`doc/dev/CONTRIBUTING.org`第6节：普通工作区共用根target，
 固定编译参数，定向测试显式选择--lib/--test；共享target由主工作区维护者在
 使用者退出后统一执行时间戳、保留目标热身、预览、回收及复验。临时测量target
 由创建者回收；暂停任务的产物先纳入保留清单，冻结映像及固定宿主须保存在共享
@@ -138,27 +138,29 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 ### 文档地图
 
 - 用户入口：根 `README.org`
-- 文档索引：`doc/README.org`，按阅读深度组织入口与四条阅读路径
-- 系统全景：`doc/overview/ARCHITECTURE.org`、`doc/overview/CONCEPTS.org`、`doc/overview/REPO_MAP.org`
-- 开发流程：`doc/CONTRIBUTING.org`、`doc/TESTING.org`、`doc/TROUBLESHOOTING.org`、`doc/RELEASE.org`
-- 任务指南：`doc/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
-- 说明文档：`doc/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
-- 应用与配置：`packages/app/AGENTS.md`、`doc/app/CONFIGURATION.org`
+- 文档中心：`doc/README.org`，区分用户文档（`doc/user/`）与开发者文档（`doc/dev/`）
+- 用户手册：`doc/user/README.org`，面向使用者的入门、配置、按键、工作流与排障指南
+- 开发者索引：`doc/dev/README.org`，按阅读深度组织入口与阅读路径
+- 系统全景：`doc/dev/overview/ARCHITECTURE.org`、`doc/dev/overview/CONCEPTS.org`、`doc/dev/overview/REPO_MAP.org`
+- 开发流程：`doc/dev/CONTRIBUTING.org`、`doc/dev/TESTING.org`、`doc/dev/TROUBLESHOOTING.org`、`doc/dev/RELEASE.org`
+- 任务指南：`doc/dev/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
+- 说明文档：`doc/dev/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
+- 应用与配置：`packages/app/AGENTS.md`、`doc/dev/app/CONFIGURATION.org`
 - 最小执行内核：`packages/agent/AGENTS.md`；Run 控制：`packages/run-controller/AGENTS.md`
 - 会话数据与公共客户端：`packages/session-api/src/`；上下文算法：`packages/context/src/`
 - 任务规则：`packages/tasks/src/`；协作规则：`packages/collaboration/src/`
 - 模型与工具领域：`packages/model/AGENTS.md`、`packages/tools-provider/AGENTS.md`
-- 会话协议：`doc/agent/PROTOCOL.org`，源码所有者为 `packages/session-api/`
-- TUI 与窗口框架：`packages/tui/AGENTS.md`、`packages/tui/src/framework/AGENTS.md`、`doc/tui/KEYMAP.org`
-- 任务图与审查操作：`doc/tui/TASKS.org`
-- 组合内核：`packages/core/AGENTS.md`、`packages/compat/README.md`、`doc/compat/COMPONENTS.org`
-- 动态模块：`packages/compat-native/AGENTS.md`、`doc/compat-native/WIRE.org`
+- 会话协议：`doc/dev/agent/PROTOCOL.org`，源码所有者为 `packages/session-api/`
+- TUI 与窗口框架：`packages/tui/AGENTS.md`、`packages/tui/src/framework/AGENTS.md`、`doc/dev/tui/KEYMAP.org`
+- 任务图与审查操作：`doc/dev/tui/TASKS.org`
+- 组合内核：`packages/core/AGENTS.md`、`packages/compat/README.md`、`doc/dev/compat/COMPONENTS.org`
+- 动态模块：`packages/compat-native/AGENTS.md`、`doc/dev/compat-native/WIRE.org`
 - 项目知识：`packages/knowledge/AGENTS.md`
 - ACP：`packages/acp/AGENTS.md`、`packages/acp-module/AGENTS.md`
 
 # 项目组成
 Cargo 工作区的 36 个包与共享测试源码 `test-support/` 统一位于 `packages/`，使用 Rust 2024，resolver 为 3。
-完整成员与包名见 `doc/overview/REPO_MAP.org`。
+完整成员与包名见 `doc/dev/overview/REPO_MAP.org`。
 
 ## 执行与领域边界
 
@@ -171,7 +173,7 @@ Cargo 工作区的 36 个包与共享测试源码 `test-support/` 统一位于 `
 - `magumu_model` 拥有中立受管模型服务、Provider/Model 设置、凭据和 HTTP 传输；业务身份由外围转换为有界 `AuditLink`，每次尝试经显式准入能力。
 - `magumu_tools_provider` 默认提供工具合同；`runtime` feature 提供文件、进程、附件、LSP 与 Lua 运行实现。工具默认规则归该领域声明，实时策略求值归外围。
 - `app` 聚合完整 `Config` 并装配唯一附件存储；主题与平台剪贴板归 TUI。各领域设置、默认值、字段说明及 Schema 使用同一声明源。
-- 调用经 core/host 受管接口，保持 Scope、代次、授权及清理链。内核依赖方向见 `doc/overview/ARCHITECTURE.org`。
+- 调用经 core/host 受管接口，保持 Scope、代次、授权及清理链。内核依赖方向见 `doc/dev/overview/ARCHITECTURE.org`。
 - `session-api` 与三个规则领域保持独立于运行控制实现；TUI 和协议消费者通过 API 访问受管服务。公开 Error/API 视图使用纯数据聚合，Actor 通道和执行器句柄归运行侧私有实现。
 
 ## 目录
@@ -292,7 +294,7 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 项目来源装配前经三选择信任审查，记忆批准绑定worktree身份及来源摘要；
 变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
-交互、角色和工具不变量见doc/app/WORKFLOW.org、doc/app/CONFIGURATION.org、
+交互、角色和工具不变量见doc/dev/app/WORKFLOW.org、doc/dev/app/CONFIGURATION.org、
 packages/run-controller/AGENTS.md及packages/tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去

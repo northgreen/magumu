@@ -1,0 +1,178 @@
+* 快速开始
+:PROPERTIES:
+:CUSTOM_ID: 快速开始
+:END:
+
+- *读者*：首次安装并运行 Magumu 的使用者。
+- *前置知识*：能够在终端中运行命令行程序，并准备好一个可用的模型接口（本地模型服务或云端兼容 API）。
+- *读完能做什么*：完成 Magumu 的安装或构建，体验内存模式与项目信任机制，配置首个模型与 Provider 并验证第一条对话。
+
+** 环境要求与安装方式
+:PROPERTIES:
+:CUSTOM_ID: 环境要求与安装方式
+:END:
+
+*** 环境要求
+:PROPERTIES:
+:CUSTOM_ID: 环境要求
+:END:
+
+从源码构建或使用发行包前，请确认当前环境满足以下条件：
+
+- 终端支持 UTF-8 显示（真彩色终端可获得最佳主题效果，256 色与 16 色终端同样支持）
+- 从源码构建时，需要 *Rust 1.90 或更新版本* 以及 *C 编译工具链*（用于编译内置 LuaJIT 后端）
+
+*** 安装与启动方式
+:PROPERTIES:
+:CUSTOM_ID: 安装与启动方式
+:END:
+
+您可以根据需要选择以下任意一种方式启动 Magumu：
+
+1. *直接从源码运行或构建*：
+   在仓库根目录执行构建命令，或直接通过 Cargo 启动：
+   #+begin_src sh
+   cargo build -p magumu
+   cargo run -p magumu -- --memory
+   #+end_src
+
+2. *使用 Makefile 安装到系统路径*：
+   默认安装前缀为 =/usr/local=，可通过 =PREFIX= 与 =DESTDIR= 指定目标路径，或通过 =RELEASE= 指定已打包的发行目录：
+   #+begin_src sh
+   make install
+   # 指定安装前缀
+   make install PREFIX="$HOME/.local"
+   # 从已有发行目录安装
+   make install RELEASE=/path/to/release PREFIX="$HOME/.local"
+   #+end_src
+   如需卸载，可执行 =make uninstall=（与安装时保持相同的 =PREFIX= / =DESTDIR=）。
+
+3. *从发行包直接启动*：
+   解压发行包后，直接运行其中的 =magumu= 可执行文件即可（请保持同目录的邻接模块文件完整，可用 =magumu modules list= 查看已发现的模块）。
+
+** 首次启动与内存模式
+:PROPERTIES:
+:CUSTOM_ID: 首次启动与内存模式
+:END:
+
+首次体验时，推荐使用 =--memory= 参数启动内存模式：
+
+#+begin_src sh
+magumu --memory
+#+end_src
+
+- *内存模式的作用*：=--memory= 只在当前进程内存中保留会话状态，退出后会将对话历史丢弃，适合快速试用或临时任务。
+- *与日志的区别*：=--memory= 仅关闭会话历史的磁盘保存，运行日志仍会写入用户状态目录；如果希望完全不在磁盘留下日志文件，可同时附加 =--no-log=。
+- *未配置模型时的界面*：如果尚未配置任何 Provider 与模型，Magumu 仍会正常打开主界面并显示配置引导。此时发起生成请求会提示 =NoAvailableModel=，您可以先熟悉界面操作或按下一节添加模型配置。
+
+** 连接真实工作区与项目信任弹窗
+:PROPERTIES:
+:CUSTOM_ID: 连接真实工作区与项目信任弹窗
+:END:
+
+当您在不带受限标志的交互模式下打开一个工作区（默认使用当前目录，也可通过 =--workspace PATH= 指定）时，Magumu 会先显示主界面首屏，随后弹出深色的*项目信任审查*三选弹窗。
+
+项目目录中可能包含项目级配置文件（=.magumu/config.jsonc= 或 =.magumu/config.json=）、LSP 服务器命令、凭据命令或项目组件。为了保障本地环境安全，Magumu 在执行这些项目来源前会请您做出明确选择：
+
+| 弹窗选项 | 行为说明 | 适用场景 |
+|----------+----------+----------|
+| *仅本次* | 仅在当前进程中加载并信任该项目来源，退出后不保存记录 | 临时查看或一次性运行他人仓库 |
+| *记住当前 worktree* | 信任当前工作区，并在成功退出后记住本次批准（绑定目录身份与项目配置/可执行来源摘要）；后续只要配置或可执行来源未变动，将自动信任 | 日常长期开发的个人或团队项目 |
+| *保持受限* | 跳过项目级配置与项目可执行来源，仅使用用户级全局配置继续运行基础界面 | 仅需在安全状态下浏览代码或使用全局模型 |
+
+说明：
+- 修改项目中的 =AGENTS.md=、=APPEND_SYSTEM.md= 及其支持格式的文档，不会使已记住的 worktree 信任失效。
+- 如果项目配置文件或可执行来源发生新增、修改或删除，下次启动时会重新弹出信任审查。
+
+*** 对应的命令行参数
+:PROPERTIES:
+:CUSTOM_ID: 对应的命令行参数
+:END:
+
+在脚本、无界面模式（=--headless=）或希望跳过弹窗时，可以直接通过命令行参数指定信任策略：
+
+- =--trust-project=：本次启动直接信任项目来源。
+- =--restrict-project=：撤销当前 worktree 已记住的持久信任，并以受限状态启动（与 =--trust-project= 互斥）。
+- =--review-project=：即使之前已记住当前 worktree，也强制在本次启动时重新弹出审查窗口。
+
+** 配置第一个模型与 Provider
+:PROPERTIES:
+:CUSTOM_ID: 配置第一个模型与-provider
+:END:
+
+Magumu 使用 JSONC 格式配置文件（支持 =//= 行注释、=/* ... */= 块注释以及尾随逗号）。
+
+*** 1. 创建用户级配置文件
+:PROPERTIES:
+:CUSTOM_ID: 1-创建用户级配置文件
+:END:
+
+在用户配置目录下创建 =config.jsonc=（Linux 默认位于 =~/.config/magumu/config.jsonc=，macOS 位于 =~/Library/Application Support/magumu/config.jsonc=；详细路径见 [[file:CONFIGURATION.org][配置与命令行管理]]）。
+
+下面是一个最小可运行示例，包含基础角色定义（=roles=）与一个兼容 OpenAI Chat Completions 接口的 Provider（=providers=）：
+
+#+begin_src jsonc
+{
+  // 默认角色列表（至少包含一个角色）
+  "roles": [
+    {
+      "name": "implementer",
+      "system_prompt": "先检查再修改，通过实际运行验证结果",
+      "tools": [
+        "fs.read", "fs.list", "fs.search", "fs.patch", "process.exec",
+        "history.read"
+      ],
+      "write": true,
+      "execute": true,
+      "confirm_write": true,
+      "permissions": []
+    }
+  ],
+
+  // Provider 与模型列表
+  "providers": [
+    {
+      "name": "local",
+      "adapter": "openai-chat-completions",
+      "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+      "api_key_env": "MAGUMU_API_KEY",
+      "models": [
+        {
+          "name": "default",
+          "model": "your-model-id",
+          "context_length": 32768
+        }
+      ]
+    }
+  ]
+}
+#+end_src
+
+提示：
+- =endpoint= 与 =model= 请替换为您的本地模型服务地址（如 Ollama、vLLM、llama.cpp）或云端接口地址与实际模型 ID。
+- 若接口需要鉴权，请在启动前设置对应的环境变量（如 =export MAGUMU_API_KEY="sk-..."=）；若本地接口无需密钥，可省略 =api_key_env= 字段以允许匿名 HTTP 请求。
+- 完整的参考示例可查看源码仓库中的 =packages/app/config.example.json= 与 =packages/app/config.credentials.example.json=。
+
+*** 2. 校验配置并验证首条对话
+:PROPERTIES:
+:CUSTOM_ID: 2-校验配置并验证首条对话
+:END:
+
+启动前，建议先运行 =config check= 校验语法与字段合法性：
+
+#+begin_src sh
+magumu config check --config ~/.config/magumu/config.jsonc
+#+end_src
+
+校验通过后，启动 Magumu：
+
+#+begin_src sh
+magumu --memory
+#+end_src
+
+进入主界面后：
+1. 在底部的输入区键入一条简单指令（例如：“列出当前目录的文件”），按 =Enter= 发送。
+2. 如需临时切换或确认当前使用的模型，可在输入区输入 =/model= 查看，或使用 =/model local/default= 切换至指定模型（格式为 =PROVIDER/MODEL=）。
+3. 按 =Ctrl+d= 退出应用（输入区有草稿时，可按 =Ctrl+c= 清空草稿或取消正在进行的生成）。
+
+下一步可继续阅读 [[file:CONFIGURATION.org][配置与命令行管理]] 了解完整命令行参数与多环境配置，或阅读 [[file:TUI_AND_KEYMAP.org][界面布局、快捷键与外观]] 掌握分屏与快捷键操作。

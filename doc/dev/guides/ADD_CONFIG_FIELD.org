@@ -3,7 +3,7 @@
 :CUSTOM_ID: 新增配置字段
 :END:
 - *读者*：准备给应用或组件增加严格配置字段的开发者。
-- *前置知识*：了解 [[file:../app/CONFIGURATION.org][配置指南]]、[[../../packages/config/README.md][packages/config/README.md]] 与 =packages/app/src/configuration/catalog.rs=。
+- *前置知识*：了解 [[file:../app/CONFIGURATION.org][配置指南]]、[[../../../packages/config/README.md][packages/config/README.md]] 与 =packages/app/src/configuration/catalog.rs=。
 - *读完能做什么*：确定新配置字段的领域所有者、编写带约束与文档注释的 Rust 声明、将其挂载到配置目录，并完成示例、Schema 导出与回归验证。
 
 ** 1. 先确定字段属于谁
@@ -82,7 +82,7 @@ catalog.mount(
 :CUSTOM_ID: 示例与文档
 :END:
 1. 更新 =packages/app/config.example.json=，放入最小可用示例。
-2. 更新 [[file:../app/CONFIGURATION.org][doc/app/CONFIGURATION.org]] 的对应段落。
+2. 更新 [[file:../app/CONFIGURATION.org][doc/dev/app/CONFIGURATION.org]] 的对应段落。
 3. 需要新段时，在配置指南中说明字段归属、默认值和重启要求。
 4. 重新导出 Schema 与参考：
 
@@ -119,7 +119,7 @@ cargo run -p magumu -- config check --config packages/app/config.example.json
 :END:
 - 新段加入 =packages/app/src/configuration/catalog.rs=。
 - 需要随发行包分发示例时，更新 =packages/app/distribution.json= 的 =resources=。
-- 字段影响用户操作时，同步 =doc/app/WORKFLOW.org= 或对应指南。
+- 字段影响用户操作时，同步 =doc/dev/app/WORKFLOW.org= 或对应指南。
 - 改协议字段时走 [[file:EVOLVE_PROTOCOL.org][EVOLVE_PROTOCOL]]。
 
 ** 8. 清单

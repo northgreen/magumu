@@ -1,0 +1,302 @@
+* 界面布局、快捷键与外观
+:PROPERTIES:
+:CUSTOM_ID: 界面布局快捷键与外观
+:END:
+
+- *读者*：希望高效使用终端界面、定制快捷键、切换配色主题或界面语言的 Magumu 用户。
+- *前置知识*：已能启动 Magumu 并发送基本对话（见 [[file:GETTING_STARTED.org][快速开始]]）。
+- *读完能做什么*：熟练切换四大主视图与多窗格布局，使用复制模式与命令补全，通过外部编辑器编写长文本，并按需定制 =keys.jsonc=、主题配色与界面语言。
+
+** 四大主视图与常用全局快捷键
+:PROPERTIES:
+:CUSTOM_ID: 四大主视图与常用全局快捷键
+:END:
+
+Magumu 界面围绕四个核心视图组织，无论当前处于哪个 Tab 或焦点窗口，都可以通过固定快捷键直接将默认主窗口切换过去（当前 Tab 布局与其余窗口保持不变）：
+
+| 快捷键 | 视图 | 用途与常用操作 |
+|--------+------+----------------|
+| =Alt+1= | 会话（Conversation） | 查看对话消息流、上下文用量条，以及底部的输入编辑区 |
+| =Alt+2= | 任务（Tasks） | 查看与管理任务列表：=s= 开始、=a= 验收、=p= 暂停、=r= 恢复、=x= 取消、=Enter= 查看详情 |
+| =Alt+3= | 收件箱（Inbox） | 处理待确认的授权或提问：=y= 批准、=n= 拒绝 |
+| =Alt+4= | 运行时（Runtime） | 查看运行时状态与模块/组件信息 |
+
+其他常用全局快捷键：
+- *全局命令面板*：按 =Alt+x=、=F9=，或在只读浏览模式（=browse=）下按 =:= 打开全局动作面板。输入关键词可模糊筛选动作，=Tab= 补全动作 ID，=Enter= 执行（需要参数时按 =动作ID :: JSON= 格式输入，分隔符两侧各留一个空格），=Esc= 关闭并恢复原焦点。
+- *快速详情面板*：=F5= 打开工具调用详情，=F6= 打开差异（Diff）视图，=F7= 打开摘要视图，=F8= 打开提示词详情。
+- *切换当前 Agent*：=Alt+↑= 与 =Alt+↓= 切换到上一个或下一个 Agent；=Alt+←= 与 =Alt+→= 切换当前窗口显示的视图内容（Buffer）。
+- *取消与退出*：=Ctrl+c= 在输入草稿非空时清空草稿，草稿为空时取消当前正在执行的动作或生成；=Ctrl+d= 退出 Magumu。
+
+** Window / Tab / Buffer 多窗格工作流
+:PROPERTIES:
+:CUSTOM_ID: window-tab-buffer-多窗格工作流
+:END:
+
+Magumu 将屏幕上的*窗格（Window）*、*标签页（Tab）* 与*内容视图（Buffer）* 分离管理：多个 Window 可以分别查看不同的 Buffer，也可以同时查看同一个 Buffer 的不同位置（各自保持独立的滚动位置与编辑/浏览状态）。
+
+*** 窗口与标签页前缀（=Ctrl+w=）
+:PROPERTIES:
+:CUSTOM_ID: 窗口与标签页前缀ctrlw
+:END:
+
+先按 =Ctrl+w=，再按以下按键完成分屏与布局切换：
+
+| 按键序列 | 功能 |
+|----------+------|
+| =Ctrl+w v= | 左右竖向分割当前窗口 |
+| =Ctrl+w s= | 上下横向分割当前窗口 |
+| =Ctrl+w w= | 切换焦点到下一个窗口 |
+| =Ctrl+w f= | 在平铺与浮动之间切换当前窗口 |
+| =Ctrl+w c= | 关闭当前窗口 |
+| =Ctrl+w t= | 新建 Tab（默认继承当前 Tab 的窗口布局） |
+| =Ctrl+w n= / =Ctrl+w p= | 切换到下一个 / 上一个 Tab |
+| =Ctrl+w i= | 将焦点直接切回输入编辑区 |
+| =Ctrl+w m= | 打开模态收件箱浮窗 |
+| =Ctrl+w Space= | 进入持续窗口操作模式（Hydra）：可连续按 =w=/=v=/=s=/=f=/=n=/=p= 调整布局，按 =i= 回到输入并退出，或按其他键退出 |
+
+*** 窗口与内容管理（=/buffers=）
+:PROPERTIES:
+:CUSTOM_ID: 窗口与内容管理buffers
+:END:
+
+在输入区执行 =/buffers= 可打开所有窗口与内容视图列表，支持输入关键词筛选：
+- =↑= / =↓= 选择目标项
+- =Enter= 聚焦已打开的窗口（或将未挂载的视图挂载到当前 Tab）
+- =Delete= 关闭选中的窗口
+- 全局命令面板中还提供 =ui.window.detach=（从当前 Tab 拆离窗口）、=ui.tab.close= 与 =ui.buffer.close=。
+
+*** 只读浏览与 Output Visual 复制模式
+:PROPERTIES:
+:CUSTOM_ID: 只读浏览与-output-visual-复制模式
+:END:
+
+当焦点位于消息输出区等只读浏览视图（=browse= 模式）时，支持直接滚动与文本选择复制：
+- *滚动与翻页*：=↑=/=↓= 或 =j=/=k= 移动，=PageUp=/=PageDown= 平滑翻页，=i= 回到输入编辑区，=/= 开始输入斜杠命令。
+- *进入 Output Visual 复制模式*：
+  - 按 =v= 进入字符选择模式（=output.visual=）
+  - 按 =V= 进入整行选择模式（=output.lines=）
+- *选区移动与复制*：
+  - =h=/=j=/=k=/=l= 或方向键扩展选区，=Home=/=End= 跳至行首或行尾
+  - =y= 将选中文本复制到系统剪贴板
+  - =Y= 复制选中区域对应的原始 Markdown/源码文本
+  - =Esc= 退出复制模式并清除选区
+
+提示：在编辑区输入时，也支持 =Alt+v= 粘贴剪贴板图片、=Alt+Backspace= 移除最后一张图片附件，以及 =Alt+Enter= 在输入框内换行。
+
+** 命令补全、按键查询与 Which-Key 提示
+:PROPERTIES:
+:CUSTOM_ID: 命令补全按键查询与-which-key-提示
+:END:
+
+*** 斜杠命令补全
+:PROPERTIES:
+:CUSTOM_ID: 斜杠命令补全
+:END:
+
+在输入区键入 =/= 时，界面会自动弹出瞬态候选列表，展示匹配的命令与参数用法：
+- =↑= / =↓= 在候选列表中移动选择
+- =Tab= 或 =Enter= 将选中命令填入输入框（填入后再按 =Enter= 提交执行）
+- =Esc= 隐藏当前候选菜单
+
+*** Which-Key 键位提示
+:PROPERTIES:
+:CUSTOM_ID: which-key-键位提示
+:END:
+
+当您按下多键前缀（如 =Ctrl+w=）后，默认在 400ms 延迟后于右下角浮层显示后续可用按键与说明。可通过以下命令随时开关：
+
+#+begin_src text
+/which-key on
+/which-key off
+#+end_src
+
+不带参数执行 =/which-key= 可在开启与关闭之间切换。
+
+*** 查看与诊断按键绑定
+:PROPERTIES:
+:CUSTOM_ID: 查看与诊断按键绑定
+:END:
+
+- =/keymap=：打开交互式 Keymap 浏览器，支持按关键词检索所有已绑定动作、作用域与覆盖来源。
+- =/keymap export=：导出当前合并生效的完整 Keymap JSON 配置文本，方便作为自定义配置的起点。
+- =/describe-key Ctrl+w v=：在不执行实际动作的前提下，查询指定按键序列（最多 8 键）当前会触发的动作与来源层级。
+
+** 外部编辑器
+:PROPERTIES:
+:CUSTOM_ID: 外部编辑器
+:END:
+
+需要编写较长的提示词或编辑角色系统提示词时，可以调用外部编辑器：
+
+- *编辑当前输入草稿*：在编辑区按 =Ctrl+x Ctrl+e=，或提交斜杠命令 =/editor=。
+- *编辑角色系统提示词*：提交 =/editor role <角色名称>=。
+
+保存并退出外部编辑器后，修改后的正文会自动回填到草稿或更新对应角色的提示词；如果直接退出未做修改或取消编辑，原内容保持不变。
+
+外部编辑器的选择顺序为：
+1. 配置文件中的 =external_editor.argv=（显式程序与参数数组，例如 ={"external_editor": {"argv": ["nvim", "-f"]}}=）
+2. 环境变量 =VISUAL= 或 =EDITOR=
+3. 系统 =PATH= 中的默认编辑器（Linux/macOS 依次查找 =nvim=、=vim=、=vi=、=nano=；Windows 查找 =notepad.exe=）
+
+** 自定义快捷键（=keys.jsonc=）
+:PROPERTIES:
+:CUSTOM_ID: 自定义快捷键keysjsonc
+:END:
+
+Magumu 自动读取用户配置目录中的 =keys.jsonc= 或 =keys.json=（两者不可同时存在，也可通过 =magumu --keys FILE= 显式指定）。文件采用严格无版本 JSONC 格式（禁止根级 =version= 字段），支持 =global=、=modes=、=buffers= 与 =hydras= 四类绑定。
+
+以下示例演示如何添加全局快捷键、定制浏览模式快捷键、定义 Hydra，以及在输入区启用内置 =vim= 编辑子集：
+
+#+begin_src jsonc
+{
+  // 关闭翻页平滑动画，改为即时翻页
+  "scroll": {
+    "enabled": true,
+    "reduced_motion": true
+  },
+
+  // 模式绑定与继承
+  "modes": {
+    // 在编辑区启用 Vim 常用编辑子集（Normal / Insert / Visual / VisualLine）
+    "edit": {
+      "extends": ["vim"]
+    },
+    "browse": {
+      "input": "ignore",
+      "bindings": [
+        {"keys": ["J"], "action": "ui.scroll", "args": {"lines": 3}},
+        {"keys": ["K"], "action": "ui.scroll", "args": {"lines": -3}},
+        {"keys": ["g", "g"], "action": "ui.scroll.top"}
+      ]
+    }
+  },
+
+  // 全局绑定
+  "global": [
+    {"keys": ["Ctrl+w", "v"], "action": "ui.window.vsplit"},
+    {"keys": ["Ctrl+w", "Space"], "hydra": "windows"}
+  ],
+
+  // 针对特定 Buffer 的局部绑定
+  "buffers": [
+    {
+      "buffer": "builtin.tasks",
+      "bindings": [{"keys": ["F4"], "action": "agent.task.pause"}]
+    }
+  ],
+
+  // 连续操作菜单（Hydra）
+  "hydras": {
+    "review": {
+      "title": "任务检查",
+      "scope": "buffer_view",
+      "unknown": "exit_consume",
+      "heads": [
+        {"keys": ["j"], "action": "ui.select.down", "hint": "下一个", "after": "stay"},
+        {"keys": ["k"], "action": "ui.select.up", "hint": "上一个", "after": "stay"},
+        {"keys": ["a"], "action": "agent.task.accept", "hint": "验收", "after": "exit"}
+      ]
+    }
+  }
+}
+#+end_src
+
+说明：
+- 组合键使用 =+= 连接（如 =Ctrl+w=、=Alt+Enter=、=Shift+Tab=），空格键写为 =Space=，加号键写为 =Plus=；多键序列以数组表示（如 =["g", "g"]=）。
+- 每条绑定须指定 =action=、=mode=、=hydra=、=consume=（消费按键不继续传递）或 =unbind=（移除当前层绑定）之一。
+- 启用 =vim= 编辑子集后，可编辑窗口首次进入 =Normal= 模式；=Insert= 模式下 =Enter= 换行，=Normal= 模式下 =Enter= 发送，=Ctrl+s= 在两种模式下均可直接发送，=Alt+y= / =Alt+p= 读写系统剪贴板。
+- 修改 =keys.jsonc= 后，可使用 =magumu config check --component keymap --config /路径/keys.jsonc= 预先校验语法。
+
+** 主题切换与终端颜色
+:PROPERTIES:
+:CUSTOM_ID: 主题切换与终端颜色
+:END:
+
+Magumu 内置 Catppuccin =frappe= 默认主题，官方主题模块还提供 =latte=（浅色）、=mocha=、=macchiato= 与 =legacy= 配色，并支持通过 =provider= 跟随外部主题提供者组件。切换主题会保留当前草稿、对话正文与运行中的任务。
+
+*** 运行时命令
+:PROPERTIES:
+:CUSTOM_ID: 运行时命令
+:END:
+
+#+begin_src text
+/theme list
+/theme select latte
+/theme select mocha
+/theme select macchiato
+/theme select frappe
+/theme reload
+/theme snapshot
+/theme group diagnostic.error
+#+end_src
+
+- =/theme list=：列出当前可用的主题名称。
+- =/theme select <名称>=：切换至指定主题（或 =provider=）。
+- =/theme reload=：保留用户局部覆盖与颜色模式，重新编译当前主题。
+- =/theme snapshot=：查看当前生效的主题名称、颜色能力模式与来源诊断。
+- =/theme group <组名>=：查看指定语义高亮组（如 =ui.title=、=diagnostic.error=）的当前来源与说明。
+
+*** 在配置文件中固定主题与颜色模式
+:PROPERTIES:
+:CUSTOM_ID: 在配置文件中固定主题与颜色模式
+:END:
+
+可在 =config.jsonc= 中通过根字段 =theme= 设置启动默认主题、终端颜色模式（=color_mode= 支持 =auto=、=truecolor=、=256=、=16=、=mono=）以及局部调色板/语义组覆盖：
+
+#+begin_src jsonc
+{
+  "theme": {
+    "theme": "frappe",
+    "color_mode": "auto",
+    "overrides": {
+      "palette": {"red": "#f38ba8"},
+      "groups": {
+        "markdown.heading": {"kind": "link", "group": "ui.title"},
+        "diagnostic.error": {
+          "kind": "style",
+          "foreground": "red",
+          "add": ["bold", "underline"]
+        }
+      }
+    }
+  }
+}
+#+end_src
+
+** 界面语言切换
+:PROPERTIES:
+:CUSTOM_ID: 界面语言切换
+:END:
+
+Magumu 界面默认使用简体中文（=zh-CN=），支持在 =zh-CN= 与 =en-US= 之间切换。切换界面语言会保留当前对话历史、草稿与已打开视图，并仅更新界面提示、命令说明、状态栏与 Which-Key 等本地化文本。
+
+*** 运行时切换
+:PROPERTIES:
+:CUSTOM_ID: 运行时切换
+:END:
+
+#+begin_src text
+/language
+/language en-US
+/language zh-CN
+#+end_src
+
+不带参数执行 =/language= 可查看当前生效的语言。
+
+*** 在配置文件中设置默认语言
+:PROPERTIES:
+:CUSTOM_ID: 在配置文件中设置默认语言
+:END:
+
+在 =config.jsonc= 中设置 =localization.language=（仅接受 ="zh-CN"= 或 ="en-US"=）：
+
+#+begin_src jsonc
+{
+  "localization": {
+    "language": "en-US",
+    "resources": []
+  }
+}
+#+end_src
+
+如需覆盖个别内置译文，可在 =resources= 中挂载自定义 Fluent（=.ftl=）文件（=path= 相对当前配置文件解析）。

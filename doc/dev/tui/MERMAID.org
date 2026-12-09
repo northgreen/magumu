@@ -30,7 +30,7 @@ Mermaid 图表渲染在后台将闭合的 =mermaid= 代码围栏离线转换为�
 cargo build -p magumu -p magumu_diagram_worker --bins
 #+end_src
 
-开发构建中两者均输出至根 =target/debug/=；仅构建独立 worker 可运行 =cargo build -p magumu_diagram_worker --bin magumu-diagram-worker=（该二进制独立于 agent、TUI 与 TLS 依赖）。标准部署优先查找宿主邻接目录的 worker；特殊环境可通过 =MAGUMU_DIAGRAM_WORKER= 指定可信的绝对可执行路径（该路径直接交由系统进程 API 执行，支持空格、中文及 shell 元字符）。宿主与 worker 通过 =NEXT-DIAGRAM/1= 协议版本前缀握手，更新部署时需同步替换两个二进制；若 worker 缺失、超时或版本不匹配，界面自动保留源码并提示 =Backend= 错误。打包详情见 [[../../packages/app/README.md#离线启动][应用打包步骤]]。
+开发构建中两者均输出至根 =target/debug/=；仅构建独立 worker 可运行 =cargo build -p magumu_diagram_worker --bin magumu-diagram-worker=（该二进制独立于 agent、TUI 与 TLS 依赖）。标准部署优先查找宿主邻接目录的 worker；特殊环境可通过 =MAGUMU_DIAGRAM_WORKER= 指定可信的绝对可执行路径（该路径直接交由系统进程 API 执行，支持空格、中文及 shell 元字符）。宿主与 worker 通过 =NEXT-DIAGRAM/1= 协议版本前缀握手，更新部署时需同步替换两个二进制；若 worker 缺失、超时或版本不匹配，界面自动保留源码并提示 =Backend= 错误。打包详情见 [[../../../packages/app/README.md#离线启动][应用打包步骤]]。
 
 *** 最小示例与源码切换
 :PROPERTIES:

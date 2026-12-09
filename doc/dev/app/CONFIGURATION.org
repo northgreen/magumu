@@ -252,7 +252,7 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 秘密表256项/1MiB、来源表256项/2MiB，满额返回=Credential(RegistryFull)=
 并保留旧值以保护迟到日志，已有来源仍可复用；长期运行达到上限须重启。
 完整错误分类、取消回收和脱敏边界见[[file:PROVIDERS.org::#凭据来源与首次请求][Provider说明]]，
-完整配置见[[../../packages/app/config.credentials.example.json][凭据示例]]。
+完整配置见[[../../../packages/app/config.credentials.example.json][凭据示例]]。
 
 ** 默认角色与内置提示词
 :PROPERTIES:

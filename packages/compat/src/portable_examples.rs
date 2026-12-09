@@ -1,4 +1,4 @@
-//! 可移植类型示例；使用指南见 doc/compat/PORTABLE.org。
+//! 可移植类型示例；使用指南见 doc/dev/compat/PORTABLE.org。
 //!
 //! ```rust
 //! use composition_compat::{ComponentValue, PortableValue};

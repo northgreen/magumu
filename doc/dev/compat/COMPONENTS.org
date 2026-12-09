@@ -22,7 +22,7 @@
 cargo run -p core --example components
 #+end_src
 
-源码：[[../../packages/core/examples/components.rs][packages/core/examples/components.rs]]
+源码：[[../../../packages/core/examples/components.rs][packages/core/examples/components.rs]]
 
 ** 1. 声明组件与接口
 :PROPERTIES:

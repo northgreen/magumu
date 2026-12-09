@@ -175,7 +175,7 @@ impl LocalApi {
 
 完整模块使用 =Module::from_component=（=Module::from_export= 仅支持纯数据方法子集，低层 =native_interface= 保留为特殊 SDK 模块入口）。上述 Rust trait 与 future 仅在各自二进制内部使用，C ABI 始终交换二进制消息。
 
-装配入口见 [[../../packages/host/README.md][host]]，动态模块入口见 [[../../packages/compat-native/README.md][compat-native]]。完整同源运行用例位于 =packages/compat-native/tests/fixtures/shared_component.rs= 与 =tests/shared.rs=。
+装配入口见 [[../../../packages/host/README.md][host]]，动态模块入口见 [[../../../packages/compat-native/README.md][compat-native]]。完整同源运行用例位于 =packages/compat-native/tests/fixtures/shared_component.rs= 与 =tests/shared.rs=。
 
 ** 编译期约束与常见错误
 :PROPERTIES:

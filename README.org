@@ -42,10 +42,10 @@ cargo run -p magumu -- --config packages/app/config.example.json
 #+end_src
 
 Provider 定义连接、鉴权、超时与重试，模型定义身份、预算和模态。
-具体字段见[[file:doc/app/MODELS.org][模型目录]]和[[file:doc/app/PROVIDERS.org][Provider 配置]]。
+具体字段见[[file:doc/user/MODELS_AND_PROVIDERS.org][模型与 Provider 指南]]。
 
 应用默认根据机器资源配置少量共享工作线程。线程数量独立于 agent 数量，
-可通过 ~execution~ 段调整线程与排队预算，见[[file:doc/app/CONFIGURATION.org][配置说明]]。
+可通过 ~execution~ 段调整线程与排队预算，见[[file:doc/user/CONFIGURATION.org][配置指南]]。
 
 * 日常操作
 
@@ -59,7 +59,7 @@ Provider 定义连接、鉴权、超时与重试，模型定义身份、预算�
 
 同一 Buffer 可以在多个 Window 中展示，Tab 组织窗口布局。
 按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、
-t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/tui/KEYMAP.org][按键指南]]。
+t 新建 Tab、n/p 切换 Tab、i 回到输入。完整说明见[[file:doc/user/TUI_AND_KEYMAP.org][TUI 与按键指南]]。
 
 * 配置与诊断
 
@@ -97,4 +97,10 @@ cargo run -p magumu -- config check --config packages/app/config.example.json
 #+end_src
 
 导出和校验在本地完成。
-第三方配置、离线发布物与读取授权见[[file:doc/app/CONFIGURATION.org][配置指南]]。
+第三方配置、离线发布物与读取授权见[[file:doc/user/CONFIGURATION.org][配置指南]]。
+
+* 更多文档
+
+- 用户手册总入口：[[file:doc/user/README.org][doc/user/README.org]]
+- 文档中心：[[file:doc/README.org][doc/README.org]]
+- 开发者文档（架构、开发流程、任务指南与模块契约）：[[file:doc/dev/README.org][doc/dev/README.org]]

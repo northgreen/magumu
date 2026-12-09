@@ -18,4 +18,4 @@ Run 准入、提交检查与持久确认归 `run-controller`。
 
 合同承载记录和恢复数据；候选准备、宿主提交与真实发送具有各自生命周期。
 运行状态文本作为模型输入数据，实时授权继续由宿主校验。
-Provider 缓存选项与用量说明统一见 `doc/app/PROVIDERS.org` 的 Prompt Cache 节。
+Provider 缓存选项与用量说明统一见 `doc/dev/app/PROVIDERS.org` 的 Prompt Cache 节。

@@ -1,0 +1,132 @@
+* 迁移、日志诊断与常见问题
+:PROPERTIES:
+:CUSTOM_ID: 迁移日志诊断与常见问题
+:END:
+
+- *读者*：需要从旧版 =next-agents= 升级到 =magumu=、收集诊断日志或快速定位日常运行问题的最终用户。
+- *前置知识*：了解系统配置与状态目录位置，以及基本的命令行与 TUI 斜杠命令操作。
+- *读完能做什么*：安全执行旧版数据迁移并利用备份回滚、配置与读取诊断日志及通知历史，以及按症状快速排查模型、配置、权限、项目信任和终端图表显示异常。
+
+** 从旧版迁移（=magumu migrate=）
+:PROPERTIES:
+:CUSTOM_ID: 从旧版迁移magumu-migrate
+:END:
+
+Magumu 使用 =magumu=（全局目录）与 =.magumu/=（项目目录）存放配置、状态与缓存；旧版目录 =next-agents= 与 =.next-agents/= 的原件在迁移过程中始终保留。
+
+*** 1. 预览迁移范围（dry-run）
+
+执行迁移前，请先关闭所有正在使用旧目录的应用进程，然后运行预览命令（省略 =--apply= 即默认为 =--dry-run=）：
+
+#+begin_src sh
+magumu migrate
+magumu migrate --dry-run --project /绝对路径/项目
+#+end_src
+
+预览会列出平台标准配置、状态、缓存中现存的旧目录以及通过 =--project= 指定的 =.next-agents/= 目录，并检查目标路径是否尚未存在，整个过程保持磁盘原样不变。
+
+*** 2. 执行正式迁移（=--apply=）
+
+确认预览输出无误后，添加 =--apply= 执行正式迁移：
+
+#+begin_src sh
+magumu migrate --apply
+magumu migrate --apply --project /绝对路径/项目
+#+end_src
+
+迁移过程会自动处理以下兼容性转换并校验数据完整性：
+
+- 移除 =config.json= 根字段 =version= 与 Provider 的 =adapter_version=，并将 =urn:next-agents:= 编辑器身份转换为 =urn:magumu:=，随后执行当前严格配置校验。
+- 业务 Journal、模型原文、工具结果、SQLite 知识库与技能正文逐字节保留并校验。
+- 若目标目录（如 =~/.config/magumu= 或 =.magumu/=）已存在，迁移会明确报错并拒绝覆盖或合并。
+
+*** 3. 使用备份安全回滚
+
+每次迁移都会在目标父目录创建带时间戳的备份目录 =magumu-backup-*=，内含逐字节备份 =original/= 与 SHA-256 校验清单 =manifest.json=。如需回滚到迁移前状态：
+
+1. 确认所有 =magumu= 进程均已关闭。
+2. 移走或删除已发布的新目标目录（例如 =~/.config/magumu= 或项目下的 =.magumu/=）。
+3. 若需要恢复迁移前瞬间的文件状态，将 =magumu-backup-*/original/= 复制回原位置，并可对照 =magumu-backup-*/manifest.json= 中的 SHA-256 摘要核验文件完整性。
+
+** 诊断日志与通知历史
+:PROPERTIES:
+:CUSTOM_ID: 诊断日志与通知历史
+:END:
+
+*** 诊断日志路径与启动参数
+
+Magumu 的运行诊断日志独立于业务会话历史（Journal）与网络审计（=network-audit/=），默认以 JSONL 格式后台写入系统状态目录：
+
+#+begin_src text
+~/.local/state/magumu/logs/diagnostic.jsonl
+#+end_src
+
+单个日志文件达到 5 MiB 时自动按完整事件轮转，最多保留 =.1= 至 =.3= 三个备份。启动时可通过以下参数调整日志行为：
+
+#+begin_src sh
+magumu --log-dir /tmp/magumu-logs --log-level debug
+MAGUMU_LOG=debug magumu
+magumu --no-log
+#+end_src
+
+- =--log-dir PATH=：指定诊断日志目录。
+- =--log-level <off|error|warn|info|debug|trace>=：设置日志级别（默认 =info=）；也可通过环境变量 =MAGUMU_LOG= 设置，命令行参数优先。
+- =--no-log=：完全关闭诊断日志文件输出（与 =--log-dir= 互斥）；关闭诊断日志后，=--memory= 之外的业务历史与网络审计仍独立工作。
+
+诊断日志会自动对已配置密钥进行脱敏，不会记录系统提示词、用户消息正文、工具参数或模型输出正文。
+
+*** 查看 TUI 通知历史（=/messages=）
+
+在 TUI 运行过程中，状态栏提示的警告、错误或提示消息可能随操作滚动消失。随时在输入栏执行以下命令即可打开全部等级的通知历史列表：
+
+#+begin_src text
+/messages
+#+end_src
+
+** 常见问题排查
+:PROPERTIES:
+:CUSTOM_ID: 常见问题排查
+:END:
+
+排查前可先运行 =magumu --config-sources= 与 =magumu --instruction-sources= 确认实际生效的来源路径，再结合下表按症状定位处理：
+
+*** 无可用模型（=NoAvailableModel=）
+
+- *症状*：打开 TUI 后发送消息时返回 =NoAvailableModel=，或找不到预期的模型。
+- *解决步骤*：
+  1. 检查配置文件中是否声明了至少一个有效的 =providers= 与 =models= 条目。
+  2. 在终端运行 =magumu models list= 检查当前已解析的模型列表，或运行 =magumu models discover --provider NAME= 探测远端模型目录。
+  3. 确认环境变量中的 API 密钥（如 =api_key_env= 指定的变量）在当前启动进程中可见。
+  4. 在 TUI 中使用 =/model Provider/Model= 显式切换当前 Agent 使用的模型。
+
+*** 配置校验失败
+
+- *症状*：启动时拒绝加载配置文件，提示语法、未知字段、重复键或歧义错误。
+- *解决步骤*：
+  1. 运行 =magumu config check --config /路径/config.jsonc= 获取精确的错误行号与字段路径（定位特定组件时可加 =--component ID=）。
+  2. 核对配置文件是否符合无版本 JSONC 规范：移除根字段 =version= 与 Provider 的 =adapter_version=，删除重复键、未知字段或非法的 =null= 值。
+  3. 若同一目录下同时存在 =config.jsonc= 与 =config.json=（或 =keys.jsonc= 与 =keys.json=），请只保留其中一个文件以消除歧义。
+
+*** 权限被拒
+
+- *症状*：模型调用工具时提示权限拒绝，或期望自动放行的操作仍被拦截。
+- *解决步骤*：
+  1. 在 TUI 中执行 =/permission explain= 查看最近 20 条脱敏权限检查记录，确认拒绝来自哪个范围（=agent= / =workspace= / =role= / 全局 =permissions=）以及命中的规则 ID。
+  2. 检查目标角色的 =tools= / =capabilities= 是否包含该工具，以及 =write=、=execute=、=manage= 权限位是否已开启。
+  3. 执行 =/permission list= 与 =/approve list= 检查是否存在优先匹配的 =deny= / =conditional_deny= 规则；明确拒绝始终优先于 =/yolo=。
+
+*** 信任弹窗与来源变更
+
+- *症状*：启动项目时频繁弹出三选信任模态窗（仅本次、记住当前 worktree、保持受限），或修改配置/指令后未在当前对话生效。
+- *解决步骤*：
+  1. 项目信任记录绑定 worktree 身份、项目配置与可执行来源摘要；当目录身份、项目配置或扩展来源发生变更时，下次启动会重新要求审查。
+  2. 非交互或需要显式控制时，可在启动参数使用 =--trust-project=（本次批准）、=--review-project=（重新审查）或 =--restrict-project=（保持受限）。
+  3. 修改配置文件后需重启应用生效；修改 =AGENTS.md= 或 =APPEND_SYSTEM.md= 后，运行中的 Agent 仍沿用启动快照，启动新的 Agent 即可加载最新指令（可用 =/inspect instructions= 核对）。
+
+*** 终端显示与图表异常
+
+- *症状*：Mermaid 代码块只显示源码或提示错误、图片未显示图形预览，或异常退出后终端光标与滚动异常。
+- *解决步骤*：
+  1. *Mermaid 回退源码*：确认与 =magumu= 同级目录下存在配套编译的 =magumu-diagram-worker=（或通过环境变量 =MAGUMU_DIAGRAM_WORKER= 指定可信绝对路径），且两者版本一致。若语法超出支持子集或超出预算，属正常回退行为，可用 =/diagram-source= 手动切换视图。
+  2. *图片仅显示文字*：默认 =images.protocol= 为 =auto=，在 SSH、tmux 或非原生 Kitty 环境中会自动回退为附件文字描述；若确定终端支持 Kitty 协议，可在配置中将 =images.protocol= 设为 ="kitty"=。
+  3. *异常退出后终端错乱*：执行 =reset= 或 =stty sane= 恢复终端状态；正常退出请使用 =/quit=。

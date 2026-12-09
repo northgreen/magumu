@@ -1,0 +1,245 @@
+* 扩展、外部协议与媒体支持
+:PROPERTIES:
+:CUSTOM_ID: 扩展外部协议与媒体支持
+:END:
+
+- *读者*：需要定制项目指令、使用 Skills 与提示词预设、接入 MCP/ACP 外部服务、加载 Lua 工具或组件，以及使用 Mermaid 图表与图片功能的最终用户。
+- *前置知识*：了解 Magumu 的配置目录（=~/.config/magumu/=）、项目目录（=.magumu/=）、工作区信任弹窗，以及基本的 TUI 命令操作。
+- *读完能做什么*：编写并生效项目指令与 Skills、复用提示词预设、配置与审批 MCP 工具及 OAuth 登录、接入 ACP 外部 Agent、加载 Lua 工具与动态组件，以及在终端中使用 Mermaid 图表渲染与图片输入/展示。
+
+** 项目指令与 Skills
+:PROPERTIES:
+:CUSTOM_ID: 项目指令与skills
+:END:
+
+*** =AGENTS.md= 与 =APPEND_SYSTEM.md= 的加载与冻结
+
+Magumu 按以下层级自动收集项目与全局指令（支持 =md=、=markdown=、=mdown=、=mkdn=、=org= 扩展名，固定以 =AGENTS= / =APPEND_SYSTEM= 命名）：
+
+- *全局指令*：配置目录下的 =AGENTS.md=。
+- *项目指令*：从当前 =agent.workspace= 所在工作树根目录到活动目录的祖先链，逐层读取 =AGENTS.md= 并从浅到深累加。
+- *追加指令*：优先读取已信任项目根的 =.magumu/APPEND_SYSTEM.md=；缺失或项目未获信任时，回退到配置目录下的 =APPEND_SYSTEM.md=。
+
+*冻结机制*：每个 Agent 在启动时读取当时的最新指令并冻结为该 Agent 的指令快照。运行中的 Agent 后续请求始终沿用启动快照；修改磁盘上的 =AGENTS.md= 或 =APPEND_SYSTEM.md= 后，启动新的 Agent 即可加载更新后的指令。可通过 =/inspect instructions= 查看当前 Agent 冻结的指令来源与摘要。
+
+*** 使用 =/skill= 管理与触发技能
+
+Skill（技能）用于封装可复用的领域流程与操作指南，放置在全局配置目录的 =skills/= 或已信任项目的 =.magumu/skills/= 下（文件名为 =SKILL.md=、=SKILL.org= 等）。
+
+- =/skill list=：列出当前可用的全部技能名称与说明。
+- =/skill reload=：重新扫描全局与已信任项目目录中的技能元数据。
+- =/skill:NAME= 或 =/skill use NAME=：按技能名显式触发指定技能，将其正文引入当前对话上下文。
+
+** 提示词预设（=/prompt=）
+:PROPERTIES:
+:CUSTOM_ID: 提示词预设prompt
+:END:
+
+提示词预设将常用任务模板保存为可复用的斜杠命令，展开为普通用户消息或草稿。预设文件放置于全局配置目录的 =presets/=（Linux 默认 =~/.config/magumu/presets/=）或已信任项目的 =.magumu/presets/=。
+
+常用管理与调用命令如下：
+
+#+begin_src text
+/prompt list
+/prompt show review
+/prompt reload
+/prompt use review -- "packages/agent/src" "权限与清理"
+/prompt:review "packages/agent/src" "权限与清理"
+#+end_src
+
+- =/prompt list=：列出所有已发现的预设及参数定义。
+- =/prompt show NAME=：预览指定预设的元数据与模板正文。
+- =/prompt reload=：刷新预设目录；若新文件校验失败，原有目录保持可用。
+- =/prompt use NAME -- <参数...>= / =/prompt:NAME <参数...>=：按位置传入参数并展开模板（含空格的参数请使用双引号包裹）。
+
+** MCP 外部工具接入与 OAuth 授权
+:PROPERTIES:
+:CUSTOM_ID: mcp外部工具接入与oauth授权
+:END:
+
+Magumu 支持通过标准 MCP（Model Context Protocol）的 =stdio= 与 =streamable_http= 两种传输方式接入外部工具、资源与提示词。
+
+*** 在配置中声明 =mcp.servers=
+
+在配置文件中声明外部 MCP 服务器时，服务器默认处于停用状态（=enabled: false=），凭据仅通过环境变量名引用：
+
+#+begin_src jsonc
+{
+  "mcp": {
+    "servers": {
+      "local": {
+        "enabled": false,
+        "connection": {
+          "transport": "stdio",
+          "settings": {
+            "command": "/absolute/path/to/server",
+            "args": ["--stdio"],
+            "directory": "/absolute/workspace",
+            "environment": { "API_TOKEN": "MY_MCP_TOKEN" },
+            "lifecycle": "initialize",
+            "startup_ms": 10000
+          }
+        }
+      },
+      "remote": {
+        "enabled": false,
+        "connection": {
+          "transport": "streamable_http",
+          "settings": {
+            "endpoint": "https://mcp.example.org/mcp",
+            "allow_private": false,
+            "bearer_env": "MY_MCP_TOKEN",
+            "lifecycle": "discover",
+            "startup_ms": 10000
+          }
+        }
+      }
+    }
+  }
+}
+#+end_src
+
+*** 使用 =/mcp= 管理服务器与审批候选工具
+
+为防止未审查的外部工具直接进入模型目录，MCP 服务器遵循“开启生成候选 → 人工审批入库”的流程：
+
+#+begin_src text
+/mcp list
+/mcp open local
+/mcp approve local
+/mcp refresh local
+/mcp close local
+#+end_src
+
+- =/mcp list=：查看已声明的 MCP 服务器及状态。
+- =/mcp open SERVER=：启动服务器进程或建立 HTTP 会话，拉取远端工具清单并生成待审批候选（此时模型尚不可调用）。
+- =/mcp approve SERVER=：批准当前候选工具，将其写入宿主工具目录（随后可按需加入角色的 =tools= 白名单）。
+- =/mcp refresh SERVER=：重新检查远端工具变更；若服务器发送了 =listChanged= 通知，旧批准会失效，新增或修改的工具需再次执行 =approve=。
+- =/mcp close SERVER=：先从目录撤回工具，再排空会话并关闭服务器。
+
+如需按能力组批量授权给角色使用，可执行以下命令登记并批准 =mcp.SERVER= 能力组：
+
+#+begin_src text
+/mcp group local
+/mcp group-approve local 1
+/mcp group-revoke local
+#+end_src
+
+*** OAuth 2.0 授权登录流程
+
+对于需要 OAuth 授权的远端 MCP 服务器，可通过以下三步完成登录与清理：
+
+1. 执行 =/mcp login SERVER= 发起显式 OAuth 流程，界面会显示授权 URL。
+2. 在浏览器中打开该 URL 完成登录授权，并等待回调至本地回环端口。
+3. 执行 =/mcp authorize SERVER= 领取已完成的授权令牌；后续如需撤销授权并清除私有 token，可执行 =/mcp logout SERVER=。
+
+** ACP 外部 Agent 接入
+:PROPERTIES:
+:CUSTOM_ID: acp外部agent接入
+:END:
+
+Magumu 支持通过稳定 v1 版本的 ACP（Agent Client Protocol）双向 stdio 协议与其他编辑器或外部 Agent 协同工作。
+
+*** 将 Magumu 作为 ACP Agent 后端（=--acp-stdio=）
+
+外部编辑器或支持 ACP 的客户端可通过以下命令启动 Magumu：
+
+#+begin_src sh
+magumu --acp-stdio --workspace /绝对路径/可信项目 --config /绝对路径/config.json
+#+end_src
+
+在该模式下，=stdout= 专用于 ACP 协议通信，所有诊断日志继续写入日志目录；每次会话创建独立 Agent，复用配置中的角色、工具权限与持久化历史。
+
+*** 在 Magumu 中接入外部 ACP Agent（=--external-agent=）
+
+如需在 Magumu 界面中调度外部 ACP Agent，可先在配置根部声明 =external_agents=，再通过 =--external-agent= 启动：
+
+#+begin_src jsonc
+{
+  "roles": [
+    { "name": "external", "system_prompt": "完成用户任务", "tools": [] }
+  ],
+  "providers": [],
+  "external_agents": {
+    "example": {
+      "program": "/绝对路径/example-agent",
+      "args": ["--stdio"],
+      "env": { "API_TOKEN": "EXAMPLE_API_TOKEN" }
+    }
+  }
+}
+#+end_src
+
+#+begin_src sh
+magumu --config /绝对路径/config.json --workspace /绝对路径/可信项目 --external-agent example
+#+end_src
+
+*适用边界*：外部 Agent 拥有自身的系统提示词与执行循环，宿主将公共规范与历史作为用户层引导数据发送；本地模型选择命令（=/model=、=--model=）以及依赖本地模型循环的任务完成校验不适用于外部 Agent 主体。
+
+** Lua 动态工具与组件加载
+:PROPERTIES:
+:CUSTOM_ID: lua动态工具与组件加载
+:END:
+
+Magumu 支持在配置文件或运行时动态加载 Lua 工具与扩展组件。
+
+*** Lua 工具配置与 =/load= / =/unload=
+
+1. 可在配置文件根部通过 =lua_tools= 声明需要随启动装配的 Lua 工具定义文件路径。
+2. 也可以在 TUI 运行时使用以下命令动态加载或卸载单个 Lua 工具定义文件（例如示例文件 =packages/app/tools/greet.json=）：
+
+#+begin_src text
+/load packages/app/tools/greet.json
+/unload lua.greet
+#+end_src
+
+加载后，需确保当前角色的 =tools= 白名单中包含该工具名（如 =lua.greet=），模型方可调用。
+
+*** 动态组件管理（=/component=）
+
+对于以清单文件（JSON）描述的完整组件（包括 Lua 语言运行时 =lua-runtime.json=、自定义模型、面板、主题或原生动态库组件），可通过 =/component= 系列命令管理：
+
+#+begin_src text
+/component load packages/app/components/lua-runtime.json
+/component reload example-panel
+/component unload example-panel
+/component list
+/components
+#+end_src
+
+也可在配置文件的根字段 =components= 数组中直接列出组件清单对象，随应用启动一并装配。
+
+** Mermaid 图表渲染与图片支持
+:PROPERTIES:
+:CUSTOM_ID: mermaid图表渲染与图片支持
+:END:
+
+*** Mermaid 图表渲染
+
+当对话消息中包含闭合的 =mermaid= 代码围栏时，Magumu 会在独立的后台隔离进程 =magumu-diagram-worker= 中将其离线渲染为等宽终端文本图，当前支持：
+
+- =flowchart= / =graph=（=TD=、=BT=、=LR=、=RL=、节点、子图与连线）
+- =sequenceDiagram=、=classDiagram=、=stateDiagram-v2=、=erDiagram=、=gitGraph=、=mindmap=
+
+遇到未支持的语法或超出单图预算（源码上限 8 KiB、默认网格上限 256×256 单元格、默认超时 200ms）时，界面会自动回退显示原始源码。在 TUI 中随时执行 =/diagram-source [on|off]= 可在图表视图与原始源码之间切换。
+
+*** 图片输入与终端显示
+
+对于配置了多模态能力（=input_modalities: ["text", "image"]=）的模型与支持图片的 Adapter，可直接向对话输入图片：
+
+- *剪贴板输入*：在可编辑输入窗口按 =Alt+v= 读取剪贴板中的图片（PNG/JPEG/WebP）并加入草稿，按 =Alt+Backspace= 删除最近添加的一张图片。
+- *文件读取*：通过 =fs.read= 读取工作区中的图片文件也会返回图片引用并在卡片与 =F5= 详情中展示。
+- *终端显示配置*：可在配置文件根部通过 =images= 段调整终端图形协议与预览缓存：
+
+#+begin_src jsonc
+{
+  "images": {
+    "protocol": "auto",
+    "cache_bytes": 16777216,
+    "preview_pixels": 262144,
+    "probe_timeout_ms": 40
+  }
+}
+#+end_src
+
+=protocol= 支持 =auto=（默认，在本地 Kitty 环境中自动探测并启用图形协议，SSH/tmux 或未知终端回退为附件文字描述）、=kitty=（强制使用 Kitty 协议）与 =disabled=（关闭终端图片预览，保留文字描述）。

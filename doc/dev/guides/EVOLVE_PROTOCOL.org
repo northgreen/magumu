@@ -16,7 +16,7 @@
 | 最小内核合同      | =packages/agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs=、=model.rs= | =agent.kernel.*= 身份与接口指纹                |
 | 组件接口          | =#[component_interface]=                                                                | =version= 与契约指纹                           |
 | 原生 ABI          | =packages/compat-native/=                                                               | MessagePack ABI 版本、模块接口 major           |
-| TUI 协议          | =packages/tui/src/components/=、=doc/tui/PROTOCOLS.org=                                 | =ui.*/vN=                                      |
+| TUI 协议          | =packages/tui/src/components/=、=doc/dev/tui/PROTOCOLS.org=                                 | =ui.*/vN=                                      |
 | 配置 Schema       | 各 owner 的 =Settings=                                                                  | 无版本 JSONC + Schema 指纹                     |
 
 只有改变跨组件传输的字段、形状、身份或语义时才需要升级协议版本；仅调整业务内部类型、日志字段或测试夹具时维持既有版本。
@@ -55,7 +55,7 @@ external_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", 2, {
 - 增删字段、改字段类型、改身份或改语义都提升主版本。
 - 旧字段保留兼容时，仍要评估解码路径和默认值；缺失字段显式失败，维持严格解码边界。
 - 组件接口名与版本同步写入对应所有者的 =AGENTS.md= 和
-  =doc/agent/PROTOCOL.org= 的接口表。
+  =doc/dev/agent/PROTOCOL.org= 的接口表。
 
 测试：
 
@@ -111,7 +111,7 @@ cargo test -p composition_native --test dual_contract
 :CUSTOM_ID: 原生-abi
 :END:
 - 当前稳定消息格式为 MessagePack ABI v2，布局与限制见
-  [[file:../compat-native/WIRE.org][doc/compat-native/WIRE.org]]。
+  [[file:../compat-native/WIRE.org][doc/dev/compat-native/WIRE.org]]。
 - ABI 版本变化需要重新构建所有模块，并更新 =packages/app/distribution.json= 中
   =modules[].interface.major=。
 - 模块清单的接口身份、导出符号、代码租约和关闭顺序一起校验。
@@ -122,7 +122,7 @@ cargo test -p composition_native --test dual_contract
 :PROPERTIES:
 :CUSTOM_ID: tui-协议
 :END:
-- 命令、Action、补全、Buffer、Desktop 等接口在 =doc/tui/PROTOCOLS.org= 登记。
+- 命令、Action、补全、Buffer、Desktop 等接口在 =doc/dev/tui/PROTOCOLS.org= 登记。
 - 新增字段或方法时提升对应 =ui.*= 主版本，并同步生成客户端。
 - 扩展注册、代次、退役和关闭排空按 [[file:ADD_TUI_SURFACE.org][ADD_TUI_SURFACE.org]] 的约束处理。
 - 涉及界面行为时补 =packages/tui/tests/= 与对应 PTY。

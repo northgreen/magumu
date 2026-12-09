@@ -20,7 +20,7 @@
 
 `ContextMaterialization` 合同为 v3，本地算法格式为 v4。声明归 `session-api`，
 投影、位置换算消费及预算计算归本包；原始历史继续由会话保存。
-Provider 缓存能力、TTL 与用量解释统一见 `doc/app/PROVIDERS.org` 的 Prompt Cache 节。
+Provider 缓存能力、TTL 与用量解释统一见 `doc/dev/app/PROVIDERS.org` 的 Prompt Cache 节。
 
 验证入口：
 

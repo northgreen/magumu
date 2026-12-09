@@ -1,0 +1,237 @@
+* 模型与供应商配置（2026）
+:PROPERTIES:
+:CUSTOM_ID: 模型与供应商配置2026
+:END:
+- *读者*：需要接入大模型供应商、调整模型预算与思考等级、配置超时故障转移以及观测缓存用量的 Magumu 用户。
+- *前置知识*：了解如何编辑 Magumu 的无版本 JSONC 配置文件，并已取得供应商的 API 端点与访问凭据。
+- *读完能做什么*：独立完成 =providers= 与 =models= 配置、使用命令行或 TUI 发现远端模型、在运行时切换模型与思考等级、配置 =retry.failover= 故障转移链，并读懂底栏 Prompt Cache 指示。
+
+Magumu 采用无版本 JSONC（支持行注释、块注释与尾随逗号）声明模型与供应商配置。所有模型引用在会话中统一使用 =provider/model= 稳定标识，例如 =primary/fast=。
+
+** 配置 Provider 与模型
+:PROPERTIES:
+:CUSTOM_ID: 配置-provider-与模型
+:END:
+
+*** 最简配置示例
+:PROPERTIES:
+:CUSTOM_ID: 最简配置示例
+:END:
+
+以下片段展示了一个包含连接策略、凭据引用、重试策略与模型预算声明的完整 =providers= 配置：
+
+#+begin_src jsonc
+{
+  "default_model": "primary/fast",
+  "providers": [
+    {
+      "name": "primary",
+      "adapter": "openai-chat-completions",
+      "endpoint": "https://provider.example/v1/chat/completions",
+      "api_key_env": "PRIMARY_API_KEY",
+      "timeouts": {
+        "connect_ms": 30000,
+        "response_headers_ms": 180000,
+        "read_idle_ms": 180000
+      },
+      "max_concurrent": 4,
+      "retry": {
+        "max_attempts": 3,
+        "initial_delay_ms": 500,
+        "max_delay_ms": 10000,
+        "statuses": [429, 502, 503, 504],
+        "transport_errors": false
+      },
+      "models": [
+        {
+          "name": "fast",
+          "model": "remote-model-id",
+          "context_length": 131072,
+          "max_output_tokens": 8192,
+          "output_limit": null,
+          "output_reserve": 8192,
+          "thinking_levels": ["off", "low", "medium", "high"],
+          "parameters": {
+            "temperature": 0.7
+          }
+        }
+      ]
+    }
+  ]
+}
+#+end_src
+
+*** Provider 常见字段
+:PROPERTIES:
+:CUSTOM_ID: provider-常见字段
+:END:
+
+| 字段 | 说明 |
+|------+------|
+| =name= | 全局唯一的供应商名称，仅允许 ASCII 字母、数字、点、下划线和短横线 |
+| =adapter= | 协议适配器类型，内置支持 =openai-chat-completions= 与 =openai-responses= |
+| =endpoint= | 供应商完整的 HTTP 请求地址 |
+| =api_key_env= | 读取 Bearer 密钥的环境变量名，与 =api_key= 互斥 |
+| =api_key= | 直接填写 Bearer 密钥字符串，或填写 ={"argv": ["命令", "参数"], "timeout_ms": 10000}= 由受信命令标准输出获取；省略且无 =api_key_env= 时允许匿名 HTTP |
+| =timeouts= | 包含 =connect_ms=（默认 30000）、=response_headers_ms=（默认 180000）、=read_idle_ms=（默认 180000，逐数据块重置）；任一项设为 =null= 表示不限时 |
+| =max_concurrent= | 同一 Provider 下所有模型共享的最大并发请求槽数，默认 4 |
+| =retry= | 失败重试策略：=max_attempts= 为包含首次的总尝试次数（默认 1，=null= 表示无限），=statuses= 为触发重试的 HTTP 状态码列表，=transport_errors= 控制是否重试首事件前的传输错误 |
+
+*** 模型（=models=）预算与能力声明
+:PROPERTIES:
+:CUSTOM_ID: 模型models预算与能力声明
+:END:
+
+| 字段 | 说明 |
+|------+------|
+| =name= | 模型在当前 Provider 内的唯一别名，与 Provider 名称组合成 =provider/name=（总长不超过 128 字节） |
+| =model= | 发送给远端 API 的实际模型 ID |
+| =context_length= | 模型上下文窗口总容量（token 数） |
+| =max_output_tokens= | 每次请求允许的最大输出 token 数 |
+| =output_limit= | 可选输出上限覆盖（通常设为 =null=） |
+| =output_reserve= | 为模型输出预留的上下文 token 空间 |
+| =thinking_levels= | 声明该模型支持的思考等级列表（如 =["off", "low", "medium", "high"]=） |
+| =parameters= | 透传给模型的默认采样参数对象（如 =temperature=） |
+
+编辑完成后，建议先运行静态校验确认字段格式、正则及预算约束有效：
+
+#+begin_src sh
+magumu config check --config ./config.jsonc
+#+end_src
+
+注意：配置文件禁止在根对象使用 =version= 字段，也禁止在 Provider 中使用 =adapter_version= 字段，同一对象内禁止出现重复键或未知字段。
+
+*** 模型发现命令
+:PROPERTIES:
+:CUSTOM_ID: 模型发现命令
+:END:
+
+若供应商提供 =/models= 列表接口，可在 Provider 中添加 =discovery= 配置以拉取可用模型清单作为配置候选：
+
+#+begin_src jsonc
+"discovery": {
+  "endpoint": "https://provider.example/v1/models",
+  "max_bytes": 2097152,
+  "max_entries": 10000,
+  "max_pages": 100
+}
+#+end_src
+
+配置完成后，可使用以下命令查看或刷新候选列表：
+
+#+begin_src sh
+# 离线查看本地缓存的模型清单（不发起网络请求）
+magumu models list --provider primary --config ./config.jsonc
+
+# 显式联网刷新指定 Provider 的远端模型列表（省略 --provider 时遍历所有启用发现的 Provider）
+magumu models discover --provider primary --config ./config.jsonc
+#+end_src
+
+在 TUI 内部同样可以使用 =/models=、=/models list [provider]= 读取本地快照，或使用 =/models discover [provider]= 刷新远端列表。发现结果仅作为待配置候选展示，不会自动启用、替换或卸载当前已配置的运行模型；正式启用仍需将模型写入 =models= 并补全预算声明。
+
+** 运行时切换与默认模型
+:PROPERTIES:
+:CUSTOM_ID: 运行时切换与默认模型
+:END:
+
+在 TUI 会话中，可随时为当前 Agent 切换模型或查询/修改实例默认值：
+
+| 入口 | 用途 | 示例 |
+|------+------+------|
+| =/model provider/model= | 立即切换当前 Agent 使用的模型 | =/model primary/fast= |
+| =/model default= | 查询当前实例的默认模型及其来源 | =/model default= |
+| =/model default provider/model= | 设置后续新建 Agent 与缺失回退时的默认模型 | =/model default primary/fast= |
+| =default_model=（配置字段） | 在根配置中指定应用启动时的默认模型 | ="default_model": "primary/fast"= |
+
+注意事项：
+- 执行 =/model default provider/model= 仅影响之后新建的 Agent 与回退选择，当前已存在的 Agent 仍保持各自原选定模型，配置文件本身也不会被修改。
+- 当配置中没有任何可用模型时，发起生成请求会返回 =NoAvailableModel=；TUI 界面仍可正常打开并保留历史记录。
+
+** 思考等级控制：/thinking
+:PROPERTIES:
+:CUSTOM_ID: 思考等级控制thinking
+:END:
+
+思考等级允许按任务复杂度调整模型的推理深度，可选值限定为 =off=、=minimal=、=low=、=medium=、=high= 以及 =inherit=：
+
+#+begin_src text
+/thinking
+/thinking high
+/thinking inherit
+/thinking default low
+/thinking default inherit
+#+end_src
+
+- *查询当前等级*：无参数运行 =/thinking= 查看当前 Agent 生效的思考等级。
+- *设置当前 Agent 等级*：传入具体等级（如 =/thinking high=）覆盖当前 Agent 的设置；传入 =/thinking inherit= 则清除该覆盖，恢复继承默认设置。
+- *设置默认等级*：使用 =/thinking default [等级]= 查询或设置普通 Agent 的默认思考等级；=/thinking default inherit= 清除默认覆盖，交由模型自身默认参数处理。
+- *能力校验与冻结*：目标模型必须在其 =thinking_levels= 配置中明确声明所选等级，否则返回 =ThinkingUnsupported=。思考等级在每次逻辑请求开始时冻结生效。
+
+** 超时故障转移：retry.failover
+:PROPERTIES:
+:CUSTOM_ID: 超时故障转移retryfailover
+:END:
+
+当主供应商因网络拥塞或服务无响应导致请求超时时，可通过 =retry.failover= 配置自动备选链，平滑切换至备用模型或供应商继续完成当前请求。
+
+*** 配置示例
+:PROPERTIES:
+:CUSTOM_ID: 配置示例
+:END:
+
+#+begin_src jsonc
+"retry": {
+  "max_attempts": 2,
+  "initial_delay_ms": 500,
+  "max_delay_ms": 5000,
+  "failover": [
+    "backup/main",
+    "fallback-provider"
+  ]
+}
+#+end_src
+
+=failover= 按配置顺序依次列出备选目标：
+- 若填写完整模型名（如 =backup/main=），直接尝试该指定模型。
+- 若填写 Provider 名称（如 =fallback-provider=），则按该 Provider 下 =models= 数组的声明顺序依次展开尝试。
+- 启动校验会拒绝未知目标、重复目标、没有可用模型的空 Provider、循环依赖以及超过 8 次的转移链。
+
+*** 触发条件与边界
+:PROPERTIES:
+:CUSTOM_ID: 触发条件与边界
+:END:
+
+1. *仅限超时触发*：只有在原 Provider 的所有实际重试尝试均以 =ModelTimeout=（连接、响应头或读取空闲超时）失败时，才会进入故障转移。HTTP 错误（如 400、401、429、500）、普通传输错误、权限或费用拒绝以及用户主动取消均保持原错误语义，不触发转移。
+2. *首事件前窗口*：转移仅在尚未向消费者发布任何模型事件时生效。一旦响应开始输出正文、工具调用、用量或结束事件，转移窗口立即关闭。
+3. *单次请求作用域*：每次进入备选目标都会重新校验模型能力、思考等级、输入预算与费用。故障转移仅作用于当前这一次逻辑请求；工具执行完毕后的下一轮请求，依然从 Agent 原选定的模型开始。
+
+** Prompt Cache 用量与状态栏解读
+:PROPERTIES:
+:CUSTOM_ID: prompt-cache-用量与状态栏解读
+:END:
+
+启用 Prompt Cache 后，供应商可复用长对话中相同的系统提示词、工具定义与历史前缀，从而缩短首字延迟并降低输入费用。
+
+*** 基础配置提示
+:PROPERTIES:
+:CUSTOM_ID: 基础配置提示
+:END:
+
+在 Provider 中可通过 =prompt_cache= 声明缓存策略（省略时默认启用 =retention: "auto"=、=capability: "none"=）：
+- 官方 =api.openai.com= 端点会自动发送稳定的会话缓存键。
+- 第三方兼容网关若支持缓存键或保留期参数，需按网关文档显式声明 =capability=（=key=、=retention_24h= 或 =responses=）及 =retention=（=auto=、=short=、=long=、=none=）。
+
+*** 状态栏读数说明
+:PROPERTIES:
+:CUSTOM_ID: 状态栏读数说明
+:END:
+
+TUI 底栏的“缓存”区域会显示最近一次模型请求的缓存用量：
+
+#+begin_src text
+缓存 读取/总输入 · 写 写入
+#+end_src
+
+- *读取 / 总输入*：表示本次请求从服务端缓存命中的 token 数量与本次请求的完整输入 token 总量（支持标准 =prompt_tokens_details.cached_tokens=、DeepSeek =prompt_cache_hit_tokens= 以及 Kimi =cached_tokens=）。读取量与写入量均已包含在总输入内，便于直接估算缓存命中比例。
+- *写 写入*：表示本次请求在服务端新写入缓存的 token 数量（如供应商报告了 =cache_write_tokens=）。
+- *=—= 符号含义*：当某一项显示为 =—= 时，代表供应商在本次响应中未报告该字段（例如“写 —”表示缓存写入量未知）；只有明确返回数值 =0= 时，才代表该分项用量为零。

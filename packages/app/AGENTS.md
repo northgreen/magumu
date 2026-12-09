@@ -9,7 +9,7 @@
 扫描、watch和reload退出运行循环。磁盘修改后Agent、会话、窗口和草稿继续保留。
 --review-project重新审查，--restrict-project撤销并保持受限；LSP、凭据argv及
 项目组件的可执行来源须纳入同一来源审批。headless及显式信任参数沿用原语义，
-持久批准变化在下一次启动读取。用户语义见doc/app/CONFIGURATION.org。
+持久批准变化在下一次启动读取。用户语义见doc/dev/app/CONFIGURATION.org。
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
 透传参数位于--后，使用共享target，退出回收装配目录。
 
@@ -22,7 +22,7 @@ Startup通过`app_startup_stage`记录启动阶段；`elapsed_ms`为累计值，
 Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 路径按参数原样传递，编译并发由Cargo协调。两入口按发行规格构建应用、worker、
 官方模块及完整资源，再校验独立装配目录。worker平台实现及实测边界见
-`doc/tui/MERMAID.org`。
+`doc/dev/tui/MERMAID.org`。
 
 `distribution.json`是严格JSON构建规格，format为2，顶层`build_targets`的
 每项仅含`package/kind/name`，kind为bin/lib/example。`distribution_build.py`
@@ -49,7 +49,7 @@ examples和incremental全部保留，旧测试可回收。`DRY_RUN=1`仍执行�
 串行协调；起步前进程列表检查仅作辅助。维护失败以DevMaintenanceError报告。
 定向回归：`python3 packages/app/tests/dev_sweep.py`与
 `python3 packages/app/tests/dev_sweep_runtime.py`；后者使用隔离真实夹具验证保留与fresh。
-维护步骤见`doc/CONTRIBUTING.org`第6节。
+维护步骤见`doc/dev/CONTRIBUTING.org`第6节。
 
 MCP、VCS和文档格式业务库为rlib，同包module.rs通过独立cdylib example
 导出magumu_mcp_module、magumu_vcs_module和magumu_document_formats_module。
@@ -98,7 +98,7 @@ workers 与 cpu_concurrency 默认为可用逻辑 CPU 数 clamp 到 1..4，范�
 1..64；queue_capacity 与 max_waiters 默认 64，范围均为 1..65536；
 max_payload_bytes 默认 16MiB，范围为 1..64MiB。未知字段、重复键、零、
 非法类型和 null 在配置边界拒绝；Catalog、Reader 与 Schema 使用同一声明。
-用户配置步骤见 [配置指南](../../doc/app/CONFIGURATION.org#多线程执行预算)。
+用户配置步骤见 [配置指南](../../doc/dev/app/CONFIGURATION.org#多线程执行预算)。
 
 Application 启动后、业务准入前调用 configure_execution；相同设置幂等，
 已提交设置的变更返回 InvalidDefinition。配置由应用持有完整事务，取消
@@ -125,7 +125,7 @@ shutdown 先取消根并接管配置事务，退役所有权树、关闭 core �
 
 ACP独占stdio入口为`--acp-stdio`；`--external-agent NAME`显式选择完整外部执行
 提供者，独立于`--model`。两者均复用现有Client/Coordinator；协议、信任、取消及
-恢复边界见`doc/app/ACP.org`。`tests/acp_stdio.rs`使用独立官方SDK和回环模型，
+恢复边界见`doc/dev/app/ACP.org`。`tests/acp_stdio.rs`使用独立官方SDK和回环模型，
 `tests/pty_acp.py`使用真实Linux PTY与独立stdio假Agent，测试根隔离HOME/XDG
 
 ACP官方SDK只链接独立magumu_acp_module动态库，按官方发布清单分发。
@@ -142,7 +142,7 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 所选配置导出的 Schema 通过 configuration/role_schema.rs 将 default_role
 限定为现角色名称或 null
 
-`knowledge.rs`按repository身份在私有state/knowledge目录打开独立SQLite，--memory使用内存库；Git common-dir与JJ repo指针共享仓库事实。agent::knowledge负责实时来源授权、原文索引和ctx工具，KnowledgeBackground等待模型就绪后按严格knowledge配置决定是否spawn维护。默认关闭无后台HTTP，关闭先撤权取消再等待回收；用户合同见doc/app/KNOWLEDGE.org
+`knowledge.rs`按repository身份在私有state/knowledge目录打开独立SQLite，--memory使用内存库；Git common-dir与JJ repo指针共享仓库事实。agent::knowledge负责实时来源授权、原文索引和ctx工具，KnowledgeBackground等待模型就绪后按严格knowledge配置决定是否spawn维护。默认关闭无后台HTTP，关闭先撤权取消再等待回收；用户合同见doc/dev/app/KNOWLEDGE.org
 
 `pty_knowledge.py`以Headless写库后真实重启，验证新agent读取共享事实但展开他人来源返回`Knowledge(Denied)`，再切回原agent核对精确原文；默认关闭维护时总计7次前台HTTP、零后台请求
 
@@ -179,9 +179,9 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 `sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只走显式迁移
 
-`sources/migration.rs`与`migration/inventory.rs`拥有`magumu migrate`：默认dry-run，apply持有迁移/Journal/诊断锁与SQLite写事务，私有备份含原件和SHA-256清单，正式来源及Journal/SQLite校验后原子发布。已有目标和特殊文件明确拒绝，失败保留原件与备份，多目录逐个提交。用户合同见doc/app/MIGRATION.org；测试仅用临时fixtures
+`sources/migration.rs`与`migration/inventory.rs`拥有`magumu migrate`：默认dry-run，apply持有迁移/Journal/诊断锁与SQLite写事务，私有备份含原件和SHA-256清单，正式来源及Journal/SQLite校验后原子发布。已有目标和特殊文件明确拒绝，失败保留原件与备份，多目录逐个提交。用户合同见doc/dev/app/MIGRATION.org；测试仅用临时fixtures
 
-`sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.magumu/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见doc/app/SKILLS.org，测试skills.rs、skill_commands.rs和pty_skills.py
+`sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.magumu/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见doc/dev/app/SKILLS.org，测试skills.rs、skill_commands.rs和pty_skills.py
 
 指令、技能及预设内置识别md/markdown/mdown/mkdn/org；正文保留原格式。
 documents配置归document-reader::Settings所有，Schema离线导出；默认装配随包
@@ -222,7 +222,7 @@ RequestRecord保持原值。SHA-256/generation记录冻结来源身份。
 受管来源组件提供配置来源与指令清单查询，检视只读取冻结数据。
 指令、匹配角色及已选模型层保持同一Agent的快照身份，避免异步读取混用正文。
 每文件2MiB/每作用域8MiB，检查常规UTF-8/BOM及symlink根；来源查询默认仅返回元数据。
-文件发现范围及信任规则见doc/app/CONFIGURATION.org。
+文件发现范围及信任规则见doc/dev/app/CONFIGURATION.org。
 
 冻结来源复制与磁盘读取共用总预算校验；全局APPEND也计入每作用域8MiB。
 Agent启动准备超限返回TooLarge并放弃候选，已有Agent快照及generation/digest
@@ -238,7 +238,7 @@ PromptInstructions v3按公共规范、模型层、
 同一次冻结的来源清单。角色文件仅替换角色层，后台摘要保持专用提示词。
 `sources/model_prompts.rs`按远端ID选择可信项目、标准全局目录或内置层，
 显式prompt_file整层覆盖并以声明文件确定批准根。语言逐请求读取有效UI快照，
-headless使用启动配置；实时变化保持在尾部数据段。规则见doc/app/MODEL_PROMPTS.org。
+headless使用启动配置；实时变化保持在尾部数据段。规则见doc/dev/app/MODEL_PROMPTS.org。
 同一Agent及目标模型复用已选正文，角色提示词修改保留已有Agent的冻结正文；
 新Agent按当时有效角色与最新指令准备快照。权限与工具准入仍按当前配置检查。
 
@@ -272,6 +272,6 @@ PTY屏幕断言依赖packages/app/tests/requirements.txt中的pyte，通过VT屏
 拼行限制；宽字边界仍由Screen.draw逐次检查。流式回看测试按12次滚轮的
 36行目标等待终态，再核对追加内容前后锚点，不能用固定延时假定动画结束。
 
-`python3 packages/app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v3和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见doc/tui/KEYMAP.org
+`python3 packages/app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v3和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见doc/dev/tui/KEYMAP.org
 
 `config_sources.rs`/`instruction_sources.rs`/`source_cli.rs`只用合成目录或隔离HOME/XDG。`instruction_requests.rs`捕获本地HTTP实际system、在途重载、RequestRecord保留及多worktree信任边界。`python3 packages/app/tests/pty_sources.py`验证真实来源命令、候选接受/派发、重载失败保旧、正文不显示和终端恢复，不创建模型任务

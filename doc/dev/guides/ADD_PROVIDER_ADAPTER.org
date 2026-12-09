@@ -197,9 +197,9 @@ python3 packages/app/tests/pty_components.py
 :PROPERTIES:
 :CUSTOM_ID: 同步文档
 :END:
-- Provider 字段与行为：[[file:../app/PROVIDERS.org][doc/app/PROVIDERS.org]]
-- 模型目录：[[file:../app/MODELS.org][doc/app/MODELS.org]]、[[file:../app/MODEL_DISCOVERY.org][MODEL_DISCOVERY.org]]
-- 提示词与缓存：[[file:../app/MODEL_PROMPTS.org][doc/app/MODEL_PROMPTS.org]]
+- Provider 字段与行为：[[file:../app/PROVIDERS.org][doc/dev/app/PROVIDERS.org]]
+- 模型目录：[[file:../app/MODELS.org][doc/dev/app/MODELS.org]]、[[file:../app/MODEL_DISCOVERY.org][MODEL_DISCOVERY.org]]
+- 提示词与缓存：[[file:../app/MODEL_PROMPTS.org][doc/dev/app/MODEL_PROMPTS.org]]
 - 新增配置字段：[[file:ADD_CONFIG_FIELD.org][ADD_CONFIG_FIELD.org]]
 - 协议版本变化：[[file:EVOLVE_PROTOCOL.org][EVOLVE_PROTOCOL.org]]
 
