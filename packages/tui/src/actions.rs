@@ -136,15 +136,7 @@ pub(crate) fn descriptors()
         "ui.command.panel",
         "ui.buffer.next",
         "ui.buffer.previous",
-        "ui.buffer.1",
-        "ui.buffer.2",
-        "ui.buffer.3",
-        "ui.buffer.4",
-        "ui.buffer.5",
-        "ui.buffer.6",
-        "ui.buffer.7",
-        "ui.buffer.8",
-        "ui.buffer.9",
+        "ui.buffer.select",
         "ui.buffer.close",
         "agent.task.accept",
         "agent.task.create",
@@ -231,6 +223,16 @@ pub(crate) fn descriptors()
                     ),
                     ("call".into(), composition_compat::Shape::String),
                 ],
+            ))
+        } else if id == "ui.buffer.select" {
+            composition_compat::Shape::Record(std::collections::BTreeMap::from(
+                [(
+                    "index".into(),
+                    composition_compat::Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                )],
             ))
         } else if id == "ui.scroll" {
             composition_compat::Shape::Record(std::collections::BTreeMap::from(
@@ -362,6 +364,7 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                     && args.get("text").is_some_and(|text| text.is_string())
             })
         }
+        "ui.buffer.select" => buffer_index(args).is_ok(),
         "ui.scroll" => args.as_object().is_some_and(|args| {
             args.len() == 1
                 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
@@ -417,6 +420,19 @@ fn tool_reference(
         call: call.into(),
     })
 }
+/// 动作序号从1开始；在进入窗口操作前完成类型及宿主位宽检查。
+fn buffer_index(args: &serde_json::Value) -> Result<usize> {
+    args.as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("index"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| {
+            Error::InvalidArguments("内容页签index须为从1开始的整数".into())
+        })
+}
+
 fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     if id.starts_with("keymap.") {
         ui.keymap_browser_action(id, args)?;
@@ -524,13 +540,11 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.tab.previous" => ui.cycle_tab(-1)?,
         "ui.buffer.next" => ui.cycle_buffer_tab(1)?,
         "ui.buffer.previous" => ui.cycle_buffer_tab(-1)?,
-        "ui.buffer.1" | "ui.buffer.2" | "ui.buffer.3" | "ui.buffer.4"
-        | "ui.buffer.5" | "ui.buffer.6" | "ui.buffer.7" | "ui.buffer.8"
-        | "ui.buffer.9" => {
+        "ui.buffer.select" => {
+            let index = buffer_index(args)?;
             let window = ui.desktop.focused().ok_or_else(|| {
                 Error::InvalidTransition("没有焦点窗口".into())
             })?;
-            let index = usize::from(id.as_bytes()[10] - b'1');
             ui.select_buffer_tab(window, index)?;
         }
         "ui.command.panel" => {

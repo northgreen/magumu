@@ -21,6 +21,14 @@ fn action(ui: &mut Ui, id: &str) -> Result<crate::actions::Outcome> {
     crate::actions::execute(ui, id, &serde_json::Value::Null)
 }
 
+fn select(ui: &mut Ui, index: usize) -> Result<crate::actions::Outcome> {
+    crate::actions::execute(
+        ui,
+        "ui.buffer.select",
+        &serde_json::json!({ "index": index }),
+    )
+}
+
 fn fixture() -> (Ui, WindowId, WindowId, Vec<BufferId>) {
     let mut ui = Ui::new(Default::default());
     let tab = ui.desktop.create_tab("标签测试");
@@ -56,7 +64,7 @@ proptest! {
             .nth(cursor).map_or(0, |(byte, _)| byte);
         ui.save_cursor();
         let saved_cursor = ui.desktop.window(window).unwrap().viewport.cursor;
-        action(&mut ui, "ui.buffer.2").unwrap();
+        select(&mut ui, 2).unwrap();
         ui.desktop.viewport_mut(window).unwrap().scroll = scroll;
         ui.desktop.viewport_mut(window).unwrap().follow = false;
         let anchor = ReadingAnchor {
@@ -70,7 +78,7 @@ proptest! {
             ..Default::default()
         };
         *ui.desktop.output_selection_mut(window).unwrap() = selected.clone();
-        action(&mut ui, "ui.buffer.1").unwrap();
+        select(&mut ui, 1).unwrap();
         prop_assert_eq!(ui.pane().editor.cursor, saved_cursor);
         ui.focus_window(other).unwrap();
         ui.last_area = Rect::new(0, 0, width, height);
@@ -100,7 +108,7 @@ proptest! {
         action(&mut ui, "ui.buffer.previous").unwrap();
         prop_assert_eq!(ui.desktop.window(window).unwrap().viewport.scroll,
             scroll);
-        action(&mut ui, "ui.buffer.1").unwrap();
+        select(&mut ui, 1).unwrap();
         prop_assert_eq!(&ui.pane().editor.text, "草稿abc");
         prop_assert_eq!(ui.pane().editor.cursor, saved_cursor);
     }
@@ -189,7 +197,7 @@ proptest! {
         click(&mut ui, point.0, point.1);
         prop_assert_eq!(ui.desktop.focused(), Some(modal));
         prop_assert_eq!(ui.desktop.window(window).unwrap().buffer, ids[0]);
-        prop_assert!(matches!(action(&mut ui, "ui.buffer.9"),
+        prop_assert!(matches!(select(&mut ui, 9),
             Err(Error::InvalidTransition(_))));
         prop_assert_eq!(ui.desktop.window(modal).unwrap().buffer,
             modal_buffer);
@@ -199,15 +207,65 @@ proptest! {
 }
 
 #[test]
-fn ordinal_actions_are_registered_without_extra_default_keys() {
+fn select_action_declares_index_parameter() {
     let descriptors = crate::actions::descriptors();
-    for index in 1..=9 {
-        let id = format!("ui.buffer.{index}");
-        let descriptor = descriptors.iter().find(|item| item.id == id).unwrap();
-        assert_eq!(descriptor.scope, "global");
-        assert!(matches!(
-            descriptor.parameters,
-            composition_compat::Shape::Null
-        ));
+    let descriptor = descriptors
+        .iter()
+        .find(|item| item.id == "ui.buffer.select")
+        .unwrap();
+    assert_eq!(descriptor.scope, "global");
+    let composition_compat::Shape::Record(fields) = &descriptor.parameters
+    else {
+        panic!("选择动作需要参数记录");
+    };
+    assert!(matches!(
+        fields.get("index"),
+        Some(composition_compat::Shape::Integer {
+            signed: false,
+            bits: 64
+        })
+    ));
+    assert!(!descriptors.iter().any(|item| item.id == "ui.buffer.1"));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    #[test]
+    fn parameterized_selection_supports_large_ordinals(index in 10usize..40) {
+        let (mut ui, window, _, _) = fixture();
+        let ids: Vec<_> = (0..index).map(|i| {
+            ui.desktop.create_buffer(format!("标签{i}"), AppBuffer::extension())
+        }).collect();
+        ui.bind_window(window, ids[0]).unwrap();
+        ui.desktop.set_buffer_tabs(window, Some(ids.clone())).unwrap();
+        select(&mut ui, index).unwrap();
+        prop_assert_eq!(ui.desktop.window(window).unwrap().buffer, ids[index-1]);
+        prop_assert_eq!(ui.desktop.window(window).unwrap().buffer_tabs.as_ref(),
+            Some(&ids));
     }
+}
+
+#[test]
+fn invalid_selection_parameters_preserve_window() {
+    let (mut ui, window, _, ids) = fixture();
+    for args in [
+        serde_json::Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({"index": 0}),
+        serde_json::json!({"index": -1}),
+        serde_json::json!({"index": 1.5}),
+        serde_json::json!({"index": "2"}),
+        serde_json::json!({"index": 1, "extra": true}),
+    ] {
+        assert!(matches!(
+            crate::actions::execute(&mut ui, "ui.buffer.select", &args),
+            Err(Error::InvalidArguments(_))
+        ));
+        assert_eq!(ui.desktop.window(window).unwrap().buffer, ids[0]);
+    }
+    assert!(matches!(
+        select(&mut ui, usize::MAX),
+        Err(Error::InvalidTransition(_))
+    ));
+    assert_eq!(ui.desktop.window(window).unwrap().buffer, ids[0]);
 }

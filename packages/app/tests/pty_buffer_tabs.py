@@ -22,7 +22,6 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=1, choices=range(1, 13))
-    parser.add_argument("--buffer-action-prefix", default="ui.buffer")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
     if not os.access(args.binary, os.X_OK):
@@ -218,7 +217,8 @@ def main():
                     "global": [
                         {
                             "keys": ["Ctrl+w", str(slot)],
-                            "action": f"{args.buffer_action_prefix}.{slot}",
+                            "action": "ui.buffer.select",
+                            "args": {"index": slot},
                         }
                         for slot in range(1, 10)
                     ]
