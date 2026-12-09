@@ -90,6 +90,10 @@ pub(super) fn builtin(name: &str) -> S {
                         literal("tools"),
                         values("范围", &["enabled", "all"]).optional(),
                     ]),
+                    route(vec![
+                        literal("roles"),
+                        values("范围", &["current", "all"]).optional(),
+                    ]),
                     route(vec![literal("instructions")]),
                     route(vec![literal("instructions"), literal("reload")]),
                     route(vec![literal("network")]),

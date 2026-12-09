@@ -54,6 +54,12 @@ pub(crate) enum Input {
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<crate::runner::InspectionSeed>>,
     },
+    InspectRoles {
+        request: magumu_session_api::role_inspection::RoleInspectionRequest,
+        reply: oneshot::Sender<
+            Result<magumu_session_api::role_inspection::RoleInspection>,
+        >,
+    },
     InspectTools {
         request: magumu_session_api::tool_inspection::ToolInspectionRequest,
         catalog: Vec<ToolSpec>,
@@ -261,6 +267,17 @@ impl ActorClient {
         Err(Error::InvalidTransition(
             "工具目录持续变化，请稍后重新检视".into(),
         ))
+    }
+    pub(crate) async fn raw_role_inspection(
+        &self,
+        request: magumu_session_api::role_inspection::RoleInspectionRequest,
+    ) -> Result<magumu_session_api::role_inspection::RoleInspection> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::InspectRoles { request, reply })
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         crate::capability::service::snapshot(&self.application).await?;
@@ -1175,6 +1192,11 @@ async fn finish_startup(
         engine.client.clone(),
     )
     .await?;
+    crate::components::role_inspection::install(
+        application,
+        engine.client.clone(),
+    )
+    .await?;
     crate::components::context_tools::install(
         application,
         engine.client.clone(),
@@ -1409,6 +1431,9 @@ async fn dispatch_input(
             reply,
         } => {
             let _ = reply.send(engine.inspection_seed(agent, catalog));
+        }
+        Input::InspectRoles { request, reply } => {
+            let _ = reply.send(engine.inspect_roles(request));
         }
         Input::InspectTools {
             request,

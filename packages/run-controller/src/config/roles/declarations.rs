@@ -20,6 +20,11 @@ impl RoleDeclarations {
             .map_err(|error| Error::Configuration(error.to_string()))
     }
 
+    /// 为只读检查生成与当前有效设置对应的声明副本。
+    pub(crate) fn inspection_document(&self, roles: &[Role]) -> Result<Value> {
+        self.document(roles)
+    }
+
     pub(in crate::config) fn document(&self, roles: &[Role]) -> Result<Value> {
         let mut declarations = Vec::with_capacity(roles.len());
         for role in roles {

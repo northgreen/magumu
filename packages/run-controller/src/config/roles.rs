@@ -1,6 +1,7 @@
 //! 启动边界的角色继承；运行时只消费已解析的 Role。
 use super::*;
 mod declarations;
+mod trace;
 pub use declarations::RoleDeclarations;
 
 /// 内置根身份，保留给基本 agent 设施。
@@ -18,7 +19,7 @@ pub enum RoleMode {
 }
 
 /// 三态字段保留到解析边界；显式 null 由文档边界拒绝。
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = remove_omitted_defaults)]
 pub struct RawRole {
@@ -118,6 +119,10 @@ pub struct ResolvedRole {
     pub role: Role,
     /// 从 Object 至当前角色的声明身份。
     pub lineage: Vec<String>,
+    /// 与合成步骤同步记录的字段来源。
+    pub sources: Vec<magumu_session_api::role_inspection::RoleFieldSource>,
+    /// 从根至自身的合成操作。
+    pub changes: Vec<magumu_session_api::role_inspection::RoleFieldChange>,
 }
 
 fn empty_role(name: &str) -> Role {
@@ -164,6 +169,11 @@ pub fn root_role() -> Role {
     role
 }
 
+pub(crate) fn root_sources()
+-> Vec<magumu_session_api::role_inspection::RoleFieldSource> {
+    trace::Trace::seed(&root_role(), "builtin").sources
+}
+
 /// 解析整个有界角色图；缺父、环及重复身份均在启动时报错。
 pub fn resolve(raw: &[RawRole]) -> Result<Vec<ResolvedRole>> {
     if raw.len() > 256 {
@@ -191,9 +201,13 @@ fn resolve_one(
     path: &mut Vec<String>,
 ) -> Result<ResolvedRole> {
     if name == ROOT_ROLE {
+        let role = root_role();
+        let trace = trace::Trace::seed(&role, "builtin");
         return Ok(ResolvedRole {
-            role: root_role(),
+            role,
             lineage: vec![ROOT_ROLE.into()],
+            sources: trace.sources,
+            changes: trace.changes,
         });
     }
     if let Some(role) = cache.get(name) {
@@ -218,15 +232,30 @@ fn resolve_one(
     if parent.lineage.len() >= 17 {
         return Err(Error::Configuration("角色继承深度超过16".into()));
     }
+    let mut trace = trace::Trace {
+        sources: parent.sources,
+        changes: parent.changes,
+    };
     let mut role = match declaration.mode {
         RoleMode::Merge => parent.role,
-        RoleMode::Replace => empty_role(name),
+        RoleMode::Replace => {
+            let role = empty_role(name);
+            trace.reset(&role);
+            role
+        }
     };
+    let before = role.clone();
     apply(&mut role, declaration)?;
+    trace.applied(&before, &role, declaration);
     role.validate()?;
     let mut lineage = parent.lineage;
     lineage.push(name.into());
-    let resolved = ResolvedRole { role, lineage };
+    let resolved = ResolvedRole {
+        role,
+        lineage,
+        sources: trace.sources,
+        changes: trace.changes,
+    };
     cache.insert(name.into(), resolved.clone());
     Ok(resolved)
 }

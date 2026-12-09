@@ -17,6 +17,7 @@ mod context_tools;
 pub(super) mod groups;
 mod inspection;
 mod network_audit;
+mod role_inspection;
 mod tool_inspection;
 #[cfg(test)]
 mod wheel_tests;
@@ -309,6 +310,9 @@ impl Control {
             return Ok(Err(error));
         }
         if request.text.split_whitespace().next() == Some("/inspect") {
+            if request.text.split_whitespace().nth(1) == Some("roles") {
+                return Ok(role_inspection::schedule(self, request));
+            }
             if request.text.split_whitespace().nth(1) == Some("tools") {
                 return Ok(tool_inspection::schedule(self, request));
             }

@@ -10,17 +10,17 @@ use magumu_session_api::tool_inspection::{
 };
 use tokio_util::sync::CancellationToken;
 
-struct Target {
+pub(super) struct Target {
     window: WindowId,
     buffer: BufferId,
     revision: u64,
     sequence: u64,
-    agent: magumu_session_api::Id,
-    session: magumu_session_api::Id,
+    pub(super) agent: magumu_session_api::Id,
+    pub(super) session: magumu_session_api::Id,
     agent_revision: u64,
 }
 impl Target {
-    fn capture(ui: &Ui, request: &CommandInput) -> Result<Self> {
+    pub(super) fn capture(ui: &Ui, request: &CommandInput) -> Result<Self> {
         validate_input_target(ui, request)?;
         let window = WindowId(request.window.ok_or_else(stale)?);
         let buffer = BufferId(request.buffer.ok_or_else(stale)?);
@@ -35,7 +35,7 @@ impl Target {
             agent_revision: agent.revision,
         })
     }
-    fn accepts(&self, ui: &Ui) -> bool {
+    pub(super) fn accepts(&self, ui: &Ui) -> bool {
         ui.desktop
             .window(self.window)
             .is_some_and(|w| w.buffer == self.buffer)
@@ -48,7 +48,12 @@ impl Target {
                     && agent.revision == self.agent_revision
             })
     }
-    fn accepts_report(&self, ui: &Ui, agent: u64, revision: u64) -> bool {
+    pub(super) fn accepts_report(
+        &self,
+        ui: &Ui,
+        agent: u64,
+        revision: u64,
+    ) -> bool {
         self.accepts(ui)
             && agent == self.agent
             && revision >= self.sequence
@@ -136,7 +141,7 @@ pub(super) fn schedule(
     super::super::desktop::touch(&control.changes);
     Ok(output)
 }
-fn owns_loading(
+pub(super) fn owns_loading(
     ui: &Ui,
     window: WindowId,
     buffer: BufferId,

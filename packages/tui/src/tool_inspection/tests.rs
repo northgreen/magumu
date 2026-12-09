@@ -11,13 +11,13 @@ fn fixture() -> (Ui, BufferId, WindowId) {
         Some(State::loading(CancellationToken::new()));
     let rows = vec![
         Row {
-            key: Member::Capability("user.test".into()),
+            key: Key::Member(Member::Capability("user.test".into())),
             label: "组 user.test · selected=true live=true".into(),
             detail: "组说明 · approved=true pending=false revision=7".into(),
-            members: Some(vec![Member::Tool("fs.read".into())]),
+            members: Some(vec![Key::Member(Member::Tool("fs.read".into()))]),
         },
         Row {
-            key: Member::Tool("fs.read".into()),
+            key: Key::Member(Member::Tool("fs.read".into())),
             label: "工具 fs.read · enabled=true".into(),
             detail: concat!(
                 "input schema\n{\"type\":\"object\"}\n",
@@ -27,7 +27,7 @@ fn fixture() -> (Ui, BufferId, WindowId) {
             members: None,
         },
         Row {
-            key: Member::Tool("standalone".into()),
+            key: Key::Member(Member::Tool("standalone".into())),
             label: "工具 standalone · enabled=false".into(),
             detail: "独立工具说明".into(),
             members: None,

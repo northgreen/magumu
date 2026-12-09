@@ -271,6 +271,12 @@ Provider的=api_key_env=与=api_key=互斥。前者为环境变量名，后者�
 在最终展开后移除工具及整组工具，组失活时仍保留排除约束。
 父Run和全局ceiling继续收紧实际权限。
 
+=/inspect roles=或=/inspect roles current=查看当前Agent的角色，
+=/inspect roles all=搜索全部已加载角色及内置根Object。详情包括继承链、
+本层声明、最终生效值和字段来源，可沿父角色进入详情。
+未填写、显式false及空数组分别展示，merge与replace保留各自合成含义。
+检查读取内存中的声明与有效值；当前Agent实际工具目录见=/inspect tools enabled=。
+
 #+begin_src json
 {"roles":[
   {"name":"reader","mode":"replace","tools":["fs.read"],"execute":false},

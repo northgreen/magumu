@@ -199,6 +199,13 @@ impl Client {
     ) -> Result<crate::tool_inspection::ToolInspection> {
         crate::components::tool_inspection::inspect(self, input).await
     }
+    /// 查询当前角色、继承链、声明和合成来源。
+    pub async fn inspect_roles(
+        &self,
+        input: crate::role_inspection::RoleInspectionRequest,
+    ) -> Result<crate::role_inspection::RoleInspection> {
+        crate::components::role_inspection::inspect(self, input).await
+    }
     /// Execute a context tool under the current subject authority.
     pub async fn context_tool(
         &self,

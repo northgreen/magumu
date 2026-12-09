@@ -176,6 +176,39 @@ async fn scenario() {
         Err(Error::Unknown(_))
     ));
     assert_eq!(calls.get(), 0);
+    let roles = client.inspect_roles(
+        magumu_session_api::role_inspection::RoleInspectionRequest {
+            agent,
+            mode: magumu_session_api::role_inspection::RoleInspectionMode::All,
+        },
+    ).await.unwrap();
+    assert_eq!(roles.revision, before.sequence);
+    assert_eq!(roles.current_role, "reviewer");
+    assert!(roles.roles.iter().any(|role| {
+        role.name == "Object" && role.builtin && role.parent.is_none()
+    }));
+    let current = client
+        .inspect_roles(
+            magumu_session_api::role_inspection::RoleInspectionRequest {
+                agent,
+                mode: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(current.roots, ["reviewer"]);
+    assert!(matches!(
+        client
+            .inspect_roles(
+                magumu_session_api::role_inspection::RoleInspectionRequest {
+                    agent: u64::MAX,
+                    mode: Default::default(),
+                },
+            )
+            .await,
+        Err(Error::Unknown(_))
+    ));
+    assert_eq!(calls.get(), 0);
     assert_eq!(executions.get(), 0);
     let after = client.snapshot().await.unwrap();
     let mut before = serde_json::to_value(before).unwrap();
@@ -188,6 +221,14 @@ async fn scenario() {
 
 #[test]
 fn tool_inspection_public_and_runtime_contracts_match() {
+    assert_eq!(
+        components::role_inspection::contract()
+            .fingerprint()
+            .unwrap(),
+        magumu_session_api::components::role_inspection::contract()
+            .fingerprint()
+            .unwrap(),
+    );
     assert_eq!(
         components::tool_inspection::contract()
             .fingerprint()

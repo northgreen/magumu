@@ -9,6 +9,7 @@ pub mod instruction_preparation;
 pub mod model_directory;
 pub mod path_catalog;
 pub mod policy;
+pub mod role_inspection;
 pub mod tool;
 pub mod tool_inspection;
 pub mod workspace;

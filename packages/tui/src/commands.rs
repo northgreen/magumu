@@ -14,6 +14,7 @@
 //! 或返回一段看起来像命令的文本获得宿主权限
 use crate::editor::Editor;
 pub(crate) mod entities;
+pub(crate) mod inspect_roles;
 pub(crate) mod inspect_tools;
 pub(crate) mod matcher;
 mod syntax;

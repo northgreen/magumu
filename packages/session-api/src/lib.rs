@@ -33,6 +33,7 @@ pub mod protocol;
 mod recovery;
 pub mod resources;
 mod role;
+pub mod role_inspection;
 pub mod runtime_prompt;
 pub mod subagent;
 mod task_budget;

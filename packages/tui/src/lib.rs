@@ -43,6 +43,7 @@ mod groups;
 mod input_dispatch;
 mod input_queue;
 mod render;
+mod role_inspection;
 mod scroll_motion;
 mod state;
 mod task_graph;

@@ -1,5 +1,13 @@
 # 多 agent TUI 与窗口框架
 
+## 角色检查
+
+`/inspect roles [current|all]`默认current，使用agent.role_inspection/v1
+查询冻结的角色声明、继承链、生效值及来源；Object仅作为内置根展示。
+role_inspection拥有搜索、父级导航及角色声明的工具链接，受管查询沿
+请求票据校验并响应取消，保留当前焦点。其他角色详情中的声明选择与
+当前Agent实际工具启用状态分别标记，检查保持只读。
+
 ## 工具检查
 
 `/inspect tools [enabled|all]`默认enabled，经agent.tool_inspection/v1

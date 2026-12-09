@@ -13,14 +13,21 @@ pub(crate) struct Catalog {
     pub agent: magumu_session_api::Id,
     pub revision: u64,
     pub title: String,
-    rows: Vec<Row>,
-    root_len: usize,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) root_len: usize,
 }
-struct Row {
-    key: Member,
-    label: String,
-    detail: String,
-    members: Option<Vec<Member>>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Member(Member),
+    Role(String),
+    RoleMember(String, Member),
+}
+#[derive(Clone)]
+pub(crate) struct Row {
+    pub(crate) key: Key,
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) members: Option<Vec<Key>>,
 }
 #[derive(Clone)]
 struct Page {
@@ -34,6 +41,7 @@ pub(crate) struct State {
     pub cancel: CancellationToken,
     pub ticket: std::rc::Rc<()>,
     pub failed: bool,
+    pub heading: String,
     catalog: Option<Arc<Catalog>>,
     page: Page,
     history: Vec<Page>,
@@ -45,6 +53,7 @@ impl State {
             cancel,
             ticket: std::rc::Rc::new(()),
             failed: false,
+            heading: "INSPECT TOOLS".into(),
             catalog: None,
             page: Page {
                 row: None,
@@ -57,7 +66,7 @@ impl State {
     }
 }
 
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     text.chars()
         .flat_map(|ch| {
             if ch.is_control() && ch != '\n' && ch != '\t' {
@@ -100,10 +109,12 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             group.revision,
         );
         rows.push(Row {
-            key: Member::Capability(definition.name),
+            key: Key::Member(Member::Capability(definition.name)),
             label: safe(&detail),
             detail: safe(&detail),
-            members: Some(definition.members),
+            members: Some(
+                definition.members.into_iter().map(Key::Member).collect(),
+            ),
         });
     }
     for tool in report.tools {
@@ -128,7 +139,7 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             tool.sources, permissions
         ));
         rows.push(Row {
-            key: Member::Tool(spec.name.clone()),
+            key: Key::Member(Member::Tool(spec.name.clone())),
             label: safe(&format!(
                 "工具 {} · enabled={}\n{}",
                 spec.name,
@@ -187,10 +198,10 @@ pub(crate) fn publish(ui: &mut Ui, buffer: BufferId, catalog: Catalog) {
 fn render(content: &mut AppBuffer) -> String {
     let state = content.inspection.as_mut().unwrap();
     if state.failed {
-        return "INSPECT TOOLS · 查询已结束 · Esc关闭".into();
+        return format!("{} · 查询已结束 · Esc关闭", state.heading);
     }
     let Some(catalog) = state.catalog.as_ref() else {
-        return "INSPECT TOOLS · 正在读取工具目录…".into();
+        return format!("{} · 正在读取目录…", state.heading);
     };
     content.items.clear();
     content.lines.clear();
