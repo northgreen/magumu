@@ -91,60 +91,6 @@ pub(crate) struct Form {
     pub(super) return_focus: Option<(TabId, WindowId)>,
 }
 impl Form {
-    pub(super) fn lines(&self, ui: &Ui) -> Vec<String> {
-        let field = &self.fields[self.active];
-        let mut lines = vec![
-            format!(
-                "▶ {} · {}/{} · r{}",
-                field.label,
-                self.active + 1,
-                self.fields.len(),
-                self.revision
-            ),
-            "Tab切项 Enter提交 Esc返回".into(),
-        ];
-        let visible = ui.group_form_rows(self.window).saturating_sub(3).max(1);
-        if field.choices.is_empty() {
-            lines.extend(
-                self.fields
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| *index != self.active)
-                    .take(visible)
-                    .map(|(_, field)| {
-                        format!("  {}：{}", field.label, field.value())
-                    }),
-            );
-        } else {
-            let start = field.cursor.saturating_sub(visible - 1);
-            for (cursor, (id, label)) in
-                field.choices.iter().enumerate().skip(start).take(visible)
-            {
-                lines.push(format!(
-                    "  {} [{}] {} #{}",
-                    if cursor == field.cursor { "›" } else { " " },
-                    if field.selected.contains(id) {
-                        "✓"
-                    } else {
-                        " "
-                    },
-                    label,
-                    id
-                ));
-            }
-            lines.push(format!(
-                "↑↓ Space选择 · {}/{} · 已选{}",
-                field.cursor + 1,
-                field.choices.len(),
-                field.selected.len()
-            ));
-        }
-        if !ui.message.is_empty() {
-            lines.push(format!("状态：{}", ui.message));
-        }
-        lines.push("Ctrl+r刷新修订 · 文字直接编辑".into());
-        lines
-    }
     pub(super) fn command(&self, ui: &Ui) -> Result<Command> {
         let f = &self.fields;
         let action = match self.kind {

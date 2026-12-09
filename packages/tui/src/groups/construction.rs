@@ -242,15 +242,12 @@ impl Ui {
             .active_tab()
             .ok_or_else(|| failure("请先打开工作区"))?;
         self.save_cursor();
-        let summary =
-            self.desktop.create_buffer("群表单", AppBuffer::extension());
-        let window = self.open_group_overlay(tab, summary)?;
         let mut content = AppBuffer::extension();
         content.pane = Some(Default::default());
         content.pane.as_mut().unwrap().editor = fields[0].editor.clone();
-        let buffer = self.desktop.create_buffer("当前字段", content);
-        let input = self.open_group_field(tab, window, buffer)?;
-        self.groups.pages.insert(summary, Page::Summary(buffer));
+        let buffer = self.desktop.create_buffer("群表单", content);
+        let rows = (fields.len() * 2 + 6).min(22) as u16;
+        let input = self.open_group_overlay(tab, buffer, rows)?;
         self.groups.pages.insert(
             buffer,
             Page::Form(Form {

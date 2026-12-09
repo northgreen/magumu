@@ -22,15 +22,13 @@ impl Ui {
         {
             form.fields[form.active].editor = editor;
         }
-        let summary = self.groups.pages.iter().find_map(|(id, page)| {
-            matches!(page, Page::Summary(target) if *target == buffer)
-                .then_some(*id)
-        });
-        if let Some(summary) = summary {
-            self.refresh_group_buffer(summary);
-        }
     }
     pub(crate) fn group_field_action(&mut self, action: &str) -> Result<()> {
+        if matches!(action, "group.pick.up" | "group.pick.down")
+            && self.group_form_vertical(action.ends_with("down"))
+        {
+            return Ok(());
+        }
         self.group_form_sync();
         let window = self
             .desktop

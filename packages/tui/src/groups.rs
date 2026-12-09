@@ -2,6 +2,7 @@
 mod actions;
 mod construction;
 mod fields;
+mod form_view;
 mod forms;
 use fields::{Field, Form, Kind};
 #[cfg(test)]
@@ -23,7 +24,6 @@ pub(crate) enum Page {
     Messages(Id),
     Composer(Id),
     Form(Form),
-    Summary(BufferId),
 }
 #[derive(Default)]
 pub(crate) struct Groups {
@@ -160,7 +160,6 @@ impl Ui {
             Page::Composer(_) => Some("group_edit"),
             Page::Form(_) => Some("group_form"),
             Page::List(_) | Page::Messages(_) => Some("group_browse"),
-            Page::Summary(_) => None,
         }
     }
 }

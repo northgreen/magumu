@@ -26,15 +26,6 @@ impl Ui {
             }))
             .collect(),
             Page::Messages(id) => self.group_message_lines(*id, None),
-            Page::Summary(buffer) => self
-                .groups
-                .pages
-                .get(buffer)
-                .and_then(|page| match page {
-                    Page::Form(form) => Some(form.lines(self)),
-                    _ => None,
-                })
-                .unwrap_or_default(),
             _ => return None,
         };
         Some(rows.into_iter().map(Line::from).collect())

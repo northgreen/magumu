@@ -138,6 +138,25 @@ impl Editor {
     /// 按终端列宽返回零起点(列, 屏幕行)；width为零按1处理
     pub fn position(&self, width: usize) -> (usize, usize) {
         let (lines, col) = wrap(&self.text[..self.cursor], width);
+        // 下一字素可能整体移到下一屏幕行；插入点跟随该字素的实际位置。
+        let next_width = self.text[self.cursor..]
+            .graphemes(true)
+            .next()
+            .filter(|next| *next != "\n")
+            .map(|next| {
+                if next == "\t"
+                    || next.chars().any(char::is_control)
+                    || next.width() > width.max(1)
+                {
+                    1
+                } else {
+                    next.width()
+                }
+            })
+            .unwrap_or(0);
+        if col + next_width > width.max(1) {
+            return (0, lines.len());
+        }
         (col, lines.len() - 1)
     }
     /// 按同一定位规则硬折行；制表显示四空格，非法/超宽字素显示替换符

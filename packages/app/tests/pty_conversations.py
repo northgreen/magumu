@@ -136,7 +136,16 @@ def assert_overlay(terminal, baseline, contract):
         and not (left <= pos[0] <= right and top <= pos[1] <= bottom)
     ]
     assert len(preserved) >= 10, "浮窗四周原 scene 的文字消失"
-    assert any(cell.bg == contract["input_background"] for cell in current.values()), "输入区 mantle 背景缺失"
+    assert len(components) == 1, f"表单应只有一个连续浮窗：{len(components)}"
+    for (x, y), cell in current.items():
+        if (left <= x <= right and top <= y <= bottom
+                and (x < left + 2 or x > right - 2 or y == top or y == bottom)):
+            assert not cell.data.strip(), f"浮窗 2x1 padding 被文字占用：{x},{y}={cell.data}"
+    headings = [(x, y) for (x, y), cell in current.items()
+                if cell.data == "名" and "".join(
+                    current[(column, y)].data for column in range(x, right + 1)
+                ).startswith("名称 · 1/5")]
+    assert headings == [(left + 2, top + 1)], f"表单 padding/header 错位：{headings}"
 
 
 def search_round(terminal, contract, query, expected, hidden, exit_key, label, tab="conversations"):
@@ -205,7 +214,8 @@ def exercise(terminal, contract, observations):
     terminal.command("/group create")
     terminal.wait(lambda: contract["labels"]["group_form"] in terminal.visible(),
                   "原焦点再次打开群表单")
-    terminal.send(group_name + "\t \t\x1b[B \r")
+    terminal.edit_group_name(group_name)
+    terminal.send("\t \t\x1b[B \r")
     terminal.wait(
         lambda: len(terminal.state().get("collaboration", {}).get("groups", [])) == 1,
         "群创建 Journal 持久确认",

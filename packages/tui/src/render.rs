@@ -342,6 +342,9 @@ fn prepared_viewport(
     id: WindowId,
     area: Rect,
 ) -> crate::framework::Viewport {
+    if let Some(viewport) = ui.group_form_viewport(id, area) {
+        return viewport;
+    }
     let window = ui.desktop.window(id).unwrap();
     let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
     let mut view = window.viewport.clone();
@@ -548,34 +551,12 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
         if ui.render_project_review(frame, placement.window, placement.area) {
             continue;
         }
-        render_window(frame, ui, placement.window, placement.area);
-        if let Some(surface) = ui.group_form_surface(placement.window) {
-            group_form_surface(frame, ui, placement.area, surface);
+        if ui.render_group_form(frame, placement.window, placement.area) {
+            continue;
         }
+        render_window(frame, ui, placement.window, placement.area);
     }
     ui.render_notifications(frame);
-}
-
-// 在复制缓存之后替换默认底色，文字缓存与显式选中色继续复用。
-fn group_form_surface(frame: &mut Frame, ui: &Ui, area: Rect, surface: &str) {
-    let theme = theme(ui);
-    let Some(background) = theme.style(surface).bg else {
-        return;
-    };
-    let default = theme
-        .style("ui.surface")
-        .bg
-        .unwrap_or(ratatui::style::Color::Reset);
-    let area = area.intersection(frame.area());
-    let cells = frame.buffer_mut();
-    for y in area.y..area.bottom() {
-        for x in area.x..area.right() {
-            let cell = &mut cells[(x, y)];
-            if cell.bg == default || cell.bg == ratatui::style::Color::Reset {
-                cell.set_bg(background);
-            }
-        }
-    }
 }
 
 fn refresh_buffers(ui: &mut Ui) {

@@ -171,6 +171,9 @@ impl Ui {
             return Ok(());
         };
         let window = self.desktop.window(id).unwrap().clone();
+        if self.group_form_click(id, x, y)? {
+            return Ok(());
+        }
         let kind = self.desktop.buffer(window.buffer).unwrap().content.kind;
         if kind == BufferKind::Agents {
             // 按当前换行索引与视口定位真实条目，标题和空白处保持选择。

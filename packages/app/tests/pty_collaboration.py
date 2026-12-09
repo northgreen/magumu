@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import unicodedata
 
 import pyte
 from model_fixture import scripted_model
@@ -156,10 +157,45 @@ class Terminal:
     def command(self, text):
         self.send(text + "\r")
 
+    def inline_caret(self, value, prefix=None):
+        prefix = value if prefix is None else prefix
+        width = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                    for c in prefix)
+
+        def matches():
+            starts = [
+                (x, y)
+                for y in (self.screen.cursor.y,)
+                for x in range(self.screen.columns)
+                if self.screen.buffer[y][x].data == value[0]
+                and "".join(self.screen.buffer[y][col].data
+                            for col in range(x, self.screen.columns)).startswith(value)
+            ]
+            return (len(starts) == 1
+                    and not self.screen.cursor.hidden
+                    and (self.screen.cursor.x, self.screen.cursor.y)
+                    == (starts[0][0] + width, starts[0][1]))
+
+        self.wait(matches, f"真实光标与字段同行：{value}，前缀={prefix}")
+        assert "当前字段" not in self.visible(), "仍有独立当前字段窗口"
+
+    def edit_group_name(self, name):
+        self.send(name)
+        self.inline_caret(name)
+        self.send("\x1b[D")
+        self.inline_caret(name, name[:-1])
+        self.send("\t")
+        self.wait(lambda: "›协调者：" in self.visible(), "Tab 切至协调者")
+        self.send("\x1b[Z")
+        self.inline_caret(name, name[:-1])
+        self.send("\x1b[C")
+        self.inline_caret(name)
+
     def create_group(self, name):
         self.command("/group create")
         self.wait(lambda: "协调者" in self.visible(), "创建群表单")
-        self.send(name + "\t \t\x1b[B \r")
+        self.edit_group_name(name)
+        self.send("\t \t\x1b[B \r")
 
     def mention_second(self):
         self.send("\x07")  # 群 composer 的 Ctrl+g 打开提及选择。
@@ -342,6 +378,12 @@ def first_round(terminal, prefix, quick=False):
         "群自有浮窗",
     )
     terminal.send(prefix + "-msg ")
+    terminal.inline_caret(prefix + "-msg ")
+    terminal.send("\x07")
+    terminal.wait(lambda: "成员或成员集合" in terminal.visible(), "提及浮窗保留草稿")
+    terminal.send("\x1b")
+    terminal.wait(lambda: "成员或成员集合" not in terminal.visible(), "Esc 返回群草稿")
+    terminal.inline_caret(prefix + "-msg ")
     terminal.mention_second()
     terminal.send(" ")
     terminal.mention_second()
@@ -378,8 +420,10 @@ def first_round(terminal, prefix, quick=False):
         print("投递 PASS：真实提及、唯一插入、会话来源、工具及 Run 持久确认")
         print("退出 PASS：exit=0、termios还原、备用屏幕退出、进程组回收")
         return final, first, second, text
-    terminal.send("\x1ba")
-    terminal.wait(lambda: "自动角色" in terminal.visible(), "自动角色表单")
+    terminal.send("\x1b")
+    terminal.pump(0.15)
+    terminal.send("a")
+    terminal.wait(lambda: "›自动角色（多选）：" in terminal.visible(), "自动角色表单")
     terminal.send("\x1b[B \t" + prefix + "\r")
     terminal.wait(
         lambda: role_source(terminal.state(), second["id"], prefix),
@@ -450,7 +494,7 @@ def run(quick=False):
     print(f"PTY binary={BINARY}，TMPDIR={tempfile.gettempdir()}，"
           f"free={free // 1024 ** 3}GiB", flush=True)
     deadline = time.monotonic() + 120
-    prefix = "collab-" + secrets.token_hex(4)
+    prefix = "协作-" + secrets.token_hex(4)
     with tempfile.TemporaryDirectory(
         prefix="magumu-collaboration-",
     ) as directory:
