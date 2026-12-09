@@ -2,6 +2,8 @@
 mod bootstrap;
 #[cfg(test)]
 mod bootstrap_binding;
+#[cfg(test)]
+mod buffer_tabs_tests;
 pub(crate) mod buffers;
 mod focus;
 mod input;

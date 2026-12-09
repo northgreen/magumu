@@ -136,6 +136,15 @@ pub(crate) fn descriptors()
         "ui.command.panel",
         "ui.buffer.next",
         "ui.buffer.previous",
+        "ui.buffer.1",
+        "ui.buffer.2",
+        "ui.buffer.3",
+        "ui.buffer.4",
+        "ui.buffer.5",
+        "ui.buffer.6",
+        "ui.buffer.7",
+        "ui.buffer.8",
+        "ui.buffer.9",
         "ui.buffer.close",
         "agent.task.accept",
         "agent.task.create",
@@ -515,6 +524,15 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.tab.previous" => ui.cycle_tab(-1)?,
         "ui.buffer.next" => ui.cycle_buffer_tab(1)?,
         "ui.buffer.previous" => ui.cycle_buffer_tab(-1)?,
+        "ui.buffer.1" | "ui.buffer.2" | "ui.buffer.3" | "ui.buffer.4"
+        | "ui.buffer.5" | "ui.buffer.6" | "ui.buffer.7" | "ui.buffer.8"
+        | "ui.buffer.9" => {
+            let window = ui.desktop.focused().ok_or_else(|| {
+                Error::InvalidTransition("没有焦点窗口".into())
+            })?;
+            let index = usize::from(id.as_bytes()[10] - b'1');
+            ui.select_buffer_tab(window, index)?;
+        }
         "ui.command.panel" => {
             ui.open_detail(BufferKind::Palette, true)?;
         }

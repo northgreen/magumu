@@ -46,7 +46,6 @@ impl Ui {
     }
     /// 在当前窗口切换内容引用，视口沿窗口绑定路径保存和恢复。
     pub(crate) fn cycle_buffer_tab(&mut self, delta: isize) -> Result<()> {
-        self.save_cursor();
         let window = self
             .desktop
             .focused()
@@ -55,6 +54,37 @@ impl Ui {
             .desktop
             .adjacent_buffer(window, delta)
             .map_err(framework_error)?;
+        let index = self
+            .desktop
+            .window(window)
+            .unwrap()
+            .buffer_tabs
+            .as_ref()
+            .and_then(|tabs| tabs.iter().position(|id| *id == buffer))
+            .unwrap_or(0);
+        self.select_buffer_tab(window, index)
+    }
+    /// 按零基序号选择已有内容引用，鼠标和动作共享此路径。
+    pub(crate) fn select_buffer_tab(
+        &mut self,
+        window: WindowId,
+        index: usize,
+    ) -> Result<()> {
+        let view = self.desktop.window(window).ok_or_else(|| {
+            Error::InvalidTransition("内容页签窗口已失效".into())
+        })?;
+        let buffer = match &view.buffer_tabs {
+            Some(tabs) => tabs.get(index).copied(),
+            None => (index == 0).then_some(view.buffer),
+        }
+        .ok_or_else(|| {
+            Error::InvalidTransition(format!(
+                "窗口 {} 没有第 {} 个内容页签",
+                window.0,
+                index + 1,
+            ))
+        })?;
+        self.focus_window(window)?;
         self.bind_window(window, buffer)?;
         self.sync_focus();
         Ok(())

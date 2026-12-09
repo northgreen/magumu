@@ -5,6 +5,7 @@
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 mod backdrop;
 pub(crate) mod blocks;
+pub(crate) mod buffer_tabs;
 mod chrome;
 mod completion;
 pub(crate) mod content;
@@ -734,23 +735,13 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     };
     let inner = window.content_rect(area);
     frame.render_widget(block.clone(), area);
-    if let Some(tabs) = &window.buffer_tabs {
-        let row = window.options.content_rect(area);
-        let labels = tabs
-            .iter()
-            .filter_map(|id| {
-                let buffer = ui.desktop.buffer(*id)?;
-                Some(format!(
-                    "{}{} ",
-                    if *id == window.buffer { "● " } else { "○ " },
-                    buffer.title,
-                ))
-            })
-            .collect::<String>();
-        frame.render_widget(
-            Paragraph::new(labels).style(theme(ui).style("ui.surface")),
-            Rect::new(row.x, row.y, row.width, row.height.min(1)),
-        );
+    if buffer_tabs::visible(kind, &window) {
+        for label in buffer_tabs::layout(&ui.desktop, &window, area) {
+            frame.render_widget(
+                Paragraph::new(label.text).style(theme(ui).style("ui.surface")),
+                label.area,
+            );
+        }
     }
     if kind == BufferKind::Terminal {
         crate::embedded_terminal::draw(frame, ui, id, inner);

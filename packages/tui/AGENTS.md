@@ -10,6 +10,11 @@ Editor；内容水平留两格、垂直留一格，小尺寸按可用空间收�
 合并Agent和群组，列表焦点的/打开临时搜索，退出后保留最后选中身份。
 编辑区的/继续使用原斜杠命令入口。
 
+侧栏标题与空白点击可聚焦，条目点击同时更新选择。内容页签的绘制与
+鼠标命中共用字素裁剪几何；ui.buffer.1至ui.buffer.9按当前窗口的页签
+序号切换，沿用ui.buffer.next及ui.buffer.previous的视图保存路径。
+序号动作默认无快捷键，Alt+1至4继续选择初始会话的固定默认视图。
+
 `groups/`拥有群列表、消息选择、独立编辑Buffer及群专用表单。
 `components/group_control.rs`提供受管导航，app仅解析/group并调用。
 群发送在首个await前冻结Window、Buffer、revision、群ID、正文、

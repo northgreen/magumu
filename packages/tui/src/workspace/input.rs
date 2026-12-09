@@ -171,18 +171,42 @@ impl Ui {
             return Ok(());
         };
         let window = self.desktop.window(id).unwrap().clone();
+        let kind = self.desktop.buffer(window.buffer).unwrap().content.kind;
+        if let Some(area) = self
+            .desktop
+            .arrange(self.last_area)
+            .into_iter()
+            .find(|place| place.window == id)
+            .map(|place| place.area)
+            && crate::render::buffer_tabs::visible(kind, &window)
+        {
+            let row = crate::render::buffer_tabs::row(&window, area);
+            if row.contains((x, y).into()) {
+                let tabs = crate::render::buffer_tabs::layout(
+                    &self.desktop,
+                    &window,
+                    area,
+                );
+                if let Some(tab) =
+                    tabs.iter().find(|tab| tab.area.contains((x, y).into()))
+                {
+                    self.select_buffer_tab(id, tab.index)?;
+                } else if window.focusable {
+                    self.focus_window(id)?;
+                }
+                return Ok(());
+            }
+        }
         if self.group_form_click(id, x, y)? {
             return Ok(());
         }
-        let kind = self.desktop.buffer(window.buffer).unwrap().content.kind;
         if kind == BufferKind::Agents {
-            // 按当前换行索引与视口定位真实条目，标题和空白处保持选择。
+            // 目录的标题与空白也接受焦点，真实条目才更新选择。
+            if window.focusable && self.desktop.active_member(id).is_some() {
+                self.focus_window(id)?;
+            }
             if let Some(index) = self.agent_row_at(id, x, y) {
                 self.sidebar_select(index)?;
-                if window.focusable && self.desktop.active_member(id).is_some()
-                {
-                    self.focus_window(id)?;
-                }
             }
             return Ok(());
         }
