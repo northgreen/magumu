@@ -22,7 +22,6 @@ pub(super) fn theme() -> Theme {
     for (name, foreground) in [
         ("ui.text", "text"),
         ("ui.muted", "muted"),
-        ("ui.backdrop", "muted"),
         ("diagnostic.error", "error"),
         ("diagnostic.warning", "warning"),
         ("ui.accent", "accent"),
@@ -62,6 +61,7 @@ pub(super) fn theme() -> Theme {
 fn surfaces(theme: &mut Theme) {
     for (name, foreground, background, effects) in [
         ("ui.surface", "text", Some("background"), vec![]),
+        ("ui.backdrop", "text", Some("background"), vec![]),
         ("user.surface", "text", Some("user"), vec![]),
         ("tool.surface", "text", Some("tool"), vec![]),
         ("ui.title", "accent", None, vec![Effect::Bold]),

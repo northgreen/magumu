@@ -3,6 +3,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_session_api::{Agent, Snapshot};
 use magumu_tui::framework::*;
 use magumu_tui::{BufferKind, Ui, key_action, prepare, render};
+use proptest::prelude::*;
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 fn ui() -> Ui {
@@ -140,6 +141,60 @@ fn nested_dim_is_visual_and_completion_never_enables_it() {
         Backdrop::Dim
     );
     assert!(ui.desktop.modal().is_none());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+    #[test]
+    fn nested_backdrops_restore_original_frame(draft in "[a-z文界]{1,24}") {
+        let mut ui = ui();
+        ui.insert_text(&draft);
+        let original_focus = ui.desktop.focused().unwrap();
+        let original = frame(&mut ui);
+        // 焦点迁移会更新编辑模式和页脚；比较一直未聚焦的正文区域。
+        let stable_content: Vec<_> = ui.desktop.arrange(original.area)
+            .into_iter()
+            .filter(|p| !p.floating && p.window != original_focus)
+            .map(|p| {
+                let mut area = ui.desktop.window(p.window).unwrap()
+                    .content_rect(p.area);
+                area.height = area.height.saturating_sub(1);
+                area
+            }).collect();
+        let first = ui.open_detail(BufferKind::Prompt, false).unwrap();
+        let shaded = frame(&mut ui);
+        let second = ui.open_detail(BufferKind::Buffers, false).unwrap();
+        let nested = frame(&mut ui);
+        let floats: Vec<_> = ui.desktop.arrange(original.area).into_iter()
+            .filter(|p| p.floating).map(|p| p.area).collect();
+        let mut changed_backgrounds = 0;
+        for y in 0..original.area.height {
+            for x in 0..original.area.width {
+                if !stable_content.iter().any(|area| {
+                    area.contains((x, y).into())
+                }) {
+                    continue;
+                }
+                if floats.iter().any(|area| area.contains((x, y).into())) {
+                    continue;
+                }
+                prop_assert_eq!(original[(x, y)].symbol(), nested[(x, y)].symbol());
+                prop_assert_eq!(original[(x, y)].symbol(), shaded[(x, y)].symbol());
+                prop_assert_eq!(shaded[(x, y)].fg, nested[(x, y)].fg);
+                prop_assert_eq!(shaded[(x, y)].bg, nested[(x, y)].bg);
+                changed_backgrounds += usize::from(
+                    original[(x, y)].bg != nested[(x, y)].bg,
+                );
+            }
+        }
+        prop_assert!(changed_backgrounds > 0);
+        ui.focus_window(second).unwrap();
+        ui.close_focused().unwrap();
+        ui.focus_window(first).unwrap();
+        ui.close_focused().unwrap();
+        ui.focus_window(original_focus).unwrap();
+        prop_assert_eq!(frame(&mut ui), original);
+    }
 }
 
 #[test]
