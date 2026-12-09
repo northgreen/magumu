@@ -86,6 +86,10 @@ pub(super) fn builtin(name: &str) -> S {
                         }],
                         placement: OptionPlacement::Anywhere,
                     },
+                    route(vec![
+                        literal("tools"),
+                        values("范围", &["enabled", "all"]).optional(),
+                    ]),
                     route(vec![literal("instructions")]),
                     route(vec![literal("instructions"), literal("reload")]),
                     route(vec![literal("network")]),

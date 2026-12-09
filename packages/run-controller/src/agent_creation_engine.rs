@@ -94,11 +94,12 @@ impl Engine {
     }
 
     /// 创建者和历史执行继续约束新主体，父Run结束不改变新主体生命周期。
-    pub(crate) fn created_agent_allows(
+    pub(crate) fn created_agent_allows_in_directory(
         &self,
         agent: Id,
         tool: &str,
         permission: &Permission,
+        directory: &crate::capability::Directory,
     ) -> bool {
         let Some(grant) = self.snapshot.created_agents.get(&agent) else {
             return true;
@@ -112,9 +113,24 @@ impl Engine {
         let Some(role) = self.snapshot.roles.get(&parent.role) else {
             return false;
         };
-        self.role_allows(&grant.ceiling, tool, permission)
-            && self.role_allows(role, tool, permission)
-            && self.task_allows(grant.source_execution, tool, permission)
-            && self.created_agent_allows(grant.creator, tool, permission)
+        let allows = |role: &Role| {
+            directory.resolve(role).is_ok_and(|selection| {
+                role.allows(&selection, tool, permission)
+            })
+        };
+        allows(&grant.ceiling)
+            && allows(role)
+            && self.task_allows_in_directory(
+                grant.source_execution,
+                tool,
+                permission,
+                directory,
+            )
+            && self.created_agent_allows_in_directory(
+                grant.creator,
+                tool,
+                permission,
+                directory,
+            )
     }
 }

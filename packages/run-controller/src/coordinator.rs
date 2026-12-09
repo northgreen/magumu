@@ -54,6 +54,14 @@ pub(crate) enum Input {
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<crate::runner::InspectionSeed>>,
     },
+    InspectTools {
+        request: magumu_session_api::tool_inspection::ToolInspectionRequest,
+        catalog: Vec<ToolSpec>,
+        directory: crate::capability::inspection::FrozenDirectory,
+        reply: oneshot::Sender<
+            Result<magumu_session_api::tool_inspection::ToolInspection>,
+        >,
+    },
     /// 可信用户ctx边缘；不把此通道或principal暴露给模型/普通扩展。
     ContextTool {
         agent: Id,
@@ -218,6 +226,41 @@ impl ActorClient {
             .await
             .map_err(|_| Error::Interrupted)?;
         receiver.await.map_err(|_| Error::Interrupted)?
+    }
+    /// 查询全过程只使用已注册目录，复核异步间隔中的候选和代次变化。
+    pub(crate) async fn raw_tool_inspection(
+        &self,
+        request: magumu_session_api::tool_inspection::ToolInspectionRequest,
+    ) -> Result<magumu_session_api::tool_inspection::ToolInspection> {
+        for _ in 0..3 {
+            let directory = self.capabilities.freeze_inspection().await?;
+            let catalog =
+                crate::components::catalog::snapshot(&self.application).await?;
+            let (reply, receiver) = oneshot::channel();
+            self.tx
+                .send(Input::InspectTools {
+                    request: request.clone(),
+                    catalog: catalog.clone(),
+                    directory: directory.clone(),
+                    reply,
+                })
+                .await
+                .map_err(|_| Error::Interrupted)?;
+            let result = receiver.await.map_err(|_| Error::Interrupted)?;
+            if matches!(result, Err(Error::InvalidTransition(_))) {
+                continue;
+            }
+            let report = result?;
+            let after = self.capabilities.freeze_inspection().await?;
+            let current =
+                crate::components::catalog::snapshot(&self.application).await?;
+            if directory.same(&after) && catalog == current {
+                return Ok(report);
+            }
+        }
+        Err(Error::InvalidTransition(
+            "工具目录持续变化，请稍后重新检视".into(),
+        ))
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         crate::capability::service::snapshot(&self.application).await?;
@@ -1127,6 +1170,11 @@ async fn finish_startup(
     engine.prepare_restored_instructions().await?;
     crate::components::inspection::install(application, engine.client.clone())
         .await?;
+    crate::components::tool_inspection::install(
+        application,
+        engine.client.clone(),
+    )
+    .await?;
     crate::components::context_tools::install(
         application,
         engine.client.clone(),
@@ -1362,6 +1410,15 @@ async fn dispatch_input(
         } => {
             let _ = reply.send(engine.inspection_seed(agent, catalog));
         }
+        Input::InspectTools {
+            request,
+            catalog,
+            directory,
+            reply,
+        } => {
+            let _ =
+                reply.send(engine.inspect_tools(request, catalog, &directory));
+        }
         Input::ContextTool {
             agent,
             tool,
@@ -1557,6 +1614,25 @@ impl Engine {
         name: &str,
         permission: &Permission,
     ) -> bool {
+        self.task_allows_in_directory(
+            task,
+            name,
+            permission,
+            &self.capabilities,
+        )
+    }
+    pub(crate) fn task_allows_in_directory(
+        &self,
+        task: Id,
+        name: &str,
+        permission: &Permission,
+        directory: &crate::capability::Directory,
+    ) -> bool {
+        let role_allows = |role: &Role| {
+            directory.resolve(role).is_ok_and(|selection| {
+                role.allows(&selection, name, permission)
+            })
+        };
         let mut current = Some(task);
         while let Some(id) = current {
             let Some(t) = self.snapshot.execution(id) else {
@@ -1565,30 +1641,27 @@ impl Engine {
             if t.authority
                 .as_ref()
                 .is_some_and(|v| !v.iter().any(|n| n == name))
-                || t.ceiling
-                    .as_ref()
-                    .is_some_and(|r| !self.role_allows(r, name, permission))
-                || t.handoff_ceilings
-                    .values()
-                    .any(|role| !self.role_allows(role, name, permission))
+                || t.ceiling.as_ref().is_some_and(|r| !role_allows(r))
+                || t.handoff_ceilings.values().any(|role| !role_allows(role))
                 || t.handoff_ceilings.keys().any(|run| {
                     self.snapshot
                         .runs
                         .get(run)
                         .and_then(|run| self.snapshot.subject(run.agent))
                         .is_none_or(|subject| {
-                            self.snapshot.roles.get(&subject.role).is_none_or(
-                                |role| {
-                                    !self.role_allows(role, name, permission)
-                                },
-                            )
+                            self.snapshot
+                                .roles
+                                .get(&subject.role)
+                                .is_none_or(|role| !role_allows(role))
                         })
                 })
             {
                 return false;
             }
             if let Some(agent) = t.assigned {
-                if !self.created_agent_allows(agent, name, permission) {
+                if !self.created_agent_allows_in_directory(
+                    agent, name, permission, directory,
+                ) {
                     return false;
                 }
                 if name == "subagent"
@@ -1602,7 +1675,7 @@ impl Engine {
                 let Some(role) = self.snapshot.roles.get(&subject.role) else {
                     return false;
                 };
-                if !self.role_allows(role, name, permission) {
+                if !role_allows(role) {
                     return false;
                 }
             }

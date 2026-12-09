@@ -47,6 +47,7 @@ mod scroll_motion;
 mod state;
 mod task_graph;
 mod thinking;
+mod tool_inspection;
 mod workspace;
 pub use commands::SlashCommand;
 #[cfg(test)]

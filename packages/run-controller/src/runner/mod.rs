@@ -13,3 +13,4 @@ pub(crate) mod worker;
 pub(crate) use context_tools::specs as context_specs;
 pub(crate) use engine::{Authorization, Prepared, Worker, WorkerEvent};
 pub(crate) use inspection::InspectionSeed;
+mod tool_inspection;

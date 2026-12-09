@@ -90,6 +90,7 @@ fn resolve_context(
     let buffer = view.buffer;
     let kind = ui.desktop.buffer(buffer)?.content.kind;
     let mode = ui.group_mode().unwrap_or(match kind {
+        _ if crate::tool_inspection::focused(ui) => "buffers",
         BufferKind::Editor => "edit",
         BufferKind::Tasks => "tasks",
         BufferKind::Inbox => "inbox",

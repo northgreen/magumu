@@ -477,6 +477,7 @@ impl Ui {
             return "browse".into();
         };
         let default = self.group_mode().unwrap_or(match buffer.content.kind {
+            _ if buffer.content.inspection.is_some() => "buffers",
             crate::BufferKind::Editor => "edit",
             crate::BufferKind::Tasks => "tasks",
             crate::BufferKind::Inbox => "inbox",

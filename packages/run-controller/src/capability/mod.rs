@@ -1,5 +1,6 @@
 //! 工具选择目录：显式成员、版本来源和可信发布，权限位始终独立检查。
 mod builtin;
+pub(crate) mod inspection;
 mod resolver;
 pub mod service;
 #[cfg(test)]
@@ -24,7 +25,7 @@ pub use magumu_session_api::capability::ResolvedTool;
 /// 一次统一展开的不可变结果，可保存到请求审计记录。
 pub use magumu_session_api::capability::Selection;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Entry {
     instance: u64,
     pending: bool,

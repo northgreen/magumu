@@ -14,6 +14,7 @@
 //! 或返回一段看起来像命令的文本获得宿主权限
 use crate::editor::Editor;
 pub(crate) mod entities;
+pub(crate) mod inspect_tools;
 pub(crate) mod matcher;
 mod syntax;
 
@@ -91,7 +92,7 @@ commands![
     ("/compress", "压缩当前 agent 的上下文"),
     (
         "/inspect",
-        "检视上下文、指令与网络请求记录（支持 list/body/export）"
+        "检视上下文、指令、工具（enabled/all）与网络请求记录"
     ),
     ("/rebuild", "停用摘要并从原始历史重建"),
     ("/clear", "空闲时切换新会话，归档原文并保留草稿与附件"),

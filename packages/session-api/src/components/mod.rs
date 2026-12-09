@@ -10,4 +10,5 @@ pub mod model_directory;
 pub mod path_catalog;
 pub mod policy;
 pub mod tool;
+pub mod tool_inspection;
 pub mod workspace;

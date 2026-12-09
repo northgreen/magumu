@@ -192,6 +192,13 @@ impl Client {
     ) -> Result<ContextInspection> {
         self.backend.inspect_context(input).await
     }
+    /// 查询当前 Agent 的工具与权限声明。
+    pub async fn inspect_tools(
+        &self,
+        input: crate::tool_inspection::ToolInspectionRequest,
+    ) -> Result<crate::tool_inspection::ToolInspection> {
+        crate::components::tool_inspection::inspect(self, input).await
+    }
     /// Execute a context tool under the current subject authority.
     pub async fn context_tool(
         &self,

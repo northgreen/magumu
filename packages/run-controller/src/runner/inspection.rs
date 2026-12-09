@@ -65,6 +65,21 @@ impl Engine {
         task: Option<&Execution>,
         catalog: Vec<ToolSpec>,
     ) -> Result<Vec<ToolSpec>> {
+        self.context_tools_in_directory(
+            agent,
+            task,
+            catalog,
+            &self.capabilities,
+        )
+    }
+    /// 真实请求与工具检视共享全部裁剪条件；检视使用只读代次副本。
+    pub(crate) fn context_tools_in_directory(
+        &self,
+        agent: &Agent,
+        task: Option<&Execution>,
+        catalog: Vec<ToolSpec>,
+        directory: &crate::capability::Directory,
+    ) -> Result<Vec<ToolSpec>> {
         let role = self
             .snapshot
             .roles
@@ -78,34 +93,42 @@ impl Engine {
                 Some(ExecutionSubject::Task(_))
             )
         });
-        let selection = self.capabilities.resolve(role)?;
-        let mut tools = selection
-            .tools
-            .iter()
-            .filter_map(|selected| {
-                all.iter().find(|spec| spec.name == selected.name)
-            })
-            .filter(|spec| {
-                !(spec.name == "subagent"
-                    && self.snapshot.supervisors.contains(&agent.id))
-                    && (spec.name != "agent.handoff" || explicit_task)
-                    && role.allows(&selection, &spec.name, &spec.permission)
-                    && task.is_none_or(|task| {
-                        self.task_allows(task.id, &spec.name, &spec.permission)
-                            && task.authority.as_ref().is_none_or(|allowed| {
+        let selection = directory.resolve(role)?;
+        let mut tools =
+            selection
+                .tools
+                .iter()
+                .filter_map(|selected| {
+                    all.iter().find(|spec| spec.name == selected.name)
+                })
+                .filter(|spec| {
+                    !(spec.name == "subagent"
+                        && self.snapshot.supervisors.contains(&agent.id))
+                        && (spec.name != "agent.handoff" || explicit_task)
+                        && role.allows(&selection, &spec.name, &spec.permission)
+                        && task.is_none_or(|task| {
+                            self.task_allows_in_directory(
+                                task.id,
+                                &spec.name,
+                                &spec.permission,
+                                directory,
+                            ) && task.authority.as_ref().is_none_or(|allowed| {
                                 allowed.contains(&spec.name)
-                            })
-                            && task.ceiling.as_ref().is_none_or(|ceiling| {
-                                self.role_allows(
-                                    ceiling,
-                                    &spec.name,
-                                    &spec.permission,
+                            }) && task.ceiling.as_ref().is_none_or(|ceiling| {
+                                directory.resolve(ceiling).is_ok_and(
+                                    |selection| {
+                                        ceiling.allows(
+                                            &selection,
+                                            &spec.name,
+                                            &spec.permission,
+                                        )
+                                    },
                                 )
                             })
-                    })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+                        })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
         if explicit_task {
             let review = task
                 .and_then(|t| self.snapshot.task_metadata(t.id))

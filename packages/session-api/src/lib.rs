@@ -37,6 +37,7 @@ pub mod runtime_prompt;
 pub mod subagent;
 mod task_budget;
 mod task_management;
+pub mod tool_inspection;
 mod types;
 
 pub use approval::*;

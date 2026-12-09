@@ -279,6 +279,12 @@ pub(crate) fn execute(
         ui.group_close_form()?;
         return Ok(Outcome::Done(None));
     }
+    if crate::tool_inspection::focused(ui)
+        && (id.starts_with("buffers.") || id == "ui.escape")
+        && crate::tool_inspection::action(ui, id, args)?
+    {
+        return Ok(Outcome::Done(None));
+    }
     if (id.starts_with("agent.task.")
         && ui.focused_kind() != Some(BufferKind::Tasks))
         || (id.starts_with("agent.approval.")

@@ -87,6 +87,7 @@ impl BufferKind {
 #[derive(Clone)]
 /// 共享业务内容和编辑草稿；窗口宽度、滚动与选择不存入此处
 pub struct AppBuffer {
+    pub(crate) inspection: Option<crate::tool_inspection::State>,
     pub(crate) scene: Option<crate::components::surface::Content>,
     pub(crate) blocks: Vec<crate::components::document::NativeBlock>,
     pub(crate) keymap_key: Option<String>,
@@ -139,6 +140,7 @@ impl AppBuffer {
     }
     fn view(kind: BufferKind, agent: Option<Id>) -> Self {
         Self {
+            inspection: None,
             blocks: vec![],
             scene: None,
             keymap_key: None,

@@ -1,5 +1,12 @@
 # 多 agent TUI 与窗口框架
 
+## 工具检查
+
+`/inspect tools [enabled|all]`默认enabled，经agent.tool_inspection/v1
+读取当前Agent的冻结目录。tool_inspection拥有搜索、组成员下钻和Schema
+详情；control/tool_inspection负责受管异步查询、取消清理及请求票据复核。
+浮窗仅修改展示状态，切离焦点后终结原等待，过期结果跳过当前请求。
+
 ## 群窗口
 
 群表单在当前Tab中使用模态浮窗，主题底色复用command.surface与

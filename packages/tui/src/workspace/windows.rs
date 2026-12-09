@@ -234,6 +234,7 @@ impl Ui {
         self.close_window(id)
     }
     pub(crate) fn close_window(&mut self, id: WindowId) -> Result<()> {
+        crate::tool_inspection::closing(self, id);
         self.save_cursor();
         let buffer = self
             .desktop
