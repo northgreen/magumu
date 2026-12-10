@@ -64,20 +64,22 @@ fn directory() -> Catalog {
         title: "TOOLS".into(),
         root_len: 2,
         rows: vec![
-            Row {
-                key: Key::Member(Member::Capability("user.inspect".into())),
-                label: "组 user.inspect · selected=false".into(),
-                detail: "组原始声明".into(),
-                members: Some(vec![Key::Member(Member::Tool(
-                    "fs.read".into(),
-                ))]),
-            },
-            Row {
-                key: Key::Member(Member::Tool("fs.read".into())),
-                label: "工具 fs.read · enabled=false".into(),
-                detail: "input schema\noutput schema\nenabled=false".into(),
-                members: None,
-            },
+            Row::new(
+                Key::Member(Member::Capability("user.inspect".into())),
+                "组 user.inspect",
+                "未启用",
+                "组说明",
+                "组原始声明".into(),
+                Some(vec![Key::Member(Member::Tool("fs.read".into()))]),
+            ),
+            Row::new(
+                Key::Member(Member::Tool("fs.read".into())),
+                "工具 fs.read",
+                "未启用",
+                "工具说明",
+                "input schema\noutput schema\nenabled=false".into(),
+                None,
+            ),
         ],
     }
 }

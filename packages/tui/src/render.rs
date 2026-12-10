@@ -394,7 +394,7 @@ fn prepared_viewport(
             let range = layout.task_selection.clone().unwrap_or_else(|| {
                 let start = buffer.items[..view.selection]
                     .iter()
-                    .map(|item| item.text.split('\n').count())
+                    .map(|item| item.line_count())
                     .sum::<usize>()
                     + if buffer.kind == BufferKind::Agents {
                         buffer.lines.len()
@@ -404,7 +404,7 @@ fn prepared_viewport(
                 let count = buffer
                     .items
                     .get(view.selection)
-                    .map_or(1, |item| item.text.split('\n').count());
+                    .map_or(1, |item| item.line_count());
                 start..start + count
             });
             let logical_start =
@@ -923,24 +923,7 @@ pub(crate) fn document_lines(
             Vec::new()
         };
         for (index, item) in content.items.iter().enumerate() {
-            let style = if index == selection {
-                item.style
-                    .clone()
-                    .patch(crate::scene::text::Style::group("ui.selected"))
-            } else {
-                item.style.clone()
-            };
-            for (row, text) in item.text.split('\n').enumerate() {
-                let prefix = if row == 0 && index == selection {
-                    "▸ "
-                } else {
-                    "  "
-                };
-                lines.push(Line::styled(
-                    format!("{prefix}{text}"),
-                    style.clone(),
-                ));
-            }
+            lines.extend(item.display_lines(index == selection));
         }
         return std::borrow::Cow::Owned(lines);
     }

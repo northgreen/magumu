@@ -1,7 +1,7 @@
 //! 工具目录的只读搜索与分层导航；所有条目来自单次检视报告。
 use crate::framework::{BufferId, WindowId};
 use crate::render::content::ContentItem;
-use crate::scene::text::Line;
+use crate::scene::text::{Line, Span, Style};
 use crate::{AppBuffer, Ui};
 use magumu_session_api::tool_inspection::ToolInspection;
 use magumu_session_api::{Error, Result, capability::Member};
@@ -26,8 +26,53 @@ pub(crate) enum Key {
 pub(crate) struct Row {
     pub(crate) key: Key,
     pub(crate) label: String,
+    pub(crate) name: String,
+    pub(crate) status: String,
+    pub(crate) summary: String,
     pub(crate) detail: String,
     pub(crate) members: Option<Vec<Key>>,
+}
+impl Row {
+    pub(crate) fn new(
+        key: Key,
+        name: &str,
+        status: &str,
+        summary: &str,
+        detail: String,
+        members: Option<Vec<Key>>,
+    ) -> Self {
+        let name = single_line(name);
+        let status = single_line(status);
+        let summary = single_line(summary);
+        Self {
+            key,
+            label: format!("{name} · {status}\n{summary}"),
+            name,
+            status,
+            summary,
+            detail: safe(&detail),
+            members,
+        }
+    }
+    fn item(&self) -> ContentItem {
+        let mut heading = Line::from(vec![
+            Span::styled(self.name.clone(), Style::group("ui.title")),
+            Span::styled(
+                format!(" · {}", self.status),
+                Style::group("diagnostic.info"),
+            ),
+        ]);
+        heading.overflow = crate::scene::Overflow::Ellipsis;
+        let mut summary =
+            Line::styled(self.summary.clone(), Style::group("ui.muted"));
+        summary.overflow = crate::scene::Overflow::Ellipsis;
+        let mut item = ContentItem::new(self.label.clone());
+        item.styled_lines = Some(vec![heading, summary, Line::default()]);
+        item
+    }
+}
+fn single_line(text: &str) -> String {
+    safe(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 #[derive(Clone)]
 struct Page {
@@ -83,12 +128,6 @@ fn lines(text: &str) -> Vec<Line<'static>> {
         .map(|line| Line::from(line.to_owned()))
         .collect()
 }
-fn summary(text: &str) -> String {
-    safe(text.lines().next().unwrap_or(""))
-        .chars()
-        .take(120)
-        .collect()
-}
 /// 输入输出 Schema 和策略仅排版为文本，保留真实参数求值状态。
 pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
     let mut rows = vec![];
@@ -108,14 +147,25 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             group.pending,
             group.revision,
         );
-        rows.push(Row {
-            key: Key::Member(Member::Capability(definition.name)),
-            label: safe(&detail),
-            detail: safe(&detail),
-            members: Some(
-                definition.members.into_iter().map(Key::Member).collect(),
-            ),
-        });
+        let status = if group.pending {
+            "待发现"
+        } else if !group.live {
+            "已离线"
+        } else if !group.approved {
+            "待批准"
+        } else if group.selected {
+            "已启用"
+        } else {
+            "未启用"
+        };
+        rows.push(Row::new(
+            Key::Member(Member::Capability(definition.name.clone())),
+            &format!("组 {}", definition.name),
+            status,
+            &definition.description,
+            detail,
+            Some(definition.members.into_iter().map(Key::Member).collect()),
+        ));
     }
     for tool in report.tools {
         let spec = tool.spec;
@@ -138,17 +188,18 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             "\n来源链：{:#?}\n{}",
             tool.sources, permissions
         ));
-        rows.push(Row {
-            key: Key::Member(Member::Tool(spec.name.clone())),
-            label: safe(&format!(
-                "工具 {} · enabled={}\n{}",
-                spec.name,
-                tool.enabled,
-                summary(&spec.description)
-            )),
-            detail: safe(&detail),
-            members: None,
-        });
+        rows.push(Row::new(
+            Key::Member(Member::Tool(spec.name.clone())),
+            &format!("工具 {}", spec.name),
+            if tool.enabled {
+                "已启用"
+            } else {
+                "未启用"
+            },
+            &spec.description,
+            detail,
+            None,
+        ));
     }
     let root_len = rows.len();
     let members = rows
@@ -162,12 +213,14 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             continue;
         }
         let detail = format!("成员 {key:?}\n当前检视范围没有该成员的声明");
-        rows.push(Row {
+        rows.push(Row::new(
             key,
-            label: safe(&detail),
-            detail: safe(&detail),
-            members: None,
-        });
+            "声明成员",
+            "缺少声明",
+            &detail,
+            detail.clone(),
+            None,
+        ));
     }
     let mode = format!("{:?}", report.mode).to_lowercase();
     Ok(Catalog {
@@ -213,10 +266,17 @@ fn render(content: &mut AppBuffer) -> String {
     }
     let members = current.and_then(|row| row.members.as_ref());
     if let Some(row) = current {
-        content.items.push(ContentItem::new(format!(
+        let mut item = ContentItem::new(format!(
             "{}\n↓选择成员 · Enter下钻 · Esc返回",
             row.detail
-        )));
+        ));
+        let mut detail = lines(&item.text);
+        if let Some(first) = detail.first_mut() {
+            first.style = Style::group("ui.title");
+        }
+        detail.push(Line::default());
+        item.styled_lines = Some(detail);
+        content.items.push(item);
         state.visible.push(None);
     }
     let query = state.page.query.to_lowercase();
@@ -227,7 +287,7 @@ fn render(content: &mut AppBuffer) -> String {
         {
             continue;
         }
-        content.items.push(ContentItem::new(row.label.clone()));
+        content.items.push(row.item());
         state.visible.push(Some(index));
     }
     if content.items.is_empty() {

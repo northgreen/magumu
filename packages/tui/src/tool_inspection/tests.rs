@@ -13,12 +13,18 @@ fn fixture() -> (Ui, BufferId, WindowId) {
         Row {
             key: Key::Member(Member::Capability("user.test".into())),
             label: "组 user.test · selected=true live=true".into(),
+            name: "组 user.test".into(),
+            status: "已启用".into(),
+            summary: "组说明".into(),
             detail: "组说明 · approved=true pending=false revision=7".into(),
             members: Some(vec![Key::Member(Member::Tool("fs.read".into()))]),
         },
         Row {
             key: Key::Member(Member::Tool("fs.read".into())),
             label: "工具 fs.read · enabled=true".into(),
+            name: "工具 fs.read".into(),
+            status: "已启用".into(),
+            summary: "工具说明".into(),
             detail: concat!(
                 "input schema\n{\"type\":\"object\"}\n",
                 "output schema\n{}\n参数授权：尚未求值"
@@ -29,6 +35,9 @@ fn fixture() -> (Ui, BufferId, WindowId) {
         Row {
             key: Key::Member(Member::Tool("standalone".into())),
             label: "工具 standalone · enabled=false".into(),
+            name: "工具 standalone".into(),
+            status: "未启用".into(),
+            summary: "独立工具说明".into(),
             detail: "独立工具说明".into(),
             members: None,
         },
@@ -53,6 +62,28 @@ fn invoke(ui: &mut Ui, action: &str, text: &str) {
 }
 
 proptest! {
+    #[test]
+    fn styled_rows_share_geometry_and_keep_summaries_single_line(
+        description in ".{0,200}",
+    ) {
+        let row = Row::new(
+            Key::Member(Member::Tool("宽字符工具".into())),
+            "工具 宽字符工具", "已启用", &description,
+            description.clone(), None,
+        );
+        let item = row.item();
+        let lines = item.display_lines(true);
+        prop_assert_eq!(item.line_count(), 3);
+        prop_assert_eq!(lines.len(), 3);
+        prop_assert_eq!(&lines[1].overflow, &crate::scene::Overflow::Ellipsis);
+        prop_assert!(!lines[1].to_string().contains('\n'));
+        prop_assert!(!lines[1].to_string().contains('\u{1b}'), "escaped ESC");
+        prop_assert!(lines[0].style.groups.iter().any(|g| g == "ui.selected"));
+        prop_assert!(lines[1].style.groups.iter().all(|g| g != "ui.selected"));
+        prop_assert!(lines[2].spans.is_empty());
+        prop_assert_eq!(&row.detail, &safe(&description));
+    }
+
     #[test]
     fn search_preserves_exact_identity_and_escape_restores_query(
         upper in any::<bool>(), padding in 0usize..10,

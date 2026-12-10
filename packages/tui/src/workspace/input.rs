@@ -210,6 +210,21 @@ impl Ui {
             }
             return Ok(());
         }
+        if kind == BufferKind::Extension
+            && self
+                .desktop
+                .buffer(window.buffer)
+                .is_some_and(|b| b.content.inspection.is_some())
+        {
+            self.focus_window(id)?;
+            if let Some(index) = self.agent_row_at(id, x, y) {
+                self.desktop
+                    .viewport_mut(id)
+                    .map_err(framework_error)?
+                    .selection = index;
+            }
+            return Ok(());
+        }
         if kind == BufferKind::Candidates {
             let placement = self
                 .desktop
@@ -313,17 +328,27 @@ impl Ui {
         if screen >= layout.count() {
             return None;
         }
-        let mut row = layout
-            .logical_line(screen)
-            .checked_sub(buffer.content.lines.len())?;
-        buffer.content.items.iter().position(|item| {
-            let height = item.text.split('\n').count();
+        let prefix = if buffer.content.kind == BufferKind::Agents {
+            buffer.content.lines.len()
+        } else {
+            0
+        };
+        let mut row = layout.logical_line(screen).checked_sub(prefix)?;
+        for (index, item) in buffer.content.items.iter().enumerate() {
+            let height = item.line_count();
             if row < height {
-                return true;
+                if item
+                    .styled_lines
+                    .as_ref()
+                    .is_some_and(|lines| lines[row].spans.is_empty())
+                {
+                    return None;
+                }
+                return Some(index);
             }
             row -= height;
-            false
-        })
+        }
+        None
     }
     /// 滚动命中窗口最内层Scroll或列表选择；delta为有符号行/条目增量
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {

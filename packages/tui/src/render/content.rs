@@ -83,6 +83,8 @@ pub(crate) struct Projection {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContentItem {
     pub text: String,
+    /// 可选语义行；末行空白属于条目间距，沿同一几何路径计数。
+    pub styled_lines: Option<Vec<Line<'static>>>,
     pub style: Style,
     pub target: Option<crate::workspace::buffers::Target>,
     pub task_node: Option<std::sync::Arc<crate::task_graph::Node>>,
@@ -251,10 +253,38 @@ impl ContentItem {
     pub fn new(text: String) -> Self {
         Self {
             text,
+            styled_lines: None,
             style: Style::default(),
             target: None,
             task_node: None,
         }
+    }
+    pub fn line_count(&self) -> usize {
+        self.styled_lines
+            .as_ref()
+            .map_or_else(|| self.text.split('\n').count(), Vec::len)
+    }
+    pub fn display_lines(&self, selected: bool) -> Vec<Line<'static>> {
+        use crate::scene::text::Span;
+        let styled = self.styled_lines.is_some();
+        let mut lines = self.styled_lines.clone().unwrap_or_else(|| {
+            self.text
+                .split('\n')
+                .map(|text| Line::styled(text.to_owned(), self.style.clone()))
+                .collect()
+        });
+        for (row, line) in lines.iter_mut().enumerate() {
+            if styled && line.spans.is_empty() {
+                continue;
+            }
+            let prefix = if row == 0 && selected { "▸ " } else { "  " };
+            line.spans.insert(0, Span::raw(prefix));
+            if selected && (!styled || row == 0) {
+                line.style =
+                    line.style.clone().patch(Style::group("ui.selected"));
+            }
+        }
+        lines
     }
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;

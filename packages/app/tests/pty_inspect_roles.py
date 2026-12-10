@@ -143,6 +143,14 @@ class Inspection:
     def role(self, name):
         self.search(name)
         self.terminal.wait_text(f"角色 {name}")
+        # 摘要包含继承链；按真实选中标题定位，避免打开同名祖先的引用项。
+        marker = f"▸ 角色 {name} ·"
+        for _ in range(len(self.terminal.snapshot()["roles"]) + 2):
+            self.settle()
+            if marker in self.terminal.visible():
+                break
+            self.terminal.send("\x1b[B")
+        self.terminal.wait_text(marker)
         self.terminal.send("\r")
         self.seek(f"目标角色 {name}")
         for heading in ("一、继承链", "二、本层声明", "三、最终生效值"):
@@ -192,10 +200,10 @@ def exercise(terminal, requests):
         if agent["name"] == "Inspector"
     )
     assert inspector["role"] == CHILD, inspector
-    # 创建命令保留原焦点，通过已配置的全局动作切换执行主体。
+    # Journal可先于UI发布；等目标进入侧栏后再切换焦点窗口的Agent。
+    terminal.wait_text(f"{inspector['id']} {inspector['name']}")
     terminal.send("\x1b[1;3B")
-    terminal.wait_text(f"● 输入 {inspector['id']}")
-    terminal.wait_text("[edit] Inspector")
+    terminal.wait_text(f"[edit] {inspector['name']}")
     roles = before["roles"]
     assert roles[CHILD]["tools"] == [], roles[CHILD]
     assert roles[CHILD]["write"] is False, roles[CHILD]
@@ -205,9 +213,9 @@ def exercise(terminal, requests):
     evidence = []
 
     view.opened("/inspect roles", "current")
-    terminal.wait_text(f"角色 {CHILD} · 当前")
+    terminal.wait_text(f"角色 {CHILD} · merge · 当前")
     assert f"角色 {PARENT} ·" not in terminal.visible()
-    assert "角色 Object · 内置根" not in terminal.visible()
+    assert "角色 Object · builtin · 内置根" not in terminal.visible()
     view.role(CHILD)
     for text in (
         f"Object → {PARENT} → {CHILD}",
@@ -235,14 +243,14 @@ def exercise(terminal, requests):
     evidence.append("current-ancestor-object-real-prompt-tools-escape")
 
     view.opened("/inspect roles current", "current")
-    terminal.wait_text(f"角色 {CHILD} · 当前")
+    terminal.wait_text(f"角色 {CHILD} · merge · 当前")
     terminal.send("\x1b")
     view.closed()
     evidence.append("explicit-current")
 
     view.opened("/inspect roles all", "all")
-    terminal.wait_text("角色 Object · 内置根")
-    terminal.wait_text(f"角色 {CHILD} · 当前")
+    terminal.wait_text("角色 Object · builtin · 内置根")
+    terminal.wait_text(f"角色 {CHILD} · merge · 当前")
     terminal.wait_text(f"角色 {REPLACE}")
     view.role(REPLACE)
     for text in (

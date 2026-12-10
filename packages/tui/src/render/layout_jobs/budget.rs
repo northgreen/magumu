@@ -97,6 +97,12 @@ pub(super) fn payload_bytes(job: &Job) -> usize {
         charge.vector(items);
         for item in items {
             charge.add(item.text.capacity());
+            if let Some(lines) = &item.styled_lines {
+                charge.vector(lines);
+                for line in lines {
+                    charge.line(line);
+                }
+            }
             charge.style(&item.style);
             if let Some(node) = &item.task_node
                 && charge.first(node)

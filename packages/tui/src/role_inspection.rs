@@ -64,15 +64,14 @@ fn role_row(role: &InspectedRole, current: &str) -> Result<Row> {
             .into_iter()
             .map(|member| Key::RoleMember(role.name.clone(), member)),
     );
-    Ok(Row {
-        key: Key::Role(role.name.clone()),
-        label: safe(&format!(
-            "角色 {}{builtin}{active} · {}",
-            role.name, role.mode
-        )),
-        detail: safe(&detail(role)?),
-        members: Some(members),
-    })
+    Ok(Row::new(
+        Key::Role(role.name.clone()),
+        &format!("角色 {}", role.name),
+        &format!("{}{builtin}{active}", role.mode),
+        &format!("继承链 {}", role.lineage.join(" → ")),
+        detail(role)?,
+        Some(members),
+    ))
 }
 
 fn detail(role: &InspectedRole) -> Result<String> {
@@ -210,16 +209,16 @@ fn append_directory(
              目录中的 enabled/selected/权限仅描述该 Agent；目标角色见有效值。\n",
             role.name, tools.agent,
         );
-        let (label, detail, children) = match source {
-            Some(row) => {
-                (row.label.clone(), row.detail.clone(), row.members.clone())
-            }
-            None => (
-                format!("声明成员 {member:?}"),
-                "当前已注册目录没有该成员的声明；保持原始身份。".into(),
-                None,
-            ),
-        };
+        let fallback = Row::new(
+            key,
+            &format!("声明成员 {member:?}"),
+            "缺少声明",
+            "当前已注册目录没有该成员的声明；保持原始身份。",
+            "当前已注册目录没有该成员的声明；保持原始身份。".into(),
+            None,
+        );
+        let source = source.unwrap_or(&fallback);
+        let children = source.members.clone();
         let children = children.map(|children| {
             children
                 .into_iter()
@@ -234,15 +233,14 @@ fn append_directory(
                 })
                 .collect()
         });
-        rows.push(Row {
-            key: Key::RoleMember(role.name.clone(), member),
-            label: safe(&format!(
-                "目标角色 {} · 目录Agent状态独立 · {label}",
-                role.name
-            )),
-            detail: safe(&format!("{context}{detail}")),
-            members: children,
-        });
+        rows.push(Row::new(
+            Key::RoleMember(role.name.clone(), member),
+            &source.name,
+            &source.status,
+            &source.summary,
+            format!("{context}{}", source.detail),
+            children,
+        ));
     }
 }
 
