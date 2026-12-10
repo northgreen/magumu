@@ -7,6 +7,7 @@ use magumu_session_api::tool_inspection::ToolInspection;
 use magumu_session_api::{Error, Result, capability::Member};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+mod detail;
 
 /// 排版后的拥有型目录，在计算池构造并在窗口间共享。
 pub(crate) struct Catalog {
@@ -30,6 +31,7 @@ pub(crate) struct Row {
     pub(crate) status: String,
     pub(crate) summary: String,
     pub(crate) detail: String,
+    pub(crate) detail_lines: Option<Vec<Line<'static>>>,
     pub(crate) members: Option<Vec<Key>>,
 }
 impl Row {
@@ -51,6 +53,7 @@ impl Row {
             status,
             summary,
             detail: safe(&detail),
+            detail_lines: None,
             members,
         }
     }
@@ -67,7 +70,7 @@ impl Row {
             Line::styled(self.summary.clone(), Style::group("ui.muted"));
         summary.overflow = crate::scene::Overflow::Ellipsis;
         let mut item = ContentItem::new(self.label.clone());
-        item.styled_lines = Some(vec![heading, summary, Line::default()]);
+        item.styled_lines = Some(vec![heading, summary]);
         item
     }
 }
@@ -168,7 +171,7 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
         ));
     }
     for tool in report.tools {
-        let spec = tool.spec;
+        let spec = &tool.spec;
         let mut detail = format!(
             concat!(
                 "工具 {}\n{}\nenabled={} · generation={}\n",
@@ -188,7 +191,7 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             "\n来源链：{:#?}\n{}",
             tool.sources, permissions
         ));
-        rows.push(Row::new(
+        let mut row = Row::new(
             Key::Member(Member::Tool(spec.name.clone())),
             &format!("工具 {}", spec.name),
             if tool.enabled {
@@ -199,7 +202,9 @@ pub(crate) fn catalog(report: ToolInspection) -> Result<Catalog> {
             &spec.description,
             detail,
             None,
-        ));
+        );
+        row.detail_lines = Some(detail::tool(&tool, &permissions)?);
+        rows.push(row);
     }
     let root_len = rows.len();
     let members = rows
@@ -261,7 +266,10 @@ fn render(content: &mut AppBuffer) -> String {
     state.visible.clear();
     let current = state.page.row.map(|index| &catalog.rows[index]);
     if let Some(row) = current.filter(|row| row.members.is_none()) {
-        content.lines = lines(&row.detail);
+        content.lines = row
+            .detail_lines
+            .clone()
+            .unwrap_or_else(|| lines(&row.detail));
         return format!("{} · Esc返回列表", row.label.lines().next().unwrap());
     }
     let members = current.and_then(|row| row.members.as_ref());

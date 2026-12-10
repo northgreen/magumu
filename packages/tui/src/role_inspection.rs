@@ -1,4 +1,5 @@
 //! 角色声明与合成来源排版；导航复用只读工具目录的窗口状态。
+use crate::scene::text::{Line, Style};
 use crate::tool_inspection::{Catalog, Key, Row, safe};
 use composition_compat::Data;
 use magumu_session_api::capability::Member;
@@ -233,14 +234,24 @@ fn append_directory(
                 })
                 .collect()
         });
-        rows.push(Row::new(
+        let mut row = Row::new(
             Key::RoleMember(role.name.clone(), member),
             &source.name,
             &source.status,
             &source.summary,
             format!("{context}{}", source.detail),
             children,
-        ));
+        );
+        row.detail_lines = source.detail_lines.as_ref().map(|detail| {
+            let mut lines = context
+                .lines()
+                .map(|text| Line::styled(safe(text), Style::group("ui.muted")))
+                .collect::<Vec<_>>();
+            lines.push(Line::default());
+            lines.extend(detail.clone());
+            lines
+        });
+        rows.push(row);
     }
 }
 

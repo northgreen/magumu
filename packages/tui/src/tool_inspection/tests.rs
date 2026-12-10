@@ -17,6 +17,7 @@ fn fixture() -> (Ui, BufferId, WindowId) {
             status: "已启用".into(),
             summary: "组说明".into(),
             detail: "组说明 · approved=true pending=false revision=7".into(),
+            detail_lines: None,
             members: Some(vec![Key::Member(Member::Tool("fs.read".into()))]),
         },
         Row {
@@ -30,6 +31,7 @@ fn fixture() -> (Ui, BufferId, WindowId) {
                 "output schema\n{}\n参数授权：尚未求值"
             )
             .into(),
+            detail_lines: None,
             members: None,
         },
         Row {
@@ -39,6 +41,7 @@ fn fixture() -> (Ui, BufferId, WindowId) {
             status: "未启用".into(),
             summary: "独立工具说明".into(),
             detail: "独立工具说明".into(),
+            detail_lines: None,
             members: None,
         },
     ];
@@ -73,14 +76,13 @@ proptest! {
         );
         let item = row.item();
         let lines = item.display_lines(true);
-        prop_assert_eq!(item.line_count(), 3);
-        prop_assert_eq!(lines.len(), 3);
+        prop_assert_eq!(item.line_count(), 2);
+        prop_assert_eq!(lines.len(), 2);
         prop_assert_eq!(&lines[1].overflow, &crate::scene::Overflow::Ellipsis);
         prop_assert!(!lines[1].to_string().contains('\n'));
         prop_assert!(!lines[1].to_string().contains('\u{1b}'), "escaped ESC");
         prop_assert!(lines[0].style.groups.iter().any(|g| g == "ui.selected"));
         prop_assert!(lines[1].style.groups.iter().all(|g| g != "ui.selected"));
-        prop_assert!(lines[2].spans.is_empty());
         prop_assert_eq!(&row.detail, &safe(&description));
     }
 
