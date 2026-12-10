@@ -4,6 +4,10 @@
 wire 的唯一声明。上下文计算归 `context`，Provider 协议及缓存参数归 `model`，
 Run 准入、提交检查与持久确认归 `run-controller`。
 
+`ToolExecution.finished_ms`记录单项返回时间；`awaiting_batch`表示结果
+等待整批排空及提交，`awaiting_resource`表示当前调用等待资源确认。
+输出、错误和最终状态随批次事实提交，消费者按`state`识别提交阶段。
+
 ## 上下文物化
 
 `ContextMaterialization` 使用 `agent.context_materialization/v3` 合同；

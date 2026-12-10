@@ -78,6 +78,9 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
 - `render/palette.rs`：Action 面板顶部为带边框的单行输入框，下方为候选面板；所有宽度均上下排列，输入焦点和执行仍归 command_panel
 - `feedback.rs`：单调时钟驱动六点盲文帧和工具耗时，执行时按约10fps绘制输入上沿，等待及终态保持静态反馈；动画沿只读绘制路径更新
+  工具单项返回后冻结耗时并保留“等待同批工具”卡片，完整结果随后由
+  批次事实提交。资源确认显示“等待资源确认”；输入上沿优先显示仍在
+  执行的调用，随后显示等待项，耗时沿用宿主单项返回时间。
 - `notifications.rs`：提醒在右上角留一格间距的圆角边框浮层中显示，
   最多三条；内容行保留原导航，边框点击保持焦点。
 - `Ui::notify`统一接收Debug/Info/Warning/Error，气泡与`/messages`共用

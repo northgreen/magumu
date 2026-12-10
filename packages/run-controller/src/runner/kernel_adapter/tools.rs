@@ -108,6 +108,7 @@ impl Adapter {
         let execute = k::PreparedCall(Rc::new(move |ctx, (events, _)| {
             let state = state.clone();
             let ready = ready.borrow_mut().take();
+            let consumed = ready.is_some();
             let frozen = frozen.clone();
             let batch = batch.clone();
             let call = call.clone();
@@ -144,6 +145,18 @@ impl Adapter {
                     convert::output(output?)
                 }
                 .await;
+                if consumed {
+                    // 捕获实际返回时间，避免通道或同批调用等待计入耗时。
+                    let finished_ms = crate::now_ms();
+                    let _ = state
+                        .worker
+                        .send(WorkerEvent::ToolReturned {
+                            run: state.worker.run,
+                            call: call.id.0.clone(),
+                            finished_ms,
+                        })
+                        .await;
+                }
                 Ok(result.map_err(|error| {
                     state.failures.encode(error, Some(call.id))
                 }))

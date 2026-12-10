@@ -26,7 +26,7 @@ pub(super) fn build(
                 safe(&source.id),
                 source.run,
                 source.tool_generation,
-                safe(&source.state)
+                safe(crate::feedback::tool_state(&source.state))
             ),
             Style::group(if source.error.is_some() {
                 "diagnostic.error"

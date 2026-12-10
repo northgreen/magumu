@@ -440,6 +440,37 @@ fn assert_completed_batch(fixture: &BatchFixture, snapshot: &Snapshot) {
     assert_paired(&fixture.calls, &snapshot.sessions[&session].messages);
 }
 
+/// 等待 Actor 处理返回观测，其他 gate 保持关闭以固定批次屏障。
+async fn wait_for_returned(fixture: &BatchFixture, index: usize) -> u64 {
+    let mut events = fixture.client.subscribe();
+    let call = format!("batch-{index}");
+    loop {
+        let snapshot = fixture.client.snapshot().await.unwrap();
+        if let Some(tool) = snapshot
+            .tools
+            .iter()
+            .find(|tool| tool.id == call && tool.state == "awaiting_batch")
+        {
+            assert_eq!(tool.output, None);
+            assert_eq!(tool.error, None);
+            assert_eq!(fixture.requests.borrow().len(), 1);
+            return tool.finished_ms.expect("returned tool has a finish time");
+        }
+        let _ = events.recv().await;
+    }
+}
+
+fn assert_frozen_finishes(
+    snapshot: &Snapshot,
+    finishes: &BTreeMap<usize, u64>,
+) {
+    for (index, finished_ms) in finishes {
+        let id = format!("batch-{index}");
+        let tool = snapshot.tools.iter().find(|tool| tool.id == id).unwrap();
+        assert_eq!(tool.finished_ms, Some(*finished_ms));
+    }
+}
+
 fn local_batch(future: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -505,14 +536,19 @@ async fn parallel_batch(
     } else {
         (0..size).collect::<Vec<_>>()
     };
-    for &index in &order {
+    let mut finishes = BTreeMap::new();
+    for (position, &index) in order.iter().enumerate() {
         assert_eq!(fixture.requests.borrow().len(), 1);
         fixture.gates[index].notify_one();
         assert_eq!(fixture.finished.recv().await, Some(index));
+        if position + 1 < size {
+            finishes.insert(index, wait_for_returned(&fixture, index).await);
+        }
     }
     let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
     assert_eq!(*fixture.done.borrow(), order);
     assert_completed_batch(&fixture, &snapshot);
+    assert_frozen_finishes(&snapshot, &finishes);
     for tool in &snapshot.tools {
         if tool.id == "unknown" {
             assert!(matches!(tool.error, Some(Error::PermissionRejected(_))));
@@ -525,6 +561,52 @@ async fn parallel_batch(
         }
     }
     fixture.client.shutdown().await.unwrap();
+}
+
+#[test]
+fn returned_tool_keeps_its_finish_time_while_the_batch_waits() {
+    local_batch(async {
+        let mut fixture = batch_fixture(batch_calls(2), 2, false, false).await;
+        for _ in 0..2 {
+            fixture.started.recv().await.unwrap();
+        }
+        fixture.gates[0].notify_one();
+        assert_eq!(fixture.finished.recv().await, Some(0));
+        let finished_ms = wait_for_returned(&fixture, 0).await;
+
+        // 复现快工具返回后，同批工具仍等待资源确认的时间差。
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(wait_for_returned(&fixture, 0).await, finished_ms);
+        fixture.gates[1].notify_one();
+        assert_eq!(fixture.finished.recv().await, Some(1));
+        let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
+        assert_frozen_finishes(&snapshot, &BTreeMap::from([(0, finished_ms)]));
+        let slow = snapshot.tools.iter().find(|tool| tool.id == "batch-1");
+        assert!(slow.unwrap().finished_ms.unwrap() > finished_ms);
+        assert_completed_batch(&fixture, &snapshot);
+        fixture.client.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn special_tool_records_its_return_before_a_slow_sibling_finishes() {
+    local_batch(async {
+        let mut calls = batch_calls(1);
+        calls.push(ToolCall {
+            id: "batch-1".into(),
+            name: "tools.list".into(),
+            arguments: json!({}),
+        });
+        let mut fixture = batch_fixture(calls, 1, false, false).await;
+        assert_eq!(fixture.started.recv().await, Some(0));
+        let finished_ms = wait_for_returned(&fixture, 1).await;
+        fixture.gates[0].notify_one();
+        assert_eq!(fixture.finished.recv().await, Some(0));
+        let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
+        assert_frozen_finishes(&snapshot, &BTreeMap::from([(1, finished_ms)]));
+        assert_completed_batch(&fixture, &snapshot);
+        fixture.client.shutdown().await.unwrap();
+    });
 }
 
 #[test]
@@ -552,6 +634,7 @@ async fn serial_batch(size: usize, sequential: bool, serial_index: usize) {
         calls[serial_index].name = "test.serial".into();
     }
     let mut fixture = batch_fixture(calls, size, sequential, false).await;
+    let mut finishes = BTreeMap::new();
     for index in 0..size {
         assert_eq!(fixture.started.recv().await, Some(index));
         assert_eq!(fixture.done.borrow().len(), index);
@@ -564,9 +647,13 @@ async fn serial_batch(size: usize, sequential: bool, serial_index: usize) {
         }));
         fixture.gates[index].notify_one();
         assert_eq!(fixture.finished.recv().await, Some(index));
+        if index + 1 < size {
+            finishes.insert(index, wait_for_returned(&fixture, index).await);
+        }
     }
     let snapshot = wait_for_turn(&fixture, TaskState::Completed).await;
     assert_completed_batch(&fixture, &snapshot);
+    assert_frozen_finishes(&snapshot, &finishes);
     assert!(snapshot.tools.iter().all(|tool| tool.error.is_none()));
     fixture.client.shutdown().await.unwrap();
 }
@@ -593,14 +680,20 @@ fn client_cancel_pairs_every_accepted_call_and_waits_for_real_tool_drain() {
         }
         cancelled.sort_unstable();
         assert_eq!(cancelled, (0..size).collect::<Vec<_>>());
+        let mut finishes = BTreeMap::new();
         for index in (0..size).rev() {
             let snapshot = fixture.client.snapshot().await.unwrap();
             assert!(!snapshot.turns[&fixture.turn].execution.state.terminal());
             assert_eq!(fixture.requests.borrow().len(), 1);
             fixture.gates[index].notify_one();
             assert_eq!(fixture.finished.recv().await, Some(index));
+            if index > 0 {
+                finishes
+                    .insert(index, wait_for_returned(&fixture, index).await);
+            }
         }
         let snapshot = wait_for_turn(&fixture, TaskState::Cancelled).await;
+        assert_frozen_finishes(&snapshot, &finishes);
         assert_eq!(fixture.done.borrow().len(), size);
         assert_eq!(fixture.requests.borrow().len(), 1);
         let session = snapshot.turns[&fixture.turn].session;

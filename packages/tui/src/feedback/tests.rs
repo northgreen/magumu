@@ -133,3 +133,44 @@ fn cleared_session_releases_old_feedback() {
     assert!(!active(&ui));
     assert_eq!(label(&ui, 1), None);
 }
+
+#[test]
+fn returned_fast_tool_keeps_its_time_and_running_tool_keeps_focus() {
+    let mut ui = fixture();
+    let mut fast = ui.snapshot.tools[0].clone();
+    fast.id = "fast".into();
+    fast.name = "fast-tool".into();
+    fast.state = "awaiting_batch".into();
+    fast.finished_ms = Some(fast.started_ms + 25);
+    ui.snapshot.tools.push(fast);
+    let origin = ui.feedback_clock.origin;
+    ui.feedback_clock.advance(origin + Duration::from_secs(40));
+    assert!(screen(&ui).contains("long-tool 40.0s"));
+    assert_eq!(tool_duration(&ui.snapshot.tools[1], u64::MAX), "25ms");
+
+    ui.snapshot.tools[0].state = "awaiting_batch".into();
+    ui.snapshot.tools[0].finished_ms = Some(ui.feedback_clock.now_ms());
+    let waiting = label(&ui, 1).unwrap();
+    assert!(waiting.contains("等待同批工具"));
+    assert!(waiting.contains("fast-tool 25ms"));
+    assert!(waiting.starts_with(" ·"));
+    assert!(!active(&ui));
+}
+
+#[test]
+fn resource_confirmation_identifies_the_waiting_tool() {
+    let mut ui = fixture();
+    ui.snapshot.tools[0].state = "awaiting_resource".into();
+    ui.snapshot.runs.get_mut(&3).unwrap().state = RunState::AwaitingInput;
+    let mut fast = ui.snapshot.tools[0].clone();
+    fast.id = "fast".into();
+    fast.name = "fast-tool".into();
+    fast.state = "awaiting_batch".into();
+    fast.finished_ms = Some(fast.started_ms + 10);
+    ui.snapshot.tools.push(fast);
+    assert!(!active(&ui));
+    let waiting = label(&ui, 1).unwrap();
+    assert!(waiting.starts_with(" · 等待资源确认"));
+    assert!(waiting.contains("long-tool"));
+    assert!(!waiting.contains("fast-tool"));
+}

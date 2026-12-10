@@ -75,7 +75,8 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             run: execution.run,
             call: execution.id.clone(),
         };
-        if execution.finished_ms.is_none()
+        if (execution.finished_ms.is_none()
+            || execution.state == "awaiting_batch")
             && seen.is_none_or(|seen| !seen.contains(&reference))
         {
             blocks.push(tool_card(
@@ -503,6 +504,7 @@ fn tool_card(
     if (current_view.is_some()
         || source.is_some_and(|s| {
             s.finished_ms.is_some()
+                && s.state != "awaiting_batch"
                 && !ui.tool_views.contains_key(&(s.run, s.id.clone()))
         }))
         && let Some(block) = ui.tool_cards.borrow().get(&reference)
@@ -547,7 +549,7 @@ fn tool_card(
                 "TOOL {} · {} · {} · {}",
                 safe(&source.name),
                 safe(&source.id),
-                safe(&source.state),
+                safe(crate::feedback::tool_state(&source.state)),
                 elapsed
             ),
             Style::group(if source.error.is_some() {
@@ -591,7 +593,9 @@ fn tool_card(
     if let Some(output) = view.and_then(|view| view.blocks.as_ref()) {
         let mut lines = block.lines.as_ref().clone();
         lines.push(Line::styled(
-            if source.finished_ms.is_some() {
+            if source.state == "awaiting_batch" {
+                "已返回 · 等待同批工具"
+            } else if source.finished_ms.is_some() {
                 "结果"
             } else {
                 "实时展示"

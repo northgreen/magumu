@@ -120,6 +120,12 @@ pub(crate) enum WorkerEvent {
         catalog: Option<Vec<ToolSpec>>,
         reply: oneshot::Sender<Result<Authorization>>,
     },
+    /// 执行已返回，结果仍等待内核整批配对与排空。
+    ToolReturned {
+        run: Id,
+        call: String,
+        finished_ms: u64,
+    },
     ToolDone {
         run: Id,
         call: ToolCall,
@@ -239,6 +245,7 @@ impl Engine {
             | WorkerEvent::Request { run, .. }
             | WorkerEvent::Usage { run, .. }
             | WorkerEvent::UsageDetails { run, .. }
+            | WorkerEvent::ToolReturned { run, .. }
             | WorkerEvent::ToolDone { run, .. }
             | WorkerEvent::Progress { run, .. }
             | WorkerEvent::RemoteReport { run, .. } => Some(*run),
@@ -388,6 +395,11 @@ impl Engine {
                     self.confirm(reply, result);
                 }
             }
+            WorkerEvent::ToolReturned {
+                run,
+                call,
+                finished_ms,
+            } => self.worker_tool_returned(run, call, finished_ms),
             WorkerEvent::ToolDone { run, call, result } => {
                 self.worker_tool_done(run, call, result)
             }
@@ -467,6 +479,17 @@ impl Engine {
                 },
             )
         });
+        if result.is_ok()
+            && let Some(tool) = self
+                .snapshot
+                .tools
+                .iter_mut()
+                .find(|tool| tool.run == run && tool.id == call.id)
+        {
+            tool.state = "awaiting_resource".into();
+            // interaction 已发布提问，再发布以持久保存调用的等待状态。
+            self.publish(EventKind::Changed);
+        }
         self.confirm(reply, result);
     }
 
@@ -993,6 +1016,32 @@ impl Engine {
         }
     }
 
+    /// 冻结实际返回时间；输出和终态等待整批完成事实提交。
+    fn worker_tool_returned(
+        &mut self,
+        run: Id,
+        call: String,
+        finished_ms: u64,
+    ) {
+        let Some(tool) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|tool| tool.run == run && tool.id == call)
+        else {
+            return;
+        };
+        if !matches!(
+            tool.state.as_str(),
+            "running" | "awaiting_approval" | "awaiting_resource"
+        ) {
+            return;
+        }
+        tool.finished_ms.get_or_insert(finished_ms);
+        tool.state = "awaiting_batch".into();
+        self.publish(EventKind::Changed);
+    }
+
     /// 提交工具完成事实并恢复生成状态。
     fn worker_tool_done(
         &mut self,
@@ -1031,7 +1080,14 @@ impl Engine {
             .find(|t| t.run == run && t.id == call.id)
             .map(|t| t.started_ms)
             .unwrap_or_else(crate::now_ms);
-        let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
+        let finished_ms = self
+            .snapshot
+            .tools
+            .iter()
+            .find(|tool| tool.run == run && tool.id == call.id)
+            .and_then(|tool| tool.finished_ms)
+            .unwrap_or_else(crate::now_ms);
+        let elapsed_ms = finished_ms.saturating_sub(started_ms);
         let call_hash = super::worker::tool_timing::enabled().then(|| {
             super::worker::tool_timing::call_hash(agent, run, &call.id)
         });
@@ -1083,7 +1139,7 @@ impl Engine {
             error: result.err(),
             progress,
             started_ms,
-            finished_ms: Some(crate::now_ms()),
+            finished_ms: Some(finished_ms),
         };
         if let Some(existing) = self
             .snapshot

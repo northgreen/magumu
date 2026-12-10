@@ -162,9 +162,15 @@ impl Journal {
             }
         }
         for tool in &mut snapshot.tools {
-            if tool.state == "running" || tool.state == "awaiting_approval" {
+            if matches!(
+                tool.state.as_str(),
+                "running"
+                    | "awaiting_approval"
+                    | "awaiting_resource"
+                    | "awaiting_batch"
+            ) {
                 tool.state = "interrupted".into();
-                tool.finished_ms = Some(crate::now_ms());
+                tool.finished_ms.get_or_insert_with(crate::now_ms);
             }
         }
         tracing::info!(
@@ -294,6 +300,49 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn unfinished_tools_recover_without_losing_actual_return_time(
+            state in prop::sample::select(vec![
+                "running",
+                "awaiting_approval",
+                "awaiting_resource",
+                "awaiting_batch",
+            ]),
+            finished_ms in prop::option::of(1u64..1_000_000),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("session.jsonl");
+            let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+            snapshot.tools.push(crate::ToolExecution {
+                tool_session: None,
+                tool_generation: 0,
+                approval: None,
+                id: "returned".into(),
+                run: 1,
+                agent: 1,
+                name: "test.batch".into(),
+                arguments: serde_json::json!({}),
+                state: state.into(),
+                output: None,
+                error: None,
+                progress: String::new(),
+                started_ms: 1,
+                finished_ms,
+            });
+            journal.checkpoint(&snapshot).unwrap();
+            drop(journal);
+
+            let (_, restored) = Journal::open(&path).unwrap();
+            let tool = &restored.tools[0];
+            prop_assert_eq!(tool.state.as_str(), "interrupted");
+            prop_assert!(tool.finished_ms.is_some());
+            if let Some(actual_return) = finished_ms {
+                prop_assert_eq!(tool.finished_ms, Some(actual_return));
+            }
+            prop_assert_eq!(&tool.output, &None);
+            prop_assert_eq!(&tool.error, &None);
+        }
 
         #[test]
         fn small_records_keep_exact_bytes_and_recover(

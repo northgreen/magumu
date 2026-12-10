@@ -134,6 +134,15 @@ async fn scenario(answer: &str) {
     })
     .await;
     assert!(!root.path().join("proof").exists());
+    let tool = pending
+        .tools
+        .iter()
+        .find(|tool| tool.id == "risk-write")
+        .unwrap();
+    assert_eq!(tool.state, "awaiting_resource");
+    assert_eq!(tool.finished_ms, None);
+    assert_eq!(tool.output, None);
+    assert_eq!(tool.error, None);
     let interaction = pending.interactions.values().next().unwrap();
     match &interaction.kind {
         InteractionKind::Question { question, options } => {

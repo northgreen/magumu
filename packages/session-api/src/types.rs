@@ -496,7 +496,9 @@ pub struct ToolExecution {
     pub name: String,
     /// 冻结输入参数
     pub arguments: Value,
-    /// 执行状态标签，UI 不据此授予权限
+    /// 执行状态标签，UI仅用于展示。
+    /// awaiting_resource表示等待资源确认，awaiting_batch表示单项已返回、
+    /// 等待同批工具排空及结果提交；输出与错误由最终批次事实填充。
     pub state: String,
     /// 成功输出，保持原始结构
     pub output: Option<Value>,
@@ -508,7 +510,8 @@ pub struct ToolExecution {
     /// 启动 Unix 毫秒时间
     #[serde(default)]
     pub started_ms: u64,
-    /// 收尾后的 Unix 毫秒时间
+    /// 单项调用返回时的Unix毫秒时间；同批等待期间保持原值。
+    /// 批次事实提交前可已有时间，此时输出和错误仍待提交。
     #[serde(default)]
     pub finished_ms: Option<u64>,
 }

@@ -237,8 +237,13 @@ proptest! {
     fn completed_duration_is_frozen_in_the_card(
         start in 0u64..1_000_000,
         elapsed in 0u64..100_000,
+        awaiting_batch in any::<bool>(),
     ) {
-        let mut tool = source("Completed");
+        let mut tool = source(if awaiting_batch {
+            "awaiting_batch"
+        } else {
+            "Completed"
+        });
         tool.started_ms = start;
         tool.finished_ms = Some(start + elapsed);
         let ui = Ui::new(Default::default());
@@ -249,6 +254,9 @@ proptest! {
         prop_assert!(card.lines[0].to_string().ends_with(&expected));
         prop_assert_eq!(crate::feedback::tool_duration(&tool, u64::MAX),
             expected);
+        if awaiting_batch {
+            prop_assert!(card.lines[0].to_string().contains("等待同批工具"));
+        }
     }
 }
 fn history_ui(contents: &[String]) -> Ui {
@@ -335,6 +343,8 @@ fn host_status_survives_custom_body_and_each_terminal_kind_is_explicit() {
         "Cancelled",
         "Failed",
         "Completed",
+        "awaiting_batch",
+        "awaiting_resource",
     ] {
         let mut source = source(state);
         let mut ui = Ui::new(magumu_session_api::Snapshot::default());
@@ -343,7 +353,10 @@ fn host_status_survives_custom_body_and_each_terminal_kind_is_explicit() {
                 "unavailable".into(),
             ));
         }
-        if !matches!(state, "AwaitingApproval" | "Executing") {
+        if !matches!(
+            state,
+            "AwaitingApproval" | "Executing" | "awaiting_resource"
+        ) {
             source.finished_ms = Some(10);
         }
         ui.tool_views.insert(
@@ -367,7 +380,11 @@ fn host_status_survives_custom_body_and_each_terminal_kind_is_explicit() {
             Default::default(),
             Some(&source),
         );
-        assert!(block.lines[0].to_string().contains(state));
+        assert!(
+            block.lines[0]
+                .to_string()
+                .contains(crate::feedback::tool_state(state))
+        );
         assert_eq!(block.children.len(), 1);
         assert!(block.lines.iter().any(|line| line.to_string() == "进度"));
         if source.error.is_some() {
@@ -385,6 +402,34 @@ fn host_status_survives_custom_body_and_each_terminal_kind_is_explicit() {
             );
         }
     }
+}
+
+#[test]
+fn returned_tool_stays_visible_until_its_history_message_arrives() {
+    let mut ui = history_ui(&[]);
+    ui.snapshot.agents.insert(
+        1,
+        magumu_session_api::Agent {
+            backend: None,
+            id: 1,
+            name: "等待测试".into(),
+            role: "reviewer".into(),
+            model: "local".into(),
+            workspace: ".".into(),
+            session: 42,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
+    );
+    ui.snapshot.tools[0].state = "awaiting_batch".into();
+    ui.snapshot.tools[0].finished_ms = Some(11);
+    let blocks = build(&ui, 1);
+    let card = blocks.iter().find(|block| block.tool.is_some()).unwrap();
+    assert!(card.lines[0].to_string().contains("等待同批工具"));
+    assert!(card.lines[0].to_string().ends_with("10ms"));
+    assert_eq!(ui.snapshot.tools[0].output, None);
 }
 #[test]
 fn reused_call_ids_are_not_guessed_for_legacy_messages() {

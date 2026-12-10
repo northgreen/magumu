@@ -179,6 +179,7 @@ impl Engine {
             approved,
             needs_confirmation,
         };
+        self.record_tool_start(run, &spec, &call, state.agent.id);
         if !approved {
             return self.defer_approval(&state, &spec, &call);
         }
@@ -213,6 +214,7 @@ impl Engine {
             approved,
             needs_confirmation,
         };
+        self.record_tool_start(run, &spec, &call, state.agent.id);
         if let Some(result) =
             self.dispatch_special_tool(&spec, &call, &state, catalog)?
         {
@@ -222,34 +224,6 @@ impl Engine {
             return Err(Error::ToolUnavailable(spec.name));
         }
         let confirm = state.needs_confirmation;
-        if !self
-            .snapshot
-            .tools
-            .iter()
-            .any(|t| t.run == run && t.id == call.id)
-        {
-            self.snapshot.tools.push(ToolExecution {
-                tool_session: Some(
-                    self.client.application().instance_id().into(),
-                ),
-                tool_generation: spec.generation,
-                approval: self
-                    .auto_grants
-                    .get(&(run, call.id.clone()))
-                    .cloned(),
-                id: call.id.clone(),
-                run,
-                agent: state.agent.id,
-                name: call.name.clone(),
-                arguments: call.arguments.clone(),
-                state: "running".into(),
-                output: None,
-                error: None,
-                progress: String::new(),
-                started_ms: crate::now_ms(),
-                finished_ms: None,
-            });
-        }
         self.snapshot.runs.get_mut(&run).unwrap().state =
             RunState::ExecutingTools;
         tracing::debug!(
@@ -285,6 +259,46 @@ impl Engine {
         self.publish(EventKind::Changed);
         Ok(Authorization::Allowed)
     }
+
+    /// 普通与特殊分派共享调用记录，返回观测始终能绑定同一计时起点。
+    fn record_tool_start(
+        &mut self,
+        run: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+        agent: Id,
+    ) {
+        if let Some(tool) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|tool| tool.run == run && tool.id == call.id)
+        {
+            if matches!(
+                tool.state.as_str(),
+                "awaiting_approval" | "awaiting_resource"
+            ) {
+                tool.state = "running".into();
+            }
+            return;
+        }
+        self.snapshot.tools.push(ToolExecution {
+            tool_session: Some(self.client.application().instance_id().into()),
+            tool_generation: spec.generation,
+            approval: self.auto_grants.get(&(run, call.id.clone())).cloned(),
+            id: call.id.clone(),
+            run,
+            agent,
+            name: call.name.clone(),
+            arguments: call.arguments.clone(),
+            state: "running".into(),
+            output: None,
+            error: None,
+            progress: String::new(),
+            started_ms: crate::now_ms(),
+            finished_ms: None,
+        });
+    }
     /// 上下文工具按动作收紧写权限，再执行统一参数Schema校验。
     fn normalize_and_validate(
         spec: &mut ToolSpec,
@@ -311,6 +325,7 @@ impl Engine {
         if *spec != crate::btw::feedback_spec() {
             return Err(Error::PermissionDenied("btw 工具代次无效".into()));
         }
+        self.record_tool_start(run, spec, call, self.run_of(run)?.agent);
         self.btw_parent(run, call)
     }
     /// 实时角色与归属检查；失败保留原错误并写入脱敏拒绝审计。
@@ -535,6 +550,14 @@ impl Engine {
         spec: &ToolSpec,
         call: &ToolCall,
     ) -> Result<Authorization> {
+        if let Some(tool) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|tool| tool.run == state.run && tool.id == call.id)
+        {
+            tool.state = "awaiting_approval".into();
+        }
         self.approval_interaction(state.run, spec.clone(), call.clone())
     }
     /// 卸载已注册组件并回报退役结果。

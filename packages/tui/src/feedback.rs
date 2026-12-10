@@ -60,15 +60,47 @@ pub(crate) fn tool_duration(tool: &ToolExecution, now_ms: u64) -> String {
     )
 }
 
+/// 宿主等待状态的统一文案，原始状态保留在工具记录中。
+pub(crate) fn tool_state(state: &str) -> &str {
+    match state {
+        "awaiting_batch" => "等待同批工具",
+        "awaiting_resource" => "等待资源确认",
+        other => other,
+    }
+}
+
+/// 优先呈现仍在执行的调用，随后呈现等待项与最近的终态。
+fn tool_priority(tool: &ToolExecution) -> u8 {
+    match tool.state.as_str() {
+        "awaiting_resource" | "awaiting_approval" => 2,
+        "awaiting_batch" => 1,
+        _ if tool.finished_ms.is_none() => 3,
+        _ => 0,
+    }
+}
+
+fn current_tool(ui: &Ui, run: Id) -> Option<&ToolExecution> {
+    ui.snapshot
+        .tools
+        .iter()
+        .filter(|tool| tool.run == run)
+        .max_by_key(|tool| tool_priority(tool))
+}
+
+fn tool_waiting(tool: &ToolExecution) -> bool {
+    matches!(tool.state.as_str(), "awaiting_batch" | "awaiting_resource")
+}
+
 fn rotating(state: &RunState) -> bool {
     matches!(state, RunState::Generating | RunState::ExecutingTools)
 }
 
 pub(crate) fn active(ui: &Ui) -> bool {
-    ui.snapshot
-        .runs
-        .values()
-        .any(|run| rotating(&run.state) && current_session(ui, run))
+    ui.snapshot.runs.values().any(|run| {
+        rotating(&run.state)
+            && current_session(ui, run)
+            && !current_tool(ui, run.id).is_some_and(tool_waiting)
+    })
 }
 
 fn current_session(ui: &Ui, run: &magumu_session_api::Run) -> bool {
@@ -99,17 +131,16 @@ pub(crate) fn label(ui: &Ui, agent: Id) -> Option<String> {
         RunState::Failed => "执行失败",
         RunState::Interrupted => "已中断",
     };
-    let glyph = if rotating(&run.state) {
+    let tool = current_tool(ui, run.id);
+    let waiting = tool.is_some_and(tool_waiting);
+    let text = tool
+        .filter(|tool| tool_waiting(tool))
+        .map_or(text, |tool| tool_state(&tool.state));
+    let glyph = if rotating(&run.state) && !waiting {
         ui.feedback_clock.frame()
     } else {
         '·'
     };
-    let tool = ui
-        .snapshot
-        .tools
-        .iter()
-        .rev()
-        .find(|tool| tool.run == run.id);
     let suffix = tool.map_or_else(String::new, |tool| {
         format!(
             " · {} {}",
