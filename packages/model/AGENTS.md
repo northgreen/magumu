@@ -26,6 +26,10 @@ Adapter/Observer 保持原协议身份，受管工厂接线位于 `packages/run-
 日志与错误出口使用脱敏分类。连接、响应头、流空闲超时保留明确阶段和错误类型。
 用量是绝对快照，未知值与零分开；结束原因、部分正文和 replay 保持无损。
 
+显式启用正文采集后，SSE失败或完整投影失败时保留有界完整帧前缀快照。
+`response_buffer`拥有分片排除与快照预算，存储继续使用统一正文脱敏、配额和
+保留期；快照含事件`type`及完成/截断标记，分片增量统一排除，原请求结果保留。
+
 `calculation::input/weights/text_tokens` 在同步路径完成计算；`Snapshot`、`Calibration`、`Sample`
 由本领域唯一提供。校准使用实际输入用量，状态随模型服务代次释放。
 外围 `model_bridge/token_estimate` 只转换旧 DTO，`components/model_calibration` 只适配

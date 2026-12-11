@@ -5,6 +5,8 @@ use std::{cell::RefCell, future::Future, rc::Rc};
 mod host;
 #[path = "client_inspection.rs"]
 mod inspection;
+#[path = "response_buffer.rs"]
+mod response_buffer;
 
 tokio::task_local! { static CORRELATION: AuditLink; }
 /// 跨进程重启仍按墙钟纳秒分域，进程内单调递增的逻辑请求身份。
@@ -37,7 +39,7 @@ pub async fn correlate<T>(
 #[derive(Clone, Default)]
 pub struct Meter(
     Rc<RefCell<Progress>>,
-    Option<(NetworkAuditClient, u64, CaptureMode)>,
+    Option<(NetworkAuditClient, u64, CaptureMode, Purpose)>,
     Rc<RefCell<Frames>>,
 );
 #[derive(Default)]
@@ -67,9 +69,9 @@ impl Meter {
         progress.send_invoked = true;
         progress.sent_bytes = bytes;
     }
-    /// SSE完整JSON帧；body模式用64KiB协议缓冲重组分片正文/工具参数。
+    /// SSE完整JSON帧；body模式保留有界前缀，结束后重组或保存故障快照。
     pub async fn frame(&self, bytes: &[u8]) {
-        let Some((client, id, mode)) = &self.1 else {
+        let Some((client, id, mode, _)) = &self.1 else {
             return;
         };
         if *mode == CaptureMode::Structure {
@@ -82,11 +84,11 @@ impl Meter {
                 return;
             }
             if frames.items.len() >= 1024
-                || frames.bytes.saturating_add(bytes.len()) > 65536
+                || frames.bytes.saturating_add(bytes.len())
+                    > response_buffer::MAX_BYTES
                 || serde_json::from_slice::<serde_json::Value>(bytes).is_err()
             {
                 frames.failed = true;
-                frames.items.clear();
                 true
             } else {
                 frames.bytes += bytes.len();
@@ -99,7 +101,7 @@ impl Meter {
         }
     }
     async fn flush_frames(&self, completed: bool) {
-        let Some((client, id, _)) = &self.1 else {
+        let Some((client, id, _, purpose)) = &self.1 else {
             return;
         };
         let frames = std::mem::take(&mut *self.2.borrow_mut());
@@ -107,10 +109,20 @@ impl Meter {
             return;
         }
         if completed && !frames.failed {
-            let _ = client.capture_stream(*id, frames.items).await;
-        } else {
-            let _ = client.content_gap(*id).await;
+            let saved = client.capture_stream(*id, frames.items.clone()).await;
+            if matches!(saved, Ok(Ok(()))) {
+                return;
+            }
         }
+        // 故障与未知事件仍经原有正文脱敏；完整帧保留顺序和事件type。
+        let _ = client.content_gap(*id).await;
+        let snapshot = response_buffer::snapshot(
+            frames.items,
+            completed,
+            frames.failed,
+            *purpose,
+        );
+        self.value(Direction::Response, &snapshot).await;
     }
     /// 是否启用了此用途的安全结构采集。
     pub fn capturing(&self) -> bool {
@@ -118,7 +130,7 @@ impl Meter {
     }
     /// 完整JSON帧；坏帧只设置缺口，原始字节没有落盘入口。
     pub async fn json(&self, direction: Direction, bytes: &[u8]) {
-        let Some((client, id, _)) = &self.1 else {
+        let Some((client, id, _, _)) = &self.1 else {
             return;
         };
         if bytes.len() > 65536 {
@@ -129,7 +141,7 @@ impl Meter {
     }
     /// 有界序列化请求对象，超额时只保存缺口。
     pub async fn value(&self, direction: Direction, value: &serde_json::Value) {
-        let Some((client, id, _)) = &self.1 else {
+        let Some((client, id, _, _)) = &self.1 else {
             return;
         };
         let mut buffer = CaptureBuffer(Vec::new());
@@ -281,7 +293,7 @@ impl Client {
             {
                 let capture_mode =
                     client.capture_mode().await.map_err(bridge)?;
-                meter.1 = Some((client.clone(), id, capture_mode));
+                meter.1 = Some((client.clone(), id, capture_mode, purpose));
             }
             meter.0.borrow_mut().phase = "response_headers".into();
             let result = operation(meter.clone()).await;

@@ -63,12 +63,52 @@
 界面与导出块的 =mode= 明确区分上述两种模式。其余采集与安全约束如下：
 
 - 凭据字段、=Authorization=、=Cookie=、OAuth =code=/=access_token=/=refresh_token=、已登记密钥、URL =userinfo= 及敏感查询参数始终脱敏。
-- =body= 模式对嵌套 JSON 字符串继续执行结构解析；未知协议或损坏 JSON 仅标记 =content_gap=，图片、音频、opaque reasoning 及加密续写内容予以排除。
-- 原始 JSON/SSE 输入上限为 64 KiB；=body= 模式下的 SSE 在最多 1024 帧、64 KiB 有界缓冲内重组正文与工具参数，脱敏后写入独立文件。超限、截断或未知事件仅标记 gap，未知原始帧不会落盘。
+- =body= 模式对嵌套 JSON 字符串继续执行结构解析；损坏 JSON 标记 =content_gap=，未知 SSE 事件可进入下述缓冲快照。图片、音频、opaque reasoning 及加密续写内容予以排除。
+- 原始 JSON/SSE 输入上限为 64 KiB；=body= 模式下的 SSE 保留最多 1024 帧、62 KiB 的完整 JSON 前缀，为快照封装预留空间。成功响应优先重组正文与工具参数，脱敏后写入独立文件。
+- 请求失败、缓冲截断或成功流包含重组器未覆盖的事件时，保存脱敏后的响应缓冲快照，并标记 =content_gap=。坏 JSON 与超限内容标记截断，已有完整帧继续保留。
 - 单个投影文件上限为 16000 个 UTF-8 字节，正文分页每次读取一个块；安全 JSON 可能跨页，按序连接各页即可还原。
 - 单条记录内容上限为 =1..262144= 字节、最多 256 块，全保留窗口上限为 =1..67108864= 字节；达到限额时显式标记 =content_gap=。
 - 采集仅观察原始输入，保持实际 HTTP 请求、模型正文及 Prompt Cache 键不变。
 - 导出使用 =create_new=、=0600= 权限、逐块 JSONL 与显式同步，拒绝覆盖既有文件或符号链接，失败时清理本次创建的残片；导出内容只含已脱敏记录或正文。
+
+*** 读取失败响应缓冲
+:PROPERTIES:
+:CUSTOM_ID: 读取失败响应缓冲
+:END:
+
+启用上述 =body= 配置后，在 TUI 使用 =/inspect network= 查找失败请求，再通过
+=body ID PART= 分页读取响应内容。响应缓冲采用以下结构：
+
+#+begin_src json
+{
+  "response": {
+    "buffer": [
+      {"type": "response.created"},
+      {"type": "foreign.event"}
+    ],
+    "completed": false,
+    "truncated": false
+  }
+}
+#+end_src
+
+=buffer= 按接收顺序保存完整帧的事件结构，可直接定位被拒绝的 =type=。
+=completed= 表示本次传输是否成功结束；=truncated= 表示缓冲因帧数、字节预算
+或坏 JSON 停止收集。快照转换后的大小也受 64 KiB 输入预算约束，超额时
+保留可容纳的完整帧前缀并设置 =truncated=true=。该快照沿用记录保留期、内容
+配额、分页与导出入口。
+
+Chat Completions 使用 =choices[0].response_buffer= 保存相同的缓冲字段，
+保持该用途的协议投影入口一致。
+
+分片增量 =delta= 统一显示为 =[EXCLUDED_FRAGMENT]=，避免分片绕过凭据字段
+识别。完整 =arguments= 先解析为 JSON 值再脱敏，未完成的参数显示为
+={"incomplete":true}=；JSON 字符串参数以 ={"value":...}= 展示。
+正文中的凭据和 opaque 内容继续由统一脱敏规则处理。
+
+故障快照保存与请求结果分别处理，原有失败类型和模型事件保持原语义。
+成功流的完整正文投影继续使用原格式；重组器未覆盖的事件保存在
+=completed=true= 的缓冲快照中，同时以 =content_gap= 标记正文投影缺口。
 
 ** SDK 复用 API
 :PROPERTIES:
