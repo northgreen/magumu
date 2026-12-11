@@ -114,7 +114,7 @@ proptest! {
     }
 
     #[test]
-    fn palette_explicit_tabs_keep_full_panel_without_hidden_hits(
+    fn palette_tab_bar_toggle_preserves_references_and_keyboard_navigation(
         width in 80u16..180, height in 20u16..50,
     ) {
         let (mut ui, window, other, _) = fixture();
@@ -127,12 +127,20 @@ proptest! {
         let area = ui.desktop.arrange(ui.last_area).into_iter()
             .find(|p| p.window == window).unwrap().area;
         let view = ui.desktop.window(window).unwrap();
-        prop_assert!(!buffer_tabs::visible(BufferKind::Palette, view));
-        prop_assert!(!buffer_tabs::visible(BufferKind::Candidates, view));
+        prop_assert!(buffer_tabs::visible(view));
         let labels = buffer_tabs::layout(&ui.desktop, view, area);
         let label = labels.iter().find(|label| label.index == 1).unwrap();
         let point = (label.area.x, label.area.y);
         let references = view.buffer_tabs.clone();
+        let options = WindowOptions {
+            tab_bar: false, ..view.options
+        };
+        ui.desktop.set_window_options(window, options).unwrap();
+        let view = ui.desktop.window(window).unwrap();
+        prop_assert!(!buffer_tabs::visible(view));
+        prop_assert!(buffer_tabs::layout(&ui.desktop, view, area).is_empty());
+        prop_assert!(buffer_tabs::row(view, area).is_empty());
+        prop_assert_eq!(view.content_rect(area), options.content_rect(area));
         let backend = ratatui::backend::TestBackend::new(width, height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| crate::render::render(frame, &ui)).unwrap();
@@ -148,6 +156,28 @@ proptest! {
         prop_assert_eq!(&view.buffer_tabs, &references);
         prop_assert_eq!(&ui.desktop.buffer(palette).unwrap().content.query,
             "保留查询");
+        crate::key_action(&mut ui, crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Right, KeyModifiers::ALT,
+        )).unwrap();
+        prop_assert_eq!(ui.desktop.window(window).unwrap().buffer,
+            references.as_ref().unwrap()[0]);
+        crate::key_action(&mut ui, crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Left, KeyModifiers::ALT,
+        )).unwrap();
+        prop_assert_eq!(ui.desktop.window(window).unwrap().buffer, palette);
+        ui.desktop.set_window_options(window, WindowOptions {
+            tab_bar: true, ..options
+        }).unwrap();
+        terminal.draw(|frame| crate::render::render(frame, &ui)).unwrap();
+        let labels = buffer_tabs::layout(
+            &ui.desktop, ui.desktop.window(window).unwrap(), area,
+        );
+        let first = &labels[0];
+        prop_assert_eq!(terminal.backend().buffer()[
+            (first.area.x, first.area.y)
+        ].symbol(), "○");
+        prop_assert_eq!(&ui.desktop.window(window).unwrap().buffer_tabs,
+            &references);
     }
 
     #[test]

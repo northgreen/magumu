@@ -23,7 +23,7 @@
 :CUSTOM_ID: 声明语义高亮并提交-surface-批次
 :END:
 
-内容组件先向 =ui.highlights/v2= 声明所需的高亮组用途，再通过 =ui.desktop/v3.attach(key, title)= 取得自己的 =Buffer=，调用 =buffer.surface()= 获取 =ui.surface/v2= 对象：
+内容组件先向 =ui.highlights/v2= 声明所需的高亮组用途，再通过 =ui.desktop/v4.attach(key, title)= 取得自己的 =Buffer=，调用 =buffer.surface()= 获取 =ui.surface/v2= 对象：
 
 #+begin_src text
 ui.highlights/v2.declare(Vec<Declaration>)

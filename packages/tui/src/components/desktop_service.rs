@@ -66,7 +66,7 @@ pub struct DesktopApi {
     executor: LocalExecutor,
     code: ActivationOwner,
 }
-#[component_interface(namespace = "ui", name = "desktop", version = 3)]
+#[component_interface(namespace = "ui", name = "desktop", version = 4)]
 impl DesktopApi {
     /// 撤销调用owner的交互和临时浮窗；保留最后内容、草稿及用户平铺窗口
     pub fn detach(&self, caller: GuestContext) -> Result<()> {
@@ -126,13 +126,13 @@ mod tests {
                 ),
             ]),
         };
-        previous.interface.major = 3;
+        previous.interface.major = 4;
         let Shape::Object(buffer) =
             &mut previous.methods.get_mut("attach").unwrap().output
         else {
             unreachable!()
         };
-        buffer.major = 3;
+        buffer.major = 4;
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

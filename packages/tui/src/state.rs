@@ -843,9 +843,12 @@ impl Ui {
         // 已移除Agent的后台阅读缓存随内容所有者释放；存续窗口仍持有正文。
         for (agent, buffers) in &self.agent_buffers {
             if !self.snapshot.agents.contains_key(agent) {
-                for buffer in
-                    [buffers.conversation, buffers.editor, buffers.candidates]
-                {
+                for buffer in [
+                    buffers.conversation,
+                    buffers.mail,
+                    buffers.editor,
+                    buffers.candidates,
+                ] {
                     self.desktop.release_cached_buffer_views(buffer);
                 }
             }

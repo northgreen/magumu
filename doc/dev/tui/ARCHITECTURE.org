@@ -102,7 +102,7 @@
    - =components/= 与 =DesktopSession= 通过 =core= 的受管接口与外部组件（Lua、原生动态库、内置提供者）交换强类型 =ComponentValue= DTO；全量接口表与版本规则见 [[file:PROTOCOLS.org][PROTOCOLS.org]]。
 
 3. *内容投影、显示树与工具展示*
-   - *内容输入*：外部组件通过 =ui.buffer/v3.document= 提交块文档（见 [[file:DOCUMENT.org][DOCUMENT.org]]），或通过 =ui.surface/v2= 直接维护显示树节点（见 [[file:SCENE.org][SCENE.org]]）。
+   - *内容输入*：外部组件通过 =ui.buffer/v4.document= 提交块文档（见 [[file:DOCUMENT.org][DOCUMENT.org]]），或通过 =ui.surface/v2= 直接维护显示树节点（见 [[file:SCENE.org][SCENE.org]]）。
    - *工具卡片*：=run-controller= 的工具执行结果经 =magumu_tool_presenter= 投影为只读 =Document= 再进入 =Scene= 卡片，原始结果与屏幕摘要分离；见 [[file:TOOL_PRESENTERS.org][TOOL_PRESENTERS.org]]。
    - *图表与任务*：闭合的 =mermaid= 围栏由独立沙箱进程 =magumu-diagram-worker= 离线布局（见 [[file:MERMAID.org][MERMAID.org]]）；任务有向图、调度等待与审查操作见 [[file:TASKS.org][TASKS.org]]。
 

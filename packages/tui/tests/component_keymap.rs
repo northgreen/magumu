@@ -157,7 +157,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local desktop=ctx:require('ui.desktop/v3')
+            local desktop=ctx:require('ui.desktop/v4')
             local buffer=desktop:attach('test.keys','LocalKeys')
             local actions=ctx:require('ui.actions/v3')
             local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{
@@ -177,14 +177,14 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 version=1,parameters={kind='Dynamic'},
             },handler})
             local changed_motion=pcall(function()
-                p.call(buffer,'ui.buffer/v3','keymap',{{
+                p.call(buffer,'ui.buffer/v4','keymap',{{
                     version=1,
                     scroll={enabled=false,reduced_motion=false},
                     buffers={{buffer='test.keys'}},
                 }})
             end)
             assert(not changed_motion)
-            p.call(buffer,'ui.buffer/v3','keymap',{{
+            p.call(buffer,'ui.buffer/v4','keymap',{{
                 version=1,
                 buffers={{
                     buffer='test.keys',
@@ -209,7 +209,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 name: "buffer-keymap".into(),
                 backend: "lua".into(),
                 source: support::lua(source),
-                inject: vec!["ui.desktop/v3".into(), "ui.actions/v3".into()],
+                inject: vec!["ui.desktop/v4".into(), "ui.actions/v3".into()],
                 provide: vec![],
             })
             .unwrap();

@@ -6,7 +6,7 @@ pub(super) fn render_completion(
     frame: &mut Frame,
     ui: &Ui,
     rect: Rect,
-    options: crate::framework::WindowOptions,
+    window: &crate::framework::Window,
 ) {
     let Some(pane) = ui.pane_ref() else {
         return;
@@ -16,7 +16,8 @@ pub(super) fn render_completion(
     if candidates.is_empty() {
         return;
     }
-    let inner = options.content_rect(rect);
+    let options = window.options;
+    let inner = window.content_rect(rect);
     if inner.height < 2 || inner.width < 1 {
         return;
     }
@@ -170,7 +171,7 @@ mod tests {
                     frame,
                     &ui,
                     Rect::new(0, 0, 100, 8),
-                    Default::default(),
+                    ui.desktop.window(ui.desktop.focused().unwrap()).unwrap(),
                 );
             })
             .unwrap();

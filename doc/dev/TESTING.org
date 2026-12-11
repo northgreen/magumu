@@ -130,6 +130,7 @@ python3 packages/app/tests/pty_smoke.py
 
 邮件专题通过 =python3 packages/tui/tests/pty_mail.py= 启动真实 TUI 与回环模型，
 检查工具发信、空闲接收方启动、关联回复、Markdown 展开与指定消息收起。
+同时核对邮件页签和会话正文分离、键鼠切换及输入窗口隐藏页签栏。
 可用 =MAGUMU_BIN= 指定待验收的应用。
 
 输入目标通过 =python3 packages/tui/tests/pty_agent_target.py= 验证。

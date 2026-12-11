@@ -123,6 +123,7 @@ pub(crate) fn descriptors()
         "ui.detail.tools",
         "ui.tool.details",
         "ui.mail.toggle",
+        "ui.mail.open",
         "ui.mail.previous",
         "ui.mail.next",
         "ui.detail.diff",
@@ -581,6 +582,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
         }
         "ui.mail.toggle" => crate::render::content::mail::toggle(ui, args)?,
+        "ui.mail.open" => crate::render::content::mail::open(ui)?,
         "ui.mail.previous" => crate::render::content::mail::page(ui, true)?,
         "ui.mail.next" => crate::render::content::mail::page(ui, false)?,
         "ui.tool.details" => {

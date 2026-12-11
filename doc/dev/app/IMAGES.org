@@ -91,7 +91,7 @@ UI草稿与显示缓存属于宿主会话，不伪造业务Run预留；资源组
 resize重新匹配几何；退出与panic恢复前只删除当前终端签发的图像ID。
 显示失败只影响预览，原工具结果、模型图片及原始历史保持原样
 
-扩展可显式申请独立=ui.image_import/v1=能力，先通过=ui.desktop/v3.attach=
+扩展可显式申请独立=ui.image_import/v1=能力，先通过=ui.desktop/v4.attach=
 取得自己的Buffer，再调用=present(key, expected, bytes, source)=。
 返回新revision及存储签发的ImageRef；提交会替换该Buffer为图片正文。
 导入只接受编码字节，拒绝路径与其他owner的Buffer，也没有读取任意ImageRef的接口。

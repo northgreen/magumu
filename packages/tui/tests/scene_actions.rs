@@ -41,7 +41,7 @@ async fn scenario() {
     loader.backend("lua", composition_lua::LuaJit).unwrap();
     let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local desktop=ctx:require('ui.desktop/v3')
+            local desktop=ctx:require('ui.desktop/v4')
             local buffer=desktop:attach('test.node.action','NODE ACTION')
             local surface=buffer:surface()
             local actions=ctx:require('ui.actions/v3')
@@ -95,7 +95,7 @@ async fn scenario() {
             name: "node.action".into(),
             backend: "lua".into(),
             source: support::lua(source),
-            inject: vec!["ui.desktop/v3".into(), "ui.actions/v3".into()],
+            inject: vec!["ui.desktop/v4".into(), "ui.actions/v3".into()],
             provide: vec![],
         })
         .unwrap();

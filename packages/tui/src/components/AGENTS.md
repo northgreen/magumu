@@ -5,7 +5,7 @@
 ## 固定协议
 
 固定接口统一component_interface及生成Client，直接收发ComponentValue DTO。
-Window及返回其能力的Buffer/Desktop使用v3，未变化DTO保留原身份；
+Window及返回其能力的Buffer/Desktop使用v4，未变化DTO保留原身份；
 接口主版本逐项见../../../../doc/dev/tui/PROTOCOLS.org。
 wire身份使用显式稳定名称，与Rust路径独立。
 用户Keymap使用无版本JSONC，根version明确拒绝。

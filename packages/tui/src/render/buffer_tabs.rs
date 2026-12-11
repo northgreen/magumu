@@ -4,13 +4,25 @@ use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// 自绘面板使用自己的完整区域；普通内容共享页签条绘制与命中。
-pub(crate) fn visible(kind: crate::BufferKind, window: &Window) -> bool {
-    window.buffer_tabs.is_some()
-        && !matches!(
-            kind,
-            crate::BufferKind::Palette | crate::BufferKind::Candidates
-        )
+/// 绘制和命中共用窗口自身的页签栏策略。
+pub(crate) fn visible(window: &Window) -> bool {
+    window.has_tab_bar()
+}
+
+/// 自绘面板与普通内容在同一窗口坐标中绘制页签栏。
+pub(crate) fn draw(
+    frame: &mut ratatui::Frame,
+    ui: &crate::Ui,
+    window: &Window,
+    area: Rect,
+) {
+    for label in layout(&ui.desktop, window, area) {
+        frame.render_widget(
+            ratatui::widgets::Paragraph::new(label.text)
+                .style(super::theme(ui).style("ui.surface")),
+            label.area,
+        );
+    }
 }
 
 /// 一个实际显示的页签，序号对应窗口原引用列表。
@@ -24,7 +36,8 @@ pub(crate) struct Label {
 /// 页签行固定在装饰之后，与正文滚动位置独立。
 pub(crate) fn row(window: &Window, area: Rect) -> Rect {
     let content = window.options.content_rect(area);
-    Rect::new(content.x, content.y, content.width, content.height.min(1))
+    let height = u16::from(visible(window)).min(content.height);
+    Rect::new(content.x, content.y, content.width, height)
 }
 
 /// 按终端显示列裁剪字素；裁剪后的空余列保持空白且没有命中。

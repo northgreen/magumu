@@ -42,7 +42,6 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             .cloned(),
         );
     }
-    blocks.extend(super::mail::build(ui, agent.id));
     for item in ui.snapshot.interjections.iter().filter(|item| {
         item.agent == agent.id && !item.delivered && !item.withdrawn
     }) {

@@ -66,11 +66,11 @@ proptest! {
         }).unwrap().id;
         let session_buffers = ui.desktop.window(session).unwrap()
             .buffer_tabs.clone().unwrap();
-        assert_eq!(session_buffers.len(), 4);
+        assert_eq!(session_buffers.len(), 5);
         let kinds = session_buffers.iter().map(|id|
             ui.desktop.buffer(*id).unwrap().content.kind).collect::<Vec<_>>();
         assert_eq!(kinds, vec![BufferKind::Conversation, BufferKind::Tasks,
-            BufferKind::Inbox, BufferKind::Runtime]);
+            BufferKind::Inbox, BufferKind::Runtime, BufferKind::Mail]);
         ui.insert_text(&draft);
         let editor = ui.desktop.focused().unwrap();
         let editor_buffer = ui.desktop.window(editor).unwrap().buffer;

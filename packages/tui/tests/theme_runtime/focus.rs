@@ -30,12 +30,12 @@ async fn check_focus() {
         .unwrap();
     let caller = fixture
         .app
-        .scope_root("focus.content", vec!["ui.desktop/v3".into()])
+        .scope_root("focus.content", vec!["ui.desktop/v4".into()])
         .await
         .unwrap();
     let context = caller.context();
     let desktop = DesktopClient::new(
-        caller.require("ui.desktop/v3").await.unwrap(),
+        caller.require("ui.desktop/v4").await.unwrap(),
         context.clone(),
     )
     .unwrap();

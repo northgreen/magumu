@@ -1,7 +1,9 @@
 # 通用窗口框架
 
-WindowOptions 的 border/title/separator/backdrop 只影响画面。
-Window::content_rect 统一计算正文坐标；缓存、滚动、命中、光标及 Scene 均使用它。
+WindowOptions 的 border/title/separator/tab_bar/backdrop 只影响画面。
+tab_bar 决定页签栏显示；隐藏后保留内容引用与键盘切换，正文收回该行。
+Window::has_tab_bar 与 content_rect 统一计算页签及正文几何，绘制、鼠标命中、
+光标、滚动与 Scene 共用这些坐标。
 共享分割线由 Tile 树预留一行/列，双方 separator 启用才绘制；Header/Status
 独立装配。Backdrop::Dim 与 modal 分别管理，多层遮罩只在最高启用层合成一次。
 

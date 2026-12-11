@@ -193,8 +193,13 @@ impl Ui {
         } else {
             self.desktop.focused().and_then(|id| {
                 let kind = self.focused_kind()?;
-                matches!(kind, BufferKind::Conversation | BufferKind::Editor)
-                    .then_some((id, kind))
+                matches!(
+                    kind,
+                    BufferKind::Conversation
+                        | BufferKind::Mail
+                        | BufferKind::Editor
+                )
+                .then_some((id, kind))
             })
         };
         let companion = self.agent_selection_companion(target);
@@ -208,11 +213,21 @@ impl Ui {
         self.ensure_agent_buffers(agent);
         let b = self.agent_buffers[&agent];
         for (id, kind) in target.into_iter().chain(companion) {
+            if matches!(kind, BufferKind::Conversation | BufferKind::Mail) {
+                let (other, buffer) = if kind == BufferKind::Mail {
+                    (BufferKind::Conversation, b.conversation)
+                } else {
+                    (BufferKind::Mail, b.mail)
+                };
+                self.replace_agent_background(id, other, buffer)?;
+            }
             self.switch_agent_buffer(
                 id,
                 kind,
                 if kind == BufferKind::Editor {
                     b.editor
+                } else if kind == BufferKind::Mail {
+                    b.mail
                 } else {
                     b.conversation
                 },
@@ -260,17 +275,59 @@ impl Ui {
     ) -> Option<(WindowId, BufferKind)> {
         let (window, kind) = target?;
         let (companion, kind) = match kind {
-            BufferKind::Conversation => {
+            BufferKind::Conversation | BufferKind::Mail => {
                 (self.default_input_window?, BufferKind::Editor)
             }
             BufferKind::Editor if Some(window) == self.default_input_window => {
-                (self.default_view_window?, BufferKind::Conversation)
+                let main = self.default_view_window?;
+                let buffer = self.desktop.window(main)?.buffer;
+                let kind = self.desktop.buffer(buffer)?.content.kind;
+                if !matches!(kind, BufferKind::Conversation | BufferKind::Mail)
+                {
+                    return None;
+                }
+                (main, kind)
             }
             _ => return None,
         };
         let buffer = self.desktop.window(companion)?.buffer;
         (self.desktop.buffer(buffer)?.content.kind == kind)
             .then_some((companion, kind))
+    }
+    fn replace_agent_background(
+        &mut self,
+        window: WindowId,
+        kind: BufferKind,
+        buffer: BufferId,
+    ) -> Result<()> {
+        let Some(previous) = self.agent_slots.get(&(window, kind)).copied()
+        else {
+            return Ok(());
+        };
+        let Some(tabs) = self
+            .desktop
+            .window(window)
+            .and_then(|view| view.buffer_tabs.clone())
+        else {
+            return Ok(());
+        };
+        if tabs.contains(&buffer) {
+            return Ok(());
+        }
+        if !tabs.contains(&previous) {
+            return Ok(());
+        }
+        let current = self.desktop.window(window).unwrap().buffer;
+        self.save_cursor();
+        self.finish_scroll(window);
+        self.desktop
+            .replace_buffer_reference(window, previous, buffer)
+            .map_err(framework_error)?;
+        if current != previous {
+            self.bind_window(window, current)?;
+        }
+        self.agent_slots.insert((window, kind), buffer);
+        Ok(())
     }
     /// 导航替换业务记录的位置；已有显式标签只激活并保留原位置。
     fn switch_agent_buffer(
@@ -352,6 +409,16 @@ impl Ui {
                     true,
                 )
                 .map_err(framework_error)?;
+            let options = self.desktop.window(id).unwrap().options;
+            self.desktop
+                .set_window_options(
+                    id,
+                    WindowOptions {
+                        tab_bar: false,
+                        ..options
+                    },
+                )
+                .map_err(framework_error)?;
             self.agent_slots.insert((id, BufferKind::Editor), editor);
             return self.focus_window(id);
         }
@@ -376,6 +443,16 @@ impl Ui {
         let id = self
             .desktop
             .open_float(tab, editor, FloatPlacement::default(), true)
+            .map_err(framework_error)?;
+        let options = self.desktop.window(id).unwrap().options;
+        self.desktop
+            .set_window_options(
+                id,
+                WindowOptions {
+                    tab_bar: false,
+                    ..options
+                },
+            )
             .map_err(framework_error)?;
         self.agent_slots.insert((id, BufferKind::Editor), editor);
         self.focus_window(id)

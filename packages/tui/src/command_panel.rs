@@ -37,6 +37,7 @@ pub(crate) fn action_name(id: &str) -> String {
         "ui.agent.next" => "切换到下一个 agent",
         "ui.detail.tools" | "ui.tool.details" => "查看工具调用详情",
         "ui.mail.toggle" => "展开或收起邮件",
+        "ui.mail.open" => "查看 Agent 邮件",
         "ui.mail.previous" => "较早邮件",
         "ui.mail.next" => "较新邮件",
         "ui.detail.diff" => "查看文件差异",

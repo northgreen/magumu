@@ -87,7 +87,7 @@
 :CUSTOM_ID: 提交接口与容量预算
 :END:
 
-组件通过 =ui.buffer/v3.document(revision, Document)= 直接提交拥有型结构化值，提交时必须携带当前 =Buffer= 的 =revision= 以保证状态一致，接口见 [[file:PROTOCOLS.org][PROTOCOLS.org]]。
+组件通过 =ui.buffer/v4.document(revision, Document)= 直接提交拥有型结构化值，提交时必须携带当前 =Buffer= 的 =revision= 以保证状态一致，接口见 [[file:PROTOCOLS.org][PROTOCOLS.org]]。
 
 - *单次载荷上限*：块文档最多 8 层嵌套（工具展示器限制为 7 层，为宿主外层卡片预留 1 层）、最多 4096 个块（含子块）、合计最多 65536 源行（表格按单元格计），结构化总载荷上限为 8MiB。
 - *严格输入校验*：未知字段、非空直接颜色字段、混用互斥内容字段、表格列数不匹配或越界内边距均在提交时返回明确错误。

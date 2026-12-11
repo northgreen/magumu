@@ -49,7 +49,7 @@ impl WindowService {
         Ok(lease)
     }
 }
-#[component_interface(namespace = "ui", name = "window", version = 3)]
+#[component_interface(namespace = "ui", name = "window", version = 4)]
 impl WindowService {
     /// 读取当前窗口的视觉选项，不读取其他窗口或修改焦点。
     pub async fn options(&self, caller: GuestContext) -> Result<WindowOptions> {
@@ -225,7 +225,7 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn window_v3_adds_options_and_preserves_existing_method_shapes() {
+    fn window_v4_exposes_tab_bar_and_existing_method_shapes() {
         let id = InterfaceId {
             namespace: "ui".into(),
             name: "window".into(),
@@ -270,7 +270,7 @@ mod tests {
             methods,
         };
         use composition_compat::ComponentValue;
-        previous.interface.major = 3;
+        previous.interface.major = 4;
         previous.methods.get_mut("float").unwrap().arguments =
             vec![FloatPlacement::shape(&mut previous.types)];
         previous.methods.get_mut("set_viewport").unwrap().arguments =

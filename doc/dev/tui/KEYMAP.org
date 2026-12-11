@@ -40,10 +40,13 @@ TUI 的输入路由系统由 =ActionRegistry=（=ui.actions/v3=）与 =KeymapSer
 - *窗口前缀（=Ctrl+W=）*：=v=/=s= 左右或上下分割，=w= 切换焦点，=c= 全局关闭当前 Window，=f= 切换浮动/平铺，=t= 新建继承当前布局的 Tab，=n=/=p= 切换 Tab，=i= 聚焦输入，=m= 打开模态收件箱；=Ctrl+W Space= 进入持续窗口操作 Hydra。
 - */buffers*：在内容与窗口管理页中，=Enter= 聚焦已挂载窗口（或将未挂载窗口挂入当前 Tab），=Delete= 全局关闭选中窗口；全局 Action 面板另提供 =ui.window.detach=、=ui.tab.close= 与 =ui.buffer.close=。
 
-邮件展示复用全局 Action 派发链。=ui.mail.toggle= 接受空参数，切换最新长邮件；
+邮件展示使用独立的 Agent 内容 Buffer，主窗口在原有四个页签后追加“邮件”。
+=Alt+←= / =Alt+→= 沿窗口内容页签切换，输入窗口默认隐藏页签栏。
+邮件操作复用全局 Action 派发链。=ui.mail.open= 打开当前 Agent 邮件页，
+=ui.mail.toggle= 接受空参数，切换最新长邮件；
 显式参数 ={"mail":125}= 定位消息所在页并切换该消息的展开状态。
 =ui.mail.previous= 与 =ui.mail.next= 分别查看较早、较新的线程页。
-展开选择与页码归接收会话的 Buffer，窗口与 Tab 切换继续沿用同一份阅读状态。
+展开选择与页码归该 Agent 的邮件 Buffer，窗口与 Tab 切换沿用同一份阅读状态。
 例如，可在默认 =Alt+x= 面板输入 =ui.mail.toggle :: {"mail":125}=，
 或通过 Keymap 为同一动作绑定自定义按键。
 

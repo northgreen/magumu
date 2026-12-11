@@ -206,6 +206,12 @@ impl Ui {
                 id,
                 crate::framework::WindowOptions {
                     border: kind != BufferKind::Palette,
+                    tab_bar: !matches!(
+                        kind,
+                        BufferKind::Palette
+                            | BufferKind::Candidates
+                            | BufferKind::Editor
+                    ),
                     backdrop: crate::framework::Backdrop::Dim,
                     ..Default::default()
                 },
@@ -283,8 +289,19 @@ impl Ui {
         }
         let buffer = self.desktop.window(id).unwrap().buffer;
         let kind = self.desktop.buffer(buffer).unwrap().content.kind;
-        if matches!(kind, BufferKind::Conversation | BufferKind::Editor) {
+        if matches!(
+            kind,
+            BufferKind::Conversation | BufferKind::Mail | BufferKind::Editor
+        ) {
             self.agent_slots.insert((new, kind), buffer);
+        }
+        // 分屏继承后台内容引用，也继承对应导航槽，切换时成对替换。
+        for kind in [BufferKind::Conversation, BufferKind::Mail] {
+            if let Some(buffer) = self.agent_slots.get(&(id, kind)).copied()
+                && self.desktop.window(new).unwrap().holds_buffer(buffer)
+            {
+                self.agent_slots.insert((new, kind), buffer);
+            }
         }
         if let Some(completion) =
             self.completion_views.get(&(id, buffer)).cloned()

@@ -50,6 +50,14 @@ fn rendered(ui: &Ui) -> String {
         .join("\n")
 }
 
+#[test]
+fn empty_mail_has_a_short_message() {
+    let mut ui = fixture();
+    ui.snapshot.mail.clear();
+    assert!(rendered(&ui).contains(&ui.translation.label("mail-empty")));
+    assert!(sources(&ui, 1).is_empty());
+}
+
 #[tokio::test]
 async fn mail_preview_and_expansion_preserve_markdown_and_identity() {
     let mut ui = fixture();
@@ -57,6 +65,12 @@ async fn mail_preview_and_expansion_preserve_markdown_and_identity() {
         .await
         .unwrap();
     let collapsed = rendered(&ui);
+    assert!(
+        !super::super::conversation::build(&ui, 1)
+            .iter()
+            .flat_map(|block| block.source_lines())
+            .any(|line| line.to_string().contains("来自 Reviewer"))
+    );
     assert!(collapsed.contains("来自 Reviewer"));
     assert!(collapsed.contains("任务 #121"));
     assert!(collapsed.contains("回复 #123"));
@@ -127,7 +141,7 @@ fn outgoing_mail_shows_delivery_before_a_reply_exists() {
     assert!(text.contains("已排队 · 轮次 #200"));
     assert!(text.contains("接收Agent已停用"));
     toggle(&mut ui, &serde_json::json!({"mail": 125})).unwrap();
-    assert!(conversation(&ui, 1).unwrap().expanded_mail.contains(&125));
+    assert!(mail_buffer(&ui, 1).unwrap().expanded_mail.contains(&125));
 }
 
 #[test]
@@ -170,6 +184,11 @@ fn global_keymap_toggles_only_the_receiving_conversation() {
     let key = crate::keymap::parse_key("F6").unwrap();
     crate::key_action(&mut ui, key).unwrap();
     assert!(expanded(&ui, &ui.snapshot.mail[0]));
+    let main = ui.default_view_window.unwrap();
+    assert_eq!(
+        ui.desktop.window(main).unwrap().buffer,
+        ui.agent_buffers[&1].mail
+    );
     assert_eq!(ui.desktop.focused(), window);
     assert_eq!(ui.desktop.active_tab(), tab);
     crate::key_action(&mut ui, key).unwrap();

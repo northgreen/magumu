@@ -15,6 +15,7 @@ impl Ui {
                 "conversation-title",
             ),
             editor: create(BufferKind::Editor, "input-title"),
+            mail: create(BufferKind::Mail, "mail-title"),
             candidates: create(BufferKind::Candidates, "candidates-title"),
         };
         self.desktop
@@ -44,7 +45,12 @@ impl Ui {
         let Some(buffers) = self.bootstrap_buffers.take() else {
             return;
         };
-        let ids = [buffers.conversation, buffers.editor, buffers.candidates];
+        let ids = [
+            buffers.conversation,
+            buffers.mail,
+            buffers.editor,
+            buffers.candidates,
+        ];
         for id in ids {
             if let Some(buffer) = self.desktop.buffer_mut(id) {
                 buffer.content.agent = Some(agent);

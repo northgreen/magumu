@@ -266,7 +266,7 @@ async fn check_migration() {
 
     let desktop_path = directory.path().join("desktop.json");
     let contracts = vec![
-        app.interfaces().describe("ui.desktop/v3").unwrap(),
+        app.interfaces().describe("ui.desktop/v4").unwrap(),
         app.interfaces().describe("ui.desktop_control/v3").unwrap(),
         app.interfaces().describe("ui.image_import/v1").unwrap(),
     ];
@@ -276,11 +276,11 @@ async fn check_migration() {
     )
     .unwrap();
     manager.approve_full_product(&desktop_path).await.unwrap();
-    let old_desktop = app.provider("ui.desktop/v3").await.unwrap().unwrap();
+    let old_desktop = app.provider("ui.desktop/v4").await.unwrap().unwrap();
     manager.load_file(&desktop_path).await.unwrap();
     assert_eq!(import_scopes(&app).await, 2);
     assert_ne!(
-        app.provider("ui.desktop/v3").await.unwrap().unwrap(),
+        app.provider("ui.desktop/v4").await.unwrap().unwrap(),
         old_desktop
     );
     let after = desktop.inspect().await.unwrap();

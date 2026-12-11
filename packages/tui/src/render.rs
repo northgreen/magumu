@@ -614,6 +614,7 @@ pub(crate) fn project_buffer(
     if matches!(
         buffer.kind,
         BufferKind::Conversation
+            | BufferKind::Mail
             | BufferKind::Tools
             | BufferKind::Diff
             | BufferKind::Summary
@@ -702,11 +703,13 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         _ => buffer.title.clone(),
     };
     if kind == BufferKind::Candidates {
-        completion::render_completion(frame, ui, area, window.options);
+        completion::render_completion(frame, ui, area, &window);
+        buffer_tabs::draw(frame, ui, &window, area);
         return;
     }
     if kind == BufferKind::Palette {
         palette::draw(frame, ui, id, area);
+        buffer_tabs::draw(frame, ui, &window, area);
         return;
     }
     let title = if buffer.content.offline {
@@ -735,14 +738,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     };
     let inner = window.content_rect(area);
     frame.render_widget(block.clone(), area);
-    if buffer_tabs::visible(kind, &window) {
-        for label in buffer_tabs::layout(&ui.desktop, &window, area) {
-            frame.render_widget(
-                Paragraph::new(label.text).style(theme(ui).style("ui.surface")),
-                label.area,
-            );
-        }
-    }
+    buffer_tabs::draw(frame, ui, &window, area);
     if kind == BufferKind::Terminal {
         crate::embedded_terminal::draw(frame, ui, id, inner);
         return;

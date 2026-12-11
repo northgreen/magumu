@@ -48,7 +48,7 @@ Run内核使用应用的固定工作域，Markdown纯围栏提取复用Applicati
 主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见doc/dev/tui/THEMES.org
 
 固定结构化组件接口直接使用具有显式稳定身份的ComponentValue DTO，
-消费拥有型值。Window、Buffer、公开Desktop因视觉选项及返回能力使用v3；
+消费拥有型值。Window、Buffer、公开Desktop因视觉选项及返回能力使用v4；
 其余接口以doc/dev/tui/PROTOCOLS.org为准。内部约束见components/AGENTS.md；
 终端/监视/默认工作区等接口为v1，Keymap用户文件为严格字段校验的无版本JSONC，
 内部DTO与动作协议仍有版本。Bindings文本入口共用composition_config解析器，
@@ -141,7 +141,7 @@ f 浮动/平铺、t 继承当前布局新建 Tab、n/p 切 Tab、i 聚焦输入�
 可信宿主经 DesktopSession::configure_default_role 冻结的启动默认角色，
 显式角色和恢复快照保持原身份。配置字段及跨语言 DTO 维持原形状
 
-默认一个 Tab，初始会话 Window 持有 Conversation、Tasks、Inbox、Runtime 四个
+默认一个 Tab，初始会话 Window 持有 Conversation、Tasks、Inbox、Runtime、Mail 五个
 Buffer；所有 Window 平等。Window 保存内容引用和逐 Buffer 视图；Tab 保存成员、
 布局形态和焦点。同一 Window 可跨 Tab 复用；分割产生独立 Window。
 关闭 Window 全局移除并释放内容引用，detach 仅移除指定 Tab 的成员位置。

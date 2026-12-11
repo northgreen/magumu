@@ -69,10 +69,12 @@ impl Harness {
             .mount(
                 r#"return function(ctx)
             local p = protocol(ctx)
-            local buffer = ctx:require('ui.desktop/v3'):attach('candidate.panel', 'OLD TITLE')
+            local buffer = ctx:require('ui.desktop/v4')
+                :attach('candidate.panel', 'OLD TITLE')
             buffer:edit(buffer:revision(), 'OLD DRAFT')
             local window = buffer:window(false)
-            local visual = ctx:require('ui.desktop/v3'):attach('candidate.surface', 'OLD SURFACE')
+            local visual = ctx:require('ui.desktop/v4')
+                :attach('candidate.surface', 'OLD SURFACE')
             p.call(visual:surface(), 'ui.surface/v2', 'commit', {{
                 revision=0,edits={
                     {op='Put',node={id=1,geometry={},
@@ -82,7 +84,7 @@ impl Harness {
             }})
             visual:open(false)
             window:focus()
-            p.call(window, 'ui.window/v3', 'set_viewport', {{
+            p.call(window, 'ui.window/v4', 'set_viewport', {{
                 cursor=3,scroll=2,horizontal=4,follow=false
             }})
             ctx:provide('test.ui_candidate/v1', function() return buffer end)
@@ -104,7 +106,7 @@ impl Harness {
                     name: "isolated-ui".into(),
                     backend: "lua".into(),
                     source: support::lua(source),
-                    inject: vec!["ui.desktop/v3".into()],
+                    inject: vec!["ui.desktop/v4".into()],
                     provide: vec![SERVICE.into()],
                 })?,
                 view,
@@ -153,10 +155,12 @@ fn candidate(fail: bool) -> String {
     format!(
         r#"return function(ctx)
         local p = protocol(ctx)
-         local buffer = ctx:require('ui.desktop/v3'):attach('candidate.panel', 'NEW TITLE')
+         local buffer = ctx:require('ui.desktop/v4')
+             :attach('candidate.panel', 'NEW TITLE')
         buffer:update(buffer:revision(), 'CANDIDATE UPDATE')
         buffer:edit(buffer:revision(), 'CANDIDATE EDIT')
-         local again = ctx:require('ui.desktop/v3'):attach('candidate.panel', 'NEW TITLE')
+         local again = ctx:require('ui.desktop/v4')
+             :attach('candidate.panel', 'NEW TITLE')
         assert(again:text() == 'CANDIDATE EDIT')
         local surface = buffer:surface()
         p.call(surface, 'ui.surface/v2', 'commit', {{{{
@@ -168,7 +172,8 @@ fn candidate(fail: bool) -> String {
             }}
         }}}})
         assert(buffer:text() == 'CANDIDATE SURFACE')
-         local visual = ctx:require('ui.desktop/v3'):attach('candidate.surface', 'NEW SURFACE')
+         local visual = ctx:require('ui.desktop/v4')
+             :attach('candidate.surface', 'NEW SURFACE')
         p.call(visual:surface(), 'ui.surface/v2', 'commit', {{{{
             revision=0,edits={{
                 {{op='Put',node={{id=1,geometry={{}},

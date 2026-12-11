@@ -49,6 +49,70 @@ fn sidebar_focus_editor(ui: &mut Ui, agent: Id) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
+    fn split_navigation_keeps_conversation_mail_and_input_on_one_agent(
+        count in 2u64..10,
+        index in 1usize..100,
+        start_mail in any::<bool>(),
+    ) {
+        let mut ui = Ui::new(snapshot(count));
+        let main = ui.default_view_window.unwrap();
+        let input = ui.default_input_window.unwrap();
+        let selected = 1 + index as Id % (count - 1);
+        ui.select_buffer_tab(main, if start_mail { 4 } else { 0 }).unwrap();
+        let original = ui.desktop.window(main).unwrap().clone();
+        let split = ui.split_focused(Axis::Horizontal).unwrap();
+        ui.select_agent(selected as usize, false).unwrap();
+        let tabs = ui.desktop.window(split).unwrap().buffer_tabs.clone()
+            .unwrap();
+        prop_assert_eq!(tabs.len(), 5);
+        prop_assert_eq!(tabs[0], ui.agent_buffers[&selected].conversation);
+        prop_assert_eq!(tabs[4], ui.agent_buffers[&selected].mail);
+        prop_assert_eq!(ui.desktop.window(main), Some(&original));
+        ui.select_buffer_tab(split, if start_mail { 0 } else { 4 }).unwrap();
+        prop_assert_eq!(ui.focused_agent(), Some(selected));
+        prop_assert_eq!(ui.desktop.window(input).unwrap().buffer,
+            ui.agent_buffers[&selected].editor);
+    }
+
+    #[test]
+    fn mail_navigation_tracks_agent_without_growing_tabs(
+        count in 2u64..10,
+        switches in prop::collection::vec(any::<usize>(), 20..60),
+    ) {
+        let mut ui = Ui::new(snapshot(count));
+        let main = ui.default_view_window.unwrap();
+        let input = ui.default_input_window.unwrap();
+        ui.select_buffer_tab(main, 4).unwrap();
+        let other = ui.split_focused(Axis::Horizontal).unwrap();
+        let original = ui.desktop.window(other).unwrap().buffer;
+        ui.focus_window(input).unwrap();
+        for index in switches {
+            let index = index % count as usize;
+            let focus = if index.is_multiple_of(2) { main } else { input };
+            ui.focus_window(focus).unwrap();
+            ui.select_agent(index, false).unwrap();
+            let buffers = ui.agent_buffers[&(index as Id)];
+            prop_assert_eq!(ui.desktop.window(input).unwrap().buffer,
+                buffers.editor);
+            let view = ui.desktop.window(main).unwrap();
+            prop_assert_eq!(view.buffer, buffers.mail);
+            prop_assert_eq!(view.buffer_tabs.as_ref().unwrap().len(), 5);
+            prop_assert_eq!(view.buffer_tabs.as_ref().unwrap()[0],
+                buffers.conversation);
+            prop_assert_eq!(ui.desktop.window(other).unwrap().buffer, original);
+        }
+        ui.focus_window(main).unwrap();
+        ui.focus_editor().unwrap();
+        prop_assert_eq!(ui.desktop.focused(), Some(input));
+        ui.select_agent(0, true).unwrap();
+        let view = ui.desktop.window(main).unwrap();
+        prop_assert_eq!(view.buffer, ui.agent_buffers[&0].conversation);
+        prop_assert_eq!(view.buffer_tabs.as_ref().unwrap()[4],
+            ui.agent_buffers[&0].mail);
+        prop_assert_eq!(view.buffer_tabs.as_ref().unwrap().len(), 5);
+    }
+
+    #[test]
     fn directory_selection_updates_visible_input_and_submit_target(
         count in 2u64..10,
         index in 1usize..100,
@@ -133,7 +197,7 @@ proptest! {
             ui.select_agent(index % count as usize, true).unwrap();
             let window = ui.desktop.window(main).unwrap();
             let tabs = window.buffer_tabs.as_ref().unwrap();
-            prop_assert_eq!(tabs.len(), if explicit { 5 } else { 4 });
+            prop_assert_eq!(tabs.len(), if explicit { 6 } else { 5 });
             if explicit { prop_assert_eq!(tabs.last(), Some(&extra)); }
             prop_assert_eq!(&tabs[1..4], &original[1..4]);
             prop_assert_eq!(ui.desktop.focused(), focus);
@@ -143,7 +207,7 @@ proptest! {
             ui.update(data.clone());
             prop_assert_eq!(ui.desktop.window(main).unwrap()
                 .buffer_tabs.as_ref().unwrap().len(),
-                if explicit { 5 } else { 4 });
+                 if explicit { 6 } else { 5 });
         }
         ui.select_agent(0, true).unwrap();
         prop_assert_eq!(ui.desktop.window(main).unwrap().viewport.scroll, scroll);

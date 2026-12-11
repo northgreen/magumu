@@ -192,6 +192,7 @@ fn visual_options_are_view_local_and_do_not_create_modal_authority() {
         border: false,
         title: false,
         separator: true,
+        tab_bar: false,
         backdrop: Backdrop::Dim,
     };
     desktop.set_window_options(first, options).unwrap();

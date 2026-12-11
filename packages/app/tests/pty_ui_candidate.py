@@ -146,7 +146,8 @@ def main():
             body = """
 return function(ctx)
     local p = protocol(ctx)
-    local buffer = ctx:require('ui.desktop/v3'):attach('pty.candidate', 'PANEL_TITLE')
+    local buffer = ctx:require('ui.desktop/v4')
+        :attach('pty.candidate', 'PANEL_TITLE')
     buffer:update(buffer:revision(), 'UPDATE_LABEL')
     buffer:edit(buffer:revision(), 'EDIT_LABEL')
     local surface = buffer:surface()
@@ -219,7 +220,7 @@ end
                             "interface": "pty.candidate/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v3"],
+                        "requires": ["ui.desktop/v4"],
                     }
                 )
             )

@@ -21,11 +21,11 @@ TUI 结构化协议是 =magumu_tui= 与内部业务域、Lua 脚本及原生动�
 #+begin_src text
 扩展组件                          core 租约 / DesktopSession                  Buffer / Scene
    |                                        |                                       |
-   |-- ui.desktop/v3.attach(key, title) --->|                                       |
-   |<-- 返回 ui.buffer/v3 能力句柄 ---------|                                       |
+   |-- ui.desktop/v4.attach(key, title) --->|                                       |
+   |<-- 返回 ui.buffer/v4 能力句柄 ---------|                                       |
    |                                        |                                       |
    |-- ui.highlights/v2.declare(decls) ---->| (记录组件声明回执)                    |
-   |-- ui.buffer/v3.document(rev, doc) ---->| (校验 owner、revision 与语义组) ----->| 更新内容并推进 revision
+   |-- ui.buffer/v4.document(rev, doc) ---->| (校验 owner、revision 与语义组) ----->| 更新内容并推进 revision
    |                                        |                                       |
    |   [或者使用保留式显示树]               |                                       |
    |-- buffer.surface() ------------------->|                                       |
@@ -54,9 +54,9 @@ TUI 结构化协议是 =magumu_tui= 与内部业务域、Lua 脚本及原生动�
 | =ui.input/v2= | =dispatch(InputAction) -> Result<InputReply, AgentError>=，派发键盘或宿主输入动作并返回处理结果。 |
 | =ui.desktop_control/v2= | 接收 =dispatch=、布局快照请求与定向命令；=commands_changed= 直接接收命令名称列表与代次。 |
 | =ui.agent_bridge/v2= | 沿 agent 类型化接口直接传递 =Command=、=Snapshot= 与 =Event=。 |
-| =ui.desktop/v3= | =attach= 创建或绑定内容并返回 =ui.buffer/v3= 能力句柄；=detach= 释放绑定并保留清理责任。 |
-| =ui.buffer/v3= | =document= 接收 =Document=（见 [[file:DOCUMENT.org][DOCUMENT.org]]），=keymap= 接收局部 =Config=，=update=/=edit= 接收纯文本更新。 |
-| =ui.window/v3= | =viewport= 返回 =Viewport=；=float=、=set_viewport=、=split= 分别接收 =FloatPlacement=、=Viewport= 与 =WindowSplit=；=options=/=set_options= 读写 =WindowOptions=。 |
+| =ui.desktop/v4= | =attach= 创建或绑定内容并返回 =ui.buffer/v4= 能力句柄；=detach= 释放绑定并保留清理责任。 |
+| =ui.buffer/v4= | =document= 接收 =Document=（见 [[file:DOCUMENT.org][DOCUMENT.org]]），=keymap= 接收局部 =Config=，=update=/=edit= 接收纯文本更新。 |
+| =ui.window/v4= | =viewport= 返回 =Viewport=；=float=、=set_viewport=、=split= 分别接收 =FloatPlacement=、=Viewport= 与 =WindowSplit=；=options=/=set_options= 读写 =WindowOptions=。 |
 | =ui.terminal/v2= | 提供受管终端能力，新增受管剪贴板 OSC52 写入与鼠标捕获切换方法（接口指纹随方法集升级）。 |
 | =ui.clipboard/v1= | =write_text= / =read_text= 读写平台 UTF-8 文本，见 [[file:CLIPBOARD.org][CLIPBOARD.org]]。 |
 | =ui.workspace/v1= | 维持既有工作区管理接口形状，负责默认工作区视图与切换。 |
@@ -88,7 +88,7 @@ TUI 结构化协议是 =magumu_tui= 与内部业务域、Lua 脚本及原生动�
 |---|---|
 | =ui.surface/v2= | =commit= 接收显示树 =Batch=，校验后原子提交并返回新树 =revision=。 |
 | =ui.image_import/v1= | =present= 接收自有 =Buffer= 键、=expected_revision=、编码字节与来源标签，返回新 =revision= 与 =agent.image_ref=。 |
-| =ui.content_<kind>/v2= | 按 =BufferKind= 区分的投影接口（如 =ui.content_conversation/v2=、=ui.content_tasks/v2=、=ui.content_palette/v2=）；=project= 接收 =ContentRequest= 与只读 =ContentSource=，返回 =Option=。 |
+| =ui.content_<kind>/v2= | 按 =ui.buffer.kind/v3= 区分的投影接口（如 =ui.content_conversation/v2=、=ui.content_mail/v2=、=ui.content_tasks/v2=）；=project= 接收 =ui.content.request/v3= 与只读 =ContentSource=，返回 =Option=。 |
 | =ui.content_source/v2= | =read= 接收 =Read= 请求，返回 =Result<ReadReply, AgentError>=。 |
 | =ui.highlights/v2= | =declare= 接收语义高亮声明列表；=snapshot= 返回已声明列表及未赋值组。 |
 | =ui.theme/v2= | =snapshot= 返回只读 =ThemeSnapshot=（当前有效主题与 =revision=）。 |
@@ -118,18 +118,26 @@ TUI 结构化协议是 =magumu_tui= 与内部业务域、Lua 脚本及原生动�
   - =tabs=：列出该 =Window= 被挂载到的全部布局引用；为空数组时表示处于未挂载但仍保留内容的后台状态。
   - =buffers=：列出该 =Window= 持有的全部内容页签（含当前可见与后台切换页签），所有页签均计入 =Buffer= 引用计数。
   - =buffer=：标识该 =Window= 当前正在展示的 =Buffer= 身份。
-  - *视觉选项（=ui.window.options/v1=）*：包含必填布尔字段 =border=、=title=、=separator= 以及 =ui.window.backdrop/v1=（=None= 或 =Dim=）。开启 =border= 占用四周一格；关闭 =border= 且开启 =title= 时标题占用首行；正文区域统一由 =Window::content_rect= 计算；=separator= 在相邻平铺窗口均启用时占用一格分隔；=Backdrop= 仅在当前帧合成底层单元格暗化。
 - *=TabSnapshot=（=ui.tab.snapshot/v3=）*：
   - =windows=（成员类型为 =ui.tab.window_snapshot/v1=）：记录该 Tab 内每个窗口的 =Window= 身份及本页的 =floating= 布局状态。
   - =focused=：记录本 Tab 内的当前焦点窗口。
 - *跨 Tab 共享语义*：同一 =Window= 跨 Tab 挂载时，其内容绑定与逐 =Buffer= 视图状态（视口、选区、光标）全局共享；布局形态与焦点归属各自所在的 Tab。桌面层的 =active= 与 =focused= 分别指向当前活动 Tab 及当前合法焦点窗口。
+
+窗口能力通过 =options= / =set_options= 读写 =ui.window.options/v2=。
+必填字段为 =border=、=title=、=separator=、=tab_bar= 和
+=ui.window.backdrop/v1=（=None= 或 =Dim=）。开启 =border= 占用四周一格；
+关闭边框后，=title= 控制标题行。=tab_bar= 默认开启，窗口配置内容引用时占用
+一行页签栏；关闭后正文收回该行，键盘内容切换和后台引用继续有效。
+输入窗口、命令面板与候选窗默认关闭 =tab_bar=，每个窗口可独立更改。
+绘制、鼠标命中与光标共用 =Window::content_rect=；=separator= 在相邻平铺
+窗口均启用时占用一格分隔；=Backdrop= 在当前帧合成底层单元格暗化。
 
 *** 版本演进与边界校验
 :PROPERTIES:
 :CUSTOM_ID: 版本演进与边界校验
 :END:
 
-- *返回能力同步升级*：返回 =Window= 的 =Buffer= 接口与返回 =Buffer= 的 =Desktop= 接口随 =Window= 能力一并升级至 =v3=；未发生形状变化的辅助 DTO（如 =Viewport=、=FloatPlacement=）沿用既有 =v2= 稳定身份。旧 =v2= 接口仅保留给内部固定测试夹具或与独立 =v3= 同等能力对齐的内部模块。
+- *返回能力同步升级*：返回 =Window= 的 =Buffer= 接口与返回 =Buffer= 的 =Desktop= 接口随 =Window= 能力一并使用 =v4=；=Viewport=、=FloatPlacement= 等辅助 DTO 沿用既有 =v2= 稳定身份。
 - *动作与命令隔离*：=ui.action.descriptor/v3= 新增面向用户的 =name= 与 =scope=（=global=/=window=/=agent=），=ui.action_handler/v2= 的 =invoke= 保持原 =Invocation= 输入。全局 Action 面板仅筛选 =global= 动作。公共命令处理器仅返回 =Execution::Notice=，系统文本提示按纯文本处理；只有通过受限 =ui.command_control/v3= 注册的内置处理器可返回 =Execution::Builtin= 业务操作。
 - *身份与所有权复核*：所有调用与后台投影提交前均复核 =Authority=、代码 =owner=、原签发者、=Buffer=/=Window=/=Scene= 身份及 =revision=；节点点击动作额外锁定原 handler 与公开版本。图片引用仅通过 =NativeBlock= 在可信路径携带，外部扩展通过 =ui.image_import/v1= 向自有 =Buffer= 提交编码字节并核对 =expected_revision=。
 - *原生槽交付规则*：内置内容通过 =core= 租约与一次性 =NativeSlot= 交付拥有型文档，避免每次滚动转换整份 =Document=。=ui.content_<kind>/v2.project= 返回 =None= 仅在已从真实槽取得同 =owner= 原生结果时生效；外部内容提供者必须明确返回 =Some(Document)=。

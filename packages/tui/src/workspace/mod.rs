@@ -34,7 +34,7 @@ use magumu_session_api::{Error, Id, Result};
     serde::Deserialize,
     composition_compat::ComponentValue,
 )]
-#[component_value(name = "ui.buffer.kind", version = 2)]
+#[component_value(name = "ui.buffer.kind", version = 3)]
 /// 内容投影类别，不代表Tab身份或业务权限
 pub enum BufferKind {
     /// 全局概览栏
@@ -71,6 +71,8 @@ pub enum BufferKind {
     Extension,
     /// 真实PTY屏幕；会话归终端组件，视口归Window
     Terminal,
+    /// agent独立邮件线程
+    Mail,
 }
 impl BufferKind {
     /// 映射到四种默认业务视图；详情、编辑和扩展内容返回None
@@ -171,6 +173,7 @@ impl AppBuffer {
 #[derive(Clone, Copy)]
 pub(crate) struct AgentBuffers {
     pub conversation: BufferId,
+    pub mail: BufferId,
     pub editor: BufferId,
     pub candidates: BufferId,
 }
@@ -270,6 +273,8 @@ impl Ui {
             self.default_view_window = Some(main);
             self.agent_slots
                 .insert((main, BufferKind::Conversation), buffers.conversation);
+            self.agent_slots
+                .insert((main, BufferKind::Mail), buffers.mail);
             if let Some(agent) = agent {
                 self.window_agents.insert(main, agent);
             }
@@ -282,6 +287,7 @@ impl Ui {
                             self.shared_buffers[&(BufferKind::Tasks as u8)],
                             self.shared_buffers[&(BufferKind::Inbox as u8)],
                             self.shared_buffers[&(BufferKind::Runtime as u8)],
+                            buffers.mail,
                         ]),
                     )
                     .unwrap();
@@ -300,6 +306,7 @@ impl Ui {
                             border: false,
                             title: !chrome,
                             separator: !chrome,
+                            tab_bar: window != input,
                             backdrop: Backdrop::None,
                         },
                     )
@@ -337,7 +344,7 @@ impl Ui {
                 tab = tab.0,
                 window = main.0,
                 input = input.0,
-                buffer_references = 4,
+                buffer_references = 5,
                 "初始布局就绪"
             );
         }
@@ -365,6 +372,7 @@ impl Ui {
         for (agent, buffers) in &self.agent_buffers {
             for (buffer, id) in [
                 (buffers.conversation, "conversation-title"),
+                (buffers.mail, "mail-title"),
                 (buffers.editor, "input-title"),
                 (buffers.candidates, "candidates-title"),
             ] {
@@ -377,9 +385,14 @@ impl Ui {
     }
     pub(crate) fn ensure_agent_buffers(&mut self, agent: Id) {
         if self.agent_buffers.get(&agent).is_some_and(|buffers| {
-            [buffers.conversation, buffers.editor, buffers.candidates]
-                .iter()
-                .all(|id| self.desktop.buffer(*id).is_some())
+            [
+                buffers.conversation,
+                buffers.mail,
+                buffers.editor,
+                buffers.candidates,
+            ]
+            .iter()
+            .all(|id| self.desktop.buffer(*id).is_some())
         }) {
             return;
         }
@@ -394,6 +407,15 @@ impl Ui {
                         self.translation.label("conversation-title")
                     ),
                     AppBuffer::view(BufferKind::Conversation, Some(agent)),
+                )
+            });
+        let mail = previous
+            .map(|b| b.mail)
+            .filter(|id| self.desktop.buffer(*id).is_some())
+            .unwrap_or_else(|| {
+                self.desktop.create_buffer(
+                    format!("{} {agent}", self.translation.label("mail-title")),
+                    AppBuffer::view(BufferKind::Mail, Some(agent)),
                 )
             });
         let editor = previous
@@ -433,6 +455,7 @@ impl Ui {
             agent,
             AgentBuffers {
                 conversation,
+                mail,
                 editor,
                 candidates,
             },

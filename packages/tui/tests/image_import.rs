@@ -44,13 +44,13 @@ async fn image_import_owns_buffer_and_rejects_cross_owner_or_stale_revision() {
             let scope = application
                 .scope(
                     "image.owner",
-                    vec!["ui.desktop/v3".into(), "ui.image_import/v1".into()],
+                    vec!["ui.desktop/v4".into(), "ui.image_import/v1".into()],
                 )
                 .await
                 .unwrap();
             let context = scope.context();
             let api = DesktopClient::new(
-                scope.require("ui.desktop/v3").await.unwrap(),
+                scope.require("ui.desktop/v4").await.unwrap(),
                 context.clone(),
             )
             .unwrap();

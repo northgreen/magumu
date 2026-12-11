@@ -136,6 +136,7 @@ fn kind_label(kind: BufferKind) -> &'static str {
         BufferKind::Status => "状态栏",
         BufferKind::Agents => "Agents",
         BufferKind::Conversation => "对话",
+        BufferKind::Mail => "邮件",
         BufferKind::Editor => "输入框",
         BufferKind::Tasks => "Tasks",
         BufferKind::Inbox => "Inbox",

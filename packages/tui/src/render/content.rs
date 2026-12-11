@@ -210,13 +210,24 @@ pub(crate) fn markdown_sources(
         .filter(|buffer| buffer.content.kind == BufferKind::Conversation)
         .filter_map(|buffer| buffer.content.agent)
         .collect::<std::collections::BTreeSet<_>>();
+    let mail_agents = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .filter_map(|place| ui.desktop.window(place.window))
+        .filter_map(|window| ui.desktop.buffer(window.buffer))
+        .filter(|buffer| buffer.content.kind == BufferKind::Mail)
+        .filter_map(|buffer| buffer.content.agent)
+        .collect::<std::collections::BTreeSet<_>>();
     let histories = ui.history_lines.borrow();
     let mut sources = Vec::new();
+    for agent in mail_agents {
+        sources.extend(mail::sources(ui, agent));
+    }
     for agent in agents {
         let Some(agent) = ui.snapshot.agents.get(&agent) else {
             continue;
         };
-        sources.extend(mail::sources(ui, agent.id));
         if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
             let common = histories
                 .get(&agent.session)
@@ -311,6 +322,16 @@ pub(crate) fn build(
     tool: Option<&crate::components::document::ToolRef>,
 ) -> Projection {
     match kind {
+        BufferKind::Mail => Projection {
+            blocks: agent.map(|id| mail::build(ui, id)).unwrap_or_default(),
+            lines: if agent.is_none() {
+                styled_text(&ui.translation.label("mail-empty"))
+            } else {
+                vec![]
+            },
+            items: vec![],
+            pages: vec![],
+        },
         BufferKind::Conversation => Projection {
             blocks: agent
                 .map(|id| conversation::build(ui, id))

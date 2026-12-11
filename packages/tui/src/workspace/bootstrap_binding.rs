@@ -100,6 +100,9 @@ proptest! {
         prop_assert!(ui.bootstrap_buffers.is_none());
         prop_assert_eq!(ui.agent_buffers.len(), 1);
         prop_assert_eq!(ui.agent_buffers[&id].editor, pending.editor);
+        prop_assert_eq!(ui.agent_buffers[&id].mail, pending.mail);
+        prop_assert_eq!(ui.desktop.buffer(pending.mail).unwrap()
+            .content.agent, Some(id));
         prop_assert_eq!(
             ui.agent_buffers[&id].conversation,
             pending.conversation

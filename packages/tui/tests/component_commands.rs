@@ -226,7 +226,7 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local desktop=ctx:require('ui.desktop/v3')
+            local desktop=ctx:require('ui.desktop/v4')
             local buffer=desktop:attach('test.commands','命令回调面板')
             buffer:update(buffer:revision(),'尚未执行')
             local commands=ctx:require('ui.commands/v3')
@@ -258,7 +258,7 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
                         backend: "lua".into(),
                         source: support::lua(source),
                         inject: vec![
-                            "ui.desktop/v3".into(),
+                            "ui.desktop/v4".into(),
                             "ui.commands/v3".into(),
                         ],
                         provide: vec![],

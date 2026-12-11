@@ -1,6 +1,6 @@
 # 窗口框架的 agent 适配
 
-- `mod.rs`：AppBuffer、BufferKind、默认布局、agent 的会话/输入/候选身份及内容绑定
+- `mod.rs`：AppBuffer、BufferKind、默认布局、Agent 的会话/邮件/输入/候选身份及绑定
 - `focus.rs`：焦点与业务选择同步、默认窗口业务切换、agent 切换及编辑器缓存
 - `bootstrap.rs`：未绑定启动内容及首次权威快照的原地接管
 - `windows.rs`：分割、浮动平铺转换、浮层、布局继承及 Window/Tab/内容引用关闭
@@ -12,16 +12,18 @@
 ## 默认装配与内容切换
 
 初始只有一个 Workspace Tab，包含概览、状态、agent 列表、会话及输入窗口。
-初始会话窗口持有 Conversation、Tasks、Inbox、Runtime 四个真实 Buffer 引用，
+初始会话窗口持有 Conversation、Tasks、Inbox、Runtime、Mail 五个真实 Buffer 引用，
 后台项也计入内容引用。所有 Window 平等，Alt+1～4 对应 ui.view.agents/tasks/
 inbox/runtime，通过 default_view_window 固定初始会话 WindowId，将业务 Buffer
 绑定到该目标，使用其自身 agent 上下文，保留当前 Tab、布局及焦点。目标销毁后
 返回 InvalidTransition 并反馈缺失；detach 保留目标身份，切换保持布局引用。
 显式绑定新内容追加引用。普通会话导航替换对应窗口记录的会话或输入槽，
 复用目标 Buffer；已存在的显式标签直接激活，保留原替换槽及标签次序。
-Alt+Left/Right 沿焦点窗口的内容列表切换。
+Alt+Left/Right 沿焦点窗口的内容列表切换。Mail 独立投影邮件线程，分页与展开
+保存在各 Agent 的 Mail Buffer。会话正文专注历史与执行结果。
+WindowOptions.tab_bar 决定页签栏显示，默认输入窗口关闭，内容引用继续保留。
 
-空快照使用独立的未绑定会话、编辑及候选 Buffer，agent 为 None，
+空快照使用独立的未绑定会话、邮件、编辑及候选 Buffer，agent 为 None，
 agent_buffers 保持为空。首次权威快照先原地接管这些内容，再创建其余
 agent 的 Buffer；保持原 BufferId、WindowId、草稿、选区、焦点和跨 Tab
 引用。重复快照沿用已有归属。数字 0 可作为真实 agent ID，启动阶段使用
@@ -31,7 +33,8 @@ agent 的 Buffer；保持原 BufferId、WindowId、草稿、选区、焦点和�
 Buffer。工具详情、差异、摘要和提示词归对应 agent 内容。Ui.view 从焦点绑定的
 内容类别派生；详情、编辑等类别使用 Agents 回退。agent 身份依次取焦点内容、
 Window 保存的 agent 上下文、目录选择。会话导航同步默认输入 Window 的 Agent；
-默认输入中的 Agent 导航同步正在显示会话的初始会话 Window。
+默认输入中的 Agent 导航同步初始会话 Window 当前的 Conversation 或 Mail 页；
+后台另一 Agent 页同时替换，保留五个页签的顺序与引用数量。
 额外编辑分屏沿用自身 Agent，已有草稿与附件始终保存在各 Agent 的 Buffer 中。
 目录的键盘、点击和滚轮选择统一绑定初始会话与默认输入 Window，保留焦点、Tab
 和布局；目标缺失明确反馈，detach 保持目标身份，其他分屏继续保留原内容。

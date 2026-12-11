@@ -20,7 +20,12 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         Block::default().style(theme(ui).style("command.surface")),
         area,
     );
-    let (input, choices) = columns(area);
+    let content = if window.has_tab_bar() {
+        window.content_rect(area)
+    } else {
+        area
+    };
+    let (input, choices) = columns(content);
     draw_input(frame, ui, query, input);
     draw_choices(
         frame,

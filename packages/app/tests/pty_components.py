@@ -422,7 +422,7 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v3", "ui.commands/v3"],
+                        "requires": ["ui.desktop/v4", "ui.commands/v3"],
                         "entry": "activate",
                     }
                 )
@@ -497,7 +497,7 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v3", "ui.actions/v3"],
+                        "requires": ["ui.desktop/v4", "ui.actions/v3"],
                         "entry": "activate_keys",
                     }
                 )
@@ -751,7 +751,7 @@ def main():
                             "ui": True,
                         },
                         "requires": [
-                            "ui.desktop/v3",
+                            "ui.desktop/v4",
                             "ui.actions/v3",
                             "ui.highlights/v2",
                         ],

@@ -160,7 +160,7 @@ pub(crate) struct ReadingAnchor {
     composition_compat::ComponentValue,
 )]
 #[serde(deny_unknown_fields)]
-#[component_value(name = "ui.window.options", version = 1)]
+#[component_value(name = "ui.window.options", version = 2)]
 pub struct WindowOptions {
     /// 是否保留四周边框；影响正文矩形、鼠标命中和滚动高度。
     pub border: bool,
@@ -168,6 +168,8 @@ pub struct WindowOptions {
     pub title: bool,
     /// 参与平铺共享分割线；两侧均启用时才占用一列或一行。
     pub separator: bool,
+    /// 是否显示内容页签栏；隐藏时保留内容引用和键盘切换能力。
+    pub tab_bar: bool,
     /// 浮窗遮罩；不授予模态输入，也不会改写背后Buffer的样式。
     pub backdrop: Backdrop,
 }
@@ -177,6 +179,7 @@ impl Default for WindowOptions {
             border: true,
             title: true,
             separator: false,
+            tab_bar: true,
             backdrop: Backdrop::None,
         }
     }
@@ -190,10 +193,14 @@ impl Window {
                 .as_ref()
                 .is_some_and(|tabs| tabs.contains(&buffer))
     }
+    /// 本窗口是否启用已配置的内容页签栏，独立于内容类型。
+    pub fn has_tab_bar(&self) -> bool {
+        self.options.tab_bar && self.buffer_tabs.is_some()
+    }
     /// 所有排版、命中和光标共用的正文矩形，单位为终端单元格。
     pub fn content_rect(&self, area: Rect) -> Rect {
         let content = self.options.content_rect(area);
-        let tabs = u16::from(self.buffer_tabs.is_some()).min(content.height);
+        let tabs = u16::from(self.has_tab_bar()).min(content.height);
         Rect::new(
             content.x,
             content.y + tabs,

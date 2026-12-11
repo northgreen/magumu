@@ -9,6 +9,45 @@ use ratatui::{
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
+    fn shared_buffer_windows_choose_independent_tab_geometry(
+        width in 0u16..120,
+        height in 0u16..40,
+        border in any::<bool>(),
+        title in any::<bool>(),
+        configured in any::<bool>(),
+    ) {
+        let mut desktop = Desktop::default();
+        let buffer = desktop.create_buffer("共享内容", ());
+        let tab = desktop.create_tab("窗口选项");
+        let hidden = desktop.add_tiled(tab, buffer, true).unwrap();
+        let shown = desktop.add_tiled(tab, buffer, true).unwrap();
+        let tabs = configured.then_some(vec![buffer]);
+        let area = Rect::new(3, 5, width, height);
+        for (id, tab_bar) in [(hidden, false), (shown, true)] {
+            desktop.set_buffer_tabs(id, tabs.clone()).unwrap();
+            let options = crate::framework::WindowOptions {
+                border, title, tab_bar, ..Default::default()
+            };
+            desktop.set_window_options(id, options).unwrap();
+            let window = desktop.window(id).unwrap();
+            let plain = options.content_rect(area);
+            let reserved = u16::from(tab_bar && configured).min(plain.height);
+            prop_assert_eq!(visible(window), tab_bar && configured);
+            prop_assert_eq!(window.content_rect(area), Rect::new(
+                plain.x, plain.y + reserved, plain.width,
+                plain.height - reserved,
+            ));
+            prop_assert_eq!(row(window, area).height, reserved);
+            if !tab_bar || !configured {
+                prop_assert!(row(window, area).is_empty());
+                prop_assert!(layout(&desktop, window, area).is_empty());
+            }
+            prop_assert_eq!(window.buffer, buffer);
+            prop_assert_eq!(&window.buffer_tabs, &tabs);
+        }
+    }
+
+    #[test]
     fn unicode_clipped_resized_tabs_share_visible_geometry(
         titles in prop::collection::vec(
             prop::collection::vec(

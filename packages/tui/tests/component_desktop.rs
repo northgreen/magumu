@@ -184,7 +184,7 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
         let mut loader = Loader::new(application.executor(), interfaces);
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
-            local desktop=ctx:require('ui.desktop/v3')
+            local desktop=ctx:require('ui.desktop/v4')
             local buffer=desktop:attach('extension.panel','扩展面板')
             buffer:update(buffer:revision(),'第一版内容')
             buffer:open(false)
@@ -199,7 +199,7 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
                         name: "lua-panel".into(),
                         backend: "lua".into(),
                         source: source.into(),
-                        inject: vec!["ui.desktop/v3".into()],
+                        inject: vec!["ui.desktop/v4".into()],
                         provide: vec!["test.panel/v1".into()],
                     })
                     .unwrap(),
@@ -276,7 +276,7 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
             })));
         let source = r#"
             return function(ctx)
-                local desktop = ctx:require('ui.desktop/v3')
+                local desktop = ctx:require('ui.desktop/v4')
                 local buffer = desktop:attach('extension.panel','第二版面板')
                 buffer:update(buffer:revision(),'第二版内容')
             end
@@ -288,7 +288,7 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
                         name: "replacement-panel".into(),
                         backend: "lua".into(),
                         source: source.into(),
-                        inject: vec!["ui.desktop/v3".into()],
+                        inject: vec!["ui.desktop/v4".into()],
                         provide: vec![],
                     })
                     .unwrap(),

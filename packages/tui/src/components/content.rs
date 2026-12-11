@@ -184,6 +184,7 @@ const KINDS: &[BufferKind] = &[
     BufferKind::Status,
     BufferKind::Agents,
     BufferKind::Conversation,
+    BufferKind::Mail,
     BufferKind::Tasks,
     BufferKind::Inbox,
     BufferKind::Runtime,
@@ -238,6 +239,7 @@ mod contract_tests {
         );
         for (kind, name) in [
             (BufferKind::Conversation, "content_conversation"),
+            (BufferKind::Mail, "content_mail"),
             (BufferKind::Palette, "content_palette"),
         ] {
             let mut previous = Contract {
@@ -304,7 +306,7 @@ pub fn contract(kind: BufferKind) -> Contract {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.content.request", version = 2)]
+#[component_value(name = "ui.content.request", version = 3)]
 /// 一次固定Buffer版本的内容投影请求，不包含窗口宽度或主题
 pub struct ContentRequest {
     /// 原内容数值身份
@@ -722,6 +724,7 @@ pub(super) async fn prepare(
         let cacheable = matches!(
             kind,
             BufferKind::Conversation
+                | BufferKind::Mail
                 | BufferKind::Tools
                 | BufferKind::Diff
                 | BufferKind::Summary

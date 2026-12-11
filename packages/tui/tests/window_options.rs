@@ -57,13 +57,16 @@ fn selected_two_line_item_fills_blank_cells_and_wide_continuations() {
         .find(|p| p.window == window)
         .unwrap();
     let rect = ui.desktop.window(window).unwrap().content_rect(place.area);
-    let selected = cells[(rect.x, rect.y)].bg;
-    for y in rect.y..rect.y + 2 {
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    let prefix = ui.desktop.buffer(buffer).unwrap().content.lines.len() as u16;
+    let first = rect.y + prefix;
+    let selected = cells[(rect.x, first)].bg;
+    for y in first..first + 2 {
         for x in rect.x..rect.right() {
             assert_eq!(cells[(x, y)].bg, selected, "({x},{y})背景孔洞");
         }
     }
-    assert_ne!(selected, cells[(rect.x, rect.y + 2)].bg);
+    assert_ne!(selected, cells[(rect.x, first + 2)].bg);
 }
 
 #[test]
@@ -214,6 +217,7 @@ fn content_rect_reserves_only_enabled_decorations() {
                 WindowOptions {
                     border,
                     title,
+                    tab_bar: false,
                     ..Default::default()
                 },
             )

@@ -1,4 +1,4 @@
-//! 邮件线程沿Markdown准备路径投影；分页与折叠归会话Buffer。
+//! 邮件线程沿Markdown准备路径投影；分页与折叠归邮件Buffer。
 use super::conversation::text;
 use super::*;
 use crate::components::document::NativeBlock;
@@ -23,22 +23,22 @@ fn preview(text: &str) -> &str {
     text
 }
 
-fn conversation(ui: &Ui, agent: Id) -> Option<&crate::AppBuffer> {
+fn mail_buffer(ui: &Ui, agent: Id) -> Option<&crate::AppBuffer> {
     ui.agent_buffers
         .get(&agent)
-        .and_then(|buffers| ui.desktop.buffer(buffers.conversation))
+        .and_then(|buffers| ui.desktop.buffer(buffers.mail))
         .map(|buffer| &buffer.content)
 }
 
 #[cfg(test)]
 fn expanded(ui: &Ui, mail: &Mail) -> bool {
-    conversation(ui, mail.to)
-        .or_else(|| conversation(ui, mail.from))
+    mail_buffer(ui, mail.to)
+        .or_else(|| mail_buffer(ui, mail.from))
         .is_some_and(|buffer| buffer.expanded_mail.contains(&mail.id))
 }
 
 fn body<'a>(ui: &Ui, agent: Id, mail: &'a Mail) -> &'a str {
-    if conversation(ui, agent)
+    if mail_buffer(ui, agent)
         .is_some_and(|buffer| buffer.expanded_mail.contains(&mail.id))
     {
         &mail.text
@@ -73,7 +73,7 @@ fn threads(ui: &Ui, agent: Id) -> Vec<Vec<&Mail>> {
 fn visible_threads(ui: &Ui, agent: Id) -> (Vec<Vec<&Mail>>, usize, usize) {
     let all = threads(ui, agent);
     let pages = all.len().div_ceil(THREADS_PER_PAGE).max(1);
-    let page = conversation(ui, agent)
+    let page = mail_buffer(ui, agent)
         .map_or(0, |buffer| buffer.mail_page)
         .min(pages - 1);
     let end = all.len().saturating_sub(page * THREADS_PER_PAGE);
@@ -105,7 +105,7 @@ pub(super) fn sources(
 pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     let (threads, page, pages) = visible_threads(ui, agent);
     if threads.is_empty() {
-        return vec![];
+        return vec![text(styled_text(&ui.translation.label("mail-empty")))];
     }
     let heading = if pages > 1 {
         format!(
@@ -301,7 +301,8 @@ pub(crate) fn toggle(ui: &mut Ui, args: &serde_json::Value) -> Result<()> {
             Error::InvalidArguments("该邮件不属于当前Agent的邮件线程".into())
         })?;
     let page = (all.len() - 1 - position) / THREADS_PER_PAGE;
-    let buffer = ui.agent_buffers[&agent].conversation;
+    open_for(ui, agent)?;
+    let buffer = ui.agent_buffers[&agent].mail;
     let content = &mut ui.desktop.buffer_mut(buffer).unwrap().content;
     content.mail_page = page;
     if !content.expanded_mail.remove(&id) {
@@ -322,9 +323,69 @@ pub(crate) fn page(ui: &mut Ui, older: bool) -> Result<()> {
     } else {
         current.saturating_sub(1)
     };
-    let buffer = ui.agent_buffers[&agent].conversation;
+    open_for(ui, agent)?;
+    let buffer = ui.agent_buffers[&agent].mail;
     ui.desktop.buffer_mut(buffer).unwrap().content.mail_page = next;
     ui.content_generation = ui.content_generation.wrapping_add(1);
+    Ok(())
+}
+
+/// 在当前业务窗口或初始会话窗口打开当前Agent的独立邮件页。
+pub(crate) fn open(ui: &mut Ui) -> Result<()> {
+    let agent = ui
+        .focused_agent()
+        .ok_or_else(|| Error::InvalidTransition("请先选择Agent会话".into()))?;
+    open_for(ui, agent)
+}
+
+fn open_for(ui: &mut Ui, agent: Id) -> Result<()> {
+    let window = ui
+        .desktop
+        .focused()
+        .filter(|_| {
+            matches!(
+                ui.focused_kind(),
+                Some(BufferKind::Conversation | BufferKind::Mail)
+            )
+        })
+        .or(ui.default_view_window)
+        .ok_or_else(|| {
+            Error::InvalidTransition("默认业务视图窗口已关闭".into())
+        })?;
+    ui.ensure_agent_buffers(agent);
+    let buffer = ui.agent_buffers[&agent].mail;
+    let index = ui
+        .desktop
+        .window(window)
+        .and_then(|view| view.buffer_tabs.as_ref())
+        .and_then(|tabs| tabs.iter().position(|id| *id == buffer));
+    if let Some(index) = index {
+        let focus = ui.desktop.focused();
+        ui.select_buffer_tab(window, index)?;
+        if let Some(focus) = focus {
+            ui.focus_window(focus)?;
+        }
+    } else if let Some(previous) = ui
+        .agent_slots
+        .get(&(window, BufferKind::Mail))
+        .copied()
+        .filter(|previous| {
+            ui.desktop.window(window).is_some_and(|view| {
+                view.buffer == *previous
+                    || view
+                        .buffer_tabs
+                        .as_ref()
+                        .is_some_and(|tabs| tabs.contains(previous))
+            })
+        })
+    {
+        ui.desktop
+            .replace_buffer_reference(window, previous, buffer)
+            .map_err(|error| Error::InvalidTransition(error.to_string()))?;
+    } else {
+        ui.bind_window(window, buffer)?;
+    }
+    ui.agent_slots.insert((window, BufferKind::Mail), buffer);
     Ok(())
 }
 

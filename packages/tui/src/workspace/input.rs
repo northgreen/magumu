@@ -178,7 +178,7 @@ impl Ui {
             .into_iter()
             .find(|place| place.window == id)
             .map(|place| place.area)
-            && crate::render::buffer_tabs::visible(kind, &window)
+            && crate::render::buffer_tabs::visible(&window)
         {
             let row = crate::render::buffer_tabs::row(&window, area);
             if row.contains((x, y).into()) {
@@ -504,5 +504,12 @@ impl Ui {
         }
         self.candidate_window =
             self.desktop.open_float(tab, buffer, placement, false).ok();
+        if let Some(id) = self.candidate_window {
+            let options = crate::framework::WindowOptions {
+                tab_bar: false,
+                ..Default::default()
+            };
+            let _ = self.desktop.set_window_options(id, options);
+        }
     }
 }

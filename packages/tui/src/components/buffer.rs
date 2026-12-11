@@ -70,7 +70,7 @@ mod tests {
                 .collect(),
         };
         use composition_compat::ComponentValue;
-        previous.interface.major = 3;
+        previous.interface.major = 4;
         previous.methods.get_mut("keymap").unwrap().arguments =
             vec![crate::keymap::Config::shape(&mut previous.types)];
         previous.methods.get_mut("document").unwrap().arguments =
@@ -81,7 +81,7 @@ mod tests {
             else {
                 unreachable!()
             };
-            id.major = if method == "window" { 3 } else { 2 };
+            id.major = if method == "window" { 4 } else { 2 };
         }
         assert_eq!(
             contract().fingerprint().unwrap(),
@@ -94,7 +94,7 @@ pub struct BufferService {
     binding: BoundBuffer,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "ui", name = "buffer", version = 3)]
+#[component_interface(namespace = "ui", name = "buffer", version = 4)]
 impl BufferService {
     /// pin原owner后读取语义原文；退役、撤权或Buffer不存在时返回能力/脚本错误
     pub async fn text(&self, caller: GuestContext) -> Result<String> {
