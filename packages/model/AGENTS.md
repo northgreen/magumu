@@ -9,6 +9,11 @@
 - `transport/`、`edge.rs`：供应商协议编解码与传输边缘。
 - `calculation.rs`、`calculation/calibration.rs`：同步纯计算入口与校准算法；快照、文本计数和权重计算复用本领域实现。
 - `credentials/`、`network_audit/`：有界凭据生命周期及中立网络审计关联。
+
+网络记录的磁盘恢复统一经过 `network_audit/stored_record.rs`，支持旧枚举主体
+并保留原件。恢复或请求开始记录失败须提供固定分类诊断，便于发现
+`best_effort` 下请求继续、记录缺失的状态。完整宿主与原生模块落盘回归见
+`packages/app/tests/network_audit_runtime.py`。
 - 依赖 agent 中立消息和模型合同、core/compat/host/config；禁止引入 run-controller、tools-provider 或 knowledge 实现依赖。
 
 会话 DTO、模型请求视图及公开错误 wire 归 `session-api`；上下文算法归 `context`，

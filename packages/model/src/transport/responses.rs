@@ -71,8 +71,12 @@ impl ResponsesModel {
             crate::ModelTimeoutPhase::ResponseBody,
             stream.next(),
         )
-        .await?
-        {
+        .await
+        .inspect_err(|error| {
+            if let Error::ModelTimeout { timeout_ms, .. } = error {
+                log.deadline("response_body", *timeout_ms);
+            }
+        })? {
             let chunk = chunk.map_err(|error| {
                 log.transport(&error, "response_body");
                 Error::ModelTransport {
@@ -82,14 +86,19 @@ impl ResponsesModel {
             meter.chunk(chunk.len());
             log.chunk(chunk.len());
             buffer.extend_from_slice(&chunk);
+            log.pending = buffer.len();
             if buffer.len() > 1_048_576 {
+                log.protocol("frame_buffer", "frame_limit");
                 return Err(Error::Protocol("Responses SSE帧超过1MiB".into()));
             }
-            if drain_frames(&mut buffer, &mut parser, &events, &meter).await? {
+            if drain_frames(&mut buffer, &mut parser, &events, &meter, &mut log)
+                .await?
+            {
                 log.completed = true;
                 return Ok(());
             }
         }
+        log.protocol("eof", "missing_terminal");
         Err(Error::Protocol("Responses流缺少终态".into()))
     }
 }
@@ -98,11 +107,15 @@ async fn drain_frames(
     parser: &mut Parser,
     events: &mpsc::Sender<StreamEvent>,
     meter: &crate::network_audit::Meter,
+    log: &mut crate::model_diagnostics::StreamLog,
 ) -> Result<bool> {
     while let Some((index, size)) = boundary(buffer) {
         let frame = buffer.drain(..index + size).collect();
-        let frame = String::from_utf8(frame)
-            .map_err(|_| Error::Protocol("Responses SSE UTF-8无效".into()))?;
+        log.pending = buffer.len();
+        let frame = String::from_utf8(frame).map_err(|_| {
+            log.protocol("frame_utf8", "Protocol");
+            Error::Protocol("Responses SSE UTF-8无效".into())
+        })?;
         let data = frame
             .lines()
             .filter_map(|line| line.strip_prefix("data:").map(str::trim_start))
@@ -111,8 +124,13 @@ async fn drain_frames(
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
+        log.frames = log.frames.saturating_add(1);
         meter.frame(data.as_bytes()).await;
-        if parser.frame(&data, events).await? {
+        let completed =
+            parser.frame(&data, events).await.inspect_err(|error| {
+                log.protocol("responses_event", error.kind());
+            })?;
+        if completed {
             return Ok(true);
         }
     }

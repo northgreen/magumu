@@ -55,6 +55,45 @@ fn run(future: impl std::future::Future<Output = ()>) {
         .unwrap()
         .block_on(tokio::task::LocalSet::new().run_until(future));
 }
+
+#[test]
+fn rejected_event_diagnostic_is_bounded_escaped_and_redacted() {
+    run(async {
+        let secret = "RESPONSES_EVENT_DIAGNOSTIC_CREDENTIAL_2026";
+        magumu_model::credentials::protect_source(Some(
+            &magumu_model::credentials::CredentialSource::Literal(
+                secret.into(),
+            ),
+        ))
+        .unwrap();
+        let kind = format!("foreign.{secret}\n{}", "界".repeat(2000));
+        let (endpoint, listener) = listener().await;
+        let server = tokio::task::spawn_local(serve(
+            listener,
+            vec![Reply {
+                status: 200,
+                body: frame(json!({"type": kind})),
+                missing: 0,
+            }],
+        ));
+        let h = Harness::new(provider(endpoint, true)).await;
+        let failure =
+            h.generate(request("diagnostic".into())).await.unwrap_err();
+        let error = magumu_model::Failure::from_call_failure(&failure).unwrap();
+        let magumu_model::Failure::Protocol(detail) = error else {
+            panic!("必须保留Protocol错误类型");
+        };
+        assert!(detail.contains("foreign.[REDACTED]\\n"), "{detail}");
+        assert!(detail.contains(&format!("bytes={}", kind.len())));
+        assert!(detail.len() < 600);
+        assert!(!detail.contains(secret));
+        assert!(!detail.contains('\n'));
+        assert!(h.events.borrow().is_empty());
+        assert_eq!(server.await.unwrap().len(), 1);
+        h.close().await;
+    });
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]

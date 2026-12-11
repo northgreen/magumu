@@ -284,8 +284,25 @@ impl Client {
                 .await;
             let id = match begin {
                 Ok(Ok(id)) => Some(id),
-                _ if mode == Mode::BestEffort => None,
-                _ => return Err(Error::NetworkAuditBeforeSend),
+                failure => {
+                    let failure_kind = match failure {
+                        Ok(Err(Failure::Storage)) => "Storage",
+                        Ok(Err(Failure::Capacity)) => "Capacity",
+                        Ok(Err(Failure::InvalidMetadata)) => "InvalidMetadata",
+                        Ok(Err(Failure::Stale)) => "Stale",
+                        _ => "Bridge",
+                    };
+                    tracing::warn!(
+                        event = "network_audit_begin_failed",
+                        failure_kind,
+                        mode = ?mode,
+                        "网络请求开始记录失败"
+                    );
+                    if mode == Mode::Required {
+                        return Err(Error::NetworkAuditBeforeSend);
+                    }
+                    None
+                }
             };
             let mut meter = Meter::default();
             if let Some(id) = id

@@ -2,6 +2,8 @@
 use super::{Failure, Outcome, Page, Progress, Record, Settings, Start};
 #[path = "store_content.rs"]
 mod content_store;
+#[path = "stored_record.rs"]
+mod stored_record;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -53,7 +55,13 @@ impl Store {
                     Ok(_) => true,
                     Err(error) => error.kind() != std::io::ErrorKind::NotFound,
                 });
-        if existing && store.load().is_err() {
+        if existing && let Err(failure) = store.load() {
+            tracing::warn!(
+                event = "network_audit_store_unavailable",
+                phase = "restore",
+                failure_kind = ?failure,
+                "网络记录恢复失败，后续保存将报告缺口"
+            );
             store.unavailable = true;
             store.gaps += 1;
         }
@@ -86,8 +94,7 @@ impl Store {
             }
             let _secure = private_file(&path, false)?;
             let bytes = fs::read(&path).map_err(|_| Failure::Storage)?;
-            let mut record: Record =
-                serde_json::from_slice(&bytes).map_err(|_| Failure::Storage)?;
+            let mut record = stored_record::decode(&bytes)?;
             self.next = self.next.max(record.id.saturating_add(1));
             if record.finished_ms.is_none() {
                 record.finished_ms = Some(crate::now_ms());

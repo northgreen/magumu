@@ -77,10 +77,14 @@ impl Parser {
             // response.* 扩展仅作旁路通知；成功仍由 completed 校验，
             // EOF、正式错误终态与已知事件的结构错误保留原有失败语义。
             Some(kind) if extension_event(kind) => {}
-            Some(_) => {
-                return Err(Error::Protocol(
-                    "Responses事件type格式或命名空间无效".into(),
-                ));
+            Some(kind) => {
+                let redacted = crate::credentials::redact(kind);
+                let preview: String = redacted.chars().take(128).collect();
+                return Err(Error::Protocol(format!(
+                    "Responses事件type格式或命名空间无效：\
+                    type={preview:?} bytes={}",
+                    kind.len()
+                )));
             }
             None => {
                 return Err(Error::Protocol(

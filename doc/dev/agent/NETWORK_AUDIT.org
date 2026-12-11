@@ -51,6 +51,12 @@
 
 正式宿主将记录保存到用户状态目录 =network-audit/=，独立于 =--no-log= 开关（日志关闭时凭据登记仍生效）。目录权限为 =0700=、文件权限为 =0600=，采用单写者文件锁、文件与目录同步及元数据原子替换。重启时将上次遗留的在途记录标记为 =Interrupted= 并标注 gap；过期终态记录在请求准入或检视时清理，正文块随记录一并回收。
 
+磁盘读取支持旧主体 =ConversationTurn=、=Task=、=Subagent= 的枚举记录，
+在内存中转换为中立 =TaggedId=，保留原文件内容。存储恢复失败时，诊断日志记录
+=network_audit_store_unavailable=，包含固定的阶段与失败分类；请求开始记录失败时
+记录 =network_audit_begin_failed=。即使 =best_effort= 允许模型请求继续，
+仍可据此发现记录链路故障。排障时应同时核对请求记录的更新时间和诊断日志。
+
 ** 显式内容采集与脱敏
 :PROPERTIES:
 :CUSTOM_ID: 显式内容采集与脱敏
@@ -109,6 +115,10 @@ Chat Completions 使用 =choices[0].response_buffer= 保存相同的缓冲字段
 故障快照保存与请求结果分别处理，原有失败类型和模型事件保持原语义。
 成功流的完整正文投影继续使用原格式；重组器未覆盖的事件保存在
 =completed=true= 的缓冲快照中，同时以 =content_gap= 标记正文投影缺口。
+
+Responses 事件解析失败时，诊断日志中的 =model_stream_protocol_error= 提供
+请求关联 ID、失败阶段和已经消费的帧数。实际事件名通过脱敏、限长与转义后
+进入 =Protocol= 错误详情；响应缓冲提供该事件前后的结构信息。
 
 ** SDK 复用 API
 :PROPERTIES:
