@@ -223,8 +223,7 @@ async fn scenario(text: String, mode: usize) {
         client.shutdown().await.unwrap();
         app.shutdown().await.unwrap();
         let (_, recovered) = Journal::open(&path).unwrap();
-        assert!(recovered.subagents[&run].drained);
-        assert_eq!(recovered.runs[&run].state, RunState::Cancelled);
+        assert_btw_removed(&recovered, &state, run);
         return;
     }
     if matches!(mode, 7 | 8) {
@@ -241,8 +240,7 @@ async fn scenario(text: String, mode: usize) {
         client.shutdown().await.unwrap();
         app.shutdown().await.unwrap();
         let (_, recovered) = Journal::open(&path).unwrap();
-        assert!(recovered.subagents[&run].drained);
-        assert_eq!(recovered.subagents[&run].owner_session, Some(session));
+        assert_btw_removed(&recovered, &drained, run);
         assert_eq!(recovered.agents[&agent].session, fresh);
         assert_eq!(
             serde_json::to_value(&recovered.sessions[&session].messages)
@@ -312,7 +310,27 @@ async fn scenario(text: String, mode: usize) {
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
-    assert!(recovered.subagents[&run].drained);
+    assert_btw_removed(&recovered, &drained, run);
+}
+
+fn assert_btw_removed(recovered: &Snapshot, runtime: &Snapshot, run: Id) {
+    let domain = &runtime.subagents[&run];
+    assert!(!recovered.subagents.contains_key(&run));
+    assert!(!recovered.runs.contains_key(&run));
+    assert!(!recovered.run_sessions.contains_key(&run));
+    assert!(!recovered.sessions.contains_key(&domain.agent.session));
+    assert!(!recovered.internal_executions.contains_key(&domain.task));
+    assert!(!recovered.resources.contains_key(&run));
+    assert!(recovered.tools.iter().all(|tool| tool.run != run));
+    assert!(recovered.mail.iter().all(|mail| {
+        mail.from != domain.agent.id && mail.to != domain.agent.id
+    }));
+    assert!(recovered.agents.contains_key(&domain.owner_agent.unwrap()));
+    assert!(
+        recovered
+            .sessions
+            .contains_key(&domain.owner_session.unwrap())
+    );
 }
 
 async fn wait_child(client: &Client, run: Id) -> Snapshot {
