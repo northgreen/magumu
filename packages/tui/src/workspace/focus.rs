@@ -145,7 +145,7 @@ impl Ui {
         );
         Ok(())
     }
-    /// 在有效索引内移动；目录更新默认会话，编辑和会话仅更新自身窗口。
+    /// 在有效索引内移动；默认会话与输入框同步选择，分屏保留独立身份。
     pub fn navigate_agent(&mut self, delta: isize) {
         if self.snapshot.agents.is_empty() {
             return;
@@ -197,7 +197,9 @@ impl Ui {
                     .then_some((id, kind))
             })
         };
-        if let Some((id, _)) = target {
+        let companion = self.agent_selection_companion(target);
+        // 同时预检会话与输入，避免仅切换其中一处后才发现模态冲突。
+        for (id, _) in target.into_iter().chain(companion) {
             self.desktop
                 .check_bind(id, self.desktop.window(id).unwrap().buffer)
                 .map_err(framework_error)?;
@@ -205,7 +207,7 @@ impl Ui {
         self.save_cursor();
         self.ensure_agent_buffers(agent);
         let b = self.agent_buffers[&agent];
-        if let Some((id, kind)) = target {
+        for (id, kind) in target.into_iter().chain(companion) {
             self.switch_agent_buffer(
                 id,
                 kind,
@@ -226,6 +228,8 @@ impl Ui {
             .unread = 0;
         self.sync_focus();
         self.selected_agent = index;
+        self.sidebar
+            .select(crate::state::sidebar::Target::Agent(agent));
         let rails = self
             .desktop
             .windows()
@@ -248,6 +252,25 @@ impl Ui {
             }
         }
         Ok(())
+    }
+    /// 会话选择同步底部输入，默认输入导航同步当前会话正文。
+    fn agent_selection_companion(
+        &self,
+        target: Option<(WindowId, BufferKind)>,
+    ) -> Option<(WindowId, BufferKind)> {
+        let (window, kind) = target?;
+        let (companion, kind) = match kind {
+            BufferKind::Conversation => {
+                (self.default_input_window?, BufferKind::Editor)
+            }
+            BufferKind::Editor if Some(window) == self.default_input_window => {
+                (self.default_view_window?, BufferKind::Conversation)
+            }
+            _ => return None,
+        };
+        let buffer = self.desktop.window(companion)?.buffer;
+        (self.desktop.buffer(buffer)?.content.kind == kind)
+            .then_some((companion, kind))
     }
     /// 导航替换业务记录的位置；已有显式标签只激活并保留原位置。
     fn switch_agent_buffer(

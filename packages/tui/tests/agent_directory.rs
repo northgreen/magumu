@@ -50,6 +50,13 @@ fn window(ui: &Ui, kind: BufferKind) -> WindowId {
         .id
 }
 
+fn assert_input(ui: &Ui, input: WindowId, agent: u64) {
+    let buffer = ui.desktop.window(input).unwrap().buffer;
+    let content = &ui.desktop.buffer(buffer).unwrap().content;
+    assert_eq!(content.kind, BufferKind::Editor);
+    assert_eq!(content.agent, Some(agent));
+}
+
 fn content_rect(ui: &Ui, id: WindowId, area: Rect) -> Rect {
     let placement = ui
         .desktop
@@ -116,8 +123,7 @@ fn directory_keys_replace_warmed_history_and_preserve_other_windows() {
     assert_history(&mut ui, target, 1, area);
     let tab = ui.desktop.active_tab().unwrap();
     let layout = ui.desktop.tab(tab).unwrap().clone();
-    let others =
-        [editor, split].map(|id| ui.desktop.window(id).unwrap().clone());
+    let split_before = ui.desktop.window(split).unwrap().clone();
     for (code, agent) in [
         (KeyCode::Down, 2),
         (KeyCode::Up, 1),
@@ -129,9 +135,8 @@ fn directory_keys_replace_warmed_history_and_preserve_other_windows() {
         assert_eq!(ui.desktop.focused(), Some(directory));
         assert_eq!(ui.desktop.active_tab(), Some(tab));
         assert_eq!(ui.desktop.tab(tab), Some(&layout));
-        for previous in &others {
-            assert_eq!(ui.desktop.window(previous.id), Some(previous));
-        }
+        assert_eq!(ui.desktop.window(split), Some(&split_before));
+        assert_input(&ui, editor, agent);
         assert_eq!(ui.selected_agent, agent as usize - 1);
     }
 }
@@ -169,20 +174,19 @@ fn directory_click_uses_content_rows_and_wheel_keeps_editor_focus() {
     assert_history(&mut ui, target, 2, area);
     assert_eq!(ui.desktop.focused(), Some(directory));
     ui.focus_window(editor).unwrap();
-    let editor_before = ui.desktop.window(editor).unwrap().clone();
     let tab = ui.desktop.active_tab().unwrap();
     let layout = ui.desktop.tab(tab).unwrap().clone();
     for (delta, agent) in [(-1, 1), (1, 2), (-1, 1)] {
         ui.scroll_at(rect.x, rect.y, delta);
         assert_history(&mut ui, target, agent, area);
         assert_eq!(ui.desktop.focused(), Some(editor));
-        assert_eq!(ui.desktop.window(editor), Some(&editor_before));
+        assert_input(&ui, editor, agent);
         assert_eq!(ui.desktop.tab(tab), Some(&layout));
     }
-    // 标题与目录空白保持会话身份和焦点。
+    // 标题与目录空白聚焦目录，保留已选择的会话身份。
     ui.click(rect.x, rect.y - 1).unwrap();
     ui.click(rect.x, rect.bottom() - 1).unwrap();
-    assert_eq!(ui.desktop.focused(), Some(editor));
+    assert_eq!(ui.desktop.focused(), Some(directory));
     assert_history(&mut ui, target, 1, area);
 }
 
@@ -229,11 +233,15 @@ fn directory_missing_default_reports_failure_without_rebinding_a_split() {
     frame(&mut ui, area);
     let previous = ui.desktop.window(split).unwrap().clone();
     let rect = content_rect(&ui, directory, area);
-    press(&mut ui, KeyCode::Down);
-    assert!(ui.message.contains("默认业务视图窗口"));
+    let error =
+        key_action(&mut ui, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
+            .unwrap_err();
+    assert!(matches!(error, Error::InvalidTransition(ref message)
+        if message.contains("默认业务视图窗口")));
     ui.message.clear();
     ui.scroll_at(rect.x, rect.y, 1);
     assert!(ui.message.contains("默认业务视图窗口"));
+    frame(&mut ui, area);
     let error = ui.click(rect.x, rect.y + 2).unwrap_err();
     assert!(matches!(error, Error::InvalidTransition(ref message)
         if message.contains("默认业务视图窗口")));
@@ -303,7 +311,7 @@ fn editor_navigation_rebinds_only_its_own_agent() {
 }
 
 #[test]
-fn directory_navigation_resumes_its_selection_after_visiting_old_editor() {
+fn directory_navigation_and_visible_input_share_the_selected_agent() {
     let mut ui = ui(4);
     let area = Rect::new(0, 0, 160, 40);
     let target = window(&ui, BufferKind::Conversation);
@@ -313,9 +321,10 @@ fn directory_navigation_resumes_its_selection_after_visiting_old_editor() {
     ui.navigate_agent(2);
     assert_history(&mut ui, target, 3, area);
 
-    // 编辑窗口保留Agent1，目录自己的选择继续指向Agent3。
+    // 直接聚焦底部原窗口，输入身份与目录所选Agent3一致。
     ui.focus_window(editor).unwrap();
-    assert_eq!(ui.selected_agent, 0);
+    assert_input(&ui, editor, 3);
+    assert_eq!(ui.selected_agent, 2);
     ui.focus_window(directory).unwrap();
     assert_eq!(ui.selected_agent, 2);
     press(&mut ui, KeyCode::Down);
@@ -323,7 +332,7 @@ fn directory_navigation_resumes_its_selection_after_visiting_old_editor() {
 }
 
 #[test]
-fn missing_directory_target_preserves_editor_focus_on_click() {
+fn missing_directory_target_preserves_input_binding_on_click() {
     let mut ui = ui(2);
     let area = Rect::new(0, 0, 160, 40);
     let target = window(&ui, BufferKind::Conversation);
@@ -337,7 +346,7 @@ fn missing_directory_target_preserves_editor_focus_on_click() {
 
     let error = ui.click(rect.x, rect.y + 2).unwrap_err();
     assert!(matches!(error, Error::InvalidTransition(_)));
-    assert_eq!(ui.desktop.focused(), Some(editor));
+    assert_eq!(ui.desktop.focused(), Some(directory));
     assert_eq!(ui.desktop.window(editor), Some(&previous));
     assert_eq!(ui.selected_agent, 0);
 }

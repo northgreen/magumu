@@ -49,6 +49,35 @@ fn sidebar_focus_editor(ui: &mut Ui, agent: Id) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
+    fn directory_selection_updates_visible_input_and_submit_target(
+        count in 2u64..10,
+        index in 1usize..100,
+        draft in "[a-z中]{2,30}",
+    ) {
+        let mut ui = Ui::new(snapshot(count));
+        let input = ui.default_input_window.unwrap();
+        let selected = 1 + index as u64 % (count - 1);
+        ui.insert_text(&draft);
+        ui.select_agent(selected as usize, true).unwrap();
+        prop_assert_eq!(ui.desktop.window(input).unwrap().buffer,
+            ui.agent_buffers[&selected].editor);
+
+        // 直接聚焦已显示的输入窗口，核对发送目标与草稿归属。
+        ui.focus_window(input).unwrap();
+        prop_assert!(ui.pane_ref().unwrap().editor.text.is_empty());
+        ui.insert_text(&draft);
+        let command = crate::key_action(&mut ui,
+            crate::keymap::parse_key("Enter").unwrap()).unwrap();
+        prop_assert!(matches!(command,
+            Some(magumu_session_api::Command::SendMessage {
+                agent, ref text, ..
+            }) if agent == selected && text == &draft),
+            "提交应属于当前显示的Agent并保留正文");
+        ui.select_agent(0, true).unwrap();
+        prop_assert_eq!(&ui.pane_ref().unwrap().editor.text, &draft);
+    }
+
+    #[test]
     fn session_tabs_navigation_keeps_slots_and_explicit_tabs(
         count in 3u64..12,
         switches in prop::collection::vec(any::<usize>(), 100..250),
@@ -110,7 +139,7 @@ proptest! {
             prop_assert_eq!(ui.desktop.focused(), focus);
             prop_assert_eq!(ui.desktop.active_tab(), active);
             prop_assert_eq!(ui.desktop.window(input).unwrap().buffer,
-                ui.agent_buffers[&0].editor);
+                ui.agent_buffers[&(index as Id % count)].editor);
             ui.update(data.clone());
             prop_assert_eq!(ui.desktop.window(main).unwrap()
                 .buffer_tabs.as_ref().unwrap().len(),
@@ -155,6 +184,9 @@ proptest! {
             prop_assert_eq!(window.buffer_tabs.as_ref().map_or(
                 1, Vec::len), 1);
             prop_assert_eq!(ui.desktop.window(other).unwrap().buffer, first);
+            prop_assert_eq!(ui.desktop.window(
+                ui.default_view_window.unwrap()).unwrap().buffer,
+                ui.agent_buffers[&(index as Id % count)].conversation);
         }
         ui.select_agent(0, false).unwrap();
         prop_assert_eq!(&ui.pane_ref().unwrap().editor.text, &draft);
