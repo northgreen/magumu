@@ -1210,7 +1210,10 @@ async fn create_agents(
         );
         snapshot = client.snapshot().await?;
     }
-    if snapshot.agents.is_empty() && !cli.acp_stdio {
+    if snapshot.agents.is_empty()
+        && snapshot.retired_agents.is_empty()
+        && !cli.acp_stdio
+    {
         let model = cli.requested_model.clone().unwrap_or_default();
         client
             .command(Command::CreateAgent {

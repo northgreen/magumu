@@ -154,6 +154,11 @@ pub(crate) enum WorkerEvent {
         run: Id,
         result: Result<()>,
     },
+    /// 仅由实际作用域关闭失败上报，与业务返回结果独立。
+    CleanupFailed {
+        run: Id,
+        error: Error,
+    },
     Progress {
         run: Id,
         call: String,
@@ -426,6 +431,11 @@ impl Engine {
                 self.worker_progress(run, call, text)
             }
             WorkerEvent::Done { run, result } => self.finish(run, result),
+            WorkerEvent::CleanupFailed { run, error } => {
+                if self.controls.contains_key(&run) {
+                    self.cleanup_failures.entry(run).or_insert(error);
+                }
+            }
         }
     }
 
@@ -1619,6 +1629,25 @@ impl Engine {
         })
     }
     fn finish(&mut self, run: Id, result: Result<()>) {
+        let cleanup_error = self.cleanup_failures.get(&run).cloned();
+        let result = cleanup_error.clone().map_or(result, Err);
+        if let Some(subject) = self.snapshot.runs.get(&run).map(|run| run.agent)
+            && let Some(error) = &cleanup_error
+        {
+            let closing = self
+                .snapshot
+                .agent_lifecycle
+                .keys()
+                .copied()
+                .filter(|agent| self.lifecycle_owns_agent(*agent, subject))
+                .collect::<Vec<_>>();
+            for agent in closing {
+                let lifecycle =
+                    self.snapshot.agent_lifecycle.get_mut(&agent).unwrap();
+                lifecycle.stage = AgentLifecycleStage::Execution;
+                lifecycle.error.get_or_insert_with(|| error.clone());
+            }
+        }
         let children = self
             .snapshot
             .subagents
@@ -1652,7 +1681,10 @@ impl Engine {
         });
         let result = if completed && matches!(result, Err(Error::Cancelled)) {
             Ok(())
-        } else if control.cancel.is_cancelled() && !completed {
+        } else if control.cancel.is_cancelled()
+            && !completed
+            && matches!(result, Ok(()) | Err(Error::Cancelled))
+        {
             Err(Error::Cancelled)
         } else {
             result

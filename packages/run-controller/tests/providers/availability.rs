@@ -73,7 +73,9 @@ async fn run_case() {
             .await
             .is_err()
     );
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     if mode != "ready" {
         let error = generate(models["primary/fast"].clone()).await.unwrap_err();
         assert_eq!(

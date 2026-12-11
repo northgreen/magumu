@@ -266,7 +266,10 @@ Chat Completions 与 Responses 每次 HTTP 请求（含重试）均使用独立 
 
 没有HTTP总时限，本地消费时间不算读取空闲；不限时仍可主动取消。0、负数、小数和不可表示时限会被拒绝
 
-max_concurrent默认4，约束同一Provider所有模型的实际生成尝试。max_per_model仍是单模型调度/宿主上限，不能替代Provider共享配额
+=max_concurrent=默认4，约束同一Provider所有模型的实际生成尝试。
+=max_per_model=控制单模型调度及宿主请求槽；省略或=null=时默认不限，
+显式正整数启用上限，0会被拒绝。普通任务和=/btw=共用该设置，
+配置修改在应用重启后生效。
 
 retry 默认 max_attempts=1，即重试 0 次。次数包含首次，支持 =u64= 可表示的
 正整数，=null= 表示无限。rules 内同名字段省略时继承默认策略，显式 =null=

@@ -58,11 +58,14 @@ pub struct Domain {
 impl Snapshot {
     /// 全局或内部主体的统一只读身份解析；不会扩大全局目录。
     pub fn subject(&self, id: Id) -> Option<&Agent> {
-        self.agents.get(&id).or_else(|| {
-            self.subagents
-                .values()
-                .find(|domain| domain.agent.id == id)
-                .map(|domain| &domain.agent)
-        })
+        self.agents
+            .get(&id)
+            .or_else(|| self.retired_agents.get(&id))
+            .or_else(|| {
+                self.subagents
+                    .values()
+                    .find(|domain| domain.agent.id == id)
+                    .map(|domain| &domain.agent)
+            })
     }
 }

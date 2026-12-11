@@ -69,7 +69,7 @@ async fn reply(socket: &mut tokio::net::TcpStream, text: String) {
 fn config(enabled: bool) -> Config {
     let mut config = Config::demo();
     config.context_limit = 100000;
-    config.max_per_model = 1;
+    config.max_per_model = Some(1);
     config.knowledge = magumu_knowledge::MaintenanceConfig {
         task_models: Default::default(),
         enabled,

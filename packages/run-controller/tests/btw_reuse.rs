@@ -5,6 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "btw_reuse/closing.rs"]
 mod closing;
+#[path = "btw_reuse/model_limit.rs"]
+mod model_limit;
 
 struct Controlled {
     requests: RefCell<Vec<ModelRequest>>,

@@ -169,6 +169,11 @@ impl ProbeInput {
         let error = match self.probe.failure.replace(0) {
             1 => Some(composition_core::Error::StaleActivation),
             2 => Some(composition_core::Error::TargetChanged),
+            3 => {
+                return Err(composition_compat::Error::InvalidOperation(
+                    "probe input failed".into(),
+                ));
+            }
             _ => None,
         };
         if let Some(error) = error {

@@ -334,7 +334,9 @@ async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error()
             let app = Application::new();
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
-            components::model_budget::install(&app, 4).await.unwrap();
+            components::model_budget::install(&app, Some(4))
+                .await
+                .unwrap();
             let mut config = provider(format!("http://{address}/test"));
             config.retry.max_attempts = Some(u64::from(attempts));
             let models = components::providers::install(&app, &[config])
@@ -372,7 +374,9 @@ async fn transport_errors_retry_only_when_enabled_and_before_any_event() {
             let app = Application::new();
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
-            components::model_budget::install(&app, 4).await.unwrap();
+            components::model_budget::install(&app, Some(4))
+                .await
+                .unwrap();
             let mut config = provider(format!("http://{address}/test"));
             config.retry.transport_errors = enabled;
             let models = components::providers::install(&app, &[config])
@@ -429,7 +433,9 @@ async fn different_models_share_one_provider_concurrency_slot() {
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let models = components::providers::install(
             &app,
             &[provider(format!("http://{address}/test"))],
@@ -479,7 +485,9 @@ async fn provider_retries_only_before_events_and_binds_remote_model_parameters()
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let models = components::providers::install(
             &app,
             &[provider(format!("http://{address}/test"))],
@@ -553,7 +561,9 @@ async fn published_output_prevents_replaying_a_broken_stream() {
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let mut config = provider(format!("http://{address}/test"));
         config.retry.transport_errors = true;
         let models = components::providers::install(&app, &[config])
@@ -635,7 +645,9 @@ async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
             let app = Application::new();
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
-            components::model_budget::install(&app, 4).await.unwrap();
+            components::model_budget::install(&app, Some(4))
+                .await
+                .unwrap();
             let models = components::providers::install(
                 &app,
                 &[provider(format!("http://{address}/test"))],
@@ -678,7 +690,9 @@ async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt(
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let mut config = provider(format!("http://{address}/test"));
         config.retry.max_delay_ms = 1000;
         let models = components::providers::install(&app, &[config])
@@ -756,7 +770,9 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
                 .is_none()
         );
         config.models[0].parameters = serde_json::json!({});
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let models = components::providers::install(&app, &[config])
             .await
             .unwrap();
@@ -821,7 +837,9 @@ async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let models = components::providers::install(
             &app,
             &[provider(format!("http://{address}/test"))],
@@ -892,7 +910,9 @@ async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_a
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         let models = components::providers::install(
             &app,
             &[provider(format!("http://{address}/test"))],

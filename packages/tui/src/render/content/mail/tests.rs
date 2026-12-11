@@ -145,6 +145,20 @@ fn outgoing_mail_shows_delivery_before_a_reply_exists() {
 }
 
 #[test]
+fn destroyed_recipient_keeps_name_and_terminal_delivery_status() {
+    let mut ui = fixture();
+    ui.snapshot.mail[0].from = 1;
+    ui.snapshot.mail[0].to = 2;
+    ui.snapshot.mail[0].delivery = MailDelivery::RecipientDestroyed;
+    let retired = ui.snapshot.agents.remove(&2).unwrap();
+    ui.snapshot.retired_agents.insert(2, retired);
+    let text = rendered(&ui);
+    assert!(text.contains("发给 Reviewer"));
+    assert!(text.contains("尚未交付 · 接收方已销毁"));
+    assert!(mail_wait(&ui, &ui.snapshot.mail[0]).is_none());
+}
+
+#[test]
 fn bounded_thread_pages_and_explicit_old_id_remain_keyboard_accessible() {
     let mut ui = fixture();
     for id in 200..210 {

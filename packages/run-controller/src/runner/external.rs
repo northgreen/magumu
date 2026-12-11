@@ -109,7 +109,15 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
     finished.cancel();
     cancel.cancel();
     let cleanup = scope.close().await.map_err(foreign);
-    let result = result.and(cleanup);
+    if let Err(error) = &cleanup {
+        worker
+            .send(WorkerEvent::CleanupFailed {
+                run: worker.run,
+                error: error.clone(),
+            })
+            .await?;
+    }
+    let result = cleanup.and(result);
     let snapshot = worker.client.snapshot().await?;
     let text = snapshot
         .runs

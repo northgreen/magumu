@@ -16,6 +16,7 @@ enum Observed {
 }
 #[derive(Clone, Default)]
 struct Source {
+    release_failures: Rc<std::cell::Cell<usize>>,
     calls: Rc<RefCell<Vec<Observed>>>,
     frozen: Rc<RefCell<BTreeMap<Id, usize>>>,
     failure: Rc<RefCell<Option<Error>>>,
@@ -30,6 +31,11 @@ impl InstructionPreparationBackend for Source {
     ) -> LocalBoxFuture<'_, composition_compat::Result<Result<()>>> {
         Box::pin(async move {
             self.calls.borrow_mut().push(Observed::Release(session));
+            let remaining = self.release_failures.get();
+            if remaining > 0 {
+                self.release_failures.set(remaining - 1);
+                return Ok(Err(Error::Io("instruction-release-failed".into())));
+            }
             self.frozen.borrow_mut().remove(&session);
             Ok(Ok(()))
         })
@@ -119,6 +125,60 @@ fn idle(engine: &mut Engine) {
             context_revision: 0,
         },
     );
+}
+
+#[tokio::test]
+async fn lifecycle_retries_final_instruction_release_with_a_real_call() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            idle(&mut engine);
+            let source = Source::default();
+            // 注册真实指令服务前启动 fixture 的宿主根。
+            engine.client.application().start().await.unwrap();
+            source.install(&engine.client.application()).await;
+            engine.instructions_required = true;
+            source.release_failures.set(1);
+            engine
+                .begin_agent_lifecycle(1, AgentLifecycleOperation::Destroy)
+                .unwrap();
+            engine.checkpoints.clear();
+            engine.settle_agent_lifecycles().await;
+            let failed = &engine.snapshot.agent_lifecycle[&1];
+            assert_eq!(failed.stage, AgentLifecycleStage::Finalization);
+            assert_eq!(
+                failed.error,
+                Some(Error::Io("instruction-release-failed".into()))
+            );
+            let attempts = source
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| matches!(call, Observed::Release(4)))
+                .count();
+            assert_eq!(attempts, 1);
+            engine
+                .begin_agent_lifecycle(1, AgentLifecycleOperation::Destroy)
+                .unwrap();
+            engine.checkpoints.clear();
+            engine.settle_agent_lifecycles().await;
+            assert!(engine.snapshot.agent_lifecycle.is_empty());
+            assert!(engine.snapshot.retired_agents.contains_key(&1));
+            assert!(
+                source
+                    .calls
+                    .borrow()
+                    .iter()
+                    .filter(|call| matches!(call, Observed::Release(4)))
+                    .count()
+                    > attempts
+            );
+            assert_eq!(source.release_failures.get(), 0);
+            engine.client.application().shutdown().await.unwrap();
+        })
+        .await;
 }
 fn create(root: &std::path::Path) -> Command {
     Command::CreateAgent {

@@ -101,7 +101,9 @@ async fn lazy_target() {
             .unwrap()
             .is_some()
     );
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     let error = generate(models["backup/large"].clone()).await.unwrap_err();
     assert_eq!(
         error,
@@ -310,7 +312,9 @@ async fn run_boundaries() {
             tokio::task::spawn_local(serve_boundary(listener, published));
         let app = Application::new();
         app.start().await.unwrap();
-        components::model_budget::install(&app, 4).await.unwrap();
+        components::model_budget::install(&app, Some(4))
+            .await
+            .unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
         let mut providers = definitions(&endpoint);
         providers[0].timeouts.read_idle_ms = Some(40);
@@ -385,7 +389,9 @@ async fn run_unsupported() {
     let endpoint = format!("http://{}/test", listener.local_addr().unwrap());
     let app = Application::new();
     app.start().await.unwrap();
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
     let mut providers = definitions(&endpoint);
     providers[0].models[0].tools = Some(false);

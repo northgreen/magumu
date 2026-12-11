@@ -32,6 +32,7 @@ impl Engine {
         &mut self,
         command: Command,
     ) -> Result<Id> {
+        self.check_lifecycle_mutation(&command)?;
         let result = match command {
             Command::CreateAgent {
                 name,
@@ -258,6 +259,7 @@ impl Engine {
     /// 这里只保留内部任务保护和领域转交；各领域处理器继续执行原有
     /// 的校验、状态修改与发布顺序。
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
+        self.check_lifecycle_mutation(&command)?;
         let global_task = match &command {
             Command::Assign { task, .. }
             | Command::Pause { task, .. }
@@ -370,6 +372,8 @@ impl Engine {
             | Command::ChangeModel { .. }
             | Command::SetSupervisor { .. }
             | Command::SetAgentEnabled { .. }
+            | Command::RestartAgent { .. }
+            | Command::DestroyAgent { .. }
             | Command::CancelCurrent { .. }) => self.command_agent(command),
             command @ (Command::UpdateRolePrompt { .. }
             | Command::UpdateRole(_)) => self.command_role(command),
@@ -727,6 +731,9 @@ impl Engine {
             Command::SetAgentEnabled { agent, enabled } => {
                 self.command_set_agent_enabled(agent, enabled)
             }
+            Command::RestartAgent { .. } | Command::DestroyAgent { .. } => {
+                Err(Error::Protocol("关闭操作须经Actor排空流程".into()))
+            }
             Command::ChangeModel { agent, model } => {
                 self.command_change_model(agent, model)
             }
@@ -886,29 +893,13 @@ impl Engine {
         agent: Id,
         enabled: bool,
     ) -> Result<Id> {
-        let a = self
-            .snapshot
-            .agents
-            .get_mut(&agent)
-            .ok_or_else(|| Error::Unknown("agent".into()))?;
-        a.enabled = enabled;
-        a.revision += 1;
+        self.ensure_agent_available(agent)?;
         if !enabled {
-            let tasks = self
-                .snapshot
-                .tasks
-                .values()
-                .filter(|t| {
-                    t.assigned == Some(agent)
-                        && !t.state.terminal()
-                        && t.state != TaskState::AwaitingReview
-                })
-                .map(|t| t.id)
-                .collect::<Vec<_>>();
-            for task in tasks {
-                self.cancel(task, true)?;
-            }
+            return Err(Error::Protocol("停用须经Actor排空流程".into()));
         }
+        let a = self.snapshot.agents.get_mut(&agent).unwrap();
+        a.enabled = true;
+        a.revision += 1;
         self.publish(EventKind::Changed);
         Ok(agent)
     }
@@ -1237,6 +1228,8 @@ impl Engine {
         reply_to: Option<Id>,
         text: String,
     ) -> Result<Id> {
+        self.ensure_agent_available(from)?;
+        self.ensure_agent_available(to)?;
         if !self.snapshot.agents.contains_key(&from)
             || !self.snapshot.agents.contains_key(&to)
             || text.trim().is_empty()

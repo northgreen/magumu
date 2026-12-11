@@ -69,6 +69,34 @@ fn unlimited_max_steps_matches_schema_and_root() {
 }
 
 #[test]
+fn max_per_model_omitted_or_null_is_unlimited_and_positive_is_limited() {
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    assert_eq!(AgentSettings::demo().max_per_model, None);
+    for value in [None, Some(Value::Null), Some(json!(2))] {
+        let expected = value.as_ref().and_then(Value::as_u64);
+        let mut document = agent_document();
+        if let Some(value) = value {
+            document["max_per_model"] = value;
+        }
+        let owner: AgentSettings = definition.decode(document.clone()).unwrap();
+        owner.validate().unwrap();
+        let parsed = AgentSettings::parse(&document.to_string()).unwrap();
+        let root = Config::parse(&document.to_string()).unwrap();
+        let expected = expected.map(|limit| limit as usize);
+        assert_eq!(owner.max_per_model, expected);
+        assert_eq!(parsed.max_per_model, expected);
+        assert_eq!(root.max_per_model, expected);
+        assert_eq!(
+            serde_json::to_value(root).unwrap()["max_per_model"],
+            json!(expected)
+        );
+    }
+}
+
+#[test]
 fn owner_serde_and_schema_defaults_match_demo_and_root() {
     let definition = Definition::typed::<AgentSettings>("agent")
         .unwrap()
@@ -97,7 +125,7 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
     );
     assert_eq!(
         schema["properties"]["max_per_model"]["default"],
-        demo.max_per_model
+        json!(demo.max_per_model)
     );
     assert_eq!(
         schema["properties"]["max_steps"]["default"],

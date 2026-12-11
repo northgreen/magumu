@@ -414,27 +414,36 @@ impl Control {
         }
         let notify =
             !matches!(input, InputAction::Prepare { .. } | InputAction::State);
-        super::argument_completion::schedule(
-            &self.application,
-            &self.root,
-            &self.state,
-            &self.changes,
-        );
-        self.refresh_commands().await?;
-        if matches!(
-            input,
-            InputAction::Key(_)
-                | InputAction::Prepare { .. }
-                | InputAction::Mouse(_)
-        ) {
-            super::completion::schedule(
+        // 客体终端已先经受管接口处理；宿主移动没有悬停语义。
+        if matches!(&input, InputAction::Mouse(event)
+            if event.kind == crossterm::event::MouseEventKind::Moved)
+        {
+            return Ok(Ok(reply(&self.state.borrow(), None)));
+        }
+        let refresh_completion = !matches!(input, InputAction::Mouse(_));
+        if refresh_completion {
+            super::argument_completion::schedule(
                 &self.application,
                 &self.root,
                 &self.state,
                 &self.changes,
-            )
-            .await
-            .map_err(foreign)?;
+            );
+            self.refresh_commands().await?;
+            if matches!(
+                input,
+                InputAction::Key(_)
+                    | InputAction::Prepare { .. }
+                    | InputAction::Mouse(_)
+            ) {
+                super::completion::schedule(
+                    &self.application,
+                    &self.root,
+                    &self.state,
+                    &self.changes,
+                )
+                .await
+                .map_err(foreign)?;
+            }
         }
         let failure_action = match &input {
             InputAction::Invoke { action, .. } => Some(action.clone()),
@@ -483,14 +492,16 @@ impl Control {
                 super::desktop::dispatch(&mut self.state.borrow_mut(), input)
             }
         };
-        super::completion::schedule(
-            &self.application,
-            &self.root,
-            &self.state,
-            &self.changes,
-        )
-        .await
-        .map_err(foreign)?;
+        if refresh_completion {
+            super::completion::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            )
+            .await
+            .map_err(foreign)?;
+        }
         if notify {
             if let (Some(action), Err(error)) = (failure_action, &output) {
                 let mut ui = self.state.borrow_mut();

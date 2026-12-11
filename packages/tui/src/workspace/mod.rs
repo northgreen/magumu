@@ -187,7 +187,16 @@ impl Ui {
             .focused()
             .and_then(|id| self.desktop.window(id))
             .and_then(|window| self.desktop.buffer(window.buffer))
-            .is_some_and(|buffer| buffer.content.pane.is_some())
+            .is_some_and(|buffer| {
+                buffer.content.pane.is_some()
+                    && buffer
+                        .content
+                        .agent
+                        .is_none_or(|id| self.snapshot.agents.contains_key(&id))
+            })
+    }
+    pub(crate) fn agent_bootstrap(&mut self) -> AgentBuffers {
+        self.create_bootstrap_buffers()
     }
     /// 保存旧Buffer视口并恢复新Buffer的窗口局部视图；未知身份转InvalidTransition
     pub fn bind_window(
@@ -213,6 +222,7 @@ impl Ui {
             .desktop
             .buffer(buffer)
             .and_then(|buffer| buffer.content.agent)
+            .filter(|id| self.snapshot.agents.contains_key(id))
         {
             self.window_agents.insert(window, agent);
         }
@@ -495,10 +505,12 @@ impl Ui {
             .and_then(|id| self.desktop.window(id))
             .and_then(|w| self.desktop.buffer(w.buffer))
             .and_then(|b| b.content.agent)
+            .filter(|id| self.snapshot.agents.contains_key(id))
             .or_else(|| {
                 self.desktop
                     .focused()
                     .and_then(|window| self.window_agents.get(&window).copied())
+                    .filter(|id| self.snapshot.agents.contains_key(id))
             })
             .or_else(|| {
                 self.snapshot

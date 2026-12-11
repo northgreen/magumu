@@ -211,7 +211,9 @@ async fn scenario(responses: bool) {
         tokio::task::spawn_local(serve(listener, responses, secret.clone()));
     let app = Application::new();
     app.start().await.unwrap();
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
     let providers = [
         provider(&endpoint, responses, true, &secret),

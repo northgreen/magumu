@@ -7,6 +7,7 @@ mod delivery;
 mod mailbox;
 mod membership;
 mod messages;
+mod retirement;
 mod routing;
 mod tasks;
 mod visibility;
@@ -23,6 +24,7 @@ pub use magumu_session_api::{ContentBlock, Id};
 pub use mailbox::{mail_context, pending_mail};
 pub use membership::CollaborationStateExt;
 pub use messages::CollaborationMessagesExt;
+pub use retirement::retire_agent;
 pub use routing::CollaborationRoutingExt;
 pub use tasks::{
     TaskDecision, TaskRequest, control_task, create_task, task_link,

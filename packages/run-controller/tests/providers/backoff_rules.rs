@@ -48,7 +48,9 @@ async fn rule_backoff_releases_the_shared_permit_and_cancel_drains_scopes() {
             let app = Application::new();
             app.start().await.unwrap();
             components::adapter::install_builtin(&app).await.unwrap();
-            components::model_budget::install(&app, 4).await.unwrap();
+            components::model_budget::install(&app, Some(4))
+                .await
+                .unwrap();
             let mut config = provider(format!("http://{address}/test"));
             config.retry.max_attempts = Some(1);
             config.retry.rules = vec![
@@ -135,7 +137,9 @@ async fn usage_or_end_before_transport_failure_prevents_replaying_http() {
                 let app = Application::new();
                 app.start().await.unwrap();
                 components::adapter::install_builtin(&app).await.unwrap();
-                components::model_budget::install(&app, 4).await.unwrap();
+                components::model_budget::install(&app, Some(4))
+                    .await
+                    .unwrap();
                 let mut config = provider(format!("http://{address}/test"));
                 config.retry.transport_errors = true;
                 let models = components::providers::install(&app, &[config])

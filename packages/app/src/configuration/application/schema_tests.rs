@@ -43,7 +43,7 @@ fn adapter_cache_schema_uses_real_defaults_and_enum_encoding() {
             .unwrap();
     let config: magumu_run_controller::PromptCacheConfig =
         schema.decode(json!({})).unwrap();
-    assert_eq!(serde_json::to_value(config.retention).unwrap(), "long");
+    assert_eq!(serde_json::to_value(config.retention).unwrap(), "auto");
     assert_eq!(serde_json::to_value(config.key_mode).unwrap(), "auto");
     assert_eq!(config.stream_usage, None);
     schema.validate(&json!({"retention": "none"})).unwrap();
@@ -56,7 +56,7 @@ fn complete_schema_passes_documentation_and_serde_defaults() {
     let schema = compiled();
     let config = assert_accepts(&schema, &document());
     assert_eq!(config.max_agents, 4);
-    assert_eq!(config.max_per_model, 4);
+    assert_eq!(config.max_per_model, None);
     assert_eq!(config.max_steps, Some(32));
     assert!(config.roles[0].confirm_write);
     assert_eq!(config.providers[0].timeouts.connect_ms, Some(30_000));
@@ -77,6 +77,9 @@ fn independent_invalid_samples_fail_schema_and_runtime() {
         ("/version", json!(3)),
         ("/max_agents", json!(0)),
         ("/max_per_model", json!(0)),
+        ("/max_per_model", json!(-1)),
+        ("/max_per_model", json!(1.5)),
+        ("/max_per_model", json!("2")),
         ("/max_steps", json!(0)),
         ("/roles", json!([])),
         ("/roles/0/tools", json!(["read", "read"])),
@@ -120,6 +123,17 @@ fn independent_invalid_samples_fail_schema_and_runtime() {
         input[key] = value;
         assert!(schema.validate(&input).is_err(), "schema: {key}");
         assert!(Config::parse(&input.to_string()).is_err(), "runtime: {key}");
+    }
+}
+
+#[test]
+fn max_per_model_accepts_null_and_positive_limits() {
+    let schema = compiled();
+    for limit in [None, Some(1usize), Some(8)] {
+        let mut value = document();
+        value["max_per_model"] = json!(limit);
+        let config = assert_accepts(&schema, &value);
+        assert_eq!(config.max_per_model, limit);
     }
 }
 

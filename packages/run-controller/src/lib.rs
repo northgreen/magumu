@@ -42,6 +42,7 @@ mod context_tools;
 pub mod module_capabilities;
 pub use magumu_session_api::ContextTool;
 pub use magumu_session_api::ProjectIdentity;
+mod agent_lifecycle;
 mod context_usage;
 mod coordinator;
 pub mod discovery;

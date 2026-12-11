@@ -518,9 +518,76 @@ pub struct ToolExecution {
     #[serde(default)]
     pub finished_ms: Option<u64>,
 }
+/// 可信宿主发起的关闭操作。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.lifecycle_operation", version = 1)]
+pub enum AgentLifecycleOperation {
+    /// 排空后保持停用。
+    Stop,
+    /// 排空后以原身份重新启用。
+    Restart,
+    /// 排空后保留历史身份并移出活动目录。
+    Destroy,
+}
+/// 关闭错误所属阶段，决定当前运行环境是否允许重试。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.lifecycle_stage", version = 1)]
+pub enum AgentLifecycleStage {
+    /// 执行作用域排空；失败的 FnOnce 清理须随运行环境重建恢复。
+    #[default]
+    Execution,
+    /// 执行已排空，指令释放等最终收尾可以再次调用。
+    Finalization,
+}
+/// 已持久接受、等待资源排空的 Agent 关闭操作。
+#[derive(
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.lifecycle", version = 2)]
+pub struct AgentLifecycle {
+    /// 请求的最终状态。
+    pub operation: AgentLifecycleOperation,
+    /// 当前排空或最终收尾阶段。
+    #[serde(default)]
+    pub stage: AgentLifecycleStage,
+    /// 清理失败时保留具体错误；重试规则由 stage 决定。
+    pub error: Option<Error>,
+}
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 已接受的关闭操作；恢复后先续办再调度。
+    #[serde(default)]
+    pub agent_lifecycle: BTreeMap<Id, AgentLifecycle>,
+    /// 销毁后保留的历史身份；ID 永久保留。
+    #[serde(default)]
+    pub retired_agents: BTreeMap<Id, Agent>,
     /// 当前执行项的调度等待原因，恢复后由调度器重算。
     #[serde(default, skip_serializing)]
     pub scheduling: BTreeMap<Id, crate::SchedulingWait>,
@@ -909,7 +976,17 @@ pub enum Command {
         /// 尚不存在的目标路径
         destination: PathBuf,
     },
-    /// 控制是否调度 agent 的新任务
+    /// 排空后沿原身份与会话重新启用 Agent。
+    RestartAgent {
+        /// 保持身份与会话的 Agent。
+        agent: Id,
+    },
+    /// 排空受管执行并销毁活动身份。
+    DestroyAgent {
+        /// 要销毁的 Agent。
+        agent: Id,
+    },
+    /// 控制 Agent 的准入；停用确认等待受管执行排空。
     SetAgentEnabled {
         /// 目标 Agent ID
         agent: Id,
@@ -1110,6 +1187,8 @@ impl Command {
             Self::StopCurrent { .. } => "StopCurrent",
             Self::CancelCurrent { .. } => "CancelCurrent",
             Self::CreateWorkspace { .. } => "CreateWorkspace",
+            Self::RestartAgent { .. } => "RestartAgent",
+            Self::DestroyAgent { .. } => "DestroyAgent",
             Self::SetAgentEnabled { .. } => "SetAgentEnabled",
             Self::LoadLua(_) => "LoadLua",
             Self::UnloadTool { .. } => "UnloadTool",

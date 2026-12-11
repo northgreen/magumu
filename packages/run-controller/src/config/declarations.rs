@@ -110,10 +110,11 @@ pub struct AgentSettings {
     #[serde(default = "parallel")]
     #[schemars(range(min = 1))]
     pub max_agents: usize,
-    /// 单模型任务上限，正整数，不替代传输信号量；修改需要重启。
-    #[serde(default = "parallel")]
+    /// 单模型任务上限；省略或 null 无限，正整数限流。
+    /// 传输信号量独立生效；修改需要重启。
+    #[serde(default)]
     #[schemars(range(min = 1))]
-    pub max_per_model: usize,
+    pub max_per_model: Option<usize>,
     /// 同批工具默认 parallel；sequential 按模型调用顺序整批串行。
     /// 工具的 parallel: false 声明也要求整批串行；显式 null 非法。
     #[serde(default)]
@@ -181,7 +182,7 @@ impl AgentSettings {
         self.resources.validate()?;
         self.subagents.validate()?;
         if self.max_agents == 0
-            || self.max_per_model == 0
+            || self.max_per_model == Some(0)
             || self.max_steps == Some(0)
             || self
                 .output_reserve
@@ -299,7 +300,7 @@ impl AgentSettings {
             model_metadata: BTreeMap::new(),
             max_agents: parallel(),
             permissions: Vec::new(),
-            max_per_model: parallel(),
+            max_per_model: None,
             tool_execution: ToolExecution::default(),
             max_steps: steps(),
             subagents: Default::default(),

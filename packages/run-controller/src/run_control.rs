@@ -10,6 +10,7 @@ impl Engine {
         text: String,
         blocks: Vec<ContentBlock>,
     ) -> Result<Id> {
+        self.ensure_agent_available(agent)?;
         if self.active_input_run(agent).is_some() {
             return self.interject_content(agent, text, blocks);
         }
@@ -33,6 +34,7 @@ impl Engine {
         blocks: Vec<ContentBlock>,
         accepted: Option<Id>,
     ) -> Result<Id> {
+        self.ensure_agent_available(agent)?;
         if text.trim().is_empty() && blocks.is_empty() {
             return Err(Error::InvalidArguments("消息内容为空".into()));
         }
@@ -73,6 +75,7 @@ impl Engine {
         Ok(id)
     }
     pub(crate) async fn clear_session(&mut self, agent: Id) -> Result<Id> {
+        self.ensure_agent_available(agent)?;
         let owner = self
             .snapshot
             .agents
@@ -179,6 +182,7 @@ impl Engine {
         blocks: Vec<ContentBlock>,
         accepted: Option<Id>,
     ) -> Result<Id> {
+        self.ensure_agent_available(agent)?;
         if (text.trim().is_empty() && blocks.is_empty())
             || text.len() > 2_097_152
         {

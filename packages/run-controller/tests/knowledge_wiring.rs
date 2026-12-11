@@ -121,7 +121,7 @@ fn config() -> AgentSettings {
     let mut config = AgentSettings::demo();
     config.context_limit = 100_000;
     config.roles[0].confirm_write = false;
-    config.max_per_model = 1;
+    config.max_per_model = Some(1);
     config
 }
 fn http(endpoint: &str) -> Models {

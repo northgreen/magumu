@@ -84,7 +84,7 @@ impl SubagentSnapshotExt for Snapshot {
                     || (domain.read_only
                         && domain
                             .owner_agent
-                            .is_some_and(|id| self.agents.contains_key(&id))))
+                            .is_some_and(|id| self.subject(id).is_some())))
                 && !self.agents.contains_key(&domain.agent.id)
                 && identities.insert(domain.agent.id)
                 && self.sessions.contains_key(&domain.agent.session)
@@ -229,7 +229,11 @@ impl Engine {
                     .is_some_and(|agent| agent.model == model)
             })
             .count();
-        if model_runs >= self.config.max_per_model {
+        if self
+            .config
+            .max_per_model
+            .is_some_and(|limit| model_runs >= limit)
+        {
             return Err(Error::InvalidTransition(
                 "子任务达到单模型任务上限".into(),
             ));

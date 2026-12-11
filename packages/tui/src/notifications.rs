@@ -224,6 +224,10 @@ impl Notifications {
 #[cfg(test)]
 mod tests;
 impl Ui {
+    pub(crate) fn input_overload_target(&mut self) -> Target {
+        // 过载属于独立队列状态，不核销仍在等待的动作失败提醒。
+        Target::Action(self.notifications.history.next_id())
+    }
     /// 设置操作系统通知策略，保持已有气泡与历史。
     pub fn configure_notifications(
         &mut self,

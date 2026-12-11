@@ -119,3 +119,77 @@ fn event_capacity_rejects_explicitly_and_recovers_after_clear() {
         .unwrap();
     assert!(queue.push(1, async { completion() }.boxed_local()).is_err());
 }
+
+#[tokio::test]
+async fn stalled_head_257th_rejection_and_progress_keep_fifo() {
+    let mut queue = InputDispatch::default();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let (release, wait) = tokio::sync::oneshot::channel::<()>();
+    let first = observed.clone();
+    queue
+        .push(
+            1,
+            async move {
+                wait.await.unwrap();
+                first.borrow_mut().push(0);
+                completion()
+            }
+            .boxed_local(),
+        )
+        .unwrap();
+    for id in 1..MAX_EVENTS {
+        let observed = observed.clone();
+        queue
+            .push(
+                1,
+                async move {
+                    observed.borrow_mut().push(id);
+                    completion()
+                }
+                .boxed_local(),
+            )
+            .unwrap();
+    }
+    assert!(queue.next().now_or_never().is_none());
+    let start = queue.waiting_since.unwrap();
+    assert!(
+        queue
+            .waiting_notice_at(start + std::time::Duration::from_millis(249))
+            .is_none()
+    );
+    assert!(
+        queue
+            .waiting_notice_at(start + std::time::Duration::from_millis(250))
+            .is_some()
+    );
+    assert!(
+        queue
+            .waiting_notice_at(start + std::time::Duration::from_secs(10))
+            .is_none()
+    );
+    assert!(matches!(
+        queue.push(1, async { completion() }.boxed_local()),
+        Err(Error::InvalidTransition(_))
+    ));
+    assert!(observed.borrow().is_empty());
+    release.send(()).unwrap();
+    queue.next().await.result.unwrap();
+    let last = observed.clone();
+    queue
+        .push(
+            1,
+            async move {
+                last.borrow_mut().push(MAX_EVENTS);
+                completion()
+            }
+            .boxed_local(),
+        )
+        .unwrap();
+    while !queue.is_empty() {
+        queue.next().await.result.unwrap();
+    }
+    assert_eq!(*observed.borrow(), (0..=MAX_EVENTS).collect::<Vec<_>>());
+    assert_eq!(queue.bytes, 0);
+    assert!(queue.kinds.is_empty());
+    assert!(queue.last_progress.is_some());
+}

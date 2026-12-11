@@ -17,7 +17,9 @@ async fn fee_denial_scenario() {
     let server = tokio::task::spawn_local(fee_denial_server(listener));
     let app = Application::new();
     app.start().await.unwrap();
-    super::super::model_budget::install(&app, 1).await.unwrap();
+    super::super::model_budget::install(&app, Some(1))
+        .await
+        .unwrap();
     super::super::adapter::install_builtin(&app).await.unwrap();
     let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
         "name": "local",

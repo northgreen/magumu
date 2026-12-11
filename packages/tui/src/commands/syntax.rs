@@ -165,12 +165,7 @@ pub(super) fn builtin(name: &str) -> S {
                 ],
             };
         }
-        "/agent" => vec![
-            A::required("名称", K::Text),
-            entity("角色", E::Role).optional(),
-            entity("模型", E::Model).optional(),
-            path("工作区", true).optional(),
-        ],
+        "/agent" => return crate::state::agent_commands::syntax(),
         "/model" => {
             return S {
                 routes: vec![

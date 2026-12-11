@@ -20,7 +20,7 @@ struct ModelBudget {
     #[input]
     slots: Rc<RefCell<BTreeMap<String, Arc<tokio::sync::Semaphore>>>>,
     #[input]
-    limit: usize,
+    limit: Option<usize>,
 }
 #[component_interface(namespace = "agent", name = "model_budget", version = 2)]
 impl ModelBudget {
@@ -33,15 +33,16 @@ impl ModelBudget {
         if alias.is_empty() || alias.len() > 256 {
             return Err(foreign("无效模型配额身份"));
         }
+        let Some(limit) = self.limit else {
+            return Ok(TypedEffect::read(Ok(())));
+        };
         let observer =
             super::model::ModelObserverClient::new(observer.object, context)?;
         let semaphore = self
             .slots
             .borrow_mut()
             .entry(alias)
-            .or_insert_with(|| {
-                Arc::new(tokio::sync::Semaphore::new(self.limit))
-            })
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(limit)))
             .clone();
         let permit = tokio::select! {
             biased;
@@ -65,7 +66,10 @@ impl ModelBudget {
 /// 安装应用级每模型 limit 槽，供生成、摘要与独立客户端共同使用
 ///
 /// 许可归短调用作用域，排队可取消；装配错误为 Protocol，不发起模型请求
-pub async fn install(application: &Application, limit: usize) -> Result<()> {
+pub async fn install(
+    application: &Application,
+    limit: Option<usize>,
+) -> Result<()> {
     let slots = Rc::new(RefCell::new(BTreeMap::new()));
     application
         .install::<ModelBudget>(ModelBudgetInputs { slots, limit })

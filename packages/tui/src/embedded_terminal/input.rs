@@ -148,3 +148,34 @@ pub(super) fn mouse(
         y as u8 + 33,
     ])
 }
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn any_motion_preserves_every_position_and_modifier() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        parser.process(b"\x1b[?1003h\x1b[?1006h");
+        for x in 0..80 {
+            let event = MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: x,
+                row: 3,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert_eq!(
+                mouse(event, x, 3, parser.screen()).unwrap(),
+                format!("\x1b[<35;{};4M", x + 1).into_bytes()
+            );
+        }
+        parser.process(b"\x1b[?1003l\x1b[?1002h");
+        let event = MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(mouse(event, 1, 1, parser.screen()).is_none());
+    }
+}

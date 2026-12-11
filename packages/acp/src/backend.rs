@@ -31,7 +31,7 @@ impl execution::AgentProvider for Backend {
             let loaded = crate::loader::Loaded::open(&app, &module).await?;
             let result =
                 execute(&app, &config, &loaded, context, input, observer).await;
-            result.and(loaded.close().await)
+            loaded.close().await.and(result)
         })
     }
 }
@@ -62,11 +62,11 @@ async fn execute(
             .map_err(foreign)
             .and_then(|result| result);
         let closed = scope.close().await.map_err(foreign);
-        result.and(closed)
+        closed.and(result)
     }
     .await;
     let closed = endpoint.close().await;
-    result.and(closed)
+    closed.and(result)
 }
 
 fn public_input(

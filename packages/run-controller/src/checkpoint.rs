@@ -284,6 +284,7 @@ impl Engine {
             | Command::Pause { .. }
             | Command::UnloadTool { .. }
             | Command::SetAgentEnabled { enabled: false, .. } => true,
+            Command::RestartAgent { .. } | Command::DestroyAgent { .. } => true,
             Command::Answer { answer, .. } => answer != "allow",
             Command::UpdateRole(role) => {
                 self.snapshot.roles.get(&role.name).is_some_and(|old| {

@@ -5,6 +5,243 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 
 #[tokio::test]
+async fn mouse_motion_flood_bypasses_native_queue_but_preserves_provider() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::mount().await;
+            let mut queue = InputDispatch::default();
+            let moved = InputAction::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 5,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            });
+            // 先刷新服务图，后续只读检查沿当前发现快照。
+            fixture.desktop.dispatch(InputAction::State).await.unwrap();
+            for _ in 0..1536 {
+                assert!(!crate::enqueue_input(
+                    &mut queue,
+                    &fixture.desktop,
+                    moved.clone(),
+                ));
+            }
+            assert!(queue.is_empty());
+            let probe = Rc::new(Probe::default());
+            let (clock, ticks) = watch::channel(0u64);
+            probe.clock.replace(Some(ticks));
+            probe.deadline.set(1);
+            replace_input(&fixture, probe.clone()).await;
+            queue.enqueue(&fixture.desktop, moved.clone()).unwrap();
+            tokio::select! {
+                biased;
+                _ = queue.next() => panic!("provider completed early"),
+                _ = probe.entered.notified() => {},
+            }
+            for _ in 1..256 {
+                queue.enqueue(&fixture.desktop, moved.clone()).unwrap();
+            }
+            let error = queue.enqueue(&fixture.desktop, moved).unwrap_err();
+            assert!(matches!(error, Error::InvalidTransition(_)));
+            let state = fixture.desktop.state();
+            let before = state.borrow().notification_messages().len();
+            let failure_revision =
+                state.borrow().failure_notification_revision();
+            for _ in 0..32 {
+                queue.rejected(&fixture.desktop, &error);
+            }
+            assert_eq!(
+                state.borrow().failure_notification_revision(),
+                failure_revision
+            );
+            assert_eq!(
+                state.borrow().notification_messages().len(),
+                before + 1
+            );
+            assert!(
+                state
+                    .borrow()
+                    .notification_messages()
+                    .back()
+                    .unwrap()
+                    .message
+                    .contains("32")
+            );
+            clock.send(1).unwrap();
+            queue.next().await.result.unwrap();
+            queue.progressed(&fixture.desktop);
+            assert!(
+                !state
+                    .borrow()
+                    .notification_messages()
+                    .back()
+                    .unwrap()
+                    .message
+                    .contains("已恢复")
+            );
+            // 半容量以内才结束本轮过载，恢复继续更新原来的记录。
+            for _ in 0..127 {
+                queue.next().await.result.unwrap();
+                queue.progressed(&fixture.desktop);
+            }
+            assert_eq!(
+                state.borrow().notification_messages().len(),
+                before + 1
+            );
+            assert!(
+                state
+                    .borrow()
+                    .notification_messages()
+                    .back()
+                    .unwrap()
+                    .message
+                    .contains("已恢复")
+            );
+            assert_eq!(
+                state.borrow().notification_messages().back().unwrap().level,
+                crate::notifications::Level::Info
+            );
+            queue.clear();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn overload_does_not_consume_an_independent_provider_failure() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::mount().await;
+            let probe = Rc::new(Probe::default());
+            let (clock, ticks) = watch::channel(0u64);
+            probe.clock.replace(Some(ticks));
+            probe.deadline.set(1);
+            probe.failure.set(3);
+            replace_input(&fixture, probe.clone()).await;
+            let mut queue = InputDispatch::default();
+            queue
+                .enqueue(&fixture.desktop, InputAction::Notice("head".into()))
+                .unwrap();
+            tokio::select! {
+                biased;
+                _ = queue.next() => panic!("队首须等待人工时钟"),
+                _ = probe.entered.notified() => {},
+            }
+            for _ in 1..256 {
+                queue
+                    .enqueue(
+                        &fixture.desktop,
+                        InputAction::Notice("tail".into()),
+                    )
+                    .unwrap();
+            }
+            let state = fixture.desktop.state();
+            let before = state.borrow().notification_messages().len();
+            let error = queue
+                .enqueue(
+                    &fixture.desktop,
+                    InputAction::Notice("rejected".into()),
+                )
+                .unwrap_err();
+            queue.rejected(&fixture.desktop, &error);
+            clock.send(1).unwrap();
+            assert!(queue.next().await.result.is_err());
+            {
+                let state = state.borrow();
+                assert_eq!(state.notification_messages().len(), before + 2);
+                assert!(
+                    state
+                        .notification_messages()
+                        .back()
+                        .unwrap()
+                        .message
+                        .contains("probe input failed")
+                );
+            }
+            queue.clear();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn dispatch_failure_consumes_the_existing_notification_revision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::mount().await;
+            fixture.desktop.dispatch(InputAction::State).await.unwrap();
+            let state = fixture.desktop.state();
+            let before = state.borrow().failure_notification_revision();
+            let messages = state.borrow().notification_messages().len();
+            let mut queue = InputDispatch::default();
+            queue
+                .enqueue(
+                    &fixture.desktop,
+                    InputAction::Invoke {
+                        action: "ui.input.missing-test-action".into(),
+                        args: serde_json::Value::Null,
+                    },
+                )
+                .unwrap();
+            assert!(queue.next().await.result.is_err());
+            assert_eq!(
+                state.borrow().failure_notification_revision(),
+                before + 1
+            );
+            assert_eq!(
+                state.borrow().notification_messages().len(),
+                messages + 1
+            );
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn pending_key_is_a_motion_routing_barrier_with_terminal_enabled() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::mount().await;
+            fixture
+                .desktop
+                .configure_terminal(crate::embedded_terminal::Settings {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            fixture.desktop.dispatch(InputAction::State).await.unwrap();
+            let mut queue = InputDispatch::default();
+            let moved = InputAction::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 5,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            });
+            queue.enqueue(&fixture.desktop, moved.clone()).unwrap();
+            assert!(queue.is_empty());
+            queue
+                .enqueue(
+                    &fixture.desktop,
+                    InputAction::Key(KeyEvent::new(
+                        KeyCode::Char('t'),
+                        KeyModifiers::ALT,
+                    )),
+                )
+                .unwrap();
+            for _ in 0..1536 {
+                queue.enqueue(&fixture.desktop, moved.clone()).unwrap();
+            }
+            // 第二项尚未执行，不能依据当前输入窗口消除移动。
+            assert_eq!(queue.len(), 2);
+            queue.clear();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn pending_prepare_queued_wheel_resize_preserves_latest_reader() {
     use composition_host::compute::ComputePool;
     use crossterm::event::{MouseEvent, MouseEventKind};

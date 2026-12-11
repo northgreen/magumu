@@ -138,6 +138,19 @@ python3 packages/app/tests/pty_smoke.py
 将屏幕目标与 Journal 的 Run、会话和回环 HTTP 正文逐项关联，同时检查草稿
 回切与额外编辑分屏。
 
+输入过载回归通过真实 PTY 注入大量鼠标移动，并穿插键盘、粘贴、点击、拖动和
+滚轮；内嵌终端模式另核对 =AnyMotion= 的实际接收：
+
+#+begin_src sh
+python3 packages/tui/tests/pty_input_overload.py \
+  --binary target/debug/magumu
+python3 packages/tui/tests/pty_input_overload.py \
+  --binary target/debug/magumu --any-motion
+#+end_src
+
+Agent 管理使用 =python3 packages/app/tests/pty_agent_lifecycle.py= 核对命令补全、
+收信执行、启停排空、重启、新会话和销毁后的活动目录及历史状态。
+
 网络记录的完整应用回归使用：
 
 #+begin_src sh

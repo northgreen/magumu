@@ -7,6 +7,8 @@ use crate::editor::Editor;
 use magumu_session_api::*;
 use std::collections::BTreeMap;
 
+#[path = "agent_commands.rs"]
+pub(crate) mod agent_commands;
 #[path = "sidebar.rs"]
 pub(crate) mod sidebar;
 #[path = "task_controls.rs"]
@@ -883,8 +885,11 @@ impl Ui {
         for agent in agents {
             self.ensure_agent_buffers(agent);
         }
+        self.reconcile_agent_removal(focused);
         for agent in unread {
-            self.increment_unread(agent);
+            if self.snapshot.agents.contains_key(&agent) {
+                self.increment_unread(agent);
+            }
         }
         self.selected_agent = self
             .selected_agent
@@ -1051,8 +1056,8 @@ impl Ui {
             self.command_quit()?;
             return Ok(None);
         }
-        if let Some(command) = self.command_agent(name, &tokens)? {
-            return self.with_user_attachments(command).map(Some);
+        if name == "/agent" {
+            return self.agent_command(&text, &tokens);
         }
         if let Some(command) = self.command_tasks(name, &text, &tokens)? {
             return self.with_user_attachments(command).map(Some);
@@ -1418,49 +1423,6 @@ impl Ui {
     fn command_quit(&mut self) -> Result<()> {
         crate::actions::execute(self, "ui.quit", &serde_json::Value::Null)?;
         Ok(())
-    }
-    /// 解析普通 agent 创建参数并采用冻结默认角色
-    fn command_agent(
-        &mut self,
-        name: &str,
-        tokens: &[Token],
-    ) -> Result<Option<Command>> {
-        if name != "/agent" {
-            return Ok(None);
-        }
-        let mut words = tokens.iter().skip(1).map(|t| t.value.as_str());
-        let agent_name = words
-            .next()
-            .ok_or_else(|| {
-                Error::InvalidArguments(
-                    "缺少 agent 名称，请按 /agent <名称> <角色> 格式输入"
-                        .into(),
-                )
-            })?
-            .into();
-        let role = words
-            .next()
-            .map(str::to_owned)
-            .or_else(|| self.default_role.clone())
-            .or_else(|| self.snapshot.roles.keys().next().cloned())
-            .ok_or_else(|| {
-                Error::InvalidArguments(
-                    "缺少角色参数且无可用默认角色，请按 /agent <名称> <角色> 格式输入"
-                        .into(),
-                )
-            })?;
-        let model = words.next().map(str::to_owned).unwrap_or_default();
-        let workspace = words
-            .next()
-            .map(std::path::PathBuf::from)
-            .or_else(|| self.agent().map(|a| a.workspace.clone()))
-            .unwrap_or(std::env::current_dir()?);
-        Ok(Some(Command::CreateAgent {
-            name: agent_name,
-            role,
-            model,
-            workspace,
-        }))
     }
     /// 解析任务分配、修订流转、交接与返工命令
     fn command_tasks(

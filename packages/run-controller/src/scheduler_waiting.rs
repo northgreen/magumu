@@ -28,7 +28,11 @@ impl Engine {
                 && other.model == agent.model
                 && other.backend == agent.backend
         });
-        if active.count() >= self.config.max_per_model {
+        if self
+            .config
+            .max_per_model
+            .is_some_and(|limit| active.count() >= limit)
+        {
             return Some(SchedulingWait::ModelCapacity);
         }
         self.workspace_blocker(agent)

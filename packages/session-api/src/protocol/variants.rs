@@ -101,7 +101,7 @@ records [
 ]);
 identity_field!(FileFailure);
 identity_field!(crate::ComputeError);
-wire_enum!(command, Command, "agent.command", version = 11,
+wire_enum!(command, Command, "agent.command", version = 12,
 units [], tuples [Collaborate(action: crate::collaboration::Action),
     CreateIndependentAgent(request: crate::agent_creation::CreateAgentRequest),
     RegisterProvider(provider: Box<ProviderConfig>),
@@ -138,6 +138,7 @@ records [
     StopCurrent { agent: Id, force: bool },
     SetSupervisor { agent: Id, enabled: bool },
     CreateWorkspace { root: PathBuf, destination: PathBuf },
+    RestartAgent { agent: Id }, DestroyAgent { agent: Id },
     SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
     CreateAgent { name: String, role: String, model: String,
         workspace: PathBuf },

@@ -28,6 +28,7 @@ pub fn mail_context(mail: &[Mail], agent: Id, run: Option<(Id, Id)>) -> String {
     mail.iter()
         .filter(|message| message.to == agent)
         .filter(|message| match message.delivery {
+            MailDelivery::RecipientDestroyed => false,
             MailDelivery::Historical => historical.contains(&message.id),
             MailDelivery::Pending => true,
             MailDelivery::Queued { execution } => {

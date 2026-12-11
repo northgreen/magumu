@@ -5,6 +5,9 @@ use crate::*;
 impl Engine {
     /// 空闲收件人获得一个调度项；同一待发轮次合并后来邮件。
     pub(crate) fn queue_mail(&mut self, agent: Id) -> bool {
+        if self.snapshot.agent_lifecycle.contains_key(&agent) {
+            return false;
+        }
         if self.active_input_run(agent).is_some() {
             return false;
         }
@@ -134,6 +137,9 @@ pub(crate) fn recover_mail(snapshot: &mut Snapshot) {
 pub(crate) fn validate_mail(snapshot: &Snapshot) -> Result<()> {
     for mail in &snapshot.mail {
         let valid = match mail.delivery {
+            MailDelivery::RecipientDestroyed => {
+                snapshot.retired_agents.contains_key(&mail.to)
+            }
             MailDelivery::Historical => true,
             MailDelivery::Pending => snapshot.agents.contains_key(&mail.to),
             MailDelivery::Queued { execution } => snapshot

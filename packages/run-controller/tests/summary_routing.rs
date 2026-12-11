@@ -485,7 +485,7 @@ async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
             }))
             .unwrap();
             let (app, models) = managed_models(&[provider]).await;
-            components::model_budget::install(&app, 4).await.unwrap();
+            components::model_budget::install(&app, Some(4)).await.unwrap();
             let model = &models["responses/local"];
             let (tx, mut rx) = tokio::sync::mpsc::channel(8);
             model

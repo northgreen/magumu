@@ -416,6 +416,15 @@ impl Engine {
     /// 读取当前 Run 的实时主体；分派与通用执行共用这份冻结副本。
     fn current_authority(&self, run: Id) -> Result<(Agent, Execution, Role)> {
         let r = self.run_of(run)?.clone();
+        if self.snapshot.retired_agents.contains_key(&r.agent)
+            || self
+                .snapshot
+                .agent_lifecycle
+                .keys()
+                .any(|agent| self.lifecycle_owns_agent(*agent, r.agent))
+        {
+            return Err(Error::Cancelled);
+        }
         let a = self
             .snapshot
             .subject(r.agent)

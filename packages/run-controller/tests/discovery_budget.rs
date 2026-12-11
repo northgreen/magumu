@@ -62,7 +62,9 @@ async fn scenario() {
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     let models =
         components::providers::install(&app, std::slice::from_ref(&provider))
             .await

@@ -17,13 +17,15 @@ use serde::{Deserialize, Serialize};
     PortableValue,
 )]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[component_value(name = "agent.mail_delivery", version = 1)]
+#[component_value(name = "agent.mail_delivery", version = 2)]
 pub enum MailDelivery {
     /// 旧存档中的邮件，仅保留历史展示，恢复时沿用此状态。
     #[default]
     Historical,
     /// 已保存，等待活动 Run 的下一次请求或空闲调度。
     Pending,
+    /// 接收者已经销毁，邮件保留为终态记录。
+    RecipientDestroyed,
     /// 已关联接收方的调度项。
     Queued {
         /// 处理邮件的执行轮次。

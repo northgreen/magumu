@@ -84,6 +84,70 @@ fn generate(
 }
 
 #[tokio::test]
+async fn default_model_budget_allows_more_than_four_concurrent_requests() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let application = Application::new();
+                application.start().await.unwrap();
+                let probe = QuotaProbe::default();
+                let implementation = probe.clone();
+                application
+                    .provide(
+                        components::model::contract("shared"),
+                        move |owner, executor| {
+                            let implementation = implementation.clone();
+                            Box::pin(async move {
+                                implementation.export(owner, &executor)
+                            })
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let config = AgentSettings::demo();
+                assert_eq!(config.max_per_model, None);
+                let client = start_in_application(
+                    application.clone(),
+                    config,
+                    BTreeMap::from([(
+                        "shared".into(),
+                        Rc::new(DemoModel) as Rc<dyn Model>,
+                    )]),
+                    Tools::in_application(application.clone()),
+                    Journal::memory(),
+                    Snapshot::default(),
+                )
+                .unwrap()
+                .client;
+                client.snapshot().await.unwrap();
+                let mut requests = Vec::new();
+                for count in 1..=6 {
+                    let model = components::model::client(
+                        application.clone(),
+                        "shared",
+                    );
+                    requests.push(generate(model, CancellationToken::new()));
+                    while probe.entered.get() < count {
+                        probe.signal.notified().await;
+                    }
+                }
+                assert_eq!(probe.active.get(), 6);
+                assert_eq!(probe.peak.get(), 6);
+                probe.release.cancel();
+                for request in requests {
+                    request.await.unwrap().unwrap();
+                }
+                assert_eq!(probe.active.get(), 0);
+                client.shutdown().await.unwrap();
+                application.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -104,7 +168,7 @@ async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
                 .await
                 .unwrap();
             let mut config = AgentSettings::demo();
-            config.max_per_model = 1;
+            config.max_per_model = Some(1);
             let models = BTreeMap::from([(
                 "shared".into(),
                 Rc::new(DemoModel) as Rc<dyn Model>,

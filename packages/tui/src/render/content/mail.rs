@@ -137,6 +137,7 @@ fn message_blocks(ui: &Ui, agent: Id, mail: &Mail) -> Vec<NativeBlock> {
         ui.snapshot
             .agents
             .get(&id)
+            .or_else(|| ui.snapshot.retired_agents.get(&id))
             .map_or_else(|| format!("agent #{id}"), |agent| agent.name.clone())
     };
     let heading = if mail.from == agent {
@@ -201,6 +202,7 @@ fn delivery_label(ui: &Ui, mail: &Mail) -> String {
     match mail.delivery {
         MailDelivery::Historical => "历史消息 · 交付记录缺失".into(),
         MailDelivery::Pending => "待交付".into(),
+        MailDelivery::RecipientDestroyed => "尚未交付 · 接收方已销毁".into(),
         MailDelivery::Queued { execution } => {
             if let Some(record) = ui.snapshot.execution(execution)
                 && record.state.terminal()

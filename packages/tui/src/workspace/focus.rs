@@ -56,8 +56,21 @@ impl Ui {
             }
             _ => {}
         }
-        if let Some(agent) = buffer.agent {
+        if let Some(agent) = buffer
+            .agent
+            .filter(|agent| self.snapshot.agents.contains_key(agent))
+        {
             self.window_agents.insert(id, agent);
+        }
+        let retired = buffer
+            .agent
+            .is_some_and(|agent| !self.snapshot.agents.contains_key(&agent));
+        if retired {
+            self.window_agents.remove(&id);
+            self.notify(
+                crate::notifications::Level::Info,
+                "Agent 已销毁，当前内容和草稿以只读方式保留",
+            );
         }
         if let Some(agent) = self.focused_agent()
             && let Some(index) =
@@ -117,7 +130,8 @@ impl Ui {
                     .window(window)
                     .and_then(|w| self.desktop.buffer(w.buffer))
                     .and_then(|b| b.content.agent)
-                    .or_else(|| self.window_agents.get(&window).copied());
+                    .or_else(|| self.window_agents.get(&window).copied())
+                    .filter(|id| self.snapshot.agents.contains_key(id));
                 if let Some(agent) = agent {
                     self.ensure_agent_buffers(agent);
                     self.agent_buffers[&agent].conversation
@@ -368,6 +382,7 @@ impl Ui {
             .desktop
             .buffer(buffer)
             .and_then(|buffer| buffer.content.agent)
+            .filter(|id| self.snapshot.agents.contains_key(id))
         {
             self.window_agents.insert(window, agent);
         }

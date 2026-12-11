@@ -171,7 +171,9 @@ pub(super) async fn check_attempts(
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
-    components::model_budget::install(&app, 4).await.unwrap();
+    components::model_budget::install(&app, Some(4))
+        .await
+        .unwrap();
     let mut config = provider(format!("http://{address}/test"));
     config.retry.max_attempts = default;
     config.retry.rules = rules.into_iter().map(rule).collect();

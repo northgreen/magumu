@@ -270,6 +270,8 @@ impl Worker {
     /// 一次性入口防止依赖重新激活导致请求重放；Scope包住本次Run的全部派生资源
     async fn execute_scoped(self) -> Result<()> {
         let application = self.client.application();
+        let cleanup_client = self.client.clone();
+        let run = self.run;
         let scope = application
             .scope(format!("run:{}:task:{}", self.run, self.task), vec![])
             .await
@@ -309,7 +311,16 @@ impl Worker {
             .close()
             .await
             .map_err(|error| Error::Protocol(error.to_string()));
-        result.and(cleanup)
+        if let Err(error) = &cleanup {
+            let _ = cleanup_client
+                .tx
+                .send(Input::Worker(WorkerEvent::CleanupFailed {
+                    run,
+                    error: error.clone(),
+                }))
+                .await;
+        }
+        cleanup.and(result)
     }
     /// 单个候选的取消只结束本次摘要调用，不取消整个Run或后续候选。
     async fn compress_candidate(

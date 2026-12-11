@@ -309,6 +309,10 @@ pub struct CacheUsage {
     pub wrapped_partitions: usize,
 }
 struct DesktopServices {
+    native_providers: (
+        Option<composition_core::BindingId>,
+        Option<composition_core::BindingId>,
+    ),
     discovery: tokio::sync::watch::Receiver<u64>,
     refresh_pending: bool,
     retiring: Vec<Scope>,
@@ -687,6 +691,13 @@ impl DesktopSession {
             super::control::ControlClient::new(control, scope.context())
                 .map_err(bridge)?;
         let btw = super::btw_views::Views::new(&state.borrow().snapshot);
+        let native_providers = (
+            application.provider(INPUT).await.map_err(bridge)?,
+            application
+                .provider(super::control::INTERFACE)
+                .await
+                .map_err(bridge)?,
+        );
         Ok(Self {
             btw: Rc::new(RefCell::new(btw)),
             btw_commands: Rc::new(tokio::sync::Mutex::new(())),
@@ -695,6 +706,7 @@ impl DesktopSession {
             changed,
             state,
             services: Rc::new(RefCell::new(DesktopServices {
+                native_providers,
                 discovery,
                 refresh_pending: false,
                 retiring: Vec::new(),
@@ -970,16 +982,18 @@ impl DesktopSession {
         )
         .map_err(bridge)?;
         // 先释放共享表的借用，再替换；所有Session克隆共用此状态。
-        let (discovery, mut retiring, previous) = {
+        let (discovery, mut retiring, previous, native_providers) = {
             let services = self.services.borrow();
             (
                 services.discovery.clone(),
                 services.retiring.clone(),
                 services.scope.clone(),
+                services.native_providers,
             )
         };
         retiring.push(previous);
         self.services.replace(DesktopServices {
+            native_providers,
             discovery,
             refresh_pending: true,
             retiring,
@@ -1095,6 +1109,20 @@ impl DesktopSession {
         &self,
     ) -> tokio::sync::watch::Receiver<u64> {
         self.state.borrow().viewport_changes.subscribe()
+    }
+    /// 原生输入图稳定时，识别没有接收者的无按键移动。
+    pub(crate) fn ignores_mouse_motion(&self, route_stable: bool) -> bool {
+        let services = self.services.borrow();
+        if services.refresh_pending
+            || !matches!(services.discovery.has_changed(), Ok(false))
+            || services.providers != services.native_providers
+        {
+            return false;
+        }
+        let state = self.state.borrow();
+        state.embedded_terminal.client.is_none()
+            || (route_stable
+                && crate::embedded_terminal::focused(&state).is_none())
     }
     pub(crate) fn wheel_viewport_only(&self, x: u16, y: u16) -> bool {
         self.state.borrow().wheel_viewport_only(x, y)

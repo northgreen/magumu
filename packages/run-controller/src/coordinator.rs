@@ -457,7 +457,13 @@ pub(crate) struct Control {
     /// 当前请求实际投影中的知识版本；随Run释放，不写入业务Snapshot。
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
+/// 生命周期命令名称及持久化确认的回复通道。
+type LifecycleWaiter = (&'static str, oneshot::Sender<Result<Id>>);
+
 pub(crate) struct Engine {
+    /// 当前运行环境中由真实 Scope.close 报告的失败，按 Run 保留。
+    pub cleanup_failures: BTreeMap<Id, Error>,
+    pub lifecycle_waiters: BTreeMap<Id, Vec<LifecycleWaiter>>,
     /// 启动时解析的宿主指令准备能力，存在时后续准备必须成功。
     pub instructions_required: bool,
     pub instruction_releases: std::collections::BTreeSet<Id>,
@@ -747,14 +753,18 @@ fn prepare_snapshot(
     for (agent, grant) in &snapshot.created_agents {
         grant.ceiling.validate()?;
         if grant.creator >= *agent
-            || !snapshot.agents.contains_key(&grant.creator)
+            || snapshot.subject(grant.creator).is_none()
             || !snapshot.agents.contains_key(agent)
             || snapshot.execution(grant.source_execution).is_none()
         {
             return Err(Error::Configuration("创建授权来源缺失".into()));
         }
     }
-    for agent in snapshot.agents.values() {
+    for agent in snapshot
+        .agents
+        .values()
+        .chain(snapshot.retired_agents.values())
+    {
         if !snapshot.roles.contains_key(&agent.role)
             || !snapshot.sessions.contains_key(&agent.session)
         {
@@ -922,6 +932,8 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
             &snapshot.agents,
         )?,
         auto_grants: BTreeMap::new(),
+        lifecycle_waiters: BTreeMap::new(),
+        cleanup_failures: BTreeMap::new(),
         waiting_approvals: BTreeMap::new(),
         writer: None,
         writer_task: None,
@@ -1204,6 +1216,34 @@ async fn finish_startup(
     if let Some(error) = engine.storage_error.clone() {
         return Err(error);
     }
+    let closing = engine
+        .snapshot
+        .agent_lifecycle
+        .keys()
+        .copied()
+        .collect::<Vec<_>>();
+    let cleanup_faulted = if closing.is_empty() {
+        false
+    } else {
+        application
+            .runtime()
+            .status()
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?
+            .fibers
+            .iter()
+            .any(|fiber| fiber.failed_effect.is_some())
+    };
+    for agent in closing {
+        let lifecycle =
+            engine.snapshot.agent_lifecycle.get_mut(&agent).unwrap();
+        if lifecycle.stage == AgentLifecycleStage::Execution && !cleanup_faulted
+        {
+            // 新宿主的执行环境已重建，旧 Run 错误保留在历史记录中。
+            lifecycle.error = None;
+        }
+        engine.quiesce_agent(agent)?;
+    }
     engine.prepare_restored_instructions().await?;
     crate::components::inspection::install(application, engine.client.clone())
         .await?;
@@ -1332,6 +1372,25 @@ async fn handle_command(
     command: Command,
     reply: oneshot::Sender<Result<Id>>,
 ) {
+    if !engine.stopping
+        && engine.admits(&command)
+        && let Some((agent, operation)) = Engine::lifecycle_command(&command)
+    {
+        let kind = command.kind();
+        match engine.begin_agent_lifecycle(agent, operation) {
+            Ok(true) => {
+                engine
+                    .lifecycle_waiters
+                    .entry(agent)
+                    .or_default()
+                    .push((kind, reply));
+            }
+            result => {
+                engine.confirm_command(kind, reply, result.map(|_| agent))
+            }
+        }
+        return;
+    }
     let kind = command.kind();
     let result = if engine.stopping {
         Err(Error::Interrupted)
@@ -1493,6 +1552,7 @@ async fn settle_actor(
     engine: &mut Engine,
     application: &Application,
 ) -> Option<ActorCompletion> {
+    engine.settle_agent_lifecycles().await;
     engine.prepare_worker_authorizations().await;
     engine.persist();
     if engine.commits.is_empty()
@@ -1770,6 +1830,7 @@ impl Engine {
 
     /// 解析 Agent 记录；Agent 已消失同样意味着调用已失效。
     pub(crate) fn agent_of(&self, agent: Id) -> Result<&Agent> {
+        self.ensure_agent_available(agent)?;
         self.snapshot.agents.get(&agent).ok_or(Error::Cancelled)
     }
 
@@ -1808,6 +1869,7 @@ impl Engine {
         self.assign(task, agent);
     }
     pub(crate) fn check_agent(&self, agent: Id, task: Id) -> Result<()> {
+        self.ensure_agent_available(agent)?;
         let a = self
             .snapshot
             .agents

@@ -146,7 +146,7 @@ async fn scenario(count: usize, text: String) {
     let mut config = AgentSettings::demo();
     config.context_limit = 1_000_000;
     config.max_agents = count;
-    config.max_per_model = count;
+    config.max_per_model = Some(count);
     // 夹具只写短Journal；保持全局磁盘准入，逐任务申请按实际规模设置。
     config.resources.task_disk_bytes =
         std::num::NonZeroU64::new(1 << 20).unwrap();

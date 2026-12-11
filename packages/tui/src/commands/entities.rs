@@ -153,10 +153,14 @@ pub(crate) fn refresh(ui: &mut Ui) {
     pane.completion.source_key = Some(key);
 }
 fn agents(ui: &Ui, command: &str, prefix: &str, values: &mut Vec<Value>) {
+    let retired = ui.pane_ref().is_some_and(|pane| {
+        crate::state::agent_commands::includes_retired(&pane.editor.text)
+    });
     for agent in ui
         .snapshot
         .agents
         .values()
+        .chain(ui.snapshot.retired_agents.values().filter(|_| retired))
         .filter(|agent| agent.id.to_string().starts_with(prefix))
         .filter(|agent| match command {
             "/start" => !agent.enabled,

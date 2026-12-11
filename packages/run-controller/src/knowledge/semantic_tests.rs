@@ -318,7 +318,7 @@ async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
     .unwrap();
     let application = Application::new();
     application.start().await.unwrap();
-    crate::components::model_budget::install(&application, 1)
+    crate::components::model_budget::install(&application, Some(1))
         .await
         .unwrap();
     let provider: ProviderConfig = serde_json::from_value(serde_json::json!({

@@ -117,7 +117,7 @@ wire_struct!(interaction, Interaction, "agent.interaction", {
     answer: Option<String>, expired: bool,
 });
 identity_field!(MailDelivery, SchedulingWait);
-wire_struct!(mail, Mail, "agent.mail", version = 2, {
+wire_struct!(mail, Mail, "agent.mail", version = 3, {
     delivery: MailDelivery,
     id: Id, from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>,
         text: String,
@@ -149,7 +149,10 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 4, {
     max_steps: Option<usize>,
 });
 identity_field!(TaskMetadata, TaskSplitNode, TaskExit);
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 8, {
+identity_field!(AgentLifecycle, AgentLifecycleOperation, AgentLifecycleStage);
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 10, {
+    agent_lifecycle: BTreeMap<Id, AgentLifecycle>,
+    retired_agents: BTreeMap<Id, Agent>,
     scheduling: BTreeMap<Id, SchedulingWait>,
     created_agents: BTreeMap<Id, crate::agent_creation::CreatedAgentGrant>,
     dedicated_roles: Vec<crate::agent_creation::DedicatedRole>,

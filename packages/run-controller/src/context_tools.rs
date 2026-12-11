@@ -52,6 +52,7 @@ impl crate::coordinator::Engine {
         tool: ContextTool,
         arguments: Value,
     ) -> Result<Authorization> {
+        self.ensure_agent_available(id)?;
         if self.stopping {
             return Err(Error::Interrupted);
         }

@@ -141,6 +141,8 @@ pub(crate) fn fixture(
         )
         .unwrap(),
         auto_grants: BTreeMap::new(),
+        lifecycle_waiters: BTreeMap::new(),
+        cleanup_failures: BTreeMap::new(),
         waiting_approvals: BTreeMap::new(),
         writer: None,
         writer_task: None,

@@ -69,7 +69,9 @@ async fn exercise(failures: u32, mode: u8, cancel: bool) {
     let app = Application::new();
     app.start().await.unwrap();
     components::adapter::install_builtin(&app).await.unwrap();
-    components::model_budget::install(&app, 1).await.unwrap();
+    components::model_budget::install(&app, Some(1))
+        .await
+        .unwrap();
     let mut config = provider(format!("http://{address}/retry"));
     let retry = match mode {
         0 => json!({"max_attempts": null}),

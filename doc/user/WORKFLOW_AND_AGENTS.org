@@ -117,9 +117,21 @@ Magumu 支持同时运行多个不同角色和工作区的 Agent，实现编码�
 :CUSTOM_ID: 创建与切换-agent
 :END:
 
-使用 =/agent= 命令创建独立 Agent，完整位置参数语法为：
+使用 =/agent= 管理独立 Agent。直接输入 =/agent= 或 =/agent list= 查看列表，
+使用 =show= 查看身份与执行状态，使用 =switch= 同步切换会话和输入目标：
 
 #+begin_src text
+/agent list
+/agent show 2
+/agent switch 2
+#+end_src
+
+=/agent show ID [页码]= 提供身份、关闭进度及有界历史预览，较早运行按页查看。
+
+创建使用 =create= 子命令，也支持省略 =create= 的位置参数写法：
+
+#+begin_src text
+/agent create 名称 [角色] [模型] [工作区]
 /agent 名称 [角色] [模型] [工作区]
 #+end_src
 
@@ -141,9 +153,20 @@ Magumu 支持同时运行多个不同角色和工作区的 Agent，实现编码�
 
 | 命令 | 用途 | 示例 |
 |------+------+------|
-| =/stop agentID= | 停用指定 Agent 并取消其正在运行的任务 | =/stop 2= |
-| =/start agentID= | 重新启用已停用的 Agent 使其可接收输入 | =/start 2= |
+| =/agent stop ID= | 停止准入并取消、排空当前执行 | =/agent stop 2= |
+| =/agent start ID= | 启用已停止的 Agent | =/agent start 2= |
+| =/agent restart ID= | 排空执行后重新启用，保留身份与会话 | =/agent restart 2= |
+| =/agent clear ID= | 空闲时开启新会话，旧会话归档 | =/agent clear 2= |
+| =/agent destroy ID= | 排空后从活动列表移除，保留历史与工作区 | =/agent destroy 2= |
 | =/role 配置.json= | 为当前 Agent 加载或更新角色配置 | =/role ./roles/reviewer.json= |
+
+=/start ID= 和 =/stop ID= 也可调用同一套启停操作。关闭期间可通过
+=/agent show ID= 查看进度，新的生成、分配和投递会获得明确的状态冲突反馈。
+停止和重启会取消原执行，重新启用后接收新工作。销毁时，尚未开始的显式任务
+退回待分配，执行中的工作取消并保留已有结果；未交付邮件标记接收方已销毁。
+会话、运行结果和邮件继续留存，工作区目录与用户文件保留原样。
+已销毁 Agent 的历史窗口保留只读内容，输入窗口转向活动 Agent 或启动草稿。
+具体清理失败会保留原错误；需要重建运行环境的资源故障，在重启程序后继续收尾。
 
 *** 清理会话与跨 Agent 发消息
 :PROPERTIES:
@@ -154,12 +177,15 @@ Magumu 支持同时运行多个不同角色和工作区的 Agent，实现编码�
   当当前 Agent 处于空闲状态，且活动轮次、待发队列与任务队列均已清空时，执行 =/clear= 会切换到全新的会话（Session）。
   切换后，Agent 身份、角色、模型、思考等级、权限、长期项目知识以及**当前输入框草稿和附件**都会完整保留；旧会话的原文、工具结果及记录依然归档留存供查询。若 Agent 尚有未排空的执行或任务，=/clear= 会返回状态冲突提示。
 
-- *跨 Agent 通信（=/send=）*：
-  使用 =/send agentID 消息文本= 向另一个 Agent 发信，适合补充发现、询问进度或请对方检查结果：
+- *跨 Agent 通信（=/agent send=）*：
+  使用 =/agent send ID 消息文本= 向另一个 Agent 发信。发送方取提交时输入框
+  所属的 Agent，正文原样保留，适合补充发现、询问进度或请对方检查结果：
 
   #+begin_src text
-  /send 3 请复核 packages/agent/src 下的权限相关改动
+  /agent send 3 请复核 packages/agent/src 下的权限相关改动
   #+end_src
+
+  =/send ID 消息文本= 使用同一条邮件投递链。发送结果可在“邮件”页签查看。
 
 *** 收信、执行与回复
 :PROPERTIES:

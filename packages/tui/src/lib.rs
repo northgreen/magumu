@@ -242,21 +242,23 @@ where
                         needs_prepare |= changed;
                     }
                     completion = dispatching.next(), if !dispatching.is_empty() => {
+                        dispatching.progressed(&ui);
                         quit_requested = false;
-                        match completion.result {
-                            Ok(response) => {
-                                quitting = response.quitting;
-                                if let Some(command) = response.command {
-        ui.input_notice(notifications::Level::Debug, "Request pending…".into());
-                                    queue_command(
-                            &mut pending, &bridge, &completed, &ui,
-                                        command, response.auto_assign,
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                ui.notify_action_failure("input.dispatch", &error);
-                                ui.input_notice(notifications::Level::Error, error.to_string());
+                        if let Ok(response) = completion.result {
+                            quitting = response.quitting;
+                            if let Some(command) = response.command {
+                                ui.input_notice(
+                                    notifications::Level::Debug,
+                                    "Request pending…".into(),
+                                );
+                                queue_command(
+                                    &mut pending,
+                                    &bridge,
+                                    &completed,
+                                    &ui,
+                                    command,
+                                    response.auto_assign,
+                                );
                             }
                         }
                         dirty = true;
@@ -329,9 +331,8 @@ where
                             needs_prepare = true;
                         }
                         Some(Ok(Event::Mouse(event))) => {
-                            enqueue_input(&mut dispatching, &ui,
+                            dirty |= enqueue_input(&mut dispatching, &ui,
                                 components::InputAction::Mouse(event));
-                            dirty = true;
                         }
                         Some(Ok(Event::Resize(..))) => {
                             dirty = true;
@@ -602,11 +603,13 @@ fn enqueue_input(
     dispatching: &mut input_dispatch::InputDispatch,
     ui: &components::DesktopSession,
     action: components::InputAction,
-) {
+) -> bool {
+    let before = dispatching.len();
     if let Err(error) = dispatching.enqueue(ui, action) {
-        ui.notify_action_failure("input.queue", &error);
-        ui.input_notice(notifications::Level::Error, error.to_string());
+        dispatching.rejected(ui, &error);
+        return true;
     }
+    before != dispatching.len()
 }
 
 fn display_needs_refresh(
