@@ -23,6 +23,7 @@ mod error;
 mod error_debug;
 pub mod inspection;
 pub mod instructions;
+mod mail;
 mod materialization;
 mod model_data;
 mod model_replay;
@@ -55,6 +56,7 @@ pub use magumu_model::{
 };
 pub use magumu_tools_provider::workspace::FileFailure;
 pub use magumu_tools_provider::{Permission, ToolSpec};
+pub use mail::{MailDelivery, SchedulingWait};
 pub use materialization::*;
 pub use model_data::*;
 pub use model_replay::ModelReplay;

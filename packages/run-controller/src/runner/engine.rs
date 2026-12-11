@@ -29,6 +29,12 @@ pub(crate) enum WorkerEvent {
         run: Id,
         reply: oneshot::Sender<Result<super::external::Preparation>>,
     },
+    /// 外部执行输入已冻结，实际调用前确认邮件交付。
+    ExternalAdmit {
+        run: Id,
+        lease: u64,
+        reply: oneshot::Sender<Result<()>>,
+    },
     RemoteReport {
         run: Id,
         report: crate::components::execution::Report,
@@ -364,6 +370,10 @@ impl Engine {
             } => self.worker_request_failed(run, request, error),
             WorkerEvent::ExternalPrepare { run, reply } => {
                 self.worker_external_prepare(run, reply)
+            }
+            WorkerEvent::ExternalAdmit { run, lease, reply } => {
+                let result = self.admit_external_mail(run, lease);
+                self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt { .. } => {
                 self.worker_context_built(event)
@@ -1286,6 +1296,7 @@ impl Engine {
         thinking: Option<Option<magumu_knowledge::Thinking>>,
     ) -> Result<Prepared> {
         self.deliver_interjections(run)?;
+        self.prepare_mail(run)?;
         self.prepare_recovery(run)?;
         let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let a = self

@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(default)]
 #[derive(Default)]
-#[component_value(name = "agent.task_metadata", version = 1)]
+#[component_value(name = "agent.task_metadata", version = 2)]
 pub struct TaskMetadata {
+    /// 模型委派的来源 Run；普通会话保留此关联及实时权限继承。
+    pub delegated_from: Option<Id>,
     /// 模型创建者，用于后续创建、分配、开始的归属校验。
     #[serde(default)]
     pub creator: Option<Id>,

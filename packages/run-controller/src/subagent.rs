@@ -466,6 +466,7 @@ impl Engine {
         self.controls.insert(
             run,
             Control {
+                mail: vec![],
                 context_materialization: None,
                 request: None,
                 input_closed: false,

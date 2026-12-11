@@ -259,6 +259,8 @@ impl Engine {
         {
             let id = self.id();
             self.snapshot.mail.push(Mail {
+                // 旁路反馈沿既有上下文通道展示，生命周期由主会话持有。
+                delivery: MailDelivery::Historical,
                 id,
                 from: child,
                 to: agent,

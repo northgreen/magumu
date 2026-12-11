@@ -110,6 +110,10 @@ pub struct AppBuffer {
     /// 数据筛选文本，不是命令或授权凭据
     pub query: String,
     pub(crate) tool_reference: Option<crate::components::document::ToolRef>,
+    /// 本会话内容中显式展开的邮件；随Buffer释放。
+    pub(crate) expanded_mail: std::collections::BTreeSet<Id>,
+    /// 邮件线程页，0为最新一页。
+    pub(crate) mail_page: usize,
 }
 impl AppBuffer {
     /// 文本读取不依赖窗口宽度，也不包含卡片内边距；完整业务原文仍保存在Journal
@@ -159,6 +163,8 @@ impl AppBuffer {
             },
             query: String::new(),
             tool_reference: None,
+            expanded_mail: Default::default(),
+            mail_page: 0,
         }
     }
 }

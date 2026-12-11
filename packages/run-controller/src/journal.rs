@@ -77,6 +77,7 @@ impl Journal {
             }
         }
         crate::btw_persistence::remove(&mut snapshot, None);
+        crate::mailbox::recover_mail(&mut snapshot);
         for task in snapshot.tasks.values_mut() {
             if matches!(task.state, TaskState::Queued | TaskState::Blocked) {
                 task.state = TaskState::Paused;

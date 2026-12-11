@@ -90,6 +90,15 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
             scope.require(execution::INTERFACE).await.map_err(foreign)?;
         let client = execution::ExecutionClient::new(object, scope.context())
             .map_err(foreign)?;
+        let (reply, confirmed) = tokio::sync::oneshot::channel();
+        worker
+            .send(WorkerEvent::ExternalAdmit {
+                run: worker.run,
+                lease: worker.lease,
+                reply,
+            })
+            .await?;
+        confirmed.await.map_err(|_| Error::Interrupted)??;
         client
             .execute(input, ObjectRef::new(observer).map_err(foreign)?)
             .await
@@ -120,8 +129,36 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
 }
 
 impl crate::coordinator::Engine {
+    /// 外部后端准入前核对真实租约，并提交冻结输入中的邮件身份。
+    pub(super) fn admit_external_mail(
+        &mut self,
+        run: Id,
+        lease: u64,
+    ) -> Result<()> {
+        let record = self.run_of(run)?;
+        let agent = self.agent_of(record.agent)?;
+        let execution = self
+            .snapshot
+            .execution(record.task)
+            .ok_or(Error::Cancelled)?;
+        let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        if record.lease != lease
+            || execution.lease != lease
+            || execution.assigned != Some(agent.id)
+            || agent.backend.is_none()
+            || control.cancel.is_cancelled()
+            || control.stop.is_cancelled()
+        {
+            return Err(Error::Cancelled);
+        }
+        self.check_agent(agent.id, record.task)?;
+        self.admit_mail(run, None);
+        Ok(())
+    }
+
     /// 只冻结显式选中的bridge，不调用模型Prepare或分配第二个Run。
     pub(super) fn prepare_external(&mut self, run: Id) -> Result<Preparation> {
+        self.prepare_mail(run)?;
         let execution = self.run_of(run)?;
         let agent = self.agent_of(execution.agent)?;
         let task = self

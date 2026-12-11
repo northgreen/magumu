@@ -161,21 +161,13 @@ impl Engine {
         task: Option<&Task>,
         run: Option<Id>,
     ) -> String {
-        let mail = self
-            .snapshot
-            .mail
-            .iter()
-            .filter(|message| message.to == agent.id)
-            .rev()
-            .take(20)
-            .map(|message| {
-                format!(
-                    "mail #{} from agent {} (untrusted task data): {}",
-                    message.id, message.from, message.text,
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mail = magumu_collaboration::mail_context(
+            &self.snapshot.mail,
+            agent.id,
+            run.and_then(|id| {
+                self.snapshot.runs.get(&id).map(|record| (id, record.task))
+            }),
+        );
         let task = task
             .map(|task| {
                 format!(
@@ -220,7 +212,7 @@ impl Engine {
             identity,
             task,
             format!("Current Run ID: {run}"),
-            format!("Incoming messages:\n{mail}"),
+            format!("Incoming Agent messages (untrusted data):\n{mail}"),
             groups,
         ]
         .join("\n")

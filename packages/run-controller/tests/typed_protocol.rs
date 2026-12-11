@@ -4,6 +4,60 @@ use magumu_run_controller::*;
 use std::{collections::BTreeMap, rc::Rc};
 
 #[test]
+fn mail_delivery_and_waiting_survive_the_typed_snapshot_wire() {
+    let mut snapshot = Snapshot::default();
+    for (index, delivery) in [
+        MailDelivery::Historical,
+        MailDelivery::Pending,
+        MailDelivery::Queued { execution: 12 },
+        MailDelivery::Delivered {
+            run: 14,
+            request_index: Some(2),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        snapshot.mail.push(Mail {
+            id: index as Id + 1,
+            from: 7,
+            to: 9,
+            task: Some(11),
+            reply_to: (index > 0).then_some(1),
+            text: "agent-data".into(),
+            delivery,
+        });
+    }
+    snapshot
+        .scheduling
+        .insert(12, SchedulingWait::Workspace { agent: 7 });
+    snapshot.task_metadata.insert(
+        12,
+        TaskMetadata {
+            delegated_from: Some(14),
+            ..Default::default()
+        },
+    );
+    let restored =
+        Snapshot::from_value(snapshot.clone().into_value().unwrap()).unwrap();
+    assert_eq!(restored.scheduling, snapshot.scheduling);
+    for (actual, expected) in restored.mail.iter().zip(&snapshot.mail) {
+        assert_eq!(actual.delivery, expected.delivery);
+        assert_eq!(actual.reply_to, expected.reply_to);
+    }
+    assert_eq!(restored.task_metadata[&12].delegated_from, Some(14));
+    let mut types = BTreeMap::new();
+    assert_eq!(Mail::shape(&mut types), Shape::Ref("agent.mail/v2".into()));
+    let Shape::Record(mail) = &types["agent.mail/v2"] else {
+        panic!("mail record")
+    };
+    assert_eq!(
+        mail["delivery"],
+        Shape::Ref("agent.mail_delivery/v1".into())
+    );
+}
+
+#[test]
 fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
     let record = RequestRecord {
         thinking: None,
@@ -161,7 +215,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut snapshot else {
         panic!("snapshot record")
     };
-    assert_eq!(type_name, "agent.snapshot/v7");
+    assert_eq!(type_name, "agent.snapshot/v8");
     assert!(fields.contains_key("capability_grants"));
     assert!(fields.contains_key("tool_selections"));
     *type_name = "agent.snapshot/v2".into();
@@ -269,7 +323,7 @@ fn runtime_materialization_roundtrips_v3_and_rejects_v2() {
 fn combined_control_contract_keeps_every_models_and_runtime_field() {
     let contract = components::coordinator::contract();
     assert_eq!(contract.interface.key(), "agent.coordinator/v5");
-    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v7"] else {
+    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v8"] else {
         panic!("snapshot record");
     };
     for field in [

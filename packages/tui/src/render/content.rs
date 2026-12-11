@@ -12,6 +12,7 @@ use magumu_session_api::{Id, RunState};
 mod chrome;
 mod context_meter;
 mod conversation;
+pub(crate) mod mail;
 mod tool_details;
 mod tool_preview;
 
@@ -215,6 +216,7 @@ pub(crate) fn markdown_sources(
         let Some(agent) = ui.snapshot.agents.get(&agent) else {
             continue;
         };
+        sources.extend(mail::sources(ui, agent.id));
         if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
             let common = histories
                 .get(&agent.session)

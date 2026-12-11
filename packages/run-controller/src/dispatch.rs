@@ -102,7 +102,12 @@ impl Engine {
     ) -> Result<Vec<String>> {
         let agent = self.agent_of(owner)?;
         let role = self.role_of(&agent.role)?;
-        let inherited = self.task_of(parent)?.authority.as_ref();
+        let inherited = self
+            .snapshot
+            .execution(parent)
+            .ok_or(Error::Cancelled)?
+            .authority
+            .as_ref();
         Ok(self
             .capabilities
             .resolve(role)
@@ -126,7 +131,12 @@ impl Engine {
             .map(|selection| selection.names())
             .unwrap_or_default();
         role.capabilities.clear();
-        if let Some(parent) = &self.task_of(parent)?.ceiling {
+        if let Some(parent) = &self
+            .snapshot
+            .execution(parent)
+            .ok_or(Error::Cancelled)?
+            .ceiling
+        {
             role.write &= parent.write;
             role.execute &= parent.execute;
             role.manage &= parent.manage;
@@ -208,6 +218,38 @@ impl Engine {
         self.snapshot
             .task_metadata
             .insert(id, TaskMetadata::default());
+        Ok(id)
+    }
+
+    /// 从真实 Run 创建委派任务，并在首次发布前冻结来源与权限上限。
+    pub(crate) fn insert_delegated_task(
+        &mut self,
+        run: Id,
+        title: String,
+        acceptance: String,
+    ) -> Result<Id> {
+        let source = self.run_of(run)?;
+        let (execution, creator) = (source.task, source.agent);
+        let authority = self.inherited_authority(execution, creator)?;
+        let ceiling = self.inherited_ceiling(execution, creator)?;
+        let id = self.insert_task(TaskDraft {
+            title,
+            acceptance,
+            parent: self
+                .snapshot
+                .tasks
+                .contains_key(&execution)
+                .then_some(execution),
+            dependencies: vec![],
+            budget: None,
+            blocks: vec![],
+        })?;
+        let task = self.snapshot.tasks.get_mut(&id).unwrap();
+        task.authority = Some(authority);
+        task.ceiling = Some(ceiling);
+        let metadata = self.snapshot.task_metadata.get_mut(&id).unwrap();
+        metadata.creator = Some(creator);
+        metadata.delegated_from = Some(run);
         Ok(id)
     }
 
@@ -1198,6 +1240,7 @@ impl Engine {
         if !self.snapshot.agents.contains_key(&from)
             || !self.snapshot.agents.contains_key(&to)
             || text.trim().is_empty()
+            || text.len() > 2_097_152
         {
             return Err(Error::InvalidArguments(
                 "invalid mailbox target/message".into(),
@@ -1216,6 +1259,7 @@ impl Engine {
         }
         let id = self.id();
         self.snapshot.mail.push(Mail {
+            delivery: MailDelivery::Pending,
             id,
             from,
             to,
@@ -1223,6 +1267,7 @@ impl Engine {
             reply_to,
             text,
         });
+        self.queue_mail(to);
         self.publish(EventKind::Changed);
         Ok(id)
     }

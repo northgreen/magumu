@@ -37,6 +37,12 @@ impl Engine {
                 turn.session == owner.session
                     && turn.execution.assigned == Some(agent)
                     && turn.execution.state == TaskState::Queued
+                    && !self.snapshot.mail.iter().any(|mail| {
+                        mail.delivery
+                            == MailDelivery::Queued {
+                                execution: turn.execution.id,
+                            }
+                    })
             })
             .map(|turn| turn.execution.id);
         interjections

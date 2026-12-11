@@ -439,13 +439,16 @@ pub struct Interaction {
 /// Agent 邮箱记录；正文只作为数据交给接收者
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mail {
+    /// 持久交付事实；旧存档仅作为历史记录展示。
+    #[serde(default)]
+    pub delivery: crate::MailDelivery,
     /// 邮件 ID
     pub id: Id,
     /// 发件 Agent ID
     pub from: Id,
     /// 收件 Agent ID
     pub to: Id,
-    /// 可选关联 Task ID
+    /// 可选关联执行 ID，可指向显式 Task 或普通会话轮次。
     pub task: Option<Id>,
     /// 可选被回复 Mail ID
     pub reply_to: Option<Id>,
@@ -518,6 +521,9 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 当前执行项的调度等待原因，恢复后由调度器重算。
+    #[serde(default, skip_serializing)]
+    pub scheduling: BTreeMap<Id, crate::SchedulingWait>,
     /// 独立Agent的创建授权，父Run结束后仍参与实时权限求交。
     #[serde(default)]
     pub created_agents: BTreeMap<Id, crate::agent_creation::CreatedAgentGrant>,

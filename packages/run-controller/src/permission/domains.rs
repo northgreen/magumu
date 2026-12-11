@@ -13,12 +13,20 @@ struct Domain<'a> {
 }
 
 impl Engine {
-    /// 显式任务沿委派父链，内部子域沿真实父Run，普通轮次在本域结束。
-    fn permission_parent(&self, execution: Id) -> Option<Id> {
+    /// 显式任务及普通会话委派沿真实来源执行继承权限。
+    pub(crate) fn permission_parent(&self, execution: Id) -> Option<Id> {
         self.snapshot
             .tasks
             .get(&execution)
             .and_then(|task| task.parent)
+            .or_else(|| {
+                self.snapshot
+                    .task_metadata
+                    .get(&execution)
+                    .and_then(|metadata| metadata.delegated_from)
+                    .and_then(|run| self.snapshot.runs.get(&run))
+                    .map(|run| run.task)
+            })
             .or_else(|| {
                 self.snapshot
                     .subagents

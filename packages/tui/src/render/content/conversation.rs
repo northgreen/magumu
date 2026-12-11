@@ -42,12 +42,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             .cloned(),
         );
     }
-    for mail in ui.snapshot.mail.iter().filter(|mail| mail.to == agent.id) {
-        blocks.push(text(styled_text(&format!(
-            "消息 #{} 来自 agent {}：{}",
-            mail.id, mail.from, mail.text
-        ))));
-    }
+    blocks.extend(super::mail::build(ui, agent.id));
     for item in ui.snapshot.interjections.iter().filter(|item| {
         item.agent == agent.id && !item.delivered && !item.withdrawn
     }) {
@@ -657,7 +652,9 @@ fn arguments(value: &serde_json::Value) -> String {
     }
     format!("参数 {}", sample(value, 0))
 }
-fn text(lines: impl Into<std::sync::Arc<Vec<Line<'static>>>>) -> NativeBlock {
+pub(super) fn text(
+    lines: impl Into<std::sync::Arc<Vec<Line<'static>>>>,
+) -> NativeBlock {
     NativeBlock {
         lines: lines.into(),
         ..Default::default()

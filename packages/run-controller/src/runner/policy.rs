@@ -643,10 +643,27 @@ impl Engine {
             from: state.agent.id,
             to,
             task: Some(state.task.id),
-            reply_to: None,
+            reply_to: call
+                .arguments
+                .get("reply_to")
+                .map(|value| {
+                    value.as_u64().ok_or_else(|| {
+                        Error::InvalidArguments("reply_to".into())
+                    })
+                })
+                .transpose()?,
             text: call.arguments["text"].as_str().unwrap_or("").into(),
         })?;
-        Ok(Authorization::Special(json!({"message":id})))
+        let delivery = &self
+            .snapshot
+            .mail
+            .iter()
+            .find(|mail| mail.id == id)
+            .ok_or(Error::Cancelled)?
+            .delivery;
+        Ok(Authorization::Special(json!({
+            "message": id, "saved": true, "delivery": delivery,
+        })))
     }
     /// 向用户提问；选项由宿主交互层补充。
     fn authorize_agent_ask(
@@ -842,15 +859,11 @@ impl Engine {
         if !self.snapshot.agents.contains_key(&agent) {
             return Err(Error::Unknown("delegate target".into()));
         }
-        let id = self.command_internal(Command::CreateTask {
-            title: call.arguments["title"].as_str().unwrap_or("").into(),
-            acceptance: call.arguments["acceptance"]
-                .as_str()
-                .unwrap_or("")
-                .into(),
-            parent: Some(state.task.id),
-            dependencies: vec![],
-        })?;
+        let id = self.insert_delegated_task(
+            state.run,
+            call.arguments["title"].as_str().unwrap_or("").into(),
+            call.arguments["acceptance"].as_str().unwrap_or("").into(),
+        )?;
         if let Err(error) = self.command_internal(Command::Assign {
             task: id,
             agent,
@@ -863,7 +876,9 @@ impl Engine {
             self.publish(EventKind::Changed);
             return Err(error);
         }
-        Ok(Authorization::Special(json!({"task":id})))
+        Ok(Authorization::Special(json!({
+            "task": id, "agent": agent, "status": "assigned",
+        })))
     }
     fn approval_interaction(
         &mut self,
@@ -991,7 +1006,11 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
             Permission::Read,
             json!({
                 "type": "object",
-                "properties": {"to": {"type": "integer"}, "text": {"type": "string"}},
+                "properties": {
+                    "to": {"type": "integer"},
+                    "text": {"type": "string", "maxLength": 2097152},
+                    "reply_to": {"type": "integer"}
+                },
                 "required": ["to", "text"],
                 "additionalProperties": false
             }),
@@ -1026,6 +1045,8 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
         default_policy: None,
         name: name.into(),
         description: match name {
+            "agent.send" => "发送Agent数据邮件；空闲接收者自动排队，活动接收者在后续请求接收。返回saved及delivery；回复时填写reply_to。邮件沿接收者原有权限处理。",
+            "agent.delegate" => "创建并分配显式Task，支持从普通会话委派。新任务继承来源执行的实时权限与冻结上限。",
             "history.read" => super::history::DESCRIPTION,
             "tools.list" => "列出当前角色与任务共同授权的工具目录；包含工具Schema与代次，绝非组件图。旧component.list更名为tools.list，用户角色须显式改名。例：{}",
             "tools.capabilities" => super::capabilities::DESCRIPTION,

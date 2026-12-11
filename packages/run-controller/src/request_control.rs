@@ -52,9 +52,11 @@ impl Engine {
         })
     }
     pub(crate) fn request_control(&mut self, run: Id, operation: Operation) {
-        let pending = self.snapshot.interjections.iter().any(|item| {
+        let interjections = self.snapshot.interjections.iter().any(|item| {
             item.run == Some(run) && !item.delivered && !item.withdrawn
         });
+        let mail = self.pending_mail(run);
+        let pending = interjections || !mail.is_empty();
         match operation {
             Operation::Begin {
                 lease,
@@ -79,11 +81,15 @@ impl Engine {
                     {
                         return Err(Error::Cancelled);
                     }
+                    let pending = interjections
+                        || mail.iter().any(|id| !control.mail.contains(id));
                     // 已准入表示宿主允许开始请求；供应商接收情况由传输层记录。
                     // 发布与登记在同一Actor操作内完成，后续超时仍保留重试快照。
                     self.admit_request_context(run)?;
                     if pending {
                         cancel.cancel();
+                    } else {
+                        self.admit_mail(run, Some(index));
                     }
                     self.controls.get_mut(&run).unwrap().request =
                         Some(ActiveRequest {

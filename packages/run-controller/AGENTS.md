@@ -17,6 +17,12 @@
 本包中的领域同名模块只负责受管调用、当前身份获取和候选提交，算法委托所属领域。
 新增领域规则应进入相应领域包，禁止以统一业务逻辑名义在本包聚集新的独立能力。
 
+Agent 邮件由 `mailbox.rs` 连接现有会话调度。空闲收件人获得合并的邮件处理轮次，
+运行中来信在后续请求准入时交付；交付身份随 checkpoint 确认。
+`Snapshot.scheduling` 以执行项 ID 为键提供实际等待原因。
+普通会话委派通过 `TaskMetadata.delegated_from` 保留来源 Run，
+显式任务委派沿用 parent；两种来源都持续参与实时权限求交。
+
 ## 提交与执行顺序
 
 Engine 保持单写者。耗时准备在 Actor 外进行，返回后核对 Run、租约、会话、来源、
@@ -52,6 +58,7 @@ cargo test -p magumu_run_controller --test resource_admission
 cargo test -p magumu_run_controller --test task_publication
 cargo test -p magumu_run_controller --test context_materialization
 cargo test -p magumu_run_controller --test collaboration_retry
+cargo test -p magumu_run_controller --test mail_delivery
 cargo test -p magumu_run_controller --test btw_reuse
 cargo test -p magumu_run_controller --test typed_protocol --test page_wire
 ```

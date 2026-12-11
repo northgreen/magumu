@@ -114,7 +114,7 @@ cargo build -p magumu
 python3 packages/app/tests/pty_smoke.py
 #+end_src
 
-脚本都在 =packages/app/tests/=，按行为分组：
+应用级脚本在 =packages/app/tests/=，按行为分组：
 
 | 类别            | 代表脚本                                                                                               |
 |-----------------+--------------------------------------------------------------------------------------------------------|
@@ -131,6 +131,22 @@ python3 packages/app/tests/pty_smoke.py
 | 语言与本地化    | =pty_localization.py=、=pty_locale_interaction.py=                                                     |
 | 任务与运行控制  | =pty_run_control.py=、=pty_resources.py=                                                               |
 | 打包与邻接安装  | =pty_packaged_diagram.py=、=packaged_presentation.sh=                                                  |
+
+邮件专题通过 =python3 packages/tui/tests/pty_mail.py= 启动真实 TUI 与回环模型，
+检查工具发信、空闲接收方启动、关联回复、Markdown 展开与指定消息收起。
+可用 =MAGUMU_BIN= 指定待验收的应用。
+
+网络记录的完整应用回归使用：
+
+#+begin_src sh
+python3 packages/app/tests/network_audit_runtime.py \
+  --binary target/debug/magumu
+#+end_src
+
+该回归在隔离目录中恢复旧主体记录，分别用 =best_effort= 与 =required= 启动，
+核对失败响应帧、请求关联、脱敏与原件保留。附加
+=--mcp-module target/debug/examples/libmagumu_mcp_module.so= 可验证原生模块
+与模型请求共用宿主的记录存储；运行前先构建对应 example。
 
 PTY 脚本依赖 =pyte=，通常使用隔离的 =HOME=、=XDG_*= 和临时工作区。失败时先看脚本输出和临时目录，
 再检查 =--log-level debug= 的日志。

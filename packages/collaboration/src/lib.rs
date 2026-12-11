@@ -4,6 +4,7 @@
 mod automatic;
 mod candidate;
 mod delivery;
+mod mailbox;
 mod membership;
 mod messages;
 mod routing;
@@ -19,6 +20,7 @@ pub use delivery::{
 };
 pub use magumu_session_api::collaboration::*;
 pub use magumu_session_api::{ContentBlock, Id};
+pub use mailbox::{mail_context, pending_mail};
 pub use membership::CollaborationStateExt;
 pub use messages::CollaborationMessagesExt;
 pub use routing::CollaborationRoutingExt;

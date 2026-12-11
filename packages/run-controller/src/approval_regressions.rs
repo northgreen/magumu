@@ -161,6 +161,7 @@ pub(crate) fn fixture(
         controls: BTreeMap::from([(
             3,
             Control {
+                mail: vec![],
                 context_materialization: None,
                 request: None,
                 input_closed: false,

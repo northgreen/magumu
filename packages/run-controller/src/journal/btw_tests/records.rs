@@ -83,6 +83,7 @@ pub(super) fn add(snapshot: &mut Snapshot, secret: &str) {
             text: marker.into(),
         });
         snapshot.mail.push(api::Mail {
+            delivery: api::MailDelivery::Historical,
             id,
             from: session,
             to: if id == 1 { 2 } else { 1 },
@@ -105,6 +106,7 @@ pub(super) fn add(snapshot: &mut Snapshot, secret: &str) {
         });
     }
     snapshot.mail.push(api::Mail {
+        delivery: api::MailDelivery::Historical,
         id: 5,
         from: 1,
         to: 3,

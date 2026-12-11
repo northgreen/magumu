@@ -432,6 +432,8 @@ fn assign_execution_domain(
 #[path = "execution_placement_tests.rs"]
 mod execution_placement_tests;
 pub(crate) struct Control {
+    /// 当前冻结请求包含的待交付邮件，由请求准入一次核销。
+    pub mail: Vec<Id>,
     /// 准备完成的物化候选；请求准入后才进入会话快照。
     pub context_materialization: Option<crate::request_control::PendingContext>,
     /// 当前模型请求的独立取消登记，工具继续沿Run原信号。
@@ -696,6 +698,7 @@ fn prepare_snapshot(
 ) -> Result<crate::capability::Directory> {
     config.validate()?;
     snapshot.validate_domains()?;
+    crate::mailbox::validate_mail(snapshot)?;
     tools.attach(application.clone())?;
     let capabilities = match &tools.capabilities {
         Some(directory) => directory.clone(),
@@ -763,6 +766,23 @@ fn prepare_snapshot(
     let subjects = snapshot.collaboration_role_subjects();
     snapshot.collaboration.sync_automatic_roles(&subjects)?;
     for task in snapshot.tasks.values() {
+        if let Some(run) = snapshot
+            .task_metadata
+            .get(&task.id)
+            .and_then(|metadata| metadata.delegated_from)
+        {
+            let source = snapshot.runs.get(&run).ok_or_else(|| {
+                Error::Configuration("委派任务缺少来源Run".into())
+            })?;
+            if source.task >= task.id
+                || snapshot.execution(source.task).is_none()
+                || snapshot.subject(source.agent).is_none()
+            {
+                return Err(Error::Configuration(
+                    "委派任务来源执行身份无效".into(),
+                ));
+            }
+        }
         for (run, role) in &task.handoff_ceilings {
             role.validate()?;
             if snapshot.runs.get(run).is_none_or(|run| run.task != task.id) {
@@ -1704,23 +1724,7 @@ impl Engine {
                     return false;
                 }
             }
-            current = self
-                .snapshot
-                .tasks
-                .get(&id)
-                .and_then(|task| task.parent)
-                .or_else(|| {
-                    self.snapshot
-                        .subagents
-                        .values()
-                        .find(|domain| domain.task == id)
-                        .and_then(|domain| {
-                            domain.parent_run.and_then(|parent| {
-                                self.snapshot.runs.get(&parent)
-                            })
-                        })
-                        .map(|run| run.task)
-                });
+            current = self.permission_parent(id);
         }
         true
     }

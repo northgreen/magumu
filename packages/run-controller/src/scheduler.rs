@@ -2,6 +2,8 @@
 use crate::coordinator::{Control, Engine, Input};
 use crate::*;
 use tracing::Instrument;
+#[path = "scheduler_waiting.rs"]
+mod waiting;
 
 impl Engine {
     pub(crate) fn schedule(&mut self) {
@@ -13,6 +15,13 @@ impl Engine {
         }
         self.schedule_task_integrations();
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
+        let mut mail_queued = false;
+        for id in &agents {
+            mail_queued |= self.queue_mail(*id);
+        }
+        if mail_queued {
+            self.publish(EventKind::Changed);
+        }
         for id in agents {
             if self.controls.len() >= self.config.max_agents {
                 break;
@@ -50,32 +59,7 @@ impl Engine {
             let Some(agent) = self.snapshot.agents.get(&id) else {
                 continue;
             };
-            if self
-                .snapshot
-                .agents
-                .values()
-                .filter(|a| {
-                    a.current.is_some()
-                        && a.model == agent.model
-                        && a.backend == agent.backend
-                })
-                .count()
-                >= self.config.max_per_model
-            {
-                continue;
-            }
-            // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他
-            // 写入并发。角色缺失按“可能写入”处理，宁可少调度一次。
-            let writes = |role: &str| {
-                self.snapshot.roles.get(role).is_none_or(|role| role.write)
-            };
-            let write = writes(&agent.role);
-            if self.snapshot.agents.values().any(|other| {
-                other.current.is_some()
-                    && (write || writes(&other.role))
-                    && (agent.workspace.starts_with(&other.workspace)
-                        || other.workspace.starts_with(&agent.workspace))
-            }) {
+            if self.scheduling_wait(agent, task).is_some() {
                 continue;
             }
             self.start_run(id, task);
@@ -94,6 +78,7 @@ impl Engine {
                 task.state = TaskState::Blocked;
             }
         }
+        self.refresh_scheduling();
     }
     fn start_run(&mut self, agent: Id, task: Id) {
         let ready = self.resolve_agent_model(agent).and_then(|()| {
@@ -142,17 +127,23 @@ impl Engine {
             title.push_str("\n整合全部已验收子成果，对照原始目标与验收：\n");
             title.push_str(&self.snapshot.task_split_evidence(task));
         }
-        let mut message = Message::text("user", title);
-        message.blocks = blocks;
-        let Some(session) = self.snapshot.sessions.get_mut(&a.session) else {
-            return;
-        };
-        message.run = Some(id);
-        message.recorded_at_ms = Some(crate::now_ms());
-        session.messages.push(message);
-        session.context_revision += 1;
-        let ordinal = session.messages.len() - 1;
-        self.collaboration_inserted(a.session, task, ordinal);
+        let mail_turn = self.snapshot.mail.iter().any(|mail| {
+            mail.delivery == MailDelivery::Queued { execution: task }
+        });
+        if !mail_turn {
+            let mut message = Message::text("user", title);
+            message.blocks = blocks;
+            let Some(session) = self.snapshot.sessions.get_mut(&a.session)
+            else {
+                return;
+            };
+            message.run = Some(id);
+            message.recorded_at_ms = Some(crate::now_ms());
+            session.messages.push(message);
+            session.context_revision += 1;
+            let ordinal = session.messages.len() - 1;
+            self.collaboration_inserted(a.session, task, ordinal);
+        }
         let Some(owner) = self.snapshot.agents.get_mut(&agent) else {
             return;
         };
@@ -182,6 +173,7 @@ impl Engine {
         self.controls.insert(
             id,
             Control {
+                mail: vec![],
                 context_materialization: None,
                 request: None,
                 input_closed: false,

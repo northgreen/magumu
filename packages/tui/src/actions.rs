@@ -122,6 +122,9 @@ pub(crate) fn descriptors()
         "ui.agent.next",
         "ui.detail.tools",
         "ui.tool.details",
+        "ui.mail.toggle",
+        "ui.mail.previous",
+        "ui.mail.next",
         "ui.detail.diff",
         "ui.detail.summary",
         "ui.detail.prompt",
@@ -206,6 +209,8 @@ pub(crate) fn descriptors()
         .into(),
         description: if id == "ui.tool.details" {
             "查看指定Run与调用ID的工具详情"
+        } else if id == "ui.mail.toggle" {
+            "展开或收起最新长邮件；可用mail参数指定消息ID"
         } else {
             "内置语义动作"
         }
@@ -224,6 +229,8 @@ pub(crate) fn descriptors()
                     ("call".into(), composition_compat::Shape::String),
                 ],
             ))
+        } else if id == "ui.mail.toggle" {
+            composition_compat::Shape::Dynamic
         } else if id == "ui.buffer.select" {
             composition_compat::Shape::Record(std::collections::BTreeMap::from(
                 [(
@@ -363,6 +370,10 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                     .is_some_and(|key| crate::keymap::parse_key(key).is_ok())
         }),
         "ui.tool.details" => tool_reference(args).is_ok(),
+        "ui.mail.toggle" => {
+            args.is_null()
+                || crate::render::content::mail::mail_id(args).is_ok()
+        }
         "sidebar.insert" | "edit.insert" | "palette.insert"
         | "buffers.insert" | "keymap.insert" => {
             args.as_object().is_some_and(|args| {
@@ -569,6 +580,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             }
             ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
         }
+        "ui.mail.toggle" => crate::render::content::mail::toggle(ui, args)?,
+        "ui.mail.previous" => crate::render::content::mail::page(ui, true)?,
+        "ui.mail.next" => crate::render::content::mail::page(ui, false)?,
         "ui.tool.details" => {
             let reference = tool_reference(args)?;
             if !ui.snapshot.tools.iter().any(|source| {

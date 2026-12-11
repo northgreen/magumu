@@ -13,6 +13,7 @@ mod compute_error;
 mod compute_payload;
 mod config;
 mod input_queue;
+mod mailbox;
 pub mod permission;
 mod run_control;
 pub mod subagent;
