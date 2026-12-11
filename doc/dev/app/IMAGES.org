@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 图片与-responses
 :END:
-- *读者*：需要启用 =openai-responses= 协议、剪贴板/文件图片输入或终端内联图片预览的用户与配置维护者。
-- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 中的 Provider 与模型基础配置。
-- *读完能做什么*：编写完整的 =openai-responses= 多模态 Provider 配置，在 TUI 中粘贴/删除图片，并了解终端协议与存储上限。
-
 Provider 的 =adapter= 可选择 =openai-responses=，=endpoint= 必须是完整的生成地址，例如 =https://api.openai.com/v1/responses=。应用配置使用无版本 JSONC，Adapter 协议 major 由发布物解析；根配置禁止 =version=。
 
 以下是一个结合 =openai-responses= Provider 与多模态模型的完整可复制配置示例：

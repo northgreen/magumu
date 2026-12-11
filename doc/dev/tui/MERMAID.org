@@ -3,9 +3,6 @@
 :CUSTOM_ID: markdown-mermaid-图表渲染2026
 :END:
 
-- *读者*：需要在终端对话中查看 Mermaid 文本图的 TUI 用户，以及负责打包、部署或扩展图表渲染后端的开发者。
-- *前置知识*：了解 Markdown 代码围栏与 TUI 异步后台投影的基本概念。
-- *读完能做什么*：能够正确构建并部署独立的 =magumu-diagram-worker= 二进制，使用 =/diagram-source= 切换成图与源码，并理解图表子集支持范围、安全隔离预算及主题组约定。
 
 ** 是什么与解决什么问题
 :PROPERTIES:

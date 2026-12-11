@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 项目知识与后台维护2026
 :END:
-- *读者*：希望启用项目长期记忆、智能笔记或语义检索功能的用户与配置维护者。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 格式与角色 =tools= 白名单机制。
-- *读完能做什么*：区分 =memory=、=note=、=primer= 与 =historian= 的职责，在配置中开启 =knowledge= 后台维护与 =retrieval= 检索，并了解 SQLite 存储与权限边界。
-
 应用将项目知识与可检索原文保存到独立 SQLite 数据库，与业务 Snapshot 保持分离；会话原文仍以 Journal 为恢复依据。
 
 ** 四类知识组件与快速配置

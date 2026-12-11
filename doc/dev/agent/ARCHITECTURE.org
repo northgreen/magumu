@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: agent-执行架构与领域边界
 :END:
-- *读者*：希望从整体上理解 Agent 执行循环、单写者状态机、纯规则领域与运行控制协作闭环的开发者。
-- *前置知识*：了解 Rust 异步编程（Tokio =LocalSet=）以及 [[file:../overview/ARCHITECTURE.org][系统全景架构]] 中的依赖方向。
-- *读完能做什么*：厘清 =magumu_agent=、=magumu_session_api=、=magumu_context=、=magumu_tasks=、=magumu_collaboration= 与 =magumu_run_controller= 六个包的职责边界、数据流向与协作路由机制。
-
 ** 六包职责全景
 :PROPERTIES:
 :CUSTOM_ID: 六包职责全景

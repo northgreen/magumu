@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增-tui-界面
 :END:
-- *读者*：准备为 TUI 增加斜杠命令、全局/局部 Action、Buffer 面板或工具展示器的开发者。
-- *前置知识*：了解 [[../../../packages/tui/README.md][packages/tui/README.md]]、[[file:../tui/KEYMAP.org][按键指南]]、[[file:../tui/COMPLETION.org][补全]] 与 [[file:../tui/SCENE.org][窗口场景]]。
-- *读完能做什么*：选择合适的 TUI 扩展契约，实现并注册带参数补全的斜杠命令或快捷键 Action，理解内容准备与渲染分离，并运行对应测试与 PTY 回归。
-
 ** 1. 选择界面形态
 :PROPERTIES:
 :CUSTOM_ID: 选择界面形态

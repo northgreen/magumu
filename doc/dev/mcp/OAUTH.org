@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: mcp-oauth-授权与凭据管理
 :END:
-- *读者*：需要为远程 Streamable HTTP MCP 服务器配置 OAuth 2.0 授权的用户，以及维护 MCP 宿主边缘的开发者。
-- *前置知识*：了解 [[file:../app/MCP.org][MCP 服务器配置]] 中 =streamable_http= 连接的基本结构。
-- *读完能做什么*：在应用配置中为 MCP 服务器声明 =oauth= 字段，完成 =/mcp login=、浏览器授权、=/mcp authorize= 与 =/mcp logout= 的完整授权流程，并了解 PKCE S256、本地回环监听及 Token 持久化边界。
-
 ** 快速上手：用户授权流程
 :PROPERTIES:
 :CUSTOM_ID: 快速上手用户授权流程

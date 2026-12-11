@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 原生-abi-v2-二进制协议
 :END:
-- *读者*：编写独立编译动态库模块、实现非 Rust 原生桥接器或调试 =composition_native= 编解码层的开发者。
-- *前置知识*：了解 C ABI 函数指针、MessagePack 二进制格式，以及 [[file:../compat/PORTABLE.org][Rust 组件双部署]] 的基本生命周期。
-- *读完能做什么*：导出 =composition_module_v2= 入口，理解 =step= / =writer= 协程挂起恢复与 =receipt= 清理链，并按严格规范编解码 =92 02= 二进制帧。
-
 本规范适用于可信动态模块的 =composition_module_v2= 入口（函数表 =version = 2=）。
 
 ** C ABI 入口、协程挂起与清理链

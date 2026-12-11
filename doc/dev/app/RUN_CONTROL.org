@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 模型与运行控制2026
 :END:
-- *读者*：需要配置模型故障转移、推理等级、显式任务预算或内部子域的用户与开发者。
-- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 及 [[file:WORKFLOW.org][交互工作流]] 的基本配置与命令。
-- *读完能做什么*：理解运行控制的实体层级与显式任务状态流转，配置 =retry.failover= 与推理等级，并正确使用 =/task=、=task_complete=、=subagent= 与 =/btw=。
-
 ** 核心概念与任务状态流转
 :PROPERTIES:
 :CUSTOM_ID: 核心概念与任务状态流转

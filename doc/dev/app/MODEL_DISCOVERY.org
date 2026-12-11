@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 模型列表发现
 :END:
-- *读者*：希望从供应商的 =/models= 接口拉取可用模型清单并作为配置候选的用户。
-- *前置知识*：了解 [[file:PROVIDERS.org][Provider、模型与 API type]] 中的 Provider 凭据与端点配置。
-- *读完能做什么*：为 Provider 配置 =discovery= 字段，使用 =magumu models discover= 或 =/models discover= 刷新本地快照，并理解其安全与缓存边界。
-
 发现只读取供应商公开的模型 ID，结果是「待配置候选」，不会自动创建、替换或卸载运行模型。列表没有上下文容量、最大输出或价格时，这些信息保持未知；需要显式绑定目录元数据或手填完整预算后，才能创建正式模型配置
 
 ** 配置

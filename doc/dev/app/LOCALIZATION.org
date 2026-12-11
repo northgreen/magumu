@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 界面语言
 :END:
-- *读者*：希望切换界面显示语言或提供自定义 Fluent 翻译资源的用户与主题/扩展维护者。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 配置结构。
-- *读完能做什么*：通过 =/language= 命令或配置文件切换界面语言，查看内置 Fluent 消息 ID 并编写自定义 =.ftl= 覆盖资源。
-
 magumu 的界面语言默认是中文，支持 =zh-CN= 与 =en-US=。
 
 在输入框提交 =/language en-US= 或 =/language zh-CN= 切换，

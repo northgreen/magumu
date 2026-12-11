@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增配置字段
 :END:
-- *读者*：准备给应用或组件增加严格配置字段的开发者。
-- *前置知识*：了解 [[file:../app/CONFIGURATION.org][配置指南]]、[[../../../packages/config/README.md][packages/config/README.md]] 与 =packages/app/src/configuration/catalog.rs=。
-- *读完能做什么*：确定新配置字段的领域所有者、编写带约束与文档注释的 Rust 声明、将其挂载到配置目录，并完成示例、Schema 导出与回归验证。
-
 ** 1. 先确定字段属于谁
 :PROPERTIES:
 :CUSTOM_ID: 先确定字段属于谁

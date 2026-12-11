@@ -3,9 +3,6 @@
 :CUSTOM_ID: buffer-内容格式document
 :END:
 
-- *读者*：需要向 TUI =Buffer= 提交富文本、卡片或表格内容，或了解内置正文投影机制的组件开发者。
-- *前置知识*：了解 =Buffer= 与 =Window= 的分离模型，以及 =ComponentValue= 结构化协议与语义高亮组的基本概念。
-- *读完能做什么*：能够构造符合 =ui.document/v2= 契约的 =Document= 数据提交到 =ui.buffer/v3.document=，并理解块文档、表格自适应排版与内部原生槽分段机制。
 
 ** 是什么与解决什么问题
 :PROPERTIES:

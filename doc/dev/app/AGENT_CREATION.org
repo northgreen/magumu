@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 创建独立-agent
 :END:
-- *读者*：需要由模型动态派生独立协作 Agent 或配置多 Agent 工作流的开发者与角色设计者。
-- *前置知识*：了解角色白名单、工具权限及 [[file:WORKFLOW.org][交互工作流]] 中的基本角色概念。
-- *读完能做什么*：在模型工具中选用合适的创建入口，通过 =agent.create= 创建复用已有角色或声明专属角色的独立 Agent，并理解其权限上限与恢复边界。
-
 独立 Agent 拥有自己的工作会话、队列与生命周期。创建者的当前 Run 结束后，新 Agent 继续保留并可独立接收任务。
 
 ** 入口选型：agent.create、subagent 与 /agent

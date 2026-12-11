@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 工具能力目录
 :END:
-- *读者*：配置内置工具组、接入 MCP/外部组件或实现工具权限过滤的开发者。
-- *前置知识*：了解 `AgentSettings`、`Role` 配置及 `composition_host::Application` 基本装配流程。
-- *读完能做什么*：掌握能力组的静态/动态声明、外部候选批准流程，以及请求准备与前缀缓存中的来源冻结规则。
-
 能力目录（Capability Directory）负责将工具按功能分组以供角色选择，而实际的执行权仍由角色权限位、任务继承上限、字段规则与人工确认共同决定。内置分组使用固定精确名称：=builtin.read=、=builtin.write=、=builtin.execute=、=builtin.collaboration=、=builtin.recovery=、=builtin.knowledge=、=builtin.components=、=builtin.resources= 与 =builtin.directory=。
 
 ** 静态配置与扩展预留

@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 模型与供应商配置2026
 :END:
-- *读者*：需要接入大模型供应商、调整模型预算与思考等级、配置超时故障转移以及观测缓存用量的 Magumu 用户。
-- *前置知识*：了解如何编辑 Magumu 的无版本 JSONC 配置文件，并已取得供应商的 API 端点与访问凭据。
-- *读完能做什么*：独立完成 =providers= 与 =models= 配置、使用命令行或 TUI 发现远端模型、在运行时切换模型与思考等级、配置 =retry.failover= 故障转移链，并读懂底栏 Prompt Cache 指示。
-
 Magumu 采用无版本 JSONC（支持行注释、块注释与尾随逗号）声明模型与供应商配置。所有模型引用在会话中统一使用 =provider/model= 稳定标识，例如 =primary/fast=。
 
 ** 配置 Provider 与模型

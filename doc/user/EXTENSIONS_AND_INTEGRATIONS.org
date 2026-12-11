@@ -3,9 +3,6 @@
 :CUSTOM_ID: 扩展外部协议与媒体支持
 :END:
 
-- *读者*：需要定制项目指令、使用 Skills 与提示词预设、接入 MCP/ACP 外部服务、加载 Lua 工具或组件，以及使用 Mermaid 图表与图片功能的最终用户。
-- *前置知识*：了解 Magumu 的配置目录（=~/.config/magumu/=）、项目目录（=.magumu/=）、工作区信任弹窗，以及基本的 TUI 命令操作。
-- *读完能做什么*：编写并生效项目指令与 Skills、复用提示词预设、配置与审批 MCP 工具及 OAuth 登录、接入 ACP 外部 Agent、加载 Lua 工具与动态组件，以及在终端中使用 Mermaid 图表渲染与图片输入/展示。
 
 ** 项目指令与 Skills
 :PROPERTIES:

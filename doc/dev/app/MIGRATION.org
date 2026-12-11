@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 旧产品数据迁移
 :END:
-- *读者*：从旧版 =next-agents= 升级到 =magumu= 并需要保留配置、会话历史与知识库的用户。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的系统目录与 =.magumu/= 项目目录位置。
-- *读完能做什么*：使用 =magumu migrate= 预览并执行数据迁移，并在需要时利用 =magumu-backup-*= 备份目录安全回滚。
-
 本文描述 2026 年的显式迁移入口。产品可执行文件为 =magumu=，
 邻接的绘图进程为 =magumu-diagram-worker=。源码仓库目录保持原位置
 

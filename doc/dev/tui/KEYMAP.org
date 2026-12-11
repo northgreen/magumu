@@ -3,9 +3,6 @@
 :CUSTOM_ID: 动作模式与按键keymap
 :END:
 
-- *读者*：需要查看或自定义快捷键、启用 Vim 编辑子集的 TUI 用户，以及为扩展注册全局动作或 Buffer 局部键位的开发者。
-- *前置知识*：了解 TUI 的 =Window= 与 =Buffer= 分离模型，以及 =JSONC= 配置文件的基本语法。
-- *读完能做什么*：能够熟练使用默认导航、窗口操作与全局 Action 面板，编写严格无版本 =keys.json= 自定义键位与 Hydra，并通过 Lua 或 Rust 扩展注册动作与局部绑定。
 
 ** 是什么与解决什么问题
 :PROPERTIES:

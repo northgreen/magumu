@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: mcp服务器
 :END:
-- *读者*：需要接入外部 MCP（Model Context Protocol）工具、资源或提示词预设的用户与配置维护者。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的 JSONC 格式与角色工具白名单概念。
-- *读完能做什么*：在配置中声明 stdio 或 Streamable HTTP 传输的 MCP 服务器，掌握服务器从开启、审批、变更刷新到关闭的完整状态机，并配置 OAuth 2.0 授权。
-
 客户端固定官方 =rmcp 3.12.0=，支持 stdio 与 Streamable HTTP，复用原 Application、Tools、字段权限、角色和任务上限。服务器说明作为外部数据，客户端不提供 sampling、elicitation 或 roots 反向能力。
 
 ** 安装与加载

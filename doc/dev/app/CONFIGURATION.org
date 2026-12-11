@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 配置与项目指令
 :END:
-- *读者*：首次配置 =magumu= 或需要定制工作区指令、Schema 校验与组件配置边界的用户与开发者。
-- *前置知识*：了解基本的 JSON/JSONC 语法与本地环境变量设置。
-- *读完能做什么*：区分配置、状态、缓存三类系统目录，理解 =AGENTS.md= 与 =APPEND_SYSTEM.md= 的加载冻结规则，并使用 =magumu config= 命令校验配置与导出 Schema。
-
 应用采用无版本 JSONC。本文描述当前格式；配置、会话状态和缓存是三个独立目录
 
 完整 =Config= 位于 =packages/app/src/configuration/application.rs=，各领域类型提供唯一的

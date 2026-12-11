@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: provider模型与api-type
 :END:
-- *读者*：需要配置模型供应商（Provider）、凭据来源、提示词缓存、超时重试或自定义 Adapter 的用户与扩展开发者。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的无版本 JSONC 配置结构。
-- *读完能做什么*：在配置中声明 Provider 与模型、配置三种凭据来源、启用 =prompt_cache= 与重试策略，并加载自定义 Lua/native Adapter。
-
 应用与独立Keymap配置均使用当前严格声明，省略文件版本字段。请删除旧配置根的=version=及Provider中的=adapter_version=；这两个字段现在明确拒绝。根models、context_limit和output_reserve同样属于非法字段
 
 内置 API type 包含 =openai-chat-completions= 与独立的 =openai-responses=。

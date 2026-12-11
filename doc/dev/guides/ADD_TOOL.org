@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增工具
 :END:
-- *读者*：准备为 Agent 增加内置 Rust 工具或动态组件工具的开发者。
-- *前置知识*：了解 [[file:../overview/ARCHITECTURE.org][ARCHITECTURE.org]] 的“模型与工具边界”、[[file:../app/TOOLS.org][工具参考]] 与 =packages/tools-provider/AGENTS.md=。
-- *读完能做什么*：定义 =ToolSpec= 与 JSON Schema、实现 =Tool= 异步执行逻辑、完成目录注册与角色白名单配置，并运行对应的单元测试与 PTY 回归。
-
 ** 1. 选择形态
 :PROPERTIES:
 :CUSTOM_ID: 选择形态

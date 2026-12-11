@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: acp-v1-双向stdio
 :END:
-- *读者*：需要将 =magumu= 作为 ACP Agent 接入外部编辑器/IDE，或在 =magumu= 中挂载外部 ACP Agent 的用户与开发者。
-- *前置知识*：了解 [[file:CONFIGURATION.org][配置与项目指令]] 中的基础运行配置与权限边界。
-- *读完能做什么*：使用 =--acp-stdio= 启动服务端模式、通过 =external_agents= 配置外部 Agent 客户端，并掌握内部调度状态与 ACP v1 消息的对应关系。
-
 magumu 使用官方 Rust SDK =agent-client-protocol=5.6.1= 及固定 schema 1.22.0，采用稳定 v1；预览 v2 与 HTTP 传输均未提供。
 
 官方SDK由独立=magumu_acp_module=动态库提供，须随官方发布清单一起分发。

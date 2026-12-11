@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 声明组装和使用组件
 :END:
-- *读者*：编写进程内 Rust 组件、声明依赖与多接口导出，或集成跨 ABI 装配图的开发者。
-- *前置知识*：了解 Rust 异步基础与 =composition_core= / =composition_host= 的基本概念。
-- *读完能做什么*：使用 =#[derive(Component)]= 与 =#[component_interface]= 声明、安装和调用组件，配置可选注入与动态身份，并理解 =AssemblyDefinition= 图控制与权威连续性迁移。
-
 组件有两份明确的声明：
 
 - =#[component_interface]= 写在方法实现上，描述对外接口，生成契约、分派和客户端

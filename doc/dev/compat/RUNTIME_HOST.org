@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 组合运行时宿主装配与跨语言模型
 :END:
-- *读者*：需要理解组件底层生命周期、宿主组合根装配、过程宏代码生成与 Lua 后端集成的开发者。
-- *前置知识*：了解 [[file:COMPONENTS.org][组件声明与组装]] 的基础用法及 Tokio =LocalSet= 单线程执行模型。
-- *读完能做什么*：掌握 =composition_core=、=composition_host=、=composition_compat_macros= 与 Lua 后端如何在同一套组件契约、资源记账与清理链下协同工作。
-
 ** 四层架构全景
 :PROPERTIES:
 :CUSTOM_ID: 四层架构全景

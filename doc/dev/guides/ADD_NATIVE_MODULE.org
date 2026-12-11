@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增原生动态模块
 :END:
-- *读者*：准备将业务组件编译为原生动态库（=cdylib=），并在运行时或发行包中加载的开发者。
-- *前置知识*：了解 [[file:../compat/COMPONENTS.org][组件指南]]、[[file:../compat/PORTABLE.org][双部署与可移植值]] 与 [[file:../compat-native/WIRE.org][原生 ABI wire]]。
-- *读完能做什么*：选择合适的模块包结构，编写可移植组件与 C ABI 入口，将其接入 =packages/app/distribution.json=，并完成加载校验与 PTY 回归测试。
-
 ** 1. 先选组织形式
 :PROPERTIES:
 :CUSTOM_ID: 先选组织形式

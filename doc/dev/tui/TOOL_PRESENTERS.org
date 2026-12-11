@@ -3,9 +3,6 @@
 :CUSTOM_ID: 工具结果的屏幕展示tool-presenters
 :END:
 
-- *读者*：需要为内置或扩展工具定制只读卡片摘要与详情视图的开发者。
-- *前置知识*：了解 =Document= 结构（[[file:DOCUMENT.org][DOCUMENT.org]]）、语义高亮组（[[file:SCENE.org][SCENE.org]]）以及 =ComponentValue= 协议（[[file:PROTOCOLS.org][PROTOCOLS.org]]）。
-- *读完能做什么*：理解 =run-controller= 工具执行到 =Scene= 卡片的完整投影链路，并能够使用 Lua 或原生 Rust 模块实现并注册 =ui.tool_presenter/v2= 展示器。
 
 ** 是什么与解决什么问题
 :PROPERTIES:

@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: rust-组件双部署
 :END:
-- *读者*：希望同一份 Rust 组件代码既能静态内置安装进宿主，又能独立编译为 C ABI 动态库（=cdylib=）加载的组件开发者。
-- *前置知识*：了解 [[file:COMPONENTS.org][组件声明与组装]] 中的 =#[derive(Component)]= 与 =#[component_interface]= 基础用法。
-- *读完能做什么*：编写支持双部署的 =portable= 组件与 DTO，配置固定工作域与计算池，并在编译期识别跨部署类型边界。
-
 =#[component_interface(..., portable)]= 与 =#[component(portable)]= 显式选择双部署边界。同一业务 crate 只声明一次方法、依赖与输入，内置安装与独立 =cdylib= 入口复用同一份声明，业务 crate 无需依赖动态加载器。
 
 ** 快速上手：双部署 Greeter 示例

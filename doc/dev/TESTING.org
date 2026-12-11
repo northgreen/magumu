@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 测试指南
 :END:
-- *读者*：需要为改动选择验证命令、编写回归测试或执行打包验收的开发者。
-- *前置知识*：已按 [[file:CONTRIBUTING.org][CONTRIBUTING.org]] 搭建本地 Rust 与 Python 环境。
-- *读完能做什么*：按改动范围挑选快速门禁、单元/集成测试、真实终端（PTY）脚本与发行验收命令，并在测试失败时定位问题。
-
 ** 1. 先选层级
 :PROPERTIES:
 :CUSTOM_ID: 先选层级

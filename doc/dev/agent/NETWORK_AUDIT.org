@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 网络请求审计
 :END:
-- *读者*：集成模型传输、MCP/OAuth 协议或只读审计检视的开发者。
-- *前置知识*：了解 `composition_host::Application`、core 作用域，以及基本的 HTTP/SSE 请求生命周期。
-- *读完能做什么*：理解受管网络审计的配置、脱敏规则、已知性语义与 SDK 接入方式，并明确其覆盖范围。
-
 =magumu_session_api::network_audit= 提供会话主体与请求的 =Correlation= 数据合同；运行侧 =magumu_run_controller::network_audit= 提供受管门面接线；审计设置、存储与脱敏由 =magumu_model::network_audit= 拥有。所有调用复用宿主 =composition_host::Application= 与 core 作用域。
 
 中立服务使用 =model.network.audit/v1=，应用门面保持 =network.audit/v1= 及相关 DTO 身份。中立关联为 =AuditLink= / =TaggedId=，业务 =Correlation= 由外围映射。

@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 新增-provider-或-adapter
 :END:
-- *读者*：准备接入新模型供应商、增加模型配置，或实现自定义模型协议 Adapter 的开发者。
-- *前置知识*：了解 [[file:../app/PROVIDERS.org][Provider 指南]]、[[file:../overview/ARCHITECTURE.org][ARCHITECTURE.org]]、=packages/run-controller/src/components/adapter.rs= 与 =packages/model/AGENTS.md=。
-- *读完能做什么*：判断接入只需要配置还是需要新 Adapter，编写严格 JSONC Provider 配置，或实现带 =Descriptor= 与流式事件映射的 Adapter 组件并完成回环测试。
-
 ** 1. 先判断范围
 :PROPERTIES:
 :CUSTOM_ID: 先判断范围

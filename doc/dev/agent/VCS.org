@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: git-jujutsu-工作区服务
 :END:
-- *读者*：需要探测仓库状态、创建或回收隔离工作区的组件开发者与宿主集成者。
-- *前置知识*：了解 `composition_host::Application`、core 能力授权及 Git/Jujutsu 基本概念。
-- *读完能做什么*：掌握 VCS 服务的只读/可写能力边界、外置模块加载方式、实例身份账本机制及错误恢复语义。
-
 VCS 服务通过同一 =Application= 的 core 能力接口提供仓库探测、状态查询、隔离工作区创建、提交与回收。Git 与 JJ 共置时优先选择 JJ；空仓库使用 =commit: None=，目录无仓库时返回 =None=，进程执行失败则单独返回错误。
 
 ** 使用与授权

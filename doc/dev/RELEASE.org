@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 发布与安装
 :END:
-- *读者*：准备构建发行物、验证清单或在本地安装 =magumu= 的人。
-- *前置知识*：已按 [[file:CONTRIBUTING.org][CONTRIBUTING.org]] 搭建构建环境，并了解 [[file:TESTING.org][TESTING.org]] 中的验证分层。
-- *读完能做什么*：按 =packages/app/distribution.json= 构建完整发行包、校验清单与模块哈希、安装或卸载受管目录，并同步新增资源或文档的发布配置。
-
 开发期直接运行 =cargo run -p magumu -- --memory=；本文件描述发行路径。
 
 ** 1. 发行物组成

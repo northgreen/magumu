@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 演进协议与契约
 :END:
-- *读者*：准备修改 wire DTO、组件接口、原生 ABI 或 TUI 协议的开发者。
-- *前置知识*：了解 [[file:../agent/PROTOCOL.org][Agent 协议]]、[[file:../compat/COMPONENTS.org][组件指南]]、[[file:../compat-native/WIRE.org][原生 wire]] 与 [[file:../tui/PROTOCOLS.org][TUI 协议]]。
-- *读完能做什么*：判断改动所属的协议层，按规范提升主版本、更新映射与指纹，并运行对应的协议兼容与快照回归测试。
-
 ** 1. 先判断改的是哪一层
 :PROPERTIES:
 :CUSTOM_ID: 先判断改的是哪一层

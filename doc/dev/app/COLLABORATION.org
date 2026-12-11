@@ -2,10 +2,6 @@
 :PROPERTIES:
 :CUSTOM_ID: 群协作
 :END:
-- *读者*：使用多 Agent 群聊协作的用户，以及配置群工具权限与路由规则的开发者。
-- *前置知识*：已配置至少一个 Agent 与角色（见 [[file:WORKFLOW.org][交互工作流]] 与 [[file:AGENT_CREATION.org][创建独立 Agent]]）。
-- *读完能做什么*：在 TUI 中创建与管理协作群，理解一条群消息从发布到回执的完整流转，并正确配置与调用 =group.read=、=group.send= 和 =group.manage= 工具。
-
 更新日期：2026-12-08。
 
 每个 Agent 保留自己的工作会话。群窗口集中展示共同消息、成员、投递和任务，操作由当前权限控制。
