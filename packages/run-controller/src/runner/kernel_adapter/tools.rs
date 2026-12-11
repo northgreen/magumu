@@ -2,6 +2,7 @@
 use super::super::tool_timing::Timing;
 use super::*;
 use crate::{TaskCompletionRejection, ToolCall, ToolSpec};
+use magumu_tools_provider::object;
 
 impl Worker {
     pub(super) fn call_timing(
@@ -26,18 +27,23 @@ impl Adapter {
         ctx: &CallContext,
         prepared: Rc<Prepared>,
         definitions: Vec<k::model::ToolDefinition>,
+        actions: Vec<ToolSpec>,
     ) -> Result<Vec<k::ToolBinding>> {
         validate_definitions(&prepared.request.tools, &definitions)?;
+        // 原动作只随本轮执行能力冻结，模型目录与请求记录共用投影。
+        let actions = Rc::new(actions);
         let state = self.clone();
         let frozen = prepared.clone();
         let executor =
             k::ToolExecutor(Rc::new(move |ctx, (batch, call, _)| {
                 let state = state.clone();
                 let frozen = frozen.clone();
+                let actions = actions.clone();
                 Box::pin(async move {
                     let invocation = call.id.clone();
-                    let result =
-                        state.prepare_call(&ctx, &frozen, batch, call).await;
+                    let result = state
+                        .prepare_call(&ctx, &frozen, actions, batch, call)
+                        .await;
                     Ok(result.map_err(|error| {
                         state.failures.encode(error, Some(invocation))
                     }))
@@ -68,6 +74,7 @@ impl Adapter {
         self: &Rc<Self>,
         ctx: &CallContext,
         frozen: &Rc<Prepared>,
+        actions: Rc<Vec<ToolSpec>>,
         batch: k::BatchRef,
         call: k::content::Call,
     ) -> Result<ServiceRef<k::PreparedCall>> {
@@ -87,8 +94,15 @@ impl Adapter {
         {
             return Err(Error::ToolUnavailable(call.tool.clone()));
         }
-        let old_call = convert::old_call(&call)?;
-        let timing = self.worker.call_timing(&frozen.request.tools, &old_call);
+        let mut old_call = convert::old_call(&call)?;
+        crate::schema::validate(&spec.input, &old_call.arguments)?;
+        // 模型事实保留 send，执行和字段策略继续消费原动作键及参数。
+        let action =
+            object::decode(&actions, &old_call.name, &old_call.arguments)
+                .map_err(Error::InvalidArguments)?;
+        old_call.name = action.tool;
+        old_call.arguments = action.arguments;
+        let timing = self.worker.call_timing(&actions, &old_call);
         let serial = self.worker.tool_execution
             == crate::config::ToolExecutionMode::Sequential
             || frozen.request.tools.iter().any(|spec| {
@@ -99,17 +113,19 @@ impl Adapter {
         let ready = if serial {
             None
         } else {
-            Some(self.admit_call(frozen, &batch, &old_call, &timing).await?)
+            Some(
+                self.admit_call(&actions, &batch, &old_call, &timing)
+                    .await?,
+            )
         };
         self.timings.borrow_mut().insert(call.id.clone(), timing);
         let ready = Rc::new(RefCell::new(Some(ready)));
-        let frozen = frozen.clone();
         let state = self.clone();
         let execute = k::PreparedCall(Rc::new(move |ctx, (events, _)| {
             let state = state.clone();
             let ready = ready.borrow_mut().take();
             let consumed = ready.is_some();
-            let frozen = frozen.clone();
+            let actions = actions.clone();
             let batch = batch.clone();
             let call = call.clone();
             let old_call = old_call.clone();
@@ -127,7 +143,9 @@ impl Adapter {
                         Some(ready) => ready,
                         None => {
                             state
-                                .admit_call(&frozen, &batch, &old_call, &timing)
+                                .admit_call(
+                                    &actions, &batch, &old_call, &timing,
+                                )
                                 .await?
                         }
                     };
@@ -168,7 +186,7 @@ impl Adapter {
 
     async fn admit_call(
         &self,
-        frozen: &Prepared,
+        actions: &[ToolSpec],
         batch: &k::BatchRef,
         call: &ToolCall,
         timing: &Timing,
@@ -188,7 +206,7 @@ impl Adapter {
                 timing
                     .measure(
                         "authorization_prepare",
-                        self.worker.prepare_tool(&frozen.request.tools, call),
+                        self.worker.prepare_tool(actions, call),
                     )
                     .await
             })

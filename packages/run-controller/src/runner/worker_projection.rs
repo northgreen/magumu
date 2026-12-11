@@ -72,7 +72,7 @@ pub(super) async fn prepare(
 
 async fn prepare_with(
     compute: ComputePool,
-    prepared: Prepared,
+    mut prepared: Prepared,
     before: impl FnOnce() + Send + 'static,
 ) -> Result<(Prepared, Projection)> {
     fn assert_send<T: Send + 'static>() {}
@@ -82,6 +82,14 @@ async fn prepare_with(
         .run(bytes, move || {
             before();
             {
+                // Actor 继续复核原动作目录；模型正文和计数消费相同投影。
+                let tools = magumu_tools_provider::object::project(
+                    &prepared.request.tools,
+                );
+                if let Some(runtime) = prepared.system.runtime.as_mut() {
+                    runtime.tools =
+                        tools.iter().map(|tool| tool.name.clone()).collect();
+                }
                 let input = Projection {
                     role: Some(prepared.role.clone()),
                     workspace: prepared.workspace.clone(),
@@ -92,7 +100,7 @@ async fn prepare_with(
                     builder: prepared.builder.clone(),
                     system: prepared.system.clone(),
                     live: prepared.live.clone(),
-                    tools: prepared.request.tools.clone(),
+                    tools,
                     model: prepared.model_name.clone(),
                 };
                 (prepared, input)
@@ -114,8 +122,11 @@ pub(super) async fn attribute_usage(
     let bytes = crate::compute_payload::capacity(&prepared);
     compute
         .run(bytes, move || {
+            let mut request = prepared.request.clone();
+            request.tools =
+                magumu_tools_provider::object::project(&prepared.request.tools);
             prepared.context_usage = Some(crate::ContextUsage::attribute(
-                &prepared.request,
+                &request,
                 tokens,
                 prepared.builder.limit,
                 prepared.builder.output_reserve,

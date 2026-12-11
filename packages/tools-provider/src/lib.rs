@@ -8,6 +8,7 @@ pub mod capabilities;
 pub mod error;
 pub mod lsp;
 pub mod lua;
+pub mod object;
 pub mod permission;
 pub mod resources;
 pub mod spec;

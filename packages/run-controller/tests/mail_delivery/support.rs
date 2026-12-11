@@ -167,10 +167,18 @@ pub fn done(snapshot: &Snapshot, agent: Id) -> bool {
         && snapshot.runs.values().any(|run| run.agent == agent)
 }
 
-pub fn call(name: &str, arguments: serde_json::Value) -> ModelEvent {
+/// 邮件夹具保留动作与调用身份，通过当前 send 模型入口发送。
+pub fn call(name: &str, mut arguments: serde_json::Value) -> ModelEvent {
+    let wire_name = if name == "agent.send" {
+        let to = arguments.as_object_mut().unwrap().remove("to").unwrap();
+        arguments["target"] = serde_json::json!({"kind": "Agent", "id": to});
+        "send"
+    } else {
+        name
+    };
     ModelEvent::Call(ToolCall {
         id: name.replace('.', "-"),
-        name: name.into(),
+        name: wire_name.into(),
         arguments,
     })
 }

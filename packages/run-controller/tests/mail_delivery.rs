@@ -169,7 +169,7 @@ async fn model_reply_keeps_reply_to_and_reports_saved_delivery() {
             let output = snapshot
                 .tools
                 .iter()
-                .find(|tool| tool.name == "agent.send")
+                .find(|tool| tool.name == "send")
                 .unwrap();
             assert!(output.error.is_none(), "{:?}", output.error);
             let value = output.output.as_ref().unwrap();

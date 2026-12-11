@@ -112,13 +112,14 @@ impl Adapter {
             .borrow_mut()
             .visited
             .insert(prepared.model_name.clone());
-        let (prepared, request, expected, definitions) = conversion::prepare(
-            worker.client.application().compute(),
-            prepared,
-            worker.run,
-            cursor.turn,
-        )
-        .await?;
+        let (prepared, request, expected, definitions, actions) =
+            conversion::prepare(
+                worker.client.application().compute(),
+                prepared,
+                worker.run,
+                cursor.turn,
+            )
+            .await?;
         if worker.cancel.is_cancelled() || worker.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -127,7 +128,8 @@ impl Adapter {
             self.model(ctx, prepared.clone(), expected)
                 .map_err(convert::bridge)
         }?;
-        let tools = { self.bindings(ctx, prepared.clone(), definitions) }?;
+        let tools =
+            { self.bindings(ctx, prepared.clone(), definitions, actions) }?;
         self.prepared.replace(Some(prepared));
         Ok(k::NextTurn::Request(Box::new(k::PreparedTurn {
             request,

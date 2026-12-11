@@ -11,6 +11,7 @@ pub(super) async fn prepare(
     magumu_agent::model::Request,
     magumu_agent::model::Request,
     Vec<magumu_agent::model::ToolDefinition>,
+    Vec<crate::ToolSpec>,
 )> {
     let request = std::mem::replace(
         &mut prepared.request,
@@ -23,23 +24,26 @@ pub(super) async fn prepare(
             output_limit: None,
         },
     );
-    let (original, (request, expected, definitions)) =
+    let (projected, (request, expected, definitions, actions)) =
         execute(compute, request, move |value| {
+            // ContextBuilt 已确认原动作快照；此后记录、模型与绑定共用投影。
+            let actions = std::mem::take(&mut value.tools);
+            value.tools = magumu_tools_provider::object::project(&actions);
             let request =
                 convert::request(format!("run:{run}:turn:{turn}"), value)?;
             let expected = request.clone();
             let definitions = request.tools.clone();
-            Ok((request, expected, definitions))
+            Ok((request, expected, definitions, actions))
         })
         .await?;
-    prepared.request = original;
-    Ok((prepared, request, expected, definitions))
+    prepared.request = projected;
+    Ok((prepared, request, expected, definitions, actions))
 }
 
 async fn execute<T: Send + 'static>(
     compute: composition_host::compute::ComputePool,
-    request: crate::ModelRequest,
-    convert: impl FnOnce(&crate::ModelRequest) -> Result<T> + Send + 'static,
+    mut request: crate::ModelRequest,
+    convert: impl FnOnce(&mut crate::ModelRequest) -> Result<T> + Send + 'static,
 ) -> Result<(crate::ModelRequest, T)> {
     let bytes = crate::compute_payload::capacity(&request);
     let (request, converted) = compute
@@ -49,7 +53,7 @@ async fn execute<T: Send + 'static>(
                 thread = ?std::thread::current().id(),
                 "拥有型请求转换进入计算域"
             );
-            let converted = convert(&request);
+            let converted = convert(&mut request);
             (request, converted)
         })
         .await

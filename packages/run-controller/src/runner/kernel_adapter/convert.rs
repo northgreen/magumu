@@ -168,10 +168,11 @@ pub(super) fn definition(value: &ToolSpec) -> Result<m::ToolDefinition> {
 }
 pub(super) fn request(id: String, value: &ModelRequest) -> Result<m::Request> {
     use magumu_knowledge::Thinking;
+    let tools = magumu_tools_provider::object::project(&value.tools);
     Ok(m::Request {
         id,
         messages: value.messages.iter().map(message).collect::<Result<_>>()?,
-        tools: value.tools.iter().map(definition).collect::<Result<_>>()?,
+        tools: tools.iter().map(definition).collect::<Result<_>>()?,
         thinking: match &value.thinking {
             None => m::Thinking::Adaptive,
             Some(Thinking::Off) => m::Thinking::Off,
