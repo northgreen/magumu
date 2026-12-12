@@ -6,7 +6,7 @@ mod actions;
 mod approval_commands;
 mod bindings;
 mod bootstrap;
-pub use bootstrap::run_with_bootstrap;
+pub use bootstrap::{run_bootstrap_in_application, run_with_bootstrap};
 mod command_panel;
 pub mod command_syntax;
 mod commands;
@@ -51,6 +51,7 @@ mod thinking;
 mod tool_inspection;
 mod workspace;
 pub use commands::SlashCommand;
+use composition_host::Application;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
@@ -63,7 +64,7 @@ use crossterm::{
 };
 pub use editor::Editor;
 use futures_util::StreamExt;
-use magumu_session_api::{Client, Command, Error, Result};
+use magumu_session_api::{Client, Command, Error, Result, Snapshot};
 #[cfg(test)]
 use ratatui::Terminal;
 pub use render::{prepare, render};
@@ -125,6 +126,55 @@ where
     F: FnOnce(components::DesktopSession) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
+    initialize_terminal()?;
+    let started = std::time::Instant::now();
+    let ui = components::DesktopSession::mount(&client, bindings).await?;
+    startup_stage("desktop", started);
+    let result = run_desktop(
+        client.application(),
+        ui.clone(),
+        setup,
+        started,
+        None,
+        None,
+    )
+    .await;
+    // 任何初始化/输入/绘制错误都经过同一所有权根回收；
+    // run_desktop 返回前先释放初始化 future 和事件任务，再撤销其依赖。
+    let cleanup = ui.close().await;
+    result.and(cleanup)
+}
+
+/// 在UI本地Application内消费初始快照，装配后执行可信宿主setup。
+///
+/// 须在UI线程的LocalSet及真实终端调用；退出时回收UI资源并恢复终端。
+/// 显式退出向共享Application请求关闭，业务服务通过core访问。
+pub async fn run_in_application<F, Fut>(
+    application: Application,
+    snapshot: Snapshot,
+    bindings: Bindings,
+    setup: F,
+) -> Result<()>
+where
+    F: FnOnce(components::DesktopSession) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    initialize_terminal()?;
+    let started = std::time::Instant::now();
+    let ui = components::DesktopSession::mount_in_application(
+        application.clone(),
+        bindings,
+        snapshot,
+    )
+    .await?;
+    startup_stage("desktop", started);
+    let result =
+        run_desktop(application, ui.clone(), setup, started, None, None).await;
+    let cleanup = ui.close().await;
+    result.and(cleanup)
+}
+
+fn initialize_terminal() -> Result<()> {
     tracing::info!(event = "tui_started", "启动全屏终端");
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(Error::Configuration(
@@ -136,22 +186,16 @@ where
         restore();
         previous(info);
     }));
-    let started = std::time::Instant::now();
-    let ui = components::DesktopSession::mount(&client, bindings).await?;
-    startup_stage("desktop", started);
-    let result = run_desktop(client, ui.clone(), setup, started, None).await;
-    // 任何初始化/输入/绘制错误都经过同一所有权根回收；
-    // run_desktop 返回前先释放初始化 future 和事件任务，再撤销其依赖。
-    let cleanup = ui.close().await;
-    result.and(cleanup)
+    Ok(())
 }
 
 async fn run_desktop<F, Fut>(
-    client: Client,
+    application: Application,
     ui: components::DesktopSession,
     setup: F,
     started: std::time::Instant,
     terminal: Option<components::TerminalClient>,
+    input: Option<input_dispatch::InputHandoff>,
 ) -> Result<()>
 where
     F: FnOnce(components::DesktopSession) -> Fut,
@@ -160,7 +204,7 @@ where
     // 提供者、命令、图片预算与语言在创建 Terminal 之前全部冻结。
     setup(ui.clone()).await?;
     startup_stage("setup", started);
-    let bridge = components::AgentBridge::mount(&ui, &client).await?;
+    let bridge = components::AgentBridge::mount_local(&ui).await?;
     startup_stage("bridge", started);
     let mut events = bridge.subscribe();
     // 订阅后获取首屏快照，覆盖初始化期间已确认的更新。
@@ -175,8 +219,11 @@ where
     let mut graphics = terminal.subscribe();
     let mut changes = ui.subscribe();
     let mut viewport_changes = ui.subscribe_viewport();
-    let mut input = EventStream::new();
-    let mut dispatching = input_dispatch::InputDispatch::default();
+    let input_dispatch::InputHandoff {
+        events: mut input,
+        calls: mut dispatching,
+        replies: queued,
+    } = input.unwrap_or_default();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(34));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut heartbeat =
@@ -192,6 +239,8 @@ where
     let mut has_prepared = false;
     // 内容扩展在独立可回收任务中计算，收键和已准备画面的绘制不等待它
     let mut preparing = tokio::task::JoinSet::new();
+    // 只串行展示副本的提交与准备；远端快照读取期间可继续准备旧副本。
+    let display = std::rc::Rc::new(tokio::sync::Mutex::new(()));
     let mut refresh = false;
     let mut refresh_ticket = 0u64;
     let mut unknown_ticket = 0u64;
@@ -224,6 +273,18 @@ where
             }
         }
     });
+    for response in queued {
+        if let Some(command) = response.command {
+            queue_command(
+                &mut pending,
+                &bridge,
+                &completed,
+                &ui,
+                command,
+                response.auto_assign,
+            );
+        }
+    }
     let mut quitting = false;
     let mut quit_requested = false;
     let mut first_frame = true;
@@ -444,12 +505,14 @@ where
                             dirty = true;
                             needs_viewport = true;
                         }
-                        if needs_viewport && preparing.is_empty() && syncing.is_empty()
+                        if needs_viewport && preparing.is_empty()
                             && updating.is_empty()
                             && dispatching.is_empty()
-                            && !needs_prepare && !refresh {
+                            && !needs_prepare {
                             let ui = ui.clone();
+                            let display = display.clone();
                             preparing.spawn_local(async move {
+                                let _ready = display.lock().await;
                                 ui.prepare_scroll().await
                             });
                             needs_viewport = false;
@@ -474,23 +537,27 @@ where
                             needs_prepare = true;
                         }
                         if refresh {
-                            if syncing.is_empty() && preparing.is_empty()
-                                && updating.is_empty() {
+                            if syncing.is_empty() {
                                 let (bridge, ui, ticket, unknown) = (
                                     bridge.clone(), ui.clone(),
                                     refresh_ticket, unknown_ticket,
                                 );
+                                let display = display.clone();
                                 syncing.spawn_local(async move {
                                     let result = async {
                                         let snapshot = bridge.snapshot().await?;
-                                        ui.apply_prepared_snapshot(snapshot).await?;
+                                        ui.apply_snapshot_when_ready(
+                                            snapshot, display.lock(),
+                                        ).await?;
                                         Ok::<_, Error>(())
                                     }.await;
                                     (ticket, unknown, result)
                                 });
                             }
-                        } else if !deltas.is_empty() && preparing.is_empty()
-                            && updating.is_empty() {
+                        } else if !needs_prepare && !deltas.is_empty()
+                            && preparing.is_empty() && updating.is_empty() {
+                            // 上批增量或输入要求准备时，先提供稳定的准备窗口。
+                            // 持续流量不能每帧先更新代次、一直推迟正文与chrome。
                             // 展示副本在本次准备期间冻结，业务Actor继续完整消费。
                             // 增量邮箱保持原事件/字节上限；准备完成后一次应用最新批次，
                             // 避免25Hz正文不断使同一计算过期，导致纯流窗口永久饥饿。
@@ -507,11 +574,13 @@ where
                         if dirty {
                             if needs_prepare && preparing.is_empty()
                                 && dispatching.is_empty()
-                                && syncing.is_empty() && updating.is_empty() && !refresh
+                                && updating.is_empty()
                             {
                                 let (width, height) = terminal.size().await?;
                                 let ui = ui.clone();
+                                let display = display.clone();
                                 preparing.spawn_local(async move {
+                                    let _ready = display.lock().await;
                                     let action = components::InputAction::Prepare {
                                         width, height,
                                     };
@@ -591,7 +660,7 @@ where
     terminal.draw().await?;
     terminal.close().await?;
     if quitting {
-        client.application().request_shutdown();
+        application.request_shutdown();
     }
     drop(resolutions);
     while pending.join_next().await.is_some() {}

@@ -152,6 +152,11 @@ pub(crate) struct PreparedSnapshots {
     pending: Option<(u64, composition_core::BindingId, Snapshot)>,
 }
 impl PreparedSnapshots {
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     fn reserve(
         &mut self,
         snapshot: Snapshot,
@@ -275,6 +280,7 @@ pub struct InputReply {
 /// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
 #[derive(Clone)]
 pub struct DesktopSession {
+    owner_thread: std::thread::ThreadId,
     btw: Rc<RefCell<super::btw_views::Views>>,
     btw_commands: Rc<tokio::sync::Mutex<()>>,
     terminal_changes: tokio::sync::watch::Sender<u64>,
@@ -345,6 +351,16 @@ impl DesktopSession {
         &self,
         snapshot: Snapshot,
     ) -> Result<InputReply> {
+        self.apply_snapshot_when_ready(snapshot, std::future::ready(()))
+            .await
+    }
+
+    /// 收到快照后等待展示准备提交，再沿受管票据替换；取消时后台释放候选。
+    pub(crate) async fn apply_snapshot_when_ready<G>(
+        &self,
+        snapshot: Snapshot,
+        ready: impl std::future::Future<Output = G>,
+    ) -> Result<InputReply> {
         self.refresh_services(false).await?;
         let (control, caller, object) = {
             let services = self.services.borrow();
@@ -366,6 +382,7 @@ impl DesktopSession {
             ticket,
             lease: Some(lease),
         };
+        let _ready = ready.await;
         let reply = control.snapshot_ready(ticket).await.map_err(bridge)??;
         self.sync_btw()?;
         Ok(reply)
@@ -500,8 +517,17 @@ impl DesktopSession {
     /// 仅在LocalSet调用；组件调用错误转Protocol，键位错误保持Configuration
     pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
         let snapshot = client.snapshot().await?;
-        Self::mount_snapshot(client.application(), bindings, snapshot, false)
+        Self::mount_in_application(client.application(), bindings, snapshot)
             .await
+    }
+    /// 在UI本地Application内消费拥有型快照并装配完整界面。
+    /// 调用方须在持有该Application的LocalSet内推进整个会话。
+    pub async fn mount_in_application(
+        application: composition_host::Application,
+        bindings: Bindings,
+        snapshot: Snapshot,
+    ) -> Result<Self> {
+        Self::mount_snapshot(application, bindings, snapshot, false).await
     }
     /// 在同一真实应用内建立受限主界面，Agent 服务稍后接入。
     pub async fn mount_bootstrap(
@@ -522,6 +548,7 @@ impl DesktopSession {
         snapshot: Snapshot,
         bootstrap: bool,
     ) -> Result<Self> {
+        let owner_thread = std::thread::current().id();
         let started = std::time::Instant::now();
         let (changes, changed) = tokio::sync::watch::channel(0_u64);
         let root = application
@@ -699,6 +726,7 @@ impl DesktopSession {
                 .map_err(bridge)?,
         );
         Ok(Self {
+            owner_thread,
             btw: Rc::new(RefCell::new(btw)),
             btw_commands: Rc::new(tokio::sync::Mutex::new(())),
             terminal_changes: changes.clone(),
@@ -728,6 +756,11 @@ impl DesktopSession {
     }
     /// 批准后的真实 Agent 接入原 Desktop，保留窗口及其内容身份。
     pub async fn attach_agent(&self, client: &Client) -> Result<()> {
+        self.attach_snapshot(client.snapshot().await?).await
+    }
+    /// 将批准后的拥有型快照接入原Desktop，保留窗口及其内容身份。
+    /// Agent服务由共享core提供，装配及快照提交在UI线程内完成。
+    pub async fn attach_snapshot(&self, snapshot: Snapshot) -> Result<()> {
         let application = self.application();
         super::tool_presenters::install(
             &application,
@@ -757,14 +790,14 @@ impl DesktopSession {
             .map_err(bridge)?;
         self.state.borrow_mut().native_editor = native_editor;
         // 展示目录装配完成后再发布 Agent 快照，首屏准备沿用原 Desktop。
-        self.apply_prepared_snapshot(client.snapshot().await?)
-            .await?;
+        self.apply_prepared_snapshot(snapshot).await?;
         Ok(())
     }
     /// 经当前输入服务处理事件；StaleActivation/TargetChanged时刷新门面后重试一次
     ///
     /// 不跨await持Ui或服务表借用，其他错误原样转交为业务/Protocol错误
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
+        debug_assert_eq!(std::thread::current().id(), self.owner_thread);
         self.refresh_services(false).await?;
         let input = self.services.borrow().input.clone();
         if matches!(action, InputAction::Prepare { .. }) {
@@ -913,6 +946,7 @@ impl DesktopSession {
         &self,
         key: KeyEvent,
     ) -> Result<InputReply> {
+        debug_assert_eq!(std::thread::current().id(), self.owner_thread);
         if !self.is_quit_key(key) {
             return Err(Error::InvalidTransition("退出键位已更新".into()));
         }
@@ -1021,6 +1055,7 @@ impl DesktopSession {
     }
     /// 同步只读绘制已准备单元格，不发现服务、解析内容或等待后台任务
     pub fn draw(&self, frame: &mut Frame) {
+        debug_assert_eq!(std::thread::current().id(), self.owner_thread);
         crate::render::render(frame, &self.state.borrow());
     }
     /// 当前业务快照是否有agent关联任务；不表示后台UI准备任务是否空闲

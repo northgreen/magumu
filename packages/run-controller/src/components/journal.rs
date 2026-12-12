@@ -196,7 +196,17 @@ impl JournalClient {
             .as_ref()
             .is_some_and(|context| context.is_cleanup())
     }
+    #[cfg(test)]
     pub async fn append(&self, snapshot: &Snapshot) -> Result<()> {
+        let timing = Timing::new(snapshot.sequence, "snapshot_clone");
+        let snapshot = snapshot.clone();
+        if let Some(timing) = timing {
+            timing.finish("returned", None);
+        }
+        self.append_owned(snapshot).await
+    }
+    pub(crate) async fn append_owned(&self, snapshot: Snapshot) -> Result<()> {
+        let sequence = snapshot.sequence;
         if self.is_cleanup() {
             return self.append_cleanup(snapshot).await;
         }
@@ -240,13 +250,8 @@ impl JournalClient {
         let client = JournalServiceClient::new(object, scope.context())
             .map_err(bridge)?;
         // 从这里起append已提交给core；即使根取消也必须排空原调用，禁止重放。
-        let timing = Timing::new(snapshot.sequence, "snapshot_clone");
-        let cloned = snapshot.clone();
-        if let Some(timing) = timing {
-            timing.finish("returned", None);
-        }
-        let timing = Timing::new(snapshot.sequence, "component_call");
-        let result = client.append(cloned).await.map_err(bridge);
+        let timing = Timing::new(sequence, "component_call");
+        let result = client.append(snapshot).await.map_err(bridge);
         if let Some(timing) = timing {
             let error = match &result {
                 Ok(result) => result.as_ref().err(),
@@ -254,7 +259,7 @@ impl JournalClient {
             };
             timing.finish("returned", error);
         }
-        let timing = Timing::new(snapshot.sequence, "scope_close");
+        let timing = Timing::new(sequence, "scope_close");
         let cleanup = scope.close().await.map_err(bridge);
         if let Some(timing) = timing {
             timing.finish("returned", cleanup.as_ref().err());
@@ -263,7 +268,7 @@ impl JournalClient {
         drop(lease);
         result?.and(cleanup)
     }
-    async fn append_cleanup(&self, snapshot: &Snapshot) -> Result<()> {
+    async fn append_cleanup(&self, snapshot: Snapshot) -> Result<()> {
         let mut changes = self.context.subscribe();
         while !self.is_cleanup() {
             changes.changed().await.map_err(|_| Error::Interrupted)?;
@@ -271,7 +276,7 @@ impl JournalClient {
         let context =
             self.context.borrow().clone().ok_or(Error::Interrupted)?;
         // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限。
-        append_in(&context, STORAGE, snapshot).await
+        append_owned_in(&context, STORAGE, snapshot).await
     }
     async fn prepare_append(
         &self,
@@ -328,10 +333,18 @@ async fn select_policy(
     cleanup?;
     Ok(selected)
 }
+#[cfg(test)]
 async fn append_in(
     context: &GuestContext,
     interface: &str,
     snapshot: &Snapshot,
+) -> Result<()> {
+    append_owned_in(context, interface, snapshot.clone()).await
+}
+async fn append_owned_in(
+    context: &GuestContext,
+    interface: &str,
+    snapshot: Snapshot,
 ) -> Result<()> {
     let object = context.require_object(interface).await.map_err(bridge)?;
     let identity = if interface == STORAGE {
@@ -342,7 +355,7 @@ async fn append_in(
     let client =
         JournalServiceClient::new_at(object, context.clone(), identity)
             .map_err(bridge)?;
-    client.append(snapshot.clone()).await.map_err(bridge)?
+    client.append(snapshot).await.map_err(bridge)?
 }
 
 #[cfg(test)]
@@ -481,7 +494,7 @@ mod tests {
                     .unwrap();
 
                 // 触发：精确停在首次策略发现的await之后，再取消根。
-                let mut append = std::pin::pin!(journal.append(&snapshot));
+                let mut append = std::pin::pin!(journal.append_owned(snapshot));
                 std::future::poll_fn(|cx| {
                     assert!(std::future::Future::poll(append.as_mut(), cx).is_pending());
                     std::task::Poll::Ready(())

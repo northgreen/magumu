@@ -51,6 +51,9 @@ impl Drop for Guard {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
+thread_local! {
+    static UI_EXIT: std::cell::RefCell<Option<Guard>> = const { std::cell::RefCell::new(None) };
+}
 
 struct FaultingService;
 #[component_interface(
@@ -87,6 +90,17 @@ async fn assert_application_fault() {
     .unwrap();
     let domain = app.workers().unwrap().remove(0);
     let owner_thread = domain.thread_id();
+    let ui = app.ui_domain().await.unwrap();
+    let ui_resource_drops = Arc::new(AtomicUsize::new(0));
+    let observed_ui = ui_resource_drops.clone();
+    ui.run(move |_| {
+        Box::pin(async move {
+            UI_EXIT.with(|slot| *slot.borrow_mut() = Some(Guard(observed_ui)));
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
     let code_drops = Arc::new(AtomicUsize::new(0));
     app.retain_execution_code(Guard(code_drops.clone()))
         .await
@@ -194,6 +208,8 @@ async fn assert_application_fault() {
         assert_eq!(code_drops.load(Ordering::SeqCst), 0);
         assert_eq!(resource_drops.load(Ordering::SeqCst), 0);
         assert_eq!(undos.load(Ordering::SeqCst), 1);
+        // 根故障保留专用 UI 线程，其 TLS 尚未析构。
+        assert_eq!(ui_resource_drops.load(Ordering::SeqCst), 0);
         eprintln!(
             "injected_fault shutdown={error:?} worker={owner_thread:?} \
             code_drops=0 resource_drops=0 undo_attempts=1"

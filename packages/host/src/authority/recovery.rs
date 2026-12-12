@@ -2,27 +2,119 @@
 use super::*;
 use composition_core::{DiscoveryChange, RealmId};
 use std::rc::Weak;
+use std::sync::{Arc, Mutex};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Registry {
-    entries: RefCell<BTreeMap<String, Weak<Store>>>,
-    operation: tokio::sync::Mutex<()>,
+    entries: Arc<Mutex<BTreeMap<String, Entry>>>,
+    operation: Arc<tokio::sync::Mutex<()>>,
+}
+#[derive(Clone)]
+struct Entry {
+    liveness: std::sync::Weak<()>,
+    source: Object,
+    recovery: Object,
 }
 impl Registry {
-    pub(super) fn register(&self, name: &str, authority: &Authority) {
-        self.entries
-            .borrow_mut()
-            .insert(name.into(), Rc::downgrade(&authority.0));
-    }
-    fn get(&self, name: &str) -> Result<Authority> {
-        self.entries
+    pub(super) fn register(
+        &self,
+        name: &str,
+        authority: &Authority,
+    ) -> Result<()> {
+        let (executor, owner, _) = authority
+            .0
+            .continuity
             .borrow()
+            .clone()
+            .ok_or(Error::Closed)?;
+        let source = weak_control(authority, &executor, owner.clone(), name)?;
+        let recovery = Rc::new(Recovery {
+            authority: Rc::downgrade(&authority.0),
+        })
+        .export_owned(
+            &executor,
+            owner.core_owner(),
+            Recovery::interface_id(),
+        )?;
+        self.entries.lock().expect("权威登记锁").insert(
+            name.into(),
+            Entry {
+                liveness: Arc::downgrade(&authority.0.liveness),
+                source,
+                recovery,
+            },
+        );
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Entry> {
+        self.entries
+            .lock()
+            .expect("权威登记锁")
             .get(name)
-            .and_then(Weak::upgrade)
-            .map(Authority)
+            .filter(|entry| entry.liveness.upgrade().is_some())
+            .cloned()
             .ok_or_else(|| {
                 Error::InvalidOperation(format!("没有稳定原生状态权威：{name}"))
             })
+    }
+}
+fn weak_control(
+    authority: &Authority,
+    executor: &LocalExecutor,
+    owner: GuestContext,
+    name: &str,
+) -> Result<Object> {
+    let authority = Rc::downgrade(&authority.0);
+    let local = executor.clone();
+    let binding = owner.clone();
+    let name = name.to_owned();
+    Object::export_owner(
+        executor,
+        owner.core_owner(),
+        Authority::contract(&name),
+        move |caller, method, args| {
+            let (authority, local, binding, name) = (
+                authority.clone(),
+                local.clone(),
+                binding.clone(),
+                name.clone(),
+            );
+            Box::pin(async move {
+                let authority =
+                    authority.upgrade().map(Authority).ok_or(Error::Closed)?;
+                let control = authority.control(&local, binding, &name)?;
+                Ok(match control.invoke(&caller, &method, args).await {
+                    Ok(value) => Effect::read(value),
+                    Err(error) => Effect::failed(error, None),
+                })
+            })
+        },
+    )
+}
+struct Recovery {
+    authority: Weak<Store>,
+}
+#[component_interface(
+    namespace = "composition",
+    name = "authority_recovery",
+    version = 1
+)]
+impl Recovery {
+    /// 通过原域弱引用恢复同一稳定状态权威。
+    pub async fn recover(
+        &self,
+    ) -> Result<composition_compat::TypedEffect<AuthorityStatus>> {
+        // 恢复失败属于业务结果，放入 Effect 保留原始错误类型。
+        let value = async {
+            let authority = self
+                .authority
+                .upgrade()
+                .map(Authority)
+                .ok_or(Error::Closed)?;
+            authority.recover().await
+        }
+        .await;
+        Ok(composition_compat::TypedEffect { value, undo: None })
     }
 }
 #[derive(Clone)]
@@ -53,20 +145,13 @@ impl Application {
         if !revoked {
             return Ok(false);
         }
-        self.0.authorities.get(name)?.recover().await?;
+        self.recover_registered(name).await?;
         self.runtime().request_dispose(previous.fiber)?;
         Ok(true)
     }
     /// 可信宿主读取原稳定控制面；弱引用失效或未安装返回明确错误
     pub fn authority_source(&self, name: &str) -> Result<Object> {
-        let authority = self.0.authorities.get(name)?;
-        let (executor, owner, _) = authority
-            .0
-            .continuity
-            .borrow()
-            .clone()
-            .ok_or(Error::Closed)?;
-        authority.control(&executor, owner, name)
+        Ok(self.0.authorities.get(name)?.source)
     }
     /// 串行重装可信原生门面并原子切换发现，不重建稳定状态或重放Run
     pub async fn recover_authority(
@@ -74,7 +159,13 @@ impl Application {
         name: &str,
     ) -> Result<AuthorityStatus> {
         let _operation = self.0.authorities.operation.lock().await;
-        self.0.authorities.get(name)?.recover().await
+        self.recover_registered(name).await
+    }
+    async fn recover_registered(&self, name: &str) -> Result<AuthorityStatus> {
+        let entry = self.0.authorities.get(name)?;
+        RecoveryClient::new(entry.recovery, self.root()?)?
+            .recover()
+            .await
     }
 }
 impl Authority {

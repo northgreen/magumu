@@ -46,11 +46,18 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
     screen = pyte.Screen(110, 26)
     stream = pyte.ByteStream(screen)
 
+    def visible_lines():
+        # 宽字符的延续格可以为空；按真实VT单元格取文避免display二次推算宽度。
+        return [
+            "".join(screen.buffer[y][x].data for x in range(screen.columns))
+            for y in range(screen.lines)
+        ]
+
     def assert_no_startup_agent():
         # 此真实事故中的 0 来自空启动快照；当前夹具首个 Agent 为 2。
-        visible = "\n".join(screen.display)
+        visible = "\n".join(visible_lines())
         for phantom in ("会话 0", "输入 0", "候选 0"):
-            assert phantom not in visible, (phantom, screen.display)
+            assert phantom not in visible, (phantom, visible_lines())
 
     def until(text):
         deadline = time.monotonic() + startup_timeout
@@ -59,11 +66,11 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
                 chunk = os.read(master, 65536)
                 output.extend(chunk)
                 stream.feed(chunk)
-            if text in "\n".join(screen.display):
+            if text in "\n".join(visible_lines()):
                 return
             if child.poll() is not None:
                 break
-        raise AssertionError(f"等待 {text} 失败：{screen.display!r}")
+        raise AssertionError(f"等待 {text} 失败：{visible_lines()!r}")
 
     try:
         if choice:

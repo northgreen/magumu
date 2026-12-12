@@ -106,7 +106,7 @@ impl Driver {
                 let work = tokio::select! {
                     Some(command) = commands.recv() => {
                         let work = Work::command(&command);
-                        driver.command(command);
+                        driver = driver.dispatch(command).await;
                         work
                     },
                     Some(event) = inbox.recv() => {

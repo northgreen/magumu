@@ -135,6 +135,40 @@ impl WorkerPool {
     pub async fn start(settings: WorkerSettings) -> Result<Self> {
         Self::start_with(settings, start_worker).await
     }
+    /// 启动具名的单线程域，在其 LocalSet 建立执行器后同步初始化。
+    ///
+    /// 初始化结果必须可发送，本地对象可由该线程的登记表持有。
+    /// `on_exit` 在执行器排空后、LocalSet 与线程 TLS 析构前于原线程执行，
+    /// 用于释放初始化时安装的线程本地登记。线程由返回池持有直至 close/join。
+    /// 宿主须以拥有型启动事务观察此操作，保留取消后的关闭责任。
+    pub async fn start_initialized<T: Send + 'static>(
+        settings: WorkerSettings,
+        name: impl Into<String>,
+        initialization: impl FnOnce(LocalExecutor) -> Result<T> + Send + 'static,
+        on_exit: impl FnOnce() + Send + 'static,
+    ) -> Result<(Self, T)> {
+        validate_settings(settings)?;
+        if settings.workers != 1 {
+            return Err(Error::InvalidDefinition(
+                "initialized domain requires exactly one worker".into(),
+            ));
+        }
+        let (worker, initialized) = start_worker_initialized(
+            settings,
+            Some(name.into()),
+            || {},
+            on_exit,
+            initialization,
+        )
+        .await?;
+        Ok((
+            Self {
+                workers: vec![worker],
+                guards: Vec::new(),
+            },
+            initialized,
+        ))
+    }
     async fn start_with<F, Fut>(
         settings: WorkerSettings,
         mut start: F,
@@ -143,18 +177,7 @@ impl WorkerPool {
         F: FnMut(WorkerSettings) -> Fut,
         Fut: std::future::Future<Output = Result<Worker>>,
     {
-        if settings.workers == 0
-            || settings.queue_capacity == 0
-            || settings.queue_capacity > tokio::sync::Semaphore::MAX_PERMITS
-            || settings.max_waiters > tokio::sync::Semaphore::MAX_PERMITS
-            || settings.max_payload_bytes == 0
-            || settings.max_payload_bytes > u32::MAX as usize
-            || settings.max_payload_bytes > tokio::sync::Semaphore::MAX_PERMITS
-        {
-            return Err(Error::InvalidDefinition(
-                "invalid worker limits".into(),
-            ));
-        }
+        validate_settings(settings)?;
         let mut pool = Self {
             workers: Vec::new(),
             guards: Vec::new(),
@@ -228,6 +251,17 @@ async fn start_worker_with(
     on_start: impl FnOnce() + Send + 'static,
     on_exit: impl FnOnce() + Send + 'static,
 ) -> Result<Worker> {
+    start_worker_initialized(settings, None, on_start, on_exit, |_| Ok(()))
+        .await
+        .map(|(worker, ())| worker)
+}
+async fn start_worker_initialized<T: Send + 'static>(
+    settings: WorkerSettings,
+    name: Option<String>,
+    on_start: impl FnOnce() + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
+    initialization: impl FnOnce(LocalExecutor) -> Result<T> + Send + 'static,
+) -> Result<(Worker, T)> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = DomainId(
         NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
@@ -239,7 +273,7 @@ async fn start_worker_with(
     let (stop, mut stopping) =
         mpsc::unbounded_channel::<oneshot::Sender<Result<()>>>();
     let thread = thread::Builder::new()
-        .name(format!("compat-{}", id.0))
+        .name(name.unwrap_or_else(|| format!("compat-{}", id.0)))
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -255,49 +289,65 @@ async fn start_worker_with(
             let local = tokio::task::LocalSet::new();
             on_start();
             local.block_on(&runtime, async move {
-                let executor =
-                    LocalExecutor::with_admission(Some(Admission::new(
-                        settings.queue_capacity,
-                        settings.max_waiters,
-                        settings.max_payload_bytes,
-                    )));
-                let domain = WorkerDomain {
-                    id,
-                    thread_id: thread::current().id(),
-                    dispatcher: executor.dispatcher(),
-                };
-                if ready.send(Ok(domain)).is_err() {
-                    let _ = executor.close().await;
-                    return;
-                }
-                while let Some(reply) = stopping.recv().await {
-                    let result = executor.close().await;
-                    let closed = result.is_ok();
-                    let _ = reply.send(result);
-                    if closed {
+                async move {
+                    let executor =
+                        LocalExecutor::with_admission(Some(Admission::new(
+                            settings.queue_capacity,
+                            settings.max_waiters,
+                            settings.max_payload_bytes,
+                        )));
+                    let initialized = match initialization(executor.clone()) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let _ = ready.send(Err(error));
+                            if executor.close().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                            return;
+                        }
+                    };
+                    let domain = WorkerDomain {
+                        id,
+                        thread_id: thread::current().id(),
+                        dispatcher: executor.dispatcher(),
+                    };
+                    if ready.send(Ok((domain, initialized))).is_err() {
+                        let _ = executor.close().await;
                         return;
                     }
+                    while let Some(reply) = stopping.recv().await {
+                        let result = executor.close().await;
+                        let closed = result.is_ok();
+                        let _ = reply.send(result);
+                        if closed {
+                            return;
+                        }
+                    }
+                    if executor.close().await.is_ok() {
+                        return;
+                    }
+                    // 宿主遗漏关闭时保持LocalSet及注册资源，而非强制析构假成功。
+                    std::future::pending::<()>().await;
                 }
-                if executor.close().await.is_ok() {
-                    return;
-                }
-                // 宿主遗漏关闭时保持LocalSet及注册资源，而非强制析构假成功。
-                std::future::pending::<()>().await;
+                .await;
+                on_exit();
             });
-            on_exit();
         })
         .map_err(|error| Error::InvalidOperation(error.to_string()))?;
     match receive.await {
-        Ok(Ok(domain)) => Ok(Worker {
-            domain,
-            stop,
-            thread: Some(thread),
-            closing: None,
-            closed: false,
-            joining: None,
-            fault: None,
-            disconnected: false,
-        }),
+        Ok(Ok((domain, initialized))) => Ok((
+            Worker {
+                domain,
+                stop,
+                thread: Some(thread),
+                closing: None,
+                closed: false,
+                joining: None,
+                fault: None,
+                disconnected: false,
+            },
+            initialized,
+        )),
         result => {
             match tokio::task::spawn_blocking(move || thread.join()).await {
                 Ok(Err(panic)) => {
@@ -312,6 +362,19 @@ async fn start_worker_with(
             }
         }
     }
+}
+fn validate_settings(settings: WorkerSettings) -> Result<()> {
+    if settings.workers == 0
+        || settings.queue_capacity == 0
+        || settings.queue_capacity > tokio::sync::Semaphore::MAX_PERMITS
+        || settings.max_waiters > tokio::sync::Semaphore::MAX_PERMITS
+        || settings.max_payload_bytes == 0
+        || settings.max_payload_bytes > u32::MAX as usize
+        || settings.max_payload_bytes > tokio::sync::Semaphore::MAX_PERMITS
+    {
+        return Err(Error::InvalidDefinition("invalid worker limits".into()));
+    }
+    Ok(())
 }
 fn panic_message(panic: Box<dyn std::any::Any + Send>) -> String {
     if let Some(message) = panic.downcast_ref::<String>() {

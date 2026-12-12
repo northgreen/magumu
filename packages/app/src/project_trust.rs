@@ -3,7 +3,10 @@ use super::*;
 
 impl Startup {
     /// 用户确认后冻结项目来源；读前与读后都核对启动审查身份。
-    fn resolve_project_review(&mut self, decision: Decision) -> Result<()> {
+    pub(super) fn resolve_project_review(
+        &mut self,
+        decision: Decision,
+    ) -> Result<()> {
         self.review_pending = false;
         self.decision = decision;
         self.trust_project = decision != Decision::Restricted;
@@ -45,78 +48,20 @@ pub(super) async fn run(
     lsp_runtime: &mut Option<magumu_run_controller::lsp::Runtime>,
     mcp_runtime: &mut Option<magumu::mcp::Runtime>,
 ) -> Result<()> {
-    application
-        .start()
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
-    let mut running = None;
-    let bindings = startup.bindings.clone();
-    let result =
-        magumu_tui::run_with_bootstrap(application.clone(), bindings, |ui| {
-            let running = &mut running;
-            async move {
-                let decision = ui
-                    .confirm_project_trust(
-                        magumu_tui::project_trust::ReviewPanel {
-                            project: startup
-                                .project
-                                .workspace
-                                .display()
-                                .to_string(),
-                            changes: startup.review.changes.clone(),
-                        },
-                    )
-                    .await?;
-                ui.dispatch(magumu_tui::components::InputAction::Notice(
-                    "正在装配已确认的启动来源…".into(),
-                ))
-                .await?;
-                startup.resolve_project_review(decision)?;
-                let tool = install_runtime(
-                    application,
-                    cli,
-                    startup,
-                    diagnostics,
-                    runtime_time,
-                )
-                .await?
-                .ok_or_else(|| {
-                    Error::Protocol("交互启动未返回运行配置".into())
-                })?;
-                *running = Some(
-                    install_agent_runtime(
-                        application,
-                        cli,
-                        startup,
-                        tool,
-                        lsp_runtime,
-                        mcp_runtime,
-                    )
-                    .await?,
-                );
-                let installed = running.as_ref().unwrap();
-                ui.attach_agent(&installed.client).await?;
-                configure_tui(
-                    application,
-                    installed.client.clone(),
-                    setup(installed),
-                    ui.clone(),
-                )
-                .await?;
-                commit_activation(startup)?;
-                ui.configure_project_trust(startup.trust_status.into());
-                Ok(installed.client.clone())
-            }
-        })
-        .await;
-    match running {
-        Some(running) => result.and(running.background.shutdown().await),
-        None => result,
-    }
+    ui_runtime::run_review(
+        application,
+        cli,
+        startup,
+        diagnostics,
+        runtime_time,
+        lsp_runtime,
+        mcp_runtime,
+    )
+    .await
 }
 
 /// UI 配置只复制拥有型设置，运行守卫留在外层直到终端结束。
-fn setup(running: &Running) -> TuiSetup {
+pub(super) fn setup(running: &Running) -> TuiSetup {
     TuiSetup {
         manager: running.manager.clone(),
         default_role: running.default_role.clone(),

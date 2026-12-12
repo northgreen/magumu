@@ -87,6 +87,14 @@
 - *按键触发主题切换*：用户在命令行输入 =/theme select latte= 并回车 → =KeymapService= 在 =edit= 模式下识别 =edit.submit= → =ActionRegistry= 解析命令并调用 =Appearance= 替换当前主题 → =Appearance= 在计算池完成编译并递增主题 revision → 主循环跳过正文投影与布局阶段，直接以新调色板重新绘制当前 =Scene= 单元格。
 - *Agent 流式输出*：后台订阅收到连续 =TextDelta= → 按 =sequence= 批量合并到只读业务副本 → 后台投影任务在计算池解析 Markdown 与围栏代码（64KiB 预算内启用 Tree-sitter），输出 =Scene= 节点 → =Wrapped= 索引按当前 =Window= 宽度增量更新末尾换行计数 → =render.rs= 在下一帧（上限 30fps）将可见视口绘制到终端。
 
+交互界面在专用 =magumu-ui= 线程创建并推进事件循环，受管调用由独立
+=magumu-core= 控制线程协调；Actor、Journal 与组件管理归后台根所有。
+后台读取完整快照期间，界面继续用当前展示副本处理输入、切换 Agent 和准备内容。
+快照实际提交与内容准备共享本地展示闸门，候选保留调用者票据与代码租约，
+提交时复核原身份。启动到业务循环交接同一输入流、有界 FIFO 及已接受命令，
+慢调用期间持续轮询退出与绘制。线程归属及关闭责任见
+[[file:../overview/ARCHITECTURE.org][ARCHITECTURE.org]]。
+
 ** 各层职责与专题索引
 :PROPERTIES:
 :CUSTOM_ID: 各层职责与专题索引

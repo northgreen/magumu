@@ -24,5 +24,7 @@ pub use fiber::{Blocker, FiberState, Snapshot, Status};
 pub use id::{BindingId, FiberId, RealmId};
 pub use key::{Key, ServiceKey};
 pub use module::{Activation, Component, ComponentSpec};
-pub use publication::{Publication, PublicationResource};
+pub use publication::{
+    LocalPublicationDomain, Publication, PublicationDomain, PublicationResource,
+};
 pub use runtime::{DiscoveryChange, DiscoveryCommit, Runtime};

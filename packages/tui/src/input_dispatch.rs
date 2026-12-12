@@ -12,6 +12,14 @@ const MAX_BYTES: usize = 1024 * 1024;
 
 type Call = LocalBoxFuture<'static, Completion>;
 
+/// 启动交接保留同一输入流、在途调用和已接受命令，消费顺序随所有权转移。
+#[derive(Default)]
+pub(crate) struct InputHandoff {
+    pub events: crossterm::event::EventStream,
+    pub calls: InputDispatch,
+    pub replies: Vec<InputReply>,
+}
+
 pub(crate) struct Completion {
     pub result: Result<InputReply>,
     pub viewport: bool,

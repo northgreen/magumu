@@ -10,7 +10,7 @@
 :END:
 启动 =magumu= 后，主进程围绕一个共享的 =composition_host::Application= 运转，主要包含四类角色，以及按需拉起的隔离子进程：
 
-1. *界面客户端（=tui= / CLI）*：留在主线程 =LocalSet=，负责终端渲染、按键与窗口布局，通过 =session-api= 的受管 =Client= 发送指令并订阅 =Snapshot=。
+1. *界面客户端（=tui= / CLI）*：交互界面拥有专用 =magumu-ui= 线程及 =LocalSet=，负责终端输入、绘制和窗口视图提交，通过受管会话接口发送指令并接收快照与增量事件。
 2. *运行控制器（=run-controller=）*：持有私有单写 Actor 与 Journal 检查点，负责准入控制、实时权限复核以及把各领域的候选结果原子提交。
 3. *最小执行内核与领域服务（=agent=、=model=、=tools-provider= 等）*：在 =WorkerPool= 的线程域中运行模型-工具循环、HTTP 传输与工具调用；阻塞型计算交给共享 =ComputePool=。
 4. *隔离外部进程*：Mermaid 图表布局运行在邻接子进程 =magumu-diagram-worker= 中；外部 Agent 后端（=acp=）通过独立 stdio 子进程接入。
@@ -236,7 +236,7 @@ tools-provider，主题与剪贴板归 TUI，文档格式设置归 document-read
 :PROPERTIES:
 :CUSTOM_ID: 为什么要区分主域workerpoolcomputepool与子进程
 :END:
-- *主线程 =LocalSet=*：Application 所有者、core 协调器以及 UI、Buffer、Frame 等对延迟敏感且为 =!Send= 的对象留在主域，避免锁竞争阻塞界面渲染。
+- *后台根 =LocalSet=*：Application 所有者、Actor、Journal 与组件管理在后台运行。交互应用的 core 协调器使用独立 =magumu-core= 控制线程，UI 使用专用 =magumu-ui= 线程；各域的 =!Send= 对象在线程内创建和释放。受管按键调用可在后台同步工作期间推进。UI 候选的同步发布段在登记的 PublicationDomain 内原子提交，其他业务任务继续由原执行域负责。
 - *=compat::WorkerPool=*：另建固定 OS 线程，每个 worker 拥有独立的 =LocalSet= 和本地执行器；=!Send= 对象在所属域构造和释放，跨线程只发送工厂与拥有型值，服务发现、授权、生命周期和回执仍归同一个 core。多个 Agent 的 Loop 与模型连接按身份分配到固定工作域，同 Provider 在各域复用 Factory（共享全局 quota、凭据和校准状态；连接身份缓存的 256 项/16 MiB 限额仅覆盖 key 与条目元数据，满载且缺少可逐出项时返回 =Busy=）。
 - *共享 =ComputePool=*：固定创建时的 Tokio Handle，跨域复用同一个有界阻塞执行池（离线构造在首次提交时绑定）。文件扫描、图片处理和 Markdown 围栏提取通过拥有型输入共享预算，计算许可由真实闭包持有至结束，观察者取消只释放等待。
 - *子进程与动态库隔离*：Mermaid 布局运行在独立 =magumu-diagram-worker= 中并受进程硬限制，ACP 外部后端经独立 stdio 子进程接入；动态原生模块经稳定 C ABI 加载，卸载须等待代码租约和执行域安全退出。

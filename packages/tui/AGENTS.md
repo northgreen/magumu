@@ -40,10 +40,10 @@ Editor；内容水平留两格、垂直留一格，小尺寸按可用空间收�
 显式刷新后重试。后台刷新使用当前快照并保留逐Window选择。
 群消息旁的任务卡片投影原Task状态、执行者、审查者、验收条件与修订。
 
-包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI状态、输入和绘制归主域；
+包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI状态、输入和绘制归专用UI域；
 Run内核使用应用的固定工作域，Markdown纯围栏提取复用Application计算池。
 生产动态模块及Lua VM继续在compat-native专属执行线程，通过拥有型ABI封包
-与原宿主能力和core租约合作；候选回主域后复核所有者和正文代次。
+与原宿主能力和core租约合作；候选回UI域后复核所有者和正文代次。
 
 主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见doc/dev/tui/THEMES.org
 
@@ -100,6 +100,13 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
   权威快照经工作域内的受管客户端解码，以Owned数据回传；UI用单槽票据调用原Control
   提交，避免再次把完整快照转换为Value树。旧快照及取消后遗留数据由后台释放，
   对应代码租约保留至实际释放完成。
+- `run_in_application` 与 `run_bootstrap_in_application` 接收UI本地应用视图和拥有型
+  数据；后台Client及Manager留在其创建线程。DesktopSession记录真实线程身份，
+  输入与绘制检查线程亲和。交互宿主同时隔离core控制线程，受管按键调用可在后台
+  同步计算期间继续完成；专用UI域单独持有并在应用关闭时排空及join。
+  启动事件泵与业务循环使用同一EventStream和有界InputDispatch，交接时转移
+  在途调用及已接受命令。启动期间的粘贴、鼠标和按键沿受管路径推进；
+  慢调用或在途绘制期间继续轮询退出，等待超过250ms显示输入排队反馈。
 - 启动在同一Application、Desktop及Terminal中先显示基础可信主UI首屏，再以
   深色模态浮窗提供项目信任的三选择。项目来源获批后进入装配；保持受限或关闭
   确认窗时继续使用基础UI。初始化经受管异步流程推进，等待及失败在UI反馈，
@@ -200,7 +207,10 @@ prepare_scroll只paint已有正文和准备Surface，不重新请求正文组件
 
 权威快照返回时按sequence核销已经覆盖的已知事件，不能只因恢复票据变化
 再次拉取整份Snapshot。丢事件和命令确认另用不确定票据，始终保留再次恢复；
-同步与Prepare互斥，保证当前正文有稳定计算/提交窗口。
+快照提交与Prepare共用展示闸门，保证当前正文有稳定计算和提交窗口。
+后台读取快照期间仍可准备旧展示副本，输入及Agent切换继续刷新；
+候选先登记原caller票据及代码租约，取得闸门后才经Control提交。
+增量应用与已有Prepare请求交替推进，持续流量保留正文和chrome的准备机会。
 
 ToolProgress共用连续增量通道，要求唯一在途调用owner；ID歧义、终态或序号缺口回读快照。仅更新有界展示副本及关联会话/工具详情，达到展示上限后仍接收事件并推进sequence，完整业务结果保持原路径。提供者图监视订阅core发现通知；100ms轮询只保留外部主题revision与本地展示目录修订检查
 

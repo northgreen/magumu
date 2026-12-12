@@ -14,6 +14,281 @@ fn completion() -> Completion {
     }
 }
 
+#[tokio::test]
+async fn snapshot_commit_gate_keeps_input_and_prepare_live() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = composition_host::Application::new();
+            app.start().await.unwrap();
+            let ui = DesktopSession::mount_bootstrap(
+                &app,
+                crate::Bindings::default(),
+            )
+            .await
+            .unwrap();
+            let (send, receive) = tokio::sync::oneshot::channel::<()>();
+            let next = magumu_session_api::Snapshot {
+                sequence: 17,
+                ..Default::default()
+            };
+            let mut applying =
+                Box::pin(ui.apply_snapshot_when_ready(next, receive));
+            // 提交观察进入等待后，仍可准备旧快照并接收新的编辑。
+            while !ui.state().borrow().prepared_snapshots.is_pending() {
+                tokio::select! {
+                    biased;
+                    _ = &mut applying => panic!("snapshot crossed its gate"),
+                    _ = tokio::task::yield_now() => {},
+                }
+            }
+            ui.dispatch(InputAction::Paste("快照等待期间的草稿".into()))
+                .await
+                .unwrap();
+            ui.dispatch(InputAction::Prepare {
+                width: 100,
+                height: 30,
+            })
+            .await
+            .unwrap();
+            assert_eq!(ui.sequence(), 0);
+            send.send(()).unwrap();
+            applying.await.unwrap();
+            assert_eq!(ui.sequence(), 17);
+            assert!(
+                ui.inspect()
+                    .await
+                    .unwrap()
+                    .buffers
+                    .iter()
+                    .any(|buffer| buffer.text == "快照等待期间的草稿")
+            );
+            ui.close().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn attached_agents_keep_editor_and_status_in_sync_when_switching() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = composition_host::Application::new();
+            app.start().await.unwrap();
+            let ui = DesktopSession::mount_bootstrap(
+                &app,
+                crate::Bindings::default(),
+            )
+            .await
+            .unwrap();
+            let mut snapshot = magumu_session_api::Snapshot::default();
+            for id in [2, 76] {
+                snapshot.agents.insert(
+                    id,
+                    magumu_session_api::Agent {
+                        id,
+                        name: format!("switch-{id}"),
+                        role: String::new(),
+                        model: String::new(),
+                        workspace: std::env::temp_dir(),
+                        session: id,
+                        current: None,
+                        queue: vec![],
+                        revision: 0,
+                        enabled: true,
+                        backend: None,
+                    },
+                );
+            }
+            ui.apply_prepared_snapshot(snapshot).await.unwrap();
+            ui.dispatch(InputAction::Prepare {
+                width: 120,
+                height: 35,
+            })
+            .await
+            .unwrap();
+            ui.dispatch(InputAction::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Down,
+                crossterm::event::KeyModifiers::ALT,
+            )))
+            .await
+            .unwrap();
+            assert_eq!(ui.state().borrow().focused_agent(), Some(76));
+            ui.dispatch(InputAction::Prepare {
+                width: 120,
+                height: 35,
+            })
+            .await
+            .unwrap();
+            {
+                let state = ui.state();
+                let state = state.borrow();
+                let status =
+                    state.shared_buffers[&(crate::BufferKind::Status as u8)];
+                assert!(
+                    state
+                        .desktop
+                        .buffer(status)
+                        .unwrap()
+                        .content
+                        .text()
+                        .contains("switch-76")
+                );
+            }
+            ui.close().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn bootstrap_exit_stays_live_with_pending_input_and_draw() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = composition_host::Application::new();
+            app.start().await.unwrap();
+            let ui = DesktopSession::mount_bootstrap(
+                &app,
+                crate::Bindings::default(),
+            )
+            .await
+            .unwrap();
+            let entered = Rc::new(tokio::sync::Notify::new());
+            let drawing = Rc::new(tokio::sync::Notify::new());
+            let mut calls = InputDispatch::default();
+            let started = entered.clone();
+            calls
+                .push(
+                    0,
+                    async move {
+                        started.notify_one();
+                        std::future::pending().await
+                    }
+                    .boxed_local(),
+                )
+                .unwrap();
+            let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+            let mut events =
+                futures_util::stream::poll_fn(move |cx| receive.poll_recv(cx));
+            let bootstrap = async {
+                entered.notified().await;
+                drawing.notified().await;
+                send.send(Ok(crossterm::event::Event::Key(
+                    crossterm::event::KeyEvent::new(
+                        crossterm::event::KeyCode::Char('d'),
+                        crossterm::event::KeyModifiers::CONTROL,
+                    ),
+                )))
+                .unwrap();
+                Ok(())
+            };
+            let mut replies = Vec::new();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                crate::bootstrap::bootstrap_events(
+                    &ui,
+                    &mut events,
+                    &mut calls,
+                    &mut replies,
+                    bootstrap,
+                    || async {
+                        drawing.notify_one();
+                        std::future::pending::<Result<()>>().await
+                    },
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(result, None);
+            assert_eq!(calls.len(), 1);
+            calls.clear();
+            ui.close().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn bootstrap_paste_and_accepted_command_survive_handoff_once() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = composition_host::Application::new();
+            app.start().await.unwrap();
+            let ui = DesktopSession::mount_bootstrap(
+                &app,
+                crate::Bindings::default(),
+            )
+            .await
+            .unwrap();
+            let observed = Rc::new(std::cell::Cell::new(0));
+            let mut calls = InputDispatch::default();
+            let count = observed.clone();
+            calls
+                .push(
+                    0,
+                    async move {
+                        count.set(count.get() + 1);
+                        let mut result = completion();
+                        result.result.as_mut().unwrap().command = Some(
+                            magumu_session_api::Command::SetAgentEnabled {
+                                agent: 19,
+                                enabled: true,
+                            },
+                        );
+                        result
+                    }
+                    .boxed_local(),
+                )
+                .unwrap();
+            let paste = format!("启动粘贴-{}", std::process::id());
+            let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+            send.send(Ok(crossterm::event::Event::Paste(paste.clone())))
+                .unwrap();
+            let mut events =
+                futures_util::stream::poll_fn(move |cx| receive.poll_recv(cx));
+            let visible = tokio::sync::Notify::new();
+            let mut replies = Vec::new();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                crate::bootstrap::bootstrap_events(
+                    &ui,
+                    &mut events,
+                    &mut calls,
+                    &mut replies,
+                    async {
+                        visible.notified().await;
+                        Ok(())
+                    },
+                    || async {
+                        let snapshot = ui.inspect().await?;
+                        if snapshot.buffers.iter().any(|b| b.text == paste) {
+                            visible.notify_one();
+                        }
+                        Ok(())
+                    },
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(result, Some(()));
+            assert_eq!(observed.get(), 1);
+            assert!(calls.is_empty());
+            assert_eq!(replies.len(), 1);
+            assert!(matches!(
+                replies.pop().unwrap().command,
+                Some(magumu_session_api::Command::SetAgentEnabled {
+                    agent: 19,
+                    enabled: true,
+                }),
+            ));
+            assert!(replies.is_empty());
+            ui.close().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}
+
 proptest! {
     #[test]
     fn accepted_calls_keep_order_and_both_budgets(

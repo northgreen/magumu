@@ -2,6 +2,8 @@
 //!
 //! Manager 保存受管根、清单与代码租约；发现身份和激活状态以 core 为准
 //! 变更由 operations 串行化，RefCell 借用不能跨 await；UI 组件归 Desktop
+#[cfg(test)]
+mod adapter_readiness_tests;
 mod adapters;
 #[cfg(test)]
 mod assembly_ownership_tests;
@@ -543,6 +545,18 @@ impl Manager {
         if let Some(grant) = &grant {
             grant.check().map_err(bridge)?;
         }
+        let dependents = adapters::capture_dependents(
+            &self.application,
+            &prepared.config.target,
+            &providers,
+        )
+        .await?;
+        let adapter_interface = match &prepared.config.target {
+            ComponentTarget::Adapter { .. } => {
+                Some(prepared.config.interface())
+            }
+            _ => None,
+        };
         // 迁移已冻结旧权威；提交失败必须逐一 abort，恢复失败不能伪报无副作用
         let committed = self
             .commit_prepared(
@@ -588,16 +602,47 @@ impl Manager {
                 origin,
             },
         );
+        // 已提交记录先保留；模型重建失败沿用提交后的部分成功错误路径。
+        let readiness = async {
+            if let Some(interface) = adapter_interface
+                && !dependents.is_empty()
+            {
+                let key = self
+                    .application
+                    .interfaces()
+                    .service_key(&interface)
+                    .map_err(bridge)?;
+                adapters::wait_dependents(
+                    &self.application,
+                    key,
+                    id,
+                    &dependents,
+                )
+                .await?;
+            }
+            Ok::<(), Error>(())
+        }
+        .await;
+        let errors = [
+            committed.authority_error,
+            registration_error,
+            readiness.err(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|error| error.to_string())
+        .collect::<Vec<_>>();
+        if !errors.is_empty() {
+            return Err(Error::PartialEffects(format!(
+                "组件 {name} 发现已提交：{}",
+                errors.join("；"),
+            )));
+        }
         tracing::info!(
             event = "component_loaded",
             component = ?id,
             "受管模块已加载"
         );
-        if let Some(error) = committed.authority_error.or(registration_error) {
-            return Err(Error::PartialEffects(format!(
-                "组件 {name} 发现已提交：{error}"
-            )));
-        }
         Ok(format!("组件 {name} 已加载"))
     }
     async fn register(

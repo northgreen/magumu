@@ -46,11 +46,13 @@ pub enum Error {
     CleanupFailed(String),
     /// 受管工厂、操作或逆操作发生panic
     TaskPanicked(String),
+    /// 附属状态导入panic，可能已有部分副作用；保留故障实例及回执供诊断
+    PublicationFault(String),
     /// 协调器命令通道已关闭
     RuntimeClosed,
     /// 观察超时；快照用于解释阻塞，已接受工作仍在运行
     TransitionStalled(Snapshot),
-    /// 存在无法安全释放的清理故障，附带保留资源的快照
+    /// 存在无法安全释放的清理或发布故障，附带保留资源的快照
     Faulted(Snapshot),
 }
 impl fmt::Display for Error {

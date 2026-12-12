@@ -235,7 +235,13 @@ def run(panic=False):
             assert not snapshot().get("turns"), "candidate executed a turn"
             output.clear()
             send("local/demo\r")
-            until(lambda: b"Confirmed" in output, "completed model command")
+            until(
+                lambda: any(
+                    value.get("requested") == "local/demo"
+                    for value in snapshot().get("model_selections", {}).values()
+                ) and b"local/demo" in visible_output(),
+                "completed model command and visible model identity",
+            )
             assert not snapshot().get("tasks"), "model command became a task"
             assert not snapshot().get("turns"), "model command became a turn"
             send("/agent Auditor reviewer\r")

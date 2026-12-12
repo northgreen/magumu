@@ -24,11 +24,16 @@
 - Publication::stage_local为可信LocalSet附属状态登记只读校验与无失败同步导入。
   cutover先复核require_live_owner登记的每个资源创建者epoch/Active/依赖，
   不限于导出服务owner；全部参与者通过后才导入并打开发布屏障。
-  回调不得await、调用用户代码或在apply阶段返回失败。
+   回调不得await、调用用户代码或在apply阶段返回失败。
+   check发生panic时返回TaskPanicked并保留旧发现；apply发生panic时记录
+   PublicationFault，参与者及相关owner保持Faulted，Driver继续承担在途工作
+   和真实逆操作的收尾。故障可由Publication.fault及Runtime.status读取。
   PublicationResource标识唯一状态权威，同一资源的修改必须合并进一个参与者；
-  同批重复资源、跨线程提交明确拒绝；跨 worker 也沿用此限制。
+  同批重复资源明确拒绝。跨线程发布须在目标LocalSet安装PublicationDomain；
+  单批本地状态归同一发布域，完整cutover同步段在登记线程执行，随后协调器
+  取回所有权继续调度。默认本地运行及未登记域的跨线程拒绝语义保留。
   统一 core 服务槽的 cutover 可连接不同执行域的代理，stage_local 附属状态
-  则必须在注册线程提交。Send的View只保存身份，!Send状态留在注册线程；
+  始终在注册线程提交。Send的View只保存身份，!Send状态留在注册线程；
   失败候选在注册线程释放最后发布身份时回收本地参与者，
   跨线程最后释放由下一次注册清扫失效Weak
 - Runtime::providers在单个命令内观察多个槽，避免逐项查询跨越cutover。discovery_revision描述注册/退役发现变化，候选就绪后取得提交revision，并同时复核准备前冻结的旧提供者epoch；临时Scope同样会推进revision，冲突须重新准备/提交，不能忽略

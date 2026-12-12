@@ -524,8 +524,8 @@ pub(crate) struct Engine {
     pub tools: Tools,
     /// 业务检查点写入客户端；启动装配后设置。
     pub journal: Option<crate::components::journal::JournalClient>,
-    /// 等待写入 Journal 的快照队列。
-    pub checkpoints: Vec<Snapshot>,
+    /// 本轮待写入的发布序号；候选回滚按原长度截断。
+    pub checkpoints: Vec<u64>,
     /// 当前快照对应的待发布事件。
     pub outgoing: Vec<Event>,
     /// 当前快照对应的持久化确认回调。
@@ -1816,7 +1816,7 @@ impl Engine {
             kind,
             EventKind::TextDelta { .. } | EventKind::ToolProgress { .. }
         ) {
-            self.checkpoints.push(self.snapshot.clone());
+            self.checkpoints.push(self.snapshot.sequence);
         }
         self.outgoing.push(Event {
             sequence: self.snapshot.sequence,

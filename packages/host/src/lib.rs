@@ -12,10 +12,13 @@ mod assembly;
 mod execution;
 mod execution_config;
 mod execution_settings;
+mod interactive;
 mod lifecycle;
 mod placement;
+mod ui_domain;
 pub use execution::{ExecutionHandle, ExecutionScope, LocalHost};
 pub use execution_settings::ExecutionSettings;
+pub use ui_domain::UiDomain;
 pub mod authority;
 pub mod compute;
 pub mod configuration;
@@ -39,21 +42,31 @@ pub struct Application(Rc<Host>);
 struct Host {
     authorities: authority::Registry,
     identity: std::sync::Arc<()>,
+    local_view: bool,
+    ui_pool: tokio::sync::Mutex<Option<composition_compat::WorkerPool>>,
+    control_pool: tokio::sync::Mutex<Option<composition_compat::WorkerPool>>,
+    control_thread: Option<std::thread::ThreadId>,
+    ui_transaction: tokio::sync::Mutex<Option<ui_domain::Transaction>>,
+    ui: RefCell<Option<UiDomain>>,
+    execution_code: RefCell<Vec<Box<dyn Send>>>,
     instance_id: String,
     started_at: std::time::SystemTime,
     cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
     executor: LocalExecutor,
-    compute: RefCell<compute::ComputePool>,
+    execution: std::sync::Arc<std::sync::Mutex<ExecutionState>>,
     workers: tokio::sync::Mutex<Option<composition_compat::WorkerPool>>,
     execution_transaction:
         tokio::sync::Mutex<Option<execution_config::Transaction>>,
-    domains: RefCell<Option<Vec<composition_compat::WorkerDomain>>>,
     execution_settings: RefCell<Option<ExecutionSettings>>,
     loader: Rc<Loader>,
     root: RefCell<Option<(FiberId, GuestContext)>>,
     closing: Cell<bool>,
     startup: tokio::sync::Mutex<()>,
+}
+struct ExecutionState {
+    compute: compute::ComputePool,
+    domains: Option<Vec<composition_compat::WorkerDomain>>,
 }
 /// 一次受管调用的所有权作用域；后代资源必须在关闭时完成清理
 #[derive(Clone)]
@@ -87,7 +100,7 @@ pub struct Service {
 impl Application {
     /// 判断是否共享同一应用组合根，不比较可伪造的字符串标签
     pub fn same_instance(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        std::sync::Arc::ptr_eq(&self.0.identity, &other.0.identity)
     }
     /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
     pub fn new() -> Self {
@@ -97,6 +110,12 @@ impl Application {
     /// 以严格校验的统一预算建立应用；须在LocalSet中调用。
     pub fn with_execution_settings(
         settings: ExecutionSettings,
+    ) -> Result<Self> {
+        Self::with_runtime(settings, Runtime::new_local)
+    }
+    fn with_runtime(
+        settings: ExecutionSettings,
+        runtime: impl FnOnce() -> Runtime,
     ) -> Result<Self> {
         settings.validate()?;
         let compute = compute::ComputePool::new(
@@ -119,18 +138,29 @@ impl Application {
         Ok(Self(Rc::new(Host {
             authorities: authority::Registry::default(),
             identity: std::sync::Arc::new(()),
+            local_view: false,
+            ui_pool: tokio::sync::Mutex::new(None),
+            control_pool: tokio::sync::Mutex::new(None),
+            control_thread: None,
+            ui_transaction: tokio::sync::Mutex::new(None),
+            ui: RefCell::new(None),
+            execution_code: RefCell::new(Vec::new()),
             instance_id: format!(
                 "{}-{time:x}-{sequence:x}",
                 std::process::id()
             ),
             started_at,
             cancellation: tokio_util::sync::CancellationToken::new(),
-            runtime: Runtime::new_local(),
+            runtime: runtime(),
             executor,
-            compute: RefCell::new(compute),
+            execution: std::sync::Arc::new(std::sync::Mutex::new(
+                ExecutionState {
+                    compute,
+                    domains: None,
+                },
+            )),
             workers: tokio::sync::Mutex::new(None),
             execution_transaction: tokio::sync::Mutex::new(None),
-            domains: RefCell::new(None),
             execution_settings: RefCell::new(None),
             loader,
             root: RefCell::new(None),
@@ -164,23 +194,22 @@ impl Application {
     }
     /// 全应用共享的有界纯计算能力。
     pub fn compute(&self) -> compute::ComputePool {
-        self.0.compute.borrow().clone()
+        self.0.execution.lock().expect("执行配置锁").compute.clone()
     }
     /// 已配置固定域的只读代理；唯一池和最终代码租约由应用持有。
     pub fn workers(&self) -> Option<Vec<composition_compat::WorkerDomain>> {
-        self.0.domains.borrow().clone()
+        self.0.execution.lock().expect("执行配置锁").domains.clone()
     }
     /// 由应用所有者保留域外代码租约；全部worker完成join后才释放。
     pub async fn retain_execution_code(
         &self,
         guard: impl Send + 'static,
     ) -> Result<()> {
+        self.ensure_owner()?;
         if self.0.cancellation.is_cancelled() {
             return Err(Error::Closed);
         }
-        let mut workers = self.0.workers.lock().await;
-        let pool = workers.as_mut().ok_or(Error::Closed)?;
-        pool.keep_alive(guard);
+        self.0.execution_code.borrow_mut().push(Box::new(guard));
         Ok(())
     }
     /// 启动后、业务受理前配置一次固定域与统一计算预算。
@@ -219,7 +248,7 @@ impl Application {
     pub async fn start(&self) -> Result<()> {
         // 只用异步锁串行根创建；root的RefCell借用不会跨越挂载或等待
         let _guard = self.0.startup.lock().await;
-        if self.0.closing.get() {
+        if self.0.closing.get() || self.0.cancellation.is_cancelled() {
             return Err(Error::Closed);
         }
         if self.0.root.borrow().is_some() {
@@ -245,7 +274,9 @@ impl Application {
         Ok(())
     }
     fn root(&self) -> Result<GuestContext> {
-        if self.0.closing.get() {
+        if self.0.closing.get()
+            || (self.0.local_view && self.0.cancellation.is_cancelled())
+        {
             return Err(Error::Closed);
         }
         self.0
@@ -610,8 +641,10 @@ impl Application {
     ///
     /// 清理故障立即保留错误，不能强行清空；须在退出LocalSet前显式等待
     pub async fn shutdown(&self) -> Result<()> {
+        self.ensure_owner()?;
         self.0.cancellation.cancel();
         self.0.closing.set(true);
+        let ui_configuration = ui_domain::finish(self).await;
         let configuration = execution_config::finish(self).await;
         let _startup = self.0.startup.lock().await;
         let snapshot = self.0.runtime.status().await?;
@@ -620,7 +653,9 @@ impl Application {
             .iter()
             .filter(|status| status.parent.is_none())
         {
-            self.retire(root.id).await?;
+            // 根关闭持有完整排空责任，慢检查点沿真实回执完成。
+            // 单次Scope观察的五秒限制不适用于整个应用的最终回收。
+            lifecycle::retire(&self.0.runtime, root.id).await?;
         }
         // 工厂可捕获Application；先移除树才能打断Rc环，之后才能关闭命令通道
         self.0.runtime.shutdown().await?;
@@ -633,9 +668,21 @@ impl Application {
             pool.close().await?;
         }
         workers.take();
-        self.0.domains.borrow_mut().take();
+        self.0.execution.lock().expect("执行配置锁").domains.take();
+        let mut ui_pool = self.0.ui_pool.lock().await;
+        if let Some(pool) = ui_pool.as_mut() {
+            pool.close().await?;
+        }
+        ui_pool.take();
+        self.0.ui.borrow_mut().take();
+        let mut control_pool = self.0.control_pool.lock().await;
+        if let Some(pool) = control_pool.as_mut() {
+            pool.close().await?;
+        }
+        control_pool.take();
+        self.0.execution_code.borrow_mut().clear();
         tracing::info!(event = "application_stopped", "统一组件宿主已清理");
-        configuration
+        configuration.and(ui_configuration)
     }
 }
 impl Default for Application {

@@ -85,10 +85,11 @@ ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录
 见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际
 运行安装后的宿主与worker。
 
-包名和二进制名 `magumu`。main.rs 保留主线程 Tokio 与 LocalSet，承载应用
-所有者、core 协调器及界面对象；另由 Application 管理固定 worker 域与共享
-compute。入口负责严格配置加载、模型适配器注册、内置工具注册守卫、日志
-恢复，以及 TUI 或无界面模式选择。
+包名和二进制名 `magumu`。main.rs 的后台 LocalSet 持有应用所有者、Actor、
+Journal 与组件管理。交互入口使用独立的 core 控制线程和专用 UI 线程；
+ui_runtime.rs 通过拥有型设置、快照及受管能力完成启动交接。
+UI 线程负责终端输入、绘制和视图提交，普通 worker 与 compute 由同一
+Application 管理。入口负责配置加载、模型和工具装配、日志恢复及运行方式选择。
 
 ## 执行预算与装配
 
@@ -107,7 +108,7 @@ ExecutionHandle 可发送到目标域建立 LocalHost，后者仅授予数据观
 ExecutionScope，应用关闭权留在主域。provide_on 必须显式选择同应用域。
 
 多个 Agent 的 Loop 按身份共享固定 worker，同一 Agent 的后续 Run 复用域。
-Coordinator、Actor 与 Journal 保留原单写者；UI、Buffer、Frame 留在主域。
+Coordinator、Actor 与 Journal 保留后台单写者；UI、Buffer、Frame 留在专用域。
 模型 Factory 按 Provider 与工作域复用，全局 quota、凭据和校准沿用共享
 所有者；缓存与 pending 边界见 [模型约束](../model/AGENTS.md#工作域与共享状态)。
 

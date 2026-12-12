@@ -51,6 +51,7 @@ type Snapshot = dyn Fn(GuestContext) -> LocalFuture<Result<Value>>;
 #[derive(Clone)]
 pub struct Authority(Rc<Store>);
 struct Store {
+    liveness: std::sync::Arc<()>,
     installation: RefCell<Option<recovery::Installation>>,
     identity: u64,
     revision: Cell<u64>,
@@ -111,6 +112,7 @@ impl Authority {
             return Err(Error::InvalidDefinition("状态权威没有服务".into()));
         }
         Ok(Self(Rc::new(Store {
+            liveness: std::sync::Arc::new(()),
             installation: RefCell::new(None),
             identity: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             revision: Cell::new(0),
@@ -202,7 +204,7 @@ impl Authority {
             name: name.into(),
             dependencies,
         });
-        app.0.authorities.register(name, self);
+        app.0.authorities.register(name, self)?;
         Ok(())
     }
 

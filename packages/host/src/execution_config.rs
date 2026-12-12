@@ -11,6 +11,7 @@ pub(crate) async fn configure(
     application: &Application,
     settings: ExecutionSettings,
 ) -> Result<()> {
+    application.ensure_owner()?;
     settings.validate()?;
     application.root()?;
     if application.0.cancellation.is_cancelled() {
@@ -105,7 +106,7 @@ async fn apply(
         return Err(error);
     }
     // 整个事务只有这一同步提交点；观察者Drop无法截断中间阶段。
-    *application.0.domains.borrow_mut() = Some(
+    let domains = Some(
         workers
             .as_ref()
             .expect("执行池候选已登记")
@@ -113,7 +114,8 @@ async fn apply(
             .cloned()
             .collect(),
     );
-    *application.0.compute.borrow_mut() = compute;
+    *application.0.execution.lock().expect("执行配置锁") =
+        crate::ExecutionState { compute, domains };
     *application.0.execution_settings.borrow_mut() = Some(settings);
     Ok(())
 }

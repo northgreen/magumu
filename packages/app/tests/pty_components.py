@@ -114,7 +114,8 @@ def main():
                 "--journal",
                 str(journal),
                 "--trust-project",
-                "--no-log",
+                "--log-dir",
+                str(directory / "logs"),
             ],
             stdin=slave,
             stdout=slave,
@@ -190,11 +191,50 @@ def main():
                     pass
             return {}
 
+        def loaded_count():
+            """确认本次加载的新回执，避免相同通知文字复用旧画面。"""
+            path = directory / "logs/diagnostic.jsonl"
+            if not path.exists():
+                return 0
+            count = 0
+            for line in path.read_bytes().splitlines():
+                try:
+                    fields = json.loads(line).get("fields", {})
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                count += fields.get("event") == "component_loaded"
+            return count
+
         def command(text, marker):
+            confirmation = loaded_count()
+            loads = text.startswith(("/component load ", "/component reload "))
+            loads = loads and "已加载" in marker
             send(text + "\r")
+            if (
+                marker.startswith('Configuration("')
+                or marker == "UnknownBackend"
+            ):
+                send("/messages \r")
+                until(
+                    lambda: "MESSAGES" in visible(),
+                    "configuration error history",
+                )
+                send("\x1b[6~" * 24)
+                until(
+                    lambda: "".join(marker.split())
+                    in "".join(visible().split()),
+                    "configuration schema failure and explicit error type",
+                )
+                send("\x17c\x17i")
+                until(
+                    lambda: "MESSAGES" not in visible(),
+                    "close configuration history",
+                )
+                return
             # VT宽字符续列可省略空格stub；仍核对完整命令回执的所有实字符。
             until(
-                lambda: "".join(marker.split()) in "".join(visible().split()),
+                lambda: (not loads or loaded_count() > confirmation)
+                and "".join(marker.split()) in "".join(visible().split()),
                 text,
             )
 
@@ -398,7 +438,14 @@ def main():
                 "/component load " + str(model_manifest),
                 "组件 late-model 已加载",
             )
-            command("/model demo", "Confirmed")
+            send("/model demo\r")
+            until(
+                lambda: any(
+                    value.get("requested") == "demo"
+                    for value in snapshots().get("model_selections", {}).values()
+                ) and "demo" in visible(),
+                "model selection persisted and visible",
+            )
             send("verify native model\r")
             until(
                 lambda: any(
@@ -463,27 +510,23 @@ def main():
             assert "NativeCommandTwo" in visible(), (
                 "unload removed retained panel content"
             )
-            # 保留并排面板内容，扩宽真实终端核对完整错误后恢复原尺寸。
-            previous_columns, previous_rows = screen.columns, screen.lines
-            fcntl.ioctl(
-                slave,
-                termios.TIOCSWINSZ,
-                struct.pack("HHHH", previous_rows, 1200, 0, 0),
-            )
-            screen.resize(lines=previous_rows, columns=1200)
-            os.kill(process.pid, signal.SIGWINCH)
+            # 短通知仅作到达信号，消息页显示完整错误和已经退役的命令身份。
             send("/native-probe\r")
             until(
-                lambda: 'InvalidArguments("命令不存在' in visible(),
-                "unloaded callback rejected",
+                lambda: 'command:/native-probe' in visible(),
+                "unloaded callback rejection notification",
             )
-            fcntl.ioctl(
-                slave,
-                termios.TIOCSWINSZ,
-                struct.pack("HHHH", previous_rows, previous_columns, 0, 0),
+            send("/messages \r")
+            until(lambda: "MESSAGES" in visible(), "callback error history")
+            send("\x1b[6~" * 24)
+            until(
+                lambda: 'InvalidArguments("命令不存在或已卸载：/native-probe")'
+                in "".join(visible().split()),
+                "unloaded callback full error and explicit type",
             )
-            screen.resize(lines=previous_rows, columns=previous_columns)
-            os.kill(process.pid, signal.SIGWINCH)
+            send("\x17c")
+            until(lambda: "MESSAGES" not in visible(), "close error history")
+            assert "NativeCommandTwo" in visible()
             panel = build("panel", "Keys")
             keys_manifest = directory / "native_keys.json"
             keys_manifest.write_text(
@@ -600,7 +643,8 @@ def main():
             )
             build("adapter", "Bad")
             command(
-                "/component reload late-api", "配置InvalidValue [adapter.parameters]"
+                "/component reload late-api",
+                'Configuration("模型选项或参数Schema校验失败")',
             )
             send("verify failed adapter rollback\r")
             until(
@@ -737,6 +781,8 @@ def main():
             language_source("B")
             command("/component reload lua-model", "组件 lua-model 已加载")
             language_run("LANGUAGE_MODEL_B:1", 10)
+            # 颜色断言固定明确主题，独立于应用默认主题选择。
+            command("/theme select frappe ", "主题 frappe")
             native_scene = build("scene", "One")
             native_manifest = directory / "scene-native.json"
             native_manifest.write_text(
@@ -762,11 +808,11 @@ def main():
             command("/component load " + str(native_manifest), "NativeSceneOne")
             until(
                 lambda: any(
-                    cell.data == "N" and cell.fg == "b4befe"
+                    cell.data == "N" and cell.fg == "babbf1"
                     for row in screen.buffer.values()
                     for cell in row.values()
                 ),
-                "native scene uses Mocha title group",
+                "native scene uses Frappe title group",
             )
             point = next(
                 (x, y)
@@ -794,6 +840,7 @@ def main():
                 "/component load " + str(PACKAGES_ROOT / "app/components/theme.json"),
                 "组件 example-theme 已加载",
             )
+            command("/theme select example-theme ", "主题 example-theme")
             until(
                 lambda: any(
                     cell.data == "组" and cell.fg == "76d7b4"
@@ -822,6 +869,14 @@ def main():
             command("/component unload example-scene", "组件 example-scene 已退役")
             command("/component unload example-theme", "组件 example-theme 已退役")
             command("/component unload lua-model", "组件 lua-model 已退役")
+            # 内容切换保留所有窗口布局；展开终端使多次分割后的默认窗口可读。
+            fcntl.ioctl(
+                slave,
+                termios.TIOCSWINSZ,
+                struct.pack("HHHH", screen.lines, 1200, 0, 0),
+            )
+            screen.resize(lines=screen.lines, columns=1200)
+            os.kill(process.pid, signal.SIGWINCH)
             send("\x1b3")
             until(lambda: "INBOX" in visible(), "无扩展覆盖的收件箱Tab")
             send("\x17i")

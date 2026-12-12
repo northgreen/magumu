@@ -1,6 +1,6 @@
 //! 可执行组合根：解析 CLI，冻结可信来源，再装配同一 Application
 //!
-//! 主域承载UI及协调权威，固定工作域与有界计算池复用同一应用生命周期
+//! 后台主域拥有业务与装配，UI及core分别使用独占线程，共享应用生命周期
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
 use composition_compat::ExportObject;
 use magumu::configuration;
@@ -17,6 +17,7 @@ mod logging;
 mod presentation;
 mod project_trust;
 mod startup_timing;
+mod ui_runtime;
 use magumu_tui::project_trust::Decision;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
@@ -623,7 +624,13 @@ async fn run() -> Result<()> {
         None => return Ok(()),
     };
     let diagnostics = startup.init_diagnostics(&cli)?;
-    let application = Application::new();
+    let application = if cli.headless || cli.acp_stdio {
+        Application::new()
+    } else {
+        Application::new_interactive()
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?
+    };
     let mut lsp_runtime = None;
     let mut mcp_runtime = None;
     // 从这里起即使装配或前台运行失败，也必须走下面的关闭路径
@@ -1394,106 +1401,7 @@ async fn run_tui(
     client: Client,
     setup: TuiSetup,
 ) -> Result<()> {
-    let bindings = setup.bindings.clone();
-    let setup_client = client.clone();
-    magumu_tui::run_with_setup(client, bindings, |ui| async move {
-        configure_tui(application, setup_client, setup, ui.clone()).await?;
-        project_trust::commit_activation(startup)?;
-        ui.configure_project_trust(startup.trust_status.into());
-        Ok(())
-    })
-    .await
-}
-
-/// 同一 Desktop 的可信 UI 装配，供普通启动和首屏后激活共用。
-async fn configure_tui(
-    application: &Application,
-    client: Client,
-    setup: TuiSetup,
-    ui: magumu_tui::components::DesktopSession,
-) -> Result<()> {
-    let TuiSetup {
-        manager,
-        default_role,
-        theme,
-        images,
-        terminal,
-        bindings: _,
-        localization,
-        localized_resources,
-        manifests,
-        discovery_providers,
-        discovery_directory,
-        knowledge,
-        mcp_available,
-    } = setup;
-    let setup_application = application.clone();
-    let skill_client = client.clone();
-    // 官方提供者与命令在首个业务输入前固定，避免首轮正文准备
-    // 与主题/语法/展示器发布竞争；所有代码仍经 Manager 装配。
-    async move {
-        ui.configure_default_role(default_role)?;
-        ui.configure_images(images)?;
-        ui.configure_terminal(terminal).await?;
-        ui.configure_localization(localization.language, localized_resources)?;
-        let started = std::time::Instant::now();
-        let parent = ui.owner_context();
-        manager.set_ui(parent.clone());
-        manager.install_official_ui(&manifests).await?;
-        record_ui_setup_stage("official_modules", started);
-        manager
-            .install_many(
-                manifests
-                    .into_iter()
-                    .filter(ComponentConfig::is_ui)
-                    .collect(),
-            )
-            .await?;
-        manager.install_commands(&parent).await?;
-        record_ui_setup_stage("component_commands", started);
-        magumu::collaboration_commands::install(&setup_application, &parent)
-            .await?;
-        sources::commands::install(&setup_application, &parent).await?;
-        if mcp_available {
-            magumu::mcp::commands::install(
-                &setup_application,
-                &parent,
-                skill_client.clone(),
-            )
-            .await?;
-        }
-        sources::prompts::commands::install(
-            &setup_application,
-            &parent,
-            skill_client.clone(),
-        )
-        .await?;
-        sources::skills::commands::install(
-            &setup_application,
-            &parent,
-            skill_client,
-        )
-        .await?;
-        record_ui_setup_stage("input_commands", started);
-        magumu::model_discovery::commands::install(
-            &setup_application,
-            &parent,
-            discovery_providers,
-            discovery_directory,
-        )
-        .await?;
-        magumu::knowledge::commands::install(
-            &setup_application,
-            &parent,
-            knowledge,
-        )
-        .await?;
-        record_ui_setup_stage("model_commands", started);
-        let result = presentation::configure(&ui, theme).await;
-        record_ui_setup_stage("presentation", started);
-        result
-    }
-    .await
+    ui_runtime::run(application, startup, client, setup).await
 }
 
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行

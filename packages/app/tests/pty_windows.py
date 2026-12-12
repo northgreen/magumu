@@ -42,6 +42,7 @@ def main():
             {"keys": ["F2"], "action": "ui.window.detach"},
             {"keys": ["F3"], "action": "ui.tab.close"},
             {"keys": ["F4"], "action": "ui.buffer.close"},
+            {"keys": ["F10"], "action": "ui.messages"},
         ]}))
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
@@ -118,7 +119,7 @@ def main():
                 if check():
                     return
                 assert process.poll() is None, (label, output[-2000:])
-            raise AssertionError((label, output[-4000:]))
+            raise AssertionError((label, visible().decode(), output[-4000:]))
 
         def send(text):
             os.write(master, text.encode())
@@ -166,17 +167,28 @@ def main():
                 send("\r")
                 error = f"命令不存在或已卸载：{command}".encode()
                 until(
-                    lambda: error in visible() or (
-                        "命令不存在或已卸载：".encode() in visible()
-                        and f"command:{command}".encode() in visible()
-                        and b"InvalidArguments" in visible()
-                    ),
-                    "removed slash rejected with explicit error type",
+                    lambda: f"command:{command}".encode() in visible(),
+                    "removed slash rejection notification",
                 )
                 assert process.poll() is None
                 assert before == {
                     name: len(events(name)) for name in layout_events
                 }, command
+                # 短通知会裁切长错误；在消息页核对完整正文和显式错误类型。
+                send("/messages \r")
+                until(lambda: b"MESSAGES" in visible(), "error history")
+                send("\x1b[6~" * 16)
+                until(
+                    lambda: b"".join(error.split())
+                    in b"".join(visible().split())
+                    and b"InvalidArguments" in visible(),
+                    f"removed slash full error and explicit type: {command}",
+                )
+                window_key("c")
+                until(lambda: b"MESSAGES" not in visible(), "close history")
+                before = {
+                    name: len(events(name)) for name in layout_events
+                }
             send("/quit")
             until(
                 lambda: "关闭运行时并退出".encode() in visible(),
@@ -291,7 +303,7 @@ def main():
             )
             # 从输入窗口操作默认会话窗口，焦点和当前Tab保持原身份。
             initial = events("tui_workspace_initialized")[-1]
-            assert initial["buffer_references"] == 4
+            assert initial["buffer_references"] == 5
             window_key("i")
             until(
                 lambda: events("tui_focus_changed")[-1]["window"]
@@ -386,11 +398,21 @@ def main():
                 rejected = len(events("tui_action_rejected"))
                 send("\x1b" + digit)
                 until(
-                    lambda: len(events("tui_action_rejected")) > rejected
-                    and "默认业务视图窗口已关闭或缺失".encode() in visible(),
-                    "destroyed default target reports explicit failure",
+                    lambda: len(events("tui_action_rejected")) > rejected,
+                    "destroyed default target rejects navigation",
                 )
                 assert len(events("tui_view_selected")) == selected_count
+                send("\x1b[21~")
+                until(lambda: b"MESSAGES" in visible(), "missing target history")
+                send("\x1b[6~" * 24)
+                until(
+                    lambda: "默认业务视图窗口已关闭".encode()
+                    in b"".join(visible().split())
+                    and b"InvalidTransition" in visible(),
+                    "destroyed default target full error and explicit type",
+                )
+                window_key("c")
+                until(lambda: b"MESSAGES" not in visible(), "close target history")
             send("\x1bOR")  # F3：closeTab只释放布局成员。
             until(lambda: bool(events("tui_tab_closed")), "close inherited tab")
             for rows, cols in [(12, 48), (35, 120)]:

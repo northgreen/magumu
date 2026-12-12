@@ -6,6 +6,7 @@ mod discovery;
 mod driver;
 pub(crate) mod protocol;
 mod state;
+mod submission;
 
 use crate::{Component, Error, FiberId, Result, Snapshot, View};
 use protocol::Command;
@@ -66,7 +67,11 @@ impl Runtime {
         self.request(|reply| Command::Providers(keys, view, reply))
             .await
     }
-    /// 单写者一次校验并切换整批发现，失败不触碰旧实例或重跑旧工厂
+    /// 单写者一次校验并切换整批发现，校验失败保留旧实例及原工厂
+    ///
+    /// 校验panic返回TaskPanicked并保留旧发现。附属apply违反无失败契约
+    /// 时返回PublicationFault；此时槽已切换，候选保持Faulted及原回执，
+    /// 附属发布屏障保持关闭，status可读取部分提交故障。
     pub async fn cutover(
         &self,
         revision: u64,

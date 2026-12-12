@@ -4,8 +4,14 @@
 可发送工厂在目标域内创建真实对象，依赖解析、发现、代次及回收继续走原core树。
 异应用执行域在调用工厂前拒绝；工厂捕获的本地Rc状态须改为目标域内构造。
 
-包名composition_host；Application在主Tokio LocalSet中创建，持有唯一core
-Runtime、主域LocalExecutor、受管WorkerPool、ComputePool及统一Interfaces。
+包名composition_host；Application在后台Tokio LocalSet中创建，持有唯一core
+Runtime、后台LocalExecutor、受管WorkerPool、ComputePool及统一Interfaces。
+交互宿主使用new_interactive，在magumu-core独立控制线程建立Runtime，
+ui_domain单独持有magumu-ui线程。UI域使用相同身份和目录的本地Application视图，
+配置及计算预算共享；根管理权继续留在后台拥有者。专用域排除普通workers目录。
+UI线程安装PublicationDomain，原子视图发布在同一同步段完成；全部域排空及
+线程join后才释放最终代码租约。
+完整Application关闭沿根树的实际回执等待排空；单次Scope退役保留五秒观察限制。
 ExecutionHandle为工作域签发LocalHost，所有域共享原应用身份与生命周期。
 线程内构造本地对象，关闭确认覆盖各域排空、线程join及最终代码租约释放。
 `ComputePool`固定应用创建时的Tokio执行器，跨域提交共享同一阻塞池和预算。

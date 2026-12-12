@@ -1,6 +1,10 @@
 # TUI能力组件
 
-生产TUI与agent共享composition_host::Application，在同一LocalSet调用，不创建第二个Runtime。装配使用derive(Component)和install_in；inject字段统一声明/解析ClientBinding，不手写重复依赖列表。工厂只装配、克隆并转交具名实现，注册、清理和实际方法不嵌套在provide/Object::export闭包中
+生产TUI与agent共享composition_host::Application的身份、服务目录和生命周期。
+交互宿主的UI对象在magumu-ui线程的LocalSet内构造，core在magumu-core线程协调，
+Actor、Journal与Manager归后台根。UI本地Application视图经原core调用后台能力。
+装配使用derive(Component)和install_in；inject字段统一声明和解析ClientBinding。
+工厂只装配、克隆并转交具名实现，注册、清理与实际方法分别使用具名函数
 
 ## 固定协议
 

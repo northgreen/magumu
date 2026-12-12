@@ -58,19 +58,7 @@ impl Driver {
                 return Err(Error::TargetChanged);
             }
         }
-        let mut publications = Vec::<crate::Publication>::new();
-        for publication in changes.iter().filter_map(|change| {
-            self.state.fibers[&change.candidate.fiber]
-                .view
-                .publication()
-        }) {
-            if !publications
-                .iter()
-                .any(|previous| previous.same_batch(&publication))
-            {
-                publications.push(publication);
-            }
-        }
+        let publications = self.publications(&changes);
         let mut resources = BTreeSet::new();
         for publication in &publications {
             for owner in publication.required_owners() {
@@ -95,7 +83,17 @@ impl Driver {
             }
             publication.local_validate(&mut resources)?;
         }
-        // 从这里开始没有失败点，也不执行任何工厂、方法或清理future
+        // 可信apply约定无失败；违反约定时保留候选和回执，记录部分提交故障。
+        let candidates = changes
+            .iter()
+            .map(|change| change.candidate.fiber)
+            .chain(publications.iter().flat_map(|publication| {
+                publication
+                    .required_owners()
+                    .into_iter()
+                    .map(|owner| owner.fiber)
+            }))
+            .collect::<BTreeSet<_>>();
         for change in changes {
             self.state.reservations.insert(
                 Slot(change.key.0, change.view.realm(change.key.0)),
@@ -110,6 +108,21 @@ impl Driver {
                 .retired = true;
         }
         self.state.revision += 1;
+        for publication in &publications {
+            if let Err(error) = publication.local_apply() {
+                for id in candidates {
+                    let fiber = self
+                        .state
+                        .fibers
+                        .get_mut(&id)
+                        .expect("validated publication owner");
+                    fiber.state = FiberState::Faulted;
+                    fiber.error = Some(error.clone());
+                    fiber.failed_effect = Some("publication apply".into());
+                }
+                return Err(error);
+            }
+        }
         for publication in publications {
             publication.publish();
         }
@@ -117,6 +130,27 @@ impl Driver {
             revision: self.state.revision,
             displaced: displaced.into_iter().collect(),
         })
+    }
+
+    pub(super) fn publications(
+        &self,
+        changes: &[DiscoveryChange],
+    ) -> Vec<crate::Publication> {
+        let mut publications = Vec::<crate::Publication>::new();
+        for change in changes {
+            if let Some(publication) = self
+                .state
+                .fibers
+                .get(&change.candidate.fiber)
+                .and_then(|candidate| candidate.view.publication())
+                && !publications
+                    .iter()
+                    .any(|previous| previous.same_batch(&publication))
+            {
+                publications.push(publication);
+            }
+        }
+        publications
     }
 
     pub(super) fn discovered(&self, slot: Slot) -> Option<BindingId> {

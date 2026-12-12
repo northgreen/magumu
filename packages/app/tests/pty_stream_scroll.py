@@ -141,6 +141,7 @@ def main():
                     str(path),
                     "--workspace",
                     directory,
+                    "--trust-project",
                     "--journal",
                     str(journal),
                     "--log-dir",
@@ -150,7 +151,14 @@ def main():
                 stdout=slave,
                 stderr=slave,
                 preexec_fn=setup,
-                env={**os.environ, "TERM": "xterm-256color"},
+                env={
+                    **os.environ,
+                    "TERM": "xterm-256color",
+                    "HOME": str(root / "home"),
+                    "XDG_CONFIG_HOME": str(root / "config"),
+                    "XDG_STATE_HOME": str(root / "state"),
+                    "XDG_CACHE_HOME": str(root / "cache"),
+                },
             )
             screen = pyte.Screen(120, 35)
             stream = pyte.ByteStream(screen)
@@ -194,11 +202,8 @@ def main():
                 return json.loads(committed.splitlines()[-1])
 
             try:
-                until(lambda: "MAGUMU" in visible()
-                      or "项目信任审查" in visible())
-                if "项目信任审查" in visible():
-                    os.write(master, b"1")
-                until(lambda: "MAGUMU" in visible())
+                until(lambda: "[edit] Builder" in visible()
+                      and "项目：仅本次信任" in visible())
                 os.write(master, b"stream output\r")
                 until(lambda: tail in visible())
                 if code:

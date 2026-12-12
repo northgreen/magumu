@@ -4,6 +4,40 @@ use crate::{Component, ComponentSpec, Key, Step, View, fiber::Fiber};
 use proptest::prelude::*;
 use std::sync::Arc;
 
+#[tokio::test]
+async fn closing_domain_returns_queued_driver_without_polling_the_pump() {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let domain = crate::PublicationDomain::install_local();
+            let driver = fixture(&[Key::unique("queued")], &[0]);
+            let before = driver.state.snapshot();
+            let mut submission =
+                Box::pin(driver.submit(domain.domain(), 0, vec![]));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(submission.as_mut().poll(&mut context).is_pending());
+            drop(domain);
+            // Drop同步释放排队提交，LocalSet无需再poll就能取回完整Driver。
+            let Poll::Ready((mut driver, result)) =
+                submission.as_mut().poll(&mut context)
+            else {
+                panic!("closed domain retained queued coordinator");
+            };
+            assert_eq!(result.unwrap_err(), Error::InvalidDiscoveryBatch);
+            assert_eq!(driver.state.snapshot(), before);
+            let (reply, mut response) = tokio::sync::oneshot::channel();
+            driver.command(Command::DiscoveryRevision(reply));
+            assert_eq!(
+                response.try_recv().unwrap().unwrap(),
+                driver.state.revision
+            );
+        })
+        .await;
+}
+
 struct Never;
 impl Activation for Never {
     fn next(

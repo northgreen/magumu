@@ -159,9 +159,9 @@ impl Engine {
     /// 把草稿写入快照并返回新任务 ID，**不发布**任何事件。
     ///
     /// 调用方须在任务完全就绪后发布唯一一次 `Changed`。
-    /// [`Engine::publish`] 会克隆整份快照压入检查点再写进日志，
-    /// 因此中途发布会把预算、归属或附件尚未落位的中间态固化进
-    /// 回放记录，并让订阅者看到一个不自洽的任务。
+    /// [`Engine::publish`] 登记结构事件及检查点序号，事务尾部由persist
+    /// 冻结完整状态并等待日志确认。发布之前须将预算、归属和附件
+    /// 全部落位，使同一检查点中的任务状态与事件含义一致。
     pub(crate) fn insert_task(&mut self, draft: TaskDraft) -> Result<Id> {
         let TaskDraft {
             title,

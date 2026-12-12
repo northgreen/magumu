@@ -182,6 +182,10 @@ pub struct AgentBridge {
 impl AgentBridge {
     /// 在Desktop根下安装桥接，先建立受管订阅再提供快照/命令入口
     pub async fn mount(desktop: &DesktopSession, _: &Client) -> Result<Self> {
+        Self::mount_local(desktop).await
+    }
+    /// 从UI本地Application装配桥接，通过共享core访问Agent服务。
+    pub async fn mount_local(desktop: &DesktopSession) -> Result<Self> {
         let application = desktop.application();
         if application
             .workers()

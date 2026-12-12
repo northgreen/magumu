@@ -24,10 +24,7 @@ impl Driver {
             Command::DiscoveryRevision(reply) => {
                 let _ = reply.send(Ok(self.state.revision));
             }
-            Command::Cutover(revision, changes, reply) => {
-                let result = self.cutover(revision, changes);
-                let _ = reply.send(result);
-            }
+            Command::Cutover(..) => unreachable!("cutover uses async dispatch"),
             Command::Insert {
                 component,
                 parent,

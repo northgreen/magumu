@@ -37,7 +37,7 @@ pub(crate) fn start(
                     .timing
                     .as_ref()
                     .and_then(|_| Timing::new(sequence, "append_wall"));
-                let result = journal.append(&write.snapshot).await;
+                let result = journal.append_owned(write.snapshot).await;
                 if let Some(append) = append {
                     append.finish("completed", result.as_ref().err());
                 }
@@ -150,7 +150,15 @@ impl Engine {
             }
             return;
         }
-        for snapshot in std::mem::take(&mut self.checkpoints) {
+        if !self.checkpoints.is_empty() {
+            self.checkpoints.clear();
+            // 本轮事件与确认共享最后完整状态；已提交的批次继续逐项等待回执。
+            let clone_timing =
+                Timing::new(self.snapshot.sequence, "snapshot_clone");
+            let snapshot = self.snapshot.clone();
+            if let Some(timing) = clone_timing {
+                timing.finish("returned", None);
+            }
             let sequence = snapshot.sequence;
             let timing = Timing::new(sequence, "submit_to_confirmation");
             let writer_timing = timing.as_ref().map(|time| time.fork("writer"));
@@ -174,13 +182,13 @@ impl Engine {
                     timing.finish("submit_failed", Some(&error));
                 }
                 self.storage_failed(error);
-                break;
+            } else {
+                self.commits.entry(sequence).or_insert_with(|| Batch {
+                    timing,
+                    confirmations: vec![],
+                    events: vec![],
+                });
             }
-            self.commits.entry(sequence).or_insert_with(|| Batch {
-                timing,
-                confirmations: vec![],
-                events: vec![],
-            });
         }
         if let Some((_, batch)) = self
             .commits
