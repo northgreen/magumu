@@ -1,4 +1,4 @@
-//! 摘要逐片生成；明确输入反馈只重切尚未成功的完整原文组。
+//! 摘要逐片生成；输入超限与输出截断只调整尚未成功的原文组。
 use super::*;
 use magumu_model::input_feedback::InputTokenFeedback;
 use std::ops::Range;
@@ -13,13 +13,13 @@ pub(super) async fn summarize(
     limit: Option<usize>,
 ) -> Result<String> {
     let groups = source_groups(&session.messages, range)?;
-    let output_limit = builder
-        .output_reserve
-        .min(4096)
-        .min(limit.unwrap_or(usize::MAX));
+    let output_cap = builder.output_reserve.min(limit.unwrap_or(usize::MAX));
+    let mut output_limit = output_cap.min(4096);
     let mut budget = builder.budget()?;
+    let mut input_rejection: Option<InputRejection> = None;
     let mut cursor = 0;
     let mut ceiling = groups.len();
+    let mut group_limit = groups.len();
     let mut rejection = None;
     let mut replanned: Option<(InputTokenFeedback, usize)> = None;
     let mut text = String::new();
@@ -69,10 +69,39 @@ pub(super) async fn summarize(
                 text.push_str(&part);
                 text.push('\n');
                 cursor += count;
-                ceiling = groups.len();
+                ceiling = cursor.saturating_add(group_limit).min(groups.len());
                 // 保留最近的原始拒绝，后续单组无法装入时仍可诊断。
             }
             Err(error) => {
+                if output_truncated(&error) {
+                    let old_limit = output_limit;
+                    if output_limit < output_cap {
+                        output_limit = output_limit
+                            .saturating_mul(2)
+                            .max(1)
+                            .min(output_cap);
+                        if let Some(feedback) = &input_rejection {
+                            budget = feedback.budget(builder, output_limit)?;
+                        }
+                    } else if count > 1 {
+                        group_limit = count.div_ceil(2);
+                        ceiling = cursor + group_limit;
+                    } else {
+                        return Err(error);
+                    }
+                    tracing::debug!(
+                        event = "summary_output_replanned",
+                        previous_output_limit = old_limit,
+                        output_limit,
+                        output_cap,
+                        old_groups = count,
+                        new_groups_max = ceiling - cursor,
+                        input_budget = budget,
+                        "摘要输出截断，调整额度或缩小原文分片"
+                    );
+                    rejection = Some(error);
+                    continue;
+                }
                 let Some(feedback) = input_feedback(&error) else {
                     return Err(error);
                 };
@@ -83,12 +112,12 @@ pub(super) async fn summarize(
                 // latest已校准时比例至多为1，避免再次乘旧校准系数。
                 let latest =
                     summary_input_tokens(model.as_ref(), &content).await?;
-                let server_budget = feedback
-                    .limit
-                    .saturating_sub(output_limit)
-                    .saturating_sub(builder.margin)
-                    .min(builder.budget()?);
-                budget = scaled_budget(server_budget, latest, feedback.actual);
+                let learned = InputRejection {
+                    feedback,
+                    estimate: latest,
+                };
+                budget = learned.budget(builder, output_limit)?;
+                input_rejection = Some(learned);
                 // 每次网络重试严格减少原文组，即使计数取整也能终止。
                 ceiling = cursor + count - 1;
                 replanned = Some((feedback, count));
@@ -97,6 +126,47 @@ pub(super) async fn summarize(
         }
     }
     Ok(text)
+}
+
+/// 保留输入反馈的计数单位，增加输出额度时重新扣除服务端可用输入。
+struct InputRejection {
+    feedback: InputTokenFeedback,
+    estimate: usize,
+}
+impl InputRejection {
+    fn budget(
+        &self,
+        builder: &AlgorithmBuilder,
+        output: usize,
+    ) -> Result<usize> {
+        let available = self
+            .feedback
+            .limit
+            .saturating_sub(output)
+            .saturating_sub(builder.margin)
+            .min(builder.budget()?);
+        Ok(scaled_budget(
+            available,
+            self.estimate,
+            self.feedback.actual,
+        ))
+    }
+}
+
+fn output_truncated(error: &Error) -> bool {
+    let reason = match error {
+        Error::ModelIncomplete { reason } => reason,
+        Error::Host(error) => {
+            let magumu_session_api::Error::ModelIncomplete { reason } =
+                error.as_ref()
+            else {
+                return false;
+            };
+            reason
+        }
+        _ => return false,
+    };
+    reason == "length：达到输出长度上限"
 }
 
 fn input_feedback(error: &Error) -> Option<InputTokenFeedback> {

@@ -28,6 +28,8 @@ mod compression_tests;
 mod summary_execution;
 #[cfg(test)]
 mod summary_feedback_tests;
+#[cfg(test)]
+mod summary_output_tests;
 use crate::{
     ContextMaterialization, FrozenProjectionEntry, MaterializationReason,
     SourceRef,
