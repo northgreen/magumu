@@ -34,5 +34,5 @@ Magumu 文档分为**用户文档**（=doc/user/=）与**开发者文档**（=do
 | 架构全景 | [[file:dev/overview/ARCHITECTURE.org][dev/overview/ARCHITECTURE.org]]、[[file:dev/overview/CONCEPTS.org][CONCEPTS.org]]、[[file:dev/overview/REPO_MAP.org][REPO_MAP.org]] | 分层与依赖方向、核心术语、36 个工作区成员地图 |
 | 开发与测试 | [[file:dev/CONTRIBUTING.org][dev/CONTRIBUTING.org]]、[[file:dev/TESTING.org][TESTING.org]]、[[file:dev/TROUBLESHOOTING.org][TROUBLESHOOTING.org]]、[[file:dev/RELEASE.org][RELEASE.org]] | 环境、工作流、测试分层、排障与发布打包 |
 | 任务指南 | [[file:dev/guides/][dev/guides/]] | 新增工具、配置字段、Adapter、TUI 界面、原生模块与协议演进 |
-| 性能计量规格 | [[file:dev/PERFORMANCE_BASELINE.org][dev/PERFORMANCE_BASELINE.org]] | 独立参考包、计量单位、采样与回退判定设计草案 |
+| 性能计量 | [[file:dev/PERFORMANCE_BASELINE.org][dev/PERFORMANCE_BASELINE.org]] | 独立参考包、计量单位、learn 采样与回退判定 |
 | 模块契约 | [[file:dev/app/][dev/app/]]、[[file:dev/agent/][dev/agent/]]、[[file:dev/tui/][dev/tui/]]、[[file:dev/compat/][dev/compat/]]、[[file:dev/compat-native/][dev/compat-native/]]、[[file:dev/mcp/][dev/mcp/]] | 各子系统完整契约、协议版本、Wire 格式与不变量 |

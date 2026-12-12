@@ -3,10 +3,12 @@
 
 * 定位与交付状态
 
-本文定义待实现的参考计量包 =perf-meter= 及其与 Magumu 性能测试的接入协议。
-状态为设计草案；本文出现的包路径、命令和数据合同均为拟议接口。
-现有可复用入口为 =packages/tui/tests/input_latency.rs= 和
-=packages/app/tests/performance_ui.py=。
+本文定义参考计量包 =perf-meter= 及其与 Magumu 性能测试的接入协议。
+Linux x86-64 参考包和 learn 采集入口已实现，负载清单保持 =experimental=。
+包使用说明见 [[../../packages/perf-meter/README.org][packages/perf-meter/README.org]]。
+真实场景位于 =scripts/performance_scenarios.py=，原生业务热点位于
+=packages/tui/tests/performance_baseline.rs=，由
+=scripts/performance_native.py= 适配为同一业务结果合同。
 
 计量器执行固定工作量，给出当前机器的整数、浮点、SIMD、访问与并行参考时间。
 业务测试保存原始时间和参考单位倍数，用于比较版本、识别环境变化及定位回退。
@@ -18,8 +20,8 @@ CPU 能力通过多个分项表达；综合单位用于总览，门禁逐项检�
 
 * 典型使用与结果解释
 
-拟议流程：先构建并冻结计量器，再使用同一计量产物测试基线与候选业务映像。
-以下命令只展示接口，实际可执行入口随实现交付。
+使用流程：先构建并保留完整计量产物，再使用同一产物测试基线与候选业务映像。
+当前 learn 阶段允许 experimental 负载；enforce 要求经过冻结验收的参考版本。
 
 #+begin_src sh
 make -C packages/perf-meter OUT=/tmp/perf-meter-build
@@ -39,10 +41,10 @@ python3 scripts/performance_baseline.py compare \
 
 * 包职责与构建合同
 
-拟议所有者目录为 =packages/perf-meter/=，包含 C 测量框架、架构汇编内核、
+所有者目录为 =packages/perf-meter/=，包含 C 测量框架、架构汇编内核、
 版本化负载清单、结果格式声明和自身验证。目录职责写入该包的 =AGENTS.md=，
 面向独立使用者的构建与调用说明写入该包 =README.org=。
-项目接入及阈值判断由 =scripts/performance_baseline.py= 拥有。
+项目接入及阈值判断由 =scripts/performance_baseline.py= 和同名模块目录拥有。
 
 | 层 | 职责 | 实现约束 |
 |----+------+----------|
@@ -81,6 +83,9 @@ PIE、平台安全参数、编译器、汇编器、链接器与最终参数均�
 =memory= 的随机访问复用同一访问语义，改变工作集；分项身份区分数据规模。
 整数、浮点和向量内核使用可被验证的初值与最终状态，浮点数据避免溢出、
 下溢和非正规数。FMA 的预期结果采用其单次舍入语义，容差随算法声明。
+当前 f32/f64、SSE2 和 AVX2 已实现；FMA 内核及舍入向量标记 =unsupported=，
+作为后续负载版本加入。32KiB 与 256KiB Copy/Triad 的标准工作在汇编内固定
+扫描 64 轮，工作集大小保持原值，操作数和逻辑字节数累计计入标准工作量。
 
 每个内核执行前验证，测量后检查结果；错误结果直接使本次测量失败。
 正确性属性测试可以变化种子，性能比较采用清单中的冻结种子和数据规模。
@@ -212,6 +217,14 @@ stderr 提供当前阶段、采样进度、等待原因和错误；写文件采�
 可用值无法读取时使用 null 并附原因，身份关键字段缺失则禁止严格比较。
 中间计算与汇总保留充分精度，显示时再舍入。非有限数值使结果失败。
 
+业务生产器以 =raw_samples_ns= 保存具名原始序列，每个 metric 提供
+=sample_key=、=sample_count=、=statistic=、=value=、=reference_unit= 和
+=resolution_ns=，比较入口重新计算统计量。=timing= 记录 =clock=、
+=resolution_ns= 与 =observation_interval_ns=，场景身份带
+=measurement_protocol=。跨进程可见响应与原生热路径分别建立基线。
+参考产物摘要必须相同，业务及采样映像摘要随候选版本改变并保留为结果证据。
+机器身份、OS、CPU/微码、affinity、配额和测量配置决定严格比较的可比性。
+
 =describe= 输出负载、能力、版本和预算；=verify= 校验全部可用内核；
 =measure= 采集参考时间。业务 =collect= 和 =compare= 由外层 runner 实现，
 计量器只拥有参考负载。应用主程序无需加载参考内核。
@@ -260,6 +273,12 @@ UI 输入 P95 的拟议绝对上限为 50ms；切换、滚动及超时各用独�
 profile 与测量协议建立身份。CPU/系统更新触发身份复核；缺失信息降低为
 描述性比较。业务源码与映像摘要作为被比较对象，随候选变化。
 更新基线要求显式命令并保存旧基线，自动测试只读既有基线。
+
+当前比较器对必需参考项执行漂移和偏移有效性检查，可选诊断的变化保留原值。
+真实 PTY 首批包含空闲输入、1200 行历史滚轮、双流输入及 Agent 切换各 100 次。
+原生采样覆盖受管输入/Prepare/绘制、快照获取/克隆/Value 转换/JSON 编解码、
+临时 Journal 打开与追加，共 11 条序列。Journal 指标包含实际编码及文件同步，
+存储介质由临时目录所在文件系统决定，场景配置中保留其热缓存语义。
 
 * 验收与第一版实施顺序
 

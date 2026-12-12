@@ -247,7 +247,19 @@ python3 packages/app/tests/model_catalog_runtime.py
 
 ** 12. 性能基线设计
 
-[[file:PERFORMANCE_BASELINE.org][PERFORMANCE_BASELINE.org]] 定义独立参考计量器的拟议规格，
+[[file:PERFORMANCE_BASELINE.org][PERFORMANCE_BASELINE.org]] 定义独立参考计量器的实现合同，
 涵盖固定 C/汇编产物、整数/浮点/SIMD/内存/多核参考、前后校准和逐项回退判断。
-其中包与命令尚待实现。现有采样可复用 =packages/tui/tests/input_latency.rs=
-及 =packages/app/tests/performance_ui.py=，原始时间与终端正确性继续保存。
+参考负载当前保持 experimental，默认 learn 只报告，严格 enforce 要求冻结产物。
+
+#+begin_src sh
+make -C packages/perf-meter OUT=/tmp/perf-meter-build check
+python3 -m unittest discover -s scripts -p 'test_performance*.py'
+python3 scripts/performance_baseline.py collect \
+  --meter /tmp/perf-meter-build/perf-meter --threads 2 \
+  --binary /path/to/frozen/magumu --output /tmp/perf-round
+#+end_src
+
+真实 PTY 场景通过 =scripts/performance_scenarios.py= 输出原始数组和最近秩统计，
+每类至少 100 次；原生热路径先构建 =performance_baseline= 测试映像，再由
+=scripts/performance_native.py= 执行。两者分别建立场景基线，构建时间位于
+采样之外。当前系统波动无法满足校准要求时返回明确环境状态，结果保留供排查。

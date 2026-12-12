@@ -70,7 +70,7 @@
 :END:
 - [[file:CONTRIBUTING.org][CONTRIBUTING.org]]：环境、工作流、改动类型对照表、构建缓存维护与文档规范。
 - [[file:TESTING.org][TESTING.org]]：测试分层、命令选择、真实终端与打包验收。
-- [[file:PERFORMANCE_BASELINE.org][PERFORMANCE_BASELINE.org]]：独立参考计量包的设计草案，包含固定内核、参考单位、采样与性能回退合同。
+- [[file:PERFORMANCE_BASELINE.org][PERFORMANCE_BASELINE.org]]：独立参考计量包、固定内核、参考单位、learn 采样与性能回退合同。
 - [[file:TROUBLESHOOTING.org][TROUBLESHOOTING.org]]：按症状查找配置、模型、来源、组件和终端问题。
 - [[file:RELEASE.org][RELEASE.org]]：发行清单、打包、校验、安装与卸载。
 
