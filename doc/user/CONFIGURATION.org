@@ -67,7 +67,7 @@ Magumu 在启动时读取并冻结一次配置快照，运行期间保持该快�
 | =--workspace PATH= | 指定工作区目录（默认为当前工作目录） |
 | =--model PROVIDER/MODEL= | 本次启动默认使用的模型（不修改配置文件，仅作用于新建会话） |
 | =--memory= | 启用内存模式，不将对话历史写入磁盘（日志仍保留） |
-| =--journal PATH= | 显式指定或恢复特定路径的会话历史文件（与 =--memory= 互斥） |
+| =--journal PATH= | 指定或恢复会话来源路径，关联同名 SQLite 数据库（与 =--memory= 互斥） |
 | =--keys FILE= | 显式指定快捷键配置文件路径（默认读取配置目录的 =keys.jsonc= 或 =keys.json=） |
 | =--headless= | 无界面批处理模式，执行后退出 |
 | =--prompt TEXT= | 指定初始提示词（常与 =--headless= 配合使用，默认为 ="Inspect this workspace"=） |
@@ -79,6 +79,10 @@ Magumu 在启动时读取并冻结一次配置快照，运行期间保持该快�
 | =--review-project= | 强制重新弹出项目信任审查 |
 | =--config-sources= | 打印当前生效的配置来源路径后直接退出 |
 | =--instruction-sources= | 打印当前生效的指令文件来源（如 =AGENTS.md=）后直接退出 |
+
+例如 =--journal /data/session.jsonl= 对应 =/data/session.sqlite=。
+首次打开会导入已有的旧 JSONL 并保留原件；后续继续使用同一来源路径启动。
+没有旧 JSONL 时会创建空会话库。
 
 无界面批处理示例：
 

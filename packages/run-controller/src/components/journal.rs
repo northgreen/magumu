@@ -1,6 +1,8 @@
 //! 文件与独占锁属于稳定存储权威；agent.journal是可替换的检查点策略门面
 use crate::checkpoint::{Timing, timing_enabled};
 use crate::*;
+mod read;
+pub(super) use read::execute as execute_read;
 #[cfg(test)]
 #[path = "journal_interruption_tests/mod.rs"]
 mod interruption_fault_tests;
@@ -48,6 +50,7 @@ fn bridge(error: composition_compat::Error) -> Error {
     contracts = vec![
         storage_contract(),
         magumu_session_api::components::history::contract(),
+        magumu_session_api::components::entities::contract(),
     ],
     initialize = initialize_storage,
     exports = export_storage
@@ -117,6 +120,11 @@ fn export_storage(
         owner.clone(),
         &executor,
     )?;
+    let entities = super::entities::export(
+        instance.journal.clone(),
+        owner.clone(),
+        &executor,
+    )?;
     Ok(vec![
         instance.export_owned(
             &executor,
@@ -124,6 +132,7 @@ fn export_storage(
             storage_contract().interface,
         )?,
         history,
+        entities,
     ])
 }
 pub(crate) async fn install(

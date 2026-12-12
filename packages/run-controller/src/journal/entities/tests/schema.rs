@@ -51,7 +51,7 @@ fn missing_columns_and_primary_keys_are_corruption() {
             "entity_schema",
             "CREATE TABLE entity_schema(
             singleton INTEGER, version INTEGER NOT NULL);
-            INSERT INTO entity_schema VALUES(1,1)",
+             INSERT INTO entity_schema VALUES(1,2)",
         ),
         (
             "entity_head",
@@ -214,7 +214,7 @@ fn equivalent_schema_with_different_sql_whitespace_is_accepted() {
 fn entity_name_conflicts_prevent_initial_creation() {
     for sql in [
         "CREATE TABLE entity_orphan(value BLOB)",
-        "CREATE VIEW entity_schema AS SELECT 1 AS singleton, 1 AS version",
+        "CREATE VIEW entity_schema AS SELECT 1 AS singleton, 2 AS version",
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("conflict.sqlite");

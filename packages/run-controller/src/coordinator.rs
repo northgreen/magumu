@@ -6,6 +6,7 @@ use crate::components::coordinator::SnapshotReader;
 use crate::declarations::AgentSettings;
 use crate::*;
 use futures_util::future::LocalBoxFuture;
+use magumu_session_api::RuntimeOverview;
 pub use magumu_session_api::control::Client;
 use magumu_session_api::control::ClientBackend;
 use std::collections::BTreeMap;
@@ -50,6 +51,8 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    /// 当前内存事件水位与集合长度，响应具有固定字段数。
+    Overview(oneshot::Sender<RuntimeOverview>),
     /// core 目录已完成准备后的当前发布顺序；不改变在途 Run。
     ModelAvailability(Vec<String>),
     /// 宿主已完成启动准备，允许恢复队列进入调度。
@@ -211,6 +214,10 @@ impl ActorClient {
     pub async fn snapshot(&self) -> Result<Snapshot> {
         crate::components::coordinator::snapshot(self).await
     }
+    /// 经 core 读取当前事件水位与计数；Actor 消失为 Interrupted。
+    pub async fn overview(&self) -> Result<RuntimeOverview> {
+        crate::components::coordinator::overview(self).await
+    }
     /// 只读检视下一次统一上下文候选，不创建Run或执行摘要；未来ID明确未知。
     /// 临时正文最多2MiB；投影失败记录在 report.problem，旧请求保持原样。
     /// 未知目标或持续变化返回业务错误；报告包含私有提示词，不应写入诊断日志。
@@ -284,6 +291,14 @@ impl ActorClient {
             .await
             .map_err(|_| Error::Interrupted)?;
         receiver.await.map_err(|_| Error::Interrupted)?
+    }
+    pub(crate) async fn raw_overview(&self) -> Result<RuntimeOverview> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::Overview(reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         crate::capability::service::snapshot(&self.application).await?;
@@ -387,6 +402,9 @@ impl ClientBackend for ActorClient {
     }
     fn snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>> {
         Box::pin(ActorClient::snapshot(self))
+    }
+    fn overview(&self) -> LocalBoxFuture<'_, Result<RuntimeOverview>> {
+        Box::pin(ActorClient::overview(self))
     }
     fn durable_snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>> {
         Box::pin(ActorClient::durable_snapshot(self))
@@ -1412,6 +1430,25 @@ async fn handle_command(
     engine.confirm_command(kind, reply, result);
 }
 
+/// 只读取单写者的标量与集合长度，正文和目录均保持原位。
+fn handle_overview(engine: &Engine, reply: oneshot::Sender<RuntimeOverview>) {
+    let snapshot = &engine.snapshot;
+    let _ = reply.send(RuntimeOverview {
+        sequence: snapshot.sequence,
+        next_id: snapshot.next_id,
+        agents: snapshot.agents.len() as u64,
+        sessions: snapshot.sessions.len() as u64,
+        tasks: snapshot.tasks.len() as u64,
+        turns: snapshot.turns.len() as u64,
+        runs: snapshot.runs.len() as u64,
+        interactions: snapshot.interactions.len() as u64,
+        mail: snapshot.mail.len() as u64,
+        tools: snapshot.tools.len() as u64,
+        notices: snapshot.notices.len() as u64,
+        active_runs: engine.controls.len() as u64,
+    });
+}
+
 /// 刷新工具选择和 Lua 组件状态后返回内存快照。
 async fn handle_snapshot(
     engine: &mut Engine,
@@ -1516,6 +1553,7 @@ async fn dispatch_input(
         Input::Snapshot(reply) => {
             handle_snapshot(engine, reply).await;
         }
+        Input::Overview(reply) => handle_overview(engine, reply),
         Input::Inspect {
             agent,
             catalog,

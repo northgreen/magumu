@@ -298,7 +298,7 @@ async fn check_live_journal() {
     .unwrap();
     let first = create_journal_agent(&client, directory.path(), "before").await;
     let before = client.snapshot().await.unwrap();
-    let engine = app.provider("agent.coordinator_engine/v5").await.unwrap();
+    let engine = app.provider("agent.coordinator_engine/v6").await.unwrap();
     let storage = app.provider("agent.journal_storage/v2").await.unwrap();
     let old = app.provider("agent.journal/v2").await.unwrap();
     let stable = app
@@ -336,7 +336,7 @@ async fn check_live_journal() {
         assert!(graph.replace(revision, candidate).await.unwrap().is_err());
         assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
         assert_eq!(
-            app.provider("agent.coordinator_engine/v5").await.unwrap(),
+            app.provider("agent.coordinator_engine/v6").await.unwrap(),
             engine
         );
         let state = client.snapshot().await.unwrap();
@@ -356,7 +356,7 @@ async fn check_live_journal() {
     let instance = graph.replace(revision, candidate).await.unwrap().unwrap();
     assert_ne!(app.provider("agent.journal/v2").await.unwrap(), old);
     assert_eq!(
-        app.provider("agent.coordinator_engine/v5").await.unwrap(),
+        app.provider("agent.coordinator_engine/v6").await.unwrap(),
         engine
     );
     assert_eq!(
@@ -532,7 +532,7 @@ async fn check_gated_journal(fail_import: bool) {
     let baseline_generation =
         magumu_run_controller::Journal::durable_generation(&path).unwrap();
     let old = app.provider("agent.journal/v2").await.unwrap();
-    let engine = app.provider("agent.coordinator_engine/v5").await.unwrap();
+    let engine = app.provider("agent.coordinator_engine/v6").await.unwrap();
     let storage = app.provider("agent.journal_storage/v2").await.unwrap();
     let issuer = GraphAuthority::new(app.clone());
     let grant = issuer.approve_graph_control(owner.context()).unwrap();
@@ -638,7 +638,7 @@ async fn check_gated_journal(fail_import: bool) {
     };
     assert_eq!(second.await.unwrap(), queued);
     assert_eq!(
-        app.provider("agent.coordinator_engine/v5").await.unwrap(),
+        app.provider("agent.coordinator_engine/v6").await.unwrap(),
         engine
     );
     assert_eq!(

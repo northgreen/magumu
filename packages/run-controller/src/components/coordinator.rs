@@ -6,6 +6,7 @@ use composition_compat::{
     ObjectRef, TypedEffect, Value as Wire,
 };
 use futures_util::future::LocalBoxFuture;
+use magumu_session_api::RuntimeOverview;
 use magumu_session_api::control::{CoordinatorBackend, EventBackend};
 pub use magumu_session_api::control::{
     CoordinatorService, CoordinatorServiceClient, EventStream,
@@ -19,7 +20,7 @@ mod read_session;
 mod worker_snapshot;
 pub(crate) use read_session::SnapshotReader;
 
-const ENGINE: &str = "agent.coordinator_engine/v5";
+const ENGINE: &str = "agent.coordinator_engine/v6";
 type Completion = watch::Receiver<Option<crate::coordinator::ActorCompletion>>;
 // Compatibility name used only by the existing private reader submodules.
 type Client = ActorClient;
@@ -27,7 +28,7 @@ fn engine_contract() -> Contract {
     CoordinatorService::contract_at(composition_compat::InterfaceId {
         namespace: "agent".into(),
         name: "coordinator_engine".into(),
-        major: 5,
+        major: 6,
     })
 }
 /// 可信宿主的受管门面，业务事实仍由 Actor 单写
@@ -77,6 +78,10 @@ impl CoordinatorBackend for RuntimeCoordinator {
     /// 读取当前内存业务快照并附当前目录/组件诊断，不承诺已持久化
     fn snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>> {
         Box::pin(snapshot_with_catalog(&self.client))
+    }
+    /// 有界概览直接读取单写者计数，沿原受管调用保留授权。
+    fn overview(&self) -> LocalBoxFuture<'_, Result<RuntimeOverview>> {
+        Box::pin(self.client.raw_overview())
     }
     /// 在 caller 作用域导出有界事件流，TypedEffect 的 undo 撤销订阅
     fn subscribe(
@@ -397,6 +402,13 @@ pub(crate) async fn snapshot(client: &ActorClient) -> Result<Snapshot> {
         return client.snapshot_reader.snapshot(client).await;
     }
     call(client, |service| async move { service.snapshot().await }).await
+}
+
+pub(crate) async fn overview(client: &ActorClient) -> Result<RuntimeOverview> {
+    if composition_compat::active_context().is_none() {
+        return client.snapshot_reader.overview(client).await;
+    }
+    call(client, |service| async move { service.overview().await }).await
 }
 
 #[cfg(test)]

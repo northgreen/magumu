@@ -115,6 +115,9 @@ fn validate_tables(connection: &Connection) -> Result<()> {
         "entity_head",
         "entities",
         "entity_chunks",
+        "root_versions",
+        "entity_versions",
+        "entity_version_chunks",
     ] {
         let present: bool = connection
             .query_row(
@@ -135,7 +138,7 @@ fn validate_tables(connection: &Connection) -> Result<()> {
             |row| row.get(0),
         )
         .map_err(io)?;
-    if entity_version != 1 {
+    if entity_version != 2 {
         return Err(io(format!(
             "unsupported entity root version {entity_version}"
         )));

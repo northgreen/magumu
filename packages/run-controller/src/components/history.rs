@@ -1,6 +1,5 @@
 //! Journal owner 的只读历史对象；后台查询共用原 Storage 和连接。
-use super::journal::Storage;
-use crate::journal::history::HistoryStore;
+use super::journal::{Storage, execute_read};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
 use magumu_session_api::LocalFuture;
 use magumu_session_api::components::history::{
@@ -37,7 +36,10 @@ impl HistoryServiceBackend for HistoryService {
     {
         let owner = self.owner.clone();
         Box::pin(async move {
-            Ok(run(owner, move |store| store.latest(&scope)).await)
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.latest(&scope)
+            })
+            .await)
         })
     }
 
@@ -50,8 +52,8 @@ impl HistoryServiceBackend for HistoryService {
     {
         let owner = self.owner.clone();
         Box::pin(async move {
-            Ok(run(owner, move |store| {
-                store.directory(&view, cursor.as_ref(), budget)
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.directory(&view, cursor.as_ref(), budget)
             })
             .await)
         })
@@ -67,8 +69,14 @@ impl HistoryServiceBackend for HistoryService {
     ) -> LocalFuture<composition_compat::Result<HistoryResult<BodyPage>>> {
         let owner = self.owner.clone();
         Box::pin(async move {
-            Ok(run(owner, move |store| {
-                store.read(&view, message, field, cursor.as_ref(), budget)
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.read(
+                    &view,
+                    message,
+                    field,
+                    cursor.as_ref(),
+                    budget,
+                )
             })
             .await)
         })
@@ -81,22 +89,12 @@ impl HistoryServiceBackend for HistoryService {
     ) -> LocalFuture<composition_compat::Result<HistoryResult<u64>>> {
         let owner = self.owner.clone();
         Box::pin(async move {
-            Ok(run(owner, move |store| store.version(&view, message)).await)
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.version(&view, message)
+            })
+            .await)
         })
     }
-}
-
-async fn run<T, F>(owner: Arc<Mutex<Storage>>, operation: F) -> HistoryResult<T>
-where
-    T: Send + 'static,
-    F: FnOnce(&HistoryStore) -> HistoryResult<T> + Send + 'static,
-{
-    tokio::task::spawn_blocking(move || {
-        let storage = owner.lock().map_err(|_| HistoryError::WorkerFailed)?;
-        operation(storage.journal.history()?)
-    })
-    .await
-    .map_err(|_| HistoryError::WorkerFailed)?
 }
 
 #[cfg(test)]

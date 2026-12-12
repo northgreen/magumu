@@ -6,10 +6,12 @@
 //! 接替这层全集适配。原文与实体共享一个 HistoryStore 连接。
 mod codec;
 mod fields;
+mod query;
 mod schema;
 mod store;
 #[cfg(test)]
 mod tests;
+mod version;
 
 use super::history::HistoryStore;
 use crate::{Result, Snapshot};
@@ -48,7 +50,7 @@ impl EntityJournal {
                 |row| row.get(0),
             )
             .map_err(io)?;
-        if root != 1 || version != 1 {
+        if root != 1 || version != 2 {
             return Err(io(format!(
                 "unsupported root versions history={root}, entities={version}"
             )));
@@ -118,6 +120,11 @@ impl EntityJournal {
     /// 历史读取沿Journal稳定owner转交，共用原连接及数据库身份。
     pub(super) fn history(&self) -> &HistoryStore {
         &self.history
+    }
+
+    /// 临时库发布前清除历史瞬态实体版本。
+    pub(super) fn clean_versions(&self) -> Result<()> {
+        version::clean(&self.history.connection)
     }
 
     /// 在 owner 已创建的同连接事务内写入实体，提交责任由 owner 持有。

@@ -579,6 +579,49 @@ pub struct AgentLifecycle {
     /// 清理失败时保留具体错误；重试规则由 stage 决定。
     pub error: Option<Error>,
 }
+/// 单写者当前内存状态的有界概览，读取成本与累计正文大小无关。
+///
+/// 事件水位表示内存可见状态；持久确认由 Journal 回执单独提供。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.runtime_overview", version = 1)]
+pub struct RuntimeOverview {
+    /// 当前内存事件水位。
+    pub sequence: u64,
+    /// 已分配业务 ID 的高水位，与单写者分配器一致。
+    pub next_id: Id,
+    /// 当前 Agent 目录条数。
+    pub agents: u64,
+    /// 会话条数。
+    pub sessions: u64,
+    /// 显式任务条数。
+    pub tasks: u64,
+    /// 普通会话轮次条数。
+    pub turns: u64,
+    /// 执行事实条数，包含已完成 Run。
+    pub runs: u64,
+    /// 可信用户交互条数。
+    pub interactions: u64,
+    /// Agent 间邮件条数。
+    pub mail: u64,
+    /// 工具执行记录条数。
+    pub tools: u64,
+    /// 可见通知条数。
+    pub notices: u64,
+    /// 仍持有执行控制状态的 Run 条数。
+    pub active_runs: u64,
+}
+
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {

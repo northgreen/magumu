@@ -19,6 +19,7 @@ impl control::CoordinatorService {
         <Self as composition_compat::ExportObject>::contract()
     }
 }
+pub mod entity_query;
 mod error;
 mod error_debug;
 pub mod history;

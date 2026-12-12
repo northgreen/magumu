@@ -13,6 +13,9 @@ impl<'a> Writer<'a> {
     pub(super) fn new(connection: &'a Connection) -> Result<Self> {
         connection.execute("DELETE FROM seen", []).map_err(io)?;
         connection
+            .execute("DELETE FROM entity_dirty", [])
+            .map_err(io)?;
+        connection
             .execute("DELETE FROM seen_keys", [])
             .map_err(io)?;
         Ok(Self {
@@ -66,6 +69,12 @@ impl<'a> Writer<'a> {
     ) -> Result<()> {
         self.connection
             .execute(
+                "INSERT OR IGNORE INTO entity_dirty VALUES(?1,?2,?3)",
+                params![namespace, owner, key],
+            )
+            .map_err(io)?;
+        self.connection
+            .execute(
                 "DELETE FROM entities WHERE namespace=?1 AND owner=?2 AND k=?3",
                 params![namespace, owner, key],
             )
@@ -106,6 +115,7 @@ impl<'a> Writer<'a> {
         Ok(())
     }
     pub(super) fn finish(self, sequence: u64, next_id: u64) -> Result<()> {
+        super::version::mark_deleted(self.connection)?;
         let deleted = self
             .connection
             .execute(
@@ -131,15 +141,27 @@ impl<'a> Writer<'a> {
         if self.changed == 0 && deleted == 0 && old.as_ref() == Some(&head) {
             return Ok(());
         }
-        self.connection
-            .execute(
-                "INSERT INTO entity_head VALUES(1,1,?1,?2)
-             ON CONFLICT(singleton) DO UPDATE SET
-             generation=generation+1,seq=excluded.seq,next_id=excluded.next_id",
-                params![head.0, head.1],
+        let generation: i64 = self
+            .connection
+            .query_row(
+                "SELECT coalesce(max(generation),0) FROM entity_head",
+                [],
+                |row| row.get(0),
             )
             .map_err(io)?;
-        Ok(())
+        let generation = generation
+            .checked_add(1)
+            .ok_or_else(|| io("entity generation exhausted"))?;
+        self.connection
+            .execute(
+                "INSERT INTO entity_head VALUES(1,?3,?1,?2)
+             ON CONFLICT(singleton) DO UPDATE SET
+             generation=excluded.generation,
+             seq=excluded.seq,next_id=excluded.next_id",
+                params![head.0, head.1, generation],
+            )
+            .map_err(io)?;
+        super::version::capture(self.connection, generation)
     }
 }
 

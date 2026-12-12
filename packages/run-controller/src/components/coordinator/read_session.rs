@@ -22,6 +22,15 @@ struct Session {
 }
 
 impl SnapshotReader {
+    pub(super) async fn overview(
+        &self,
+        client: &Client,
+    ) -> Result<RuntimeOverview> {
+        client.wait_ready().await?;
+        let service = self.service(&client.application()).await?;
+        service.overview().await.map_err(bridge)?
+    }
+
     pub(super) async fn snapshot(&self, client: &Client) -> Result<Snapshot> {
         client.wait_ready().await?;
         let service = self.service(&client.application()).await?;

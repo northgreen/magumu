@@ -249,7 +249,7 @@ fn durability_permissions_versions_and_corrupt_chunks_are_explicit() {
     ));
     journal
         .connection()
-        .execute("UPDATE entity_schema SET version=2", [])
+        .execute("UPDATE entity_schema SET version=3", [])
         .unwrap();
     drop(journal);
     assert!(matches!(

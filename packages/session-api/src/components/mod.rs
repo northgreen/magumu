@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod context_tools;
 pub mod control;
+pub mod entities;
 pub mod execution;
 pub mod execution_observer;
 pub mod history;

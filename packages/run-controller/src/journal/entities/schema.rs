@@ -5,8 +5,15 @@ use crate::Result;
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-const TABLES: &[&str] =
-    &["entity_schema", "entity_head", "entities", "entity_chunks"];
+const TABLES: &[&str] = &[
+    "entity_schema",
+    "entity_head",
+    "entities",
+    "entity_chunks",
+    "root_versions",
+    "entity_versions",
+    "entity_version_chunks",
+];
 
 pub(super) fn open(path: &Path) -> Result<HistoryStore> {
     if path.as_os_str().is_empty()
@@ -96,7 +103,7 @@ fn existing_schema(connection: &Connection) -> Result<bool> {
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema
                  WHERE lower(name) GLOB 'entity_*'
-                    OR lower(name)='entities')",
+                    OR lower(name) IN ('entities','root_versions'))",
                 [],
                 |row| row.get(0),
             )
@@ -114,13 +121,35 @@ fn existing_schema(connection: &Connection) -> Result<bool> {
             |row| row.get(0),
         )
         .map_err(corruption)?;
-    if version != 1 {
+    if version != 2 {
         return Err(io(format!("unsupported entity root version {version}")));
     }
     let expected = Connection::open_in_memory().map_err(io)?;
     create(&expected)?;
     validate_tables(connection, &expected, TABLES).map_err(corruption)?;
+    if change_index(connection)? != change_index(&expected)? {
+        return Err(corruption("invalid entity change index"));
+    }
     Ok(true)
+}
+
+fn change_index(
+    connection: &Connection,
+) -> Result<Vec<(String, bool, String)>> {
+    let mut statement = connection
+        .prepare(
+            "SELECT coalesce(x.name,''),x.desc,upper(coalesce(x.coll,''))
+         FROM pragma_index_list('entity_versions') i,
+           pragma_index_xinfo(i.name) x
+         WHERE i.name='entity_changes' AND i.partial=0 AND x.key=1
+         ORDER BY x.seqno LIMIT 8",
+        )
+        .map_err(corruption)?;
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(corruption)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(corruption)
 }
 
 fn initialize(connection: &Connection) -> Result<()> {
@@ -132,6 +161,9 @@ fn initialize(connection: &Connection) -> Result<()> {
     connection
         .execute_batch(
             "CREATE TEMP TABLE seen(
+               namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
+               PRIMARY KEY(namespace,owner,k)) WITHOUT ROWID;
+             CREATE TEMP TABLE entity_dirty(
                namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
                PRIMARY KEY(namespace,owner,k)) WITHOUT ROWID;
              CREATE TEMP TABLE seen_keys(
@@ -147,7 +179,7 @@ fn create(connection: &Connection) -> Result<()> {
             "CREATE TABLE entity_schema(
                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                version INTEGER NOT NULL);
-             INSERT INTO entity_schema VALUES(1,1);
+             INSERT INTO entity_schema VALUES(1,2);
              CREATE TABLE entity_head(
                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                generation INTEGER NOT NULL, seq BLOB NOT NULL,
@@ -162,7 +194,27 @@ fn create(connection: &Connection) -> Result<()> {
                PRIMARY KEY(namespace,owner,k,ordinal),
                FOREIGN KEY(namespace,owner,k)
                  REFERENCES entities(namespace,owner,k) ON DELETE CASCADE
-             ) WITHOUT ROWID;",
+             ) WITHOUT ROWID;
+             CREATE TABLE root_versions(
+               generation INTEGER PRIMARY KEY, seq BLOB NOT NULL,
+               next_id BLOB NOT NULL);
+             CREATE TABLE entity_versions(
+               namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
+               generation INTEGER NOT NULL, deleted INTEGER NOT NULL,
+               fingerprint BLOB NOT NULL, bytes INTEGER NOT NULL,
+               PRIMARY KEY(namespace,owner,k,generation),
+               FOREIGN KEY(generation) REFERENCES root_versions(generation)
+                 ON DELETE CASCADE) WITHOUT ROWID;
+             CREATE INDEX entity_changes ON entity_versions(
+               generation,namespace,owner,k);
+             CREATE TABLE entity_version_chunks(
+               namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
+               generation INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+               body BLOB NOT NULL,
+               PRIMARY KEY(namespace,owner,k,generation,ordinal),
+               FOREIGN KEY(namespace,owner,k,generation)
+                 REFERENCES entity_versions(namespace,owner,k,generation)
+                 ON DELETE CASCADE) WITHOUT ROWID;",
         )
         .map_err(io)
 }

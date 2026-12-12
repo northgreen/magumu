@@ -322,7 +322,7 @@ fn runtime_materialization_roundtrips_v3_and_rejects_v2() {
 #[test]
 fn combined_control_contract_keeps_every_models_and_runtime_field() {
     let contract = components::coordinator::contract();
-    assert_eq!(contract.interface.key(), "agent.coordinator/v5");
+    assert_eq!(contract.interface.key(), "agent.coordinator/v6");
     let Shape::Record(snapshot) = &contract.types["agent.snapshot/v10"] else {
         panic!("snapshot record");
     };

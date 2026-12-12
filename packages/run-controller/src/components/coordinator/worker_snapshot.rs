@@ -18,7 +18,7 @@ struct WorkerCoordinator {
     owner_thread: std::thread::ThreadId,
 }
 
-#[component_interface(namespace = "agent", name = "coordinator", version = 5)]
+#[component_interface(namespace = "agent", name = "coordinator", version = 6)]
 impl WorkerCoordinator {
     pub async fn prepare_snapshot_read(
         &self,
@@ -62,6 +62,13 @@ impl WorkerCoordinator {
             return Ok(Err(error));
         }
         Ok(self.read().await)
+    }
+
+    pub async fn overview(
+        &self,
+        caller: GuestContext,
+    ) -> composition_compat::Result<Result<RuntimeOverview>> {
+        self.backend.in_context(caller).overview().await
     }
 
     pub fn subscribe(

@@ -1,7 +1,7 @@
 //! Typed session control contracts and trusted caller client.
 use crate::{
     Command, ContextInspection, ContextInspectionRequest, ContextTool, Event,
-    Id, Result, Snapshot,
+    Id, Result, RuntimeOverview, Snapshot,
 };
 use composition_compat::{
     Contract, GuestContext, ObjectRef, TypedEffect, component_interface,
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use tokio::sync::broadcast;
 
 /// Stable session management interface identity.
-pub const INTERFACE: &str = "agent.coordinator/v5";
+pub const INTERFACE: &str = "agent.coordinator/v6";
 
 /// Contract published by the managed session service.
 pub fn contract() -> Contract {
@@ -35,6 +35,8 @@ pub trait CoordinatorBackend {
     fn command(&self, command: Command) -> LocalBoxFuture<'_, Result<Id>>;
     /// Read the current memory snapshot and catalog.
     fn snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>>;
+    /// 读取当前内存事件水位与固定标量计数。
+    fn overview(&self) -> LocalBoxFuture<'_, Result<RuntimeOverview>>;
     /// Export an independently scoped event cursor.
     fn subscribe(
         &self,
@@ -52,7 +54,7 @@ impl CoordinatorService {
         Self { backend }
     }
 }
-#[component_interface(namespace = "agent", name = "coordinator", version = 5)]
+#[component_interface(namespace = "agent", name = "coordinator", version = 6)]
 impl CoordinatorService {
     /// Refresh the managed read catalog.
     pub async fn prepare_snapshot_read(
@@ -82,6 +84,12 @@ impl CoordinatorService {
         &self,
     ) -> composition_compat::Result<Result<Snapshot>> {
         Ok(self.backend.snapshot().await)
+    }
+    /// 读取有界运行概览，正文与工具目录保留在各自权威中。
+    pub async fn overview(
+        &self,
+    ) -> composition_compat::Result<Result<RuntimeOverview>> {
+        Ok(self.backend.overview().await)
     }
     /// Create a caller-scoped event subscription with reversible cleanup.
     pub fn subscribe(
@@ -131,6 +139,8 @@ pub trait ClientBackend {
     fn command(&self, command: Command) -> LocalBoxFuture<'_, Result<Id>>;
     /// Read the managed memory snapshot.
     fn snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>>;
+    /// 经受管协调器读取有界运行概览。
+    fn overview(&self) -> LocalBoxFuture<'_, Result<RuntimeOverview>>;
     /// Read checkpoint-confirmed facts.
     fn durable_snapshot(&self) -> LocalBoxFuture<'_, Result<Snapshot>>;
     /// Observe bounded ordered session events.
@@ -176,6 +186,10 @@ impl Client {
     /// Read current memory facts.
     pub async fn snapshot(&self) -> Result<Snapshot> {
         self.backend.snapshot().await
+    }
+    /// 读取当前内存事件水位与计数，成本与累计正文大小无关。
+    pub async fn overview(&self) -> Result<RuntimeOverview> {
+        self.backend.overview().await
     }
     /// Read checkpoint-confirmed facts.
     pub async fn durable_snapshot(&self) -> Result<Snapshot> {

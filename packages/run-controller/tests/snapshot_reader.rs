@@ -24,7 +24,7 @@ async fn reader_reuses_scope_and_rebinds_after_actual_facade_replacement() {
             let client = start_client(&application);
             let initial = client.snapshot().await.unwrap();
             let engine = application
-                .provider("agent.coordinator_engine/v5")
+                .provider("agent.coordinator_engine/v6")
                 .await
                 .unwrap();
             let reader = reader_id(&application).await;
@@ -54,7 +54,7 @@ async fn reader_reuses_scope_and_rebinds_after_actual_facade_replacement() {
             assert_ne!(reader_id(&application).await, reader);
             assert_eq!(
                 application
-                    .provider("agent.coordinator_engine/v5")
+                    .provider("agent.coordinator_engine/v6")
                     .await
                     .unwrap(),
                 engine

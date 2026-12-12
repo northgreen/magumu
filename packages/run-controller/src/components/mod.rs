@@ -5,6 +5,7 @@ pub mod context;
 pub mod context_tools;
 pub mod control;
 pub mod coordinator;
+pub mod entities;
 pub mod execution;
 pub mod execution_observer;
 pub mod history;

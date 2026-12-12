@@ -7,6 +7,7 @@ pub(crate) mod history;
 mod import_entities;
 mod import_stream;
 mod migration;
+mod query;
 mod recovery;
 
 use crate::{Result, Snapshot};

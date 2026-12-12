@@ -215,6 +215,7 @@ fn build(path: &Path, source: &mut Option<File>) -> Result<Ready> {
     database.append(&persisted)?;
     drop(persisted);
     drop(snapshot);
+    database.clean_versions()?;
     // 清除早期快照及BTW清理留下的空闲页，随后截断历史WAL帧再发布。
     database
         .connection()
