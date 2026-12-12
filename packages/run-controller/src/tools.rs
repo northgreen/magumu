@@ -451,6 +451,7 @@ pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
         || spec.name.starts_with("component.")
         || spec.name.starts_with("tools.")
         || spec.name == "history.read"
+        || spec.name == "send"
         || matches!(
             spec.name.as_str(),
             "ctx_reduce"

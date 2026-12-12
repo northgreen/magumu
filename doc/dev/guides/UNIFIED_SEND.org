@@ -1,0 +1,52 @@
+#+title: 统一发送入口
+
+统一发送入口通过目标类型区分用户、Agent 和群，沿用各目标原有的
+权限、等待回答与投递流程。
+
+* 发送消息
+
+模型使用 =send=，通过 =target.kind= 选择用户、Agent 或群。
+向用户发送会等待回答；Agent 邮件和群消息返回各自的投递结果。
+实际可选目标由当前角色、父执行上限和工具可用性共同决定。
+
+#+begin_src json
+{"target":{"kind":"User"},"text":"请选择这次修改的兼容范围"}
+#+end_src
+
+#+begin_src json
+{"target":{"kind":"Agent","id":6},"text":"请核对测试结果"}
+#+end_src
+
+#+begin_src json
+{
+  "target": {"kind": "Group", "id": 9},
+  "text": "请核对测试结果",
+  "blocks": [],
+  "mentions": [{"kind": "Agent", "value": {"agent": 6}}],
+  "reply_to": null
+}
+#+end_src
+
+示例身份需替换为当前目录中的实际值。群历史继续使用 =group.read=；
+路由决定和处理确认继续使用 =group.send= 的 =Route= 与 =Acknowledge=。
+
+* 权限动作与请求快照
+
+角色声明及字段策略继续使用原动作键：
+
+| 模型目标 | 权限动作键   | 授权时的参数转换                   |
+|----------+--------------+------------------------------------|
+| User     | =agent.ask=  | =text= 转为 =question=              |
+| Agent    | =agent.send= | =target.id= 转为 =to=              |
+| Group    | =group.send= | 转为 =Post=，=target.id= 转为 =group= |
+
+例如只允许 =agent.send= 的角色，其 =send= Schema 只包含 Agent 目标。
+原字段策略收到原动作的参数形状，实时授权和租约检查继续在执行侧完成。
+模型声明合并与角色授权分别处理，旧角色配置保持原动作范围。
+
+上下文准备、请求记录与实际模型调用使用同一份可见工具声明。
+执行绑定独立保留原动作快照，用于参数还原和注册代次复核。
+助手历史保留模型实际发出的 =send= 调用及原调用 ID。
+
+=send= 是宿主保留工具名，扩展注册同名工具会收到配置错误。
+取消和持久确认沿各目标原有的等待、投递及排空链完成。
