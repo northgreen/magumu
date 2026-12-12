@@ -1,7 +1,10 @@
 //! 应用共享的有界纯计算能力；接受后由工作任务持有资源直到真实结束。
 use composition_compat::{Error, Result};
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+
+#[cfg(test)]
+mod tests;
 
 /// 纯计算入口的观察快照；数值只用于等待反馈与资源核对。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +19,9 @@ pub struct ComputeStatus {
 
 #[derive(Default)]
 struct Counts {
+    // 按调用方申报累计已接受任务；等待许可持有量与分配器用量另行测量。
+    active_payload_bytes: usize,
+    peak_payload_bytes: usize,
     active: usize,
     waiting: usize,
     closed: bool,
@@ -77,6 +83,12 @@ impl ComputePool {
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T> {
         if bytes > self.0.max_bytes {
+            tracing::warn!(
+                name: "compute_payload_rejected",
+                payload_bytes = bytes,
+                limit_bytes = self.0.max_bytes,
+                "compute_payload_rejected",
+            );
             return Err(Error::PayloadTooLarge);
         }
         let runtime = match self.0.runtime.get() {
@@ -91,7 +103,7 @@ impl ComputePool {
                 self.0.runtime.get_or_init(|| handle)
             }
         };
-        let waiting = Waiting::enter(self.0.clone())?;
+        let waiting = Waiting::enter(self.0.clone(), bytes)?;
         let slot = self
             .0
             .slots
@@ -99,7 +111,7 @@ impl ComputePool {
             .acquire_owned()
             .await
             .map_err(|_| Error::Closed)?;
-        let bytes = self
+        let byte_permit = self
             .0
             .bytes
             .clone()
@@ -113,12 +125,15 @@ impl ComputePool {
             .acquire_owned()
             .await
             .map_err(|_| Error::Closed)?;
-        let active = waiting.accept()?;
+        let active = waiting.accept((slot, byte_permit, cpu))?;
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
         runtime
             .spawn_blocking(move || {
-                // 许可归真实任务所有，观察者取消仍可确认最终排空。
-                let _resources = (active, slot, bytes, cpu);
-                work()
+                tracing::dispatcher::with_default(&dispatch, || {
+                    // 许可归真实任务所有，观察者取消仍可确认最终排空。
+                    let _resources = active;
+                    work()
+                })
             })
             .await
             .map_err(|error| Error::Panicked(error.to_string()))
@@ -152,9 +167,13 @@ impl ComputePool {
     }
 }
 
-struct Waiting(Option<Arc<State>>);
+struct Waiting {
+    state: Option<Arc<State>>,
+    started: std::time::Instant,
+    payload_bytes: usize,
+}
 impl Waiting {
-    fn enter(state: Arc<State>) -> Result<Self> {
+    fn enter(state: Arc<State>, payload_bytes: usize) -> Result<Self> {
         {
             let mut counts = state.counts.lock().expect("compute state");
             if counts.closed {
@@ -164,12 +183,27 @@ impl Waiting {
                 return Err(Error::Busy);
             }
             counts.waiting += 1;
+            tracing::debug!(
+                name: "compute_waiting",
+                payload_bytes,
+                limit_bytes = state.max_bytes,
+                waiting = counts.waiting,
+                active = counts.active,
+                active_payload_bytes = counts.active_payload_bytes,
+                peak_payload_bytes = counts.peak_payload_bytes,
+                "compute_waiting",
+            );
         }
-        Ok(Self(Some(state)))
+        Ok(Self {
+            state: Some(state),
+            started: std::time::Instant::now(),
+            payload_bytes,
+        })
     }
 
-    fn accept(mut self) -> Result<Active> {
-        let state = self.0.as_ref().expect("waiting state").clone();
+    fn accept(mut self, resources: ComputePermits) -> Result<Active> {
+        let state = self.state.as_ref().expect("waiting state").clone();
+        let payload_bytes = self.payload_bytes;
         {
             let mut counts = state.counts.lock().expect("compute state");
             if counts.closed {
@@ -177,23 +211,77 @@ impl Waiting {
             }
             counts.waiting -= 1;
             counts.active += 1;
+            counts.active_payload_bytes += payload_bytes;
+            counts.peak_payload_bytes =
+                counts.peak_payload_bytes.max(counts.active_payload_bytes);
+            tracing::debug!(
+                name: "compute_accepted",
+                payload_bytes,
+                limit_bytes = state.max_bytes,
+                waiting = counts.waiting,
+                active = counts.active,
+                active_payload_bytes = counts.active_payload_bytes,
+                peak_payload_bytes = counts.peak_payload_bytes,
+                wait_micros = self.started.elapsed().as_micros() as u64,
+                "compute_accepted",
+            );
         }
-        self.0.take();
-        Ok(Active(state))
+        self.state.take();
+        Ok(Active {
+            state,
+            payload_bytes,
+            resources: Some(resources),
+        })
     }
 }
 impl Drop for Waiting {
     fn drop(&mut self) {
-        if let Some(state) = self.0.take() {
-            state.counts.lock().expect("compute state").waiting -= 1;
+        if let Some(state) = self.state.take() {
+            {
+                let mut counts = state.counts.lock().expect("compute state");
+                counts.waiting -= 1;
+                tracing::debug!(
+                    name: "compute_wait_cancelled",
+                    payload_bytes = self.payload_bytes,
+                    waiting = counts.waiting,
+                    active = counts.active,
+                    wait_micros = self.started.elapsed().as_micros() as u64,
+                    "compute_wait_cancelled",
+                );
+            }
             state.changed.notify_waiters();
         }
     }
 }
-struct Active(Arc<State>);
+type ComputePermits = (
+    OwnedSemaphorePermit,
+    OwnedSemaphorePermit,
+    OwnedSemaphorePermit,
+);
+
+struct Active {
+    state: Arc<State>,
+    payload_bytes: usize,
+    resources: Option<ComputePermits>,
+}
 impl Drop for Active {
     fn drop(&mut self) {
-        self.0.counts.lock().expect("compute state").active -= 1;
-        self.0.changed.notify_waiters();
+        {
+            let mut counts = self.state.counts.lock().expect("compute state");
+            drop(self.resources.take());
+            counts.active -= 1;
+            counts.active_payload_bytes -= self.payload_bytes;
+            tracing::debug!(
+                name: "compute_completed",
+                payload_bytes = self.payload_bytes,
+                limit_bytes = self.state.max_bytes,
+                waiting = counts.waiting,
+                active = counts.active,
+                active_payload_bytes = counts.active_payload_bytes,
+                peak_payload_bytes = counts.peak_payload_bytes,
+                "compute_completed",
+            );
+        }
+        self.state.changed.notify_waiters();
     }
 }

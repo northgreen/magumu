@@ -15,6 +15,8 @@ UI线程安装PublicationDomain，原子视图发布在同一同步段完成；�
 ExecutionHandle为工作域签发LocalHost，所有域共享原应用身份与生命周期。
 线程内构造本地对象，关闭确认覆盖各域排空、线程join及最终代码租约释放。
 `ComputePool`固定应用创建时的Tokio执行器，跨域提交共享同一阻塞池和预算。
+计算超限记录`compute_payload_rejected`及实际申报字节和额度；debug事件
+记录等待、受理、真实结束以及在途申报峰值，申报量与分配器用量分别测量。
 关闭先排空纯计算，再join工作线程，最终代码保活覆盖计算与线程TLS析构。
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
