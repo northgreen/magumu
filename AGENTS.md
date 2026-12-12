@@ -142,6 +142,7 @@ target之外的完整隔离装配中并记录摘要。当前采用人工流程�
 - 开发者索引：`doc/dev/README.org`，按阅读深度组织入口与阅读路径
 - 系统全景：`doc/dev/overview/ARCHITECTURE.org`、`doc/dev/overview/CONCEPTS.org`、`doc/dev/overview/REPO_MAP.org`
 - 开发流程：`doc/dev/CONTRIBUTING.org`、`doc/dev/TESTING.org`、`doc/dev/TROUBLESHOOTING.org`、`doc/dev/RELEASE.org`
+- 性能计量设计草案：`doc/dev/PERFORMANCE_BASELINE.org`，独立参考包、固定内核、单位与回退合同，接口待实现。
 - 任务指南：`doc/dev/guides/`，覆盖工具、配置字段、Adapter、TUI 界面与协议演进
 - 说明文档：`doc/dev/`，保留领域专题路径；各目录 `AGENTS.md` 保留职责与验证入口
 - 应用与配置：`packages/app/AGENTS.md`、`doc/dev/app/CONFIGURATION.org`

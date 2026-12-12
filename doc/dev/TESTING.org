@@ -244,3 +244,10 @@ python3 packages/app/tests/model_catalog_runtime.py
 3. PTY 失败时检查终端恢复、审批顺序和关闭等待；必要时用 =--log-level debug= 重跑。
 4. 打包失败时先运行 =distribution_inventory.py= 校验清单，再检查模块与资源路径。
 5. 需要人工复现时使用 =--memory= 和隔离 =HOME=，避免污染真实状态目录。
+
+** 12. 性能基线设计
+
+[[file:PERFORMANCE_BASELINE.org][PERFORMANCE_BASELINE.org]] 定义独立参考计量器的拟议规格，
+涵盖固定 C/汇编产物、整数/浮点/SIMD/内存/多核参考、前后校准和逐项回退判断。
+其中包与命令尚待实现。现有采样可复用 =packages/tui/tests/input_latency.rs=
+及 =packages/app/tests/performance_ui.py=，原始时间与终端正确性继续保存。
