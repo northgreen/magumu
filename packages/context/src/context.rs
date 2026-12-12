@@ -24,6 +24,8 @@ pub use materialization::{
     HISTORY_SINCE_EMPTY, MATERIALIZATION_IDLE_MS, runtime_context_message,
 };
 mod compression_sources;
+#[cfg(test)]
+mod compression_tests;
 use crate::{
     ContextMaterialization, FrozenProjectionEntry, MaterializationReason,
     SourceRef,
@@ -360,21 +362,19 @@ impl AlgorithmBuilder {
         cancel: CancellationToken,
         limit: Option<usize>,
     ) -> Result<Option<Summary>> {
-        let end = closed_prefix(&session.messages);
-        if end == 0 {
-            return Ok(None);
-        }
+        let end = closed_prefix(&session.messages)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         let range = available_range(session, end)
             .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         if range.is_empty() {
             return Ok(None);
         }
         let start = range.start;
-        let source = &session.messages[range];
+        let source = &session.messages[range.clone()];
         let digest = digest(source);
         let chunks = summary_chunks(
-            source,
-            start,
+            &session.messages,
+            range,
             self.budget()?,
             model.as_ref(),
             &cancel,
@@ -529,13 +529,13 @@ fn project_tool(
 }
 fn source_chunks(
     messages: &[Message],
-    start: usize,
+    range: std::ops::Range<usize>,
     budget: usize,
     model: &dyn Model,
 ) -> Result<Vec<String>> {
     let mut chunks = Vec::new();
     let mut chunk = String::new();
-    for group in source_groups(messages, start)? {
+    for group in source_groups(messages, range)? {
         if model.tokens(&group) > budget {
             return Err(Error::ContextBudgetExceeded);
         }
@@ -562,14 +562,14 @@ const SUMMARY_SYSTEM: &str = concat!(
 /// 分片以完整摘要请求的校准计数准入，保持工具调用及结果同组。
 async fn summary_chunks(
     messages: &[Message],
-    start: usize,
+    range: std::ops::Range<usize>,
     budget: usize,
     model: &dyn Model,
     cancel: &CancellationToken,
 ) -> Result<Vec<String>> {
     let mut chunks = Vec::new();
     let mut chunk = String::new();
-    for group in source_groups(messages, start)? {
+    for group in source_groups(messages, range)? {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -602,51 +602,64 @@ async fn summary_input_tokens(model: &dyn Model, text: &str) -> Result<usize> {
         .await
 }
 
-fn source_groups(messages: &[Message], start: usize) -> Result<Vec<String>> {
-    let mut groups = Vec::new();
-    let mut group = String::new();
-    let mut open = std::collections::BTreeSet::new();
-    for (offset, message) in messages.iter().enumerate() {
-        let i = start + offset;
-        group.push_str(&format!(
-            "[message {i}] {}: {}\nCalls: {:?}\n",
-            message.role, message.content, message.calls
-        ));
-        for call in &message.calls {
-            open.insert(call.id.clone());
-        }
-        if let Some(id) = &message.call_id {
-            open.remove(id);
-        }
-        if !open.is_empty() {
-            continue;
-        }
-        groups.push(std::mem::take(&mut group));
+fn source_groups(
+    messages: &[Message],
+    range: std::ops::Range<usize>,
+) -> Result<Vec<String>> {
+    let closed = interrupted_calls::closed_groups(messages)
+        .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+    if range.start > range.end
+        || range.end > messages.len()
+        || (range.start != 0
+            && !closed.iter().any(|group| group.end == range.start))
+        || (range.end != 0
+            && !closed.iter().any(|group| group.end == range.end))
+    {
+        return Err(Error::Protocol("InvalidSummary".into()));
     }
-    if !group.is_empty() {
-        return Err(Error::Protocol(
-            "unfinished tool group in compression source".into(),
-        ));
-    }
-    Ok(groups)
+    Ok(closed
+        .into_iter()
+        .filter(|source| source.start >= range.start && source.end <= range.end)
+        .map(|source| render_source_group(messages, source))
+        .collect())
 }
 
-fn closed_prefix(messages: &[Message]) -> usize {
-    let target = messages.len().saturating_sub(4);
-    let mut open = std::collections::BTreeSet::new();
-    let mut boundary = 0;
-    for (i, m) in messages.iter().enumerate().take(target) {
-        for call in &m.calls {
-            open.insert(call.id.clone());
-        }
-        if let Some(id) = &m.call_id {
-            open.remove(id);
-        }
-        if open.is_empty() {
-            boundary = i + 1;
-        }
+fn render_source_group(
+    messages: &[Message],
+    source: std::ops::Range<usize>,
+) -> String {
+    let mut projected = messages[source.clone()].to_vec();
+    let derived = interrupted_calls::complete(&mut projected);
+    let mut ordinal = source.start;
+    let mut text = String::new();
+    for (index, message) in projected.iter().enumerate() {
+        // 派生结果没有原文 ordinal；插入后继续沿用原始坐标。
+        let label = if derived.contains(&index) {
+            "[derived interrupted result]".to_string()
+        } else {
+            let label = format!("[message {ordinal}]");
+            ordinal += 1;
+            label
+        };
+        text.push_str(&format!(
+            "{label} {}: {}\nCalls: {:?}\nRun: {:?}; Call ID: {:?}\n",
+            message.role,
+            message.content,
+            message.calls,
+            message.run,
+            message.call_id,
+        ));
     }
-    boundary
+    text
+}
+
+fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
+    let target = messages.len().saturating_sub(4);
+    Ok(interrupted_calls::closed_groups(messages)?
+        .into_iter()
+        .take_while(|group| group.end <= target)
+        .last()
+        .map_or(0, |group| group.end))
 }
 /// 对原始 messages 编码计算确定性锚点；仅检测来源变更，不是密码学认证
 pub fn digest(messages: &[Message]) -> u64 {
@@ -748,12 +761,12 @@ mod counting_tests {
                     Message::text("user", "汉a".repeat(size)),
                     Message::text("user", "汉a".repeat(size)),
                 ];
-                let groups = source_groups(&messages, 0).unwrap();
+                let groups = source_groups(&messages, 0..2).unwrap();
                 let budget = summary_input_tokens(&model, &groups[0])
                     .await.unwrap();
                 let cancel = CancellationToken::new();
                 let chunks = summary_chunks(
-                    &messages, 0, budget, &model, &cancel,
+                    &messages, 0..2, budget, &model, &cancel,
                 ).await.unwrap();
                 assert_eq!(chunks.len(), 2);
                 for chunk in chunks {
@@ -762,7 +775,7 @@ mod counting_tests {
                 }
                 cancel.cancel();
                 assert!(matches!(summary_chunks(
-                    &messages, 0, budget, &model, &cancel,
+                    &messages, 0..2, budget, &model, &cancel,
                 ).await, Err(Error::Cancelled)));
             });
         }

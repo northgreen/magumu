@@ -1,26 +1,21 @@
 //! 请求投影补齐中断工具组；原始消息、来源身份和外部副作用保持原样。
-use crate::{Id, Message};
+use crate::{Id, Message, RecoveryError, RecoveryResult};
 use magumu_session_api::Error;
 
 /// 为缺少回执的调用生成明确的中断结果，返回派生消息的投影位置。
 /// 已有回执逐字保留；调用顺序和同批部分完成的结果保持原样。
 pub(super) fn complete(messages: &mut Vec<Message>) -> Vec<usize> {
-    let mut pending: Vec<(Option<Id>, String)> = Vec::new();
+    let mut pending = PendingCalls::default();
     let mut inserted = Vec::new();
     let mut output = Vec::with_capacity(messages.len());
     for message in std::mem::take(messages) {
-        if message.role != "tool" {
+        if interrupts(&message) {
             flush(&mut pending, &mut output, &mut inserted);
-        } else if let Some(id) = &message.call_id {
-            pending.retain(|(run, call)| *run != message.run || call != id);
+        } else {
+            pending.resolve(&message);
         }
         if message.role == "assistant" {
-            pending.extend(
-                message
-                    .calls
-                    .iter()
-                    .map(|call| (message.run, call.id.clone())),
-            );
+            pending.record(&message);
         }
         output.push(message);
     }
@@ -29,12 +24,68 @@ pub(super) fn complete(messages: &mut Vec<Message>) -> Vec<usize> {
     inserted
 }
 
+/// 后续非工具消息确认前一工具组已经中断。
+fn interrupts(message: &Message) -> bool {
+    message.role != "tool"
+}
+
+/// 调用身份同时包含 Run 与 call_id，供分组和派生回执共用。
+#[derive(Default)]
+struct PendingCalls(Vec<(Option<Id>, String)>);
+
+impl PendingCalls {
+    fn record(&mut self, message: &Message) -> bool {
+        let mut unique = true;
+        for call in &message.calls {
+            let key = (message.run, call.id.clone());
+            unique &= !self.0.contains(&key);
+            self.0.push(key);
+        }
+        unique
+    }
+
+    fn resolve(&mut self, message: &Message) -> bool {
+        let Some(id) = &message.call_id else {
+            return true;
+        };
+        let before = self.0.len();
+        self.0
+            .retain(|(run, call)| *run != message.run || call != id);
+        self.0.len() < before
+    }
+}
+
+/// 原文闭合组的坐标；末尾仍有待执行调用时保留在组外。
+/// 扫描完整历史可用后续消息确认中断，所有坐标始终指向原文。
+pub(super) fn closed_groups(
+    messages: &[Message],
+) -> RecoveryResult<Vec<std::ops::Range<usize>>> {
+    let mut groups = Vec::new();
+    let mut pending = PendingCalls::default();
+    let mut start = 0;
+    for (ordinal, message) in messages.iter().enumerate() {
+        if interrupts(message) && !pending.0.is_empty() {
+            groups.push(start..ordinal);
+            start = ordinal;
+            pending.0.clear();
+        }
+        if !pending.record(message) || !pending.resolve(message) {
+            return Err(RecoveryError::InvalidSummary);
+        }
+        if pending.0.is_empty() {
+            groups.push(start..ordinal + 1);
+            start = ordinal + 1;
+        }
+    }
+    Ok(groups)
+}
+
 fn flush(
-    pending: &mut Vec<(Option<Id>, String)>,
+    pending: &mut PendingCalls,
     output: &mut Vec<Message>,
     inserted: &mut Vec<usize>,
 ) {
-    for (run, call_id) in pending.drain(..) {
+    for (run, call_id) in pending.0.drain(..) {
         let mut result = Message::text(
             "tool",
             serde_json::json!({

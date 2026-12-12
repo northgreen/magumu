@@ -1,48 +1,37 @@
-//! 生成前选择可授权的连续原文后缀，删除边界不能拆开工具调用与结果。
+//! 生成前选择连续原文后缀，墓碑按完整原文工具组截断。
+use super::interrupted_calls::closed_groups;
 use crate::{RecoveryError, RecoveryResult, Session};
-use std::{collections::BTreeSet, ops::Range};
+use std::ops::Range;
 
 /// 保留最后一个含墓碑的完整工具组之后的闭合范围。
-/// 不拼接不连续来源，也不把删除占位符当作可发布的原文摘要来源。
 pub(super) fn available_range(
     session: &Session,
     end: usize,
 ) -> RecoveryResult<Range<usize>> {
-    if end > session.messages.len() {
+    let groups = closed_groups(&session.messages)?;
+    if end > session.messages.len()
+        || (end != 0 && !groups.iter().any(|group| group.end == end))
+    {
         return Err(RecoveryError::InvalidSummary);
     }
     let mut start = 0;
-    let mut open = BTreeSet::new();
-    let mut deleted_group = false;
-    for (ordinal, message) in session.messages[..end].iter().enumerate() {
-        if !session.recovery.deleted_sources.is_empty() {
-            let source = session
-                .recovery
-                .sources
-                .get(ordinal)
-                .ok_or(RecoveryError::MissingSource)?;
-            deleted_group |= session
+    for group in groups.into_iter().take_while(|group| group.end <= end) {
+        if session.recovery.deleted_sources.is_empty() {
+            continue;
+        }
+        let sources = session
+            .recovery
+            .sources
+            .get(group.clone())
+            .ok_or(RecoveryError::MissingSource)?;
+        if sources.iter().any(|source| {
+            session
                 .recovery
                 .deleted_sources
-                .contains(&source.reference.message);
+                .contains(&source.reference.message)
+        }) {
+            start = group.end;
         }
-        for call in &message.calls {
-            if !open.insert(call.id.as_str()) {
-                return Err(RecoveryError::InvalidSummary);
-            }
-        }
-        if let Some(id) = &message.call_id
-            && !open.remove(id.as_str())
-        {
-            return Err(RecoveryError::InvalidSummary);
-        }
-        if open.is_empty() && deleted_group {
-            start = ordinal + 1;
-            deleted_group = false;
-        }
-    }
-    if !open.is_empty() {
-        return Err(RecoveryError::InvalidSummary);
     }
     Ok(start..end)
 }

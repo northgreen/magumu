@@ -20,7 +20,8 @@ pub struct HistorianPlan {
 impl HistorianPlan {
     /// 前台显式压缩入口；宿主可以提供其他预算层级而无需修改模型配置。
     pub fn closed(session: Session, budgets: Vec<usize>) -> Self {
-        let end = closed_prefix(&session.messages);
+        // 非法历史生成空计划，validate 统一返回 InvalidSummary。
+        let end = closed_prefix(&session.messages).unwrap_or(0);
         let generation = session.recovery.historian_generation;
         Self {
             session,
@@ -57,7 +58,7 @@ impl HistorianPlan {
                 .recovery
                 .locate(&source.reference, &self.session.messages)?;
         }
-        source_groups(&self.session.messages[range.clone()], range.start)
+        source_groups(&self.session.messages, range)
             .map_err(|_| RecoveryError::InvalidSummary)?;
         Ok(())
     }
@@ -86,8 +87,12 @@ pub async fn generate_compartments(
     let range = available_range(&plan.session, plan.end)
         .map_err(|error| Error::Protocol(format!("{error:?}")))?;
     let sources = &plan.session.messages[range.clone()];
-    let chunks =
-        source_chunks(sources, range.start, usize::MAX, model.as_ref())?;
+    let chunks = source_chunks(
+        &plan.session.messages,
+        range.clone(),
+        usize::MAX,
+        model.as_ref(),
+    )?;
     if chunks.len() != 1 {
         return Err(Error::ContextBudgetExceeded);
     }

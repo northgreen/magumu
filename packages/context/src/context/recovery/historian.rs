@@ -55,19 +55,23 @@ pub(super) fn publish_compartment(
         return Err(RecoveryError::BudgetExceeded);
     }
     let mut selected = Vec::new();
+    let mut start = None;
     let mut previous = None;
     for source in &candidate.sources {
         if source.part != SourcePart::Message {
             return Err(RecoveryError::InvalidSummary);
         }
         let ordinal = this.locate(source, messages)?;
+        start.get_or_insert(ordinal);
         if previous.is_some_and(|index| ordinal != index + 1) {
             return Err(RecoveryError::InvalidSummary);
         }
         previous = Some(ordinal);
         selected.push(messages[ordinal].clone());
     }
-    if super::super::digest(&selected) != candidate.digest || !closed(&selected)
+    let range = start.unwrap()..previous.unwrap() + 1;
+    if super::super::digest(&selected) != candidate.digest
+        || !closed(messages, range)?
     {
         return Err(RecoveryError::InvalidSummary);
     }
@@ -81,19 +85,12 @@ pub(super) fn publish_compartment(
     Ok(())
 }
 
-fn closed(messages: &[Message]) -> bool {
-    let mut open = std::collections::BTreeSet::new();
-    for message in messages {
-        for call in &message.calls {
-            if !open.insert(call.id.clone()) {
-                return false;
-            }
-        }
-        if let Some(id) = &message.call_id
-            && !open.remove(id)
-        {
-            return false;
-        }
-    }
-    open.is_empty()
+fn closed(
+    messages: &[Message],
+    range: std::ops::Range<usize>,
+) -> RecoveryResult<bool> {
+    // 全文中的后续消息可确认中断；选区两端必须保持完整原文组。
+    let groups = super::super::interrupted_calls::closed_groups(messages)?;
+    Ok(groups.iter().any(|group| group.start == range.start)
+        && groups.iter().any(|group| group.end == range.end))
 }
