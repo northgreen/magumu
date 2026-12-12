@@ -6,6 +6,7 @@ pub mod entities;
 pub mod execution;
 pub mod execution_observer;
 pub mod history;
+pub mod history_access;
 pub mod inspection;
 pub mod instruction_preparation;
 pub mod model_directory;

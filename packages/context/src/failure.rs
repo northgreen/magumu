@@ -7,7 +7,18 @@ pub enum Failure {
     Host(Box<magumu_session_api::Error>),
     /// 输入超过硬预算或输出预留无可用余额。
     ContextBudgetExceeded,
-    /// 请求已取消。
+    /// 冻结摘要超过单组、输入或累计摘要的定量上限。
+    SummaryLimit {
+        /// 超额的处理阶段。
+        stage: crate::SummaryLimitStage,
+        /// 工具组或摘要区间的绝对起点。
+        ordinal: usize,
+        /// 已观察到的大小，单位取决于阶段。
+        actual: usize,
+        /// 此阶段允许的最大大小。
+        limit: usize,
+    },
+    /// 请求已取消.
     Cancelled,
     /// 摘要模型执行失败。
     Model(String),
@@ -48,6 +59,7 @@ impl From<Failure> for magumu_session_api::Error {
         match error {
             Failure::Host(error) => *error,
             Failure::ContextBudgetExceeded => Self::ContextBudgetExceeded,
+            Failure::SummaryLimit { .. } => Self::Protocol(error.to_string()),
             Failure::Cancelled => Self::Cancelled,
             Failure::Model(message) => Self::Model(message),
             Failure::ModelIncomplete { reason } => {
@@ -60,7 +72,7 @@ impl From<Failure> for magumu_session_api::Error {
             Failure::InvalidTransition(message) => {
                 Self::InvalidTransition(message)
             }
-            Failure::Recovery(error) => Self::Protocol(format!("{error:?}")),
+            Failure::Recovery(error) => Self::Recovery(error),
             Failure::Encoding(message) => Self::Protocol(message),
         }
     }
@@ -72,6 +84,17 @@ impl std::fmt::Display for Failure {
             Self::Host(error) => std::fmt::Display::fmt(error, formatter),
             Self::ContextBudgetExceeded => {
                 formatter.write_str("上下文输入超过预算")
+            }
+            Self::SummaryLimit {
+                stage,
+                ordinal,
+                actual,
+                limit,
+            } => {
+                write!(
+                    formatter,
+                    "冻结摘要 {stage:?} 超额（ordinal={ordinal}，{actual} > {limit}）"
+                )
             }
             Self::Cancelled => formatter.write_str("上下文准备已取消"),
             Self::Model(message)

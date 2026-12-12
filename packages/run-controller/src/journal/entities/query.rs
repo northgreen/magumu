@@ -1,4 +1,5 @@
 //! 固定实体根的查询及位置签发，始终借用原 SQLite owner。
+mod active;
 mod body;
 mod pages;
 #[cfg(test)]
@@ -14,6 +15,17 @@ use sha2::{Digest, Sha256};
 pub(super) struct Query<'a>(&'a HistoryStore);
 
 impl EntityJournal {
+    /// 当前根的活动查询；根推进时须重取 view 后从首页读取。
+    pub(in crate::journal) fn active(
+        &self,
+        view: &EntityView,
+        kind: ActiveKind,
+        cursor: Option<&ActiveCursor>,
+        budget: PageBudget,
+    ) -> HistoryResult<ActivePage> {
+        Query(self.history()).active(view, kind, cursor, budget)
+    }
+
     /// 取得已确认实体根的固定读取视图。
     pub(in crate::journal) fn entity_view(&self) -> HistoryResult<EntityView> {
         Query(self.history()).latest()
@@ -143,7 +155,7 @@ fn number(bytes: &[u8]) -> HistoryResult<u64> {
     ))
 }
 
-fn sql(error: rusqlite::Error) -> HistoryError {
+pub(super) fn sql(error: rusqlite::Error) -> HistoryError {
     use rusqlite::ErrorCode;
     match &error {
         rusqlite::Error::SqliteFailure(code, _) => match code.code {
@@ -161,7 +173,7 @@ fn sql(error: rusqlite::Error) -> HistoryError {
     }
 }
 
-fn budget(budget: PageBudget) -> HistoryResult<()> {
+pub(super) fn budget(budget: PageBudget) -> HistoryResult<()> {
     if budget.items == 0
         || budget.bytes == 0
         || i32::try_from(budget.items).is_err()
@@ -173,7 +185,7 @@ fn budget(budget: PageBudget) -> HistoryResult<()> {
 }
 
 /// 实际编码计数；超过本页剩余预算时立即停止。
-fn encoded_size(
+pub(super) fn encoded_size(
     value: &impl Serialize,
     maximum: usize,
 ) -> HistoryResult<usize> {

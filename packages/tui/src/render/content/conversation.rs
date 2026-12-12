@@ -5,14 +5,46 @@ use magumu_session_api::{Message, ToolExecution};
 const USER_BG: &str = "user.surface";
 const TOOL_BG: &str = "tool.surface";
 
+mod paged;
+
 pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
+    build_for_buffer(
+        ui,
+        agent,
+        ui.agent_buffers
+            .get(&agent)
+            .map(|buffers| buffers.conversation),
+    )
+}
+
+pub(crate) fn build_for_buffer(
+    ui: &Ui,
+    agent: Id,
+    buffer: Option<crate::framework::BufferId>,
+) -> Vec<NativeBlock> {
     let Some(agent) = ui.snapshot.agents.get(&agent) else {
         return vec![text(styled_text(
             "请先使用 /agent <名称> <角色> 创建 agent",
         ))];
     };
-    let index = ToolIndex::cached(ui, agent.id, agent.session);
-    let mut blocks = history(ui, agent.session, &index);
+    let source =
+        buffer.and_then(|id| crate::components::history_pages::build(ui, id));
+    let paged = source.as_ref().is_some_and(|view| {
+        !matches!(view, crate::components::history_pages::View::Memory)
+    });
+    let mut blocks = source
+        .and_then(|source| paged::blocks(ui, source))
+        .unwrap_or_else(|| {
+            let index = ToolIndex::cached(ui, agent.id, agent.session);
+            history(ui, agent.session, &index)
+        });
+    if paged
+        && buffer.is_some_and(|buffer| {
+            !crate::components::history_pages::at_tail(ui, buffer)
+        })
+    {
+        return blocks;
+    }
     let latest = ui.snapshot.runs.values().rev().find(|run| {
         run.agent == agent.id
             && ui
@@ -87,7 +119,13 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     }
     if let Some(run) = latest {
         if let Some(error) = &run.error {
-            let archived =
+            let archived = if paged {
+                buffer.is_some_and(|buffer| {
+                    crate::components::history_pages::archived(
+                        ui, buffer, run.id,
+                    )
+                })
+            } else {
                 ui.snapshot.sessions.get(&agent.session).is_some_and(
                     |session| {
                         session.messages.iter().rev().any(|message| {
@@ -96,7 +134,8 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
                                 && message.content == run.text
                         })
                     },
-                );
+                )
+            };
             if !run.text.is_empty() && !archived {
                 blocks.extend(
                     crate::render::markdown::ready(

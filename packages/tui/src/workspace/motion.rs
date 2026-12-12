@@ -48,6 +48,9 @@ impl Ui {
         point: Option<(u16, u16)>,
         delta: i32,
     ) {
+        if crate::components::history_pages::scroll(self, id, delta) {
+            return;
+        }
         let settings = self.keymaps.config.scroll.unwrap_or_default();
         if !settings.enabled || settings.reduced_motion {
             self.finish_scroll(id);

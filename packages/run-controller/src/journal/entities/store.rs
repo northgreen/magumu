@@ -5,6 +5,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "active.rs"]
+pub(in crate::journal) mod active;
+
 pub(super) struct Writer<'a> {
     connection: &'a Connection,
     changed: usize,
@@ -114,6 +117,10 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
+    pub(super) fn index(&self, snapshot: &crate::Snapshot) -> Result<()> {
+        active::update(self.connection, snapshot)
+    }
+
     pub(super) fn finish(self, sequence: u64, next_id: u64) -> Result<()> {
         super::version::mark_deleted(self.connection)?;
         let deleted = self

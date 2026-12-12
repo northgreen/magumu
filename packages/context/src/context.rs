@@ -6,7 +6,7 @@ use crate::{
     ContextModel as Model, Error, Message, ModelEvent, ModelRequest,
     PromptInstructions, Result, Session, Summary, ToolSpec,
 };
-use std::rc::Rc;
+use std::{fmt, ops::Range, rc::Rc};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -17,12 +17,15 @@ mod recovery;
 pub use recovery::*;
 mod historian;
 pub use historian::*;
-mod materialization;
+pub(crate) mod materialization;
 pub use materialization::MaterializedProjection;
 pub use materialization::{
     HISTORY_SINCE_EMPTY, MATERIALIZATION_IDLE_MS, runtime_context_message,
 };
+pub(crate) mod cold_summary;
 mod compression_sources;
+mod source_digest;
+pub use source_digest::digest;
 #[cfg(test)]
 mod compression_tests;
 mod summary_execution;
@@ -373,25 +376,14 @@ impl AlgorithmBuilder {
         if range.is_empty() {
             return Ok(None);
         }
-        let start = range.start;
-        let source = &session.messages[range.clone()];
-        let digest = digest(source);
+        let digest = digest(&session.messages[range.clone()]);
         let text = summary_execution::summarize(
-            self, session, range, model, cancel, limit,
+            self, session, range.clone(), model, cancel, limit,
         )
         .await?;
-        // 来源身份由宿主固定，不用模型是否逐字复述英文章节名来判断有效性
-        let text = format!(
-            "历史摘要；来源消息 [{start}, {end})，原文仍保留，可通过 history.read 分页恢复\n{text}"
-        );
-        Ok(Some(Summary {
-            start,
-            end,
-            source_digest: digest,
-            text,
-            generator: "model-summary/v2".into(),
-            active: true,
-        }))
+        let mut full_text = summary_header(&range);
+        full_text.push_str(&text);
+        Ok(Some(summary_candidate(range, digest, full_text)))
     }
 }
 fn latest_tool_batch(messages: &[Message]) -> usize {
@@ -520,6 +512,15 @@ fn source_groups(
     messages: &[Message],
     range: std::ops::Range<usize>,
 ) -> Result<Vec<String>> {
+    Ok(source_ranges(messages, range)?.into_iter()
+        .map(|source| render_source_group(messages, source)).collect())
+}
+
+/// 选区只保留原始坐标；摘要执行按当前分片渲染正文。
+fn source_ranges(
+    messages: &[Message],
+    range: std::ops::Range<usize>,
+) -> Result<Vec<std::ops::Range<usize>>> {
     let closed = interrupted_calls::closed_groups(messages)
         .map_err(|error| Error::Protocol(format!("{error:?}")))?;
     if range.start > range.end
@@ -534,37 +535,39 @@ fn source_groups(
     Ok(closed
         .into_iter()
         .filter(|source| source.start >= range.start && source.end <= range.end)
-        .map(|source| render_source_group(messages, source))
         .collect())
 }
 
-fn render_source_group(
-    messages: &[Message],
-    source: std::ops::Range<usize>,
-) -> String {
-    let mut projected = messages[source.clone()].to_vec();
-    let derived = interrupted_calls::complete(&mut projected);
-    let mut ordinal = source.start;
+fn render_source_group(messages: &[Message], source: Range<usize>) -> String {
     let mut text = String::new();
-    for (index, message) in projected.iter().enumerate() {
-        // 派生结果没有原文 ordinal；插入后继续沿用原始坐标。
-        let label = if derived.contains(&index) {
-            "[derived interrupted result]".to_string()
-        } else {
-            let label = format!("[message {ordinal}]");
-            ordinal += 1;
-            label
-        };
-        text.push_str(&format!(
-            "{label} {}: {}\nCalls: {:?}\nRun: {:?}; Call ID: {:?}\n",
-            message.role,
-            message.content,
-            message.calls,
-            message.run,
-            message.call_id,
-        ));
-    }
+    render_group(messages[source.clone()].to_vec(), source.start, &mut text)
+        .expect("writing to String is infallible");
     text
+}
+
+fn render_group(
+    mut projected: Vec<Message>,
+    mut ordinal: usize,
+    output: &mut impl fmt::Write,
+) -> fmt::Result {
+    let mut derived = interrupted_calls::complete(&mut projected)
+        .into_iter()
+        .peekable();
+    for (index, message) in projected.iter().enumerate() {
+        if derived.next_if_eq(&index).is_some() {
+            output.write_str("[derived interrupted result]")?;
+        } else {
+            write!(output, "[message {ordinal}]")?;
+            ordinal += 1;
+        }
+        writeln!(
+            output,
+            " {}: {}\nCalls: {:?}\nRun: {:?}; Call ID: {:?}",
+            message.role, message.content, message.calls, message.run,
+            message.call_id,
+        )?;
+    }
+    Ok(())
 }
 
 fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
@@ -575,28 +578,22 @@ fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
         .last()
         .map_or(0, |group| group.end))
 }
-/// 对原始 messages 编码计算确定性锚点；仅检测来源变更，不是密码学认证
-pub fn digest(messages: &[Message]) -> u64 {
-    use std::io::{self, Write};
-    const INITIAL: u64 = 0xcbf29ce484222325;
-    struct Anchor(u64);
-    impl Write for Anchor {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            for byte in bytes {
-                self.0 =
-                    (self.0 ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-            }
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    // 编码直接进入锚点，避免为历史范围建立连续JSON缓冲。
-    let mut writer = Anchor(INITIAL);
-    match serde_json::to_writer(&mut writer, messages) {
-        Ok(()) => writer.0,
-        Err(_) => INITIAL,
+fn summary_header(range: &Range<usize>) -> String {
+    let Range { start, end } = range;
+    format!(concat!(
+        "历史摘要；来源消息 [{}, {})，原文仍保留，",
+        "可通过 history.read 分页恢复\n"
+    ), start, end)
+}
+
+fn summary_candidate(range: Range<usize>, source_digest: u64, text: String) -> Summary {
+    Summary {
+        start: range.start,
+        end: range.end,
+        source_digest,
+        text,
+        generator: "model-summary/v2".into(),
+        active: true,
     }
 }
 

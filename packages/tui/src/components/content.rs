@@ -698,6 +698,11 @@ pub(super) async fn prepare(
         {
             break;
         }
+        if kind == BufferKind::Conversation
+            && super::history_pages::pending(&state.borrow(), buffer)
+        {
+            continue;
+        }
         // provider查询也会让出执行权；失效或跳过本项均保留下一项的机会。
         state.borrow_mut().content_resume =
             Some(plans[(index + 1) % plans.len()].0);

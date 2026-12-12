@@ -3,6 +3,7 @@
 //! 调用方在后台受管 owner 中执行操作，并在每次读取和删除前检查实时授权。
 //! TODO：增加原文修订；当前支持追加和保留版本的逻辑删除。
 mod chunks;
+mod presentation;
 mod query;
 pub(in crate::journal) mod schema;
 pub(in crate::journal) mod snapshot;
@@ -65,11 +66,11 @@ impl HistoryStore {
         let connection = Connection::open(path).map_err(sql_error)?;
         let identity = schema::initialize(&connection, cache_kib)?;
         Ok(Self {
-            connection,
-            chunk_bytes,
-            metadata_bytes,
-            identity,
-        })
+                    connection,
+                    chunk_bytes,
+                    metadata_bytes,
+                    identity,
+                })
     }
 
     /// 按事务身份查找已持久确认的结果，用于恢复未知提交。

@@ -223,6 +223,12 @@ impl Control {
             Err(error) => return Ok(Err(error)),
         };
         let retired = self.state.borrow_mut().replace_snapshot(snapshot);
+        super::history_pages::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        );
         let output = retire_snapshot(retired, lease)
             .await
             .map(|()| reply(&self.state.borrow(), None));
@@ -347,6 +353,14 @@ impl Control {
         input: InputAction,
     ) -> composition_compat::Result<magumu_session_api::Result<InputReply>>
     {
+        if matches!(&input, InputAction::Prepare { .. }) {
+            super::history_pages::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            );
+        }
         // 输入提供者或内嵌终端等待期间，全局退出键仍由同一键位表解析。
         let quit_key = match &input {
             InputAction::Key(key) => {
@@ -389,6 +403,13 @@ impl Control {
             state.viewport_changes.send_modify(|revision| {
                 *revision = revision.wrapping_add(1);
             });
+            drop(state);
+            super::history_pages::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            );
             return Ok(result);
         }
         // 高频业务进度仍经受管输入服务，只在真实展示变化时唤醒 Prepare。
@@ -453,6 +474,23 @@ impl Control {
         };
         let notification_revision =
             self.state.borrow().failure_notification_revision();
+        let history_action = match &input {
+            InputAction::Invoke { action, .. } => super::history_pages::action(
+                &mut self.state.borrow_mut(),
+                action,
+            ),
+            _ => false,
+        };
+        if history_action {
+            super::history_pages::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            );
+            super::desktop::touch(&self.changes);
+            return Ok(Ok(reply(&self.state.borrow(), None)));
+        }
         let output = match input {
             InputAction::Invoke { action, args } => {
                 super::action_dispatch::invoke(
@@ -492,6 +530,12 @@ impl Control {
                 super::desktop::dispatch(&mut self.state.borrow_mut(), input)
             }
         };
+        super::history_pages::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        );
         if refresh_completion {
             super::completion::schedule(
                 &self.application,
@@ -560,6 +604,15 @@ impl Control {
         let Some((action, args)) = plan else {
             return Ok(reply(&self.state.borrow(), None));
         };
+        if super::history_pages::action(&mut self.state.borrow_mut(), &action) {
+            super::history_pages::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+            );
+            return Ok(reply(&self.state.borrow(), None));
+        }
         if action == "ui.cancel" {
             if super::editor::clipboard::cancel(&self.state) {
                 let mut ui = self.state.borrow_mut();

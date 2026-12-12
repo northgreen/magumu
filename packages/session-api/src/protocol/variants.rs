@@ -64,11 +64,13 @@ external_units!(
     1,
     [Conservative, Exact]
 );
-wire_enum!(error, Error, "agent.error", version = 10,
+wire_enum!(error, Error, "agent.error", version = 11,
 units [ContextBudgetExceeded, Cancelled, RequestInterrupted, Interrupted,
     NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
-tuples [Collaboration(reason: crate::collaboration::Failure),
+tuples [Recovery(reason: crate::RecoveryError),
+    SourceWindowRebuildRequired(reason: crate::MaterializationReason),
+    Collaboration(reason: crate::collaboration::Failure),
     Credential(reason: crate::credentials::CredentialFailure),
     Lsp(reason: crate::lsp::Failure),
     TaskCompletionUnavailable(model: String),
@@ -101,6 +103,8 @@ records [
 ]);
 identity_field!(FileFailure);
 identity_field!(crate::ComputeError);
+identity_field!(crate::RecoveryError);
+identity_field!(crate::MaterializationReason);
 wire_enum!(command, Command, "agent.command", version = 12,
 units [], tuples [Collaborate(action: crate::collaboration::Action),
     CreateIndependentAgent(request: crate::agent_creation::CreateAgentRequest),

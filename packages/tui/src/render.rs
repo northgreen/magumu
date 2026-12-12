@@ -622,7 +622,19 @@ pub(crate) fn project_buffer(
     ) {
         crate::scene::statistics::content();
     }
-    if buffer.kind == BufferKind::Palette {
+    if buffer.kind == BufferKind::Conversation {
+        content::Projection {
+            blocks: buffer
+                .agent
+                .map(|agent| {
+                    content::conversation::build_for_buffer(ui, agent, Some(id))
+                })
+                .unwrap_or_default(),
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+        }
+    } else if buffer.kind == BufferKind::Palette {
         let query = buffer.query.to_lowercase();
         let items = crate::command_panel::candidates(ui, &query)
             .into_iter()

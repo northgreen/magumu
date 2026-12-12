@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 #[path = "worker_projection.rs"]
-mod projection_input;
+pub(in crate::runner) mod projection_input;
 
 /// 计数与物化仅消费当前连接域的派生快照，原始会话交由 Journal 保留。
 fn projection_session(session: &Session, domain: Option<&str>) -> Session {
@@ -101,17 +101,17 @@ async fn await_candidate<T>(
     }
 }
 impl Worker {
-    fn audit(&self, session: &Session) -> crate::network_audit::Correlation {
+    fn audit(&self, prepared: &Prepared) -> Result<crate::network_audit::Correlation> {
         let mut source = crate::network_audit::Correlation::project(
-            &session.recovery.project.id,
+            &prepared.recovery()?.project.id,
         );
         source.agent = Some(self.agent.id);
         source.task = matches!(self.subject, ExecutionSubject::Task(_))
             .then_some(self.task);
         source.subject = Some(self.subject);
         source.run = Some(self.run);
-        source.session = Some(session.id);
-        source
+        source.session = Some(prepared.session_id()?);
+        Ok(source)
     }
     pub(crate) async fn send(&self, event: WorkerEvent) -> Result<()> {
         self.client
@@ -160,18 +160,25 @@ impl Worker {
         })
         .await?;
         let prepared = rx.await.map_err(|_| Error::Interrupted)??;
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let (mut prepared, input) = projection_input::prepare(
             self.client.application().compute(),
             prepared,
         )
         .await?;
-        let projected = match crate::components::context::project(
+        let projected = match projection_input::project(
             &self.client.application(),
             input,
         )
         .await
         {
             Ok(value) => value,
+            Err(Error::ContextBudgetExceeded) if prepared.window.is_some() => {
+                // TODO(source-window-rebuild)：超限窗口沿分段重建重新准备。
+                return Err(Error::ContextBudgetExceeded);
+            }
             Err(Error::ContextBudgetExceeded) => {
                 crate::components::context::Projected {
                     materialization: None,
@@ -208,24 +215,30 @@ impl Worker {
                 catalog,
                 tools: prepared.request.tools.clone(),
                 selection: prepared.selection.clone(),
-                materialization_epoch: prepared
-                    .session
-                    .recovery
-                    .materialization_epoch,
+                materialization_epoch: prepared.recovery()?.materialization_epoch,
                 run: self.run,
-                revision: prepared.session.context_revision,
+                revision: prepared.context_revision()?,
                 binding_revision: prepared.binding_revision,
                 policy_revision: prepared.policy_revision,
                 prompt: messages[0].content.clone(),
                 tokens,
-                knowledge_visible: crate::knowledge::visible_entries(
-                    &messages,
-                    &prepared.session,
-                ),
+                knowledge_visible: projection_input::visible_entries(
+                    &prepared, &messages,
+                )?,
                 materialization: projected.materialization.map(Box::new),
                 reply: tx,
             }
         };
+        let commit = match prepared.window.as_ref() {
+            Some(window) => WorkerEvent::WindowContextBuilt {
+                publication: window.publication(),
+                event: Box::new(commit),
+            },
+            None => commit,
+        };
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         self.send(commit).await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         {
@@ -342,10 +355,10 @@ impl Worker {
         let mut first_error = None;
         for (model, builder, output_limit) in &prepared.summary_models {
             let input = crate::components::context::Compression {
-                audit: Some(self.audit(&prepared.session)),
+                audit: Some(self.audit(prepared)?),
                 thinking: prepared.summary_thinking.clone(),
                 output_limit: *output_limit,
-                session: prepared.session.clone(),
+                session: prepared.full_session()?.clone(),
                 builder: builder.clone(),
                 model: model.clone(),
             };
@@ -373,8 +386,8 @@ impl Worker {
         }
         tracing::info!(
             event = "compression_started",
-            session = prepared.session.id,
-            context_revision = prepared.session.context_revision,
+            session = prepared.session_id()?,
+            context_revision = prepared.context_revision()?,
             over_budget = prepared.over_budget,
             "开始压缩上下文"
         );
@@ -405,9 +418,9 @@ impl Worker {
                 );
                 self.send(WorkerEvent::Summary {
                     run: self.run,
-                    generation: prepared.session.recovery.historian_generation,
-                    session: prepared.session.id,
-                    revision: prepared.session.context_revision,
+                    generation: prepared.recovery()?.historian_generation,
+                    session: prepared.session_id()?,
+                    revision: prepared.context_revision()?,
                     result: Err(error.clone()),
                 })
                 .await?;
@@ -423,7 +436,7 @@ impl Worker {
             }
             return Ok(prepared);
         };
-        let mut candidate = prepared.session.clone();
+        let mut candidate = prepared.full_session()?.clone();
         candidate.summaries.push(summary.clone());
         if let Err(error) = crate::components::context::project(
             &self.client.application(),
@@ -448,9 +461,9 @@ impl Worker {
             );
             self.send(WorkerEvent::Summary {
                 run: self.run,
-                generation: prepared.session.recovery.historian_generation,
-                session: prepared.session.id,
-                revision: prepared.session.context_revision,
+                generation: prepared.recovery()?.historian_generation,
+                session: prepared.session_id()?,
+                revision: prepared.context_revision()?,
                 result: Err(error.clone()),
             })
             .await?;
@@ -461,16 +474,16 @@ impl Worker {
         }
         self.send(WorkerEvent::Summary {
             run: self.run,
-            generation: prepared.session.recovery.historian_generation,
-            session: prepared.session.id,
-            revision: prepared.session.context_revision,
+            generation: prepared.recovery()?.historian_generation,
+            session: prepared.session_id()?,
+            revision: prepared.context_revision()?,
             result: Ok(Some(summary)),
         })
         .await?;
         let next = self.prepare_model(Some(&prepared.model_name)).await?;
         tracing::info!(
             event = "compression_completed",
-            session = prepared.session.id,
+            session = prepared.session_id()?,
             "压缩候选已提交"
         );
         if next.over_budget {
@@ -521,7 +534,7 @@ impl Worker {
                 model: prepared.model_name.clone(),
                 system_prompt: prepared.request.messages[0].content.clone(),
                 tools: prepared.request.tools.clone().into(),
-                context_revision: prepared.session.context_revision,
+                context_revision: prepared.context_revision()?,
                 runtime_context: crate::runtime_context_message(&prepared.live)
                     .content,
             }),

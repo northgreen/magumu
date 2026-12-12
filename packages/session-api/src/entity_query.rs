@@ -46,6 +46,82 @@ pub struct EntityView {
     pub binding: Vec<u8>,
 }
 
+/// 当前持久根中可点查的活动类别。
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+    ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.active_kind", version = 1)]
+pub enum ActiveKind {
+    /// 尚在生成、执行、等待或取消的 Run。
+    Run,
+    /// 尚未进入终态的显式任务。
+    Task,
+    /// 尚未进入终态的会话轮次。
+    Turn,
+    /// 尚未进入终态的内部执行。
+    InternalExecution,
+    /// 已启用或仍持有当前执行项的 Agent。
+    Agent,
+    /// 活动 Agent 引用的 Session。
+    Session,
+    /// 等待投递或已排队的邮件。
+    Mail,
+    /// 尚未回答且仍有效的交互。
+    Interaction,
+    /// 尚在等待或执行的工具。
+    Tool,
+    /// 等待排空或最终收尾的 Agent 生命周期。
+    Lifecycle,
+    /// 创建授权及祖先执行所需的保留地址。
+    Pin,
+}
+
+/// 活动实体的小型目录项；详情沿实体地址按类型加载。
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+    ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.active_entity", version = 1)]
+pub struct ActiveEntity {
+    /// 当前根中的完整实体地址。
+    pub key: EntityKey,
+    /// 最多 64 字节的稳定状态标签。
+    pub state: Option<String>,
+}
+
+/// 绑定数据库、当前根、活动类别和完整续读地址的游标。
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+    ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.active_cursor", version = 1)]
+pub struct ActiveCursor {
+    /// 本页签发时的当前根；根推进后须重新取得 view。
+    pub view: EntityView,
+    /// 本次活动查询类别。
+    pub kind: ActiveKind,
+    /// 最后返回的完整地址。
+    pub after: EntityKey,
+    /// 存储签发的查询位置绑定。
+    pub binding: Vec<u8>,
+}
+
+/// 当前根的有界活动页；根变化时返回 Conflict 并重新取得 view。
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+    ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.active_page", version = 1)]
+pub struct ActivePage {
+    /// 本页的活动地址和小状态。
+    pub items: Vec<ActiveEntity>,
+    /// 各目录项实际 JSON 编码的字节数之和。
+    pub bytes: usize,
+    /// 确认尚有后续条目时签发的续读位置。
+    pub next: Option<ActiveCursor>,
+}
+
 /// 实体正文的版本及完整性信息。
 #[derive(
     Clone,

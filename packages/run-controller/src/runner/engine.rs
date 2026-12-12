@@ -8,8 +8,17 @@ use crate::*;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use magumu_session_api::source_work::{
+    OwnedSourceCover, OwnedSourceSegment, OwnedSourceWindow,
+    SourceWindowPublication,
+};
 
 pub(crate) enum WorkerEvent {
+    /// 有界投影先核对宿主读集，再进入既有原子提交流程。
+    WindowContextBuilt {
+        publication: SourceWindowPublication,
+        event: Box<WorkerEvent>,
+    },
     RequestControl {
         run: Id,
         operation: crate::request_control::Operation,
@@ -194,8 +203,10 @@ pub(crate) struct Prepared {
     pub(super) policy_revision: u64,
     /// 组装好的模型请求。
     pub(super) request: ModelRequest,
-    /// 会话快照。
-    pub(super) session: Session,
+    /// 显式重建输入。TODO：替换为分段读取的冷重建计划。
+    pub(super) session: Option<Session>,
+    /// 有效缓存的真实来源工作集；与完整重建输入互斥。
+    pub(super) window: Option<OwnedSourceWindow>,
     /// 上下文构建器。
     pub(super) builder: ContextBuilder,
     /// 是否请求压缩。
@@ -209,6 +220,280 @@ pub(crate) struct Prepared {
     /// 实际模型名。
     pub(super) model_name: String,
 }
+impl Prepared {
+    pub(super) fn full_session(&self) -> Result<&Session> {
+        match (&self.session, &self.window) {
+            (Some(session), None) => Ok(session),
+            _ => Err(Error::SourceWindowRebuildRequired(
+                MaterializationReason::InvalidMaterialization,
+            )),
+        }
+    }
+    pub(super) fn session_id(&self) -> Result<Id> {
+        match (&self.session, &self.window) {
+            (Some(session), None) => Ok(session.id),
+            (None, Some(window)) => Ok(window.session),
+            _ => Err(Error::Protocol("上下文工作集必须恰好选择一种输入".into())),
+        }
+    }
+    pub(super) fn context_revision(&self) -> Result<u64> {
+        match (&self.session, &self.window) {
+            (Some(session), None) => Ok(session.context_revision),
+            (None, Some(window)) => Ok(window.context_revision),
+            _ => Err(Error::Protocol("上下文工作集必须恰好选择一种输入".into())),
+        }
+    }
+    pub(super) fn recovery(&self) -> Result<&RecoveryState> {
+        match (&self.session, &self.window) {
+            (Some(session), None) => Ok(&session.recovery),
+            (None, Some(window)) => Ok(&window.recovery),
+            _ => Err(Error::Protocol("上下文工作集必须恰好选择一种输入".into())),
+        }
+    }
+}
+
+fn window_fingerprint(value: &(impl serde::Serialize + ?Sized)) -> Result<u64> {
+    Ok(serde_json::to_vec(value)?.into_iter().fold(
+        0xcbf29ce484222325,
+        |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3),
+    ))
+}
+
+/// 仅宿主在不可变原文及已登记来源下签发；暂以目录扫描替代持久覆盖索引。
+fn source_window_cover(session: &Session) -> Result<Option<OwnedSourceCover>> {
+    let state = &session.recovery;
+    let Some(cached) = state.materialized.as_ref() else { return Ok(None) };
+    if cached.source_count > state.sources.len()
+        || state.sources.len() > session.messages.len()
+        || cached.epoch != state.materialization_epoch
+        || cached.project != state.project.id
+        || cached.expired(now_ms())
+    {
+        return Ok(None);
+    }
+    let mut previous = 0;
+    let mut source_digest = 0xcbf29ce484222325u64;
+    for (ordinal, source) in state.sources.iter().enumerate() {
+        if source.ordinal != ordinal
+            || source.reference.session != session.id
+            || source.reference.project != state.project
+            || source.reference.part != SourcePart::Message
+            || source.reference.message <= previous
+            || source.reference.message > state.next_message
+        {
+            return Ok(None);
+        }
+        previous = source.reference.message;
+        if ordinal < cached.source_count {
+            source_digest = (source_digest ^ source.reference.digest
+                ^ source.reference.message).wrapping_mul(0x100000001b3);
+        }
+    }
+    let visibility_digest = window_fingerprint(&(
+        state.hidden_messages(), &state.deleted_sources, &state.restored,
+    ))?;
+    let summaries_digest = window_fingerprint(&(
+        &session.summaries, &state.compartments,
+    ))?;
+    if source_digest != cached.source_digest
+        || visibility_digest != cached.visibility_digest
+        || summaries_digest != cached.summaries_digest
+    {
+        return Ok(None);
+    }
+    Ok(Some(OwnedSourceCover {
+        session: session.id,
+        project: state.project.id.clone(),
+        context_revision: session.context_revision,
+        recovery_revision: state.revision,
+        epoch: state.materialization_epoch,
+        end: cached.source_count,
+        source_digest,
+        visibility_digest,
+        summaries_digest,
+        // TODO(source-window-root)：接入固定持久根和实体版本读取凭据。
+        view: None,
+    }))
+}
+
+/// 只登记新增来源；历史正文沿持久来源身份保持不可变。
+fn append_window_tail(session: &mut Session) -> Result<()> {
+    let start = session.recovery.sources.len();
+    let mut entries: Vec<SourceEntry> = Vec::new();
+    let mut next = session.recovery.next_message;
+    for ordinal in start..session.messages.len() {
+        let message = &session.messages[ordinal];
+        let call = if let Some(id) = &message.call_id {
+            let owner = (0..ordinal).rev().find(|&index| {
+                let owner = &session.messages[index];
+                owner.run == message.run && owner.calls.iter().any(|c| c.id == *id)
+            }).ok_or(Error::Recovery(RecoveryError::MissingSource))?;
+            let slots: Vec<_> = session.messages[owner].calls.iter()
+                .enumerate().filter(|(_, call)| call.id == *id).collect();
+            if slots.len() != 1 || session.messages[owner + 1..ordinal].iter()
+                .any(|result| result.run == message.run
+                    && result.call_id.as_ref() == Some(id))
+            {
+                return Err(Error::Recovery(RecoveryError::SourceChanged));
+            }
+            let source = session.recovery.sources.get(owner).or_else(|| {
+                owner.checked_sub(start).and_then(|index| entries.get(index))
+            }).ok_or(Error::Recovery(RecoveryError::MissingSource))?;
+            Some(SourceCall {
+                owner: source.reference.message,
+                slot: slots[0].0,
+                provider_id: id.clone(),
+            })
+        } else { None };
+        next = next.checked_add(1)
+            .ok_or(Error::Recovery(RecoveryError::SourceChanged))?;
+        entries.push(SourceEntry {
+            ordinal,
+            reference: SourceRef {
+                project: session.recovery.project.clone(),
+                session: session.id,
+                message: next,
+                part: SourcePart::Message,
+                call,
+                digest: digest(std::slice::from_ref(message)),
+            },
+        });
+    }
+    session.recovery.sources.extend(entries);
+    session.recovery.next_message = next;
+    Ok(())
+}
+
+/// 先选绝对坐标，再复制原文；Some 投影直接沿物化基线重放。
+fn freeze_source_window(
+    session: &Session,
+    builder: &ContextBuilder,
+    system: &PromptInstructions,
+    tools: &[ToolSpec],
+    model: &str,
+) -> Result<Option<OwnedSourceWindow>> {
+    let Some(cover) = source_window_cover(session)? else { return Ok(None) };
+    let Some(cached) = session.recovery.materialized.as_ref() else {
+        return Ok(None);
+    };
+    // 冻结采用与Worker实际发送相同的工具投影及运行层，避免每轮误判重建。
+    let tools = magumu_tools_provider::object::project(tools);
+    let mut system = system.clone();
+    if let Some(runtime) = system.runtime.as_mut() {
+        runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
+    }
+    let definitions: Vec<_> = tools.iter()
+        .map(|tool| (&tool.name, &tool.description, &tool.input)).collect();
+    if cached.format_version != 4 || cached.model != model
+        || cached.system.role != "system"
+        || cached.system_digest != window_fingerprint(&system.assemble())?
+        || cached.system_digest != window_fingerprint(&cached.system.content)?
+        || cached.tools_digest != window_fingerprint(&definitions)?
+        || cached.budget != builder.budget()?
+        || session.recovery.sources.len() != session.messages.len()
+        || cached.entries.iter().any(|entry| entry.ordinal >= cached.source_count)
+        || cached.entries.windows(2).any(|pair| pair[0].ordinal >= pair[1].ordinal)
+    {
+        return Ok(None);
+    }
+    let ordinals: std::collections::BTreeSet<_> = cached.entries.iter()
+        .filter(|entry| entry.projected.is_none()).map(|entry| entry.ordinal)
+        .chain(cached.source_count..session.messages.len()).collect();
+    let mut ordinals = ordinals.into_iter().peekable();
+    let mut segments = Vec::new();
+    while let Some(start) = ordinals.next() {
+        let mut end = start + 1;
+        while ordinals.peek() == Some(&end) {
+            ordinals.next();
+            end += 1;
+        }
+        segments.push(OwnedSourceSegment {
+            start,
+            messages: session.messages[start..end].to_vec(),
+            sources: session.recovery.sources[start..end].to_vec(),
+        });
+    }
+    let sources: Vec<_> = segments.iter()
+        .flat_map(|segment| segment.sources.iter().cloned()).collect();
+    let ids: std::collections::BTreeSet<_> = sources.iter()
+        .map(|source| source.reference.message).collect();
+    let state = &session.recovery;
+    let recovery = RecoveryState {
+        project: state.project.clone(),
+        sources,
+        operations: state.operations.iter()
+            .filter(|operation| ids.contains(&operation.source.message))
+            .cloned().collect(),
+        deleted_sources: state.deleted_sources.iter()
+            .filter(|id| ids.contains(id)).copied().collect(),
+        restored: state.restored.iter()
+            .filter(|id| ids.contains(id)).copied().collect(),
+        next_message: state.next_message,
+        next_operation: state.next_operation,
+        revision: state.revision,
+        materialization_epoch: state.materialization_epoch,
+        historian_generation: state.historian_generation,
+        stats: state.stats.clone(),
+        // 摘要已冻结在 m0/m1，恢复源目录只登记本片段。
+        ..RecoveryState::default()
+    };
+    Ok(Some(OwnedSourceWindow {
+        session: session.id,
+        project: state.project.id.clone(),
+        context_revision: session.context_revision,
+        recovery_revision: state.revision,
+        epoch: state.materialization_epoch,
+        absolute_total: session.messages.len(),
+        segments,
+        summaries: Vec::new(),
+        recovery,
+        materialization: Some(cached.clone()),
+        valid_covers: vec![cover],
+        view: None,
+        entities: Vec::new(),
+    }))
+}
+
+fn verify_window_publication(
+    session: &Session,
+    publication: &SourceWindowPublication,
+) -> Result<()> {
+    if session.id != publication.session
+        || session.context_revision != publication.context_revision
+        || session.recovery.revision != publication.recovery_revision
+        || session.recovery.materialization_epoch != publication.epoch
+        || session.messages.len() != publication.absolute_total
+    {
+        return Err(Error::Conflict {
+            expected: publication.context_revision,
+            actual: session.context_revision,
+        });
+    }
+    if publication.view.is_some() || !publication.entities.is_empty() {
+        return Err(Error::Protocol("持久来源读集需要固定根核验".into()));
+    }
+    let current = source_window_cover(session)?
+        .ok_or(Error::Recovery(RecoveryError::SourceChanged))?;
+    let [cover] = publication.covers.as_slice() else {
+        return Err(Error::Recovery(RecoveryError::SourceChanged));
+    };
+    if cover.session != current.session || cover.project != current.project
+        || cover.context_revision != current.context_revision
+        || cover.recovery_revision != current.recovery_revision
+        || cover.epoch != current.epoch || cover.end != current.end
+        || cover.source_digest != current.source_digest
+        || cover.visibility_digest != current.visibility_digest
+        || cover.summaries_digest != current.summaries_digest
+        || cover.view != current.view
+        || publication.sources.iter().any(|source| {
+            session.recovery.sources.get(source.ordinal) != Some(source)
+        })
+    {
+        return Err(Error::Recovery(RecoveryError::SourceChanged));
+    }
+    Ok(())
+}
+
 pub(crate) enum Authorization {
     Pending(oneshot::Receiver<Result<crate::components::policy::Answer>>),
     Allowed,
@@ -379,6 +664,17 @@ impl Engine {
             WorkerEvent::ExternalAdmit { run, lease, reply } => {
                 let result = self.admit_external_mail(run, lease);
                 self.confirm(reply, result);
+            }
+            WorkerEvent::WindowContextBuilt { publication, event } => {
+                let result = self.session_of(publication.session)
+                    .and_then(|session| verify_window_publication(session, &publication));
+                if let Err(error) = result {
+                    if let WorkerEvent::ContextBuilt { reply, .. } = *event {
+                        self.confirm(reply, Err(error));
+                    }
+                    return;
+                }
+                self.worker_context_built(*event);
             }
             WorkerEvent::ContextBuilt { .. } => {
                 self.worker_context_built(event)
@@ -1350,10 +1646,35 @@ impl Engine {
             self.snapshot.tasks.get(&r.task),
             Some(run),
         );
-        let mut session = self.session_of(a.session)?.clone();
-        self.collaboration_project(a.id, &mut session);
-        session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);
+        let source = self.session_of(a.session)?;
+        let mut window = if !builder.reclaim_opportunity(source)?
+            && (0..source.messages.len()).all(|ordinal| {
+                self.collaboration_source_allowed(a.id, source.id, ordinal)
+            })
+        {
+            freeze_source_window(source, &builder, &system, &tools, model_name)?
+        } else {
+            None
+        };
+        let session = if let Some(window) = window.as_mut() {
+            window.recovery.tool_selection = selection.clone();
+            None
+        } else {
+            // TODO(source-window-rebuild)：冷启动、改写和压缩仍持完整会话。
+            // 后续以冻结读取计划逐完整组补载，禁止将此分支并入普通重放。
+            tracing::debug!(event = "context_full_rebuild_input", session = source.id);
+            let mut full = source.clone();
+            self.collaboration_project(a.id, &mut full);
+            full.recovery.tool_selection = selection.clone();
+            Some(full)
+        };
+        let source = self.session_of(a.session)?;
+        let session_id = source.id;
+        let context_revision = source.context_revision;
+        let cache_key = crate::prompt_cache_scope(
+            &source.recovery.project.id, source.id, "conversation",
+        );
         let output_limit = self.context_output_limit(model_name);
         let has_provider = self.config.providers.iter().any(|provider| {
             provider
@@ -1404,8 +1725,8 @@ impl Engine {
             run,
             agent = a.id,
             task = task.id,
-            session = session.id,
-            context_revision = session.context_revision,
+            session = session_id,
+            context_revision,
             tools = tools.len(),
             "模型请求元数据已就绪"
         );
@@ -1442,16 +1763,13 @@ impl Engine {
             request: ModelRequest {
                 audit: None,
                 thinking,
-                cache_key: crate::prompt_cache_scope(
-                    &session.recovery.project.id,
-                    session.id,
-                    "conversation",
-                ),
+                cache_key,
                 messages,
                 tools,
                 output_limit,
             },
             session,
+            window,
             builder,
             compress: false,
             over_budget: false,
@@ -1579,8 +1897,6 @@ impl Engine {
         {
             session.recovery.project = project;
         }
-        synchronize(session)
-            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         if let Some(runtime) = &self.knowledge {
             for entry in &session.recovery.sources {
                 let source = runtime.source(&entry.reference)?;
@@ -1600,6 +1916,17 @@ impl Engine {
                 }
             }
         }
+        if !builder.reclaim_opportunity(session)?
+            && source_window_cover(session)?.is_some()
+        {
+            append_window_tail(session)?;
+            // pending 回收沿缓存稳定策略延后，已确认前缀保持不可变。
+            self.publish(EventKind::Changed);
+            return Ok(());
+        }
+        // TODO(source-window-rebuild)：首次登记及失效缓存的全集适配。
+        synchronize(session)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         let reclaim_allowed = builder.reclaim_opportunity(session)?;
         session.recovery.rebuild(
             &session.messages,
@@ -1847,3 +2174,7 @@ impl Engine {
         self.publish(EventKind::Changed);
     }
 }
+
+#[cfg(test)]
+#[path = "source_window_tests.rs"]
+mod source_window_tests;

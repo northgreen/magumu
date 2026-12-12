@@ -31,6 +31,22 @@ pub(super) fn export(
 }
 
 impl EntityServiceBackend for EntityService {
+    fn active(
+        &self,
+        view: EntityView,
+        kind: ActiveKind,
+        cursor: Option<ActiveCursor>,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<ActivePage>>> {
+        let owner = self.owner.clone();
+        Box::pin(async move {
+            Ok(execute_read(owner, move |journal| {
+                journal.active(&view, kind, cursor.as_ref(), budget)
+            })
+            .await)
+        })
+    }
+
     fn view(
         &self,
     ) -> LocalFuture<composition_compat::Result<HistoryResult<EntityView>>>

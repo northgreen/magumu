@@ -5,7 +5,7 @@ use composition_compat::{Contract, ExportObject, component_interface};
 use std::{future::Future, rc::Rc};
 
 /// 由宿主显式授予的只读历史接口。
-pub const INTERFACE: &str = "agent.history_storage/v1";
+pub const INTERFACE: &str = "agent.history_storage/v2";
 
 /// 返回只读历史的唯一公共合同。
 pub fn contract() -> Contract {
@@ -14,6 +14,14 @@ pub fn contract() -> Contract {
 
 /// Journal owner 提供的只读操作；存储失败保留明确错误类型。
 pub trait HistoryServiceBackend {
+    /// 直接定位首尾或指定顺序位置附近的来源页。
+    fn window(
+        &self,
+        view: FrozenView,
+        anchor: Option<u64>,
+        backwards: bool,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<MetadataWindow>>>;
     /// 冻结指定来源会话最后确认的原文水位。
     fn latest(
         &self,
@@ -61,9 +69,19 @@ impl HistoryService {
 #[component_interface(
     namespace = "agent",
     name = "history_storage",
-    version = 1
+    version = 2
 )]
 impl HistoryService {
+    /// anchor排他；None定位首部或尾部，返回条目保持原文顺序。
+    pub async fn window(
+        &self,
+        view: FrozenView,
+        anchor: Option<u64>,
+        backwards: bool,
+        budget: PageBudget,
+    ) -> composition_compat::Result<HistoryResult<MetadataWindow>> {
+        self.backend.window(view, anchor, backwards, budget).await
+    }
     /// 冻结宿主选定来源会话的最新持久水位。
     pub async fn latest(
         &self,
@@ -116,6 +134,19 @@ pub struct Client {
 }
 
 impl Client {
+    /// 按可视区域需要从前后续读，避免为了定位尾部遍历全部目录。
+    pub async fn window(
+        &self,
+        view: FrozenView,
+        anchor: Option<u64>,
+        backwards: bool,
+        budget: PageBudget,
+    ) -> Result<HistoryResult<MetadataWindow>> {
+        self.query(move |client| async move {
+            client.window(view, anchor, backwards, budget).await
+        })
+        .await
+    }
     /// 绑定已安装 Journal 的原应用。
     pub fn new(application: Application) -> Self {
         Self { application }

@@ -138,6 +138,7 @@ pub(crate) async fn install(
     )
     .await
     .map_err(bridge)?;
+    let history_client = state_client.clone();
     let authority = composition_host::authority::Authority::new_typed::<
         Snapshot,
         _,
@@ -161,6 +162,7 @@ pub(crate) async fn install(
         )
         .await
         .map_err(bridge)?;
+    super::history_access::install(application, history_client).await?;
     Ok(owner)
 }
 #[derive(composition_host::Component)]

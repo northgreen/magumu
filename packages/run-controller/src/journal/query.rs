@@ -4,6 +4,17 @@ use magumu_session_api::entity_query::*;
 use magumu_session_api::history::{HistoryError, HistoryResult, PageBudget};
 
 impl Journal {
+    /// 读取当前根活动页；旧根返回 Conflict，由调用者重取 view。
+    pub(crate) fn active(
+        &self,
+        view: &EntityView,
+        kind: ActiveKind,
+        cursor: Option<&ActiveCursor>,
+        budget: PageBudget,
+    ) -> HistoryResult<ActivePage> {
+        self.entity_database()?.active(view, kind, cursor, budget)
+    }
+
     /// 取得已确认的实体根，内存模式明确返回 NotDurable。
     pub(crate) fn entity_view(&self) -> HistoryResult<EntityView> {
         self.entity_database()?.entity_view()

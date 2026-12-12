@@ -1,4 +1,5 @@
 use super::*;
+mod window;
 
 impl HistoryStore {
     /// 固定水位下按 ordinal 键集读取有界来源目录。
@@ -248,7 +249,15 @@ fn metadata(
         return Err(HistoryError::BudgetExceeded);
     }
     let source: Vec<u8> = row.get(3).map_err(sql_error)?;
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        #[serde(default)]
+        presentation: Option<magumu_session_api::history::HistoryPresentation>,
+    }
+    let stored: Stored = serde_json::from_slice(&source)
+        .map_err(|_| HistoryError::StorageCorrupt)?;
     Ok(MessageMetadata {
+        presentation: stored.presentation,
         source: serde_json::from_slice(&source)
             .map_err(|_| HistoryError::StorageCorrupt)?,
         ordinal: decode(&row.get::<_, Vec<u8>>(0).map_err(sql_error)?)?,

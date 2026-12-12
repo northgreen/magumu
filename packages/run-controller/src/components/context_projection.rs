@@ -2,6 +2,62 @@
 use super::*;
 use crate::context::MaterializedProjection;
 
+/// 与完整投影共用计算池和受管计数服务；输入始终保留绝对来源坐标。
+pub(super) async fn project_window(
+    application: &Application,
+    input: WindowProjection,
+) -> Result<Projected> {
+    let budget = input.builder.budget()?;
+    let bytes = input.compute_payload_bytes()?;
+    let compute = application.compute();
+    let (input, mut projected) = compute
+        .run(bytes, move || {
+            let mut projected = materialize_window(&input, &DemoModel)?;
+            if let Some(domain) = &input.replay_domain {
+                crate::model_selection::failover::discard_foreign_replay(
+                    &mut projected.messages, domain,
+                );
+            }
+            Ok::<_, Error>((input, projected))
+        })
+        .await
+        .map_err(crate::compute_error::map)??;
+    let counting = TokenInput::Request {
+        messages: projected.messages.clone(),
+        tools: input.tools.clone(),
+    };
+    let tokens = measure(application, &input.model, counting).await?;
+    if tokens > budget {
+        return Err(Error::ContextBudgetExceeded);
+    }
+    projected.tokens = tokens;
+    Ok(Projected {
+        instructions: Some(input.system.inventory()),
+        materialization: Some(projected.materialization),
+        messages: projected.messages,
+        tokens,
+    })
+}
+
+fn materialize_window(
+    input: &WindowProjection,
+    model: &dyn Model,
+) -> Result<MaterializedProjection> {
+    let segments = input.work.borrowed_segments();
+    let covers = input.work.borrowed_covers();
+    crate::context::prepare_source_window(
+        magumu_context::PrepareWindowInput {
+            window: input.work.borrowed(&segments, &covers),
+            builder: &input.builder,
+            system: &input.system,
+            live: &input.live,
+            tools: &input.tools,
+            model: &input.model,
+        },
+        model,
+    )
+}
+
 pub(super) async fn project(
     application: &Application,
     input: Projection,

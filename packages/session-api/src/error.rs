@@ -55,6 +55,10 @@ pub enum Error {
     InvalidOutput(String),
     /// 预算降级后仍不能容纳输入或摘要
     ContextBudgetExceeded,
+    /// 来源身份、版本或分页条件失效。
+    Recovery(crate::RecoveryError),
+    /// 当前来源窗口需要按明确原因重新构造。
+    SourceWindowRebuildRequired(crate::MaterializationReason),
     /// 执行取消；已发生外部副作用不由此撤销
     Cancelled,
     /// 用户插话中断当前模型请求；所属Run继续处理待发输入。
@@ -202,6 +206,8 @@ impl Error {
             Self::InvalidArguments(_) => "InvalidArguments",
             Self::InvalidOutput(_) => "InvalidOutput",
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
+            Self::Recovery(_) => "Recovery",
+            Self::SourceWindowRebuildRequired(_) => "SourceWindowRebuildRequired",
             Self::Cancelled => "Cancelled",
             Self::RequestInterrupted => "RequestInterrupted",
             Self::Collaboration(_) => "Collaboration",

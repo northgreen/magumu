@@ -7,6 +7,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 mod build;
+pub(crate) mod window;
 #[cfg(test)]
 mod tests;
 // 指纹格式同时约束投影算法和模型可见工具定义的编码。
@@ -177,6 +178,9 @@ impl AlgorithmBuilder {
             self.rebuild_reason(session, system, tools, model_name, now)?;
         if let Some(reason) = reason {
             return self.fold(&input, reason);
+        }
+        if let Some(projection) = window::replay_session(self, &input)? {
+            return Ok(projection);
         }
         let cached = session.recovery.materialized.as_ref().unwrap();
         let mut materialization = cached.clone();

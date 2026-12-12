@@ -50,6 +50,10 @@ impl HistoryStore {
         // 将实际返回目录编码也纳入写入时的单项预算检查。
         chunks::bounded_json(
             &MessageMetadata {
+                presentation: Some(
+                    magumu_session_api::history::HistoryPresentation
+                        ::from_message(message),
+                ),
                 source: source.clone(),
                 ordinal,
                 entity_version,
@@ -67,7 +71,7 @@ impl HistoryStore {
                     key(ordinal),
                     key(entity_version),
                     receipt.durable_waterline,
-                    encoded,
+                    presented_source(source, message, self.metadata_bytes)?,
                 ],
             )
             .map_err(sql_error)?;
@@ -158,6 +162,8 @@ impl HistoryStore {
         }
     }
 }
+
+use super::presentation::encode as presented_source;
 
 fn fingerprint(
     operation: &[u8],

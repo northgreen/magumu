@@ -25,7 +25,7 @@ pub(super) fn complete(messages: &mut Vec<Message>) -> Vec<usize> {
 }
 
 /// 后续非工具消息确认前一工具组已经中断。
-fn interrupts(message: &Message) -> bool {
+pub(super) fn interrupts(message: &Message) -> bool {
     message.role != "tool"
 }
 
@@ -78,6 +78,23 @@ pub(super) fn closed_groups(
         }
     }
     Ok(groups)
+}
+
+/// 单次读取必须给出恰好一个闭合组；历史中断由同一冻结视图确认。
+pub(super) fn validate_group(messages: &[Message], interrupted: bool) -> bool {
+    if messages.is_empty() {
+        return false;
+    }
+    let mut pending = PendingCalls::default();
+    for (offset, message) in messages.iter().enumerate() {
+        if offset > 0 && (pending.0.is_empty() || interrupts(message)) {
+            return false;
+        }
+        if !pending.record(message) || !pending.resolve(message) {
+            return false;
+        }
+    }
+    pending.0.is_empty() != interrupted
 }
 
 fn flush(

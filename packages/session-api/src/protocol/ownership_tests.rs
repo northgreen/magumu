@@ -2,6 +2,22 @@
 use super::*;
 
 #[test]
+fn source_window_failures_preserve_typed_reason_and_wire_version() {
+    for error in [
+        Error::Recovery(crate::RecoveryError::MissingSource),
+        Error::Recovery(crate::RecoveryError::SourceDeleted),
+        Error::SourceWindowRebuildRequired(
+            crate::MaterializationReason::BudgetPressure,
+        ),
+    ] {
+        let encoded = error.clone().into_value().unwrap();
+        assert_eq!(Error::from_value(encoded).unwrap(), error);
+        assert!(matches!(error.kind(),
+            "Recovery" | "SourceWindowRebuildRequired"));
+    }
+}
+
+#[test]
 fn rename_contract_roundtrips_through_action_and_command() {
     let action = crate::collaboration::Action::Rename {
         group: 7,

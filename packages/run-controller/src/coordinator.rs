@@ -15,9 +15,16 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "startup_hold.rs"]
 mod startup_hold;
+mod history_access;
 pub use startup_hold::{StartupHold, start_for_initialization};
 
 pub(crate) enum Input {
+    HistoryRead {
+        request: magumu_session_api::history_access::HistoryReadCheck,
+        reply: oneshot::Sender<Result<
+            magumu_session_api::history_access::HistoryReadGrant,
+        >>,
+    },
     TaskExit {
         agent: Id,
         task: Id,
@@ -1554,6 +1561,9 @@ async fn dispatch_input(
             handle_snapshot(engine, reply).await;
         }
         Input::Overview(reply) => handle_overview(engine, reply),
+        Input::HistoryRead { request, reply } => {
+            let _ = reply.send(engine.history_read_grant(request));
+        }
         Input::Inspect {
             agent,
             catalog,

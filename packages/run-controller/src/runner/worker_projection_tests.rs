@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn usage_attribution_preserves_frozen_request_and_layout() {
     let mut prepared = fixture();
-    prepared.request.messages = prepared.session.messages.clone();
+    prepared.request.messages = prepared.full_session().unwrap().messages.clone();
     let expected = crate::ContextUsage::attribute(
         &prepared.request,
         37,
@@ -72,14 +72,15 @@ fn fixture() -> Prepared {
             tools: vec![],
             output_limit: None,
         },
-        session: Session {
+        session: Some(Session {
             recovery: RecoveryState::default(),
             id: 7,
             messages: vec![Message::text("user", "owned projection")],
             summaries: vec![],
             context_tokens: 0,
             context_revision: 17,
-        },
+        }),
+        window: None,
         builder: ContextBuilder {
             limit: 8192,
             output_reserve: 1024,
@@ -98,13 +99,14 @@ async fn failed_usage_compute_preserves_unpublished_session_snapshot() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let prepared = fixture();
+            let session = prepared.full_session().unwrap().clone();
             let root = tempfile::tempdir().unwrap();
             let (mut engine, _, _registrations) =
                 crate::approval::regressions::fixture(root.path());
             let projected = prepared
                 .builder
                 .materialize_frozen(
-                    &prepared.session,
+                    &session,
                     "",
                     &prepared.live,
                     &[],
@@ -112,12 +114,12 @@ async fn failed_usage_compute_preserves_unpublished_session_snapshot() {
                     "test",
                 )
                 .unwrap();
-            engine.snapshot.sessions.insert(7, prepared.session.clone());
+            engine.snapshot.sessions.insert(7, session.clone());
             engine.controls.get_mut(&3).unwrap().context_materialization =
                 Some(crate::request_control::PendingContext {
                     session: 7,
-                    revision: prepared.session.context_revision,
-                    epoch: prepared.session.recovery.materialization_epoch,
+                    revision: session.context_revision,
+                    epoch: session.recovery.materialization_epoch,
                     materialization: Some(Box::new(projected.materialization)),
                 });
             let before =
@@ -157,6 +159,9 @@ async fn projection_input_copies_on_compute_and_preserves_prepared() {
         .unwrap();
     assert_ne!(receive.await.unwrap(), main);
     assert_eq!(serde_json::to_value(&prepared.session).unwrap(), original);
+    let PreparedProjection::Full(input) = input else {
+        panic!("完整输入夹具必须保持Full投影");
+    };
     assert_eq!(serde_json::to_value(input.session).unwrap(), original);
     assert_eq!(input.role.as_deref(), Some(prepared.role.as_str()));
     assert_eq!(input.model, prepared.model_name);

@@ -9,6 +9,7 @@ pub mod entities;
 pub mod execution;
 pub mod execution_observer;
 pub mod history;
+pub(crate) mod history_access;
 pub mod inspection;
 pub mod journal;
 pub mod model;

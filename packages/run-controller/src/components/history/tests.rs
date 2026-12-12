@@ -127,6 +127,19 @@ async fn scenario() {
     writer.append(&snapshot).await.unwrap();
     let latest = client.latest(source_scope()).await.unwrap().unwrap();
     assert!(latest.durable_waterline > view.durable_waterline);
+    let tail = client.window(
+        latest.clone(), None, true,
+        PageBudget { items: 1, bytes: 4096 },
+    ).await.unwrap().unwrap();
+    assert_eq!(tail.items.len(), 1);
+    assert_eq!(tail.items[0].source, next_source);
+    assert_eq!(tail.continuation, Some(1));
+    let previous = client.window(
+        latest.clone(), tail.continuation, true,
+        PageBudget { items: 1, bytes: 4096 },
+    ).await.unwrap().unwrap();
+    assert_eq!(previous.items[0].source, source);
+    assert!(previous.continuation.is_none());
     let first = directory_page(&client, &latest, None).await;
     let second = directory_page(&client, &latest, first.next).await;
     assert_eq!(second.items[0].source, next_source);
@@ -185,7 +198,7 @@ async fn scenario() {
     assert_eq!(page.items[0].source, source);
     assert_eq!(
         client_contract_methods(),
-        ["directory", "latest", "read", "version"]
+        ["directory", "latest", "read", "version", "window"]
     );
 }
 

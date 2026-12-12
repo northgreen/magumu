@@ -51,7 +51,7 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v6";
+pub const INTERFACE: &str = "agent.context/v7";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projection", version = 4)]
@@ -75,6 +75,35 @@ pub struct Projection {
 }
 impl Projection {
     /// 计算纯投影输入的拥有型容量，保留容器预留空间。
+    pub fn compute_payload_bytes(&self) -> Result<usize> {
+        Ok(crate::compute_payload::capacity(self))
+    }
+}
+/// 有效物化基线的有界请求输入；只携实际加载的来源片段。
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_window_projection", version = 1)]
+pub struct WindowProjection {
+    /// 冻结的交互角色。
+    pub role: Option<String>,
+    /// 冻结的可信工作区。
+    pub workspace: crate::protocol::PathValue,
+    /// 真实来源片段、宿主覆盖及发布读集。
+    pub work: magumu_session_api::source_work::OwnedSourceWindow,
+    /// 当前提供者重放域；来源核验后再过滤派生请求。
+    pub replay_domain: Option<String>,
+    /// 本次硬预算及预留。
+    pub builder: ContextBuilder,
+    /// 已冻结的分层指令。
+    pub system: PromptInstructions,
+    /// 当前运行数据。
+    pub live: String,
+    /// 权限过滤后的模型工具。
+    pub tools: Vec<ToolSpec>,
+    /// 实际模型身份。
+    pub model: String,
+}
+impl WindowProjection {
+    /// 只计量实际拥有的片段及元数据容量。
     pub fn compute_payload_bytes(&self) -> Result<usize> {
         Ok(crate::compute_payload::capacity(self))
     }
@@ -167,7 +196,7 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 6)]
+#[component_interface(namespace = "agent", name = "context", version = 7)]
 impl ContextService {
     /// 外部执行复用同一分层正文与尾部数据，无需调用模型计数。
     pub fn guidance(
@@ -243,6 +272,13 @@ impl ContextService {
         input: Projection,
     ) -> composition_compat::Result<Result<Projected>> {
         Ok(project_native(&self.application, input).await)
+    }
+    /// 重放宿主签发的来源窗口，沿原模型服务计数及计算配额执行。
+    pub async fn project_window(
+        &self,
+        input: WindowProjection,
+    ) -> composition_compat::Result<Result<Projected>> {
+        Ok(native_projection::project_window(&self.application, input).await)
     }
     /// 在 context 的调用作用域生成摘要候选；取消先传播再等待原模型收尾
     ///
@@ -459,6 +495,24 @@ async fn project_native(
 }
 #[path = "context_projection.rs"]
 mod native_projection;
+pub(crate) async fn project_window(
+    application: &Application,
+    input: WindowProjection,
+) -> Result<Projected> {
+    let scope = application
+        .scope("context.window_projection", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
+        client.project_window(input).await.map_err(bridge)?
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|output| cleanup.map(|_| output))
+}
 pub(crate) async fn project(
     application: &Application,
     input: Projection,

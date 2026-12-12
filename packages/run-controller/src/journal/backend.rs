@@ -99,25 +99,13 @@ pub(super) fn read_root(path: &Path) -> Result<Root> {
 }
 
 fn validate_tables(connection: &Connection) -> Result<()> {
-    let version: u32 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(io)?;
-    if version != 1 {
-        return Err(io(format!("unsupported history root version {version}")));
-    }
+    EntityJournal::validate_schema(connection)?;
     for table in [
         "history_identity",
         "commits",
         "messages",
         "tombstones",
         "chunks",
-        "entity_schema",
-        "entity_head",
-        "entities",
-        "entity_chunks",
-        "root_versions",
-        "entity_versions",
-        "entity_version_chunks",
     ] {
         let present: bool = connection
             .query_row(
@@ -130,18 +118,6 @@ fn validate_tables(connection: &Connection) -> Result<()> {
         if !present {
             return Err(io(format!("missing checkpoint table {table}")));
         }
-    }
-    let entity_version: u32 = connection
-        .query_row(
-            "SELECT version FROM entity_schema WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(io)?;
-    if entity_version != 2 {
-        return Err(io(format!(
-            "unsupported entity root version {entity_version}"
-        )));
     }
     Ok(())
 }

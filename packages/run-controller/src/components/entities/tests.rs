@@ -1,4 +1,5 @@
 //! 生产 Journal 的版本化目录、正文及变更通过真实 core 调用读取。
+mod active;
 use crate::{Application, Journal, Snapshot};
 use magumu_session_api::components::entities::{Client, INTERFACE};
 use magumu_session_api::entity_query::*;
@@ -204,6 +205,16 @@ async fn memory_query_preserves_not_durable_error() {
             let client = Client::new(application.clone());
             assert_eq!(
                 client.view().await.unwrap(),
+                Err(HistoryError::NotDurable)
+            );
+            assert_eq!(
+                client.active(
+                    EntityView {
+                        generation: 1, sequence: 1, next_id: 1,
+                        binding: vec![],
+                    },
+                    ActiveKind::Run, None, budget(),
+                ).await.unwrap(),
                 Err(HistoryError::NotDurable)
             );
             application.shutdown().await.unwrap();

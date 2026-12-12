@@ -3,6 +3,25 @@ use proptest::prelude::*;
 
 proptest! {
     #[test]
+    fn json_nodes_are_monotonic_and_keep_nested_capacity_separate(
+        count in 0usize..4096,
+        reserve in 0usize..4096,
+    ) {
+        prop_assert!(json_object_nodes(count + 1) >= json_object_nodes(count));
+        let mut object = serde_json::Map::new();
+        let mut content = 0usize;
+        for index in 0..count.min(32) {
+            let key = format!("key-{index}");
+            let value = String::with_capacity(reserve);
+            content += key.capacity() + value.capacity();
+            object.insert(key, serde_json::Value::String(value));
+        }
+        let length = object.len();
+        let value = serde_json::Value::Object(object);
+        prop_assert_eq!(value.heap(), json_object_nodes(length) + content);
+    }
+
+    #[test]
     fn runtime_records_charge_vector_and_content_capacity(
         records in 1usize..64,
         reserve in 1usize..4096,
@@ -48,6 +67,28 @@ proptest! {
             .map(serde_json::Value::String).collect());
         prop_assert!(capacity(&json) >= size_of::<serde_json::Value>());
     }
+}
+
+#[test]
+fn json_node_estimate_covers_measured_sparse_and_dense_nodes() {
+    // Rust 1.90同尺寸键值的独立分配器测量，正文堆分配另算。
+    for (entries, measured) in [
+        (0, 0),
+        (1, 632),
+        (6, 632),
+        (10, 632),
+        (11, 632),
+        (12, 1992),
+        (23, 2624),
+        (100, 11032),
+        (1000, 107848),
+    ] {
+        if size_of::<usize>() == 8 && size_of::<serde_json::Value>() == 32 {
+            assert!(json_object_nodes(entries) >= measured);
+        }
+    }
+    assert_eq!(json_object_nodes(0), json_object_nodes(1));
+    assert_eq!(json_object_nodes(usize::MAX), usize::MAX);
 }
 
 #[tokio::test(flavor = "current_thread")]

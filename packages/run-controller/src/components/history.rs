@@ -29,6 +29,22 @@ pub(super) fn export(
 }
 
 impl HistoryServiceBackend for HistoryService {
+    fn window(
+        &self,
+        view: FrozenView,
+        anchor: Option<u64>,
+        backwards: bool,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<MetadataWindow>>>
+    {
+        let owner = self.owner.clone();
+        Box::pin(async move {
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.window(&view, anchor, backwards, budget)
+            })
+            .await)
+        })
+    }
     fn latest(
         &self,
         scope: HistoryScope,

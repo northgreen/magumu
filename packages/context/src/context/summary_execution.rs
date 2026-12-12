@@ -12,120 +12,190 @@ pub(super) async fn summarize(
     cancel: CancellationToken,
     limit: Option<usize>,
 ) -> Result<String> {
-    let groups = source_groups(&session.messages, range)?;
-    let output_cap = builder.output_reserve.min(limit.unwrap_or(usize::MAX));
-    let mut output_limit = output_cap.min(4096);
-    let mut budget = builder.budget()?;
-    let mut input_rejection: Option<InputRejection> = None;
+    let groups = source_ranges(&session.messages, range)?;
+    let mut attempt = Attempt::new(
+        builder,
+        model,
+        &cancel,
+        compression_key(&session.recovery.project.id, session.id),
+        limit,
+    )?;
     let mut cursor = 0;
-    let mut ceiling = groups.len();
-    let mut group_limit = groups.len();
-    let mut rejection = None;
-    let mut replanned: Option<(InputTokenFeedback, usize)> = None;
     let mut text = String::new();
     while cursor < groups.len() {
-        let selected = select_chunk(
-            &groups[cursor..ceiling],
-            budget,
-            model.as_ref(),
+        let end = cursor.saturating_add(attempt.next_groups).min(groups.len());
+        let (content, count) = select_ranges(
+            &session.messages,
+            &groups[cursor..end],
+            attempt.budget,
+            attempt.model.as_ref(),
             &cancel,
         )
-        .await;
-        let (content, count) = match selected {
-            Ok(chunk) => chunk,
-            Err(Error::ContextBudgetExceeded) => {
-                return Err(rejection.unwrap_or(Error::ContextBudgetExceeded));
-            }
-            Err(error) => return Err(error),
+        .await
+        .map_err(|error| attempt.or_rejection(error))?;
+        if let Some(part) = attempt.generate(&content, count).await? {
+            text.push_str(&part);
+            text.push('\n');
+            cursor += count;
+        }
+    }
+    Ok(text)
+}
+
+pub(super) fn compression_key(project: &str, session: crate::Id) -> Option<String> {
+    crate::prompt_cache_scope(project, session, "compression")
+}
+
+/// 共享的摘要重试状态；来源选择器仅推进成功的完整组。
+pub(super) struct Attempt<'a> {
+    builder: &'a AlgorithmBuilder,
+    pub(super) model: Rc<dyn Model>,
+    cancel: &'a CancellationToken,
+    cache_key: Option<String>,
+    output_cap: usize,
+    output_limit: usize,
+    pub(super) budget: usize,
+    group_limit: usize,
+    pub(super) next_groups: usize,
+    input_rejection: Option<InputRejection>,
+    rejection: Option<Error>,
+    replanned: Option<(InputTokenFeedback, usize)>,
+}
+
+impl<'a> Attempt<'a> {
+    pub(super) fn new(
+        builder: &'a AlgorithmBuilder,
+        model: Rc<dyn Model>,
+        cancel: &'a CancellationToken,
+        cache_key: Option<String>,
+        limit: Option<usize>,
+    ) -> Result<Self> {
+        let output_cap = builder.output_reserve.min(limit.unwrap_or(usize::MAX));
+        Ok(Self {
+            builder,
+            model,
+            cancel,
+            cache_key,
+            output_cap,
+            output_limit: output_cap.min(4096),
+            budget: builder.budget()?,
+            group_limit: usize::MAX,
+            next_groups: usize::MAX,
+            input_rejection: None,
+            rejection: None,
+            replanned: None,
+        })
+    }
+
+    pub(super) fn or_rejection(&self, error: Error) -> Error {
+        if error == Error::ContextBudgetExceeded {
+            return self.rejection.clone().unwrap_or(error);
+        }
+        error
+    }
+
+    pub(super) async fn estimate(&self, content: &str) -> Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let tokens = summary_input_tokens(self.model.as_ref(), content).await?;
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(tokens)
+    }
+
+    pub(super) fn rejection(&self) -> Option<Error> {
+        self.rejection.clone()
+    }
+
+    pub(super) async fn generate(
+        &mut self,
+        content: &str,
+        count: usize,
+    ) -> Result<Option<String>> {
+        self.log_input_replan(count);
+        let request = ModelRequest {
+            audit: None,
+            thinking: None,
+            cache_key: self.cache_key.clone(),
+            messages: vec![
+                Message::text("system", SUMMARY_SYSTEM),
+                Message::text("user", content),
+            ],
+            tools: vec![],
+            output_limit: Some(self.output_limit),
         };
-        if let Some((feedback, old_groups)) = replanned.take() {
+        match collect(self.model.clone(), request, self.cancel).await {
+            Ok(part) => {
+                self.next_groups = self.group_limit;
+                Ok(Some(part))
+            }
+            Err(error) => {
+                self.replan(content, count, error).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    async fn replan(&mut self, content: &str, count: usize, error: Error) -> Result<()> {
+        if output_truncated(&error) {
+            self.replan_output(count, &error)?;
+        } else if let Some(feedback) = input_feedback(&error).filter(|_| count > 1) {
+            // 生成可能已校准计数，缩放不得再次乘以旧的校准比例。
+            let estimate = summary_input_tokens(self.model.as_ref(), content).await?;
+            let learned = InputRejection { feedback, estimate };
+            self.budget = learned.budget(self.builder, self.output_limit)?;
+            self.input_rejection = Some(learned);
+            // 每次服务端输入拒绝至少少试一组，计数取整时仍会终止。
+            self.next_groups = count - 1;
+            self.replanned = Some((feedback, count));
+        } else {
+            return Err(error);
+        }
+        self.rejection = Some(error);
+        Ok(())
+    }
+
+    fn replan_output(&mut self, count: usize, error: &Error) -> Result<()> {
+        let old_limit = self.output_limit;
+        if self.output_limit < self.output_cap {
+            self.output_limit = old_limit.saturating_mul(2).max(1).min(self.output_cap);
+            if let Some(feedback) = &self.input_rejection {
+                self.budget = feedback.budget(self.builder, self.output_limit)?;
+            }
+        } else if count > 1 {
+            self.group_limit = count.div_ceil(2);
+            self.next_groups = self.group_limit;
+        } else {
+            return Err(error.clone());
+        }
+        tracing::debug!(
+            event = "summary_output_replanned",
+            previous_output_limit = old_limit,
+            output_limit = self.output_limit,
+            output_cap = self.output_cap,
+            old_groups = count,
+            new_groups_max = self.next_groups,
+            input_budget = self.budget,
+            "摘要输出截断，调整额度或缩小原文分片"
+        );
+        Ok(())
+    }
+
+    fn log_input_replan(&mut self, count: usize) {
+        if let Some((feedback, old_groups)) = self.replanned.take() {
             tracing::debug!(
                 event = "summary_input_replanned",
                 actual = feedback.actual,
                 limit = feedback.limit,
                 old_groups,
                 new_groups = count,
-                input_budget = budget,
+                input_budget = self.budget,
                 "摘要输入按服务端反馈重新分片"
             );
         }
-        let request = ModelRequest {
-            audit: None,
-            thinking: None,
-            cache_key: crate::prompt_cache_scope(
-                &session.recovery.project.id,
-                session.id,
-                "compression",
-            ),
-            messages: vec![
-                Message::text("system", SUMMARY_SYSTEM),
-                Message::text("user", &content),
-            ],
-            tools: vec![],
-            output_limit: Some(output_limit),
-        };
-        match collect(model.clone(), request, &cancel).await {
-            Ok(part) => {
-                text.push_str(&part);
-                text.push('\n');
-                cursor += count;
-                ceiling = cursor.saturating_add(group_limit).min(groups.len());
-                // 保留最近的原始拒绝，后续单组无法装入时仍可诊断。
-            }
-            Err(error) => {
-                if output_truncated(&error) {
-                    let old_limit = output_limit;
-                    if output_limit < output_cap {
-                        output_limit = output_limit
-                            .saturating_mul(2)
-                            .max(1)
-                            .min(output_cap);
-                        if let Some(feedback) = &input_rejection {
-                            budget = feedback.budget(builder, output_limit)?;
-                        }
-                    } else if count > 1 {
-                        group_limit = count.div_ceil(2);
-                        ceiling = cursor + group_limit;
-                    } else {
-                        return Err(error);
-                    }
-                    tracing::debug!(
-                        event = "summary_output_replanned",
-                        previous_output_limit = old_limit,
-                        output_limit,
-                        output_cap,
-                        old_groups = count,
-                        new_groups_max = ceiling - cursor,
-                        input_budget = budget,
-                        "摘要输出截断，调整额度或缩小原文分片"
-                    );
-                    rejection = Some(error);
-                    continue;
-                }
-                let Some(feedback) = input_feedback(&error) else {
-                    return Err(error);
-                };
-                if count == 1 {
-                    return Err(error);
-                }
-                // generate已更新生产校准；mock仍可用actual/latest直接收紧。
-                // latest已校准时比例至多为1，避免再次乘旧校准系数。
-                let latest =
-                    summary_input_tokens(model.as_ref(), &content).await?;
-                let learned = InputRejection {
-                    feedback,
-                    estimate: latest,
-                };
-                budget = learned.budget(builder, output_limit)?;
-                input_rejection = Some(learned);
-                // 每次网络重试严格减少原文组，即使计数取整也能终止。
-                ceiling = cursor + count - 1;
-                replanned = Some((feedback, count));
-                rejection = Some(error);
-            }
-        }
     }
-    Ok(text)
 }
 
 /// 保留输入反馈的计数单位，增加输出额度时重新扣除服务端可用输入。
@@ -188,24 +258,28 @@ fn scaled_budget(budget: usize, latest: usize, actual: usize) -> usize {
     ((budget as u128 * latest as u128) / denominator) as usize
 }
 
-async fn select_chunk(
-    groups: &[String],
+async fn select_ranges(
+    messages: &[Message],
+    groups: &[Range<usize>],
     budget: usize,
     model: &dyn Model,
     cancel: &CancellationToken,
 ) -> Result<(String, usize)> {
     let mut content = String::new();
     let mut count = 0;
+    let mut ends = Vec::new();
     for group in groups {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let candidate = format!("{content}{group}");
+        let rendered = render_source_group(messages, group.clone());
+        let candidate = format!("{content}{rendered}");
         if summary_input_tokens(model, &candidate).await? > budget {
             break;
         }
         content = candidate;
         count += 1;
+        ends.push(content.len());
     }
     // 异步计数期间其他请求可更新共享校准，最终分片须重新准入。
     while count > 0 {
@@ -216,7 +290,7 @@ async fn select_chunk(
             return Ok((content, count));
         }
         count -= 1;
-        content.truncate(groups[..count].iter().map(String::len).sum());
+        content.truncate(count.checked_sub(1).map_or(0, |i| ends[i]));
     }
     Err(Error::ContextBudgetExceeded)
 }
@@ -252,10 +326,10 @@ async fn collect(
         let Some(event) = event else { break Ok(()) };
         match event {
             ModelEvent::Text(delta) => {
-                part.push_str(&delta);
-                if part.len() > 65536 {
+                if delta.len() > 65536 - part.len() {
                     break Err(Error::Protocol("summary too large".into()));
                 }
+                part.push_str(&delta);
             }
             ModelEvent::Call(_) => {
                 break Err(Error::Protocol(
@@ -338,16 +412,19 @@ mod tests {
 
     #[tokio::test]
     async fn selected_chunk_rechecks_concurrent_calibration_change() {
-        let groups = vec!["a".repeat(1000); 3];
+        let messages = vec![Message::text("user", "a".repeat(1000)); 3];
+        let groups = source_ranges(&messages, 0..messages.len()).unwrap();
         let model = ChangingCalibration {
             calls: Cell::new(0),
         };
         let (content, count) =
-            select_chunk(&groups, 2800, &model, &CancellationToken::new())
+            select_ranges(
+                &messages, &groups, 2800, &model, &CancellationToken::new(),
+            )
                 .await
                 .unwrap();
         assert_eq!(count, 1);
-        assert_eq!(content, groups[0]);
+        assert_eq!(content, render_source_group(&messages, groups[0].clone()));
         assert!(summary_input_tokens(&model, &content).await.unwrap() <= 2800);
     }
 }

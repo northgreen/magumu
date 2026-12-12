@@ -17,6 +17,36 @@ pub(crate) use magumu_context::{
 };
 use model_adapter::{BorrowedModel, OwnedModel};
 
+/// 在计算线程使用同步预算适配器准备窗口；提供者计数归受管服务。
+pub(crate) fn prepare_source_window(
+    input: magumu_context::PrepareWindowInput<'_>,
+    model: &dyn Model,
+) -> Result<MaterializedProjection> {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let model = BorrowedModel(model);
+    let mut pending = std::pin::pin!(magumu_context::prepare_window(input, &model));
+    let result = match pending.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => {
+            return Err(crate::Error::Protocol(
+                "同步窗口预算适配器意外等待异步模型".into(),
+            ));
+        }
+    };
+    let candidate = result.map_err(|error| match error {
+        magumu_context::WindowFailure::Context(error) => error.into(),
+        magumu_context::WindowFailure::MissingSource(_) => {
+            crate::Error::Recovery(RecoveryError::MissingSource)
+        }
+        magumu_context::WindowFailure::RebuildRequired(reason) => {
+            crate::Error::SourceWindowRebuildRequired(reason)
+        }
+        _ => crate::Error::Recovery(RecoveryError::SourceChanged),
+    })?;
+    Ok(candidate.candidate.projection)
+}
+
 #[allow(async_fn_in_trait)]
 pub trait RuntimeContextBuilderExt {
     fn budget(&self) -> Result<usize>;

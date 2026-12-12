@@ -1169,6 +1169,12 @@ impl DesktopSession {
     }
     /// 只重绘已缓存正文；动画不会重新请求内容组件或解析历史。
     pub(crate) async fn prepare_scroll(&self) -> Result<()> {
+        super::history_pages::schedule(
+            &self.application(),
+            &self.root.context(),
+            &self.state,
+            &self.terminal_changes,
+        );
         let area = self.state.borrow().last_area;
         crate::render::scene_jobs::prepare(
             &self.application().compute(),
@@ -1192,6 +1198,7 @@ impl DesktopSession {
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
+        super::history_pages::drain(&self.state).await;
         let notifications = self.state.borrow_mut().notifications.shutdown();
         notifications.await;
         self.configure_terminal(Default::default()).await?;

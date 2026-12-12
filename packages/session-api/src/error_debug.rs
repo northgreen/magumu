@@ -4,6 +4,12 @@ use std::fmt;
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Recovery(reason) => {
+                f.debug_tuple(self.kind()).field(reason).finish()
+            }
+            Self::SourceWindowRebuildRequired(reason) => {
+                f.debug_tuple(self.kind()).field(reason).finish()
+            }
             Self::Collaboration(reason) => {
                 f.debug_tuple(self.kind()).field(reason).finish()
             }

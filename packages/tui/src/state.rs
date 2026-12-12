@@ -121,6 +121,8 @@ pub struct Ui {
     pub(crate) history_lines: std::cell::RefCell<
         BTreeMap<magumu_session_api::Id, crate::render::content::HistoryLines>,
     >,
+    /// 会话 Buffer 的受管分页状态；来源切换和最后窗口关闭时退休。
+    pub(crate) history_pages: crate::components::history_pages::Directory,
     pub(crate) native_documents:
         BTreeMap<u64, crate::components::content::NativeSlot>,
     pub(crate) prepared_snapshots:
@@ -670,6 +672,7 @@ impl Ui {
             diagram_preparation: Default::default(),
             diagram_cache_owner: crate::render::markdown::new_owner(),
             history_lines: Default::default(),
+            history_pages: Default::default(),
             native_documents: BTreeMap::new(),
             prepared_snapshots: Default::default(),
             projection_cache: BTreeMap::new(),
@@ -842,6 +845,7 @@ impl Ui {
             }
         }
         let retired = std::mem::replace(&mut self.snapshot, snapshot);
+        crate::components::history_pages::reconcile(self);
         // 已移除Agent的后台阅读缓存随内容所有者释放；存续窗口仍持有正文。
         for (agent, buffers) in &self.agent_buffers {
             if !self.snapshot.agents.contains_key(agent) {

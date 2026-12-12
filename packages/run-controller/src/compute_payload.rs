@@ -5,6 +5,7 @@ use std::mem::{size_of, size_of_val};
 mod context_capacity;
 mod message_capacity;
 mod neutral_capacity;
+mod source_capacity;
 #[cfg(test)]
 mod tests;
 
@@ -115,8 +116,7 @@ impl Heap for serde_json::Value {
             Value::String(text) => text.capacity(),
             Value::Array(values) => values.heap(),
             Value::Object(values) => values.iter().fold(
-                // 每项预留完整B树节点，含键值和链接；也覆盖稀疏节点。
-                values.len().saturating_mul(1024),
+                json_object_nodes(values.len()),
                 |bytes, (key, value)| {
                     sum(&[bytes, key.capacity(), value.heap()])
                 },
@@ -124,4 +124,33 @@ impl Heap for serde_json::Value {
             Value::Null | Value::Bool(_) | Value::Number(_) => 0,
         }
     }
+}
+
+/// 当前标准库B树每节点最多11项，非根节点至少5项。
+/// 以最稀疏形态及较大的内部节点计费，正文容量在调用方另行累加。
+/// Rust 1.90、64位平台实测叶节点632字节，内部节点另含12个指针。
+/// TODO：工具链改变B树布局时同步分配测量和此结构估算。
+fn json_object_nodes(entries: usize) -> usize {
+    btree_nodes::<String, serde_json::Value>(entries)
+}
+
+fn btree_nodes<K, V>(entries: usize) -> usize {
+    let slots = 11usize;
+    // 使用平台布局计算对齐，32位平台也保留值数组前的填充。
+    use std::alloc::Layout;
+    let header = Layout::new::<(usize, u16, u16)>();
+    let keys = Layout::array::<K>(slots).unwrap();
+    let values = Layout::array::<V>(slots).unwrap();
+    let leaf_layout = header.extend(keys).unwrap().0
+        .extend(values).unwrap().0.pad_to_align();
+    let leaf = leaf_layout.size();
+    // 删除最后一项后的空对象可以仍持有叶根，长度无法区分其分配状态。
+    if entries < slots {
+        return leaf;
+    }
+    // 根至少1项，其余节点至少5项；删除后的稀疏树同样计入。
+    let nodes = 1usize.saturating_add((entries - 1) / 5);
+    let edges = Layout::array::<usize>(slots + 1).unwrap();
+    let internal = leaf_layout.extend(edges).unwrap().0.pad_to_align().size();
+    nodes.saturating_mul(internal)
 }

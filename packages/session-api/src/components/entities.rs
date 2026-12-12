@@ -6,7 +6,7 @@ use composition_compat::{Contract, ExportObject, component_interface};
 use std::{future::Future, rc::Rc};
 
 /// 可信宿主按固定持久根访问实体的接口身份。
-pub const INTERFACE: &str = "agent.entity_storage/v1";
+pub const INTERFACE: &str = "agent.entity_storage/v2";
 
 /// 返回实体目录、正文与变更页的唯一合同。
 pub fn contract() -> Contract {
@@ -19,6 +19,15 @@ pub trait EntityServiceBackend {
     fn view(
         &self,
     ) -> LocalFuture<composition_compat::Result<HistoryResult<EntityView>>>;
+
+    /// 读取当前根的活动目录；根推进时返回 Conflict。
+    fn active(
+        &self,
+        view: EntityView,
+        kind: ActiveKind,
+        cursor: Option<ActiveCursor>,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<ActivePage>>>;
 
     /// 在固定根内按类别及所有者读取目录。
     fn directory(
@@ -66,7 +75,7 @@ impl EntityService {
 #[component_interface(
     namespace = "agent",
     name = "entity_storage",
-    version = 1
+    version = 2
 )]
 impl EntityService {
     /// 读取已持久确认的根身份和序号。
@@ -74,6 +83,17 @@ impl EntityService {
         &self,
     ) -> composition_compat::Result<HistoryResult<EntityView>> {
         self.backend.view().await
+    }
+
+    /// 读取当前根活动页；Conflict 后重新取得 view 并从首页读取。
+    pub async fn active(
+        &self,
+        view: EntityView,
+        kind: ActiveKind,
+        cursor: Option<ActiveCursor>,
+        budget: PageBudget,
+    ) -> composition_compat::Result<HistoryResult<ActivePage>> {
+        self.backend.active(view, kind, cursor, budget).await
     }
 
     /// 按键集游标读取有界实体目录。
@@ -134,6 +154,20 @@ impl Client {
     pub async fn view(&self) -> Result<HistoryResult<EntityView>> {
         self.query(|client| async move { client.view().await })
             .await
+    }
+
+    /// 读取当前根活动页；Conflict 后重取 view 和首页。
+    pub async fn active(
+        &self,
+        view: EntityView,
+        kind: ActiveKind,
+        cursor: Option<ActiveCursor>,
+        budget: PageBudget,
+    ) -> Result<HistoryResult<ActivePage>> {
+        self.query(move |client| async move {
+            client.active(view, kind, cursor, budget).await
+        })
+        .await
     }
 
     /// 在同一持久根下续读实体目录。

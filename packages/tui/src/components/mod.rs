@@ -11,6 +11,7 @@ pub(crate) mod data_tree;
 pub(crate) mod desktop;
 mod desktop_service;
 pub mod document;
+pub(crate) mod history_pages;
 pub mod keymap;
 mod keymap_buffer;
 mod shape_data;

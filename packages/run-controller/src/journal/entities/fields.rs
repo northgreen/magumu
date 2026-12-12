@@ -88,7 +88,7 @@ pub(super) fn write(
         writer.put("runs", "", &owner, &run.id)?;
         nested::write_run(writer, &owner, run)?;
     }
-    Ok(())
+    writer.index(snapshot)
 }
 
 pub(super) fn restore(connection: &Connection) -> Result<Snapshot> {

@@ -11,7 +11,7 @@ use crate::workspace::BufferKind;
 use magumu_session_api::{Id, RunState};
 mod chrome;
 mod context_meter;
-mod conversation;
+pub(crate) mod conversation;
 pub(crate) mod mail;
 mod tool_details;
 mod tool_preview;
@@ -228,7 +228,9 @@ pub(crate) fn markdown_sources(
         let Some(agent) = ui.snapshot.agents.get(&agent) else {
             continue;
         };
-        if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
+        if !crate::components::history_pages::managed_agent(ui, agent.id)
+            && let Some(session) = ui.snapshot.sessions.get(&agent.session)
+        {
             let common = histories
                 .get(&agent.session)
                 .map_or(0, |history| history.ends.len());
@@ -243,6 +245,11 @@ pub(crate) fn markdown_sources(
                         run: message.run,
                     }),
             );
+        }
+        if let Some(source) =
+            crate::components::history_pages::markdown_source(ui, agent.id)
+        {
+            sources.push(source);
         }
         if let Some(run) = ui
             .snapshot

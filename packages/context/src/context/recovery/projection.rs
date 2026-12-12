@@ -198,6 +198,18 @@ pub(super) fn project_message(
     let Some(entry) = this.sources.get(index) else {
         return message.clone();
     };
+    project_source(this, entry, message, expose_source, hidden)
+}
+
+/// 使用绝对来源直接投影，分页调用方无需构造稠密目录。
+pub(crate) fn project_source(
+    this: &RecoveryState,
+    entry: &SourceEntry,
+    message: &Message,
+    expose_source: bool,
+    hidden: &std::collections::BTreeSet<u64>,
+) -> Message {
+    let index = entry.ordinal;
     if !hidden.contains(&entry.reference.message) {
         if !expose_source {
             return message.clone();

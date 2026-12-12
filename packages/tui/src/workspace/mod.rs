@@ -608,6 +608,9 @@ impl Ui {
         }
     }
     pub(crate) fn scroll_window(&mut self, id: WindowId, delta: i32) {
+        if crate::components::history_pages::scroll(self, id, delta) {
+            return;
+        }
         if scene::scroll(self, id, None, delta) {
             return;
         }

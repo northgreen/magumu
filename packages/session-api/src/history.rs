@@ -92,8 +92,11 @@ pub struct MetadataCursor {
 #[derive(
     Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
 )]
-#[component_value(name = "agent.history_metadata", version = 1)]
+#[component_value(name = "agent.history_metadata", version = 2)]
 pub struct MessageMetadata {
+    /// 有限展示头；旧存储缺失时由可信宿主校对稳定来源后补充。
+    #[serde(default)]
+    pub presentation: Option<HistoryPresentation>,
     /// 原始来源身份，包含分部和工具调用锚点。
     pub source: SourceRef,
     /// 原始消息顺序。
@@ -108,7 +111,7 @@ pub struct MessageMetadata {
 #[derive(
     Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
 )]
-#[component_value(name = "agent.history_metadata_page", version = 1)]
+#[component_value(name = "agent.history_metadata_page", version = 2)]
 pub struct MetadataPage {
     /// 本页条目。
     pub items: Vec<MessageMetadata>,
@@ -116,6 +119,54 @@ pub struct MetadataPage {
     pub bytes: usize,
     /// 后续查询游标。
     pub next: Option<MetadataCursor>,
+}
+
+/// 从指定顺序位置向前或向后读取的来源窗口。
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.history_window", version = 2)]
+pub struct MetadataWindow {
+    /// 始终按原文顺序排列，便于窗口布局及工具组配对。
+    pub items: Vec<MessageMetadata>,
+    /// 元数据实际编码字节数。
+    pub bytes: usize,
+    /// 沿当前方向续读的排他顺序位置。
+    pub continuation: Option<u64>,
+}
+
+/// 原文展示的小型头；参数、正文和附件仍由原文分页能力提供。
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.history_presentation", version = 1)]
+pub struct HistoryPresentation {
+    /// 原始消息角色。
+    pub role: String,
+    /// 所属执行身份。
+    pub run: Option<crate::Id>,
+    /// 工具结果的原始调用关联。
+    pub call_id: Option<String>,
+    /// 调用数量；参数只在详情中按需读取。
+    pub call_count: usize,
+    /// 本条消息带有结束错误。
+    pub failed: bool,
+}
+
+impl HistoryPresentation {
+    /// 从原文借用提取展示头，保持正文与参数原样存储。
+    pub fn from_message(message: &crate::Message) -> Self {
+        Self {
+            role: message.role.clone(),
+            run: message.run,
+            call_id: message.call_id.clone(),
+            call_count: message.calls.len(),
+            failed: message
+                .finish
+                .as_ref()
+                .is_some_and(|finish| finish.error().is_some()),
+        }
+    }
 }
 
 /// 可独立读取的原始正文表示。

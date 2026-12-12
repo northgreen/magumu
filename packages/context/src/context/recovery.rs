@@ -3,6 +3,7 @@ mod archive;
 mod extension;
 mod historian;
 mod projection;
+pub(crate) use projection::project_source;
 mod protection;
 use crate::*;
 pub use extension::RecoveryStateExt;

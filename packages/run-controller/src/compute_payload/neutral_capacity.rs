@@ -98,7 +98,7 @@ impl Heap for Data {
             Self::Bytes(bytes) => bytes.capacity(),
             Self::List(values) => values.heap(),
             Self::Map(values) => values.iter().fold(
-                values.len().saturating_mul(1024),
+                btree_nodes::<String, Data>(values.len()),
                 |bytes, (key, value)| {
                     sum(&[bytes, key.capacity(), value.heap()])
                 },

@@ -7,11 +7,13 @@ mod context;
 pub mod context_usage;
 pub mod counting;
 mod failure;
+pub mod frozen_summary;
 mod identity;
 pub mod inspection;
 pub mod instructions;
 mod model;
 mod prepare;
+pub mod window;
 pub mod runtime_prompt;
 #[cfg(test)]
 mod test_support;
@@ -25,6 +27,11 @@ pub use context::PromptInstructionsExt;
 pub use context::*;
 pub use context_usage::{ContextUsageExt, UsageLayout, UsageWeights};
 pub use failure::{Failure, Result};
+pub use frozen_summary::{
+    FrozenSummaryGroup, FrozenSummaryInput, FrozenSummaryLimits,
+    FrozenSummarySource, SummaryGroupEnd, SummaryGroupRequest,
+    SummaryLimitStage, compress_frozen,
+};
 pub use identity::ProjectIdentityExt;
 pub use instructions::InstructionSnapshotExt;
 pub use magumu_model::prompt_cache::prompt_cache_scope;
@@ -41,6 +48,7 @@ pub use magumu_tools_provider::ToolSpec;
 pub use model::{ContextModel, LocalFuture, SummaryEvent, TokenInput};
 pub use prepare::{Candidate, PrepareInput, SessionContextExt, prepare};
 pub use runtime_prompt::RuntimePromptExt;
+pub use window::{PrepareWindowInput, WindowCandidate, WindowFailure, prepare_window};
 
 /// 空闲到期与时钟回退共用的物化失效规则。
 pub fn materialization_expired(

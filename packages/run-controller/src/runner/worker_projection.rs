@@ -1,6 +1,6 @@
 //! 完整拥有型Prepared在共享compute中复制投影输入；业务提交仍归Actor。
 use super::*;
-use crate::components::context::Projection;
+use crate::components::context::{Projection, WindowProjection};
 use crate::compute_payload::{Heap, sum};
 use composition_host::compute::ComputePool;
 
@@ -17,6 +17,7 @@ impl Heap for Prepared {
             instructions,
             request,
             session,
+            window,
             system,
             live,
             model_name,
@@ -56,6 +57,7 @@ impl Heap for Prepared {
             instructions.heap(),
             request.heap(),
             session.heap(),
+            window.heap(),
             system.heap(),
             live.heap(),
             model_name.heap(),
@@ -63,10 +65,10 @@ impl Heap for Prepared {
     }
 }
 
-pub(super) async fn prepare(
+pub(in crate::runner) async fn prepare(
     compute: ComputePool,
     prepared: Prepared,
-) -> Result<(Prepared, Projection)> {
+) -> Result<(Prepared, PreparedProjection)> {
     prepare_with(compute, prepared, || {}).await
 }
 
@@ -74,7 +76,7 @@ async fn prepare_with(
     compute: ComputePool,
     mut prepared: Prepared,
     before: impl FnOnce() + Send + 'static,
-) -> Result<(Prepared, Projection)> {
+) -> Result<(Prepared, PreparedProjection)> {
     fn assert_send<T: Send + 'static>() {}
     assert_send::<Prepared>();
     let bytes = crate::compute_payload::capacity(&prepared);
@@ -90,11 +92,23 @@ async fn prepare_with(
                     runtime.tools =
                         tools.iter().map(|tool| tool.name.clone()).collect();
                 }
-                let input = Projection {
+                let input = match (&prepared.window, &prepared.session) {
+                    (Some(window), None) => PreparedProjection::Window(WindowProjection {
+                        role: Some(prepared.role.clone()),
+                        workspace: prepared.workspace.clone(),
+                        work: window.clone(),
+                        replay_domain: prepared.replay_domain.clone(),
+                        builder: prepared.builder.clone(),
+                        system: prepared.system.clone(),
+                        live: prepared.live.clone(),
+                        tools,
+                        model: prepared.model_name.clone(),
+                    }),
+                    (None, Some(session)) => PreparedProjection::Full(Projection {
                     role: Some(prepared.role.clone()),
                     workspace: prepared.workspace.clone(),
                     session: projection_session(
-                        &prepared.session,
+                        session,
                         prepared.replay_domain.as_deref(),
                     ),
                     builder: prepared.builder.clone(),
@@ -102,12 +116,98 @@ async fn prepare_with(
                     live: prepared.live.clone(),
                     tools,
                     model: prepared.model_name.clone(),
+                    }),
+                    _ => return Err(Error::Protocol(
+                        "上下文工作集必须恰好选择一种输入".into(),
+                    )),
                 };
-                (prepared, input)
+                Ok((prepared, input))
             }
         })
         .await
-        .map_err(crate::compute_error::map)
+        .map_err(crate::compute_error::map)?
+}
+
+pub(in crate::runner) enum PreparedProjection {
+    Window(WindowProjection),
+    /// TODO(source-window-rebuild)：冷启动及摘要仍使用完整投影合同。
+    Full(Projection),
+}
+
+pub(super) async fn project(
+    application: &Application,
+    input: PreparedProjection,
+) -> Result<crate::components::context::Projected> {
+    match input {
+        PreparedProjection::Window(input) => {
+            crate::components::context::project_window(application, input).await
+        }
+        PreparedProjection::Full(input) => {
+            crate::components::context::project(application, input).await
+        }
+    }
+}
+
+/// 从实际请求的工具配对提取知识身份；窗口只提供实际加载来源的注解。
+pub(super) fn visible_entries(
+    prepared: &Prepared,
+    messages: &[Message],
+) -> Result<Vec<magumu_knowledge::Entry>> {
+    let Some(window) = prepared.window.as_ref() else {
+        return Ok(crate::knowledge::visible_entries(
+            messages, prepared.full_session()?,
+        ));
+    };
+    #[derive(serde::Deserialize)]
+    struct Entries {
+        #[serde(default)]
+        entry: Option<magumu_knowledge::Entry>,
+        #[serde(default)]
+        entries: Vec<magumu_knowledge::Entry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ToolResult {
+        ok: bool,
+        result: Option<Entries>,
+    }
+    let mut calls = std::collections::BTreeSet::new();
+    let mut visible = std::collections::BTreeMap::new();
+    for message in messages {
+        if message.role == "assistant" {
+            for call in &message.calls {
+                if matches!(call.name.as_str(), "ctx_search" | "ctx_memory" | "ctx_note") {
+                    calls.insert((message.run, call.id.clone()));
+                }
+            }
+        }
+        if message.role != "tool" { continue; }
+        let Some(id) = &message.call_id else { continue; };
+        if !calls.remove(&(message.run, id.clone())) { continue; }
+        let mut text = message.content.as_str();
+        if serde_json::from_str::<ToolResult>(text).is_err() {
+            let matches: Vec<_> = window.segments.iter().flat_map(|segment| {
+                segment.messages.iter().zip(&segment.sources)
+            }).filter(|(original, _)| original.role == "tool"
+                && original.run == message.run && original.call_id.as_ref() == Some(id))
+                .collect();
+            let [(original, source)] = matches.as_slice() else { continue; };
+            if original.run.is_none() { continue; }
+            let prefix = format!(
+                "[source session={} message={} ordinal={}]\n",
+                source.reference.session, source.reference.message, source.ordinal,
+            );
+            let Some(stripped) = text.strip_prefix(&prefix) else { continue; };
+            text = stripped;
+        }
+        let Ok(result) = serde_json::from_str::<ToolResult>(text) else { continue; };
+        if !result.ok { continue; }
+        if let Some(entries) = result.result {
+            for entry in entries.entry.into_iter().chain(entries.entries) {
+                visible.insert(entry.id, entry);
+            }
+        }
+    }
+    Ok(visible.into_values().collect())
 }
 
 /// 用量归因遍历完整冻结请求，随拥有型Prepared在计算域执行。

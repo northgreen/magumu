@@ -76,7 +76,9 @@ fn configure_durability(connection: &Connection) -> HistoryResult<()> {
     Ok(())
 }
 
-fn validate_schema(connection: &Connection) -> HistoryResult<()> {
+pub(in crate::journal) fn validate_schema(
+    connection: &Connection,
+) -> HistoryResult<()> {
     // 由同一 SQLite 引擎生成标准结构，比较字段及键的语义信息。
     // 自动索引名称、SQL 空白和引号格式均由引擎自行解释。
     let expected = Connection::open_in_memory().map_err(sql_error)?;

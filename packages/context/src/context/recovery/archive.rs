@@ -1,5 +1,6 @@
 //! 稳定来源登记与分页读取；宿主先授权会话，本模块再校验身份、墓碑与原文摘要值
 use super::*;
+mod page;
 
 /// 原子登记 session 的追加消息；已有来源发生变更时返回 SourceChanged
 ///
@@ -9,9 +10,16 @@ pub(super) fn synchronize(
     session: Id,
     messages: &[Message],
 ) -> RecoveryResult<()> {
-    let mut candidate = this.clone();
+    // 来源登记只拥有来源目录和分配高水位；投影、物化与恢复正文保持借用。
+    let mut candidate = RecoveryState {
+        project: this.project.clone(),
+        next_message: this.next_message,
+        sources: this.sources.clone(),
+        ..RecoveryState::default()
+    };
     candidate.append_sources(session, messages)?;
-    *this = candidate;
+    this.sources = candidate.sources;
+    this.next_message = candidate.next_message;
     Ok(())
 }
 
@@ -153,16 +161,17 @@ pub(super) fn expand(
     }
     let ordinal = this.locate(source, messages)?;
     let message = &messages[ordinal];
-    let text = match source.part {
-        SourcePart::Content => message.content.clone(),
-        SourcePart::Call { slot } => {
-            serde_json::to_string(&message.calls[slot])
-                .map_err(|_| RecoveryError::SourceChanged)?
+    match source.part {
+        SourcePart::Content => {
+            page(source.clone(), ordinal, &message.content, offset, limit)
         }
-        SourcePart::Message => serde_json::to_string(message)
-            .map_err(|_| RecoveryError::SourceChanged)?,
-    };
-    page(source.clone(), ordinal, text, offset, limit)
+        SourcePart::Call { slot } => page::serialized(
+            source.clone(), ordinal, &message.calls[slot], offset, limit,
+        ),
+        SourcePart::Message => page::serialized(
+            source.clone(), ordinal, message, offset, limit,
+        ),
+    }
 }
 
 /// 本地历史检索接点：调用者先授权整个 Session，再调用此纯索引视图。
@@ -260,7 +269,7 @@ pub(super) fn expand_range(
 fn page(
     source: SourceRef,
     ordinal: usize,
-    text: String,
+    text: &str,
     offset: usize,
     limit: usize,
 ) -> RecoveryResult<SourcePage> {

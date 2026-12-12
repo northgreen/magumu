@@ -2,6 +2,52 @@ use super::*;
 use magumu_session_api::{Message, ProjectIdentity, SourcePart, SourceRef};
 use proptest::prelude::*;
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(6))]
+    #[test]
+    fn bidirectional_windows_seek_tail_without_losing_frozen_order(
+        count in 3u64..48,
+        page_items in 1usize..8,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let mut history = store(&directory.path().join("window.sqlite"));
+        let message = Message::text("user", "原始正文");
+        let mut receipt = None;
+        for ordinal in 0..count {
+            receipt = Some(history.append(
+                &format!("message-{ordinal}"), &source(ordinal),
+                ordinal, 1, &message,
+            ).unwrap());
+        }
+        let view = history.freeze(&receipt.unwrap()).unwrap();
+        history.append("later", &source(count), count, 1, &message).unwrap();
+        let budget = PageBudget { items: page_items, bytes: 8192 };
+        for backwards in [false, true] {
+            let mut anchor = None;
+            let mut actual = Vec::new();
+            loop {
+                let page = history.window(
+                    &view, anchor, backwards, budget,
+                ).unwrap();
+                prop_assert!(page.items.len() <= page_items);
+                prop_assert!(page.bytes <= budget.bytes);
+                prop_assert!(page.items.windows(2)
+                    .all(|pair| pair[0].ordinal < pair[1].ordinal));
+                let mut ordinals = page.items.iter()
+                    .map(|item| item.ordinal).collect::<Vec<_>>();
+                if backwards { ordinals.reverse(); }
+                actual.extend(ordinals);
+                let Some(next) = page.continuation else { break };
+                prop_assert!(anchor != Some(next));
+                anchor = Some(next);
+            }
+            let mut expected = (0..count).collect::<Vec<_>>();
+            if backwards { expected.reverse(); }
+            prop_assert_eq!(actual, expected);
+        }
+    }
+}
+
 /// 大容量原文仅在显式验收时生成，避免日常门禁重复写入。
 #[test]
 #[ignore = "显式运行65MiB历史分页规模验收"]

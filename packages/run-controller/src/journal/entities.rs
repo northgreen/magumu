@@ -27,9 +27,13 @@ pub(super) struct EntityJournal {
 impl EntityJournal {
     /// 打开 owner 指定的 SQLite 文件并恢复当前实体根。
     pub(super) fn open(path: &Path) -> Result<(Self, Snapshot)> {
-        let history = schema::open(path)?;
-        let snapshot = fields::restore(&history.connection)?;
+        let (history, snapshot) = schema::open(path)?;
         Ok((Self { history }, snapshot))
+    }
+
+    /// 核验只读探针所用的持久格式，兼容已发布实体版本。
+    pub(super) fn validate_schema(connection: &Connection) -> Result<()> {
+        schema::validate_readable(connection)
     }
 
     /// 只读重建磁盘根，保持库配置和运行恢复状态原样。
@@ -40,21 +44,7 @@ impl EntityJournal {
         )
         .map_err(io)?;
         let transaction = connection.unchecked_transaction().map_err(io)?;
-        let root: u32 = transaction
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(io)?;
-        let version: u32 = transaction
-            .query_row(
-                "SELECT version FROM entity_schema WHERE singleton=1",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(io)?;
-        if root != 1 || version != 2 {
-            return Err(io(format!(
-                "unsupported root versions history={root}, entities={version}"
-            )));
-        }
+        Self::validate_schema(&transaction)?;
         let snapshot = fields::restore(&transaction)?;
         transaction.commit().map_err(io)?;
         Ok(snapshot)
@@ -89,7 +79,8 @@ impl EntityJournal {
         sink.finish(sequence, next_id)?;
         // TODO：分页恢复接入后用逐实体流式类型检查替代全集兼容校验。
         // 当前逐行确认类型，完整坏行不得被后续有效快照覆盖。
-        drop(fields::restore(&transaction)?);
+        let snapshot = fields::restore(&transaction)?;
+        store::active::update(&transaction, &snapshot)?;
         transaction.commit().map_err(io)?;
         Ok(true)
     }
