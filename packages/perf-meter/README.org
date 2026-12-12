@@ -1,0 +1,120 @@
+#+title: 独立 CPU 参考计量器
+
+* 用途
+
+=perf-meter= 执行版本固定的参考工作量，输出当前机器的各项耗时和人工参考单位。
+C17 测量框架使用 O0，计算内核使用独立 x86-64 汇编；构建与 Magumu 的 Cargo
+工作区分开。当前支持 Linux x86-64，产物采用 System V ABI。
+
+当前负载处于 =experimental= 阶段。输出保留状态、全部原始时间、正确性、
+工作量和构建身份，项目回退策略默认使用只报告结果的 =learn= 模式。
+
+* 构建和独立运行
+
+需要 Python 3、C17 编译器、GNU 兼容汇编及链接工具和 pthread 系统库。
+构建、结果和临时采样放在工作树外：
+
+#+begin_src sh
+make -C packages/perf-meter OUT=/tmp/perf-meter-build
+/tmp/perf-meter-build/perf-meter describe --threads 2
+/tmp/perf-meter-build/perf-meter verify --threads 2
+/tmp/perf-meter-build/perf-meter measure --threads 2 \
+  --profile quick --output /tmp/reference.json
+#+end_src
+
+可执行文件与 =manifest.json=、=perf-meter.sha256= 一同保留；运行时按程序
+位置读取并验证这些文件。迁移参考尺时复制完整构建目录。比较业务版本期间
+复用同一套产物，分别校验业务映像摘要。
+
+=describe= 展示负载和环境，=verify= 执行正确性检查，=measure= 收集每项 9 批
+样本。stdout 输出严格 JSON；stderr 显示当前子项、批次及恢复等待。
+=--profile extended= 增加更大工作集，资源预算与负载成员跟随配置记录。
+=--threads N= 明确线程配额，最终可用线程数受 affinity 和 cgroup 限制。
+
+* 参考单位与结果
+
+| 单位 | 参考工作 |
+|------+----------|
+| Ui | 整数依赖链和独立链 |
+| Uf | f32/f64 标量计算 |
+| Uv | 标量与 SSE2 向量计算 |
+| Uc | 分支序列和依赖访问 |
+| Um | 多档工作集 Copy、Triad、随机单环访问 |
+| Us | Ui、Uf、Uv、Uc、Um 五组等权几何平均 |
+| Up_N | N 线程固定总工作量 |
+| Up_independent_N | N 线程固定每线程工作量 |
+| Uq | 双线程原子竞争与消息往返 |
+
+AVX2 在 CPU 与操作系统均支持时单独采样，基础 Us 的成员保持 SSE2 路径。
+FMA、冷启动、NUMA、能耗和其他 ISA 当前输出明确的延期说明或留待后续版本。
+异构核心拓扑尚未完整枚举时，结果携带不可用原因。
+
+=raw_batch_ns= 保存每批总时间，=raw_ns= 保存除以 =batch_repeats= 后的一次
+标准工作耗时。=median_ns= 和 =mad_ns= 由标准工作样本计算，单位表均为 ns。
+缺样本保留 =incomplete=；结果校验失败、预算超限和环境波动分别报告。
+
+快速配置数据预算 64MiB，扩展配置 256MiB；工作集按同时访问的数组总量计算。
+标准循环工作量与工作集分别记录，小工作集可在内核内部固定重复以满足计时
+分辨率。缓存可驻留的结果只按实际规模解释。
+
+* 接入项目基线
+
+详细采样和判定规则见
+[[../../doc/dev/PERFORMANCE_BASELINE.org][doc/dev/PERFORMANCE_BASELINE.org]]。
+业务采样使用项目根目录的 =scripts/performance_baseline.py=：
+
+#+begin_src sh
+python3 scripts/performance_baseline.py collect \
+  --meter /tmp/perf-meter-build/perf-meter --threads 2 \
+  --binary /path/to/frozen/magumu --output /tmp/perf-round-1
+#+end_src
+
+默认场景通过真实 PTY 验证单键草稿、长历史滚动、双 Agent 流式输入和切换，
+每类至少 100 个样本。需要 Python =pyte=，模型只访问本机回环服务。
+运行前后各校准一次；漂移或相对 MAD 超过 5% 时保留原因并重试有限次数。
+繁忙系统可能持续得到 =environment_unstable=，这类结果无法建立有效基线。
+
+建立基线时提供五个独立有效采集目录，候选比较提供三个：
+
+#+begin_src sh
+python3 scripts/performance_baseline.py learn --name local-ui \
+  --collect /tmp/perf-round-1 /tmp/perf-round-2 /tmp/perf-round-3 \
+  /tmp/perf-round-4 /tmp/perf-round-5 --output /tmp/perf-baseline
+python3 scripts/performance_baseline.py compare \
+  --baseline /tmp/perf-baseline \
+  --candidate /tmp/perf-candidate-1 /tmp/perf-candidate-2 \
+  /tmp/perf-candidate-3 --output /tmp/perf-comparison.json
+#+end_src
+
+=compare= 默认只报告，=enforce= 或显式 =--enforce= 才按比较结果返回门禁错误。
+业务正确性、超时和产物身份错误始终产生失败。基线覆盖必须显式 =--update=，
+旧基线保留备份，普通比较只读基线。
+
+* 原生业务热点
+
+生产受管路径的独立测试目标位于 =packages/tui/tests/performance_baseline.rs=，
+采样按键分派、Prepare、绘制、快照及协议转换和临时 Journal。
+先构建，再将构建回执中的测试可执行文件交给适配器；Cargo 构建时间位于
+业务测量之外：
+
+#+begin_src sh
+cargo test -p magumu_tui --test performance_baseline --no-run
+python3 scripts/performance_native.py \
+  --probe /path/to/performance_baseline-test-binary \
+  --binary /path/to/frozen/magumu --output /tmp/hotpaths.json
+#+end_src
+
+将适配器作为 =collect --scenario-command= 的 JSON argv 数组即可前后校准。
+runner 自动追加 =--output=；业务测试可执行文件路径和应用路径均需显式给出。
+原生热点与 PTY 使用各自固定场景身份，分别建立基线。
+
+* 自身验证
+
+#+begin_src sh
+make -C packages/perf-meter OUT=/tmp/perf-meter-build check
+python3 -m unittest discover -s scripts -p 'test_performance*.py'
+#+end_src
+
+包自测检查正确性向量、固定汇编入口、ISA 隔离、摘要变化拒绝、错误参数和取消。
+修改内核、次数、数据规模或单位成员后升级负载身份，并重新完成正确性与
+实测验收。原始时间和单位倍数并列保存，单项回退保持可见。
