@@ -72,8 +72,14 @@ pub fn project(specs: &[ToolSpec]) -> Vec<ToolSpec> {
         }
         let mut target = json!({
             "type": "object",
-            "properties": {"kind": {"const": kind, "type": "string"}},
-            "required": ["kind"], "additionalProperties": false
+            "properties": {
+                "kind": {
+                    "const": kind,
+                    "type": "string"
+                }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
         });
         let id_field = match kind {
             "Agent" => Some("to"),
@@ -111,7 +117,8 @@ pub fn project(specs: &[ToolSpec]) -> Vec<ToolSpec> {
         // 方言声明使宿主使用完整 Schema 校验 oneOf 与嵌套目标约束。
         spec.input = json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "type": "object", "oneOf": branches
+            "type": "object",
+            "oneOf": branches
         });
         // 群动作及等待用户的调用保留串行准入。
         spec.parallel = false;
@@ -159,7 +166,10 @@ pub fn decode(
         arguments["question"] = text;
     }
     if tool == "group.send" {
-        arguments = json!({"kind": "Post", "value": arguments});
+        arguments = json!({
+            "kind": "Post",
+            "value": arguments
+        });
     }
     Ok(Action {
         tool: tool.into(),

@@ -153,11 +153,24 @@ impl Model for AckModel {
 }
 
 fn tool_call(id: &str, action: Action) -> Result<ToolCall> {
+    let mut arguments = serde_json::to_value(action)
+        .map_err(|error| Error::Protocol(error.to_string()))?;
+    let name = if arguments["kind"] == "Post" {
+        let mut body = arguments["value"].take();
+        let group = body.as_object_mut().unwrap().remove("group").unwrap();
+        body["target"] = serde_json::json!({
+            "kind": "Group",
+            "id": group
+        });
+        arguments = body;
+        "send"
+    } else {
+        "group.send"
+    };
     Ok(ToolCall {
         id: id.into(),
-        name: "group.send".into(),
-        arguments: serde_json::to_value(action)
-            .map_err(|error| Error::Protocol(error.to_string()))?,
+        name: name.into(),
+        arguments,
     })
 }
 
@@ -472,7 +485,7 @@ fn check_evidence(e: &Evidence, models: &[Rc<AckModel>; 2], prefix: &str) {
     assert_eq!(snapshot.runs[&run].state, RunState::Completed);
     assert_eq!(snapshot.tools.len(), 3);
     for tool in &snapshot.tools {
-        assert_eq!(tool.name, "group.send");
+        assert!(matches!(tool.name.as_str(), "send" | "group.send"));
         assert!(tool.error.is_none(), "{tool:?}");
         assert!(tool.output.is_some(), "{tool:?}");
         assert!(tool.finished_ms.is_some(), "{tool:?}");
@@ -481,7 +494,32 @@ fn check_evidence(e: &Evidence, models: &[Rc<AckModel>; 2], prefix: &str) {
     let actions: Vec<Action> = snapshot
         .tools
         .iter()
-        .map(|tool| serde_json::from_value(tool.arguments.clone()).unwrap())
+        .map(|tool| {
+            let mut arguments = tool.arguments.clone();
+            if tool.name == "send" {
+                assert_eq!(arguments["target"]["kind"], "Group");
+                let target = arguments
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("target")
+                    .unwrap();
+                arguments["group"] = target["id"].clone();
+                arguments = serde_json::json!({
+                    "kind": "Post",
+                    "value": arguments
+                });
+            }
+            let action = serde_json::from_value(arguments).unwrap();
+            if tool.name == "send" {
+                assert!(matches!(action, Action::Post { .. }));
+            } else {
+                assert!(matches!(
+                    action,
+                    Action::Route { .. } | Action::Acknowledge { .. }
+                ));
+            }
+            action
+        })
         .collect();
     assert_eq!(
         actions

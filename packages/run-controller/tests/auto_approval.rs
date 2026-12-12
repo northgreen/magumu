@@ -489,8 +489,11 @@ async fn automatic_approval_does_not_answer_questions() {
         let dir = tempfile::tempdir().unwrap();
         let call = ToolCall {
             id: "question".into(),
-            name: "agent.ask".into(),
-            arguments: json!({"question":"choose explicitly"}),
+            name: "send".into(),
+            arguments: json!({
+                "target": {"kind": "User"},
+                "text": "choose explicitly"
+            }),
         };
         let client = start(
             AgentSettings::demo(),

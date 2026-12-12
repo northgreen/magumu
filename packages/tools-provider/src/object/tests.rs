@@ -45,9 +45,16 @@ proptest! {
             &json!("Agent")
         );
         let mut arguments = json!({
-            "target": {"kind": "Agent", "id": id}, "text": text
+            "target": {
+                "kind": "Agent",
+                "id": id
+            },
+            "text": text
         });
-        let mut expected = json!({"to": id, "text": text});
+        let mut expected = json!({
+            "to": id,
+            "text": text
+        });
         if let Some(reply) = reply {
             arguments["reply_to"] = json!(reply);
             expected["reply_to"] = json!(reply);
@@ -57,7 +64,11 @@ proptest! {
         prop_assert_eq!(decoded.arguments, expected);
         for kind in ["User", "Group"] {
             let rejected = decode(&specs, "send", &json!({
-                "target": {"kind": kind, "id": id}, "text": text
+                "target": {
+                    "kind": kind,
+                    "id": id
+                },
+                "text": text
             }));
             prop_assert!(rejected.is_err());
         }
@@ -71,10 +82,12 @@ proptest! {
         spec.input = json!({
             "type": "object",
             "properties": {"question": {"type": "string"}},
-            "required": ["question"], "additionalProperties": false
+            "required": ["question"],
+            "additionalProperties": false
         });
         let decoded = decode(&[spec], "send", &json!({
-            "target": {"kind": "User"}, "text": text
+            "target": {"kind": "User"},
+            "text": text
         })).unwrap();
         prop_assert_eq!(decoded.tool, "agent.ask");
         prop_assert_eq!(decoded.arguments, json!({"question": text}));
