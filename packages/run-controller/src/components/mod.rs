@@ -7,6 +7,7 @@ pub mod control;
 pub mod coordinator;
 pub mod execution;
 pub mod execution_observer;
+pub mod history;
 pub mod inspection;
 pub mod journal;
 pub mod model;

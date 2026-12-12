@@ -4,6 +4,10 @@
 wire 的唯一声明。上下文计算归 `context`，Provider 协议及缓存参数归 `model`，
 Run 准入、提交检查与持久确认归 `run-controller`。
 
+`history`声明固定持久水位的来源目录、正文分片及提交回执；查询页面同时
+受条数和字节约束。稳定来源沿用SourceRef，实时授权由受管宿主检查。
+存储合同和加载原则见`doc/dev/agent/HISTORY.org`。
+
 `ToolExecution.finished_ms`记录单项返回时间；`awaiting_batch`表示结果
 等待整批排空及提交，`awaiting_resource`表示当前调用等待资源确认。
 输出、错误和最终状态随批次事实提交，消费者按`state`识别提交阶段。

@@ -14,6 +14,7 @@ magumu_tools_provider = { workspace = true, default-features = false }
 magumu_model.workspace = true
 magumu_knowledge = { path = "../knowledge" }
 regex = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
 jsonschema.workspace = true
 composition_core.workspace = true
 composition_compat.workspace = true

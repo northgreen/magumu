@@ -21,6 +21,7 @@ impl control::CoordinatorService {
 }
 mod error;
 mod error_debug;
+pub mod history;
 pub mod inspection;
 pub mod instructions;
 mod mail;

@@ -3,6 +3,7 @@
 //! 恢复只接受完整行，末尾撕裂可截去，已提交行损坏必须报错。
 //! 未完成Run恢复为中断；不能仅凭恢复到某个任务状态就重执行文件写入或进程
 use crate::checkpoint::Timing;
+pub(crate) mod history;
 use crate::{Result, RunState, Snapshot, TaskState};
 use std::{
     fs::{File, OpenOptions},
