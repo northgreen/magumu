@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
+#[path = "startup_hold.rs"]
+mod startup_hold;
+pub use startup_hold::{StartupHold, start_for_initialization};
+
 pub(crate) enum Input {
     TaskExit {
         agent: Id,
@@ -48,6 +52,8 @@ pub(crate) enum Input {
     Snapshot(oneshot::Sender<Snapshot>),
     /// core 目录已完成准备后的当前发布顺序；不改变在途 Run。
     ModelAvailability(Vec<String>),
+    /// 宿主已完成启动准备，允许恢复队列进入调度。
+    ReleaseStartup(oneshot::Sender<Result<()>>),
     /// 仅冻结读输入；投影在Actor外等待，不经过命令确认/检查点写入。
     Inspect {
         agent: Id,
@@ -461,6 +467,8 @@ pub(crate) struct Control {
 type LifecycleWaiter = (&'static str, oneshot::Sender<Result<Id>>);
 
 pub(crate) struct Engine {
+    /// 宿主启动准备期间暂停任务、邮件及审查调度。
+    pub startup_held: bool,
     /// 当前运行环境中由真实 Scope.close 报告的失败，按 Run 保留。
     pub cleanup_failures: BTreeMap<Id, Error>,
     pub lifecycle_waiters: BTreeMap<Id, Vec<LifecycleWaiter>>,
@@ -904,6 +912,7 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
         resource_registrations,
     } = input;
     let engine = Engine {
+        startup_held: false,
         instructions_required: false,
         instruction_releases: Default::default(),
         model_prompts: crate::runtime_prompt::model_layers(&config),
@@ -1501,6 +1510,9 @@ async fn dispatch_input(
         Input::ModelAvailability(available) => {
             engine.update_model_availability(available);
         }
+        Input::ReleaseStartup(reply) => {
+            engine.release_startup(reply);
+        }
         Input::Snapshot(reply) => {
             handle_snapshot(engine, reply).await;
         }
@@ -1558,6 +1570,7 @@ async fn settle_actor(
     if engine.commits.is_empty()
         && engine.checkpoints.is_empty()
         && !engine.finalizing
+        && !engine.startup_held
     {
         engine.schedule_task_reviews().await;
         engine.schedule();

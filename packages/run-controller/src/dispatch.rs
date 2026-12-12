@@ -32,6 +32,17 @@ impl Engine {
         &mut self,
         command: Command,
     ) -> Result<Id> {
+        // 旁路会直接启动模型工作，也须等待宿主完成启动准备。
+        if self.startup_held
+            && matches!(
+                &command,
+                Command::StartBtw { .. } | Command::Compress { .. }
+            )
+        {
+            return Err(Error::InvalidTransition(
+                "启动准备完成后才能开始模型执行".into(),
+            ));
+        }
         self.check_lifecycle_mutation(&command)?;
         let result = match command {
             Command::CreateAgent {
@@ -906,8 +917,8 @@ impl Engine {
 
     /// 切换 Agent 的模型绑定。
     ///
-    /// 外部 Agent 和运行中的 Agent 拒绝切换；模型变化才递增修订号，
-    /// 选择记录始终写入。
+    /// 普通 Agent 可在 Run 中重复确认相同的解析模型，选择记录始终写入。
+    /// 实际模型变化须等待 Run 结束，成功切换才递增修订号。
     fn command_change_model(&mut self, agent: Id, model: String) -> Result<Id> {
         if self
             .snapshot
@@ -925,12 +936,12 @@ impl Engine {
             .agents
             .get_mut(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
-        if a.current.is_some() {
-            return Err(Error::InvalidTransition(
-                "切换模型须等待当前Run结束".into(),
-            ));
-        }
         if a.model != choice.resolved {
+            if a.current.is_some() {
+                return Err(Error::InvalidTransition(
+                    "切换模型须等待当前Run结束".into(),
+                ));
+            }
             a.model = choice.resolved.clone();
             a.revision += 1;
         }

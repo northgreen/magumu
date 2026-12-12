@@ -1079,15 +1079,16 @@ async fn start_agent_runtime(
         cli.memory,
     )?;
     let background_config = config.knowledge_settings();
-    let StartedSession { runtime, client } = start_with_knowledge(
-        application.clone(),
-        config.agent,
-        models,
-        tools,
-        services.journal,
-        services.snapshot,
-        knowledge.clone(),
-    )?;
+    let (StartedSession { runtime, client }, startup_hold) =
+        start_for_initialization(
+            application.clone(),
+            config.agent,
+            models,
+            tools,
+            services.journal,
+            services.snapshot,
+            Some(knowledge.clone()),
+        )?;
     // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
     let background =
         magumu_run_controller::knowledge::KnowledgeBackground::start(
@@ -1138,6 +1139,7 @@ async fn start_agent_runtime(
         snapshot,
     )
     .await?;
+    startup_hold.release().await?;
     startup.timings.record("agents.ready");
     Ok(Running {
         runtime,

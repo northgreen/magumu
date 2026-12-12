@@ -110,6 +110,7 @@ pub(crate) fn fixture(
         .resolve(&config.roles[0])
         .unwrap();
     let engine = Engine {
+        startup_held: false,
         instructions_required: false,
         instruction_releases: Default::default(),
         model_prompts: crate::runtime_prompt::model_layers(&config),
