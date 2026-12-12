@@ -49,7 +49,7 @@ impl Model for Summarizer {
     }
 }
 
-fn session(messages: Vec<Message>) -> Session {
+pub(super) fn session(messages: Vec<Message>) -> Session {
     Session {
         id: 166,
         messages,
@@ -60,7 +60,7 @@ fn session(messages: Vec<Message>) -> Session {
     }
 }
 
-fn call(run: u64, ids: &[&str]) -> Message {
+pub(super) fn call(run: u64, ids: &[&str]) -> Message {
     let mut message = Message::text("assistant", "工具调用");
     message.run = Some(run);
     message.calls = ids
@@ -74,7 +74,7 @@ fn call(run: u64, ids: &[&str]) -> Message {
     message
 }
 
-fn result(run: u64, id: &str) -> Message {
+pub(super) fn result(run: u64, id: &str) -> Message {
     let mut message = Message::text("tool", "原始工具结果");
     message.run = Some(run);
     message.call_id = Some(id.into());
@@ -161,7 +161,10 @@ fn run424_orphan_at159_compresses_through517_and_fits_budget() {
 }
 
 /// 沿自动压缩的正式发布入口校验来源，并排队回收。
-fn publish(session: &mut Session, summary: &Summary) -> RecoveryResult<()> {
+pub(super) fn publish(
+    session: &mut Session,
+    summary: &Summary,
+) -> RecoveryResult<()> {
     let generation = session.recovery.historian_generation;
     let candidate = crate::Compartment {
         level: 1,

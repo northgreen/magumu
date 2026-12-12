@@ -101,6 +101,10 @@ cargo test -p magumu_run_controller --lib components::model::calibration
 ```
 
 领域测试入口覆盖计算与校准；外围 DTO 和 Usage 适配分别核验快照一致性与事件转换。
+
+明确超限响应的实际计数由 `input_feedback` 解析，绑定发送快照后立即校准；
+已知输入上限归当前模型连接的内存状态。Provider 将该类错误交回调用方调整
+输入，摘要恢复使用校准查询及原始 `ModelHttp` 详情。
 `managed_provider`、`audit_retry`、`http_guards`、`retry_rules`、`cancellation` 集成测试
 使用临时凭据和本地回环 HTTP，核验受管调用、准入、审计、重试与取消。
 验证须以实际执行结果为准；构建由主线程按根共享 target 与统一锁协调。

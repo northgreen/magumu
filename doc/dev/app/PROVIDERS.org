@@ -131,6 +131,24 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 
 未知字段、重复身份、未知选项、无效Schema或输出预算错误都在发布前拒绝，不以供应商静默忽略作为校验通过
 
+*** 服务端输入计数反馈
+
+模型服务将明确超限响应中的实际输入计数绑定到本次发送快照，立即校正对应
+Provider、连接和模型的计数。相同输入沿用服务端确认值，后续输入使用修正后的
+估算。成功响应的用量继续参与校准；普通失败响应保持原有错误处理。
+
+当前识别 HTTP 400/413 中如下完整格式，计数必须为正整数且实际输入超过上限：
+
+#+begin_src text
+number of input tokens (132689) has exceeded max_prompt_tokens (131072) limit.
+#+end_src
+
+已识别的输入上限在当前连接代次内保存，后续生成先按该上限检查准入。
+明确超限的输入交回调用方调整，Provider 重试保留原始 =ModelHttp= 详情。
+自动摘要读取修正后的计数，对尚未完成的原文范围重新分片，并保留已完成摘要。
+每次恢复请求都缩小输入；单个完整工具组仍超限时返回原始错误。
+连接释放后重新学习计数和服务端限制，磁盘模型配置保持原值。
+
 ** Prompt Cache
 :PROPERTIES:
 :CUSTOM_ID: prompt-cache

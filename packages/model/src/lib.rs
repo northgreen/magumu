@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod edge;
 pub mod failover;
 mod failure;
+pub mod input_feedback;
 pub mod model_catalog;
 mod model_diagnostics;
 pub mod model_selection;

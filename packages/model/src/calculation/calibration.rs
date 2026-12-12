@@ -1,4 +1,5 @@
 //! ModelService 代次拥有校准；关闭服务即释放，历史预算始终保持事实。
+use crate::input_feedback::InputTokenFeedback;
 use crate::transport::token_estimate::Input;
 use std::collections::VecDeque;
 
@@ -7,6 +8,7 @@ use std::collections::VecDeque;
 /// 由当前模型服务代次持有，以供应商实际输入用量学习缩放系数。
 pub struct Calibration {
     domains: VecDeque<Domain>,
+    input_limit: Option<usize>,
 }
 struct Domain {
     key: [u8; 32],
@@ -26,6 +28,9 @@ impl Calibration {
         else {
             return input.base;
         };
+        if input == &domain.anchor {
+            return domain.actual;
+        }
         if input.complete
             && input.domain == domain.key
             && input.items.starts_with(&domain.anchor.items)
@@ -69,6 +74,42 @@ impl Calibration {
         if self.domains.len() > 8 {
             self.domains.pop_front();
         }
+    }
+
+    /// 使用明确拒绝的实际计数立即替换对应域的比例与锚点。
+    /// 服务端上限仅保留在当前模型连接内存，并合并已知较小值。
+    pub fn observe_rejection(
+        &mut self,
+        input: Input,
+        feedback: InputTokenFeedback,
+    ) {
+        if feedback.limit == 0 || feedback.actual <= feedback.limit {
+            return;
+        }
+        self.input_limit = Some(
+            self.input_limit
+                .map_or(feedback.limit, |limit| limit.min(feedback.limit)),
+        );
+        if input.base == 0 || input.items.len() > 4096 {
+            return;
+        }
+        self.domains
+            .retain(|d| d.images != input.images || d.key != input.domain);
+        self.domains.push_back(Domain {
+            key: input.domain,
+            images: input.images,
+            factor: feedback.actual as f64 / input.base as f64,
+            anchor: input,
+            actual: feedback.actual,
+        });
+        if self.domains.len() > 8 {
+            self.domains.pop_front();
+        }
+    }
+
+    /// 当前模型连接从服务端拒绝响应中学到的最小输入上限。
+    pub fn input_limit(&self) -> Option<usize> {
+        self.input_limit
     }
 }
 fn scale(base: usize, factor: f64) -> usize {
@@ -134,6 +175,41 @@ mod tests {
         }
     }
     proptest! {
+        #[test]
+        fn rejection_replaces_stale_ratio_and_keeps_domains_isolated(
+            size in 32usize..1024,
+            limit in 32usize..10000,
+            excess in 1usize..1000,
+        ) {
+            let frozen = input("a".repeat(size));
+            let actual = limit + excess;
+            let mut calibration = Calibration::default();
+            calibration.observe(frozen.clone(), success(limit / 2));
+            calibration.observe_rejection(frozen.clone(),
+                InputTokenFeedback { actual, limit });
+            prop_assert_eq!(calibration.estimate(&frozen), actual);
+            prop_assert_eq!(calibration.input_limit(), Some(limit));
+            let mut other = frozen.clone();
+            other.domain = [9; 32];
+            prop_assert_eq!(calibration.estimate(&other), other.base);
+            let independent = Calibration::default();
+            prop_assert_eq!(independent.estimate(&frozen), frozen.base);
+            prop_assert_eq!(independent.input_limit(), None);
+            calibration.observe_rejection(
+                other,
+                InputTokenFeedback {
+                    actual: actual + limit,
+                    limit: limit + 1,
+                },
+            );
+            prop_assert_eq!(calibration.input_limit(), Some(limit));
+            prop_assert_eq!(calibration.estimate(&frozen), actual);
+            let mut failed = success(actual * 2);
+            failed.failed();
+            calibration.observe(frozen.clone(), failed);
+            prop_assert_eq!(calibration.estimate(&frozen), actual);
+        }
+
         #[test]
         fn anchor_delta_ema_and_late_correction(
             size in 4usize..512, actual in 1usize..10000,

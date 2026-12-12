@@ -1,5 +1,6 @@
 //! 绑定能力驱动的Provider内重试；冻结输入保持原值，退避释放并发槽。
 use super::*;
+use crate::input_feedback::InputTokenFeedback;
 use crate::projection::PreparedInput;
 use magumu_agent::execution::{CallFailure, ControlState};
 use magumu_agent::interfaces::{Generate, ObserverClient};
@@ -68,6 +69,12 @@ impl Bound {
             if status != ControlState::Running {
                 return Err(CallFailure::cancelled());
             }
+            // 离线计数保留可用；准入在实际发送流程内复核共享校准。
+            let count =
+                entry.count(&input).map_err(Error::into_call_failure)?;
+            entry
+                .validate_input_limit(&count)
+                .map_err(Error::into_call_failure)?;
             tracing::debug!(
                 event = "provider_waiting",
                 attempt = ordinal,
@@ -129,7 +136,10 @@ impl Bound {
                 return Ok(());
             };
             record_failure(&mut failures, &error);
-            let decision = entry.retry.select(&error, result.published);
+            let decision = entry
+                .retry
+                .select(&error, result.published)
+                .filter(|_| InputTokenFeedback::from_error(&error).is_none());
             let scheduled = decision.as_ref().is_some_and(|decision| {
                 decision.policy.max_attempts.is_none_or(|max| attempt < max)
             });
@@ -191,6 +201,7 @@ impl Bound {
         cancel: &CancellationToken,
     ) -> Result<attempt::AttemptResult> {
         let count = entry.count(&input)?;
+        entry.validate_input_limit(&count)?;
         let payloads = crate::attachments::Payloads::prepare(
             context,
             self.bindings.attachments.as_ref(),
@@ -198,6 +209,8 @@ impl Bound {
             cancel,
         )
         .await?;
+        // 附件获取也可能等待；发送前沿同一个冻结快照复核限制。
+        entry.validate_input_limit(&count)?;
         input.audit = Some(audit.clone());
         let protocol = entry.protocol.with_payloads(payloads);
         let mut result = attempt::run(
@@ -208,11 +221,21 @@ impl Bound {
             cancel,
         )
         .await;
-        entry
-            .calibration
-            .lock()
-            .expect("模型校准锁")
-            .observe(count, std::mem::take(&mut result.sample));
+        let mut calibration = entry.calibration.lock().expect("模型校准锁");
+        let feedback = result
+            .result
+            .as_ref()
+            .err()
+            .and_then(InputTokenFeedback::from_error);
+        if let Some(feedback) = feedback
+            && result.observer_failure.is_none()
+            && !result.published
+            && !cancel.is_cancelled()
+        {
+            calibration.observe_rejection(count, feedback);
+        } else {
+            calibration.observe(count, std::mem::take(&mut result.sample));
+        }
         Ok(result)
     }
 }
@@ -222,6 +245,9 @@ pub(super) fn exhausted(
     failures: Vec<crate::failover::AttemptFailure>,
     published: bool,
 ) -> Error {
+    if InputTokenFeedback::from_error(&error).is_some() {
+        return error;
+    }
     if failover
         && !published
         && failures.iter().all(|failure| {

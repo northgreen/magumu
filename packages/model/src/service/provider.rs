@@ -40,6 +40,25 @@ pub(super) struct Entry {
     pub calibration: Arc<Mutex<super::calibration::Calibration>>,
 }
 impl Entry {
+    /// 复核当前共享计数与服务端上限；等待并发槽后仍须重新读取。
+    pub(super) fn validate_input_limit(
+        &self,
+        input: &crate::calculation::Snapshot,
+    ) -> Result<()> {
+        let calibration = self.calibration.lock().expect("模型校准锁");
+        if let Some(limit) = calibration.input_limit() {
+            let actual = calibration.estimate(input);
+            if actual > limit {
+                return Err(crate::input_feedback::InputTokenFeedback {
+                    actual,
+                    limit,
+                }
+                .into_error());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn input(
         &self,
         request: &magumu_agent::model::Request,

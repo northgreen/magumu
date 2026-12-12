@@ -1,6 +1,7 @@
 //! 第三方API对象通过中立内核能力接入，同一Provider共享准入和并发槽。
 mod invoke;
 use super::*;
+use crate::input_feedback::InputTokenFeedback;
 use magumu_agent::execution::{CallFailure, ControlState};
 use magumu_agent::model::Request;
 use tokio_util::sync::CancellationToken;
@@ -273,7 +274,10 @@ impl Bound {
                 timeout_ms = current.timeout_ms,
                 "Provider尝试失败"
             );
-            let decision = self.shared.retry.select(&error, published);
+            let decision =
+                self.shared.retry.select(&error, published).filter(|_| {
+                    InputTokenFeedback::from_error(&error).is_none()
+                });
             let scheduled = decision.as_ref().is_some_and(|decision| {
                 decision.policy.max_attempts.is_none_or(|max| attempt < max)
             });

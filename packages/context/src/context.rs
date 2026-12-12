@@ -9,7 +9,6 @@ use crate::{
 use std::rc::Rc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::Instrument;
 
 mod interrupted_calls;
 mod runtime_rules;
@@ -26,6 +25,9 @@ pub use materialization::{
 mod compression_sources;
 #[cfg(test)]
 mod compression_tests;
+mod summary_execution;
+#[cfg(test)]
+mod summary_feedback_tests;
 use crate::{
     ContextMaterialization, FrozenProjectionEntry, MaterializationReason,
     SourceRef,
@@ -372,101 +374,10 @@ impl AlgorithmBuilder {
         let start = range.start;
         let source = &session.messages[range.clone()];
         let digest = digest(source);
-        let chunks = summary_chunks(
-            &session.messages,
-            range,
-            self.budget()?,
-            model.as_ref(),
-            &cancel,
+        let text = summary_execution::summarize(
+            self, session, range, model, cancel, limit,
         )
         .await?;
-        let mut text = String::new();
-        for content in chunks {
-            let request = ModelRequest {
-                audit: None,
-                thinking: None,
-                cache_key: crate::prompt_cache_scope(
-                    &session.recovery.project.id,
-                    session.id,
-                    "compression",
-                ),
-                messages: vec![
-                    Message::text("system", SUMMARY_SYSTEM),
-                    Message::text("user", content),
-                ],
-                tools: vec![],
-                output_limit: Some(
-                    self.output_reserve
-                        .min(4096)
-                        .min(limit.unwrap_or(usize::MAX)),
-                ),
-            };
-            let tokens = model
-                .estimate(crate::TokenInput::Request {
-                    messages: request.messages.clone(),
-                    tools: request.tools.clone(),
-                })
-                .await?;
-            if tokens > self.budget()? {
-                return Err(Error::ContextBudgetExceeded);
-            }
-            let (tx, mut rx) = mpsc::channel(32);
-            let generation_cancel = cancel.child_token();
-            let future = model.generate(request, tx, generation_cancel.clone());
-            let task = tokio::task::spawn_local(future.in_current_span());
-            let mut guard = SummaryGuard {
-                task,
-                cancel: generation_cancel,
-            };
-            let mut part = String::new();
-            let mut finished = false;
-            loop {
-                let event = tokio::select! {
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    event = rx.recv() => event,
-                };
-                let Some(event) = event else { break };
-                match event {
-                    ModelEvent::Text(delta) => {
-                        part.push_str(&delta);
-                        if part.len() > 65536 {
-                            guard.task.abort();
-                            return Err(Error::Protocol(
-                                "summary too large".into(),
-                            ));
-                        }
-                    }
-                    ModelEvent::Call(_) => {
-                        guard.task.abort();
-                        return Err(Error::Protocol(
-                            "summarizer attempted tool use".into(),
-                        ));
-                    }
-                    ModelEvent::Finished => finished = true,
-                    ModelEvent::End(finish) => {
-                        if let Err(error) = finish {
-                            guard.task.abort();
-                            return Err(error);
-                        }
-                        finished = true;
-                    }
-                }
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => return Err(Error::Cancelled),
-                result = &mut guard.task => {
-                    result.map_err(|e| Error::Model(e.to_string()))??;
-                }
-            }
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            if !finished || part.trim().is_empty() {
-                return Err(Error::Model("empty summary".into()));
-            }
-            text.push_str(&part);
-            text.push('\n');
-        }
         // 来源身份由宿主固定，不用模型是否逐字复述英文章节名来判断有效性
         let text = format!(
             "历史摘要；来源消息 [{start}, {end})，原文仍保留，可通过 history.read 分页恢复\n{text}"
@@ -560,6 +471,7 @@ const SUMMARY_SYSTEM: &str = concat!(
 );
 
 /// 分片以完整摘要请求的校准计数准入，保持工具调用及结果同组。
+#[cfg(test)]
 async fn summary_chunks(
     messages: &[Message],
     range: std::ops::Range<usize>,
@@ -669,17 +581,6 @@ pub fn digest(messages: &[Message]) -> u64 {
         .fold(0xcbf29ce484222325, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
         })
-}
-
-struct SummaryGuard {
-    task: tokio::task::JoinHandle<Result<()>>,
-    cancel: CancellationToken,
-}
-impl Drop for SummaryGuard {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-        self.task.abort();
-    }
 }
 
 #[cfg(test)]
