@@ -4,7 +4,9 @@
 //! TODO：增加原文修订；当前支持追加和保留版本的逻辑删除。
 mod chunks;
 mod query;
-mod schema;
+pub(in crate::journal) mod schema;
+pub(in crate::journal) mod snapshot;
+#[cfg(test)]
 mod write;
 
 #[cfg(test)]
@@ -17,9 +19,9 @@ use std::path::Path;
 
 /// 单个后台 Journal owner 持有的 SQLite 连接。
 pub(crate) struct HistoryStore {
-    connection: Connection,
-    chunk_bytes: usize,
-    metadata_bytes: usize,
+    pub(super) connection: Connection,
+    pub(super) chunk_bytes: usize,
+    pub(super) metadata_bytes: usize,
     identity: Vec<u8>,
 }
 
@@ -71,6 +73,7 @@ impl HistoryStore {
     }
 
     /// 按事务身份查找已持久确认的结果，用于恢复未知提交。
+    #[cfg(test)]
     pub(crate) fn receipt(
         &self,
         txid: &str,
@@ -113,6 +116,7 @@ impl HistoryStore {
     }
 
     /// 仅从已确认且作用域相同的真实提交签发冻结视图。
+    #[cfg(test)]
     pub(crate) fn freeze(
         &self,
         receipt: &CommitReceipt,
@@ -124,6 +128,34 @@ impl HistoryStore {
         let mut view = FrozenView {
             scope: receipt.scope.clone(),
             durable_waterline: receipt.durable_waterline,
+            binding: vec![],
+        };
+        view.binding = self.binding(&view);
+        Ok(view)
+    }
+
+    /// 从会话最后确认的原文变化取得读取视图。
+    pub(crate) fn latest(
+        &self,
+        scope: &HistoryScope,
+    ) -> HistoryResult<FrozenView> {
+        if scope.project.len() > self.metadata_bytes {
+            return Err(HistoryError::BudgetExceeded);
+        }
+        let sequence = self
+            .connection
+            .query_row(
+                "SELECT seq FROM commits WHERE project=?1 AND session=?2
+             ORDER BY seq DESC LIMIT 1",
+                params![scope.project, key(scope.session)],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or(HistoryError::MissingSource)?;
+        let mut view = FrozenView {
+            scope: scope.clone(),
+            durable_waterline: self::sequence(sequence)?,
             binding: vec![],
         };
         view.binding = self.binding(&view);

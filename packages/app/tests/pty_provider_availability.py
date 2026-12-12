@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import select
 import struct
@@ -122,7 +123,7 @@ def run_case(value):
             os.write(master, b"\x04")
             until(lambda: process.poll() is not None)
             assert process.wait(timeout=5) == 0
-            snapshot = json.loads(journal.read_text().splitlines()[-1])
+            snapshot = read_snapshot(journal)
             assert snapshot["turns"]
             assert not snapshot["tasks"]
             for turn in snapshot["turns"].values():

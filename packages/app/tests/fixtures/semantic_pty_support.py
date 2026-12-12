@@ -14,6 +14,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 from wcwidth import wcwidth
 
@@ -158,15 +160,10 @@ class Terminal:
         self.until(ready, f"{count}个真实Run完成")
 
     def snapshot(self):
-        """只读最后完整Journal记录，不改动生产会话或持久知识。"""
-        if not self.journal.exists():
+        """只读已发布的 SQLite 持久根，保留读取错误。"""
+        if not self.journal.with_suffix(".sqlite").exists():
             return None
-        for line in reversed(self.journal.read_bytes().splitlines()):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                continue
-        return None
+        return read_snapshot(self.journal)
 
     def close(self):
         """正常退出并排空PTY，验证零退出码及终端属性恢复。"""

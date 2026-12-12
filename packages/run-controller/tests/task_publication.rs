@@ -4,27 +4,64 @@
 //! 先发布再补写附件，使附件既不进事件也不进日志；`StartTask`
 //! 同样先发布默认预算的未分配中间态，再覆盖成真实预算与归属。
 //! 这里直接读回日志记录，确保任何一条都不含这种中间态。
-use composition_compat::ExportObject;
+use composition_compat::{ComponentValue, Effect, ExportObject, Object};
 use magumu_run_controller::*;
 use proptest::prelude::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
-/// 按写入顺序读回日志里的全部快照记录。
-///
-/// 日志是一行一条完整快照的 JSONL，逐行反序列化即可还原每个检查
-/// 点，用来观察发布时刻；最终状态另行断言。
-fn records(path: &Path) -> Vec<Snapshot> {
-    std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+/// 每次真实存储确认后读取数据库头，保留全部发布切点。
+async fn observe_records(
+    application: &Application,
+    path: &Path,
+    records: Rc<RefCell<Vec<Snapshot>>>,
+) {
+    let app = application.clone();
+    let path = PathBuf::from(path);
+    application
+        .provide(components::journal::contract(), move |owner, executor| {
+            let (app, path, records) =
+                (app.clone(), path.clone(), records.clone());
+            Box::pin(async move {
+                Object::export(
+                    &executor,
+                    owner,
+                    components::journal::contract(),
+                    move |_, _, args| {
+                        let (app, path, records) =
+                            (app.clone(), path.clone(), records.clone());
+                        Box::pin(async move {
+                            let interface = "agent.journal_storage/v2";
+                            let scope = app
+                                .scope(
+                                    "test.publication",
+                                    vec![interface.into()],
+                                )
+                                .await?;
+                            let object = scope.require(interface).await?;
+                            let output =
+                                scope.call(&object, "append", args).await;
+                            let closed = scope.close().await;
+                            let output = output?;
+                            closed?;
+                            let result = Result::<()>::from_value(output)?;
+                            if result.is_ok() {
+                                records
+                                    .borrow_mut()
+                                    .push(Journal::read_latest(&path).unwrap());
+                            }
+                            Ok(Effect::read(result.into_value()?))
+                        })
+                    },
+                )
+            })
+        })
+        .await
+        .unwrap();
 }
 
 /// 在当前线程运行时内执行场景，并给整组场景一个回收上限。
@@ -135,16 +172,22 @@ proptest! {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("journal.jsonl");
         let blocks = vec![ContentBlock::Text { text: note.clone() }];
+        let records = Rc::new(RefCell::new(Vec::new()));
         local({
             let path = path.clone();
             let title = title.clone();
             let blocks = blocks.clone();
+            let records = records.clone();
             async move {
+                let application = Application::new();
+                application.start().await.unwrap();
+                observe_records(&application, &path, records).await;
                 let (journal, snapshot) = Journal::open(&path).unwrap();
-                let client = start(
+                let client = start_in_application(
+                    application.clone(),
                     AgentSettings::demo(),
                     BTreeMap::new(),
-                    Tools::default(),
+                    Tools::in_application(application.clone()),
                     journal,
                     snapshot,
                 )
@@ -160,12 +203,13 @@ proptest! {
                     .await
                     .unwrap();
                 client.shutdown().await.unwrap();
+                application.shutdown().await.unwrap();
             }
         });
 
         // 任何一条含该任务的记录都必须已经带着附件。
         let mut observed = 0_usize;
-        for snapshot in records(&path) {
+        for snapshot in records.borrow().iter() {
             for task in snapshot.tasks.values() {
                 if task.title != title {
                     continue;
@@ -194,16 +238,22 @@ proptest! {
     ) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("journal.jsonl");
+        let records = Rc::new(RefCell::new(Vec::new()));
         local({
             let path = path.clone();
             let title = title.clone();
             let workspace = root.path().to_path_buf();
+            let records = records.clone();
             async move {
+                let application = Application::new();
+                application.start().await.unwrap();
+                observe_records(&application, &path, records).await;
                 let (journal, snapshot) = Journal::open(&path).unwrap();
-                let client = start(
+                let client = start_in_application(
+                    application.clone(),
                     AgentSettings::demo(),
                     idle_model(),
-                    Tools::default(),
+                    Tools::in_application(application.clone()),
                     journal,
                     snapshot,
                 )
@@ -231,11 +281,12 @@ proptest! {
                     .await
                     .unwrap();
                 client.shutdown().await.unwrap();
+                application.shutdown().await.unwrap();
             }
         });
 
         let mut observed = 0_usize;
-        for snapshot in records(&path) {
+        for snapshot in records.borrow().iter() {
             for task in snapshot.tasks.values() {
                 if task.title != title {
                     continue;

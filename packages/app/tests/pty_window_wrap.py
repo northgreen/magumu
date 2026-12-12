@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import select
 import signal
@@ -240,11 +241,8 @@ def main():
                 until(lambda: process.poll() is not None, "shutdown", timeout=8)
                 assert process.returncode == 0
                 assert termios.tcgetattr(slave) == original
-                snapshots = [
-                    json.loads(line)
-                    for line in (root / "history.jsonl").read_text().splitlines()
-                ]
-                sessions = snapshots[-1]["sessions"].values()
+                snapshot = read_snapshot(root / "history.jsonl")
+                sessions = snapshot["sessions"].values()
                 assert any(
                     message["content"] == REPLY
                     for session in sessions

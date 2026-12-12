@@ -140,7 +140,7 @@ Scope 排空形成 Drained，业务完成由外围终态确认决定。
 :END:
 | 术语           | 含义                                                            | 展开                                                       |
 |----------------+-----------------------------------------------------------------+------------------------------------------------------------|
-| Journal        | 运行侧的 JSONL 日志，以检查点确认持久化并支持末行撕裂恢复       | [[../../../packages/run-controller/AGENTS.md][Run 控制]] |
+| Journal        | 运行侧的 SQLite 实体库，以增量事务确认检查点，旧 JSONL 来源流式迁移并保留原件 | [[../agent/HISTORY.org][历史存储]] |
 | Snapshot       | 协调器当前内存事实的快照，用于订阅者补齐和恢复                  | [[file:../agent/PROTOCOL.org][doc/dev/agent/PROTOCOL.org]]     |
 | Attachment     | 图片或工具输出的受管附件，按引用、摘要和上限存储                | [[file:../app/IMAGES.org][doc/dev/app/IMAGES.org]]             |
 | Knowledge fact | 有来源、可检索的项目事实，经事务发布                            | [[file:../app/KNOWLEDGE.org][doc/dev/app/KNOWLEDGE.org]]       |

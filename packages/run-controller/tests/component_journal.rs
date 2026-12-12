@@ -212,6 +212,8 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                     })
                     .await
                     .unwrap();
+                let confirmed = Journal::read_latest(&path).unwrap();
+                let generation = Journal::durable_generation(&path).unwrap();
                 let mut events = client.subscribe();
                 let control = client.clone();
                 let pending = tokio::task::spawn_local(async move {
@@ -253,25 +255,32 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
                 let mut closed_sequence = None;
                 while let Ok(event) = events.try_recv() {
                     if matches!(event.kind, EventKind::Closed) {
+                        assert!(closed_sequence.is_none());
                         closed_sequence = Some(event.sequence);
                     }
                 }
-                let bytes = std::fs::read_to_string(&path).unwrap();
-                let snapshots: Vec<Snapshot> = bytes
-                    .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect();
-                let final_snapshot = snapshots.last().unwrap();
+                let final_snapshot = Journal::read_latest(&path).unwrap();
                 assert_eq!(Some(final_snapshot.sequence), closed_sequence);
                 assert!(
                     final_snapshot.tasks.values().any(|task| {
                         task.title == "accepted before shutdown"
                     })
                 );
-                assert!(
-                    snapshots
-                        .windows(2)
-                        .all(|pair| { pair[0].sequence < pair[1].sequence })
+                // 原任务提交与关闭提交各一次，持久代次揭示重复写入。
+                assert!(confirmed.sequence < final_snapshot.sequence);
+                assert_eq!(
+                    Journal::durable_generation(&path).unwrap(),
+                    generation + 2,
+                );
+                assert_eq!(
+                    final_snapshot
+                        .tasks
+                        .values()
+                        .filter(|task| {
+                            task.title == "accepted before shutdown"
+                        })
+                        .count(),
+                    1,
                 );
                 assert_eq!(application.executor().live_endpoints(), 0);
                 let (reopened, recovered) = Journal::open(&path).unwrap();
@@ -325,6 +334,8 @@ async fn long_snapshot_root_retire_flushes_closed_and_releases_storage() {
                 })
                 .await
                 .unwrap();
+            let confirmed = Journal::read_latest(&path).unwrap();
+            let generation = Journal::durable_generation(&path).unwrap();
             let mut events = client.subscribe();
 
             // 触发：与TUI退出相同，根取消后退役，不能靠延长5秒退役窗口。
@@ -332,16 +343,22 @@ async fn long_snapshot_root_retire_flushes_closed_and_releases_storage() {
             application.shutdown().await.unwrap();
 
             // 断言：Closed落盘确认、原文完整、序号唯一、文件锁与端点释放。
-            let closed = std::iter::from_fn(|| events.try_recv().ok())
-                .find(|event| matches!(event.kind, EventKind::Closed))
-                .expect("关闭事件须在落盘后发布");
-            let bytes = std::fs::read_to_string(&path).unwrap();
-            let records: Vec<Snapshot> = bytes
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
+            let closed: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+                .filter(|event| matches!(event.kind, EventKind::Closed))
                 .collect();
-            assert!(records.windows(2).all(|p| p[0].sequence < p[1].sequence));
-            assert_eq!(records.last().unwrap().sequence, closed.sequence);
+            assert_eq!(closed.len(), 1, "关闭事件须在落盘后发布一次");
+            let closed = &closed[0];
+            let final_snapshot = Journal::read_latest(&path).unwrap();
+            assert!(confirmed.sequence < final_snapshot.sequence);
+            assert_eq!(final_snapshot.sequence, closed.sequence);
+            assert_eq!(
+                Journal::durable_generation(&path).unwrap(),
+                generation + 1,
+            );
+            assert_eq!(
+                final_snapshot.sessions[&1].messages[0].content,
+                content
+            );
             let (reopened, recovered) = Journal::open(&path).unwrap();
             assert_eq!(recovered.sequence, closed.sequence);
             assert_eq!(recovered.sessions[&1].messages[0].content, content);

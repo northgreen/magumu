@@ -328,13 +328,7 @@ async fn exercise(
     assert!(queued.tasks[&task].attempts.is_empty());
     assert_eq!(queued.tasks[&task].usage.model_requests, 0);
     assert_eq!(&*model.requests.borrow(), &[false]);
-    let first = std::fs::read_to_string(&path)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str::<Snapshot>(line).unwrap())
-        .find(|s| s.tasks.contains_key(&task))
-        .unwrap();
+    let first = Journal::read_latest(&path)?;
     assert_eq!(facts(&first), facts(&queued));
     let link = &first.collaboration.tasks[0];
     assert_eq!((link.group, link.task, link.source), (group, task, source));

@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import pyte
 import re
@@ -433,14 +434,12 @@ def main():
             process.wait(timeout=8)
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
-            snapshots = [
-                json.loads(line) for line in journal.read_text().splitlines()
-            ]
-            assert not snapshots[-1][
+            snapshot = read_snapshot(journal)
+            assert not snapshot[
                 "tasks"
             ], "window operations accidentally submitted a task"
-            assert len(snapshots[-1]["agents"]) == 1
-            assert not snapshots[-1]["runs"]
+            assert len(snapshot["agents"]) == 1
+            assert not snapshot["runs"]
             assert (
                 "shared draft" not in (logs / "diagnostic.jsonl").read_text()
             ), "editor content leaked into diagnostics"

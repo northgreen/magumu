@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import termios
 import time
+
+from journal_snapshot import read_snapshot
 import tomllib
 import fcntl
 import pyte
@@ -181,15 +183,10 @@ def main():
             os.write(master, text.encode())
 
         def snapshots():
-            """从最后一条可解析Journal记录读取状态，允许末条尚未写完。"""
-            if not journal.exists():
+            """只读最新 SQLite 持久根，等待启动发布。"""
+            if not journal.with_suffix(".sqlite").exists():
                 return {}
-            for line in reversed(journal.read_bytes().splitlines()):
-                try:
-                    return json.loads(line)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    pass
-            return {}
+            return read_snapshot(journal)
 
         def loaded_count():
             """确认本次加载的新回执，避免相同通知文字复用旧画面。"""

@@ -30,6 +30,7 @@ struct Seen {
     disk: Option<Snapshot>,
     recovered: Option<Snapshot>,
     writes: usize,
+    generation: u64,
 }
 
 fn config() -> AgentSettings {
@@ -191,6 +192,7 @@ async fn observe(
             disk: None,
             recovered: None,
             writes,
+            generation: Journal::durable_generation(&root.join("source"))?,
         };
         Ok((seen, first, reply))
     })
@@ -225,8 +227,8 @@ async fn observe(
                 "工具组确认前发生续请求",
             )?;
             let crash = root.join("crash");
-            // 原始字节复制；原 Actor 后续清理无法改写此副本。
-            std::fs::copy(root.join("source"), &crash)?;
+            // 数据库及 WAL 原样复制，保留此切点的提交事实。
+            crash_image(&root.join("source"), &crash)?;
             let (disk, recovered) = recover(&crash).await?;
             seen.disk = Some(disk);
             seen.recovered = Some(recovered);
@@ -235,6 +237,11 @@ async fn observe(
                 "恢复观察期间原模型发生续请求",
             )?;
             check(gate.writes.get() == seen.writes, "持有门时存储调用增加")?;
+            check(
+                Journal::durable_generation(&root.join("source"))?
+                    == seen.generation,
+                "持有门时持久代次增加",
+            )?;
             gate.release.cancel();
             // 这里只读最终回执；绝无 Stop 或提前取消。
             bounded(async {
@@ -256,6 +263,11 @@ async fn observe(
                     gate.writes.get() == seen.writes,
                     "策略确认失败后稳定存储继续写入",
                 )?;
+                check(
+                    Journal::durable_generation(&root.join("source"))?
+                        == seen.generation,
+                    "策略确认失败后持久代次增加",
+                )?;
                 Ok(())
             })
             .await?;
@@ -270,7 +282,8 @@ fn expected(prefix: &str) -> Error {
 }
 
 async fn recover(path: &Path) -> Result<(Snapshot, Snapshot)> {
-    let (journal, disk) = Journal::open(path)?;
+    let disk = Journal::read_latest(path)?;
+    let (journal, restored) = Journal::open(path)?;
     let app = Application::new();
     let calls = Rc::new(Cell::new(0));
     let mut client = None;
@@ -289,7 +302,7 @@ async fn recover(path: &Path) -> Result<(Snapshot, Snapshot)> {
                 )]),
                 Tools::in_application(app.clone()),
                 journal,
-                disk.clone(),
+                restored,
             )?
             .runtime,
         );

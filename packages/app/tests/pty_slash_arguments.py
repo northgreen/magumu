@@ -14,6 +14,8 @@ import tempfile
 import termios
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 from model_fixture import scripted_model
 
@@ -107,13 +109,9 @@ def main():
                 pump()
 
         def snapshot():
-            if journal.exists():
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        pass
-            return {}
+            if not journal.with_suffix(".sqlite").exists():
+                return {}
+            return read_snapshot(journal)
 
         def clear():
             text("\x03")

@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import termios
 import time
+
+from journal_snapshot import read_snapshot
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -106,13 +108,9 @@ def run(cancel=False):
                         raise
 
         def snapshot():
-            if journal.exists():
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-            return {}
+            if not journal.with_suffix(".sqlite").exists():
+                return {}
+            return read_snapshot(journal)
 
         def until(predicate, label):
             deadline = time.monotonic() + 15

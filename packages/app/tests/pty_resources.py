@@ -17,6 +17,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -185,13 +187,9 @@ def main():
         )
 
         def snapshot():
-            if journal.exists():
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-            return {}
+            if not journal.with_suffix(".sqlite").exists():
+                return {}
+            return read_snapshot(journal)
 
         def until(check, timeout=12):
             deadline = time.monotonic() + timeout

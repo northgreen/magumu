@@ -99,24 +99,31 @@ async fn loopback_model_observes_resource_data_without_system_mutation() {
 async fn scenario() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal_path = state.path().join("resources.jsonl");
+    let (journal, recovered) = Journal::open(&journal_path).unwrap();
     // 服务端进度独立保留，超时仍可读取已接受的真实请求。
     let requests = Rc::new(std::cell::RefCell::new(Vec::new()));
     let received = requests.clone();
+    let checkpoints = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = checkpoints.clone();
+    let disk_path = journal_path.clone();
     let server = tokio::task::spawn_local(async move {
         let mut bodies = vec![];
         for step in 0..7 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let body = request(&mut socket).await;
+            // 后续请求已获准入，此时读取前一轮真实持久化资源事实。
+            observed
+                .borrow_mut()
+                .push(Journal::read_latest(&disk_path).unwrap());
             received.borrow_mut().push(body.clone());
             bodies.push(body);
             reply(&mut socket, step).await;
         }
         bodies
     });
-    let root = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
-    let journal_path = state.path().join("resources.jsonl");
-    let (journal, recovered) = Journal::open(&journal_path).unwrap();
     let application = Application::new();
     let tools = Tools::in_application(application.clone());
     let mut registrations = vec![];
@@ -251,21 +258,22 @@ async fn scenario() {
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
+    let durable = Journal::read_latest(&journal_path).unwrap();
+    assert_eq!(durable.resources.len(), 1);
+    let status = durable.resources.values().next().unwrap();
+    assert!(status.released);
+    assert_eq!(status.reserved_disk_bytes, 0);
     let (_journal, recovered) = Journal::open(&journal_path).unwrap();
     assert_eq!(recovered.resources.len(), 1);
     let status = recovered.resources.values().next().unwrap();
     assert!(status.released);
     assert_eq!(status.reserved_disk_bytes, 0);
-    let contents = std::fs::read_to_string(&journal_path).unwrap();
-    let checkpoints: Vec<Value> = contents
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert!(
-        checkpoints
-            .iter()
-            .any(|checkpoint| checkpoint.to_string().contains("32768"))
-    );
+    assert!(checkpoints.borrow().iter().any(|checkpoint| {
+        serde_json::to_value(checkpoint)
+            .unwrap()
+            .to_string()
+            .contains("32768")
+    }));
     drop(registrations);
 }
 #[path = "support/managed_http.rs"]

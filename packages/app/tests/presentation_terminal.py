@@ -12,6 +12,8 @@ import subprocess
 import termios
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -145,14 +147,10 @@ class Terminal:
         raise AssertionError((label, self.visible(), diagnostics))
 
     def snapshot(self):
-        """返回最后可解析Journal记录；不存在或仍无完整记录时返回空字典。"""
-        if self.journal.exists():
-            for line in reversed(self.journal.read_bytes().splitlines()):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    pass
-        return {}
+        """只读已发布的 SQLite 持久根；启动发布前返回空字典。"""
+        if not self.journal.with_suffix(".sqlite").exists():
+            return {}
+        return read_snapshot(self.journal)
 
     def send(self, text):
         """通过PTY发送UTF-8输入，不直接调用UI或协调器内部方法。"""

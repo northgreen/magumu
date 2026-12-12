@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import pyte
 import select
@@ -196,10 +197,8 @@ def main():
                 ]
 
             def journal_snapshot():
-                # VT可先显示最终Delta；Journal的大快照可能仍在追加。
-                # 只读以换行提交的完整记录，仍等待最终正文实际落盘。
-                committed = journal.read_bytes().rsplit(b"\n", 1)[0]
-                return json.loads(committed.splitlines()[-1])
+                # VT可先显示最终Delta，仍等待最终正文真实持久化。
+                return read_snapshot(journal)
 
             try:
                 until(lambda: "[edit] Builder" in visible()

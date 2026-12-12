@@ -21,6 +21,8 @@ import subprocess
 import tempfile
 import termios
 import time
+
+from journal_snapshot import read_snapshot
 import unicodedata
 
 import pyte
@@ -37,15 +39,10 @@ BINARY = Path(os.environ.get(
 
 
 def snapshot(path):
-    """沿 smoke 逐行解析快照；只忽略 JSON 解码失败。"""
-    if not path.exists():
+    """只读已发布的 SQLite 持久根，保留原始读取错误。"""
+    if not path.with_suffix(".sqlite").exists():
         return {}
-    for line in reversed(path.read_bytes().splitlines()):
-        try:
-            return json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-    return {}
+    return read_snapshot(path)
 
 
 def request_counts(state):

@@ -577,12 +577,27 @@ fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
 }
 /// 对原始 messages 编码计算确定性锚点；仅检测来源变更，不是密码学认证
 pub fn digest(messages: &[Message]) -> u64 {
-    serde_json::to_vec(messages)
-        .unwrap_or_default()
-        .into_iter()
-        .fold(0xcbf29ce484222325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        })
+    use std::io::{self, Write};
+    const INITIAL: u64 = 0xcbf29ce484222325;
+    struct Anchor(u64);
+    impl Write for Anchor {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            for byte in bytes {
+                self.0 =
+                    (self.0 ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    // 编码直接进入锚点，避免为历史范围建立连续JSON缓冲。
+    let mut writer = Anchor(INITIAL);
+    match serde_json::to_writer(&mut writer, messages) {
+        Ok(()) => writer.0,
+        Err(_) => INITIAL,
+    }
 }
 
 #[cfg(test)]
@@ -592,6 +607,28 @@ mod counting_tests {
     use proptest::prelude::*;
 
     proptest! {
+        #[test]
+        fn streamed_digest_preserves_original_serialized_bytes(
+            text in prop::collection::vec(any::<char>(), 0..2048),
+            count in 0usize..16,
+        ) {
+            let text: String = text.into_iter().collect();
+            let messages: Vec<_> = (0..count).map(|index| {
+                let mut message = Message::text("assistant", text.clone());
+                message.calls.push(crate::ToolCall {
+                    id: index.to_string(),
+                    name: "test".into(),
+                    arguments: serde_json::json!({"text": text}),
+                });
+                message
+            }).collect();
+            let expected = serde_json::to_vec(&messages).unwrap()
+                .into_iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                });
+            prop_assert_eq!(digest(&messages), expected);
+        }
+
         #[test]
         fn large_provisional_budget_keeps_projection_finite(
             limit in (usize::MAX / 4 + 1024)..usize::MAX,

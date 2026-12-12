@@ -114,7 +114,10 @@ async fn closing_identity_drains_while_reopened_identity_runs() {
                 assert!(state.subagents.is_empty());
                 assert!(state.sessions.values().all(|s| s.messages.is_empty()));
                 client.shutdown().await.unwrap();
-                let disk = std::fs::read_to_string(&path).unwrap();
+                let disk =
+                    serde_json::to_value(Journal::read_latest(&path).unwrap())
+                        .unwrap()
+                        .to_string();
                 assert!(!disk.contains("identity secret"));
                 assert!(!disk.contains("queued old secret"));
                 assert!(!disk.contains("branch answer"));

@@ -21,6 +21,29 @@ pub(super) fn check(ok: bool, message: &str) -> Result<()> {
     Err(Error::Protocol(message.into()))
 }
 
+/// 原样复制已同步数据库，核对副本代次和全部持久实体。
+pub(super) fn crash_image(source: &Path, target: &Path) -> Result<()> {
+    let before = Journal::read_latest(source)?;
+    let generation = Journal::durable_generation(source)?;
+    for suffix in ["", "-wal"] {
+        let from = source.with_extension(format!("sqlite{suffix}"));
+        if suffix == "-wal" && !from.exists() {
+            continue;
+        }
+        std::fs::copy(from, target.with_extension(format!("sqlite{suffix}")))?;
+    }
+    check(
+        Journal::durable_generation(source)? == generation
+            && Journal::durable_generation(target)? == generation,
+        "崩溃副本持久代次须保持一致",
+    )?;
+    check(
+        serde_json::to_value(&before)?
+            == serde_json::to_value(Journal::read_latest(target)?)?,
+        "崩溃副本须保留完整持久事实",
+    )
+}
+
 /// 私有快照选择器，只接受属于指定 Agent 的唯一 Run。
 pub(super) fn run_for(snapshot: &Snapshot, agent: Id) -> Result<&Run> {
     let mut runs = snapshot.runs.values().filter(|r| r.agent == agent);
@@ -151,8 +174,15 @@ pub(super) fn unchanged(before: &Snapshot, after: &Snapshot, seen: &Seen) {
         before.runs[&seen.run].requests[0].failure,
         after.runs[&seen.run].requests[0].failure
     );
+    let mut expected = before.interjections.clone();
+    // 恢复解除尚未投递插话的旧Run归属，其余原始输入和投递事实保持。
+    for item in &mut expected {
+        if !item.delivered {
+            item.run = None;
+        }
+    }
     assert_eq!(
-        serde_json::to_value(&before.interjections).unwrap(),
+        serde_json::to_value(&expected).unwrap(),
         serde_json::to_value(&after.interjections).unwrap()
     );
 }

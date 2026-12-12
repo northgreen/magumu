@@ -2,7 +2,7 @@
 :PROPERTIES:
 :CUSTOM_ID: agent-结构化组件协议2026
 :END:
-组件内部传递 =ComponentValue=，固定结构由显式 wire DTO 映射导出；配置、HTTP/SSE、Journal JSONL 与授权正则匹配的原参数 JSON 保持各自边界。
+组件内部传递 =ComponentValue=，固定结构由显式 wire DTO 映射导出。配置、HTTP/SSE、Journal 实体编码与授权规则使用各自的格式合同。Journal 的来源迁移及冻结分页见[[file:HISTORY.org][历史存储]]。
 
 本文的会话 DTO、公开 =Error=、视图与受管控制客户端由 =magumu_session_api= 持有，声明位于 =packages/session-api/src/protocol/= 与 =packages/session-api/src/control.rs=。运行私有 Actor、通道及执行器归 =packages/run-controller/=；=app= 完成服务实现的最终装配。最小循环合同由 =magumu_agent= 的 =packages/agent/src/interfaces.rs=、=content.rs=、=execution.rs=、=facts.rs= 与 =model.rs= 声明。
 

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import re
 import select
@@ -242,10 +243,8 @@ end
             source("NEW")
             command("/component reload ui-candidate", "EDIT_NEW")
             assert panel_identity("NEW") == old_identity
-            snapshots = [json.loads(line) for line in journal.read_bytes().splitlines()]
-            assert all(
-                not snapshot.get("runs") for snapshot in snapshots
-            ), "UI replacement created a Run"
+            snapshot = read_snapshot(journal)
+            assert snapshot["runs"] == {}, "UI replacement created a Run"
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == digest
             os.write(master, b"\x04")
             until(lambda: process.poll() is not None, "clean exit")

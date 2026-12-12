@@ -247,20 +247,30 @@ pub(super) async fn wait(
     .await
 }
 
-/// 复制正在运行的原始文件字节；绝无 snapshot 序列化或状态修补。
+/// 复制已同步数据库与 WAL；保持真实持久事实及原提交代次。
 /// 副本代表此切点的进程丢失，原 Actor 的后续优雅关闭无法改写副本。
 pub(super) fn crash_image(root: &Path, name: &str) -> std::path::PathBuf {
     let path = root.join(name);
-    std::fs::copy(root.join("source"), &path).unwrap();
+    let source = root.join("source");
+    let before = Journal::read_latest(&source).unwrap();
+    let generation = Journal::durable_generation(&source).unwrap();
+    for suffix in ["", "-wal"] {
+        let from = source.with_extension(format!("sqlite{suffix}"));
+        if !from.exists() {
+            assert_eq!(suffix, "-wal");
+            continue;
+        }
+        let target = path.with_extension(format!("sqlite{suffix}"));
+        std::fs::copy(from, target).unwrap();
+    }
+    assert_eq!(Journal::durable_generation(&source).unwrap(), generation);
+    assert_eq!(Journal::durable_generation(&path).unwrap(), generation);
+    same(&before, Journal::read_latest(&path).unwrap());
     path
 }
 
 pub(super) fn disk(root: &Path) -> Vec<Snapshot> {
-    std::fs::read_to_string(root.join("source"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    vec![Journal::read_latest(&root.join("source")).unwrap()]
 }
 
 pub(super) async fn complete(

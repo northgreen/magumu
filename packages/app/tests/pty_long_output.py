@@ -16,6 +16,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 from fixtures.semantic_pty_support import environment
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -146,15 +148,10 @@ def main():
             output = bytearray()
 
             def snapshot():
-                """读取最后可解析Journal记录，屏幕断言不代替任务完成状态。"""
-                if not journal.exists():
+                """读取持久根，屏幕断言仍须等待真实任务完成。"""
+                if not journal.with_suffix(".sqlite").exists():
                     return {}
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except json.JSONDecodeError:
-                        pass
-                return {}
+                return read_snapshot(journal)
 
             def visible():
                 return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))

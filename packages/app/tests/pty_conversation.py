@@ -16,6 +16,8 @@ import tempfile
 import termios
 import threading
 import time
+
+from journal_snapshot import read_snapshot
 from typing import Any
 import pyte
 
@@ -258,15 +260,10 @@ def main():
             return "\n".join(rows())
 
         def snapshot():
-            """以最后可解析Journal记录观测完成状态，容忍追加中的尾部。"""
-            if not journal.exists():
+            """以真实 SQLite 持久根观测完成状态。"""
+            if not journal.with_suffix(".sqlite").exists():
                 return {}
-            for line in reversed(journal.read_bytes().splitlines()):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    pass
-            return {}
+            return read_snapshot(journal)
 
         def until(check, label, timeout=15):
             deadline = time.monotonic() + timeout

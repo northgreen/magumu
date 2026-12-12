@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "packages/app/tests"))
 
 from performance_ui_capture import Capture, JournalObserver
+from journal_snapshot import read_legacy_fixture
 
 spec = importlib.util.spec_from_file_location(
     "driver", ROOT / "run_noncargo.py")
@@ -109,17 +110,18 @@ def calibration_schema(root):
     path, output = root / "calibrate.jsonl", root / "calibration.json"
     data = encoded({"runs": {"1": {}}}) + encoded({"text": "😀" * 100})
     path.write_bytes(data)
-    calibrate_snapshot_observer(path, output, samples=2, measure_timing=False)
+    calibrate_snapshot_observer(
+        path, output, samples=2, measure_timing=False,
+        snapshot_reader=read_legacy_fixture,
+    )
     report = json.loads(output.read_text())
-    assert report["format_version"] == 2
+    assert report["format_version"] == 3
     assert report["timing_measured"] is False
-    cold = [s for s in report["samples"] if s["mode"].startswith("cold")]
-    warm = [s for s in report["samples"] if s["mode"].startswith("warm")]
-    assert len(cold) == len(warm) == 4
-    assert all(s["bytes_read"] == len(data) for s in cold)
-    assert all(s["records_parsed"] == 2 for s in cold)
-    assert all(s["bytes_read"] == 256 for s in warm)
-    assert all(s["records_parsed"] == 0 for s in warm)
+    assert len(report["samples"]) == 4
+    assert report["reader"] == "read_legacy_fixture"
+    assert all(s["parsed_runs"] == 0 for s in report["samples"])
+    assert all("bytes_read" not in s for s in report["samples"])
+    assert all("records_parsed" not in s for s in report["samples"])
     assert all("observer_wall_ns" not in s for s in report["samples"])
     original = output.read_bytes()
     try:
@@ -134,9 +136,8 @@ def calibration_schema(root):
 def journal_case(rng, root):
     path = root / "journal.jsonl"
     path.unlink(missing_ok=True)
-    terminal = Capture.__new__(Capture)
-    terminal.journal = path
-    assert terminal.snapshot() == {}
+    observer = JournalObserver(path)
+    assert observer.snapshot() == {}
     records = []
     for index in range(rng.randint(4, 15)):
         records.append({
@@ -158,30 +159,29 @@ def journal_case(rng, root):
         complete = consumed.split(b"\n")[:-1]
         if complete:
             expected = json.loads(complete[-1])
-        assert terminal.snapshot() == expected
-        observer = terminal.journal_observer
+        assert observer.snapshot() == expected
         assert observer.offset == len(consumed)
         assert observer.pending == consumed.split(b"\n")[-1]
-        assert terminal.snapshot() == expected
+        assert observer.snapshot() == expected
         reads += 1
-    assert terminal.snapshot() == records[-1]
-    assert terminal.journal_observer.record_count == len(records)
+    assert observer.snapshot() == records[-1]
+    assert observer.record_count == len(records)
     replacement = {"runs": {}, "nonce": rng.getrandbits(64)}
     # Same inode truncation, then append; old indexed entries must disappear.
     path.write_bytes(b"")
-    assert terminal.snapshot() == {}
+    assert observer.snapshot() == {}
     path.write_bytes(encoded(replacement))
-    assert terminal.snapshot() == replacement
+    assert observer.snapshot() == replacement
     # Truncate/regrow between polls, including a split UTF-8 scalar.
     large = {"text": "😀" * len(data), "runs": {}}
     path.write_bytes(encoded(large))
-    assert terminal.snapshot() == large
+    assert observer.snapshot() == large
     other = root / "replacement"
     other.write_bytes(encoded(replacement))
     other.replace(path)
-    assert terminal.snapshot() == replacement
+    assert observer.snapshot() == replacement
     path.unlink()
-    assert terminal.snapshot() == {}
+    assert observer.snapshot() == {}
     return reads, len(records)
 
 

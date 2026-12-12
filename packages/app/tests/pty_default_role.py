@@ -17,6 +17,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -72,14 +74,10 @@ class Model(BaseHTTPRequestHandler):
 
 
 def snapshot(path):
-    """忽略正在追加的末行，只消费完整检查点。"""
-    if path.exists():
-        for line in reversed(path.read_bytes().splitlines()):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                continue
-    return {}
+    """只读已发布的持久根，启动发布前等待。"""
+    if not path.with_suffix(".sqlite").exists():
+        return {}
+    return read_snapshot(path)
 
 
 def environment(root):

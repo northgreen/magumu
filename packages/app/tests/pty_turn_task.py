@@ -18,6 +18,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 
@@ -232,14 +234,9 @@ class Terminal:
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
     def snapshot(self):
-        if not self.journal.exists():
+        if not self.journal.with_suffix(".sqlite").exists():
             return {}
-        data = self.journal.read_bytes()
-        # 仅忽略尚未写完的尾行；完整损坏记录直接报错。
-        lines = data.splitlines()
-        if data and not data.endswith(b"\n"):
-            lines = lines[:-1]
-        return json.loads(lines[-1]) if lines else {}
+        return read_snapshot(self.journal)
 
     def visible(self):
         return "\n".join(

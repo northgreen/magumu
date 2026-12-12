@@ -1,54 +1,115 @@
-* 按需历史存储
+* Journal 与按需历史存储
 
-历史存储为长会话提供稳定来源目录、固定持久水位和有界正文读取。
-=magumu_session_api::history= 声明数据合同，运行控制器的受管存储组件持有
-SQLite连接；查询授权由签发调用作用域的宿主实时校验。
+Journal 将已确认的会话事实保存到 SQLite 实体库，供进程重启恢复；按需历史
+接口提供稳定来源目录、冻结读取水位和有界正文页。数据合同由
+=magumu_session_api::history= 声明，运行控制器通过 Journal 的受管所有权持有连接。
 
-** 最小读写流程
+** 从来源路径打开会话
 
-1. 宿主为消息提供持久来源身份、原文顺序、实体版本和事务身份。
-2. 存储在同一事务中写入来源目录、分块正文及提交回执。
-3. 调用方收到回执后，以该回执取得冻结读取视图。
-4. 目录页使用ordinal键集游标，正文页使用消息、分部和物理块游标续读。
-5. 每页同时受条数与字节预算约束；消费者处理后释放当前页。
+启动时继续使用原来的 Journal 来源路径，例如：
 
-接口通过 =agent.history_storage/v1= 进入原Application的core作用域。
-文件打开、SQLite操作和连接释放都交由后台任务执行。
+#+begin_src sh
+magumu --journal /path/to/journal.jsonl
+#+end_src
 
-** 身份与读取水位
+权威数据库取来源路径的 =with_extension("sqlite")=，所以上例实际读写
+=/path/to/journal.sqlite=。首次打开时，已有的旧 JSONL 会流式导入该库，
+源文件原件保留。后续启动沿用原来源路径；此时旧 JSONL 文件可以已缺失。
+来源路径旁的 =.lock= 文件承载独占文件锁，同一来源由一个进程持有。
+
+默认状态目录与 CLI 用法见[[file:../app/CONFIGURATION.org::#系统目录][配置与系统目录]]。
+临时迁移库使用 =.migrating.sqlite=；迁移清单负责识别临时库及其 sidecar。
+
+** 读取目录和正文
+
+可信宿主通过原 Application 的 core 作用域调用只读
+=agent.history_storage/v1=。一个典型读取流程如下：
+
+1. 调用 =latest(HistoryScope)=，取得当前已确认水位的 =FrozenView=。
+2. 使用该视图调用 =directory=，按 =ordinal= 顺序取得来源目录页。
+3. 选择目录中的消息身份，调用 =read= 读取 =Content= 或 =Message= 正文页。
+4. 续读时原样传回页面的 =next= 游标，并继续使用同一个冻结视图。
+5. 需要确认实体版本时调用 =version=；消费者处理完成后释放当前页。
+
+| 方法 | 输入 | 返回值 |
+|------+------|--------|
+| =latest= | =HistoryScope= | =FrozenView= |
+| =directory= | =FrozenView=、可选 =MetadataCursor=、=PageBudget= | =MetadataPage= |
+| =read= | =FrozenView=、消息身份、=BodyField=、可选 =BodyCursor=、=PageBudget= | =BodyPage= |
+| =version= | =FrozenView=、消息身份 | =u64= 实体版本 |
+
+各方法返回 =Result<值, HistoryError>=，外层沿用组件调用结果。此只读导出与
+Journal 写入共享唯一 owner 和 SQLite 连接，后台任务执行实际 I/O。
+当前入口面向 trusted host；查询 facade 的逐次实时授权（live auth）仍为 TODO。
+
+** 实体事务与持久确认
+
+Journal 在同一事务中保存新增原文的来源目录、正文分块与更改的实体，
+并更新持久根记录。相同实体内容的幂等提交保持已有 root generation。
+=CommitReceipt= 使用 =txid=、=scope= 与 =durable_waterline= 记录增量提交；
+相同事务身份与内容重试返回已有回执，内容冲突返回 =Conflict=。
+
+SQLite 使用 WAL 和 FULL 同步，禁用 mmap 并限制页缓存。提交记录与原文块
+共同提交后才确认持久化；未知提交可以按事务身份查询。Unix 上数据库及其
+sidecar 使用 =0600= 权限。普通检查点确认继续经过原 Journal 屏障。
+
+** 旧 JSONL 的导入与发布
+
+权威数据库尚未创建时，Journal 在取得来源旁路锁后创建临时
+=.migrating.sqlite=。导入器逐 token 解析旧 JSONL，将每个完整行放在独立
+事务中处理；字段、枚举与实体内容按业务类型强校验，必填字段沿用 serde
+声明的 required/default 规则。末尾未完成的残片回滚本行，已完成行继续
+作为恢复来源。完整记录的校验失败会终止迁移。
+
+导入前开启 =secure_delete=。发布前，=btw_persistence= 的持久投影删除
+临时 BTW 旁路会话，随后执行 =VACUUM=，并检查 =wal_checkpoint(TRUNCATE)=
+的返回状态。临时库关闭后重新打开，核验 root 身份、=generation=、
+=sequence= 与 =next_id=，再通过 rename 发布权威库并同步父目录。
+迁移清单用于识别和清理临时产物；整个过程保留旧来源原件。
+
+** 来源身份与冻结水位
 
 =SourceRef= 保留项目、会话、消息、分部、调用锚点和原始指纹。
-消息身份与原文顺序使用完整u64；SQLite通过固定长度大端键排序。
-实体版本、提交水位与瞬时事件序号分别表达各自含义。
+消息身份与原文顺序使用完整 u64；SQLite 通过固定长度大端键排序。
+实体版本、持久提交水位、root generation 与瞬时事件序号各有独立含义。
 
-=CommitReceipt= 绑定事务身份和所属会话。相同事务身份与内容重试返回已有
-回执，内容冲突返回 =Conflict=。=FrozenView= 固定数据库身份、会话及已确认
-提交上界；该视图负责版本一致性，实时访问授权继续归宿主。
+=FrozenView.scope= 固定项目和会话，=durable_waterline= 固定已确认的可见
+提交上界，=binding= 绑定存储签发的视图身份。调用方原样传回这些字段。
+目录游标同时绑定完整视图和 =after_ordinal=；正文游标同时绑定视图、
+消息身份、正文表示 =field= 与下一物理块编号 =next_chunk=。
+身份或视图错配返回 =InvalidCursor=，未确认的水位返回 =NotDurable=。
 
 追加后的原文在旧视图中保持原值。逻辑删除记录删除水位，旧视图仍按固定
-水位读取；新视图返回删除状态。正文修订由后续版本写入能力实现。
+水位读取，新视图返回 =SourceDeleted=；来源缺失返回 =MissingSource=。
+正文修订由后续版本写入能力实现。
 
 ** 分块与页面预算
 
-完整Message使用流式JSON编码写入物理块，content独立保存UTF-8原文。
-SQL只查询当前块范围。Content页面接缝保持完整字素；单个巨大字素可以跨
-物理块保存，消费者提供足够预算后才交付。Message页面允许JSON token跨页，
-消费者以流式解析器或导出writer处理。
+=PageBudget.items= 与 =PageBudget.bytes= 同时限制记录数与载荷字节。
+目录条目在写入时校验单项编码预算；目录页的 =bytes= 为各条元数据 JSON
+编码字节之和。正文页的 =bytes= 是原文字节，调用信封与组件值容器的容量
+由执行层单独计量。块大小、目录预算和 SQLite 页缓存由装配方提供。
 
-目录条目在写入时校验单项编码预算。返回页的bytes计量为目录条目编码之和，
-正文页的bytes为原文字节；调用信封及组件值容器的容量由执行层单独计量。
-块大小、目录预算和SQLite页缓存由装配方明确提供。
+完整 Message 使用流式 JSON 编码写入物理块，=content= 独立保存 UTF-8
+原文。SQL 只查询当前块范围。=BodyField::Content= 的返回页接缝保持完整
+Unicode 字素；单个巨大字素可以跨物理块保存，读取预算足够后才交付。
+=BodyField::Message= 允许 JSON token 跨页，消费者使用流式解析器或导出
+writer 处理。非法预算返回 =InvalidBudget=；单条元数据或单个字素超过
+预算返回 =BudgetExceeded=。
 
-** 持久确认与所有权
+存储接口使用 =BodyCursor= 按物理块续读。现有 =history.read= 工具的
+=offset= 继续按 Unicode 标量定位，具体协议见[[file:PROTOCOL.org][结构化组件协议]]。
 
-存储使用WAL和FULL同步，禁用mmap，限制页缓存。提交记录与原文块共同提交
-后才返回回执。未知提交可以按事务身份查询；调用者据确认结果恢复。
+** 所有权与当前接入状态
 
-存储owner在打开文件前登记core清理责任。正常关闭等待已接受调用结束，
-后台清理标记连接槽退役并释放连接。初始化失败同样沿已登记清理链回收。
+=Journal::open= 完成数据库和旁路锁的装配，调用方再将 Journal 交给稳定
+存储组件。只读服务作为该组件的附加导出，共用同一 owner 和连接。
+正常关闭等待已接受调用结束；组件退役后端点关闭，最后的存储引用释放连接
+及来源锁。后台任务异常返回 =WorkerFailed=；I/O、空间、只读、损坏与锁竞争
+分别保留 =Io=、=StorageFull=、=StorageReadOnly=、=StorageCorrupt= 与 =Busy=。
 
-** 接入范围
-
-此合同与存储组件为增量持久化、执行选区和展示分页提供基础能力。
-现有Journal与会话Snapshot仍由当前运行路径使用；应用启动迁移及热状态
-拆分按长期运行计划接入。原文迁移成功后方可切换持久提交源。
+当前磁盘 Journal 已使用实体库和正文分块。普通 =Journal::append= 仍接收
+完整 =Snapshot=，逐实体 diff 扫描的成本为 O(H)，H 为快照中的历史规模；
+这是当前运行路径的临时适配。启动仍恢复完整 Snapshot，执行与 UI 的分页
+消费、热状态拆分以及查询 live auth 留待后续接入，常驻状态当前继续包含
+完整会话历史。

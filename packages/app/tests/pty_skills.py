@@ -16,6 +16,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -215,14 +217,9 @@ def main():
             raise AssertionError((label, visible(), len(REQUESTS), detail))
 
         def snapshot():
-            if not journal.exists():
+            if not journal.with_suffix(".sqlite").exists():
                 return {}
-            for line in reversed(journal.read_bytes().splitlines()):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    pass
-            return {}
+            return read_snapshot(journal)
 
         def command(text, marker=None):
             os.write(master, b"\x1b")
@@ -351,7 +348,7 @@ def main():
             before = snapshot()
             assert len(before["runs"]) == 7
             assert all(not a.get("write", False) for a in before["agents"].values())
-            assert "pi-args" in journal.read_text()
+            assert "pi-args" in json.dumps(before)
             os.write(master, b"\x04")
             wait(lambda: process.poll() is not None, "shutdown")
             assert process.returncode == 0

@@ -38,10 +38,13 @@ Engine 保持单写者。耗时准备在 Actor 外进行，返回后核对 Run�
 writer消费拥有型Snapshot，受管Journal组件及cleanup沿原所有权转交，
 保持策略门面、授权及代码租约。后台事务与UI使用独立执行域。
 
-`journal/history`提供SQLite增量原文及固定水位分页基础，
-`components/history`拥有受管连接、后台I/O及最终释放责任。
-合同见`doc/dev/agent/HISTORY.org`；当前Journal迁移及热状态拆分仍沿
-长期运行计划接入，保持现有持久确认屏障。
+`journal/entities`以事务保存更改的实体，新增原文与实体根在同一事务确认。
+来源旁路锁保护旧JSONL的流式迁移；临时库校验及发布完成后保留来源原件。
+`journal/history`提供固定水位的来源目录和正文分页，`components/history`
+作为Journal组件的只读附加导出，共用稳定owner、连接及后台I/O。
+合同见`doc/dev/agent/HISTORY.org`。当前检查点仍接收完整Snapshot并逐实体
+比较，启动恢复、执行和UI继续使用全集适配；这些入口沿长期运行计划迁移，
+每个阶段都保留现有持久确认屏障。
 
 工具单项返回观测冻结`finished_ms`并展示`awaiting_batch`，完整批次
 排空后的事实继续拥有输出、错误与终态。资源确认期间展示

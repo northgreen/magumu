@@ -15,6 +15,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 ROOT = Path(__file__).resolve().parents[3]
 COMMON = Path(subprocess.check_output([
     "git", "-C", str(ROOT), "rev-parse",
@@ -148,15 +150,10 @@ def main(mode="manual"):
         output = bytearray()
 
         def snapshot():
-            """读取末条可解析Journal记录，不要求正在追加的尾部完整。"""
-            if not journal.exists():
+            """从单个只读事务观测最新持久状态。"""
+            if not journal.with_suffix(".sqlite").exists():
                 return {}
-            for line in reversed(journal.read_bytes().splitlines()):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    pass
-            return {}
+            return read_snapshot(journal)
 
         def until(check):
             """在8秒预算内持续抽取真实PTY，失败保留末段输出。"""

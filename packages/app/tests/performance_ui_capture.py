@@ -16,6 +16,8 @@ import uuid
 import re
 import hashlib
 
+from journal_snapshot import read_snapshot
+
 import pyte
 
 
@@ -48,15 +50,10 @@ def verify_frozen_binary(binary):
 
 
 class JournalObserver:
-    """Incremental complete JSONL snapshots with ID-keyed collections.
+    """仅供合成旧 JSONL 夹具的增量观察器。
 
-    Each record replaces the snapshot, preserving deletions and old runs.
-    Pending bytes are decoded only once a complete UTF-8 line arrives.
-
-run-controller/src/journal.rs appends, trims torn tails during recovery, and
-    atomically replaces checkpoints. Head/tail anchors also detect known
-    edge rewrites. Arbitrary same-inode middle rewrites with unchanged
-    anchors exceed this contract and cannot be fully detected in O(delta).
+    逐行替换快照并保留删除语义；半行在换行后解析。生产 SQLite
+    持久根探针使用共享 read_snapshot，此类保留旧夹具回归用途。
     """
 
     def __init__(self, path):
@@ -555,9 +552,9 @@ class Capture:
         return current["draft"] == expected
 
     def snapshot(self):
-        if not hasattr(self, "journal_observer"):
-            self.journal_observer = JournalObserver(self.journal)
-        return self.journal_observer.snapshot()
+        if not self.journal.with_suffix(".sqlite").exists():
+            return {}
+        return read_snapshot(self.journal)
 
     def stages(self):
         if not self.log.exists():

@@ -6,17 +6,15 @@ import http.server
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import subprocess
 import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 BINARY = Path(os.environ.get(
-    "MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
+    "MAGUMU_BIN", TARGET / "debug/magumu"
 ))
 REQUESTS = []
 STATUS = 200
@@ -61,6 +59,7 @@ def main():
                 "HOME": temp,
                 "XDG_CONFIG_HOME": str(root / "global"),
                 "XDG_STATE_HOME": str(root / "state"),
+                "XDG_CACHE_HOME": str(root / "cache"),
             }
             environment.pop("MAGUMU_CONFIG", None)
             source = root / "pi.json"
@@ -160,12 +159,12 @@ def main():
             run(config, "zeta/org/remote/first", journal=journal)
             run(config, "alpha/second", journal=journal)
             assert REQUESTS[-1]["model"] == "org/remote/first"
-            old = json.loads(journal.read_text().splitlines()[-1])
+            old = read_snapshot(journal)
             restored = copy.deepcopy(config)
             restored["providers"] = [second]
             run(restored, journal=journal)
             assert REQUESTS[-1]["model"] == "remote-second"
-            new = json.loads(journal.read_text().splitlines()[-1])
+            new = read_snapshot(journal)
             for run_id, record in old["runs"].items():
                 assert new["runs"][run_id]["requests"] == record["requests"]
             assert any("缺失" in notice for notice in new["notices"])

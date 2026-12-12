@@ -277,11 +277,9 @@ async fn queued_questions_share_history_and_close_drains_before_recreation() {
 }
 
 fn assert_private(path: &std::path::Path) {
-    let bytes = std::fs::read_to_string(path).unwrap();
+    let state = Journal::read_latest(path).unwrap();
+    let bytes = serde_json::to_value(&state).unwrap().to_string();
     assert!(!bytes.contains("exact question"));
     assert!(!bytes.contains("branch answer"));
-    for line in bytes.lines() {
-        let state: Snapshot = serde_json::from_str(line).unwrap();
-        assert!(state.subagents.values().all(|domain| !domain.read_only));
-    }
+    assert!(state.subagents.values().all(|domain| !domain.read_only));
 }

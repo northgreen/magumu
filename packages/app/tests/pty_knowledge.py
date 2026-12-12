@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import pty
 import select
 import signal
@@ -264,15 +265,8 @@ def main():
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
                     pump()
-                    records = journal.read_bytes().splitlines()
-                    latest = None
-                    for record in reversed(records):
-                        try:
-                            latest = json.loads(record)
-                            break
-                        except (json.JSONDecodeError, UnicodeDecodeError):
-                            continue
-                    if latest is not None and len(latest["agents"]) == 2:
+                    latest = read_snapshot(journal)
+                    if len(latest["agents"]) == 2:
                         sessions = {
                             agent["session"] for agent in latest["agents"].values()
                         }
@@ -296,8 +290,7 @@ def main():
                 )
                 until("PTY_SHARED_FACT_DENIED")
                 # 正反路径都验证；新reader不能借事实来源打开writer原文。
-                records = journal.read_bytes().split(b"\n")[:-1]
-                latest = json.loads(records[-1])
+                latest = read_snapshot(journal)
                 denied = [
                     tool for tool in latest["tools"] if tool["name"] == "ctx_expand"
                 ]

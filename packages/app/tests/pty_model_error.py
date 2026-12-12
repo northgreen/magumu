@@ -16,6 +16,8 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 ROOT = Path(__file__).resolve().parents[3]
 COMMON = Path(
     subprocess.check_output(
@@ -189,14 +191,9 @@ def main(truncated=False):
             screen_stream = pyte.ByteStream(screen)
 
             def snapshot():
-                if not journal.exists():
+                if not journal.with_suffix(".sqlite").exists():
                     return {}
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except json.JSONDecodeError:
-                        pass
-                return {}
+                return read_snapshot(journal)
 
             def visible():
                 # 宽字增量覆盖可能保留空stub；按实际VT单元格投影，避免索引空串。

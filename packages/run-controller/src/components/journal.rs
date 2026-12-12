@@ -36,15 +36,22 @@ struct JournalState {
     version: String,
     sequence: u64,
 }
-struct Storage {
-    journal: Journal,
+pub(super) struct Storage {
+    pub(super) journal: Journal,
     sequence: u64,
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Journal组件调用失败：{error}"))
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![storage_contract()],initialize=initialize_storage,exports=export_storage)]
+#[component(
+    contracts = vec![
+        storage_contract(),
+        magumu_session_api::components::history::contract(),
+    ],
+    initialize = initialize_storage,
+    exports = export_storage
+)]
 struct JournalService {
     #[input]
     journal: Arc<Mutex<Storage>>,
@@ -105,11 +112,19 @@ fn export_storage(
     owner: GuestContext,
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<composition_compat::Object>> {
-    Ok(vec![instance.export_owned(
+    let history = super::history::export(
+        instance.journal.clone(),
+        owner.clone(),
         &executor,
-        owner.core_owner(),
-        storage_contract().interface,
-    )?])
+    )?;
+    Ok(vec![
+        instance.export_owned(
+            &executor,
+            owner.core_owner(),
+            storage_contract().interface,
+        )?,
+        history,
+    ])
 }
 pub(crate) async fn install(
     application: &Application,
@@ -408,6 +423,8 @@ mod tests {
                     let directory = tempfile::tempdir().unwrap();
                     let path = directory.path().join("not-replayed.jsonl");
                     let (storage, snapshot) = Journal::open(&path).unwrap();
+                    let generation =
+                        Journal::durable_generation(&path).unwrap();
                     let journal = install(&application, storage).await.unwrap();
                     let append =
                         tokio::task::spawn_local(async move { journal.append(&snapshot).await });
@@ -433,7 +450,11 @@ mod tests {
                         assert_eq!(result, Err(Error::Io("write failed".into())));
                     }
                     assert_eq!(calls.get(), 1);
-                    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+                    assert_eq!(
+                        Journal::durable_generation(&path).unwrap(),
+                        generation,
+                    );
+                    assert_eq!(Journal::read_latest(&path).unwrap().sequence, 0);
 
                     // 回收：失败没有留下在途调用或锁。
                     application.shutdown().await.unwrap();
@@ -455,6 +476,7 @@ mod tests {
                 let path = directory.path().join("checkpoint.jsonl");
                 let (storage, mut snapshot) = Journal::open(&path).unwrap();
                 snapshot.sequence = 1;
+                let generation = Journal::durable_generation(&path).unwrap();
                 let journal = install(&application, storage).await.unwrap();
                 let owner = application
                     .scope_root("checkpoint.owner", vec![STORAGE.into()])
@@ -513,15 +535,13 @@ mod tests {
                 .await
                 .unwrap();
 
-                // 断言：一次初始恢复记录加一次真实写入，未吞错误或重放append。
+                // 断言：真实提交仅增加一次持久代次，保留原序号。
                 drop(owner);
-                let bytes = std::fs::read_to_string(&path).unwrap();
-                let records: Vec<Snapshot> = bytes
-                    .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect();
-                assert_eq!(records.len(), 2);
-                assert_eq!(records[1].sequence, 1);
+                assert_eq!(
+                    Journal::durable_generation(&path).unwrap(),
+                    generation + 1,
+                );
+                assert_eq!(Journal::read_latest(&path).unwrap().sequence, 1);
                 assert_eq!(application.executor().live_endpoints(), 0);
                 let (journal, recovered) = Journal::open(&path).unwrap();
                 assert_eq!(recovered.sequence, 1);

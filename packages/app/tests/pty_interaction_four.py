@@ -17,6 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from journal_snapshot import read_snapshot
 
 import pyte
 
@@ -419,25 +420,20 @@ else: path.write_text("edited 中文")
 
             def preset_completed():
                 path = root / "journal.jsonl"
-                if not path.exists():
+                if not path.with_suffix(".sqlite").exists():
                     return False
-                for line in reversed(path.read_bytes().splitlines()):
-                    try:
-                        snapshot = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    runs = list(snapshot.get("runs", {}).values())
-                    if not runs or runs[0]["state"] != "Completed":
-                        return False
-                    assert len(runs) == 1, snapshot
-                    assert not snapshot["tasks"], snapshot
-                    turns = list(snapshot["turns"].values())
-                    assert len(turns) == 1, snapshot
-                    assert runs[0]["subject"] == {
-                        "ConversationTurn": turns[0]["id"]
-                    }, snapshot
-                    return True
-                return False
+                snapshot = read_snapshot(path)
+                runs = list(snapshot.get("runs", {}).values())
+                if not runs or runs[0]["state"] != "Completed":
+                    return False
+                assert len(runs) == 1, snapshot
+                assert not snapshot["tasks"], snapshot
+                turns = list(snapshot["turns"].values())
+                assert len(turns) == 1, snapshot
+                assert runs[0]["subject"] == {
+                    "ConversationTurn": turns[0]["id"]
+                }, snapshot
+                return True
 
             until(preset_completed, "preset ordinary turn completed")
             messages = requests[0]["messages"]

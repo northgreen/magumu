@@ -3,7 +3,6 @@
 
 import errno
 import fcntl
-import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -17,6 +16,8 @@ import tempfile
 import termios
 import threading
 import time
+
+from journal_snapshot import durable_generation
 
 import pyte
 
@@ -149,7 +150,7 @@ class Terminal:
         os.write(self.master, text.encode())
 
     def digest(self):
-        return hashlib.sha256(self.journal.read_bytes()).hexdigest()
+        return durable_generation(self.journal)
 
     def close(self):
         try:

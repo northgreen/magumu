@@ -10,7 +10,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from contextlib import nullcontext
 from types import SimpleNamespace
-from performance_chain import Chain, create_terminal, run_scenario
+from performance_chain import (
+    CapturingJournalObserver, Chain, create_terminal, run_scenario,
+)
 
 
 class ChainObserverTest(unittest.TestCase):
@@ -21,6 +23,16 @@ class ChainObserverTest(unittest.TestCase):
         with patch("presentation_terminal.Terminal.__init__", lambda *a: None):
             self.terminal = create_terminal(self.root, {})
         self.terminal.journal = self.root / "journal"
+        self.terminal.journal_observer = CapturingJournalObserver(
+            self.terminal.journal
+        )
+        # 合成 JSONL 明确装配旧夹具观察器，真实 Terminal 读取 SQLite。
+        legacy = patch(
+            "presentation_terminal.Terminal.snapshot",
+            lambda terminal: terminal.journal_observer.snapshot(),
+        )
+        legacy.start()
+        self.addCleanup(legacy.stop)
         self.terminal.track_fs_read = True
 
     def test_input_trace_is_opt_in_and_keeps_observed_identity(self):

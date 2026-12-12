@@ -20,14 +20,12 @@ import tempfile
 import termios
 import time
 from model_fixture import scripted_model
+from journal_snapshot import read_snapshot
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 BINARY = Path(os.environ.get(
-    "MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
+    "MAGUMU_BIN", TARGET / "debug/magumu"
 ))
 
 
@@ -160,16 +158,10 @@ def run(panic=False):
                         raise
 
         def snapshot():
-            """使用最后可解析Journal记录，跳过并发追加中的不完整尾部。"""
-            if not journal.exists():
+            """使用单个只读事务观测真实持久根。"""
+            if not journal.with_suffix(".sqlite").exists():
                 return {}
-            lines = journal.read_bytes().splitlines()
-            for line in reversed(lines):
-                try:
-                    return json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-            return {}
+            return read_snapshot(journal)
 
         def until(predicate, label, timeout=8):
             """只等待实际条件，子进程退出或超时立即报告观测输出。"""

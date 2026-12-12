@@ -381,7 +381,7 @@ async fn check_live_journal() {
         .await
         .unwrap();
     let held = caller.require("agent.journal/v2").await.unwrap();
-    let bytes = std::fs::read(&path).unwrap();
+    let generation = Journal::durable_generation(&path).unwrap();
     issuer.revoke(grant.id).unwrap();
     assert!(matches!(
         held.invoke(
@@ -392,7 +392,7 @@ async fn check_live_journal() {
         .await,
         Err(composition_compat::Error::CapabilityRevoked)
     ));
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(Journal::durable_generation(&path).unwrap(), generation);
     drop(held);
     caller.close().await.unwrap();
     drop(graph);
@@ -449,8 +449,7 @@ async fn create_journal_agent(
 fn last_journal_snapshot(
     path: &std::path::Path,
 ) -> magumu_run_controller::Snapshot {
-    let text = std::fs::read_to_string(path).unwrap();
-    serde_json::from_str(text.lines().last().unwrap()).unwrap()
+    magumu_run_controller::Journal::read_latest(path).unwrap()
 }
 
 #[tokio::test]
@@ -509,8 +508,9 @@ async fn check_gated_journal(fail_import: bool) {
         magumu_run_controller::Journal::open(&path).unwrap();
     // open直接写入恢复快照，不经过随后安装的策略append。
     let initial_sequence = snapshot.sequence;
-    let initial_text = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(initial_text.lines().count(), 1);
+    let initial_generation =
+        magumu_run_controller::Journal::durable_generation(&path).unwrap();
+    assert_eq!(initial_generation, 1);
     assert_eq!(last_journal_snapshot(&path).sequence, initial_sequence);
     let client = magumu_run_controller::start_in_application(
         app.clone(),
@@ -529,7 +529,8 @@ async fn check_gated_journal(fail_import: bool) {
     let baseline =
         create_journal_agent(&client, directory.path(), "baseline").await;
     let before = client.snapshot().await.unwrap();
-    let bytes = std::fs::read(&path).unwrap();
+    let baseline_generation =
+        magumu_run_controller::Journal::durable_generation(&path).unwrap();
     let old = app.provider("agent.journal/v2").await.unwrap();
     let engine = app.provider("agent.coordinator_engine/v5").await.unwrap();
     let storage = app.provider("agent.journal_storage/v2").await.unwrap();
@@ -575,7 +576,10 @@ async fn check_gated_journal(fail_import: bool) {
     assert!(!first.is_finished(), "落盘前不能确认Actor命令");
     assert!(!replacing.is_finished(), "drain不能越过在途append");
     assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        magumu_run_controller::Journal::durable_generation(&path).unwrap(),
+        baseline_generation
+    );
     let observation = gate.observation().await.unwrap();
     assert!(observation.exported.is_empty());
     assert!(observation.imported.is_empty());
@@ -584,12 +588,19 @@ async fn check_gated_journal(fail_import: bool) {
     let second = spawn_journal_agent(&client, directory.path(), "queued");
     let queued = wait_journal_agent(&client, "queued").await;
     assert!(!second.is_finished());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        magumu_run_controller::Journal::durable_generation(&path).unwrap(),
+        baseline_generation
+    );
     gate.release().await.unwrap();
     assert_eq!(gate.importing().await.unwrap(), sequence);
     let first = first.await.unwrap();
     let persisted = last_journal_snapshot(&path);
     assert_eq!(persisted.sequence, sequence);
+    assert_eq!(
+        magumu_run_controller::Journal::durable_generation(&path).unwrap(),
+        baseline_generation + 1
+    );
     assert!(persisted.agents.contains_key(&first));
     assert!(!persisted.agents.contains_key(&queued));
 
@@ -635,7 +646,7 @@ async fn check_gated_journal(fail_import: bool) {
         storage
     );
 
-    // 新命令必须经过当前策略；状态、严格递增序号和真实JSONL一并核对。
+    // 新命令必须经过当前策略；状态、严格递增序号和持久代次一并核对。
     let after =
         create_journal_agent(&client, directory.path(), "after-gate").await;
     let state = client.snapshot().await.unwrap();
@@ -660,22 +671,11 @@ async fn check_gated_journal(fail_import: bool) {
     } else {
         assert!(observation.policy.contains(&state.sequence));
     }
-    let text = std::fs::read_to_string(&path).unwrap();
-    let disk_sequences = text
-        .lines()
-        .map(|line| {
-            serde_json::from_str::<magumu_run_controller::Snapshot>(line)
-                .unwrap()
-                .sequence
-        })
-        .collect::<Vec<_>>();
-    assert!(disk_sequences.windows(2).all(|pair| pair[0] < pair[1]));
     assert_eq!(
-        disk_sequences,
-        std::iter::once(initial_sequence)
-            .chain(observation.completed.iter().copied())
-            .collect::<Vec<_>>(),
-        "恢复快照之后每次策略append恰好写入一次"
+        magumu_run_controller::Journal::durable_generation(&path).unwrap(),
+        initial_generation
+            + u64::try_from(observation.completed.len()).unwrap(),
+        "恢复持久根之后每次策略append恰好提交一次"
     );
 
     // 回收：既检查Actor最终落盘，也确认独占锁和所有受管端点释放。

@@ -54,11 +54,7 @@ impl Model for InterruptedRequest {
                 return emit(&events, ModelEvent::Finished).await;
             }
             // 在下一请求入口读取已写盘事实，核对持久确认先于准入。
-            let contents = std::fs::read_to_string(path)?;
-            let last = contents.lines().last().ok_or_else(|| {
-                Error::Protocol("续请求入口缺少 Journal 检查点".into())
-            })?;
-            *checkpoint.borrow_mut() = Some(serde_json::from_str(last)?);
+            *checkpoint.borrow_mut() = Some(Journal::read_latest(&path)?);
             emit(&events, ModelEvent::Text(completion)).await?;
             emit(&events, ModelEvent::Finished).await
         })

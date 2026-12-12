@@ -17,6 +17,8 @@ import tempfile
 import termios
 import threading
 import time
+
+from journal_snapshot import read_snapshot
 import zlib
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -220,14 +222,10 @@ class Terminal:
 
 
 def snapshot(path):
-    """只读取已完成JSONL记录"""
-    if path.exists():
-        for line in reversed(path.read_bytes().splitlines()):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                pass
-    return {}
+    """只读已发布的 SQLite 持久根。"""
+    if not path.with_suffix(".sqlite").exists():
+        return {}
+    return read_snapshot(path)
 
 
 def main():
@@ -374,7 +372,7 @@ def main():
                 for message in session["messages"]
                 if message["role"] == "user"
             )
-            assert "base64" not in journal.read_text()
+                assert "base64" not in json.dumps(saved)
             if Model.read_image:
                 refs = [part["image"] for session in saved["sessions"].values()
                     for message in session["messages"]

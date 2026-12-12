@@ -15,11 +15,10 @@ import termios
 import threading
 import time
 
+from journal_snapshot import read_snapshot
+
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse",
-    "--path-format=absolute", "--git-common-dir",
-], text=True).strip())
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 REQUESTS = []
 MODEL_WAITING = threading.Event()
 
@@ -97,7 +96,7 @@ def main():
         }
         process = subprocess.Popen([
             os.environ.get(
-                "MAGUMU_BIN", str(COMMON.parent / "target/debug/magumu")
+                "MAGUMU_BIN", str(TARGET / "debug/magumu")
             ),
             "--restrict-project",
             "--workspace", directory, "--journal", str(journal),
@@ -107,13 +106,9 @@ def main():
         output = bytearray()
 
         def snapshot():
-            if journal.exists():
-                for line in reversed(journal.read_bytes().splitlines()):
-                    try:
-                        return json.loads(line)
-                    except json.JSONDecodeError:
-                        pass
-            return {}
+            if not journal.with_suffix(".sqlite").exists():
+                return {}
+            return read_snapshot(journal)
 
         def until(check, seconds=15):
             deadline = time.monotonic() + seconds
@@ -182,7 +177,31 @@ def main():
             process.wait(timeout=10)
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
-            print("PTY PASS: ordered interjection, clear/cache, model Esc, modal/approval drain")
+            requests_before = len(REQUESTS)
+            state_before = snapshot()
+            output.clear()
+            process = subprocess.Popen(
+                process.args, stdin=slave, stdout=slave, stderr=slave,
+                preexec_fn=setup, env=environment,
+            )
+            until(lambda: b"MAGUMU" in output)
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.02)
+                if ready:
+                    output.extend(os.read(master, 65536))
+                assert process.poll() is None, output[-3000:]
+                assert len(REQUESTS) == requests_before, "restart issued HTTP"
+            assert idle(), "restart resumed cancelled work"
+            assert snapshot()["runs"] == state_before["runs"]
+            os.write(master, b"\x04")
+            process.wait(timeout=10)
+            assert process.returncode == 0
+            assert termios.tcgetattr(slave) == original
+            print(
+                "PTY PASS: ordered interjection, clear/cache, model Esc, "
+                "modal/approval drain, restart quiet (1s, zero HTTP)"
+            )
         finally:
             if process.poll() is None:
                 process.kill()

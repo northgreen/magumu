@@ -1,0 +1,264 @@
+//! 实体 Journal 的持久确认与运行恢复回归。
+use super::*;
+use magumu_tasks::TaskBudgetExt;
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+
+    #[test]
+    fn unfinished_tools_recover_without_losing_actual_return_time(
+        state in prop::sample::select(vec![
+            "running", "awaiting_approval", "awaiting_resource",
+            "awaiting_batch",
+        ]),
+        finished_ms in prop::option::of(1u64..1_000_000),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+        snapshot.tools.push(crate::ToolExecution {
+            tool_session: None, tool_generation: 0, approval: None,
+            id: "returned".into(), run: 1, agent: 1,
+            name: "test.batch".into(), arguments: serde_json::json!({}),
+            state: state.into(), output: None, error: None,
+            progress: String::new(), started_ms: 1, finished_ms,
+        });
+        journal.append(&snapshot).unwrap();
+        let durable = Journal::read_latest(&path).unwrap();
+        prop_assert_eq!(durable.tools[0].state.as_str(), state);
+        prop_assert_eq!(durable.tools[0].finished_ms, finished_ms);
+        drop(journal);
+        let (_, restored) = Journal::open(&path).unwrap();
+        let tool = &restored.tools[0];
+        prop_assert_eq!(tool.state.as_str(), "interrupted");
+        prop_assert!(tool.finished_ms.is_some());
+        if let Some(actual) = finished_ms {
+            prop_assert_eq!(tool.finished_ms, Some(actual));
+        }
+        prop_assert_eq!(&tool.output, &None);
+        prop_assert_eq!(&tool.error, &None);
+    }
+
+    #[test]
+    fn changed_roots_are_durable_and_identical_appends_keep_generation(
+        content in "[a-z\"\\\\\n中]{0,128}",
+        sequence in 1u64..1000,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+        let generation = Journal::durable_generation(&path).unwrap();
+        snapshot.sequence = sequence;
+        snapshot.notices.push(content);
+        journal.append(&snapshot).unwrap();
+        let written = Journal::durable_generation(&path).unwrap();
+        prop_assert!(written > generation);
+        let saved = Journal::read_latest(&path).unwrap();
+        prop_assert_eq!(saved.sequence, sequence);
+        prop_assert_eq!(&saved.notices, &snapshot.notices);
+        journal.append(&snapshot).unwrap();
+        prop_assert_eq!(Journal::durable_generation(&path).unwrap(), written);
+        prop_assert!(!path.exists());
+        drop(journal);
+        let (_, restored) = Journal::open(&path).unwrap();
+        prop_assert_eq!(restored.notices, snapshot.notices);
+        prop_assert_eq!(Journal::durable_generation(&path).unwrap(), written);
+    }
+
+    #[test]
+    fn recovery_preserves_original_messages_and_task_budget(
+        content in "[a-z\"\\\\\n中]{0,128}",
+        state in prop::sample::select(vec![
+            crate::TaskState::Queued, crate::TaskState::Blocked,
+            crate::TaskState::Running, crate::TaskState::AwaitingInput,
+            crate::TaskState::Pausing, crate::TaskState::Cancelling,
+        ]),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+        add_task(&mut snapshot, &content, state.clone());
+        journal.append(&snapshot).unwrap();
+        let durable = Journal::read_latest(&path).unwrap();
+        prop_assert_eq!(&durable.tasks[&2].state, &state);
+        drop(journal);
+        let (_, restored) = Journal::open(&path).unwrap();
+        let expected = if matches!(
+            state, crate::TaskState::Queued | crate::TaskState::Blocked,
+        ) {
+            crate::TaskState::Paused
+        } else {
+            crate::TaskState::Interrupted
+        };
+        prop_assert_eq!(&restored.tasks[&2].state, &expected);
+        prop_assert_eq!(restored.tasks[&2].revision, 1);
+        prop_assert_eq!(restored.sessions[&1].messages[0].content.as_str(),
+            content.as_str());
+        prop_assert_eq!(restored.tasks[&2].budget.max_model_requests, Some(32));
+        prop_assert_eq!(restored.tasks[&2].budget.max_input_tokens, None);
+        prop_assert_eq!(restored.tasks[&2].budget.max_output_tokens, None);
+        prop_assert_eq!(restored.tasks[&2].budget.max_tool_calls, None);
+    }
+}
+
+fn add_task(snapshot: &mut Snapshot, text: &str, state: crate::TaskState) {
+    snapshot.sessions.insert(
+        1,
+        crate::Session {
+            id: 1,
+            recovery: Default::default(),
+            messages: vec![crate::Message::text("user", text)],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+        },
+    );
+    snapshot.tasks.insert(
+        2,
+        crate::Task {
+            budget: crate::TaskBudget::default().freeze(Some(32)).unwrap(),
+            usage: crate::TaskUsage::default(),
+            completion: None,
+            acceptance: String::new(),
+            parent: None,
+            dependencies: vec![],
+            execution: crate::Execution {
+                blocks: vec![],
+                id: 2,
+                title: "restored".into(),
+                assigned: None,
+                state,
+                revision: 0,
+                lease: 0,
+                attempts: vec![],
+                result: None,
+                error: None,
+                authority: None,
+                ceiling: None,
+                handoff_ceilings: Default::default(),
+            },
+        },
+    );
+}
+
+#[test]
+fn legacy_task_with_omitted_budget_keeps_messages_and_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let mut snapshot = Snapshot::default();
+    add_task(
+        &mut snapshot,
+        "never lose this constraint",
+        crate::TaskState::Queued,
+    );
+    let mut value = serde_json::to_value(&snapshot).unwrap();
+    value["tasks"]["2"]
+        .as_object_mut()
+        .unwrap()
+        .remove("budget");
+    let bytes = format!("{value}\n").into_bytes();
+    std::fs::write(&path, &bytes).unwrap();
+    let (_, restored) = Journal::open(&path).unwrap();
+    assert_eq!(restored.tasks[&2].state, crate::TaskState::Paused);
+    assert_eq!(restored.tasks[&2].budget.max_model_requests, None);
+    assert_eq!(restored.tasks[&2].budget.max_input_tokens, None);
+    assert_eq!(restored.tasks[&2].budget.max_output_tokens, None);
+    assert_eq!(restored.tasks[&2].budget.max_tool_calls, None);
+    assert_eq!(
+        restored.sessions[&1].messages[0].content,
+        "never lose this constraint"
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn memory_has_no_disk_resources() {
+    let mut journal = Journal::memory();
+    assert_eq!(journal.path(), None);
+    assert!(journal.database.is_none());
+    assert!(journal._lock.is_none());
+    journal.append(&Snapshot::default()).unwrap();
+}
+
+#[test]
+fn source_lock_is_exclusive_and_released_with_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let (journal, _) = Journal::open(&path).unwrap();
+    assert_eq!(journal.path(), Some(path.as_path()));
+    assert!(matches!(Journal::open(&path), Err(crate::Error::Io(_))));
+    drop(journal);
+    assert!(Journal::open(&path).is_ok());
+}
+
+#[test]
+fn failed_entity_commit_rolls_back_and_can_be_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+    let generation = Journal::durable_generation(&path).unwrap();
+    journal
+        .database
+        .as_ref()
+        .unwrap()
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER reject_root BEFORE UPDATE ON entity_head
+         BEGIN SELECT RAISE(ABORT,'injected checkpoint failure'); END;",
+        )
+        .unwrap();
+    snapshot.sequence = 1;
+    snapshot.notices.push("pending".into());
+    assert!(matches!(
+        journal.append(&snapshot),
+        Err(crate::Error::Io(_))
+    ));
+    assert_eq!(Journal::durable_generation(&path).unwrap(), generation);
+    assert!(Journal::read_latest(&path).unwrap().notices.is_empty());
+    journal
+        .database
+        .as_ref()
+        .unwrap()
+        .connection()
+        .execute_batch("DROP TRIGGER reject_root")
+        .unwrap();
+    journal.append(&snapshot).unwrap();
+    assert_eq!(
+        Journal::read_latest(&path).unwrap().notices,
+        snapshot.notices
+    );
+}
+
+#[test]
+fn published_empty_or_incomplete_database_is_rejected_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let database = path.with_extension("sqlite");
+    std::fs::write(&database, []).unwrap();
+    assert!(matches!(Journal::open(&path), Err(crate::Error::Io(_))));
+    assert_eq!(std::fs::metadata(&database).unwrap().len(), 0);
+    std::fs::remove_file(&database).unwrap();
+    let (entity, _) = EntityJournal::open(&database).unwrap();
+    drop(entity);
+    let before = std::fs::read(&database).unwrap();
+    assert!(matches!(Journal::open(&path), Err(crate::Error::Io(_))));
+    assert_eq!(std::fs::read(&database).unwrap(), before);
+}
+
+#[test]
+fn failed_legacy_fixture_flush_is_reported() {
+    struct FailsFlush;
+    impl std::io::Write for FailsFlush {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("flush failed"))
+        }
+    }
+    assert!(matches!(
+        write_snapshot(FailsFlush, &Snapshot::default()),
+        Err(crate::Error::Io(_)),
+    ));
+}

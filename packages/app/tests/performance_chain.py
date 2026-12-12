@@ -7,6 +7,7 @@ import os
 import re
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -157,7 +158,7 @@ def configuration(provider, scenario, rounds, timeout):
 
 
 class CapturingJournalObserver(JournalObserver):
-    """解析失败时保留同一读取现场，正常路径沿用原增量算法。"""
+    """合成旧 JSONL 夹具的失败现场，供观察器回归显式装配。"""
 
     def consume(self, chunk):
         pending, count = self.pending, self.record_count
@@ -210,7 +211,7 @@ def create_terminal(root, config):
 
     class AuditTerminal(Terminal):
         def __init__(self, *args, **kwargs):
-            # Provider后台线程与PTY控制线程共用增量偏移及半行缓存。
+            # Provider后台线程与PTY控制线程串行观测持久状态。
             self.journal_lock = threading.Lock()
             super().__init__(*args, **kwargs)
 
@@ -219,20 +220,13 @@ def create_terminal(root, config):
                 return self._snapshot_locked()
 
         def _snapshot_locked(self):
-            if not hasattr(self, "journal_observer"):
-                self.journal_observer = CapturingJournalObserver(self.journal)
             try:
-                snapshot = self.journal_observer.snapshot()
-            except ValueError:
-                observer = self.journal_observer
+                snapshot = super().snapshot()
+            except (ValueError, sqlite3.Error) as error:
                 write_json(
                     root / "observer-failure.json",
-                    getattr(observer, "failure_detail", {}),
+                    {"type": type(error).__name__, "message": str(error)},
                 )
-                if hasattr(observer, "invalid_record"):
-                    (root / "observer-invalid-record.bin").write_bytes(
-                        observer.invalid_record
-                    )
                 raise
             if getattr(self, "track_fs_read", False):
                 observations = getattr(self, "tool_state_observations", [])

@@ -81,13 +81,25 @@ fn validate_schema(connection: &Connection) -> HistoryResult<()> {
     // 自动索引名称、SQL 空白和引号格式均由引擎自行解释。
     let expected = Connection::open_in_memory().map_err(sql_error)?;
     create(&expected)?;
-    for table in [
-        "history_identity",
-        "commits",
-        "messages",
-        "tombstones",
-        "chunks",
-    ] {
+    validate_tables(
+        connection,
+        &expected,
+        &[
+            "history_identity",
+            "commits",
+            "messages",
+            "tombstones",
+            "chunks",
+        ],
+    )
+}
+
+pub(in crate::journal) fn validate_tables(
+    connection: &Connection,
+    expected: &Connection,
+    tables: &[&str],
+) -> HistoryResult<()> {
+    for &table in tables {
         let is_table: bool = connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema
@@ -97,9 +109,11 @@ fn validate_schema(connection: &Connection) -> HistoryResult<()> {
             )
             .map_err(sql_error)?;
         if !is_table
-            || columns(connection, table)? != columns(&expected, table)?
-            || collations(connection, table)? != collations(&expected, table)?
-            || unique_keys(connection, table)? != unique_keys(&expected, table)?
+            || columns(connection, table)? != columns(expected, table)?
+            || collations(connection, table)? != collations(expected, table)?
+            || unique_keys(connection, table)? != unique_keys(expected, table)?
+            || foreign_keys(connection, table)?
+                != foreign_keys(expected, table)?
         {
             return Err(HistoryError::StorageCorrupt);
         }
@@ -108,6 +122,40 @@ fn validate_schema(connection: &Connection) -> HistoryResult<()> {
 }
 
 type Column = (String, String, i64, i64, i64);
+
+type ForeignColumn =
+    (i64, String, String, Option<String>, String, String, String);
+
+fn foreign_keys(
+    connection: &Connection,
+    table: &str,
+) -> HistoryResult<Vec<Vec<ForeignColumn>>> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id,seq,substr(\"table\",1,128),substr(\"from\",1,128),
+         substr(\"to\",1,128),on_update,on_delete,\"match\"
+         FROM pragma_foreign_key_list(?1) ORDER BY id,seq LIMIT 65",
+        )
+        .map_err(sql_error)?;
+    let mut rows = statement.query([table]).map_err(sql_error)?;
+    let mut groups = std::collections::BTreeMap::<i64, Vec<_>>::new();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let id: i64 = row.get(0).map_err(sql_error)?;
+        groups.entry(id).or_default().push((
+            row.get(1).map_err(sql_error)?,
+            row.get(2).map_err(sql_error)?,
+            row.get(3).map_err(sql_error)?,
+            row.get(4).map_err(sql_error)?,
+            row.get(5).map_err(sql_error)?,
+            row.get(6).map_err(sql_error)?,
+            row.get(7).map_err(sql_error)?,
+        ));
+    }
+    // 外键声明顺序可变化，复合键内部列顺序与级联动作保持一致。
+    let mut result: Vec<_> = groups.into_values().collect();
+    result.sort();
+    Ok(result)
+}
 
 fn collations(
     connection: &Connection,

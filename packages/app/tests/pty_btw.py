@@ -7,6 +7,7 @@ import os
 import select
 import socket
 from pathlib import Path
+from journal_snapshot import read_snapshot
 import subprocess
 import tempfile
 import threading
@@ -159,14 +160,13 @@ def scenario(root):
         assert "BTW_ACTIVE_2026" not in terminal.visible()
         assert len(requests) == 2
         terminal.close()
-        for line in terminal.journal.read_bytes().splitlines():
-            record = json.loads(line)
-            assert record["subagents"] == {}
-            assert record["runs"] == {}
-            assert all(
-                session["messages"] == []
-                for session in record["sessions"].values()
-            )
+        record = read_snapshot(terminal.journal)
+        assert record["subagents"] == {}
+        assert record["runs"] == {}
+        assert all(
+            session["messages"] == []
+            for session in record["sessions"].values()
+        )
         print("PTY PASS: idle/active close, SSE cancelled, reopen empty, parent only")
     finally:
         terminal.dispose()

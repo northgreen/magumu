@@ -271,46 +271,40 @@ def launch_profile_fallback(binary, destination, fixture):
 
 
 def calibrate_snapshot_observer(journal, output, samples=30,
-                                *, measure_timing=True):
-    """分别记录冷观察器全读与热增量探测；冷指状态，OS缓存保持原状。
+                                *, measure_timing=True, snapshot_reader=None):
+    """记录测试探针的完整重建成本，OS 缓存保持原状。
 
-    新报告使用独立版本和路径，既有全文校准报告保留原始含义。
-    measure_timing=False供合成自测检查计数，跳过时间采样。
+    新报告 format 3 保留旧报告含义；合成自测显式传入旧夹具读取器。
+    measure_timing=False 仅检查输出字段并跳过时间采样。
     """
-    from performance_ui_capture import JournalObserver
+    from journal_snapshot import read_snapshot
     if output.exists():
         raise FileExistsError("保留已有校准报告，请选择新输出路径")
     if samples < 1:
         raise ValueError("samples must be positive")
-    warm = JournalObserver(journal)
-    warm.snapshot()
+    snapshot_reader = snapshot_reader or read_snapshot
     records = []
-    for mode in ("cold_observer_full_read", "warm_incremental_probe"):
-        for index in range(samples + 2):
-            observer = (JournalObserver(journal)
-                        if mode.startswith("cold") else warm)
-            event = observe_snapshot(observer, measure_timing)
-            records.append({"index": index - 2, "warmup": index < 2,
-                            "mode": mode, **event})
+    for index in range(samples + 2):
+        event = observe_snapshot(
+            lambda: snapshot_reader(journal), measure_timing,
+        )
+        records.append({"index": index - 2, "warmup": index < 2, **event})
     output.write_text(json.dumps({
-        "status": "pass", "product_latency": False, "format_version": 2,
-        "method": "cold observer full parse versus warm incremental probe",
-        "cache": "OS cache uncontrolled; cold refers to observer state only",
+        "status": "pass", "product_latency": False, "format_version": 3,
+        "method": "test-only full snapshot reconstruction per probe",
+        "reader": snapshot_reader.__name__,
+        "cache": "OS cache uncontrolled",
         "timing_measured": measure_timing,
         "journal": str(journal), "samples": records}, indent=2))
 
 
-def observe_snapshot(observer, measure_timing):
-    """计数按每次观察的实际I/O及成功解析量取差，覆盖generation重置。"""
-    before_bytes, before_records = observer.bytes_read, observer.records_parsed
+def observe_snapshot(read, measure_timing):
+    """计量只读探针自身的重建时间与实际 Run 数。"""
     if measure_timing:
         wall, cpu = time.monotonic_ns(), time.process_time_ns()
-    snapshot = observer.snapshot()
+    snapshot = read()
     timing = {}
     if measure_timing:
         timing = {"observer_wall_ns": time.monotonic_ns() - wall,
                   "observer_cpu_ns": time.process_time_ns() - cpu}
-    return {**timing, "bytes_read": observer.bytes_read - before_bytes,
-            "records_parsed": observer.records_parsed - before_records,
-            "journal_bytes": observer.path.stat().st_size,
-            "parsed_runs": len(snapshot.get("runs", {}))}
+    return {**timing, "parsed_runs": len(snapshot.get("runs", {}))}
