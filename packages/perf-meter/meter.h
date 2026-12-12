@@ -42,12 +42,18 @@ struct pm_sample {
     const char *reason;
     double raw[PM_BATCHES];
     double raw_batch[PM_BATCHES];
+    double raw_wall[PM_BATCHES];
+    double raw_wall_batch[PM_BATCHES];
     double median;
     double mad;
     uint64_t repeats;
     uint64_t work;
     unsigned count;
     unsigned threads;
+    unsigned worker_cpus[PM_MAX_THREADS];
+    bool pinned;
+    bool not_selected;
+    bool minimum_unmet;
     bool checked;
     double overhead;
     double cpu_ns;
@@ -63,6 +69,8 @@ struct pm_environment {
     char hypervisor[32];
     cpu_set_t affinity;
     unsigned cpus;
+    unsigned physical_count;
+    unsigned physical_cpus[PM_MAX_THREADS];
     double quota;
     bool quota_known;
     bool avx2;
@@ -79,6 +87,13 @@ struct pm_config {
     const char *command;
     const char *profile;
     const char *output;
+    bool pin_physical;
+    bool thread_cpu_clock;
+    bool configured_timing;
+    uint64_t minimum_batch_ns;
+    uint64_t target_ns;
+    uint64_t maximum_target_ns;
+    uint64_t warmup_ns;
     unsigned requested_threads;
     unsigned threads;
     size_t memory_budget;
@@ -126,6 +141,7 @@ uint64_t pm_message(_Atomic uint64_t *turn, size_t n, unsigned id,
 
 /* Runtime environment, hashes and monotonic budget utilities. */
 uint64_t pm_now(void);
+uint64_t pm_cpu_now(void);
 bool pm_expired(const struct pm_run *run);
 int pm_environment(struct pm_run *run);
 void pm_recover(void);
@@ -150,6 +166,7 @@ void pm_finish_recovery(struct pm_run *run);
 void pm_detect_quota(struct pm_environment *env, const char *membership,
                      const char *mountinfo);
 void pm_concurrency(struct pm_run *run);
+int pm_placement(struct pm_run *run);
 
 /* JSON output and argument parsing own all external data. */
 int pm_parse(int argc, char **argv, struct pm_config *config);
@@ -157,6 +174,7 @@ int pm_report(struct pm_run *run);
 void pm_json_string(FILE *out, const char *value);
 void pm_json_environment(FILE *out, const struct pm_run *run);
 void pm_json_identity(FILE *out, const struct pm_run *run);
+void pm_json_measurement(FILE *out, const struct pm_run *run);
 void pm_json_samples(FILE *out, const struct pm_run *run);
 void pm_json_units(FILE *out, const struct pm_run *run);
 #endif

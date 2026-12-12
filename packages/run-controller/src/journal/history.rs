@@ -11,6 +11,8 @@ pub(in crate::journal) mod snapshot;
 mod write;
 
 #[cfg(test)]
+mod performance;
+#[cfg(test)]
 mod tests;
 
 use magumu_session_api::history::*;

@@ -1,4 +1,5 @@
 #+title: 独立 CPU 参考计量器
+#+date: 2026-12-12
 
 * 用途
 
@@ -30,6 +31,28 @@ make -C packages/perf-meter OUT=/tmp/perf-meter-build
 样本。stdout 输出严格 JSON；stderr 显示当前子项、批次及恢复等待。
 =--profile extended= 增加更大工作集，资源预算与负载成员跟随配置记录。
 =--threads N= 明确线程配额，最终可用线程数受 affinity 和 cgroup 限制。
+
+** 单核 CPU 时间校准与显式时长
+
+=--profile cpu-single= 使用 =CLOCK_THREAD_CPUTIME_ID= 测量 integer、floating、
+vector、control、memory 五组，保留 Ui/Uf/Uv/Uc/Um/Us，parallel 和 cooperation
+记录为未选择。该配置固定单线程并按物理核放置，接受 =--threads 1 --pin physical=。
+每批同时保留 =CLOCK_MONOTONIC_RAW= 的 =raw_wall_batch_ns= 与 =raw_wall_ns=。
+业务输入、等待、I/O 和关闭继续按墙钟时间判断。
+
+#+begin_src sh
+/tmp/perf-meter-build/perf-meter measure \
+  --profile cpu-single --threads 1 --pin physical \
+  --batch-ms 1000 --warmup-ms 500 --output /tmp/reference-cpu-single.json
+#+end_src
+
+原生 CLI 的 =--batch-ms= 接受 100..1000 整数毫秒，=--warmup-ms= 接受
+500..1000 整数毫秒，均仅用于 cpu-single。显式指定任一参数后协议为
+=cpu-single-configured-v1=；省略两项时为 =cpu-single-v1=。显式配置中未指定
+的预热取 500ms，内部硬时限改为 600 秒。输出身份与 configuration 记录
+=batch_target_ns=、=warmup_ns=、=minimum_batch_ns=、=hard_limit_ns=、测量时钟及放置。
+改变这些参数后重新建立完整基线分布，5% 相对 MAD、前后漂移和跨轮
+=reference_shift= 限制继续适用。长批次示例仍需经过实际采样有效性检查。
 
 * 参考单位与结果
 
@@ -107,6 +130,83 @@ python3 scripts/performance_native.py \
 将适配器作为 =collect --scenario-command= 的 JSON argv 数组即可前后校准。
 runner 自动追加 =--output=；业务测试可执行文件路径和应用路径均需显式给出。
 原生热点与 PTY 使用各自固定场景身份，分别建立基线。
+
+* 十场景冻结 suite
+
+=scripts/performance_suite.py= 提供 =build/produce/collect/establish/compare=，
+注册表位于 =scripts/performance_suite/scenes.json=。十项为 render、storage_body_pages、
+tui、storage、host、runtime、context、tools、syntax、pty，覆盖受管 UI、SQLite、
+服务调用与生命周期、模型工具链、上下文、文件和语法。Rust 侧通过测试目标
+测量现有生产路径。完整规模与计时起止见
+[[../../doc/dev/PERFORMANCE_SCENARIOS.org][doc/dev/PERFORMANCE_SCENARIOS.org]]。
+
+正式基准建议显式 release 构建，并在构建结束后隔离、串行采样。
+=build= 的 CLI 默认值为 dev；不同 profile 分别建立基线。
+
+#+begin_src sh
+python3 scripts/performance_suite.py build \
+  --build-profile release --output /tmp/magumu-perf-build-20261212
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py produce \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --scene host --samples 100 \
+  --output /tmp/magumu-perf-host-20261212/business.json
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py collect \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --meter /tmp/magumu-perf-build-20261212/frozen/meter/perf-meter \
+  --combined --rounds 5 --samples 100 \
+  --profile cpu-single --threads 1 --meter-pin physical \
+  --meter-batch-ms 1000 --meter-warmup-ms 500 --meter-timeout 600 \
+  --output /tmp/magumu-perf-five-20261212
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py establish \
+  --collection /tmp/magumu-perf-five-20261212/collection.json \
+  --output /tmp/magumu-perf-baseline-20261212
+#+end_src
+
+=produce= 省略 =--scene= 时顺序执行十项，保存业务原始样本；前后参考由
+=collect= 负责。=collect= 接受 5 或 3 轮，每项样本数为 100..1000。候选先
+单独冻结 release 构建，再以相同采样参数 =collect --rounds 3= 到新目录。
+参考计量器须与基线具有相同摘要。三轮采集完成后运行：
+
+#+begin_src sh
+python3 /tmp/magumu-perf-candidate-build-20261212/frozen/scripts/performance_suite.py compare \
+  --baseline /tmp/magumu-perf-baseline-20261212/suite-baseline.json \
+  --collection /tmp/magumu-perf-three-20261212/collection.json \
+  --output /tmp/magumu-perf-comparison-20261212
+#+end_src
+
+suite 的 =--profile cpu-single= 对应底层 =performance_baseline.py collect= 的
+=--meter-profile cpu-single=；两层均通过 =--meter-batch-ms=、=--meter-warmup-ms=
+传递原生 CLI 的 =--batch-ms=、=--warmup-ms=。长批次需同时设置合适的外层
+=--meter-timeout=。参考 CPU 时间与业务墙钟分别保留，单位与漂移检查保持原值。
+
+默认逐场景每轮校准，记录 =calibration_scope=per-scene=。=--combined= 要求
+全部十项，每轮共享一次前置和一次后置参考，记录 =calibration_scope=suite-round=
+及 =suite-shared-calibration-v1=。汇总场景名为 =suite=，指标和原始序列加上
+=场景ID::= 前缀，同时保留各项身份、时钟和独立业务文件。每轮独立运行，
+五轮建立和三轮比较核对 collection_id、完整覆盖及证据路径，combined 与逐场景
+分别建立基线。=compare= 默认 learn，显式 =--enforce= 启用退出码门禁。
+
+业务协议 =business-samples-v2= 保留 ns、bytes、count 三类量纲：时间在
+=raw_samples_ns= 中，资源量在 =raw_samples= 的 ={unit, values}= 中。
+每项 metric 绑定 sample_key、sample_count、statistic、value 和分辨率，资源项
+=reference_unit=null=。方向 lower/higher/exact/informational 分别表示越低越好、
+越高越好、精确不变、仅记录，默认 lower；零基线按绝对差和单位分辨率判断。
+资源量保持自身单位，业务时间以原始墙钟主判。
+
+冻结包保存应用、相邻 diagram worker、测试映像、完整计量目录、Python 脚本、
+PTY 夹具、注册表、源码清单和差异。Python 身份包含解析后的解释器绝对路径、
+SHA-256 与实际 sys.version；运行时校验三项，并使用该路径启动各采集子进程。
+每轮前后复核所有冻结文件，基线与候选保持相同 Python 身份。
+
+结果根保留前后参考原始批次、各轮 collect、业务 JSON、stdout/stderr 和失败尝试。
+combined 的 =provenance= 绑定 =evidence/<场景>/business.json= 路径与摘要，
+建立及比较会重新读取并核对汇总；PTY 终端日志、SQLite 与 SSE 证据一同保存。
+suite 每 15 秒向 stderr 提供等待和日志路径。失败、超时与取消保留已有证据。
+清理仅回收可再生构建与临时会话，main 关联的外部 =/tmp= 报告继续保留；长期
+基线应使用持久目录并维护结果中的绝对路径引用。
+
+截至 2026-12-12，正式有效的五轮基线与三轮候选尚未建立。示例描述当前协议，
+正式启用 enforce 需具备有效分布和冻结参考版本。
 
 * 自身验证
 

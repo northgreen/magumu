@@ -74,6 +74,13 @@ static int create_worker(struct pm_worker *worker)
     int error = pthread_attr_init(&attributes);
     if (error) return error;
     error = pthread_attr_setstacksize(&attributes, 131072);
+    if (!error && worker->work->sample.pinned) {
+        cpu_set_t selected;
+        CPU_ZERO(&selected);
+        CPU_SET(worker->work->sample.worker_cpus[worker->id], &selected);
+        error = pthread_attr_setaffinity_np(&attributes, sizeof(selected),
+                                           &selected);
+    }
     if (!error)
         error = pthread_create(&worker->thread, &attributes, worker_main,
                                worker);
@@ -111,6 +118,13 @@ bool pm_pool_create(struct pm_work *w)
         w->workers[i] = (struct pm_worker){.work = w, .id = i};
         if (create_worker(&w->workers[i])) return false;
         ++w->created;
+        if (w->sample.pinned) {
+            cpu_set_t actual;
+            if (pthread_getaffinity_np(w->workers[i].thread, sizeof(actual),
+                                       &actual) ||
+                CPU_COUNT(&actual) != 1 ||
+                !CPU_ISSET(w->sample.worker_cpus[i], &actual)) return false;
+        }
     }
     return true;
 }

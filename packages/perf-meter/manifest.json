@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "suite_revision": "perf-meter-learn-2026-12-12-v3",
+  "suite_revision": "perf-meter-learn-2026-12-12-v6",
   "kernel_revision": "x86-64-sysv-v3-experimental",
   "unit_revision": "standard-work-v3",
   "stability": "experimental",
@@ -10,13 +10,50 @@
   "memory_small_sweeps": 64,
   "parallel_standard_steps": 1048576,
   "sampling": {
+    "protocol_revision": "warm-batched-physical-v4",
+    "constants": {
+      "quick_target_ns": 20000000,
+      "stable_target_ns": 100000000,
+      "maximum_target_ns": 400000000,
+      "quick_warmup_ns": 20000000,
+      "stable_warmup_ns": 200000000,
+      "cpu_single_target_ns": 200000000,
+      "cpu_single_minimum_ns": 100000000
+    },
+    "profiles": {
+      "quick": {"target_ns": 20000000, "warmup_ns": 20000000},
+      "extended": {"target_ns": 100000000, "warmup_ns": 200000000},
+      "stable": {"target_ns": 100000000, "warmup_ns": 200000000},
+      "cpu-single": {
+        "protocol_revision": "cpu-single-v1",
+        "measurement_clock": "CLOCK_THREAD_CPUTIME_ID",
+        "selected_domains": ["integer", "floating", "vector", "control", "memory"],
+        "target_ns": 200000000,
+        "minimum_batch_ns": 100000000,
+        "warmup_ns": 200000000,
+        "threads": 1,
+        "placement": "physical_core_pinned",
+        "wall_clock": "CLOCK_MONOTONIC_RAW"
+      }
+    },
+    "cpu_single_configured": {
+      "protocol_revision": "cpu-single-configured-v1",
+      "batch_ms_range": [100, 1000],
+      "warmup_ms_range": [500, 1000],
+      "default_warmup_ns": 500000000,
+      "hard_limit_ns": 600000000000,
+      "clock": "CLOCK_THREAD_CPUTIME_ID"
+    },
+    "selected_domains": ["integer", "floating", "vector", "control", "memory", "parallel", "cooperation"],
     "batches": 9,
     "target_ns": 20000000,
-    "maximum_target_ns": 100000000,
+    "maximum_target_ns": 400000000,
     "relative_mad_limit": 0.05,
     "recovery_ns": 10000000,
     "quick_budget_ns": 30000000000,
-    "extended_budget_ns": 120000000000
+    "extended_budget_ns": 120000000000,
+    "stable_budget_ns": 120000000000,
+    "cpu_single_budget_ns": 120000000000
   },
   "semantics": {
     "integer": "u64 wrapping: add 3, multiply 5, xor 7, shift right 1",

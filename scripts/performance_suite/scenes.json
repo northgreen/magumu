@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "scenes": [
+    {
+      "id": "render",
+      "package": "magumu_tui",
+      "target": "performance_render",
+      "filter": "managed_markdown_parser_cache_and_draw",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "storage_body_pages",
+      "timeout_seconds": 7260,
+      "package": "magumu_run_controller",
+      "target": "magumu_run_controller",
+      "kind": "lib",
+      "filter": "journal::history::performance::performance_storage_body_pages",
+      "binary": "app",
+      "env": {"MAGUMU_BASELINE_SCALE": "full"},
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "tui",
+      "package": "magumu_tui",
+      "target": "performance_baseline",
+      "filter": "managed_business_hotpaths",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "storage",
+      "timeout_seconds": 7260,
+      "package": "magumu_run_controller",
+      "target": "performance_storage",
+      "filter": "performance_storage",
+      "binary": "app",
+      "env": {"MAGUMU_BASELINE_SCALE": "full"},
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "host",
+      "package": "composition_host",
+      "target": "performance_baseline",
+      "filter": "managed_core_configuration_and_lifecycle",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "runtime",
+      "env": {"MAGUMU_BASELINE_RUNTIME_MODE": "full"},
+      "package": "magumu_run_controller",
+      "target": "performance_runtime",
+      "filter": "performance_runtime",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "context",
+      "package": "magumu_context",
+      "target": "performance_baseline",
+      "filter": "performance_algorithms",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "tools",
+      "package": "magumu_tools_provider",
+      "features": ["runtime"],
+      "target": "performance_baseline",
+      "filter": "performance_algorithms",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "syntax",
+      "package": "magumu_syntax_engine",
+      "target": "performance_baseline",
+      "filter": "performance_algorithms",
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_native.py",
+        "--probe", "{probe}", "--binary", "{binary}",
+        "--test-name", "{filter}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    },
+    {
+      "id": "pty",
+      "max_samples": 200,
+      "binary": "app",
+      "argv": [
+        "{python}", "{scripts}/performance_scenarios.py",
+        "--binary", "{binary}", "--samples", "{samples}",
+        "--build-profile", "{build_profile}"
+      ]
+    }
+  ]
+}

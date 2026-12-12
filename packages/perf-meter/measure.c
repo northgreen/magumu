@@ -2,7 +2,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 /* Sorting only touches the local statistics copy. */
 static int compare_double(const void *a, const void *b)
@@ -24,19 +23,23 @@ static void statistics(struct pm_sample *sample)
     sample->mad = deviations[PM_BATCHES / 2];
 }
 
-/* Thread CPU time supplements elapsed time for the calling thread. */
-static uint64_t thread_cpu_now(void)
+struct batch_time {
+    double elapsed;
+    double wall;
+    double cpu;
+};
+
+/* Empty overhead and reference samples must use the same clock domain. */
+static uint64_t measurement_now(const struct pm_run *run)
 {
-    struct timespec t;
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
-    return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
+    return run->config.thread_cpu_clock ? pm_cpu_now() : pm_now();
 }
 
 /* Measure framework checks or empty worker release as separate overhead. */
 static double overhead(struct pm_work *work, uint64_t repeats,
                        struct pm_run *run)
 {
-    uint64_t before = pm_now();
+    uint64_t before = measurement_now(run);
     if (work->sample.spec.kind >= K_PARALLEL)
         pm_pool_execute(work, 0, run);
     else {
@@ -44,23 +47,24 @@ static double overhead(struct pm_work *work, uint64_t repeats,
             if (pm_expired(run)) break;
         }
     }
-    return (double)(pm_now() - before);
+    return (double)(measurement_now(run) - before);
 }
 
 /* Time one batch and reject incorrect outputs before accepting its time. */
 static int timed_batch(struct pm_work *work, uint64_t repeats,
-                       struct pm_run *run, double *elapsed, double *cpu)
+                       struct pm_run *run, struct batch_time *time)
 {
-    uint64_t cpu_before = thread_cpu_now(), before = pm_now();
+    uint64_t cpu_before = pm_cpu_now(), before = pm_now();
     int code = pm_work_execute(work, repeats, run);
-    *elapsed = (double)(pm_now() - before);
-    *cpu = (double)(thread_cpu_now() - cpu_before);
+    time->wall = (double)(pm_now() - before);
+    time->cpu = (double)(pm_cpu_now() - cpu_before);
     for (unsigned i = 0; i < work->created; ++i)
-        *cpu += work->workers[i].cpu_ns;
+        time->cpu += work->workers[i].cpu_ns;
+    time->elapsed = run->config.thread_cpu_clock ? time->cpu : time->wall;
     if (code) return code;
     if (pm_expired(run)) return pm_cancelled ? 130 : 6;
     if (!pm_work_check(work)) return 4;
-    if (!isfinite(*elapsed) || *elapsed <= 0) return 7;
+    if (!isfinite(time->elapsed) || time->elapsed <= 0) return 7;
     return 0;
 }
 
@@ -68,40 +72,68 @@ static int timed_batch(struct pm_work *work, uint64_t repeats,
 static int calibrate(struct pm_work *work, struct pm_sample *sample,
                      struct pm_run *run)
 {
-    double elapsed = 0, cpu = 0;
+    struct batch_time time;
     sample->repeats = 1;
     for (;;) {
-        int code = timed_batch(work, sample->repeats, run, &elapsed, &cpu);
+        int code = timed_batch(work, sample->repeats, run, &time);
         if (code) return code;
-        if (elapsed >= 20000000) {
+        if (time.elapsed >= (double)run->config.target_ns) {
             sample->overhead = overhead(work, sample->repeats, run);
-            if (sample->overhead / elapsed < 0.01) return 0;
+            if (sample->overhead / time.elapsed < 0.01) return 0;
             /* Only fixed pool-release overhead can amortize with repeats. */
             if (work->sample.spec.kind < K_PARALLEL ||
-                elapsed >= 50000000) return 5;
+                time.elapsed >= (double)run->config.maximum_target_ns) return 5;
         }
         if (sample->repeats > UINT64_MAX / 2) return 6;
         sample->repeats *= 2;
     }
 }
 
+/* Warm the same owned workload for a bounded duration before calibration. */
+static int warmup(struct pm_work *work, struct pm_run *run)
+{
+    uint64_t started = measurement_now(run), repeats = 1;
+    fprintf(stderr, "warming %s target_ns=%llu\n", work->sample.spec.id,
+            (unsigned long long)run->config.warmup_ns);
+    do {
+        struct batch_time time;
+        int code = timed_batch(work, repeats, run, &time);
+        if (code) return code;
+        if (time.elapsed < (double)run->config.target_ns &&
+            repeats <= UINT64_MAX / 2) repeats *= 2;
+    } while (measurement_now(run) - started < run->config.warmup_ns);
+    return 0;
+}
+
 /* Nine accepted batches retain both total and normalized raw times. */
 static int measure_sample(struct pm_work *work, struct pm_sample *sample,
                           struct pm_run *run)
 {
-    int code = calibrate(work, sample, run);
+    int code = warmup(work, run);
+    if (!code) code = calibrate(work, sample, run);
     if (code) return code;
     for (unsigned i = 0; i < PM_BATCHES; ++i) {
         if (pm_expired(run)) return pm_cancelled ? 130 : 6;
         fprintf(stderr, "sample %s threads=%u batch=%u/%d\n",
                 sample->spec.id, sample->threads, i + 1, PM_BATCHES);
-        double elapsed, cpu;
-        code = timed_batch(work, sample->repeats, run, &elapsed, &cpu);
+        struct batch_time time;
+        code = timed_batch(work, sample->repeats, run, &time);
         if (code) return code;
-        sample->raw_batch[i] = elapsed;
-        sample->raw[i] = elapsed / (double)sample->repeats;
-        sample->cpu_ns += cpu / (double)sample->repeats / PM_BATCHES;
+        sample->raw_batch[i] = time.elapsed;
+        sample->raw[i] = time.elapsed / (double)sample->repeats;
+        sample->raw_wall_batch[i] = time.wall;
+        sample->raw_wall[i] = time.wall / (double)sample->repeats;
+        sample->cpu_ns += time.cpu / (double)sample->repeats / PM_BATCHES;
         ++sample->count;
+        if (sample->overhead / time.elapsed >= 0.01) {
+            if (sample->count == PM_BATCHES) statistics(sample);
+            return 5;
+        }
+        if (time.elapsed < (double)run->config.minimum_batch_ns) {
+            sample->minimum_unmet = true;
+            if (sample->count == PM_BATCHES) statistics(sample);
+            return 5;
+        }
     }
     statistics(sample);
     return 0;

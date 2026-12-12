@@ -42,7 +42,10 @@ void pm_json_environment(FILE *out, const struct pm_run *run)
     pm_json_string(out, e->quota_text);
     fputs(",\"cgroup_path\":", out);
     pm_json_string(out, e->cgroup_path[0] ? e->cgroup_path : NULL);
-    fputs(",\"clock\":{\"id\":\"CLOCK_MONOTONIC_RAW\",", out);
+    fputs(",\"clock\":{\"id\":", out);
+    pm_json_string(out, run->config.thread_cpu_clock ?
+                   "CLOCK_THREAD_CPUTIME_ID" : "CLOCK_MONOTONIC_RAW");
+    fputc(',', out);
     fprintf(out, "\"resolution_ns\":%llu,\"overhead_ns\":%llu},",
             (unsigned long long)e->clock_resolution,
             (unsigned long long)e->clock_overhead);

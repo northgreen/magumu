@@ -30,7 +30,11 @@ def members(identity, samples):
             item["id"]
             for item in samples.values()
             if item["group"] == group
-            and item["required"]
+            and (item["required"] or (
+                group == "cooperation"
+                and item["status"] == "unsupported"
+                and item.get("reason") == "reference domain not selected"
+            ))
             and (item["status"] == "pass" or group == "cooperation")
         )
     for item in samples.values():

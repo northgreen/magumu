@@ -51,12 +51,19 @@ def measure(args, output):
         str(Path(args.meter).resolve()),
         "measure",
         "--profile",
-        "quick",
+        getattr(args, "meter_profile", "quick"),
         "--output",
         str(output),
     ]
     if args.threads is not None:
         argv.extend(["--threads", str(args.threads)])
+    pin = getattr(args, "meter_pin", "none")
+    if pin != "none":
+        argv.extend(["--pin", pin])
+    for name in ("batch", "warmup"):
+        value = getattr(args, f"meter_{name}_ms", None)
+        if value is not None:
+            argv.extend([f"--{name}-ms", str(value)])
     run_command(argv, output, args.meter_timeout)
     result = meter(read_json(output))
     require(
@@ -66,7 +73,8 @@ def measure(args, output):
         "incompatible",
     )
     require(
-        result["configuration"]["profile"] == "quick",
+        result["configuration"]["profile"]
+        == getattr(args, "meter_profile", "quick"),
         "meter returned a different profile",
         8,
         "incompatible",

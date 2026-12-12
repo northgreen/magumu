@@ -258,25 +258,50 @@ def metric_report(key, baseline, candidates):
     old, new = [lookup(v) for v in baseline], [lookup(v) for v in candidates]
     raw = [m["value"] for m in old]
     center, noise = median(raw), mad(raw)
-    normalized = [m["normalized"] for m in old]
-    norm_center, norm_noise = median(normalized), mad(normalized)
+    is_time = old[0]["unit"] == "ns"
+    normalized = [m["normalized"] for m in old] if is_time else []
+    norm_center = median(normalized) if is_time else 0
+    norm_noise = mad(normalized) if is_time else 0
     raw_hits, norm_hits, absolute_hits = [], [], []
     for metric in new:
-        threshold = max(0.1 * center, 3 * noise, metric["resolution_ns"])
-        raw_hits.append(metric["value"] - center > threshold)
-        norm_resolution = metric["resolution_ns"] * metric["normalized"]
-        norm_resolution /= metric["value"] or 1
+        resolution = (metric["resolution_ns"] if is_time
+                      else metric.get("resolution", 1))
+        threshold = max(0.1 * center, 3 * noise, resolution)
+        direction = metric.get("direction", "lower")
+        change = metric["value"] - center
+        if direction == "higher":
+            change = -change
+        if direction == "exact":
+            raw_hits.append(metric["value"] != center)
+        elif direction == "informational":
+            raw_hits.append(False)
+        elif is_time:
+            raw_hits.append(change > threshold)
+        else:
+            raw_hits.append(change > max(0.1 * center, 3 * noise)
+                            and change >= resolution)
+        norm_resolution = (resolution / metric["value"]
+                           * metric["normalized"]
+                           if is_time and metric["value"] else 0)
+        norm_change = (metric["normalized"] - norm_center) if is_time else 0
+        if direction == "higher":
+            norm_change = -norm_change
         norm_hits.append(
-            metric["normalized"] - norm_center
+            is_time and direction not in ("exact", "informational")
+            and norm_change
             > max(0.1 * norm_center, 3 * norm_noise, norm_resolution)
         )
+        limit = "absolute_limit_ns" if is_time else "absolute_limit"
         absolute_hits.append(
-            "absolute_limit_ns" in metric
-            and metric["value"] > metric["absolute_limit_ns"]
+            direction != "informational" and limit in metric
+            and (metric["value"] < metric[limit] if direction == "higher"
+                 else metric["value"] > metric[limit])
         )
     regression = sum(raw_hits) >= 2 or sum(absolute_hits) >= 2
     return {
         "id": key[0],
+        "unit": old[0]["unit"],
+        "direction": old[0].get("direction", "lower"),
         "statistic": key[1],
         "baseline_median_ns": center,
         "baseline_mad_ns": noise,

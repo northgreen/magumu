@@ -2,16 +2,19 @@
 """2026 真实 PTY 性能场景，输出参考计量 runner 的业务结果合同。"""
 
 import argparse
-from contextlib import nullcontext
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import signal
 import sys
 import tempfile
+from contextlib import nullcontext
+from pathlib import Path
+
+from performance_pressure import cpu_pressure
+from performance_sqlite import SQLiteFacts
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages/app/tests"))
@@ -95,13 +98,29 @@ def type_samples(terminal, name, count, prerequisite):
         text += key
         result = terminal.measure(
             key.encode(),
-            lambda: draft_visible(terminal, name, text),
+            lambda text=text: draft_visible(terminal, name, text),
             "complete draft and editor identity",
             timeout=5,
         )
         samples.append(result["end_ns"] - result["start_ns"])
+        if hasattr(terminal, "resource_samples"):
+            record_resources(terminal)
     clear_draft(terminal, name, text)
     return samples
+
+
+def record_resources(terminal):
+    """在计时之外观察真实宿主驻留内存、线程与描述符。"""
+    root = Path(f"/proc/{terminal.process.pid}")
+    fields = dict(line.split(":", 1) for line in
+                  (root / "status").read_text().splitlines() if ":" in line)
+    values = {
+        "host_rss": int(fields["VmRSS"].split()[0]) * 1024,
+        "host_threads": int(fields["Threads"]),
+        "host_fds": len(list((root / "fd").iterdir())),
+    }
+    for key, value in values.items():
+        terminal.resource_samples.setdefault(key, []).append(value)
 
 
 def running(terminal):
@@ -128,7 +147,7 @@ def wheel_samples(terminal, count):
             raise AssertionError("history exhausted before wheel sampling")
         event = terminal.measure(
             b"\x1b[<64;50;10M",
-            lambda: anchor() is not None and anchor() < before,
+            lambda before=before: anchor() is not None and anchor() < before,
             "historical line anchor moved",
             timeout=5,
         )
@@ -148,13 +167,31 @@ def switch_samples(terminal, agents, count):
         payload = b"\x1b[1;3A" if target == 0 else b"\x1b[1;3B"
         event = terminal.measure(
             payload,
-            lambda: draft_visible(terminal, agents[target]["name"], ""),
+            lambda target=target: draft_visible(terminal, agents[target]["name"], ""),
             "selected agent and empty draft",
             timeout=5,
         )
         samples.append(event["end_ns"] - event["start_ns"])
         index = target
     return samples
+
+
+def first_reply_samples(terminal, fixture, count):
+    """计量真实回环HTTP与生产提交到唯一首块可见，逐轮保留请求关联。"""
+    values = []
+    for index in range(count):
+        token = f"PERF_idle_first_reply_{index:04}"
+        payload = ("\x1b[200~" + token + "\x1b[201~\r").encode()
+        event = terminal.measure(
+            payload, lambda token=token: "DONE_" + token in terminal.visible(),
+            "actual HTTP first response visible", timeout=15,
+        )
+        if not fixture.has(token, "request"):
+            raise AssertionError("visible response lacks actual HTTP request")
+        values.append(event["end_ns"] - event["start_ns"])
+        terminal.until(lambda: not running(terminal),
+                       "first response durable completion", timeout=15)
+    return values
 
 
 def exercise(terminal, fixture, count):
@@ -174,6 +211,10 @@ def exercise(terminal, fixture, count):
             terminal, first["name"], count, lambda: not running(terminal)
         )
     }
+    print("scenario: real HTTP first response", file=sys.stderr, flush=True)
+    samples["http_first_reply"] = first_reply_samples(
+        terminal, fixture, count
+    )
     print("scenario: long history", file=sys.stderr, flush=True)
     terminal.submit("PERF_long_baseline")
     terminal.until(
@@ -221,6 +262,14 @@ def exercise(terminal, fixture, count):
         terminal, "PerfPeer", count, lambda: len(running(terminal)) == 2
     )
     samples["agent_switch"] = switch_samples(terminal, agents, count)
+    print("scenario: dual-stream input under backend CPU pressure",
+          file=sys.stderr, flush=True)
+    name = next(agent["name"] for agent in agents
+                if footer(terminal, agent["name"]))
+    with cpu_pressure():
+        samples["busy_dual_input"] = type_samples(
+            terminal, name, count, lambda: len(running(terminal)) == 2
+        )
     if not all(
         fixture.has(token, "chunk") and not fixture.has(token, "done")
         for token in tokens
@@ -237,6 +286,7 @@ def capture(binary, count, root):
     fixture = Fixture(root / "fixture.jsonl")
     terminal = None
     cleanup = None
+    facts = None
     samples = None
     try:
         config = fixture.config()
@@ -250,6 +300,9 @@ def capture(binary, count, root):
         terminal = Capture(
             binary, root / "capture", config, observe_metrics=False
         )
+        terminal.resource_samples = {}
+        facts = SQLiteFacts(terminal.journal)
+        terminal.snapshot = facts.snapshot
         samples = exercise(terminal, fixture, count)
     except BaseException:
         if terminal is not None:
@@ -258,6 +311,8 @@ def capture(binary, count, root):
     finally:
         try:
             if terminal is not None:
+                if facts is not None:
+                    facts.close()
                 cleanup = terminal.finish()
         finally:
             fixture.close()
@@ -270,6 +325,7 @@ def capture(binary, count, root):
         for item in cleanup["group_cleanup"]["session_groups"].values()
     ):
         raise AssertionError("session retained processes")
+    cleanup["resource_samples"] = terminal.resource_samples
     return samples, cleanup
 
 
@@ -308,12 +364,15 @@ def main():
         "status": "error",
         "metrics": [],
         "identity": {
-            "scenario_revision": "pty-baseline-v1",
-            "measurement_protocol": "business-samples-v1",
+            "scenario_revision": "pty-baseline-v2-sqlite",
+            "measurement_protocol": "business-samples-v2",
             "workload": {
                 "samples": options.samples,
                 "history_lines": 1200,
                 "streams": 2,
+                "http_first_reply_requests": options.samples,
+                "http_history": "fixed sequential turn-count workload",
+                "http_response": "one deterministic SSE content chunk per turn",
                 "columns": 120,
                 "rows": 35,
             },
@@ -342,6 +401,16 @@ def main():
         for name, values in samples.items():
             limit = 50_000_000 if name.endswith("input") else None
             result["metrics"].extend(summarize(name, values, limit))
+        result["raw_samples"] = {}
+        for name, values in _cleanup["resource_samples"].items():
+            unit = "bytes" if name == "host_rss" else "count"
+            result["raw_samples"][name] = {"unit": unit, "values": values}
+            result["metrics"].append({
+                "id": name + ".max", "unit": unit, "statistic": "max",
+                "value": max(values), "sample_key": name,
+                "sample_count": len(values), "reference_unit": None,
+                "resolution": 1, "direction": "lower",
+            })
         result.update(status="pass", raw_samples_ns=samples)
         result["correctness"] = {
             "passed": True,

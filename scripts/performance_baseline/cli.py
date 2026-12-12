@@ -54,8 +54,15 @@ def parser():
     source.add_argument("--scenario-result")
     sampling.add_argument("--output", required=True)
     sampling.add_argument("--threads", type=int)
+    sampling.add_argument("--meter-profile",
+                          choices=("quick", "extended", "stable", "cpu-single"),
+                          default="quick")
+    sampling.add_argument("--meter-pin", choices=("none", "physical"),
+                          default="none")
+    sampling.add_argument("--meter-batch-ms", type=int)
+    sampling.add_argument("--meter-warmup-ms", type=int)
     sampling.add_argument("--retries", type=int, choices=range(3), default=2)
-    sampling.add_argument("--meter-timeout", type=positive, default=30)
+    sampling.add_argument("--meter-timeout", type=positive, default=180)
     sampling.add_argument("--scenario-timeout", type=positive, default=120)
     learning = commands.add_parser(
         "learn",

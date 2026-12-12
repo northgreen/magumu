@@ -13,13 +13,22 @@ static void configuration(FILE *out, const struct pm_run *run)
     pm_json_string(out, c->command);
     fputs(",\"profile\":", out);
     pm_json_string(out, c->profile);
+    fputc(',', out);
+    pm_json_measurement(out, run);
     fprintf(out, ",\"threads\":%u,\"requested_threads\":%u,",
             c->threads, c->requested_threads);
     fprintf(out, "\"memory_budget_bytes\":%zu,", c->memory_budget);
     fprintf(out, "\"hard_limit_ns\":%llu,", (unsigned long long)c->hard_limit);
     fputs("\"mode\":\"learn\",\"seed\":20261212,\"batches\":9,", out);
-    fputs("\"batch_target_ns\":20000000,\"recovery_ns\":10000000,", out);
-    fputs("\"placement\":\"inherited_affinity_unpinned\",", out);
+    fprintf(out, "\"batch_target_ns\":%llu,\"warmup_ns\":%llu,",
+            (unsigned long long)c->target_ns,
+            (unsigned long long)c->warmup_ns);
+    fprintf(out, "\"minimum_batch_ns\":%llu,",
+            (unsigned long long)c->minimum_batch_ns);
+    fputs("\"recovery_ns\":10000000,\"placement\":", out);
+    pm_json_string(out, c->pin_physical ? "physical_core_pinned" :
+                   "inherited_affinity_unpinned");
+    fputc(',', out);
     fputs("\"cache_state\":\"warm\",\"cold_start\":\"deferred\",", out);
     fputs("\"worker_stack_bytes\":131072,\"relative_mad_limit\":0.05,", out);
     fputs("\"working_set_ladder_bytes\":[32768,262144,2097152,16777216]}", out);

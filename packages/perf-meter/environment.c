@@ -17,6 +17,14 @@ uint64_t pm_now(void)
     return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
 }
 
+/* Calling-thread CPU time excludes time while the thread is not running. */
+uint64_t pm_cpu_now(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
+    return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec;
+}
+
 /* Budget checks are shared by calibration, batches and pool waits. */
 bool pm_expired(const struct pm_run *run)
 {
@@ -133,17 +141,23 @@ int pm_environment(struct pm_run *run)
     pm_detect_quota(env, "/proc/self/cgroup", "/proc/self/mountinfo");
     topology(env);
     pm_concurrency(run);
+    if (pm_placement(run)) return 3;
     char signature[1024];
     snprintf(signature, sizeof(signature), "%s|%s|%u|%.6f",
              env->os, env->cpu, env->cpus, env->quota);
     pm_hash_bytes(signature, strlen(signature), env->machine_id);
     struct timespec resolution;
-    if (clock_getres(CLOCK_MONOTONIC_RAW, &resolution)) return 7;
+    clockid_t clock = run->config.thread_cpu_clock ? CLOCK_THREAD_CPUTIME_ID :
+                      CLOCK_MONOTONIC_RAW;
+    if (clock_getres(clock, &resolution)) return 7;
+    if (run->config.thread_cpu_clock && !pm_cpu_now()) return 7;
     env->clock_resolution = (uint64_t)resolution.tv_sec * 1000000000 +
                             (uint64_t)resolution.tv_nsec;
     env->clock_overhead = UINT64_MAX;
     for (unsigned i = 0; i < 1000; ++i) {
-        uint64_t before = pm_now(), after = pm_now();
+        uint64_t before = run->config.thread_cpu_clock ?
+                          pm_cpu_now() : pm_now();
+        uint64_t after = run->config.thread_cpu_clock ? pm_cpu_now() : pm_now();
         if (after - before < env->clock_overhead)
             env->clock_overhead = after - before;
     }

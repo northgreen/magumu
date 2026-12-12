@@ -46,6 +46,7 @@ SOURCES = [
     "main.c",
     "hash.c",
     "environment.c",
+    "placement.c",
     "quota.c",
     "floating.c",
     "status.c",
@@ -142,6 +143,7 @@ def build(out):
         )
     header = {
         "PM_SUITE_REVISION": manifest["suite_revision"],
+        "PM_SAMPLING_REVISION": manifest["sampling"]["protocol_revision"],
         "PM_KERNEL_REVISION": manifest["kernel_revision"],
         "PM_UNIT_REVISION": manifest["unit_revision"],
         "PM_MANIFEST_SHA256": digest(manifest_bytes),
@@ -150,6 +152,8 @@ def build(out):
     definitions = [
         f"#define {key} {json.dumps(value)}" for key, value in header.items()
     ]
+    for name, value in manifest["sampling"]["constants"].items():
+        definitions.append(f"#define PM_{name.upper()} {value}ULL")
     manifest_text = json.dumps(manifest, separators=(",", ":"))
     chunks = [json.dumps(manifest_text[i:i + 1024])
               for i in range(0, len(manifest_text), 1024)]

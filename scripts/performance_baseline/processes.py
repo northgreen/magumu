@@ -125,8 +125,7 @@ class OwnedProcesses:
         return [
             identity
             for identity in active.values()
-            if identity.pid != self.owner_pid
-            and identity.state not in ("Z", "X")
+            if identity.pid != self.owner_pid and identity.state not in ("Z", "X")
         ]
 
     def terminate(self):
@@ -205,7 +204,7 @@ def stop_supervisor(process):
             raise Failure("supervisor cleanup did not finish") from error
 
 
-def run_owned(argv, stdout, stderr, timeout):
+def run_owned(argv, stdout, stderr, timeout, *, cwd=None):
     if sys.platform.startswith("linux"):
         entry = (
             "import sys;sys.path.insert(0,sys.argv.pop(1));"
@@ -227,6 +226,7 @@ def run_owned(argv, stdout, stderr, timeout):
         command,
         stdout=stdout,
         stderr=stderr,
+        cwd=cwd,
         start_new_session=os.name == "posix",
     )
     try:

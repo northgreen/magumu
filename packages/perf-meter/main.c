@@ -20,6 +20,20 @@ static bool parse_threads(const char *value, unsigned *threads)
     return true;
 }
 
+/* Timing options accept whole decimal milliseconds within explicit limits. */
+static bool parse_ms(const char *value, unsigned minimum, uint64_t *ns)
+{
+    if (!value[0]) return false;
+    for (const char *p = value; *p; ++p)
+        if (*p < '0' || *p > '9') return false;
+    errno = 0;
+    char *end;
+    unsigned long parsed = strtoul(value, &end, 10);
+    if (errno || *end || parsed < minimum || parsed > 1000) return false;
+    *ns = (uint64_t)parsed * 1000000;
+    return true;
+}
+
 /* Parse external input once; duplicate and unknown flags are errors. */
 int pm_parse(int argc, char **argv, struct pm_config *config)
 {
@@ -29,13 +43,16 @@ int pm_parse(int argc, char **argv, struct pm_config *config)
         strcmp(argv[1], "measure")) return 2;
     config->command = argv[1];
     unsigned seen = 0;
+    uint64_t batch_ns = 0, warmup_ns = 0;
     for (int i = 2; i < argc; i += 2) {
         if (i + 1 >= argc) return 2;
         unsigned flag = 0;
         if (!strcmp(argv[i], "--profile")) {
             flag = 1;
             if (strcmp(argv[i + 1], "quick") &&
-                strcmp(argv[i + 1], "extended")) return 2;
+                strcmp(argv[i + 1], "extended") &&
+                strcmp(argv[i + 1], "stable") &&
+                strcmp(argv[i + 1], "cpu-single")) return 2;
             config->profile = argv[i + 1];
         } else if (!strcmp(argv[i], "--threads")) {
             flag = 2;
@@ -45,13 +62,44 @@ int pm_parse(int argc, char **argv, struct pm_config *config)
             flag = 4;
             if (!argv[i + 1][0]) return 2;
             config->output = argv[i + 1];
+        } else if (!strcmp(argv[i], "--pin")) {
+            flag = 8;
+            if (strcmp(argv[i + 1], "physical")) return 2;
+            config->pin_physical = true;
+        } else if (!strcmp(argv[i], "--batch-ms")) {
+            flag = 16;
+            if (!parse_ms(argv[i + 1], 100, &batch_ns)) return 2;
+        } else if (!strcmp(argv[i], "--warmup-ms")) {
+            flag = 32;
+            if (!parse_ms(argv[i + 1], 500, &warmup_ns)) return 2;
         } else return 2;
         if (seen & flag) return 2;
         seen |= flag;
     }
     bool extended = !strcmp(config->profile, "extended");
+    bool quick = !strcmp(config->profile, "quick");
     config->memory_budget = (size_t)(extended ? 256 : 64) * 1024 * 1024;
-    config->hard_limit = (uint64_t)(extended ? 120 : 30) * 1000000000;
+    config->hard_limit = (uint64_t)(quick ? 30 : 120) * 1000000000;
+    config->target_ns = quick ? PM_QUICK_TARGET_NS : PM_STABLE_TARGET_NS;
+    config->maximum_target_ns = PM_MAXIMUM_TARGET_NS;
+    config->warmup_ns = quick ? PM_QUICK_WARMUP_NS : PM_STABLE_WARMUP_NS;
+    if (!strcmp(config->profile, "cpu-single")) {
+        if (config->requested_threads > 1) return 2;
+        config->requested_threads = 1;
+        config->pin_physical = true;
+        config->thread_cpu_clock = true;
+        config->target_ns = PM_CPU_SINGLE_TARGET_NS;
+        config->minimum_batch_ns = PM_CPU_SINGLE_MINIMUM_NS;
+    }
+    if (seen & 48) {
+        if (!config->thread_cpu_clock) return 2;
+        config->configured_timing = true;
+        if (batch_ns) config->target_ns = batch_ns;
+        config->warmup_ns = warmup_ns ? warmup_ns : 500000000;
+        config->maximum_target_ns = config->target_ns > PM_MAXIMUM_TARGET_NS ?
+                                    config->target_ns : PM_MAXIMUM_TARGET_NS;
+        config->hard_limit = 600000000000;
+    }
     return 0;
 }
 
@@ -96,6 +144,13 @@ static bool verify_artifacts(const struct pm_run *run)
 static void restore_state(struct pm_run *run)
 {
     cpu_set_t after;
+    if (run->env.cpus && run->config.pin_physical &&
+        sched_setaffinity(0, sizeof(after), &run->env.affinity)) {
+        run->exit_code = 7;
+        run->status = "error";
+        run->error = "failed to restore original affinity";
+        return;
+    }
     if (run->env.cpus && !sched_getaffinity(0, sizeof(after), &after))
         run->restored = CPU_EQUAL(&after, &run->env.affinity);
     if (run->env.cpus && !run->restored && !run->exit_code) {
@@ -131,7 +186,20 @@ int main(int argc, char **argv)
         if (!run.error) run.error = "platform or environment unavailable";
     } else {
         pm_catalog(&run);
-        if (strcmp(run.config.command, "describe")) pm_collect(&run);
+        if (strcmp(run.config.command, "describe")) {
+            if (run.config.pin_physical) {
+                cpu_set_t selected;
+                CPU_ZERO(&selected);
+                CPU_SET(run.env.physical_cpus[0], &selected);
+                run.exit_code = sched_setaffinity(0, sizeof(selected),
+                                                  &selected) ? 7 : 0;
+            }
+            if (!run.exit_code) pm_collect(&run);
+            else {
+                run.status = "error";
+                run.error = "failed to pin measurement thread";
+            }
+        }
     }
     restore_state(&run);
     return pm_report(&run);

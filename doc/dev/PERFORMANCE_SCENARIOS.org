@@ -1,0 +1,101 @@
+#+title: 性能场景覆盖与采集协议
+#+date: 2026-12-12
+
+* 定位与入口
+
+统一 suite 通过 =scripts/performance_suite.py= 冻结构建、执行十个场景、建立五轮基线并比较三轮候选。场景定义以 =scripts/performance_suite/scenes.json= 为准，冻结后随 =manifest.json= 保存。Rust 侧使用独立测试目标测量现有生产路径；suite 接入的 Rust 变更限于测试。
+
+正式基准建议显式使用 =--build-profile release=，在构建结束后隔离、串行采样。CLI 的构建默认值为 =dev=；不同 profile 各自建立基线。截至 2026-12-12，正式有效的五轮基线与三轮候选尚未建立。以下命令说明当前协议，产物状态以各次输出为准。
+
+* 十场景矩阵
+
+下表入口均相对于 =packages/=，PTY 入口相对于仓库根目录。每项默认采集 100 个原始样本，suite 接受 =--samples 100..1000=。
+
+| 场景 ID | 所有者/测试目标 | 工作量与状态 | 计量操作与正确性要求 |
+|---------+----------------+--------------+--------------------------|
+| render | tui/tests/performance_render | Markdown/代码正文、冷准备与缓存热态、真实后台繁忙区间 | 解析、高亮、排版、绘制和 UI tick；核对正文、语义、缓存与资源量及 Application 关闭 |
+| storage_body_pages | run-controller 的 lib 测试 journal::history::performance::performance_storage_body_pages | full：1k/10k/100k 消息，1MiB 正文，私有 4KiB chunk 夹具 | 固定 8KiB 首尾正文页与重开；核对冻结视图、版本、页内容及消息数；生产 Journal 使用 64KiB chunk |
+| tui | tui/tests/performance_baseline | 80×20 行历史、受管 UI 热路径 | 输入分派、Prepare、绘制、快照及 DTO/JSON 转换、Journal；核对完整草稿/正文及 Application join |
+| storage | run-controller/tests/performance_storage | full：1k/10k/100k 实体；隔离 SQLite 种子和逐样本重置 | 目录/正文分页、实体读取与单改 commit、受管确认、overview、打开/追加/重开；核对根、水位、返回预算和持久结果 |
+| host | host/tests/performance_baseline | 1/16/64 服务，小/大 DTO，配置与生命周期循环 | 受管 call、发布、撤权、配置、关闭；核对旧句柄错误、域 join、堆/线程/端点资源 |
+| runtime | run-controller/tests/performance_runtime | full：1/2/8 Agent，本地模型和工具，串行/并行执行 | 准入至请求、首 chunk 至观察、工具返回至下一请求、持久确认、背压和取消排空；核对 Run/lease/call 身份及终态 |
+| context | context/tests/performance_baseline | 100/1000 消息，冷/暖算法路径 | 公开投影和准备算法；核对投影、预算与摘要来源，并保留返回字节和数量 |
+| tools | tools-provider/tests/performance_baseline，runtime feature | 1/16MiB 文件，深行定位固定 100 行，冷/暖读取 | 实际文件读取及定位；核对返回行、字节与临时文件回收 |
+| syntax | syntax-engine/tests/performance_baseline | 100/1000 行 Rust；新 Highlighter、结果缓存命中、语法热态源码变化 | 高亮及缓存路径；核对原文逐行一致和语义样式，保存返回 UTF-8 字节 |
+| pty | scripts/performance_scenarios.py | 1200 行历史、双持续 SSE、本地 CPU 干扰 | 单键至完整草稿可见、滚轮至旧行锚点、切换至新身份；核对 SQLite 确认、活跃流、终端恢复和进程树回收 |
+
+suite 注册表固定 storage 两项的 =MAGUMU_BASELINE_SCALE=full= 与 runtime 的 =MAGUMU_BASELINE_RUNTIME_MODE=full=，每个 producer 在独立子进程应用自己的环境。测试目标及精确 filter 由构建阶段通过 Cargo JSON 回执和 =--list= 校验。
+
+* 从冻结映像采集
+
+下面使用工作树外的新目录。构建仅发生在 =build= 阶段；之后通过冻结脚本执行，保留构建时使用的 Python 解释器。
+
+#+begin_src sh
+python3 scripts/performance_suite.py build \
+  --build-profile release --output /tmp/magumu-perf-build-20261212
+
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py produce \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --scene host --samples 100 \
+  --output /tmp/magumu-perf-host-20261212/business.json
+
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py collect \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --meter /tmp/magumu-perf-build-20261212/frozen/meter/perf-meter \
+  --combined --rounds 5 --samples 100 \
+  --profile cpu-single --threads 1 --meter-pin physical \
+  --meter-batch-ms 1000 --meter-warmup-ms 500 --meter-timeout 600 \
+  --output /tmp/magumu-perf-five-20261212
+
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py establish \
+  --collection /tmp/magumu-perf-five-20261212/collection.json \
+  --output /tmp/magumu-perf-baseline-20261212
+#+end_src
+
+=produce= 默认顺序执行全部十项；=--scene host= 适合单项实跑，保存业务原始样本及正确性结果。前后校准由 =collect= 执行。每个输出目录均使用新路径，已有证据保留。
+
+候选先用相同 release profile 单独 =build= 到 =/tmp/magumu-perf-candidate-build-20261212=，再采集三轮。参考计量器须与基线具有相同摘要；不同源码上的新构建仍需逐项核对冻结身份。
+
+#+begin_src sh
+python3 /tmp/magumu-perf-candidate-build-20261212/frozen/scripts/performance_suite.py collect \
+  --manifest /tmp/magumu-perf-candidate-build-20261212/manifest.json \
+  --meter /tmp/magumu-perf-candidate-build-20261212/frozen/meter/perf-meter \
+  --combined --rounds 3 --samples 100 \
+  --profile cpu-single --threads 1 --meter-pin physical \
+  --meter-batch-ms 1000 --meter-warmup-ms 500 --meter-timeout 600 \
+  --output /tmp/magumu-perf-three-20261212
+
+python3 /tmp/magumu-perf-candidate-build-20261212/frozen/scripts/performance_suite.py compare \
+  --baseline /tmp/magumu-perf-baseline-20261212/suite-baseline.json \
+  --collection /tmp/magumu-perf-three-20261212/collection.json \
+  --output /tmp/magumu-perf-comparison-20261212
+#+end_src
+
+=compare= 默认 learn，=--enforce= 启用退出码门禁。正式启用要求有效五轮基线、三轮候选及对应冻结参考版本。长批次参数为显式配置示例，其采样有效性继续由原有阈值判断。
+
+* 校准范围与量纲
+
+默认 =collect= 采用 =calibration_scope=per-scene=，每个场景每轮分别校准。=--scene= 可重复选择子集；集合覆盖仍按完整注册表核对，子集产物保留 =incomplete=，供单项诊断。
+
+=--combined= 要求完整场景集。一轮中十项 producer 顺序独立运行，共享一次前置和一次后置参考，记录 =calibration_scope=suite-round= 与 =suite-shared-calibration-v1=。汇总场景名为 =suite=，指标及原始序列以 =场景ID::原名称= 命名；各场景自身身份、时钟和原始文件仍逐项保留。五轮与三轮分别具有独立 =collection_id= 和证据路径，跨轮复用原始文件会被拒绝。combined 与 per-scene 分别建立基线。
+
+=business-samples-v2= 将时间保存在 =raw_samples_ns=，资源量保存在 =raw_samples= 的 ={unit, values}= 序列。每个 metric 绑定 =sample_key=、=sample_count=、=statistic=、=value= 与量纲，统计值由采集入口重算。
+
+| unit | 参考与分辨率 | direction |
+|------+--------------+-----------|
+| ns | 具名 reference_unit、resolution_ns；原始墙钟时间主判 | lower 表示越低越好 |
+| bytes/count | reference_unit=null、resolution；保持原始量纲 | lower 越低越好；higher 越高越好；exact 精确不变；informational 仅记录 |
+
+方向默认 =lower=；零基线按绝对差和单位分辨率判断。时间归一化使用参考单位，资源量按自身单位比较。参考相对 MAD、前后漂移与跨轮 =reference_shift= 的 5% 限制保持固定。
+
+suite 的 =--profile cpu-single= 对应底层采集器的 =--meter-profile cpu-single=。它要求 =--threads 1 --meter-pin physical=，参考五组按线程 CPU 时间计量，业务输入、I/O、等待及关闭继续使用墙钟。=--meter-batch-ms= 与 =--meter-warmup-ms= 透传计量器的 =--batch-ms= 与 =--warmup-ms=；批次、预热、放置、恢复策略或场景操作变化均须重新建立对应身份的完整分布。具体参数范围见 [[../../packages/perf-meter/README.org][packages/perf-meter/README.org]]。
+
+* 身份与证据保留
+
+冻结目录拥有应用、相邻 diagram worker、各 Rust 测试映像、完整计量器目录、Python 脚本和 PTY 夹具、注册表，以及 =sources.json= 和 =source.diff=。清单记录源码 HEAD/tree、摘要、构建 profile 和所需场景集合；构建前后核对源码一致性。
+
+Python 身份记录解析后的解释器绝对路径、二进制 SHA-256 和实际 =sys.version=。执行时复核三项，并由该路径启动采集器和 producer。迁移冻结目录时同时满足解释器身份及 Python 依赖要求；每轮采样前后均复核冻结产物摘要。
+
+采集目录保留 =collection.json=、各轮 =collect.json=、前后参考原始批次、业务 JSON、stdout/stderr 日志及失败尝试。combined 另外保存 =evidence/<场景>/business.json=、=producer.log=、=producer.log.stderr= 和 =progress.json=，=provenance= 绑定每份证据的路径与摘要；PTY 终端日志、SQLite 及本地 SSE 证据保存在场景证据目录内。建立与比较入口重新读取证据并核对汇总内容及完整覆盖。
+
+等待阶段写入 stderr，suite 每 15 秒提示等待及日志路径；stdout 保持机器 JSON。超时、失败与取消保留已有证据，拥有型子进程负责回收。清理时仅回收可再生构建和临时会话；main 工作区关联的外部 =/tmp= 报告继续保留。长期基线应选择持久的外部目录，并连同清单引用的冻结映像、原始结果和绝对路径引用一起维护。

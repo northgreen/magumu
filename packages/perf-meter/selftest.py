@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -139,7 +140,7 @@ def contract(out):
         first["identity"]["binary_sha256"]
         == hashlib.sha256(binary.read_bytes()).hexdigest()
     )
-    for profile in ("quick", "extended"):
+    for profile in ("quick", "extended", "stable"):
         value = execute(binary, "verify", "--profile", profile,
                         "--threads", "2")
         assert value["status"] == "pass"
@@ -164,6 +165,100 @@ def contract(out):
     assert value == json.loads(path.read_text())
     execute(binary, "describe", "--output", str(out / "absent" / "x"),
             expected=7)
+    placement_contract(binary)
+    cpu_single_contract(binary, first)
+    configured_timing_contract(binary)
+
+
+def configured_timing_contract(binary):
+    """Explicit timing is validated and carried into the comparison identity."""
+    prefix = ("verify", "--profile", "cpu-single")
+    for batch, warmup in ((100, 500), (1000, 1000)):
+        value = execute(binary, *prefix, "--batch-ms", str(batch),
+                        "--warmup-ms", str(warmup))
+        for metadata in (value["identity"], value["configuration"]):
+            assert metadata["measurement_protocol"] == (
+                "cpu-single-configured-v1")
+            assert metadata["sampling_parameters"] == {
+                "batch_target_ns": batch * 1_000_000,
+                "warmup_ns": warmup * 1_000_000,
+                "minimum_batch_ns": 100_000_000,
+                "hard_limit_ns": 600_000_000_000,
+            }
+            assert metadata["measurement_clock"] == "CLOCK_THREAD_CPUTIME_ID"
+        for sample in value["samples"]:
+            assert sample["raw_wall_ns"] == sample["raw_wall_batch_ns"] == []
+    for flag, values in (("--batch-ms", ("99", "1001", "1.5", "-1", "")),
+                         ("--warmup-ms", ("499", "1001", "+500", "abc"))):
+        for invalid in values:
+            execute(binary, *prefix, flag, invalid, expected=2)
+        execute(binary, *prefix, flag, "1000", flag, "1000", expected=2)
+        execute(binary, "verify", "--profile", "stable", flag, "1000",
+                expected=2)
+    value = execute(binary, *prefix, "--batch-ms", "1000")
+    assert value["configuration"]["warmup_ns"] == 500_000_000
+    value = execute(binary, *prefix, "--warmup-ms", "1000")
+    assert value["configuration"]["batch_target_ns"] == 200_000_000
+
+
+def cpu_single_contract(binary, wall):
+    """CPU-only selection is explicit while standard work remains identical."""
+    value = execute(binary, "verify", "--profile", "cpu-single")
+    domains = ["integer", "floating", "vector", "control", "memory"]
+    for metadata in (value["identity"], value["configuration"]):
+        assert metadata["measurement_protocol"] == "cpu-single-v1"
+        assert metadata["measurement_clock"] == "CLOCK_THREAD_CPUTIME_ID"
+        assert metadata["selected_domains"] == domains
+    config = value["configuration"]
+    assert config["threads"] == config["requested_threads"] == 1
+    assert config["minimum_batch_ns"] == 100_000_000
+    assert config["batch_target_ns"] == 200_000_000
+    assert config["placement"] == "physical_core_pinned"
+    assert value["environment"]["state_restored"]
+    assert value["environment"]["clock"]["id"] == "CLOCK_THREAD_CPUTIME_ID"
+    assert value["identity"]["unit_members"] == wall["identity"]["unit_members"]
+    original = {s["id"]: s for s in wall["samples"]}
+    for sample in value["samples"]:
+        assert sample["raw_wall_ns"] == sample["raw_wall_batch_ns"] == []
+        if sample["group"] in ("parallel", "cooperation"):
+            assert sample["status"] == "unsupported"
+            assert sample["selection"] == "not_selected"
+            assert not sample["required"]
+            assert sample["reason"] == "reference domain not selected"
+        elif sample["required"]:
+            assert sample["correctness"] and sample["status"] == "pass"
+            assert sample["work_units"] == original[sample["id"]]["work_units"]
+    assert sum(s["required"] for s in value["samples"]) == 23
+    assert all(v is None for v in value["units_ns"].values())
+    execute(binary, "verify", "--profile", "cpu-single", "--threads", "2",
+            expected=2)
+
+
+def placement_contract(binary):
+    """Check physical placement against the host's actual allowed topology."""
+    topology = Path("/sys/devices/system/cpu")
+    physical = {}
+    for cpu in sorted(os.sched_getaffinity(0)):
+        root = topology / f"cpu{cpu}" / "topology"
+        key = tuple((root / field).read_text().strip() for field in
+                    ("physical_package_id", "core_id"))
+        physical.setdefault(key, cpu)
+    value = execute(binary, "verify", "--profile", "stable",
+                    "--threads", "2", "--pin", "physical")
+    config = value["configuration"]
+    cpus = list(physical.values())[:config["threads"]]
+    assert value["identity"]["worker_cpus"] == cpus
+    assert config["placement"] == "physical_core_pinned"
+    assert config["batch_target_ns"] == 100_000_000
+    assert config["warmup_ns"] == 200_000_000
+    assert config["hard_limit_ns"] == 120_000_000_000
+    assert value["environment"]["state_restored"]
+    for sample in value["samples"]:
+        if sample["status"] == "pass":
+            assert sample["worker_cpus"] == cpus[:sample["threads"]]
+    execute(binary, "verify", "--pin", "invalid", expected=2)
+    execute(binary, "verify", "--pin", "physical", "--pin", "physical",
+            expected=2)
 
 
 def tampering(out):
@@ -186,7 +281,7 @@ def cancellation(out):
     """Cancel active verification and require a complete joined shutdown."""
     process = subprocess.Popen(
         [str(out / "perf-meter"), "verify", "--profile", "extended",
-         "--threads", "2"],
+         "--threads", "2", "--pin", "physical"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

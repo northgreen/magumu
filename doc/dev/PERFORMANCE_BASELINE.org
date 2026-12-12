@@ -6,9 +6,12 @@
 本文定义参考计量包 =perf-meter= 及其与 Magumu 性能测试的接入协议。
 Linux x86-64 参考包和 learn 采集入口已实现，负载清单保持 =experimental=。
 包使用说明见 [[../../packages/perf-meter/README.org][packages/perf-meter/README.org]]。
-真实场景位于 =scripts/performance_scenarios.py=，原生业务热点位于
-=packages/tui/tests/performance_baseline.rs=，由
-=scripts/performance_native.py= 适配为同一业务结果合同。
+真实 PTY 场景位于 =scripts/performance_scenarios.py=，原生测试由
+=scripts/performance_native.py= 适配为统一业务结果合同。十场景的冻结构建、
+采集、建立及比较由 =scripts/performance_suite.py= 和 =scripts/performance_suite/=
+拥有，完整命令与矩阵见 [[file:PERFORMANCE_SCENARIOS.org][PERFORMANCE_SCENARIOS.org]]。
+截至 2026-12-12，正式有效的五轮基线与三轮候选尚未建立。Rust 侧接入限于
+现有生产路径的测试目标。正式基准建议使用 release 映像，并在构建完成后隔离、串行采样。
 
 计量器执行固定工作量，给出当前机器的整数、浮点、SIMD、访问与并行参考时间。
 业务测试保存原始时间和参考单位倍数，用于比较版本、识别环境变化及定位回退。
@@ -225,6 +228,21 @@ stderr 提供当前阶段、采样进度、等待原因和错误；写文件采�
 参考产物摘要必须相同，业务及采样映像摘要随候选版本改变并保留为结果证据。
 机器身份、OS、CPU/微码、affinity、配额和测量配置决定严格比较的可比性。
 
+扩展协议 =business-samples-v2= 将字节与计数保存在 =raw_samples=，形状为
+=series_id: {unit, values}=。metric 的 =unit= 为 ns、bytes 或 count；
+时间项继续提供 =resolution_ns= 和具名参考单位，资源项提供 =resolution=
+且 =reference_unit=null=。方向 =lower/higher/exact/informational= 分别
+表示越低越好、越高越好、精确不变和仅记录。资源零基线按绝对差与分辨率
+判断，原始单位始终保留。全部场景矩阵见
+[[file:PERFORMANCE_SCENARIOS.org][PERFORMANCE_SCENARIOS.org]]。
+
+完整硬件测量的 quick/stable 使用经过时间；项目可明确选择 =cpu-single=
+校准域，五组标准工作按线程实际 CPU 时间计算 Us，并保留每批完整经过时间。
+该域保持全部五组基础成员，未选的并行与协作项明确不可用。两类协议具有
+独立身份，禁止混比；业务输入、等待、I/O 和关闭仍以墙钟经过时间主判。
+CPU 时间校准只减少抢占等待对参考尺的影响，缓存、频率和内存竞争照常参与，
+5% MAD、前后漂移和跨轮 reference_shift 阈值保持原值。
+
 =describe= 输出负载、能力、版本和预算；=verify= 校验全部可用内核；
 =measure= 采集参考时间。业务 =collect= 和 =compare= 由外层 runner 实现，
 计量器只拥有参考负载。应用主程序无需加载参考内核。
@@ -279,6 +297,76 @@ profile 与测量协议建立身份。CPU/系统更新触发身份复核；缺�
 原生采样覆盖受管输入/Prepare/绘制、快照获取/克隆/Value 转换/JSON 编解码、
 临时 Journal 打开与追加，共 11 条序列。Journal 指标包含实际编码及文件同步，
 存储介质由临时目录所在文件系统决定，场景配置中保留其热缓存语义。
+
+** 冻结 suite 接入
+
+=build= 通过 Cargo JSON 回执定位应用、diagram worker 和精确测试目标，
+复制到独立冻结目录，同时冻结完整 C/O0 计量包、Python 脚本、PTY 夹具及注册表。
+=manifest.json= 保存源码 HEAD/tree、逐文件摘要、源码差异、构建 profile、
+场景集合及全部产物摘要。构建前后复核源码身份；后续命令复核冻结文件摘要。
+
+Python 身份包含解析后的绝对路径、解释器 SHA-256 与实际 =sys.version=，
+执行时三项须一致。采集器和 producer 使用清单中的解释器路径，基线与候选也
+核对相同 Python 身份。Python 依赖由运行环境提供。
+
+#+begin_src sh
+python3 scripts/performance_suite.py build \
+  --build-profile release --output /tmp/magumu-perf-build-20261212
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py produce \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --scene host --samples 100 \
+  --output /tmp/magumu-perf-host-20261212/business.json
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py collect \
+  --manifest /tmp/magumu-perf-build-20261212/manifest.json \
+  --meter /tmp/magumu-perf-build-20261212/frozen/meter/perf-meter \
+  --combined --rounds 5 --samples 100 \
+  --profile cpu-single --threads 1 --meter-pin physical \
+  --meter-batch-ms 1000 --meter-warmup-ms 500 --meter-timeout 600 \
+  --output /tmp/magumu-perf-five-20261212
+python3 /tmp/magumu-perf-build-20261212/frozen/scripts/performance_suite.py establish \
+  --collection /tmp/magumu-perf-five-20261212/collection.json \
+  --output /tmp/magumu-perf-baseline-20261212
+#+end_src
+
+=build= 默认 dev，正式采样显式选择 release。=produce= 省略 =--scene= 时顺序
+执行全部十项，保存业务原始样本和正确性结果；前后校准由 =collect= 负责。
+=collect= 接受 5 或 3 轮，样本数为 100..1000。候选使用自身冻结清单，以相同
+配置采集 =--rounds 3=，参考计量器与基线须有相同摘要。完整候选构建和采样命令
+见 [[file:PERFORMANCE_SCENARIOS.org][PERFORMANCE_SCENARIOS.org]]。
+
+#+begin_src sh
+python3 /tmp/magumu-perf-candidate-build-20261212/frozen/scripts/performance_suite.py compare \
+  --baseline /tmp/magumu-perf-baseline-20261212/suite-baseline.json \
+  --collection /tmp/magumu-perf-three-20261212/collection.json \
+  --output /tmp/magumu-perf-comparison-20261212
+#+end_src
+
+=compare= 默认 learn，显式 =--enforce= 启用比较退出码门禁。每次输出使用新目录。
+十场景为 render、storage_body_pages、tui、storage、host、runtime、context、tools、
+syntax 和 pty，具体工作量及资源验证要求由场景矩阵和冻结注册表给出。
+
+默认逐场景校准记录 =calibration_scope=per-scene=。=--combined= 顺序执行全部十个
+producer，每轮共享一次前置和一次后置参考，记录 =calibration_scope=suite-round=
+和 =suite-shared-calibration-v1=。汇总场景 =suite= 的指标及原始序列使用
+=场景ID::名称=，各场景身份和时钟分别保留。combined 要求完整注册表，逐项
+=provenance= 绑定原始业务文件与摘要，建立和比较时重新读取并重建汇总核对。
+五轮与三轮保持独立 collection_id 和证据路径；combined 与 per-scene 各自建立基线。
+
+suite 的 =--profile cpu-single= 对应底层采集器的 =--meter-profile cpu-single=，
+要求 =--threads 1 --meter-pin physical=。suite 和底层采集器均通过
+=--meter-batch-ms= 与 =--meter-warmup-ms= 传递原生计量器的 =--batch-ms= 与
+=--warmup-ms=：仅 cpu-single 接受，前者为 100..1000 整数毫秒，后者为
+500..1000 整数毫秒。显式设置任一参数后协议标记为 =cpu-single-configured-v1=，
+未指定的预热取 500ms，计量器内部硬时限为 600 秒。外层 =--meter-timeout= 应显式
+匹配长批次预算。采样参数、时钟和放置进入身份；变化后重新采集完整分布，
+5% MAD、漂移与 reference_shift 阈值保持原值。示例参数仍需通过实际有效性检查。
+
+证据根保留完整冻结产物、源码清单与差异、各轮 collect、前后原始参考、业务 JSON、
+日志及失败尝试。combined 保存 =evidence/<场景>/business.json=、producer 日志和
+进度文件；PTY 终端日志、SQLite 与本地 SSE 证据随场景目录保存。失败、超时与
+取消保留已有证据，缺场景保持 incomplete。suite 每 15 秒向 stderr 提供等待和
+日志路径，stdout 输出机器 JSON。清理仅回收可再生构建和临时会话，main 关联的
+外部 =/tmp= 报告继续保留；长期基线使用持久目录并维护证据中的绝对路径引用。
 
 * 验收与第一版实施顺序
 

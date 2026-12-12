@@ -110,10 +110,20 @@ static void append_sample(struct pm_run *run, struct pm_spec spec,
     struct pm_sample *sample = &run->samples[run->count++];
     sample->spec = spec;
     sample->threads = threads;
+    sample->not_selected = run->config.thread_cpu_clock &&
+                           (spec.kind >= K_PARALLEL && spec.kind != K_FMA);
+    sample->pinned = run->config.pin_physical &&
+                     threads <= run->config.threads && !sample->not_selected;
+    for (unsigned i = 0; sample->pinned && i < threads; ++i)
+        sample->worker_cpus[i] = run->env.physical_cpus[i];
     sample->status = "incomplete";
     sample->reason = "not measured";
     sample->work = pm_work_units(sample);
-    if (spec.kind == K_FMA) {
+    if (sample->not_selected) {
+        sample->spec.required = false;
+        sample->status = "unsupported";
+        sample->reason = "reference domain not selected";
+    } else if (spec.kind == K_FMA) {
         sample->status = "unsupported";
         sample->reason = "FMA kernel and rounding vectors deferred";
     } else if (spec.kind == K_AVX2 && !run->env.avx2) {

@@ -1,9 +1,9 @@
 """验证80字符边界、Unicode、换行和扫描范围。"""
 
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from check_line_length import inspect_file, scan
 

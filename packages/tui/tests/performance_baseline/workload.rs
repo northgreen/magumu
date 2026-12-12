@@ -5,7 +5,7 @@ use composition_compat::ComponentValue;
 use magumu_run_controller::Journal;
 use magumu_session_api::{Agent, Client, Message, Session, Snapshot};
 use report::{Collection, Series, WARMUP, timed, timed_async};
-use std::{collections::BTreeMap, hint::black_box, io::Write, path::Path};
+use std::{collections::BTreeMap, hint::black_box, path::Path};
 
 /// Restore the same offline history into the actor and its UI consumer.
 pub(super) fn history(directory: &Path) -> Result<Snapshot> {
@@ -227,7 +227,7 @@ fn check_encoded(snapshot: &Snapshot, expected: &[u8]) -> Result<()> {
     )
 }
 
-/// Each hot-cache open reads exactly one seeded record and appends recovery.
+/// Each round owns a fresh SQLite database; migration stays outside steady open.
 fn sample_journal(
     snapshot: &Snapshot,
     directory: &Path,
@@ -235,59 +235,49 @@ fn sample_journal(
 ) -> Result<Vec<Series>> {
     let mut persistent = snapshot.clone();
     persistent.components.clear();
-    let mut seed = serde_json::to_vec(&persistent).map_err(failure)?;
-    seed.push(b'\n');
+    let seed = serde_json::to_vec(&persistent).map_err(failure)?;
     let mut next = persistent.clone();
     next.sequence = next
         .sequence
         .checked_add(1)
         .ok_or_else(|| failure("journal sequence overflow"))?;
     let expected = serde_json::to_vec(&next).map_err(failure)?;
-    let path = directory.join("baseline.jsonl");
     let mut open = Series::new(
         "journal_open",
         "Us",
-        "Journal::open: lock, decode one record, recover, encode/write/sync",
+        "Journal::open: lock, SQLite restore, recover, diff/FULL sync; warm cache",
         samples,
     );
     let mut append = Series::new(
         "journal_append",
         "Us",
-        "Journal::append: persistent clone, JSON encode, write, flush, sync_data",
+        "Journal::append: persistent projection, entity diff, SQLite FULL commit",
         samples,
     );
     for round in 0..samples + WARMUP {
-        reset_journal(&path, &seed)?;
+        let isolated = tempfile::tempdir_in(directory).map_err(failure)?;
+        let path = isolated.path().join("baseline.jsonl");
+        let (mut initialized, _) = Journal::open(&path).map_err(failure)?;
+        initialized.append(&persistent).map_err(failure)?;
+        drop(initialized);
         let (ns, opened) = timed(|| Journal::open(black_box(&path)));
         let (mut journal, restored) = opened.map_err(failure)?;
-        check_encoded(&restored, &seed[..seed.len() - 1])?;
+        check_encoded(&restored, &seed)?;
         open.record(round, ns);
         let (ns, written) = timed(|| journal.append(black_box(&next)));
         written.map_err(failure)?;
         append.record(round, ns);
         drop(journal);
         check_journal(&path, &expected)?;
+        isolated.close().map_err(failure)?;
     }
     Ok(vec![open, append])
 }
 
-/// Restore and synchronize the seed before timing; file growth stays fixed.
-fn reset_journal(path: &Path, seed: &[u8]) -> Result<()> {
-    let mut file = std::fs::File::create(path).map_err(failure)?;
-    file.write_all(seed).map_err(failure)?;
-    file.sync_all().map_err(failure)
-}
-
 /// Check the complete durable record and reacquire its released Journal lock.
 fn check_journal(path: &Path, expected: &[u8]) -> Result<()> {
-    let bytes = std::fs::read_to_string(path).map_err(failure)?;
-    require(bytes.ends_with('\n'), "Journal record is incomplete")?;
-    require(bytes.lines().count() == 3, "Journal record count changed")?;
-    let last = bytes
-        .lines()
-        .last()
-        .ok_or_else(|| failure("Journal checkpoint is missing"))?;
-    let written: Snapshot = serde_json::from_str(last).map_err(failure)?;
+    require(path.with_extension("sqlite").is_file(), "SQLite is missing")?;
+    let written = Journal::read_latest(path).map_err(failure)?;
     check_encoded(&written, expected)?;
     let (journal, restored) = Journal::open(path).map_err(failure)?;
     check_encoded(&restored, expected)?;

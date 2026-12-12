@@ -2,17 +2,19 @@
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 static struct pm_work fake_work;
 static unsigned check_calls;
 static unsigned fail_check;
+static bool timing_probe;
 
 /* Synthetic execution isolates status handling from performance sampling. */
 struct pm_work *pm_work_create(const struct pm_sample *sample)
 {
-    (void)sample;
+    fake_work.sample = *sample;
     return &fake_work;
 }
 
@@ -28,6 +30,12 @@ int pm_work_execute(struct pm_work *w, uint64_t n, struct pm_run *run)
     (void)w;
     (void)n;
     (void)run;
+    if (timing_probe) {
+        uint64_t started = pm_cpu_now();
+        while (pm_cpu_now() - started < 1000000) {}
+        struct timespec pause = {.tv_nsec = 2000000};
+        nanosleep(&pause, NULL);
+    }
     return 0;
 }
 
@@ -172,6 +180,64 @@ static void check_final_signal(void)
     pm_cancelled = 0;
 }
 
+/* Synthetic sleep distinguishes retained wall time from thread CPU time. */
+static void check_cpu_timing(bool below_minimum)
+{
+    struct pm_run run = synthetic_run("measure");
+    run.config.thread_cpu_clock = true;
+    run.config.target_ns = 500000;
+    run.config.warmup_ns = 1000000;
+    run.config.minimum_batch_ns = below_minimum ? 1000000000 : 500000;
+    check_calls = fail_check = 0;
+    timing_probe = true;
+    int code = pm_collect(&run);
+    timing_probe = false;
+    struct pm_sample *sample = &run.samples[0];
+    assert(code == 0 || code == 5);
+    assert(sample->checked);
+    assert(sample->count == (below_minimum ? 1 : PM_BATCHES));
+    for (unsigned i = 0; i < sample->count; ++i) {
+        assert(sample->raw_batch[i] >= 500000);
+        assert(sample->raw_wall_batch[i] > sample->raw_batch[i] + 1000000);
+        assert(sample->raw[i] == sample->raw_batch[i] / sample->repeats);
+        assert(sample->raw_wall[i] ==
+               sample->raw_wall_batch[i] / sample->repeats);
+    }
+    assert(sample->minimum_unmet == below_minimum);
+    if (below_minimum)
+        assert(!strcmp(run.error, "batch CPU time below required minimum"));
+}
+
+/* Unselected parallel/cooperation entries leave the five-group Us intact. */
+static void check_selected_units(void)
+{
+    struct pm_run run = synthetic_run("measure");
+    const char *groups[] = {"integer", "floating", "vector", "control",
+                            "memory", "parallel", "cooperation"};
+    run.count = 7;
+    run.config.threads = 1;
+    for (size_t i = 0; i < run.count; ++i) {
+        struct pm_sample *s = &run.samples[i];
+        s->spec.group = groups[i];
+        s->spec.mode = "fixed_total";
+        s->spec.member = i < 5;
+        s->threads = 1;
+        s->status = i < 5 ? "pass" : "unsupported";
+        s->count = i < 5 ? PM_BATCHES : 0;
+        s->median = 100;
+    }
+    char *text = NULL;
+    size_t size;
+    FILE *output = open_memstream(&text, &size);
+    assert(output);
+    pm_json_units(output, &run);
+    assert(!fclose(output));
+    const char *us = strstr(text, "\"Us\":");
+    assert(us && strtod(us + 5, NULL) > 99 && strtod(us + 5, NULL) < 101);
+    assert(strstr(text, "\"Uq\":null") && strstr(text, "\"Up_1\":null"));
+    free(text);
+}
+
 /* Exercise synthetic status transitions without real reference sampling. */
 int main(void)
 {
@@ -182,5 +248,8 @@ int main(void)
     check_failure_after_mad();
     check_collect_after_mad();
     check_final_signal();
+    check_cpu_timing(false);
+    check_cpu_timing(true);
+    check_selected_units();
     return 0;
 }

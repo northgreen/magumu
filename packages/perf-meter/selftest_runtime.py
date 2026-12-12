@@ -29,6 +29,7 @@ def compile_tests(out):
         "measure.c",
         "status.c",
         "environment.c",
+        "placement.c",
         "hash.c",
         "quota.c",
         "json.c",

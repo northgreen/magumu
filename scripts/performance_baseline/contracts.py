@@ -105,8 +105,15 @@ def sample(value, configuration=None):
         value["status"] != "incomplete", "sample incomplete", 6, "incomplete"
     )
     if value["status"] == "unsupported":
+        selected_out = (
+            configuration is not None
+            and configuration.get("profile") == "cpu-single"
+            and value["group"] in ("parallel", "cooperation")
+            and value.get("reason") == "reference domain not selected"
+        )
         require(
-            not value["required"] or resource_limited(value, configuration),
+            not value["required"] or selected_out
+            or resource_limited(value, configuration),
             "required sample unsupported",
             6,
             "incomplete",
@@ -287,6 +294,9 @@ def calibration(before, after, scenario):
     reference = units(averages, members(before["identity"], left))
     normalized = []
     for metric in scenario["metrics"]:
+        if metric["unit"] != "ns":
+            normalized.append({**metric, "normalized": None})
+            continue
         unit = metric["reference_unit"]
         require(unit in reference and reference[unit] is not None,
                 f"unavailable reference unit: {unit}", 6, "incomplete")

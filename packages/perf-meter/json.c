@@ -75,11 +75,53 @@ static void unit_members(FILE *out, const struct pm_run *run)
     fputc('}', out);
 }
 
+/* Explicit measurement domains are shared by configuration and identity. */
+void pm_json_measurement(FILE *out, const struct pm_run *run)
+{
+    bool cpu = run->config.thread_cpu_clock;
+    fputs("\"measurement_protocol\":", out);
+    pm_json_string(out, run->config.configured_timing ?
+                   "cpu-single-configured-v1" :
+                   cpu ? "cpu-single-v1" : PM_SAMPLING_REVISION);
+    fprintf(out, ",\"sampling_parameters\":{\"batch_target_ns\":%llu,"
+            "\"warmup_ns\":%llu,\"minimum_batch_ns\":%llu,"
+            "\"hard_limit_ns\":%llu},",
+            (unsigned long long)run->config.target_ns,
+            (unsigned long long)run->config.warmup_ns,
+            (unsigned long long)run->config.minimum_batch_ns,
+            (unsigned long long)run->config.hard_limit);
+    fputs("\"measurement_clock\":", out);
+    pm_json_string(out, cpu ? "CLOCK_THREAD_CPUTIME_ID" :
+                   "CLOCK_MONOTONIC_RAW");
+    fputs(",\"wall_clock\":\"CLOCK_MONOTONIC_RAW\",", out);
+    fputs("\"selected_domains\":[\"integer\",\"floating\",\"vector\","
+          "\"control\",\"memory\"", out);
+    if (!cpu) fputs(",\"parallel\",\"cooperation\"", out);
+    fputc(']', out);
+}
+
 /* Unit membership is explicit and independent of runtime success. */
 void pm_json_identity(FILE *out, const struct pm_run *run)
 {
     fputs("{\"suite_revision\":", out);
     pm_json_string(out, PM_SUITE_REVISION);
+    fputs(",\"sampling_revision\":", out);
+    pm_json_string(out, run->config.configured_timing ?
+                   "cpu-single-configured-v1" :
+                   run->config.thread_cpu_clock ? "cpu-single-v1" :
+                   PM_SAMPLING_REVISION);
+    fputc(',', out);
+    pm_json_measurement(out, run);
+    fputs(",\"sampling_profile\":", out);
+    pm_json_string(out, run->config.profile);
+    fputs(",\"placement\":", out);
+    pm_json_string(out, run->config.pin_physical ? "physical_core_pinned" :
+                   "inherited_affinity_unpinned");
+    fputs(",\"worker_cpus\":[", out);
+    for (unsigned i = 0; run->config.pin_physical &&
+         i < run->config.threads; ++i)
+        fprintf(out, "%s%u", i ? "," : "", run->env.physical_cpus[i]);
+    fputc(']', out);
     fputs(",\"kernel_revision\":", out);
     pm_json_string(out, PM_KERNEL_REVISION);
     fputs(",\"unit_revision\":", out);
@@ -107,6 +149,8 @@ static void json_sample(FILE *out, const struct pm_sample *s)
     pm_json_string(out, s->status);
     fputs(",\"reason\":", out);
     pm_json_string(out, s->reason);
+    fputs(",\"selection\":", out);
+    pm_json_string(out, s->not_selected ? "not_selected" : "selected");
     fprintf(out, ",\"required\":%s,\"correctness\":%s,",
             s->spec.required ? "true" : "false",
             s->checked ? "true" : "false");
@@ -124,6 +168,10 @@ static void json_sample(FILE *out, const struct pm_sample *s)
     fprintf(out, "\"working_set_bytes\":%zu,\"threads\":%u,\"mode\":",
             s->spec.bytes, s->threads);
     pm_json_string(out, s->spec.mode);
+    fputs(",\"worker_cpus\":[", out);
+    for (unsigned i = 0; s->pinned && i < s->threads; ++i)
+        fprintf(out, "%s%u", i ? "," : "", s->worker_cpus[i]);
+    fputc(']', out);
     if (s->repeats)
         fprintf(out, ",\"framework_overhead_ns\":%.17g,", s->overhead);
     else fputs(",\"framework_overhead_ns\":null,", out);
@@ -136,6 +184,12 @@ static void json_sample(FILE *out, const struct pm_sample *s)
     fputs("],\"raw_batch_ns\":[", out);
     for (unsigned i = 0; i < s->count; ++i)
         fprintf(out, "%s%.17g", i ? "," : "", s->raw_batch[i]);
+    fputs("],\"raw_wall_ns\":[", out);
+    for (unsigned i = 0; i < s->count; ++i)
+        fprintf(out, "%s%.17g", i ? "," : "", s->raw_wall[i]);
+    fputs("],\"raw_wall_batch_ns\":[", out);
+    for (unsigned i = 0; i < s->count; ++i)
+        fprintf(out, "%s%.17g", i ? "," : "", s->raw_wall_batch[i]);
     fputs("]}", out);
 }
 

@@ -8,6 +8,8 @@ void pm_mark_failure(struct pm_run *run, struct pm_sample *sample, int code)
     const char *reason = "system or allocation failure";
     if (code == 4) reason = "kernel correctness mismatch";
     if (code == 5) reason = "empty framework overhead at least one percent";
+    if (code == 5 && sample->minimum_unmet)
+        reason = "batch CPU time below required minimum";
     if (code == 6) reason = "hard time budget exhausted";
     if (code == 130) reason = "cancelled by signal";
     sample->status = code == 6 || code == 130 ? "incomplete" : "error";

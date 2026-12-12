@@ -2,10 +2,10 @@
 
 import importlib.util
 import json
-from pathlib import Path
 import random
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 MODULE = Path(__file__).with_name("performance_scenarios.py")
