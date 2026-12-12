@@ -129,6 +129,11 @@ from_document消费已解析Value；两者均保留默认合成及quit/cancel安
 
 ## 交互不变量
 
+显式业务性能采样为 `tests/performance_baseline.rs` 和同名子目录，
+先构建测试映像，再由 `scripts/performance_native.py` 在校准期间执行。
+公开受管输入、Prepare、绘制与快照/Journal路径各保留100个原始样本，
+校验和关闭位于计时之外，详情见 `doc/dev/PERFORMANCE_BASELINE.org`。
+
 localization::View将稳定Message/Arguments投影为界面文案；命令名、键位匹配树、
 协议、工具/模型正文及角色提示词保持原身份。ContextStatus.source为ContextOrigin，
 禁止通过显示文字推断来源。切语言保留正文投影、工具卡、Markdown/高亮/几何缓存，

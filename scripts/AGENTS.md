@@ -12,3 +12,13 @@ LF/CRLF不计入长度；Tab按一个字符，不计算终端显示列宽
 
 验证：`python3 -m unittest discover -s scripts -p 'test_check_line_length.py'`
 保持标准库依赖，覆盖字符边界、Unicode/CRLF、二进制及Git忽略规则
+
+## 性能基线
+
+`performance_baseline.py` 和同名模块目录拥有严格 JSON 解析、前后校准、
+五轮基线、三轮候选比较及有界子进程回收。参考包独立位于
+`packages/perf-meter/`，原生构建放在采样之外，默认比较只报告 learn 结果。
+`performance_scenarios.py` 复用真实 PTY/SSE 夹具，验证完整草稿及目标身份；
+`performance_native.py` 运行预先构建的受管业务热点测试映像。
+采样结果保留原始数组、样本数、时钟和观测精度，统计值由入口重新校验。
+验证：`python3 -m unittest discover -s scripts -p 'test_performance*.py'`。
