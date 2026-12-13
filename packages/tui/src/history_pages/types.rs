@@ -57,7 +57,7 @@ pub enum RequestState {
         /// 用于等待状态和可见页固定的票据。
         id: PageId,
         /// 首次准入的纯数据工作项。
-        job: Option<Job>,
+        job: Option<Box<Job>>,
     },
 }
 

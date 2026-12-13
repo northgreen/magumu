@@ -50,7 +50,10 @@ impl HistoryPages {
             reserve,
             next: None,
         });
-        Ok(RequestState::Pending { id, job: Some(job) })
+        Ok(RequestState::Pending {
+            id,
+            job: Some(Box::new(job)),
+        })
     }
 
     /// 消费读取结果；陈旧结果立即释放，失败释放对应在途预留。

@@ -68,7 +68,7 @@ proptest! {
                     let mut bytes = Vec::with_capacity(capacity);
                     bytes.push(b'x');
                     let page = super::tests::chunk(message as u64, bytes);
-                    finish(&mut cache, job, page);
+                    finish(&mut cache, *job, page);
                 }
                 RequestState::Pending { job: None, .. } => {
                     prop_assert!(false, "同步完成后应已解除在途登记");

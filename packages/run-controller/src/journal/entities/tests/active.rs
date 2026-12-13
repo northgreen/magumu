@@ -5,6 +5,7 @@ use magumu_session_api::{Interaction, InteractionKind, Mail};
 use proptest::prelude::*;
 
 #[path = "fixtures.rs"]
+#[allow(clippy::duplicate_mod)]
 mod fixtures;
 #[path = "active_pins.rs"]
 mod pins;

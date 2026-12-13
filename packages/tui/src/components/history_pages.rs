@@ -172,15 +172,16 @@ pub(crate) fn reconcile(ui: &mut Ui) {
         if memory {
             ui.message = "内存模式：显示当前小型活动会话".into();
         }
-        if !memory {
-            if let Some(agent) = ui
-                .desktop
-                .buffer(buffer)
-                .and_then(|b| b.content.agent)
-                .and_then(|id| ui.snapshot.agents.get(&id))
-            {
-                ui.history_lines.borrow_mut().remove(&agent.session);
-            }
+        if let Some(agent) = (!memory)
+            .then(|| {
+                ui.desktop
+                    .buffer(buffer)
+                    .and_then(|b| b.content.agent)
+                    .and_then(|id| ui.snapshot.agents.get(&id))
+            })
+            .flatten()
+        {
+            ui.history_lines.borrow_mut().remove(&agent.session);
         }
         invalidate(ui, buffer, true);
     }

@@ -80,7 +80,7 @@ pub(super) fn pending(
     visible: bool,
 ) -> Job {
     match cache.request(request, budget(), visible).expect("准入请求") {
-        RequestState::Pending { job: Some(job), .. } => job,
+        RequestState::Pending { job: Some(job), .. } => *job,
         state => panic!("预期首次等待，实际为 {state:?}"),
     }
 }

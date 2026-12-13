@@ -10,6 +10,7 @@ struct Loaded {
     backwards: bool,
 }
 
+#[allow(clippy::too_many_arguments)] // 分页任务需携带完整 UI 上下文。
 pub(super) fn spawn(
     app: Application,
     root: GuestContext,

@@ -40,6 +40,7 @@ pub mod scene;
 pub use bindings::Bindings;
 pub mod group_mentions;
 mod groups;
+#[allow(dead_code)] // TODO(paged-consumers)：分页消费逐步接线后移除此豁免。
 pub(crate) mod history_pages;
 mod input_dispatch;
 mod input_queue;
