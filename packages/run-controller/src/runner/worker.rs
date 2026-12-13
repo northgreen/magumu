@@ -101,7 +101,10 @@ async fn await_candidate<T>(
     }
 }
 impl Worker {
-    fn audit(&self, prepared: &Prepared) -> Result<crate::network_audit::Correlation> {
+    fn audit(
+        &self,
+        prepared: &Prepared,
+    ) -> Result<crate::network_audit::Correlation> {
         let mut source = crate::network_audit::Correlation::project(
             &prepared.recovery()?.project.id,
         );
@@ -168,30 +171,30 @@ impl Worker {
             prepared,
         )
         .await?;
-        let projected = match projection_input::project(
-            &self.client.application(),
-            input,
-        )
-        .await
-        {
-            Ok(value) => value,
-            Err(Error::ContextBudgetExceeded) if prepared.window.is_some() => {
-                // TODO(source-window-rebuild)：超限窗口沿分段重建重新准备。
-                return Err(Error::ContextBudgetExceeded);
-            }
-            Err(Error::ContextBudgetExceeded) => {
-                crate::components::context::Projected {
-                    materialization: None,
-                    messages: vec![Message::text(
-                        "system",
-                        prepared.system.assemble(),
-                    )],
-                    tokens: prepared.builder.limit,
-                    instructions: None,
+        let projected =
+            match projection_input::project(&self.client.application(), input)
+                .await
+            {
+                Ok(value) => value,
+                Err(Error::ContextBudgetExceeded)
+                    if prepared.window.is_some() =>
+                {
+                    // TODO(source-window-rebuild)：超限窗口沿分段重建重新准备。
+                    return Err(Error::ContextBudgetExceeded);
                 }
-            }
-            Err(error) => return Err(error),
-        };
+                Err(Error::ContextBudgetExceeded) => {
+                    crate::components::context::Projected {
+                        materialization: None,
+                        messages: vec![Message::text(
+                            "system",
+                            prepared.system.assemble(),
+                        )],
+                        tokens: prepared.builder.limit,
+                        instructions: None,
+                    }
+                }
+                Err(error) => return Err(error),
+            };
         let messages = projected.messages;
         let tokens = projected.tokens;
         let materialized = projected.materialization.is_some();
@@ -215,7 +218,9 @@ impl Worker {
                 catalog,
                 tools: prepared.request.tools.clone(),
                 selection: prepared.selection.clone(),
-                materialization_epoch: prepared.recovery()?.materialization_epoch,
+                materialization_epoch: prepared
+                    .recovery()?
+                    .materialization_epoch,
                 run: self.run,
                 revision: prepared.context_revision()?,
                 binding_revision: prepared.binding_revision,

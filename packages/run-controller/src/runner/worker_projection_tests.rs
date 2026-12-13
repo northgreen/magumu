@@ -3,7 +3,8 @@ use super::*;
 #[tokio::test]
 async fn usage_attribution_preserves_frozen_request_and_layout() {
     let mut prepared = fixture();
-    prepared.request.messages = prepared.full_session().unwrap().messages.clone();
+    prepared.request.messages =
+        prepared.full_session().unwrap().messages.clone();
     let expected = crate::ContextUsage::attribute(
         &prepared.request,
         37,
@@ -81,6 +82,7 @@ fn fixture() -> Prepared {
             context_revision: 17,
         }),
         window: None,
+        frozen: None,
         builder: ContextBuilder {
             limit: 8192,
             output_reserve: 1024,

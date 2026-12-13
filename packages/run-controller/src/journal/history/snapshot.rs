@@ -98,8 +98,7 @@ fn archive(
     chunk_bytes: usize,
     metadata_bytes: usize,
 ) -> HistoryResult<()> {
-    let encoded =
-        presentation::encode(source, message, metadata_bytes)?;
+    let encoded = presentation::encode(source, message, metadata_bytes)?;
     let receipt = register(connection, b"append", source, Some(message))?;
     chunks::bounded_json(
         &MessageMetadata {

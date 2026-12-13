@@ -8,19 +8,21 @@ use proptest::prelude::*;
 
 mod upgrade;
 
-fn state(text: &str) -> Snapshot { let mut session = Session {
-    id: 7,
-    messages: vec![Message::text("user", text)],
-    summaries: vec![],
-    context_tokens: 0,
-    context_revision: 1,
-    recovery: RecoveryState::default(),
-};
-session.recovery.project.id = "isolated".into();
-magumu_context::synchronize(&mut session).unwrap();
-let mut snapshot = Snapshot::default();
-snapshot.sessions.insert(7, session);
-snapshot }
+fn state(text: &str) -> Snapshot {
+    let mut session = Session {
+        id: 7,
+        messages: vec![Message::text("user", text)],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 1,
+        recovery: RecoveryState::default(),
+    };
+    session.recovery.project.id = "isolated".into();
+    magumu_context::synchronize(&mut session).unwrap();
+    let mut snapshot = Snapshot::default();
+    snapshot.sessions.insert(7, session);
+    snapshot
+}
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]

@@ -16,6 +16,7 @@ impl Heap for Prepared {
             workspace,
             instructions,
             request,
+            frozen,
             session,
             window,
             system,
@@ -58,6 +59,9 @@ impl Heap for Prepared {
             request.heap(),
             session.heap(),
             window.heap(),
+            frozen
+                .as_ref()
+                .map_or(0, |frozen| frozen.view.heap() + frozen.absolute_total),
             system.heap(),
             live.heap(),
             model_name.heap(),
@@ -93,33 +97,39 @@ async fn prepare_with(
                         tools.iter().map(|tool| tool.name.clone()).collect();
                 }
                 let input = match (&prepared.window, &prepared.session) {
-                    (Some(window), None) => PreparedProjection::Window(WindowProjection {
-                        role: Some(prepared.role.clone()),
-                        workspace: prepared.workspace.clone(),
-                        work: window.clone(),
-                        replay_domain: prepared.replay_domain.clone(),
-                        builder: prepared.builder.clone(),
-                        system: prepared.system.clone(),
-                        live: prepared.live.clone(),
-                        tools,
-                        model: prepared.model_name.clone(),
-                    }),
-                    (None, Some(session)) => PreparedProjection::Full(Projection {
-                    role: Some(prepared.role.clone()),
-                    workspace: prepared.workspace.clone(),
-                    session: projection_session(
-                        session,
-                        prepared.replay_domain.as_deref(),
-                    ),
-                    builder: prepared.builder.clone(),
-                    system: prepared.system.clone(),
-                    live: prepared.live.clone(),
-                    tools,
-                    model: prepared.model_name.clone(),
-                    }),
-                    _ => return Err(Error::Protocol(
-                        "上下文工作集必须恰好选择一种输入".into(),
-                    )),
+                    (Some(window), None) => {
+                        PreparedProjection::Window(Box::new(WindowProjection {
+                            role: Some(prepared.role.clone()),
+                            workspace: prepared.workspace.clone(),
+                            work: window.clone(),
+                            replay_domain: prepared.replay_domain.clone(),
+                            builder: prepared.builder.clone(),
+                            system: prepared.system.clone(),
+                            live: prepared.live.clone(),
+                            tools,
+                            model: prepared.model_name.clone(),
+                        }))
+                    }
+                    (None, Some(session)) => {
+                        PreparedProjection::Full(Box::new(Projection {
+                            role: Some(prepared.role.clone()),
+                            workspace: prepared.workspace.clone(),
+                            session: projection_session(
+                                session,
+                                prepared.replay_domain.as_deref(),
+                            ),
+                            builder: prepared.builder.clone(),
+                            system: prepared.system.clone(),
+                            live: prepared.live.clone(),
+                            tools,
+                            model: prepared.model_name.clone(),
+                        }))
+                    }
+                    _ => {
+                        return Err(Error::Protocol(
+                            "上下文工作集必须恰好选择一种输入".into(),
+                        ));
+                    }
                 };
                 Ok((prepared, input))
             }
@@ -129,9 +139,9 @@ async fn prepare_with(
 }
 
 pub(in crate::runner) enum PreparedProjection {
-    Window(WindowProjection),
+    Window(Box<WindowProjection>),
     /// TODO(source-window-rebuild)：冷启动及摘要仍使用完整投影合同。
-    Full(Projection),
+    Full(Box<Projection>),
 }
 
 pub(super) async fn project(
@@ -140,10 +150,11 @@ pub(super) async fn project(
 ) -> Result<crate::components::context::Projected> {
     match input {
         PreparedProjection::Window(input) => {
-            crate::components::context::project_window(application, input).await
+            crate::components::context::project_window(application, *input)
+                .await
         }
         PreparedProjection::Full(input) => {
-            crate::components::context::project(application, input).await
+            crate::components::context::project(application, *input).await
         }
     }
 }
@@ -155,7 +166,8 @@ pub(super) fn visible_entries(
 ) -> Result<Vec<magumu_knowledge::Entry>> {
     let Some(window) = prepared.window.as_ref() else {
         return Ok(crate::knowledge::visible_entries(
-            messages, prepared.full_session()?,
+            messages,
+            prepared.full_session()?,
         ));
     };
     #[derive(serde::Deserialize)]
@@ -175,32 +187,60 @@ pub(super) fn visible_entries(
     for message in messages {
         if message.role == "assistant" {
             for call in &message.calls {
-                if matches!(call.name.as_str(), "ctx_search" | "ctx_memory" | "ctx_note") {
+                if matches!(
+                    call.name.as_str(),
+                    "ctx_search" | "ctx_memory" | "ctx_note"
+                ) {
                     calls.insert((message.run, call.id.clone()));
                 }
             }
         }
-        if message.role != "tool" { continue; }
-        let Some(id) = &message.call_id else { continue; };
-        if !calls.remove(&(message.run, id.clone())) { continue; }
+        if message.role != "tool" {
+            continue;
+        }
+        let Some(id) = &message.call_id else {
+            continue;
+        };
+        if !calls.remove(&(message.run, id.clone())) {
+            continue;
+        }
         let mut text = message.content.as_str();
         if serde_json::from_str::<ToolResult>(text).is_err() {
-            let matches: Vec<_> = window.segments.iter().flat_map(|segment| {
-                segment.messages.iter().zip(&segment.sources)
-            }).filter(|(original, _)| original.role == "tool"
-                && original.run == message.run && original.call_id.as_ref() == Some(id))
+            let matches: Vec<_> = window
+                .segments
+                .iter()
+                .flat_map(|segment| {
+                    segment.messages.iter().zip(&segment.sources)
+                })
+                .filter(|(original, _)| {
+                    original.role == "tool"
+                        && original.run == message.run
+                        && original.call_id.as_ref() == Some(id)
+                })
                 .collect();
-            let [(original, source)] = matches.as_slice() else { continue; };
-            if original.run.is_none() { continue; }
+            let [(original, source)] = matches.as_slice() else {
+                continue;
+            };
+            if original.run.is_none() {
+                continue;
+            }
             let prefix = format!(
                 "[source session={} message={} ordinal={}]\n",
-                source.reference.session, source.reference.message, source.ordinal,
+                source.reference.session,
+                source.reference.message,
+                source.ordinal,
             );
-            let Some(stripped) = text.strip_prefix(&prefix) else { continue; };
+            let Some(stripped) = text.strip_prefix(&prefix) else {
+                continue;
+            };
             text = stripped;
         }
-        let Ok(result) = serde_json::from_str::<ToolResult>(text) else { continue; };
-        if !result.ok { continue; }
+        let Ok(result) = serde_json::from_str::<ToolResult>(text) else {
+            continue;
+        };
+        if !result.ok {
+            continue;
+        }
         if let Some(entries) = result.result {
             for entry in entries.entry.into_iter().chain(entries.entries) {
                 visible.insert(entry.id, entry);

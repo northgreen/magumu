@@ -44,9 +44,11 @@ impl Authorized {
     ) -> Result<Option<u64>, Error> {
         let source = metadata
             .map(|item| {
-                Ok::<_, Error>(SourceEntry { reference: item.source.clone(),
-                ordinal: usize::try_from(item.ordinal)
-                    .map_err(|_| Error::OffsetOverflow)?, })
+                Ok::<_, Error>(SourceEntry {
+                    reference: item.source.clone(),
+                    ordinal: usize::try_from(item.ordinal)
+                        .map_err(|_| Error::OffsetOverflow)?,
+                })
             })
             .transpose()?;
         let message = source.as_ref().map(|entry| entry.reference.message);

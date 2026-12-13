@@ -2,17 +2,18 @@
 use super::*;
 use crate::{Message, SourceRef};
 
+#[derive(serde::Serialize)]
+struct Stored<'a> {
+    #[serde(flatten)]
+    source: &'a SourceRef,
+    presentation: magumu_session_api::history::HistoryPresentation,
+}
+
 pub(super) fn encode(
     source: &SourceRef,
     message: &Message,
     limit: usize,
 ) -> HistoryResult<Vec<u8>> {
-    #[derive(serde::Serialize)]
-    struct Stored<'a> {
-        #[serde(flatten)]
-        source: &'a SourceRef,
-        presentation: magumu_session_api::history::HistoryPresentation,
-    }
     chunks::bounded_json(
         &Stored {
             source,

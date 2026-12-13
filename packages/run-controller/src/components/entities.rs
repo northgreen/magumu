@@ -37,7 +37,8 @@ impl EntityServiceBackend for EntityService {
         kind: ActiveKind,
         cursor: Option<ActiveCursor>,
         budget: PageBudget,
-    ) -> LocalFuture<composition_compat::Result<HistoryResult<ActivePage>>> {
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<ActivePage>>>
+    {
         let owner = self.owner.clone();
         Box::pin(async move {
             Ok(execute_read(owner, move |journal| {

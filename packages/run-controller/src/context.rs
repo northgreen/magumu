@@ -25,8 +25,12 @@ pub(crate) fn prepare_source_window(
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
     let model = BorrowedModel(model);
-    let mut pending = std::pin::pin!(magumu_context::prepare_window(input, &model));
-    let result = match pending.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    let mut pending =
+        std::pin::pin!(magumu_context::prepare_window(input, &model));
+    let result = match pending
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(result) => result,
         Poll::Pending => {
             return Err(crate::Error::Protocol(

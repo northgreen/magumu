@@ -141,8 +141,14 @@ fn btree_nodes<K, V>(entries: usize) -> usize {
     let header = Layout::new::<(usize, u16, u16)>();
     let keys = Layout::array::<K>(slots).unwrap();
     let values = Layout::array::<V>(slots).unwrap();
-    let leaf_layout = header.extend(keys).unwrap().0
-        .extend(values).unwrap().0.pad_to_align();
+    let leaf_layout = header
+        .extend(keys)
+        .unwrap()
+        .0
+        .extend(values)
+        .unwrap()
+        .0
+        .pad_to_align();
     let leaf = leaf_layout.size();
     // 删除最后一项后的空对象可以仍持有叶根，长度无法区分其分配状态。
     if entries < slots {

@@ -152,8 +152,14 @@ async fn sparse_summary_replay_matches_complete_session_with_source_tags() {
     assert_eq!(sparse.messages, full.messages);
     let candidate = crate::prepare_window(input, &model).await.unwrap();
     assert_eq!(candidate.candidate.projection.messages, full.messages);
-    assert_eq!(candidate.sources.iter().map(|entry| entry.ordinal)
-        .collect::<Vec<_>>(), vec![0, 2, 3]);
+    assert_eq!(
+        candidate
+            .sources
+            .iter()
+            .map(|entry| entry.ordinal)
+            .collect::<Vec<_>>(),
+        vec![0, 2, 3]
+    );
     assert!(
         sparse
             .messages

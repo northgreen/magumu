@@ -85,7 +85,7 @@ impl Adapter {
         tokio::pin!(waiting);
         let mut request = prepared.request.clone();
         request.tools = magumu_tools_provider::object::project(&request.tools);
-        request.audit = Some(self.worker.audit(&prepared)?);
+        request.audit = Some(self.worker.audit(prepared)?);
         let (tx, mut rx) = mpsc::channel(32);
         // 此入口继续经过已有core客户端，保留预算、审计和重试准入。
         let client = crate::components::model::client(

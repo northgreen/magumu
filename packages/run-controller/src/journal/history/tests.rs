@@ -186,15 +186,16 @@ fn snapshots_and_directory_budgets() {
         items: 2,
         bytes: 2048,
     };
+    let first_source = source(0);
     let first = history
-        .append("a", &source(0), 0, 1, &Message::text("user", "原文"))
+        .append("a", &first_source, 0, 1, &Message::text("user", "原文"))
         .unwrap();
     let old = history.freeze(&first).unwrap();
     let second = history
         .append("b", &source(1), 1, 1, &Message::text("user", "新增"))
         .unwrap();
     let before_delete = history.freeze(&second).unwrap();
-    let deletion = history.tombstone("d", &source(0), 1).unwrap();
+    let deletion = history.tombstone("d", &first_source, 1).unwrap();
     let current = history.freeze(&deletion).unwrap();
     assert_eq!(
         history.directory(&old, None, budget).unwrap().items.len(),

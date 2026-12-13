@@ -51,7 +51,7 @@ impl HistoryStore {
                 page.continuation = page.items.last().map(|item| item.ordinal);
                 break;
             }
-            let item = metadata(&row, self.metadata_bytes)?;
+            let item = metadata(row, self.metadata_bytes)?;
             let size = chunks::bounded_json(&item, self.metadata_bytes)?.len();
             if size > budget.bytes - page.bytes {
                 if page.items.is_empty() {

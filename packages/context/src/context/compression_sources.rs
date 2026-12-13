@@ -8,27 +8,34 @@ pub(super) fn available_range(
     session: &Session,
     end: usize,
 ) -> RecoveryResult<Range<usize>> {
-    let groups = closed_groups(&session.messages)?;
-    if end > session.messages.len()
-        || (end != 0 && !groups.iter().any(|group| group.end == end))
+    available_range_from(&session.recovery, session.messages.len(), end, || {
+        closed_groups(&session.messages)
+    })
+}
+
+/// 仅凭恢复账本与组边界确定可摘要区间，不读取全部原文正文。
+pub(crate) fn available_range_from(
+    recovery: &crate::RecoveryState,
+    total: usize,
+    end: usize,
+    groups: impl FnOnce() -> RecoveryResult<Vec<Range<usize>>>,
+) -> RecoveryResult<Range<usize>> {
+    let groups = groups()?;
+    if end > total || (end != 0 && !groups.iter().any(|group| group.end == end))
     {
         return Err(RecoveryError::InvalidSummary);
     }
     let mut start = 0;
     for group in groups.into_iter().take_while(|group| group.end <= end) {
-        if session.recovery.deleted_sources.is_empty() {
+        if recovery.deleted_sources.is_empty() {
             continue;
         }
-        let sources = session
-            .recovery
+        let sources = recovery
             .sources
             .get(group.clone())
             .ok_or(RecoveryError::MissingSource)?;
         if sources.iter().any(|source| {
-            session
-                .recovery
-                .deleted_sources
-                .contains(&source.reference.message)
+            recovery.deleted_sources.contains(&source.reference.message)
         }) {
             start = group.end;
         }

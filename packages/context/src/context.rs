@@ -378,7 +378,12 @@ impl AlgorithmBuilder {
         }
         let digest = digest(&session.messages[range.clone()]);
         let text = summary_execution::summarize(
-            self, session, range.clone(), model, cancel, limit,
+            self,
+            session,
+            range.clone(),
+            model,
+            cancel,
+            limit,
         )
         .await?;
         let mut full_text = summary_header(&range);
@@ -512,8 +517,10 @@ fn source_groups(
     messages: &[Message],
     range: std::ops::Range<usize>,
 ) -> Result<Vec<String>> {
-    Ok(source_ranges(messages, range)?.into_iter()
-        .map(|source| render_source_group(messages, source)).collect())
+    Ok(source_ranges(messages, range)?
+        .into_iter()
+        .map(|source| render_source_group(messages, source))
+        .collect())
 }
 
 /// 选区只保留原始坐标；摘要执行按当前分片渲染正文。
@@ -563,16 +570,56 @@ fn render_group(
         writeln!(
             output,
             " {}: {}\nCalls: {:?}\nRun: {:?}; Call ID: {:?}",
-            message.role, message.content, message.calls, message.run,
+            message.role,
+            message.content,
+            message.calls,
+            message.run,
             message.call_id,
         )?;
     }
     Ok(())
 }
 
+/// 按完整工具组切分全部原文；宿主只需边界分组，无需持有正文。
+pub fn closed_tool_groups(
+    messages: &[Message],
+) -> crate::RecoveryResult<Vec<std::ops::Range<usize>>> {
+    interrupted_calls::closed_groups(messages)
+}
+
+/// 截断含墓碑工具组之前的可摘要区间，与完整历史算法同义。
+pub fn summary_available_range(
+    recovery: &crate::RecoveryState,
+    total: usize,
+    end: usize,
+    groups: impl FnOnce() -> crate::RecoveryResult<Vec<Range<usize>>>,
+) -> crate::RecoveryResult<Range<usize>> {
+    compression_sources::available_range_from(recovery, total, end, groups)
+}
+
+/// 保留最后四条原文的摘要截点，必须落在完整工具组边界上。
+pub fn summary_closed_prefix(
+    total: usize,
+    groups: impl FnOnce() -> crate::RecoveryResult<Vec<Range<usize>>>,
+) -> crate::RecoveryResult<usize> {
+    closed_prefix_at(total, groups)
+}
+
 fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
-    let target = messages.len().saturating_sub(4);
-    Ok(interrupted_calls::closed_groups(messages)?
+    closed_prefix_at(messages.len(), || {
+        interrupted_calls::closed_groups(messages)
+    })
+}
+
+/// 保留最后四条原文，截点必须落在完整工具组边界上。
+///
+/// 调用方仅提供组边界，不必持有全部正文。
+fn closed_prefix_at(
+    total: usize,
+    groups: impl FnOnce() -> crate::RecoveryResult<Vec<Range<usize>>>,
+) -> crate::RecoveryResult<usize> {
+    let target = total.saturating_sub(4);
+    Ok(groups()?
         .into_iter()
         .take_while(|group| group.end <= target)
         .last()
@@ -580,13 +627,20 @@ fn closed_prefix(messages: &[Message]) -> crate::RecoveryResult<usize> {
 }
 fn summary_header(range: &Range<usize>) -> String {
     let Range { start, end } = range;
-    format!(concat!(
-        "历史摘要；来源消息 [{}, {})，原文仍保留，",
-        "可通过 history.read 分页恢复\n"
-    ), start, end)
+    format!(
+        concat!(
+            "历史摘要；来源消息 [{}, {})，原文仍保留，",
+            "可通过 history.read 分页恢复\n"
+        ),
+        start, end
+    )
 }
 
-fn summary_candidate(range: Range<usize>, source_digest: u64, text: String) -> Summary {
+fn summary_candidate(
+    range: Range<usize>,
+    source_digest: u64,
+    text: String,
+) -> Summary {
     Summary {
         start: range.start,
         end: range.end,

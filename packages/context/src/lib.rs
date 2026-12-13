@@ -13,12 +13,12 @@ pub mod inspection;
 pub mod instructions;
 mod model;
 mod prepare;
-pub mod window;
 pub mod runtime_prompt;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod usage_tests;
+pub mod window;
 
 use Failure as Error;
 use SummaryEvent as ModelEvent;
@@ -48,7 +48,9 @@ pub use magumu_tools_provider::ToolSpec;
 pub use model::{ContextModel, LocalFuture, SummaryEvent, TokenInput};
 pub use prepare::{Candidate, PrepareInput, SessionContextExt, prepare};
 pub use runtime_prompt::RuntimePromptExt;
-pub use window::{PrepareWindowInput, WindowCandidate, WindowFailure, prepare_window};
+pub use window::{
+    PrepareWindowInput, WindowCandidate, WindowFailure, prepare_window,
+};
 
 /// 空闲到期与时钟回退共用的物化失效规则。
 pub fn materialization_expired(

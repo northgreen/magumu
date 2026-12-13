@@ -42,7 +42,10 @@ pub(super) async fn summarize(
     Ok(text)
 }
 
-pub(super) fn compression_key(project: &str, session: crate::Id) -> Option<String> {
+pub(super) fn compression_key(
+    project: &str,
+    session: crate::Id,
+) -> Option<String> {
     crate::prompt_cache_scope(project, session, "compression")
 }
 
@@ -70,7 +73,8 @@ impl<'a> Attempt<'a> {
         cache_key: Option<String>,
         limit: Option<usize>,
     ) -> Result<Self> {
-        let output_cap = builder.output_reserve.min(limit.unwrap_or(usize::MAX));
+        let output_cap =
+            builder.output_reserve.min(limit.unwrap_or(usize::MAX));
         Ok(Self {
             builder,
             model,
@@ -138,12 +142,20 @@ impl<'a> Attempt<'a> {
         }
     }
 
-    async fn replan(&mut self, content: &str, count: usize, error: Error) -> Result<()> {
+    async fn replan(
+        &mut self,
+        content: &str,
+        count: usize,
+        error: Error,
+    ) -> Result<()> {
         if output_truncated(&error) {
             self.replan_output(count, &error)?;
-        } else if let Some(feedback) = input_feedback(&error).filter(|_| count > 1) {
+        } else if let Some(feedback) =
+            input_feedback(&error).filter(|_| count > 1)
+        {
             // 生成可能已校准计数，缩放不得再次乘以旧的校准比例。
-            let estimate = summary_input_tokens(self.model.as_ref(), content).await?;
+            let estimate =
+                summary_input_tokens(self.model.as_ref(), content).await?;
             let learned = InputRejection { feedback, estimate };
             self.budget = learned.budget(self.builder, self.output_limit)?;
             self.input_rejection = Some(learned);
@@ -160,9 +172,11 @@ impl<'a> Attempt<'a> {
     fn replan_output(&mut self, count: usize, error: &Error) -> Result<()> {
         let old_limit = self.output_limit;
         if self.output_limit < self.output_cap {
-            self.output_limit = old_limit.saturating_mul(2).max(1).min(self.output_cap);
+            self.output_limit =
+                old_limit.saturating_mul(2).max(1).min(self.output_cap);
             if let Some(feedback) = &self.input_rejection {
-                self.budget = feedback.budget(self.builder, self.output_limit)?;
+                self.budget =
+                    feedback.budget(self.builder, self.output_limit)?;
             }
         } else if count > 1 {
             self.group_limit = count.div_ceil(2);
@@ -417,12 +431,15 @@ mod tests {
         let model = ChangingCalibration {
             calls: Cell::new(0),
         };
-        let (content, count) =
-            select_ranges(
-                &messages, &groups, 2800, &model, &CancellationToken::new(),
-            )
-                .await
-                .unwrap();
+        let (content, count) = select_ranges(
+            &messages,
+            &groups,
+            2800,
+            &model,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(count, 1);
         assert_eq!(content, render_source_group(&messages, groups[0].clone()));
         assert!(summary_input_tokens(&model, &content).await.unwrap() <= 2800);

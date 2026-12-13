@@ -92,11 +92,14 @@ fn upgrade(path: &Path) -> Result<Snapshot> {
     let mut connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).map_err(io)?;
-    connection.execute_batch(
-        "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    )
+    .map_err(io)?;
+    connection
+        .execute_batch(
+            "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
          PRAGMA mmap_size=0; PRAGMA cache_size=-4096; PRAGMA temp_store=FILE;",
-    ).map_err(io)?;
+        )
+        .map_err(io)?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(io)?;
@@ -198,7 +201,8 @@ fn read_version(connection: &Connection) -> Result<Version> {
 fn validate_layout(connection: &Connection, version: Version) -> Result<()> {
     let expected = Connection::open_in_memory().map_err(io)?;
     create_base(&expected)?;
-    validate_tables(connection, &expected, LEGACY_TABLES).map_err(corruption)?;
+    validate_tables(connection, &expected, LEGACY_TABLES)
+        .map_err(corruption)?;
     if index(connection, "entity_versions", "entity_changes")?
         != index(&expected, "entity_versions", "entity_changes")?
     {
@@ -211,11 +215,14 @@ fn validate_layout(connection: &Connection, version: Version) -> Result<()> {
 }
 
 fn validate_legacy_layout(connection: &Connection) -> Result<()> {
-    let unexpected: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name)
+    let unexpected: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name)
          IN ('entity_active','entity_active_address'))",
-        [], |row| row.get(0),
-    ).map_err(corruption)?;
+            [],
+            |row| row.get(0),
+        )
+        .map_err(corruption)?;
     if unexpected {
         return Err(corruption("entity version 2 contains activity objects"));
     }
@@ -264,7 +271,8 @@ fn initialize(connection: &Connection) -> Result<()> {
         None => {
             create_base(&transaction)?;
             create_active(&transaction)?;
-            transaction.execute("INSERT INTO entity_schema VALUES(1,3)", [])
+            transaction
+                .execute("INSERT INTO entity_schema VALUES(1,3)", [])
                 .map_err(io)?;
         }
         Some(Version::Legacy) => {
@@ -289,8 +297,9 @@ fn initialize(connection: &Connection) -> Result<()> {
 }
 
 fn create_base(connection: &Connection) -> Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE entity_schema(
+    connection
+        .execute_batch(
+            "CREATE TABLE entity_schema(
            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
            version INTEGER NOT NULL);
          CREATE TABLE entity_head(
@@ -328,12 +337,14 @@ fn create_base(connection: &Connection) -> Result<()> {
            FOREIGN KEY(namespace,owner,k,generation)
              REFERENCES entity_versions(namespace,owner,k,generation)
              ON DELETE CASCADE) WITHOUT ROWID;",
-    ).map_err(io)
+        )
+        .map_err(io)
 }
 
 fn create_active(connection: &Connection) -> Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE entity_active(
+    connection
+        .execute_batch(
+            "CREATE TABLE entity_active(
            kind TEXT NOT NULL,
            namespace TEXT NOT NULL CHECK(length(CAST(namespace AS BLOB))<=64),
            owner TEXT NOT NULL CHECK(length(CAST(owner AS BLOB))<=32),
@@ -345,5 +356,6 @@ fn create_active(connection: &Connection) -> Result<()> {
          ) WITHOUT ROWID;
          CREATE INDEX entity_active_address ON entity_active(
            namespace COLLATE BINARY,owner COLLATE BINARY,k COLLATE BINARY);",
-    ).map_err(io)
+        )
+        .map_err(io)
 }

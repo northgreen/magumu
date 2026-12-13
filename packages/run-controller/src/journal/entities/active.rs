@@ -134,7 +134,9 @@ pub(in crate::journal::entities) fn put(
     Ok(())
 }
 
-pub(in crate::journal::entities) fn label<T: Serialize>(state: &T) -> Result<String> {
+pub(in crate::journal::entities) fn label<T: Serialize>(
+    state: &T,
+) -> Result<String> {
     // 仅编码强类型状态枚举，正文始终保留借用。
     let encoded = serde_json::to_string(state).map_err(io)?;
     serde_json::from_str(&encoded).map_err(io)
@@ -229,8 +231,13 @@ pub(in crate::journal::entities) fn mail_state(
 }
 
 pub(in crate::journal::entities) fn tool_active(state: &str) -> bool {
-    matches!(state, "running" | "awaiting_approval" | "awaiting_resource"
-        | "awaiting_batch")
+    matches!(
+        state,
+        "running"
+            | "awaiting_approval"
+            | "awaiting_resource"
+            | "awaiting_batch"
+    )
 }
 
 fn agents(connection: &Connection, snapshot: &Snapshot) -> Result<()> {

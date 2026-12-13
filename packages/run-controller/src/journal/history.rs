@@ -66,11 +66,11 @@ impl HistoryStore {
         let connection = Connection::open(path).map_err(sql_error)?;
         let identity = schema::initialize(&connection, cache_kib)?;
         Ok(Self {
-                    connection,
-                    chunk_bytes,
-                    metadata_bytes,
-                    identity,
-                })
+            connection,
+            chunk_bytes,
+            metadata_bytes,
+            identity,
+        })
     }
 
     /// 按事务身份查找已持久确认的结果，用于恢复未知提交。

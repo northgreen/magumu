@@ -103,8 +103,11 @@ impl OwnedSourceWindow {
             recovery_revision: self.recovery_revision,
             epoch: self.epoch,
             absolute_total: self.absolute_total,
-            sources: self.segments.iter()
-                .flat_map(|segment| segment.sources.iter().cloned()).collect(),
+            sources: self
+                .segments
+                .iter()
+                .flat_map(|segment| segment.sources.iter().cloned())
+                .collect(),
             covers: self.valid_covers.clone(),
             view: self.view.clone(),
             entities: self.entities.clone(),

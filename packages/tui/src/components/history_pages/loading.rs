@@ -32,34 +32,49 @@ fn bridge(error: composition_compat::Error) -> Error {
     Error::Transport(magumu_session_api::Error::Protocol(error.to_string()))
 }
 
-async fn execute(app: &Application,
-root: &GuestContext,
-state: &Rc<RefCell<Ui>>,
-buffer: BufferId,
-epoch: u64,
-intent: Intent,
-cancel: CancellationToken,) -> Result<Loaded, Error> {
-    let scope = app.scope_in(root, "ui.history_pages", vec![
-        magumu_session_api::components::history::INTERFACE.into(),
-        magumu_session_api::components::history_access::INTERFACE.into(),
-    ]).await.map_err(bridge)?;
+async fn execute(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<Ui>>,
+    buffer: BufferId,
+    epoch: u64,
+    intent: Intent,
+    cancel: CancellationToken,
+) -> Result<Loaded, Error> {
+    let scope = app
+        .scope_in(
+            root,
+            "ui.history_pages",
+            vec![
+                magumu_session_api::components::history::INTERFACE.into(),
+                magumu_session_api::components::history_access::INTERFACE
+                    .into(),
+            ],
+        )
+        .await
+        .map_err(bridge)?;
     let result = composition_compat::in_context(scope.context(), async {
         let (agent, previous) = {
             let mut ui = state.borrow_mut();
-            let agent = ui.desktop.buffer(buffer)
+            let agent = ui
+                .desktop
+                .buffer(buffer)
                 .and_then(|buffer| buffer.content.agent)
                 .ok_or(Error::Retired)?;
             let c = current(&mut ui, buffer, epoch)?;
             let previous = if matches!(intent, Intent::Head | Intent::Tail) {
                 None
             } else {
-                c.cache.as_ref().map(HistoryPages::frozen_view).transpose()?
+                c.cache
+                    .as_ref()
+                    .map(HistoryPages::frozen_view)
+                    .transpose()?
             };
             (agent, previous)
         };
-        let client = super::authorized::Authorized::open(
-            app.clone(), agent, previous,
-        ).await?;
+        let client =
+            super::authorized::Authorized::open(app.clone(), agent, previous)
+                .await?;
         load(state, buffer, epoch, intent, &client).await
     });
     let result = tokio::select! {
@@ -94,7 +109,8 @@ async fn load(
 ) -> Result<Loaded, Error> {
     if matches!(intent, Intent::Head | Intent::Tail) {
         let source = current(&mut state.borrow_mut(), buffer, epoch)?
-            .scope.clone();
+            .scope
+            .clone();
         let view = provider.latest(source).await?;
         let mut ui = state.borrow_mut();
         let c = current(&mut ui, buffer, epoch)?;
@@ -107,7 +123,9 @@ async fn load(
     let (metadata, position, backwards) = match &intent {
         Intent::Body(position, backwards) => {
             let id = current(&mut state.borrow_mut(), buffer, epoch)?
-                .active.ok_or(Error::MissingPage)?.0;
+                .active
+                .ok_or(Error::MissingPage)?
+                .0;
             (id, position.clone(), *backwards)
         }
         _ => {
@@ -121,12 +139,16 @@ async fn load(
                     let mut ui = state.borrow_mut();
                     let c = current(&mut ui, buffer, epoch)?;
                     let id = c.active.ok_or(Error::MissingPage)?.0;
-                    c.cache.as_ref().ok_or(Error::MissingPage)?
-                        .adjacent(id, backwards)?.ok_or(Error::MissingPage)?
+                    c.cache
+                        .as_ref()
+                        .ok_or(Error::MissingPage)?
+                        .adjacent(id, backwards)?
+                        .ok_or(Error::MissingPage)?
                 }
                 Intent::Body(..) => unreachable!(),
             };
-            let id = fetch(state, buffer, epoch, request, provider, true).await?;
+            let id =
+                fetch(state, buffer, epoch, request, provider, true).await?;
             (
                 id,
                 crate::history_pages::BodyPosition::start(),
@@ -138,15 +160,25 @@ async fn load(
     let message = {
         let mut ui = state.borrow_mut();
         let c = current(&mut ui, buffer, epoch)?;
-        let items = c.cache.as_ref().ok_or(Error::MissingPage)?
+        let items = c
+            .cache
+            .as_ref()
+            .ok_or(Error::MissingPage)?
             .metadata(metadata)?;
         provider.select(items.first())?
     };
     let body = match message {
-        Some(message) => Some(fetch(
-            state, buffer, epoch, Request::Body { message, position },
-            provider, false,
-        ).await?),
+        Some(message) => Some(
+            fetch(
+                state,
+                buffer,
+                epoch,
+                Request::Body { message, position },
+                provider,
+                false,
+            )
+            .await?,
+        ),
         None => None,
     };
     // 缓存命中同样走实时授权，失效时正文不进入渲染副本。

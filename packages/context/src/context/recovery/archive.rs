@@ -166,11 +166,15 @@ pub(super) fn expand(
             page(source.clone(), ordinal, &message.content, offset, limit)
         }
         SourcePart::Call { slot } => page::serialized(
-            source.clone(), ordinal, &message.calls[slot], offset, limit,
+            source.clone(),
+            ordinal,
+            &message.calls[slot],
+            offset,
+            limit,
         ),
-        SourcePart::Message => page::serialized(
-            source.clone(), ordinal, message, offset, limit,
-        ),
+        SourcePart::Message => {
+            page::serialized(source.clone(), ordinal, message, offset, limit)
+        }
     }
 }
 

@@ -7,9 +7,9 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 mod build;
-pub(crate) mod window;
 #[cfg(test)]
 mod tests;
+pub(crate) mod window;
 // 指纹格式同时约束投影算法和模型可见工具定义的编码。
 const FORMAT_VERSION: u32 = 4;
 

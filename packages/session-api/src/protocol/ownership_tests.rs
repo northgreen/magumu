@@ -12,8 +12,10 @@ fn source_window_failures_preserve_typed_reason_and_wire_version() {
     ] {
         let encoded = error.clone().into_value().unwrap();
         assert_eq!(Error::from_value(encoded).unwrap(), error);
-        assert!(matches!(error.kind(),
-            "Recovery" | "SourceWindowRebuildRequired"));
+        assert!(matches!(
+            error.kind(),
+            "Recovery" | "SourceWindowRebuildRequired"
+        ));
     }
 }
 

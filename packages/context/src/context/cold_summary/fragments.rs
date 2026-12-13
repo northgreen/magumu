@@ -15,7 +15,10 @@ pub(super) struct Fragments {
 }
 
 impl Fragments {
-    pub(super) fn new(input: &FrozenSummaryInput<'_>, text: String) -> Result<Self> {
+    pub(super) fn new(
+        input: &FrozenSummaryInput<'_>,
+        text: String,
+    ) -> Result<Self> {
         let header_bytes = text.len();
         let fragments = Self {
             text,
@@ -46,21 +49,35 @@ impl Fragments {
     }
 
     fn check_part(&self, part: &str, ordinal: usize) -> Result<()> {
-        let actual = self.header_bytes.saturating_add(part.len()).saturating_add(1);
+        let actual = self
+            .header_bytes
+            .saturating_add(part.len())
+            .saturating_add(1);
         if actual > self.summary_bytes {
-            return Err(exceeded(SummaryLimitStage::SummaryBytes, ordinal, actual, self.summary_bytes));
+            return Err(exceeded(
+                SummaryLimitStage::SummaryBytes,
+                ordinal,
+                actual,
+                self.summary_bytes,
+            ));
         }
         Ok(())
     }
 
     fn merge_input(&self, part: &str, ordinal: usize) -> Result<String> {
         let previous = &self.text[self.header_bytes..];
-        let actual = MERGE_PROMPT.len()
+        let actual = MERGE_PROMPT
+            .len()
             .saturating_add(previous.len())
             .saturating_add(SEPARATOR.len())
             .saturating_add(part.len());
         if actual > self.input_bytes {
-            return Err(exceeded(SummaryLimitStage::MergeInputBytes, ordinal, actual, self.input_bytes));
+            return Err(exceeded(
+                SummaryLimitStage::MergeInputBytes,
+                ordinal,
+                actual,
+                self.input_bytes,
+            ));
         }
         Ok(format!("{MERGE_PROMPT}{previous}{SEPARATOR}{part}"))
     }
@@ -70,12 +87,21 @@ impl Fragments {
     }
 }
 
-async fn merge(text: &str, ordinal: usize, attempt: &mut Attempt<'_>) -> Result<String> {
+async fn merge(
+    text: &str,
+    ordinal: usize,
+    attempt: &mut Attempt<'_>,
+) -> Result<String> {
     loop {
         let actual = attempt.estimate(text).await?;
         if actual > attempt.budget {
             return Err(attempt.rejection().unwrap_or_else(|| {
-                exceeded(SummaryLimitStage::MergeInputTokens, ordinal, actual, attempt.budget)
+                exceeded(
+                    SummaryLimitStage::MergeInputTokens,
+                    ordinal,
+                    actual,
+                    attempt.budget,
+                )
             }));
         }
         // 两段笔记构成一个合并输入；只允许通过调整输出额度恢复截断。

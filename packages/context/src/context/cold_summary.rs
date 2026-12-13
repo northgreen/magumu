@@ -2,7 +2,9 @@
 use super::interrupted_calls::{interrupts, validate_group};
 use super::source_digest::MessageDigest;
 use super::summary_execution::{Attempt, compression_key};
-use super::{AlgorithmBuilder, render_group, summary_candidate, summary_header};
+use super::{
+    AlgorithmBuilder, render_group, summary_candidate, summary_header,
+};
 use crate::{
     ContextModel, Error, FrozenSummaryGroup, FrozenSummaryInput,
     FrozenSummarySource, Result, Summary, SummaryGroupEnd, SummaryGroupRequest,
@@ -29,9 +31,11 @@ pub(crate) async fn compress(
     let builder = AlgorithmBuilder::from(input.builder);
     let key = compression_key(input.project, input.session);
     let limit = input.output_limit;
-    let mut leaf = Attempt::new(&builder, model.clone(), &cancel, key.clone(), limit)?;
+    let mut leaf =
+        Attempt::new(&builder, model.clone(), &cancel, key.clone(), limit)?;
     let mut merge = Attempt::new(&builder, model, &cancel, key, limit)?;
-    let mut fragments = fragments::Fragments::new(&input, summary_header(&input.range))?;
+    let mut fragments =
+        fragments::Fragments::new(&input, summary_header(&input.range))?;
     let mut groups = Groups::new(&input, source, &cancel);
     while groups.has_next() {
         let chunk = groups.select(&leaf).await?;
@@ -41,7 +45,11 @@ pub(crate) async fn compress(
         }
     }
     check_cancel(&cancel)?;
-    Ok(Some(summary_candidate(input.range, groups.digest.finish(), fragments.finish())))
+    Ok(Some(summary_candidate(
+        input.range,
+        groups.digest.finish(),
+        fragments.finish(),
+    )))
 }
 
 fn validate_range(input: &FrozenSummaryInput<'_>) -> Result<()> {
@@ -66,7 +74,12 @@ fn exceeded(
     actual: usize,
     limit: usize,
 ) -> Error {
-    Error::SummaryLimit { stage, ordinal, actual, limit }
+    Error::SummaryLimit {
+        stage,
+        ordinal,
+        actual,
+        limit,
+    }
 }
 
 struct Groups<'a> {
@@ -117,7 +130,8 @@ impl<'a> Groups<'a> {
     }
 
     async fn group(&mut self, index: usize) -> Result<Option<&RenderedGroup>> {
-        if index == self.pending.len() && self.request.start < self.request.end {
+        if index == self.pending.len() && self.request.start < self.request.end
+        {
             self.load().await?;
         }
         Ok(self.pending.get(index))
@@ -125,15 +139,24 @@ impl<'a> Groups<'a> {
 
     async fn load(&mut self) -> Result<()> {
         check_cancel(self.cancel)?;
-        let result = self.source.read_group(self.request, self.cancel.clone()).await;
+        let result = self
+            .source
+            .read_group(self.request, self.cancel.clone())
+            .await;
         check_cancel(self.cancel)?;
         let group = result?;
         let (end, interrupted) = self.validate(&group)?;
         let raw_bytes = self.digest.append(&group.messages)?;
         if raw_bytes > self.request.max_bytes {
-            return Err(exceeded(SummaryLimitStage::ReadBytes, group.start, raw_bytes, self.request.max_bytes));
+            return Err(exceeded(
+                SummaryLimitStage::ReadBytes,
+                group.start,
+                raw_bytes,
+                self.request.max_bytes,
+            ));
         }
-        self.pending.push_back(RenderedGroup::new(group, self.input_bytes)?);
+        self.pending
+            .push_back(RenderedGroup::new(group, self.input_bytes)?);
         self.interrupted = interrupted;
         self.request.start = end;
         Ok(())
@@ -145,24 +168,31 @@ impl<'a> Groups<'a> {
         if group.start != self.request.start
             || end > self.request.end
             || end - group.start != group.messages.len()
-            || (self.interrupted && !group.messages.first().is_some_and(interrupts))
+            || (self.interrupted
+                && !group.messages.first().is_some_and(interrupts))
             || !validate_group(&group.messages, interrupted)
         {
             return Err(Error::Protocol(format!(
-                "冻结摘要原文组无效（ordinal={}）", self.request.start,
+                "冻结摘要原文组无效（ordinal={}）",
+                self.request.start,
             )));
         }
         Ok((end, interrupted))
     }
 
     async fn select(&mut self, attempt: &Attempt<'_>) -> Result<Chunk> {
-        let start = self.pending.front().map_or(self.request.start, |group| group.start);
+        let start = self
+            .pending
+            .front()
+            .map_or(self.request.start, |group| group.start);
         let limit = self.input_bytes;
         let mut text = String::new();
         let mut ends = Vec::new();
         let mut actual = 0;
         for index in 0..attempt.next_groups {
-            let Some(group) = self.group(index).await? else { break };
+            let Some(group) = self.group(index).await? else {
+                break;
+            };
             if group.text.len() > limit - text.len() {
                 break;
             }
@@ -178,25 +208,46 @@ impl<'a> Groups<'a> {
             text.truncate(*end);
             actual = attempt.estimate(&text).await?;
             if actual <= attempt.budget {
-                return Ok(Chunk { start, text, count: ends.len() });
+                return Ok(Chunk {
+                    start,
+                    text,
+                    count: ends.len(),
+                });
             }
             ends.pop();
         }
         Err(attempt.rejection().unwrap_or_else(|| {
-            exceeded(SummaryLimitStage::GroupInputTokens, start, actual, attempt.budget)
+            exceeded(
+                SummaryLimitStage::GroupInputTokens,
+                start,
+                actual,
+                attempt.budget,
+            )
         }))
     }
 }
 
 impl RenderedGroup {
     fn new(group: FrozenSummaryGroup, limit: usize) -> Result<Self> {
-        let mut output = RenderBuffer { text: String::new(), limit, bytes: 0 };
+        let mut output = RenderBuffer {
+            text: String::new(),
+            limit,
+            bytes: 0,
+        };
         render_group(group.messages, group.start, &mut output)
             .expect("RenderBuffer counts the entire group");
         if output.bytes > limit {
-            return Err(exceeded(SummaryLimitStage::GroupInputBytes, group.start, output.bytes, limit));
+            return Err(exceeded(
+                SummaryLimitStage::GroupInputBytes,
+                group.start,
+                output.bytes,
+                limit,
+            ));
         }
-        Ok(Self { start: group.start, text: output.text })
+        Ok(Self {
+            start: group.start,
+            text: output.text,
+        })
     }
 }
 

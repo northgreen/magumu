@@ -171,7 +171,10 @@ proptest! {
 
 #[test]
 fn schema_three_requires_activity_table_and_address_index() {
-    for ddl in ["DROP TABLE entity_active", "DROP INDEX entity_active_address"] {
+    for ddl in [
+        "DROP TABLE entity_active",
+        "DROP INDEX entity_active_address",
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("schema.sqlite");
         let (journal, _) = EntityJournal::open(&path).unwrap();
@@ -180,7 +183,9 @@ fn schema_three_requires_activity_table_and_address_index() {
         assert!(EntityJournal::open(&path).is_err());
         let connection = Connection::open(&path).unwrap();
         let version: u64 = connection
-            .query_row("SELECT version FROM entity_schema", [], |row| row.get(0))
+            .query_row("SELECT version FROM entity_schema", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(version, 3);
     }

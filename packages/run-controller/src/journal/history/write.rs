@@ -118,7 +118,13 @@ impl HistoryStore {
         let Some((version, saved_source)) = old else {
             return Err(HistoryError::MissingSource);
         };
-        if decode(&version)? != expected_version || saved_source != encoded {
+        // 目录条目附带展示头，身份校验只比较来源部分。
+        let saved = chunks::bounded_json(
+            &serde_json::from_slice::<SourceRef>(&saved_source)
+                .map_err(|_| HistoryError::StorageCorrupt)?,
+            self.metadata_bytes,
+        )?;
+        if decode(&version)? != expected_version || saved != encoded {
             return Err(HistoryError::Conflict);
         }
         let receipt = commit(&transaction, txid, source, &fingerprint)?;

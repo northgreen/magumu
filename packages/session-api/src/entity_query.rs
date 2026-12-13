@@ -48,8 +48,15 @@ pub struct EntityView {
 
 /// 当前持久根中可点查的活动类别。
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
-    ComponentValue, PortableValue,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.active_kind", version = 1)]
 pub enum ActiveKind {
@@ -79,8 +86,14 @@ pub enum ActiveKind {
 
 /// 活动实体的小型目录项；详情沿实体地址按类型加载。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
-    ComponentValue, PortableValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.active_entity", version = 1)]
 pub struct ActiveEntity {
@@ -92,8 +105,14 @@ pub struct ActiveEntity {
 
 /// 绑定数据库、当前根、活动类别和完整续读地址的游标。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
-    ComponentValue, PortableValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.active_cursor", version = 1)]
 pub struct ActiveCursor {
@@ -109,8 +128,14 @@ pub struct ActiveCursor {
 
 /// 当前根的有界活动页；根变化时返回 Conflict 并重新取得 view。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
-    ComponentValue, PortableValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.active_page", version = 1)]
 pub struct ActivePage {

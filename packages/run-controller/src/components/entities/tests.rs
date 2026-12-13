@@ -208,13 +208,20 @@ async fn memory_query_preserves_not_durable_error() {
                 Err(HistoryError::NotDurable)
             );
             assert_eq!(
-                client.active(
-                    EntityView {
-                        generation: 1, sequence: 1, next_id: 1,
-                        binding: vec![],
-                    },
-                    ActiveKind::Run, None, budget(),
-                ).await.unwrap(),
+                client
+                    .active(
+                        EntityView {
+                            generation: 1,
+                            sequence: 1,
+                            next_id: 1,
+                            binding: vec![],
+                        },
+                        ActiveKind::Run,
+                        None,
+                        budget(),
+                    )
+                    .await
+                    .unwrap(),
                 Err(HistoryError::NotDurable)
             );
             application.shutdown().await.unwrap();

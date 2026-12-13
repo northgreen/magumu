@@ -22,6 +22,12 @@ fields!(
 fields!(OwnedSourceCover, project, view);
 fields!(SourceWindowPublication, sources, covers, view, entities);
 
+impl Heap for magumu_session_api::history::FrozenView {
+    fn heap(&self) -> usize {
+        self.scope.project.capacity() + self.binding.capacity()
+    }
+}
+
 impl Heap for EntityView {
     fn heap(&self) -> usize {
         self.binding.capacity()

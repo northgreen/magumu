@@ -1,6 +1,8 @@
 //! 冻结摘要的读取、重试、来源与容量回归。
 use super::super::compression_tests::{call, result};
-use super::super::{SUMMARY_SYSTEM, digest, render_source_group, source_groups};
+use super::super::{
+    SUMMARY_SYSTEM, digest, render_source_group, source_groups,
+};
 use super::fragments::MERGE_PROMPT;
 use super::*;
 use crate::{
@@ -90,7 +92,10 @@ impl ContextModel for Probe {
         Box::pin(async move {
             let result = failure.map_or(Ok(()), Err);
             events.send(SummaryEvent::Text(part)).await.unwrap();
-            events.send(SummaryEvent::End(result.clone())).await.unwrap();
+            events
+                .send(SummaryEvent::End(result.clone()))
+                .await
+                .unwrap();
             result
         })
     }
@@ -109,7 +114,11 @@ fn local<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 fn group(start: usize, messages: Vec<Message>) -> FrozenSummaryGroup {
-    FrozenSummaryGroup { start, messages, end: SummaryGroupEnd::Complete }
+    FrozenSummaryGroup {
+        start,
+        messages,
+        end: SummaryGroupEnd::Complete,
+    }
 }
 
 fn input(
@@ -132,7 +141,11 @@ fn input(
 }
 
 fn builder() -> ContextBuilder {
-    ContextBuilder { limit: 65_536, output_reserve: 8192, margin: 32 }
+    ContextBuilder {
+        limit: 65_536,
+        output_reserve: 8192,
+        margin: 32,
+    }
 }
 
 fn rejected() -> Error {
@@ -140,7 +153,8 @@ fn rejected() -> Error {
         status: 400,
         code: Some("context_length_exceeded".into()),
         message: "number of input tokens (66000) has exceeded \
-                  max_prompt_tokens (65536) limit.".into(),
+                  max_prompt_tokens (65536) limit."
+            .into(),
         retry_after_ms: None,
     }))
 }
@@ -216,8 +230,13 @@ fn frozen_summary_limits_lookahead_and_merges_without_replaying_leaves() {
     let limits = config.limits;
     let model = Probe::new(&reads, vec![]);
     let summary = local(compress_frozen(
-        config, &source, model.clone(), CancellationToken::new(),
-    )).unwrap().unwrap();
+        config,
+        &source,
+        model.clone(),
+        CancellationToken::new(),
+    ))
+    .unwrap()
+    .unwrap();
 
     assert_eq!(reads.borrow().len(), range.len());
     assert!(summary.text.len() <= limits.summary_bytes);
@@ -225,7 +244,8 @@ fn frozen_summary_limits_lookahead_and_merges_without_replaying_leaves() {
     assert_eq!(requests[0].reads, 2);
     assert_eq!(requests[0].body.matches("[message ").count(), 1);
     assert!(requests.iter().all(|r| r.body.len() <= limits.input_bytes));
-    let (merges, leaves): (Vec<_>, Vec<_>) = requests.iter()
+    let (merges, leaves): (Vec<_>, Vec<_>) = requests
+        .iter()
         .partition(|r| r.body.starts_with(MERGE_PROMPT));
     assert!(merges.len() > 1);
     assert_eq!(leaves.len(), range.len());
@@ -244,7 +264,8 @@ fn frozen_summary_reports_exact_single_group_limits_before_generation() {
     };
     let model = Probe::new(&reads, vec![]);
     let raw = serde_json::to_vec(&[&message]).unwrap().len();
-    let rendered = render_source_group(std::slice::from_ref(&message), 0..1).len();
+    let rendered =
+        render_source_group(std::slice::from_ref(&message), 0..1).len();
     let wide = builder();
     let mut tight = builder();
     tight.limit = tight.output_reserve + tight.margin + 1;
@@ -264,7 +285,12 @@ fn frozen_summary_reports_exact_single_group_limits_before_generation() {
     verify(config, SummaryLimitStage::ReadBytes, raw, raw - 1);
     let mut config = input(&wide, 0..1);
     config.limits.input_bytes = rendered - 1;
-    verify(config, SummaryLimitStage::GroupInputBytes, rendered, rendered - 1);
+    verify(
+        config,
+        SummaryLimitStage::GroupInputBytes,
+        rendered,
+        rendered - 1,
+    );
     verify(
         input(&tight, 0..1),
         SummaryLimitStage::GroupInputTokens,
@@ -283,8 +309,12 @@ fn frozen_summary_keeps_original_single_group_provider_failure() {
     let original = rejected();
     let model = Probe::new(&reads, vec![Some(original.clone())]);
     let failure = local(compress_frozen(
-        input(&builder(), 7..8), &source, model.clone(), CancellationToken::new(),
-    )).unwrap_err();
+        input(&builder(), 7..8),
+        &source,
+        model.clone(),
+        CancellationToken::new(),
+    ))
+    .unwrap_err();
     assert_eq!(failure, original);
     assert_eq!(reads.borrow().len(), 1);
     assert_eq!(model.requests.borrow().len(), 1);
@@ -293,16 +323,22 @@ fn frozen_summary_keeps_original_single_group_provider_failure() {
 #[test]
 fn frozen_summary_rejects_cross_run_result_and_open_group() {
     let reads = Reads::default();
-    for messages in [vec![call(42, &["done"]), result(43, "done")],
-                     vec![call(42, &["open"]), Message::text("user", "下一组")]] {
+    for messages in [
+        vec![call(42, &["done"]), result(43, "done")],
+        vec![call(42, &["open"]), Message::text("user", "下一组")],
+    ] {
         let source = Source {
             read: |start| group(start, messages.clone()),
             reads: reads.clone(),
         };
         let model = Probe::new(&reads, vec![]);
         let failure = local(compress_frozen(
-            input(&builder(), 7..9), &source, model.clone(), CancellationToken::new(),
-        )).unwrap_err();
+            input(&builder(), 7..9),
+            &source,
+            model.clone(),
+            CancellationToken::new(),
+        ))
+        .unwrap_err();
         assert!(matches!(failure, Error::Protocol(_)));
         assert!(model.requests.borrow().is_empty());
     }

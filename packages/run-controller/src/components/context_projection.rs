@@ -15,7 +15,8 @@ pub(super) async fn project_window(
             let mut projected = materialize_window(&input, &DemoModel)?;
             if let Some(domain) = &input.replay_domain {
                 crate::model_selection::failover::discard_foreign_replay(
-                    &mut projected.messages, domain,
+                    &mut projected.messages,
+                    domain,
                 );
             }
             Ok::<_, Error>((input, projected))

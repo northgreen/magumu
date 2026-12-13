@@ -13,17 +13,17 @@ use std::collections::BTreeMap;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
+mod history_access;
 #[path = "startup_hold.rs"]
 mod startup_hold;
-mod history_access;
 pub use startup_hold::{StartupHold, start_for_initialization};
 
 pub(crate) enum Input {
     HistoryRead {
         request: magumu_session_api::history_access::HistoryReadCheck,
-        reply: oneshot::Sender<Result<
-            magumu_session_api::history_access::HistoryReadGrant,
-        >>,
+        reply: oneshot::Sender<
+            Result<magumu_session_api::history_access::HistoryReadGrant>,
+        >,
     },
     TaskExit {
         agent: Id,

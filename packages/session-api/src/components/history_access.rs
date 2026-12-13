@@ -111,11 +111,13 @@ impl Client {
                 .map(|item| {
                     Ok(SourceEntry {
                         reference: item.source.clone(),
-                        ordinal: usize::try_from(item.ordinal).map_err(|_| {
-                            Error::InvalidArguments(
-                                "来源顺序超过平台范围".into(),
-                            )
-                        })?,
+                        ordinal: usize::try_from(item.ordinal).map_err(
+                            |_| {
+                                Error::InvalidArguments(
+                                    "来源顺序超过平台范围".into(),
+                                )
+                            },
+                        )?,
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -149,15 +151,19 @@ impl Client {
     }
 
     /// 复核已缓存页的当前来源授权，无需重新读取正文。
-    pub async fn recheck(&self,
-    grant: &HistoryReadGrant,
-    sources: Vec<SourceEntry>,) -> Result<()> { self.check(HistoryReadCheck {
-        agent: grant.agent,
-        expected: Some(grant.clone()),
-        sources,
-    })
-    .await?;
-    Ok(()) }
+    pub async fn recheck(
+        &self,
+        grant: &HistoryReadGrant,
+        sources: Vec<SourceEntry>,
+    ) -> Result<()> {
+        self.check(HistoryReadCheck {
+            agent: grant.agent,
+            expected: Some(grant.clone()),
+            sources,
+        })
+        .await?;
+        Ok(())
+    }
 
     async fn check(
         &self,

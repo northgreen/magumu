@@ -158,8 +158,9 @@ fn compare_projection(
     engine: &mut Engine,
     input: crate::runner::worker::projection_input::PreparedProjection,
 ) {
-    let crate::runner::worker::projection_input::PreparedProjection::Window(input) =
-        input
+    let crate::runner::worker::projection_input::PreparedProjection::Window(
+        input,
+    ) = input
     else {
         panic!("真实 Compute 准入必须保留 Window 输入")
     };
@@ -229,11 +230,12 @@ async fn production_prepare_keeps_large_archive_outside_compute_payload() {
             let pool = ComputePool::new(1, 2, 2, COMPUTE_LIMIT).unwrap();
             let outcome = match prepared {
                 Ok(prepared) => {
-                    let admitted = crate::runner::worker::projection_input::prepare(
-                        pool.clone(),
-                        prepared,
-                    )
-                    .await;
+                    let admitted =
+                        crate::runner::worker::projection_input::prepare(
+                            pool.clone(),
+                            prepared,
+                        )
+                        .await;
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                         || {
                             let (prepared, input) = admitted.expect(

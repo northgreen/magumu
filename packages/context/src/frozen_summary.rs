@@ -1,5 +1,7 @@
 //! 从冻结视图逐组读取原文，生成有界摘要候选。
-use crate::{ContextBuilder, ContextModel, Id, LocalFuture, Message, Result, Summary};
+use crate::{
+    ContextBuilder, ContextModel, Id, LocalFuture, Message, Result, Summary,
+};
 use std::{ops::Range, rc::Rc};
 use tokio_util::sync::CancellationToken;
 

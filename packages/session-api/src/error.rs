@@ -207,7 +207,9 @@ impl Error {
             Self::InvalidOutput(_) => "InvalidOutput",
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Recovery(_) => "Recovery",
-            Self::SourceWindowRebuildRequired(_) => "SourceWindowRebuildRequired",
+            Self::SourceWindowRebuildRequired(_) => {
+                "SourceWindowRebuildRequired"
+            }
             Self::Cancelled => "Cancelled",
             Self::RequestInterrupted => "RequestInterrupted",
             Self::Collaboration(_) => "Collaboration",
