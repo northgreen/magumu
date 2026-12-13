@@ -77,6 +77,34 @@ fn duplicate_content_and_call_ids_expand_exact_owner_and_slot() {
 }
 
 #[test]
+fn appended_sources_keep_tool_ownership_and_reject_a_partial_batch() {
+    let mut messages = tool_pair("工具回执");
+    let reply = messages.pop().unwrap();
+    let mut state = session(messages);
+    let owner = state.recovery.sources[0].clone();
+    state.messages.push(reply.clone());
+    let mut expected = state.clone();
+    synchronize(&mut expected).unwrap();
+
+    magumu_context::register_appended_sources([&mut state]).unwrap();
+    assert_eq!(state.recovery.sources, expected.recovery.sources);
+    assert_eq!(state.recovery.sources[0], owner);
+    assert_eq!(state.recovery.next_message, 902);
+
+    let sources = state.recovery.sources.clone();
+    state
+        .messages
+        .push(Message::text("assistant", "尚未登记的正文"));
+    state.messages.push(reply);
+    assert_eq!(
+        magumu_context::register_appended_sources([&mut state]),
+        Err(RecoveryError::SourceChanged)
+    );
+    assert_eq!(state.recovery.sources, sources);
+    assert_eq!(state.recovery.next_message, 902);
+}
+
+#[test]
 fn bounded_unicode_part_message_and_range_have_stable_continuations() {
     let session = session(vec![
         Message::text("user", "中文🙂重复"),

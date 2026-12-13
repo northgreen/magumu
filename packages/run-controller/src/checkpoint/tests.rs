@@ -1,3 +1,5 @@
+mod source_registration;
+
 use super::*;
 use composition_compat::{ComponentValue, Effect, Object};
 use proptest::prelude::*;
@@ -80,9 +82,11 @@ async fn coalesced_transactions(changes: Vec<String>, tail: String) {
     let first = engine.snapshot.sequence;
     engine.persist();
     let write = writes.try_recv().unwrap();
-    assert_eq!(write.snapshot.sequence, first);
-    assert_eq!(write.snapshot.notices, changes);
-    assert_eq!(write.snapshot.runs[&3].text, tail);
+    assert_eq!(write.sequence, first);
+    let snapshot = write.snapshot.unwrap();
+    assert_eq!(snapshot.sequence, first);
+    assert_eq!(snapshot.notices, changes);
+    assert_eq!(snapshot.runs[&3].text, tail);
     assert!(writes.try_recv().is_err());
     assert!(engine.checkpoints.is_empty());
     assert!(confirmed.borrow().is_empty());
@@ -94,7 +98,9 @@ async fn coalesced_transactions(changes: Vec<String>, tail: String) {
     let (reply, mut second_result) = oneshot::channel();
     engine.confirm(reply, Ok(second));
     engine.persist();
-    assert_eq!(writes.try_recv().unwrap().snapshot.sequence, second);
+    let write = writes.try_recv().unwrap();
+    assert_eq!(write.sequence, second);
+    assert_eq!(write.snapshot.unwrap().sequence, second);
     let (reply, mut barrier) = oneshot::channel();
     engine.confirm(reply, Ok(()));
     engine.persist();
@@ -181,13 +187,13 @@ async fn rolled_back_candidate(prefix: usize, speculative: Vec<String>) {
     // 截断保留原有待确认发布；空前缀完全移除候选检查点。
     if prefix > 0 {
         let write = writes.try_recv().unwrap();
-        assert_eq!(write.snapshot.sequence, prefix as u64);
-        assert!(write.snapshot.runs[&3].text.is_empty());
+        assert_eq!(write.sequence, prefix as u64);
+        assert!(write.snapshot.unwrap().runs[&3].text.is_empty());
         assert!(matches!(
             rejected.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
         ));
-        engine.checkpoint(write.snapshot.sequence, Ok(()));
+        engine.checkpoint(write.sequence, Ok(()));
     }
     assert_eq!(rejected.try_recv().unwrap(), expected);
     assert!(writes.try_recv().is_err());
@@ -232,10 +238,9 @@ async fn checkpoint_failure_keeps_confirmation_event_and_deferred_order() {
                     confirmed.borrow_mut().push(batch);
                 }));
                 engine.persist();
-                assert_eq!(
-                    writes.try_recv().unwrap().snapshot.sequence,
-                    batch + 1
-                );
+                let write = writes.try_recv().unwrap();
+                assert_eq!(write.sequence, batch + 1);
+                assert_eq!(write.snapshot.unwrap().sequence, batch + 1);
             }
             let (reply, mut deferred) = oneshot::channel();
             engine.worker(crate::runner::WorkerEvent::ExternalPrepare {
@@ -323,10 +328,11 @@ async fn checkpoint_writer_failure_preserves_error_and_drains_in_sequence() {
             for sequence in first..first + 4 {
                 writer
                     .send(Write {
-                        snapshot: Snapshot {
+                        sequence,
+                        snapshot: Ok(Snapshot {
                             sequence,
                             ..Snapshot::default()
-                        },
+                        }),
                         timing: Timing::new(sequence, "writer"),
                     })
                     .ok()

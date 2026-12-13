@@ -33,6 +33,9 @@ def run(binary):
     with tempfile.TemporaryDirectory(prefix="magumu-history-pty-") as name:
         directory = Path(name)
         with scripted_model(name) as configuration:
+            settings = json.loads(configuration.read_text())
+            settings["providers"][0]["models"][0]["context_length"] = 262144
+            configuration.write_text(json.dumps(settings))
             exercise(binary, directory, configuration)
 
 
@@ -75,19 +78,27 @@ def exercise(binary, directory, configuration):
     recent = bytearray()
 
     def pump(timeout=0.02):
-        if select.select([master], [], [], timeout)[0]:
-            try:
-                chunk = os.read(master, 65536)
-            except OSError as error:
-                if error.errno == errno.EIO:
-                    return
-                raise
-            stream.feed(chunk)
-            recent.extend(chunk)
-            del recent[:-131072]
+        if not select.select([master], [], [], timeout)[0]:
+            return False
+        try:
+            chunk = os.read(master, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                return False
+            raise
+        if not chunk:
+            return False
+        stream.feed(chunk)
+        recent.extend(chunk)
+        del recent[:-131072]
+        return True
 
     def visible():
-        return "\n".join(screen.display)
+        # 宽字符续格允许为空，从实际 VT 单元格复原文字。
+        return "\n".join(
+            "".join(screen.buffer[y][x].data for x in range(screen.columns))
+            for y in range(screen.lines)
+        )
 
     def until(predicate, label, timeout=20):
         deadline = time.monotonic() + timeout
@@ -97,7 +108,7 @@ def exercise(binary, directory, configuration):
                 return
             if process.poll() is not None:
                 raise AssertionError(f"{label}: exited {process.returncode}")
-        raise AssertionError(f"{label}: timeout\n{visible()}")
+        raise AssertionError(f"{label}: timeout\n{visible()}\npages={pages()[-4:]}")
 
     def send(text):
         data = memoryview(text.encode())
@@ -108,11 +119,7 @@ def exercise(binary, directory, configuration):
             pump(0)
 
     def snapshot():
-        return (
-            read_snapshot(journal)
-            if journal.with_suffix(".sqlite").exists()
-            else {}
-        )
+        return read_snapshot(journal) if journal.with_suffix(".sqlite").exists() else {}
 
     def messages():
         sessions = snapshot().get("sessions", {})
@@ -124,7 +131,7 @@ def exercise(binary, directory, configuration):
             agent.get("current") is None for agent in agents.values()
         )
 
-    def pages():
+    def events(name):
         path = directory / "logs" / "diagnostic.jsonl"
         if not path.exists():
             return []
@@ -134,9 +141,12 @@ def exercise(binary, directory, configuration):
                 fields = json.loads(line).get("fields", {})
             except json.JSONDecodeError:
                 continue
-            if fields.get("event") == "tui_history_page_ready":
+            if fields.get("event") == name:
                 records.append(fields)
         return records
+
+    def pages():
+        return events("tui_history_page_ready")
 
     try:
         until(lambda: "MAGUMU" in visible(), "initial frame")
@@ -148,7 +158,8 @@ def exercise(binary, directory, configuration):
             ),
             "local fixture model",
         )
-        content = "HISTORY_PAGE_HEAD\n" + "中🙂 é fragment " * 1800
+        content = "HISTORY_PAGE_HEAD\n" + ("中🙂 é fragment " * 20 + "\n") * 180
+        assert len(content.encode()) > 64 * 1024
         send("\x1b[200~" + content + "\x1b[201~")
         send("\r")
         until(
@@ -166,8 +177,13 @@ def exercise(binary, directory, configuration):
             ),
             "following source committed",
         )
-        until(lambda: bool(pages()), "managed source page committed")
-        send("\x1b1")
+        tail = len(messages()) - 1
+        assert messages()[tail]["role"] == "assistant"
+        assert "Fixture completed." in messages()[tail]["content"]
+        until(
+            lambda: bool(pages()) and pages()[-1].get("ordinal") == tail,
+            "final assistant page committed without another request",
+        )
         send("\x1b[<0;60;10M\x1b[<0;60;10m")
         count = len(pages())
         send("\x1b[H")
@@ -176,38 +192,40 @@ def exercise(binary, directory, configuration):
             "Home indexed seek",
         )
         until(lambda: "HISTORY_PAGE_HEAD" in visible(), "source head visible")
-        for _ in range(40):
+
+        def continued():
+            return any(
+                page["ordinal"] == 0 and page["body_offset"] > 0 for page in pages()
+            )
+
+        for _ in range(150):
             send("\x1b[6~")
-            pump(0.03)
-            if any(page.get("body_offset", 0) > 0 for page in pages()):
+            pump(0.04)
+            if continued():
                 break
-        until(
-            lambda: any(page.get("body_offset", 0) > 0 for page in pages()),
-            "Content continuation visible",
-        )
-        assert all(0 <= page["page_bytes"] <= 16384 for page in pages())
+        until(continued, "first source continued on another page")
+        assert all(0 <= page["page_bytes"] <= 64 * 1024 for page in pages())
         count = len(pages())
         send("\x1b[F")
         until(
-            lambda: (
-                len(pages()) > count
-                and pages()[-1].get("ordinal") == len(messages()) - 1
-            ),
+            lambda: len(pages()) > count and pages()[-1].get("ordinal") == tail,
             "End indexed seek",
         )
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0)
-        )
+        until(lambda: "Fixture completed." in visible(), "source tail visible")
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
         screen.resize(lines=35, columns=120)
         os.kill(process.pid, signal.SIGWINCH)
-        pump(0.1)
-        assert process.poll() is None
+        until(lambda: "Fixture completed." in visible(), "tail retained on resize")
+        closed = len(events("tui_window_closed"))
         send("\x17c")
-        pump(0.1)
-        assert process.poll() is None, "window close terminated application"
+        until(lambda: len(events("tui_window_closed")) == closed + 1, "window closed")
         send("\x04")
-        process.wait(timeout=20)
-        pump(0)
+        deadline = time.monotonic() + 20
+        # 退出帧和备用屏幕恢复序列可能分别留在 PTY 队列里。
+        while process.poll() is None and time.monotonic() < deadline:
+            pump()
+        while pump(0):
+            pass
         assert process.returncode == 0, recent[-2000:]
         assert termios.tcgetattr(slave) == original
         assert b"\x1b[?1049l" in recent

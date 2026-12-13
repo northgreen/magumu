@@ -338,74 +338,6 @@ fn source_window_cover(session: &Session) -> Result<Option<OwnedSourceCover>> {
     }))
 }
 
-/// 只登记新增来源；历史正文沿持久来源身份保持不可变。
-fn append_window_tail(session: &mut Session) -> Result<()> {
-    let start = session.recovery.sources.len();
-    let mut entries: Vec<SourceEntry> = Vec::new();
-    let mut next = session.recovery.next_message;
-    for ordinal in start..session.messages.len() {
-        let message = &session.messages[ordinal];
-        let call = if let Some(id) = &message.call_id {
-            let owner = (0..ordinal)
-                .rev()
-                .find(|&index| {
-                    let owner = &session.messages[index];
-                    owner.run == message.run
-                        && owner.calls.iter().any(|c| c.id == *id)
-                })
-                .ok_or(Error::Recovery(RecoveryError::MissingSource))?;
-            let slots: Vec<_> = session.messages[owner]
-                .calls
-                .iter()
-                .enumerate()
-                .filter(|(_, call)| call.id == *id)
-                .collect();
-            if slots.len() != 1
-                || session.messages[owner + 1..ordinal].iter().any(|result| {
-                    result.run == message.run
-                        && result.call_id.as_ref() == Some(id)
-                })
-            {
-                return Err(Error::Recovery(RecoveryError::SourceChanged));
-            }
-            let source = session
-                .recovery
-                .sources
-                .get(owner)
-                .or_else(|| {
-                    owner
-                        .checked_sub(start)
-                        .and_then(|index| entries.get(index))
-                })
-                .ok_or(Error::Recovery(RecoveryError::MissingSource))?;
-            Some(SourceCall {
-                owner: source.reference.message,
-                slot: slots[0].0,
-                provider_id: id.clone(),
-            })
-        } else {
-            None
-        };
-        next = next
-            .checked_add(1)
-            .ok_or(Error::Recovery(RecoveryError::SourceChanged))?;
-        entries.push(SourceEntry {
-            ordinal,
-            reference: SourceRef {
-                project: session.recovery.project.clone(),
-                session: session.id,
-                message: next,
-                part: SourcePart::Message,
-                call,
-                digest: digest(std::slice::from_ref(message)),
-            },
-        });
-    }
-    session.recovery.sources.extend(entries);
-    session.recovery.next_message = next;
-    Ok(())
-}
-
 /// 先选绝对坐标，再复制原文；Some 投影直接沿物化基线重放。
 fn freeze_source_window(
     session: &Session,
@@ -2002,7 +1934,8 @@ impl Engine {
         if !builder.reclaim_opportunity(session)?
             && source_window_cover(session)?.is_some()
         {
-            append_window_tail(session)?;
+            magumu_context::register_appended_sources([session])
+                .map_err(Error::Recovery)?;
             // pending 回收沿缓存稳定策略延后，已确认前缀保持不可变。
             self.publish(EventKind::Changed);
             return Ok(());

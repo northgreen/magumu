@@ -6,8 +6,8 @@ use crate::history_pages::Error;
 /// Home/End 保持用户 Keymap 的语义动作路径。
 pub(crate) fn action(ui: &mut Ui, action: &str) -> bool {
     let intent = match action {
-        "output.home" => Intent::Head,
-        "output.end" => Intent::Tail,
+        "ui.scroll.top" => Intent::Head,
+        "ui.scroll.bottom" => Intent::Tail,
         _ => return false,
     };
     let Some(window) = ui.desktop.focused() else {
@@ -27,6 +27,7 @@ pub(crate) fn action(ui: &mut Ui, action: &str) -> bool {
         return false;
     }
     c.intent = Some(intent);
+    c.anchor = None;
     c.loading = true;
     ui.message = "正在读取历史页，保留当前画面…".into();
     true

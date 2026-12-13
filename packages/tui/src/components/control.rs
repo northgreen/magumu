@@ -474,23 +474,6 @@ impl Control {
         };
         let notification_revision =
             self.state.borrow().failure_notification_revision();
-        let history_action = match &input {
-            InputAction::Invoke { action, .. } => super::history_pages::action(
-                &mut self.state.borrow_mut(),
-                action,
-            ),
-            _ => false,
-        };
-        if history_action {
-            super::history_pages::schedule(
-                &self.application,
-                &self.root,
-                &self.state,
-                &self.changes,
-            );
-            super::desktop::touch(&self.changes);
-            return Ok(Ok(reply(&self.state.borrow(), None)));
-        }
         let output = match input {
             InputAction::Invoke { action, args } => {
                 super::action_dispatch::invoke(
@@ -604,15 +587,6 @@ impl Control {
         let Some((action, args)) = plan else {
             return Ok(reply(&self.state.borrow(), None));
         };
-        if super::history_pages::action(&mut self.state.borrow_mut(), &action) {
-            super::history_pages::schedule(
-                &self.application,
-                &self.root,
-                &self.state,
-                &self.changes,
-            );
-            return Ok(reply(&self.state.borrow(), None));
-        }
         if action == "ui.cancel" {
             if super::editor::clipboard::cancel(&self.state) {
                 let mut ui = self.state.borrow_mut();

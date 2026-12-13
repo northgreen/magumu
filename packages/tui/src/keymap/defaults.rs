@@ -62,6 +62,8 @@ pub fn defaults() -> Config {
         ("Down", "ui.select.down"),
         ("PageUp", "ui.scroll.page_up"),
         ("PageDown", "ui.scroll.page_down"),
+        ("Home", "ui.scroll.top"),
+        ("End", "ui.scroll.bottom"),
         ("i", "ui.focus_editor"),
         ("/", "ui.command.start"),
         (":", "ui.command.panel"),

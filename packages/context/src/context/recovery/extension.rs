@@ -134,7 +134,7 @@ impl RecoveryStateExt for RecoveryState {
         session: Id,
         messages: &[Message],
     ) -> RecoveryResult<()> {
-        archive::synchronize(self, session, messages)
+        archive::append_sources(self, session, messages)
     }
     fn append_sources(
         &mut self,

@@ -173,6 +173,58 @@ fn legacy_task_with_omitted_budget_keeps_messages_and_defaults() {
 }
 
 #[test]
+fn reopen_indexes_a_legacy_tail_without_changing_existing_sources() {
+    use magumu_session_api::history::{BodyField, HistoryScope, PageBudget};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+    add_task(&mut snapshot, "原始请求", crate::TaskState::Completed);
+    let session = snapshot.sessions.get_mut(&1).unwrap();
+    session.recovery.project.id = "test-project".into();
+    magumu_context::synchronize(session).unwrap();
+    let scope = HistoryScope {
+        project: session.recovery.project.id.clone(),
+        session: session.id,
+    };
+    let first = session.recovery.sources[0].clone();
+    journal.append(&snapshot).unwrap();
+    let old_view = journal.history().unwrap().latest(&scope).unwrap();
+
+    // 旧进程已经持久化实体正文，但结束后未再准备模型请求，少了来源。
+    let reply = "最后回复：中🙂 e\u{301}";
+    snapshot
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .messages
+        .push(crate::Message::text("assistant", reply));
+    snapshot.sequence += 1;
+    journal.append(&snapshot).unwrap();
+    drop(journal);
+
+    let (journal, recovered) = Journal::open(&path).unwrap();
+    let sources = &recovered.sessions[&1].recovery.sources;
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0], first);
+    let history = journal.history().unwrap();
+    let budget = PageBudget {
+        items: 2,
+        bytes: 4096,
+    };
+    let old = history.window(&old_view, None, true, budget).unwrap();
+    assert_eq!(old.items.last().unwrap().source, first.reference);
+    let current = history.latest(&scope).unwrap();
+    let tail = history.window(&current, None, true, budget).unwrap();
+    let source = &tail.items.last().unwrap().source;
+    assert_eq!(source, &sources[1].reference);
+    let body = history
+        .read(&current, source.message, BodyField::Content, None, budget)
+        .unwrap();
+    assert_eq!(body.bytes, reply.as_bytes());
+}
+
+#[test]
 fn memory_has_no_disk_resources() {
     let mut journal = Journal::memory();
     assert_eq!(journal.path(), None);

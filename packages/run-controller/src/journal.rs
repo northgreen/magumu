@@ -46,6 +46,7 @@ impl Journal {
         // TODO：分页消费者接替后移除此处完整 Snapshot 恢复适配。
         let (database, mut snapshot) = backend::open_existing(&database_path)?;
         recovery::recover(&mut snapshot);
+        register_appended_sources(&mut snapshot)?;
         let mut journal = Self {
             path: Some(path.into()),
             database: Some(database),
@@ -95,6 +96,23 @@ impl Journal {
             .map(EntityJournal::history)
             .ok_or(magumu_session_api::history::HistoryError::NotDurable)
     }
+}
+
+/// 在检查点边界登记正式会话中新接受的原文，供事务和实时读端共用。
+pub(crate) fn register_appended_sources(snapshot: &mut Snapshot) -> Result<()> {
+    let ephemeral: std::collections::BTreeSet<_> = snapshot
+        .subagents
+        .values()
+        .filter(|domain| domain.read_only)
+        .map(|domain| domain.agent.session)
+        .collect();
+    let sessions = snapshot.sessions.values_mut().filter(|session| {
+        !session.recovery.project.id.is_empty()
+            && session.recovery.sources.len() != session.messages.len()
+            && !ephemeral.contains(&session.id)
+    });
+    magumu_context::register_appended_sources(sessions)
+        .map_err(crate::Error::Recovery)
 }
 
 // 旧存档夹具与流式迁移共用的 golden writer。

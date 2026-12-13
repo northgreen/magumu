@@ -47,6 +47,8 @@ pub(crate) fn action_name(id: &str) -> String {
         "ui.scroll" => "滚动当前窗口",
         "ui.scroll.page_up" => "向上翻页",
         "ui.scroll.page_down" => "向下翻页",
+        "ui.scroll.top" => "跳到当前视图开头",
+        "ui.scroll.bottom" => "跳到当前视图末尾",
         "ui.select.up" => "选择上一项",
         "ui.select.down" => "选择下一项",
         "ui.command.start" => "输入斜杠命令",

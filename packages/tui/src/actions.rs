@@ -134,6 +134,8 @@ pub(crate) fn descriptors()
         "ui.scroll",
         "ui.scroll.page_up",
         "ui.scroll.page_down",
+        "ui.scroll.top",
+        "ui.scroll.bottom",
         "ui.select.up",
         "ui.select.down",
         "ui.command.start",
@@ -618,6 +620,16 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "ui.scroll.page_up" => ui.scroll_page(-10),
         "ui.scroll.page_down" => ui.scroll_page(10),
+        "ui.scroll.top" | "ui.scroll.bottom" => {
+            if !crate::components::history_pages::action(ui, id) {
+                let delta = if id == "ui.scroll.top" {
+                    i32::MIN
+                } else {
+                    i32::MAX
+                };
+                ui.scroll_focused(delta);
+            }
+        }
         "ui.scroll" => ui.scroll_focused(
             args.get("lines")
                 .and_then(|v| v.as_i64())

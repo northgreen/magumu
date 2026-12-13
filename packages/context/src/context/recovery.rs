@@ -13,6 +13,16 @@ pub fn synchronize(session: &mut Session) -> RecoveryResult<()> {
     session.recovery.synchronize(session.id, &session.messages)
 }
 
+/// 为一批不可变原文账本登记新增消息，保留已签发的来源和坐标。
+///
+/// 所有会话的新增段均校验成功后，才更新各自的来源和高水位。
+/// 调用者须保证既有原文未修改。核验旧前缀时使用 [`synchronize`]。
+pub fn register_appended_sources<'a>(
+    sessions: impl IntoIterator<Item = &'a mut Session>,
+) -> RecoveryResult<()> {
+    archive::append_tails(sessions)
+}
+
 fn message_digest(message: &Message) -> u64 {
     super::digest(std::slice::from_ref(message))
 }

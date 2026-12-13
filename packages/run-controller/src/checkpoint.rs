@@ -16,7 +16,8 @@ pub(crate) struct Batch {
 }
 pub(crate) struct Write {
     timing: Option<Timing>,
-    pub snapshot: Snapshot,
+    sequence: u64,
+    snapshot: Result<Snapshot>,
 }
 pub(crate) fn start(
     journal: crate::components::journal::JournalClient,
@@ -26,22 +27,24 @@ pub(crate) fn start(
     let task = tokio::task::spawn_local(async move {
         let mut failure: Option<Error> = None;
         while let Some(write) = rx.recv().await {
-            let sequence = write.snapshot.sequence;
+            let sequence = write.sequence;
             if let Some(timing) = &write.timing {
                 timing.record("queue_wait", "received", None, rx.len());
             }
-            let result = if let Some(error) = &failure {
-                Err(error.clone())
-            } else {
-                let append = write
-                    .timing
-                    .as_ref()
-                    .and_then(|_| Timing::new(sequence, "append_wall"));
-                let result = journal.append_owned(write.snapshot).await;
-                if let Some(append) = append {
-                    append.finish("completed", result.as_ref().err());
+            let result = match (failure.as_ref(), write.snapshot) {
+                (Some(error), _) => Err(error.clone()),
+                (None, Err(error)) => Err(error),
+                (None, Ok(snapshot)) => {
+                    let append = write
+                        .timing
+                        .as_ref()
+                        .and_then(|_| Timing::new(sequence, "append_wall"));
+                    let result = journal.append_owned(snapshot).await;
+                    if let Some(append) = append {
+                        append.finish("completed", result.as_ref().err());
+                    }
+                    result
                 }
-                result
             };
             let error = write
                 .timing
@@ -152,14 +155,18 @@ impl Engine {
         }
         if !self.checkpoints.is_empty() {
             self.checkpoints.clear();
-            // 本轮事件与确认共享最后完整状态；已提交的批次继续逐项等待回执。
-            let clone_timing =
-                Timing::new(self.snapshot.sequence, "snapshot_clone");
-            let snapshot = self.snapshot.clone();
-            if let Some(timing) = clone_timing {
-                timing.finish("returned", None);
-            }
-            let sequence = snapshot.sequence;
+            let sequence = self.snapshot.sequence;
+            // 登记失败也经同一队列确认，先前已受理的提交保留各自的回执。
+            let snapshot =
+                crate::journal::register_appended_sources(&mut self.snapshot)
+                    .map(|()| {
+                        let timing = Timing::new(sequence, "snapshot_clone");
+                        let snapshot = self.snapshot.clone();
+                        if let Some(timing) = timing {
+                            timing.finish("returned", None);
+                        }
+                        snapshot
+                    });
             let timing = Timing::new(sequence, "submit_to_confirmation");
             let writer_timing = timing.as_ref().map(|time| time.fork("writer"));
             if let Some(timing) = &timing {
@@ -172,8 +179,9 @@ impl Engine {
                 .and_then(|writer| {
                     writer
                         .send(Write {
-                            snapshot,
                             timing: writer_timing,
+                            sequence,
+                            snapshot,
                         })
                         .map_err(|_| Error::Io("Journal提交任务已终止".into()))
                 });
@@ -214,12 +222,16 @@ impl Engine {
         {
             timing.finish("confirmation_received", result.as_ref().err());
         }
-        if let Err(error) = result {
-            self.storage_failed(error);
-        }
+        let confirmation_error = match result {
+            Ok(()) => None,
+            Err(error) => {
+                self.storage_failed(error);
+                self.storage_error.clone()
+            }
+        };
         if let Some(batch) = self.commits.remove(&sequence) {
             for confirmation in batch.confirmations {
-                confirmation(self.storage_error.clone());
+                confirmation(confirmation_error.clone());
             }
             for event in batch.events {
                 let _ = self.events.send(event);

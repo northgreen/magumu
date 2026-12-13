@@ -2,27 +2,7 @@
 use super::*;
 mod page;
 
-/// 原子登记 session 的追加消息；已有来源发生变更时返回 SourceChanged
-///
-/// 先在候选上完成全部校验再替换 this，不在失败时留下半份来源表
-pub(super) fn synchronize(
-    this: &mut RecoveryState,
-    session: Id,
-    messages: &[Message],
-) -> RecoveryResult<()> {
-    // 来源登记只拥有来源目录和分配高水位；投影、物化与恢复正文保持借用。
-    let mut candidate = RecoveryState {
-        project: this.project.clone(),
-        next_message: this.next_message,
-        sources: this.sources.clone(),
-        ..RecoveryState::default()
-    };
-    candidate.append_sources(session, messages)?;
-    this.sources = candidate.sources;
-    this.next_message = candidate.next_message;
-    Ok(())
-}
-
+/// 校验既有来源，再原子登记新增消息。
 pub(super) fn append_sources(
     this: &mut RecoveryState,
     session: Id,
@@ -46,27 +26,71 @@ pub(super) fn append_sources(
             return Err(RecoveryError::SourceChanged);
         }
     }
-    for (ordinal, message) in
-        messages.iter().enumerate().skip(this.sources.len())
-    {
-        let call = this.call_owner(messages, ordinal)?;
-        this.next_message = this
-            .next_message
-            .checked_add(1)
-            .ok_or(RecoveryError::SourceChanged)?;
-        this.sources.push(SourceEntry {
-            ordinal,
-            reference: SourceRef {
-                project: this.project.clone(),
-                session,
-                message: this.next_message,
-                part: SourcePart::Message,
-                call,
-                digest: message_digest(message),
-            },
-        });
+    Tail::prepare(this, session, messages)?.apply(this);
+    Ok(())
+}
+
+pub(super) fn append_tails<'a>(
+    sessions: impl IntoIterator<Item = &'a mut Session>,
+) -> RecoveryResult<()> {
+    let mut pending = Vec::new();
+    for session in sessions {
+        let tail =
+            Tail::prepare(&session.recovery, session.id, &session.messages)?;
+        pending.push((&mut session.recovery, tail));
+    }
+    for (state, tail) in pending {
+        tail.apply(state);
     }
     Ok(())
+}
+
+/// 新增的来源元数据。整批校验成功后才能推进高水位。
+struct Tail {
+    entries: Vec<SourceEntry>,
+    next: u64,
+}
+
+impl Tail {
+    fn prepare(
+        state: &RecoveryState,
+        session: Id,
+        messages: &[Message],
+    ) -> RecoveryResult<Self> {
+        let start = state.sources.len();
+        let tail = messages.get(start..).ok_or(RecoveryError::MissingSource)?;
+        let mut entries: Vec<SourceEntry> = Vec::new();
+        let mut next = state.next_message;
+        for (index, message) in tail.iter().enumerate() {
+            let ordinal = start + index;
+            let call = call_owner_at(messages, ordinal, |owner| {
+                let entry = if owner < start {
+                    state.sources.get(owner)
+                } else {
+                    entries.get(owner - start)
+                };
+                entry.map(|entry| entry.reference.message)
+            })?;
+            next = next.checked_add(1).ok_or(RecoveryError::SourceChanged)?;
+            entries.push(SourceEntry {
+                ordinal,
+                reference: SourceRef {
+                    project: state.project.clone(),
+                    session,
+                    message: next,
+                    part: SourcePart::Message,
+                    call,
+                    digest: message_digest(message),
+                },
+            });
+        }
+        Ok(Self { entries, next })
+    }
+
+    fn apply(self, state: &mut RecoveryState) {
+        state.sources.extend(self.entries);
+        state.next_message = self.next;
+    }
 }
 
 pub(super) fn call_owner(
@@ -74,7 +98,17 @@ pub(super) fn call_owner(
     messages: &[Message],
     ordinal: usize,
 ) -> RecoveryResult<Option<SourceCall>> {
-    let message = &messages[ordinal];
+    call_owner_at(messages, ordinal, |owner| {
+        this.sources.get(owner).map(|entry| entry.reference.message)
+    })
+}
+
+fn call_owner_at(
+    messages: &[Message],
+    ordinal: usize,
+    source_id: impl Fn(usize) -> Option<u64>,
+) -> RecoveryResult<Option<SourceCall>> {
+    let message = messages.get(ordinal).ok_or(RecoveryError::MissingSource)?;
     let Some(id) = &message.call_id else {
         return Ok(None);
     };
@@ -100,7 +134,7 @@ pub(super) fn call_owner(
             return Err(RecoveryError::SourceChanged);
         }
         return Ok(Some(SourceCall {
-            owner: this.sources[index].reference.message,
+            owner: source_id(index).ok_or(RecoveryError::MissingSource)?,
             slot: slots[0].0,
             provider_id: id.clone(),
         }));
