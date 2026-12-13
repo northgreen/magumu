@@ -1,8 +1,0 @@
-{
-  "name": "example-scene",
-  "backend": "lua",
-  "backend_version": 2,
-  "path": "scene.lua",
-  "target": {"kind": "service", "interface": "example.scene/v1", "ui": true},
-  "requires": ["ui.desktop/v3", "ui.highlights/v2", "ui.actions/v3"]
-}
