@@ -494,3 +494,6 @@ async fn instruction_freeze_restore_prepares_existing_sessions_before_ready() {
         })
         .await;
 }
+
+#[path = "tests/workspace.rs"]
+mod workspace;

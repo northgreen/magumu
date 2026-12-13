@@ -306,7 +306,9 @@ impl Engine {
             .map(|(id, _)| *id)
             .collect();
         for id in ready {
-            if let Some(agent) = self.snapshot.tasks[&id].assigned {
+            if let Some(agent) = self.snapshot.tasks[&id].assigned
+                && self.ensure_workspace_available(agent).is_ok()
+            {
                 self.snapshot
                     .task_metadata
                     .get_mut(&id)

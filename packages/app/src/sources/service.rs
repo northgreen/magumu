@@ -17,29 +17,44 @@ use magumu_session_api::components::instruction_preparation::{
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "app.source_failure", version = 1)]
+#[component_value(name = "app.source_failure", version = 2)]
 /// 来源服务的业务失败 DTO；桥接错误由外层 composition_compat::Result 表达
 pub struct SourceFailure {
     /// 来源读取或作用域校验失败的分类
     pub kind: super::SourceErrorKind,
     /// 展示路径；不用于反向解析或授权。
     pub path: String,
+    /// 原配置错误的展示诊断，保留行列和固定处理提示。
+    pub configuration_detail: Option<String>,
 }
 impl From<super::SourceError> for SourceFailure {
     fn from(error: super::SourceError) -> Self {
+        let configuration_detail = (error.diagnostic.is_some()
+            || matches!(
+                error.kind,
+                super::SourceErrorKind::RemovedConfigVersion
+                    | super::SourceErrorKind::RemovedAdapterVersion
+            ))
+        .then(|| error.to_string());
         Self {
             kind: error.kind,
             path: error.path.display().to_string(),
+            configuration_detail,
         }
     }
 }
 impl SourceFailure {
-    /// 保留分类及展示路径，转换为协调器使用的 Configuration 错误
+    /// 将来源失败转换为会话错误，保留工作区诊断和配置位置。
     pub fn into_agent_error(self) -> magumu_run_controller::Error {
-        magumu_run_controller::Error::Configuration(format!(
-            "来源错误 {:?}: {}",
-            self.kind, self.path
-        ))
+        use magumu_run_controller::Error;
+        if let Some(diagnostic) =
+            self.kind.workspace_diagnostic(self.path.clone())
+        {
+            return Error::WorkspaceUnavailable(diagnostic);
+        }
+        Error::Configuration(self.configuration_detail.unwrap_or_else(|| {
+            format!("来源错误 {:?}: {}", self.kind, self.path)
+        }))
     }
 }
 
@@ -195,7 +210,7 @@ pub struct PromptSnapshot {
     pub model: Option<super::model_prompts::Selection>,
 }
 
-#[component_interface(namespace = "app", name = "sources", version = 2)]
+#[component_interface(namespace = "app", name = "sources", version = 3)]
 impl SourceService {
     /// Agent 创建提交前读取来源；同一会话身份重复准备时复用原冻结值。
     pub async fn freeze_agent_instructions(
@@ -213,6 +228,7 @@ impl SourceService {
             return Ok(Err(SourceFailure {
                 kind: super::SourceErrorKind::InvalidScope,
                 path: String::new(),
+                configuration_detail: None,
             }));
         };
         let snapshot = match self
@@ -243,6 +259,7 @@ impl SourceService {
             return Ok(Err(SourceFailure {
                 kind: super::SourceErrorKind::InvalidScope,
                 path: format!("agent-session:{session}"),
+                configuration_detail: None,
             }));
         };
         let Ok(_workspace) = std::path::PathBuf::try_from(scope.workspace)
@@ -250,6 +267,7 @@ impl SourceService {
             return Ok(Err(SourceFailure {
                 kind: super::SourceErrorKind::InvalidScope,
                 path: String::new(),
+                configuration_detail: None,
             }));
         };
         let result = frozen
@@ -295,6 +313,7 @@ impl SourceService {
                 return Ok(Err(SourceFailure {
                     kind: super::SourceErrorKind::InvalidScope,
                     path: String::new(),
+                    configuration_detail: None,
                 }));
             }
         };
@@ -304,6 +323,7 @@ impl SourceService {
                 return Ok(Err(SourceFailure {
                     kind: super::SourceErrorKind::InvalidScope,
                     path: String::new(),
+                    configuration_detail: None,
                 }));
             }
         };
@@ -329,6 +349,7 @@ impl SourceService {
             return Ok(Err(SourceFailure {
                 kind: super::SourceErrorKind::InvalidScope,
                 path: String::new(),
+                configuration_detail: None,
             }));
         };
         Ok(self
@@ -526,7 +547,7 @@ mod lifecycle_tests {
                 let scope = app
                     .scope(
                         "instruction-freeze-test",
-                        vec!["app.sources/v2".into(), INTERFACE.into()],
+                        vec!["app.sources/v3".into(), INTERFACE.into()],
                     )
                     .await
                     .unwrap();
@@ -536,7 +557,7 @@ mod lifecycle_tests {
                 )
                 .unwrap();
                 let prompts = SourceServiceClient::new(
-                    scope.require("app.sources/v2").await.unwrap(),
+                    scope.require("app.sources/v3").await.unwrap(),
                     scope.context(),
                 )
                 .unwrap();
@@ -549,6 +570,19 @@ mod lifecycle_tests {
                     .await
                     .unwrap()
                     .unwrap();
+                let missing = root.path().join("removed-agent");
+                let unavailable = InstructionScope {
+                    workspace: missing.clone().into(),
+                    active: missing.clone().into(),
+                };
+                let error = preparation.freeze(12, unavailable).await.unwrap();
+                assert_eq!(error, Err(magumu_session_api::Error::WorkspaceUnavailable(
+                    magumu_session_api::WorkspaceDiagnostic {
+                        path: missing.display().to_string(),
+                        reason: magumu_session_api::WorkspaceFailure::Missing,
+                        operation: magumu_session_api::WorkspaceOperation::OpenWorkspace,
+                    },
+                )));
                 std::fs::write(&rule, "new agent body").unwrap();
                 std::fs::write(&model, "new future model").unwrap();
                 let target = Some(super::super::model_prompts::ModelTarget {

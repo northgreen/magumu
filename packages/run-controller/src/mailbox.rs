@@ -5,7 +5,9 @@ use crate::*;
 impl Engine {
     /// 空闲收件人获得一个调度项；同一待发轮次合并后来邮件。
     pub(crate) fn queue_mail(&mut self, agent: Id) -> bool {
-        if self.snapshot.agent_lifecycle.contains_key(&agent) {
+        if self.snapshot.agent_lifecycle.contains_key(&agent)
+            || self.snapshot.workspace_failures.contains_key(&agent)
+        {
             return false;
         }
         if self.active_input_run(agent).is_some() {

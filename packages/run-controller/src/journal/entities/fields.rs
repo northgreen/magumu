@@ -12,6 +12,8 @@ use rusqlite::{Connection, OptionalExtension};
 macro_rules! members {
     ($field:ident) => {
         $field!(map, agent_lifecycle);
+        $field!(map, workspace_failures);
+        $field!(map, workspace_recoveries);
         $field!(map, retired_agents);
         $field!(map, created_agents);
         $field!(map, task_metadata);

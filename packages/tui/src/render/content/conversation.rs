@@ -45,6 +45,16 @@ pub(crate) fn build_for_buffer(
     {
         return blocks;
     }
+    if let Some(issue) = ui.snapshot.workspace_failures.get(&agent.id) {
+        blocks.push(text(vec![Line::styled(
+            format!("Agent #{} · 工作区不可用", agent.id),
+            Style::group("diagnostic.error"),
+        )]));
+        blocks.push(text(styled_text(&format!(
+            "{issue}\n修复后运行 /agent retry {}",
+            agent.id,
+        ))));
+    }
     let latest = ui.snapshot.runs.values().rev().find(|run| {
         run.agent == agent.id
             && ui

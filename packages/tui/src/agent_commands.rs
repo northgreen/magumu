@@ -7,8 +7,8 @@ use crate::command_syntax::{
 
 /// 执行与补全共享的操作身份。
 const OPERATIONS: &[&str] = &[
-    "list", "show", "switch", "start", "stop", "restart", "clear", "destroy",
-    "send", "create",
+    "list", "show", "switch", "start", "stop", "restart", "retry", "clear",
+    "destroy", "send", "create",
 ];
 
 /// 内置 /agent 的完整声明，末尾保留普通创建简写。
@@ -209,6 +209,7 @@ impl Ui {
                 enabled: operation == "start",
             },
             "restart" => Command::RestartAgent { agent: id },
+            "retry" => Command::RetryAgentWorkspace { agent: id },
             "clear" => Command::ClearSession { agent: id },
             "destroy" => Command::DestroyAgent { agent: id },
             "send" => Command::Send {
@@ -270,7 +271,10 @@ impl Ui {
                 "{} / #{} / {} / {:?} / {}",
                 agent.name,
                 agent.id,
-                if self.snapshot.agent_lifecycle.contains_key(&agent.id) {
+                if self.snapshot.workspace_failures.contains_key(&agent.id) {
+                    "工作区不可用"
+                } else if self.snapshot.agent_lifecycle.contains_key(&agent.id)
+                {
                     "closing · 等待资源排空"
                 } else if agent.enabled {
                     "enabled"
@@ -309,6 +313,8 @@ impl Ui {
             id,
             if retired {
                 "destroyed"
+            } else if self.snapshot.workspace_failures.contains_key(&id) {
+                "工作区不可用"
             } else if self.snapshot.agent_lifecycle.contains_key(&id) {
                 "closing · 等待资源排空"
             } else if agent.enabled {
@@ -339,6 +345,11 @@ impl Ui {
                     .and_then(|r| r.error.as_ref())),
             agent.session,
         );
+        if let Some(issue) = self.snapshot.workspace_failures.get(&id) {
+            text.push_str(&format!(
+                "\n{issue}\n修复后运行 /agent retry {id}\n"
+            ));
+        }
         if let Some(session) = self.snapshot.sessions.get(&agent.session) {
             text.push_str(&format!(
                 "\n消息有界预览：最新 8 条 / 共 {} 条，每条最多 512 字符\n",

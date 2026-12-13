@@ -50,6 +50,12 @@ pub(crate) fn remove(snapshot: &mut Snapshot, session: Option<Id>) {
     });
     snapshot.agent_thinking.retain(|id, _| !agents.contains(id));
     snapshot
+        .workspace_failures
+        .retain(|id, _| !agents.contains(id));
+    snapshot
+        .workspace_recoveries
+        .retain(|id, _| !agents.contains(id));
+    snapshot
         .model_selections
         .retain(|id, _| !agents.contains(id));
 }

@@ -64,11 +64,13 @@ external_units!(
     1,
     [Conservative, Exact]
 );
-wire_enum!(error, Error, "agent.error", version = 11,
+identity_field!(crate::WorkspaceDiagnostic);
+wire_enum!(error, Error, "agent.error", version = 12,
 units [ContextBudgetExceeded, Cancelled, RequestInterrupted, Interrupted,
     NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
 tuples [Recovery(reason: crate::RecoveryError),
+    WorkspaceUnavailable(diagnostic: crate::WorkspaceDiagnostic),
     SourceWindowRebuildRequired(reason: crate::MaterializationReason),
     Collaboration(reason: crate::collaboration::Failure),
     Credential(reason: crate::credentials::CredentialFailure),
@@ -105,7 +107,7 @@ identity_field!(FileFailure);
 identity_field!(crate::ComputeError);
 identity_field!(crate::RecoveryError);
 identity_field!(crate::MaterializationReason);
-wire_enum!(command, Command, "agent.command", version = 12,
+wire_enum!(command, Command, "agent.command", version = 13,
 units [], tuples [Collaborate(action: crate::collaboration::Action),
     CreateIndependentAgent(request: crate::agent_creation::CreateAgentRequest),
     RegisterProvider(provider: Box<ProviderConfig>),
@@ -144,6 +146,7 @@ records [
     CreateWorkspace { root: PathBuf, destination: PathBuf },
     RestartAgent { agent: Id }, DestroyAgent { agent: Id },
     SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
+    RetryAgentWorkspace { agent: Id },
     CreateAgent { name: String, role: String, model: String,
         workspace: PathBuf },
     CreateExternalAgent { name: String, role: String, backend: String,

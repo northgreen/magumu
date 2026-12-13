@@ -10,6 +10,7 @@ use magumu_context::PromptInstructionsExt;
 use magumu_run_controller::instructions::{
     InstructionSection, InstructionSnapshot, InstructionSource,
 };
+use magumu_session_api::{WorkspaceFailure, WorkspaceOperation};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -34,49 +35,89 @@ pub struct ProjectScope {
     pub trusted: bool,
 }
 impl ProjectScope {
-    /// 规范化目录并发现项目根；越界、嵌套仓库或不存在目录返回 InvalidScope
+    /// 规范化目录并发现项目根，使用类型化诊断报告路径故障。
     pub fn discover(
         workspace: &Path,
         active: &Path,
         trusted: bool,
     ) -> SourceResult<Self> {
-        let workspace = canonical_directory(workspace)?;
-        let active = canonical_directory(active)?;
-        if !active.starts_with(&workspace) {
-            return Err(SourceError::new(
-                SourceErrorKind::InvalidScope,
-                &active,
+        let workspace =
+            canonical_directory(workspace, WorkspaceOperation::OpenWorkspace)?;
+        let canonical_active = canonical_directory(
+            active,
+            WorkspaceOperation::OpenActiveDirectory,
+        )?;
+        if !canonical_active.starts_with(&workspace) {
+            return Err(SourceError::workspace(
+                active,
+                WorkspaceOperation::OpenActiveDirectory,
+                WorkspaceFailure::OutsideWorkspace,
             ));
         }
-        let root = workspace
-            .ancestors()
-            .find(|p| boundary(p))
-            .unwrap_or(&workspace)
-            .to_owned();
-        for path in active.ancestors().take_while(|p| *p != workspace) {
-            if boundary(path) {
-                return Err(SourceError::new(
-                    SourceErrorKind::InvalidScope,
+        for path in canonical_active.ancestors().take_while(|p| *p != workspace)
+        {
+            if boundary(path)? {
+                return Err(SourceError::workspace(
                     path,
+                    WorkspaceOperation::FindRepositoryBoundary,
+                    WorkspaceFailure::NestedRepository,
                 ));
             }
         }
+        let root = project_root(&workspace)?;
         Ok(Self {
             root,
             workspace,
-            active,
+            active: canonical_active,
             trusted,
         })
     }
 }
-fn boundary(path: &Path) -> bool {
-    path.join(".git").exists() || path.join(".jj").exists()
+fn project_root(workspace: &Path) -> SourceResult<PathBuf> {
+    for path in workspace.ancestors() {
+        if boundary(path)? {
+            return Ok(path.to_owned());
+        }
+    }
+    Ok(workspace.to_owned())
 }
-fn canonical_directory(path: &Path) -> SourceResult<PathBuf> {
-    path.canonicalize()
-        .ok()
-        .filter(|p| p.is_dir())
-        .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, path))
+
+fn boundary(path: &Path) -> SourceResult<bool> {
+    for marker in [".git", ".jj"] {
+        let marker = path.join(marker);
+        match marker.try_exists() {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => {
+                return Err(SourceError::workspace_io(
+                    &marker,
+                    WorkspaceOperation::FindRepositoryBoundary,
+                    error,
+                ));
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn canonical_directory(
+    path: &Path,
+    operation: WorkspaceOperation,
+) -> SourceResult<PathBuf> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| SourceError::workspace_io(path, operation, error))?;
+    let metadata = canonical
+        .metadata()
+        .map_err(|error| SourceError::workspace_io(path, operation, error))?;
+    if !metadata.is_dir() {
+        return Err(SourceError::workspace(
+            path,
+            operation,
+            WorkspaceFailure::NotDirectory,
+        ));
+    }
+    Ok(canonical)
 }
 #[derive(Clone, Debug)]
 /// 从全局目录和一个明确项目作用域构建指令快照的读取器
@@ -128,18 +169,20 @@ impl InstructionLoader {
             .collect::<Vec<_>>();
         chain.reverse();
         for directory in chain {
-            draft.optional(
-                &if self.project.trusted {
-                    super::formats::select_with(
-                        &directory, "AGENTS", extensions,
-                    )?
-                } else {
-                    directory.join("AGENTS.md")
-                },
-                &self.project.root,
-                "project",
-                self.project.trusted,
-            )?;
+            draft
+                .optional(
+                    &if self.project.trusted {
+                        super::formats::select_with(
+                            &directory, "AGENTS", extensions,
+                        )?
+                    } else {
+                        directory.join("AGENTS.md")
+                    },
+                    &self.project.root,
+                    "project",
+                    self.project.trusted,
+                )
+                .map_err(project_instruction_error)?;
         }
         Ok(())
     }
@@ -158,12 +201,14 @@ impl InstructionLoader {
         } else {
             self.project.root.join(".magumu/APPEND_SYSTEM.md")
         };
-        let loaded = draft.optional(
-            &append,
-            &self.project.root,
-            "append",
-            self.project.trusted,
-        )?;
+        let loaded = draft
+            .optional(
+                &append,
+                &self.project.root,
+                "append",
+                self.project.trusted,
+            )
+            .map_err(project_instruction_error)?;
         if !loaded {
             let append = super::formats::select_with(
                 &self.global,
@@ -177,6 +222,17 @@ impl InstructionLoader {
         Ok(())
     }
 }
+fn project_instruction_error(error: SourceError) -> SourceError {
+    if error.kind == SourceErrorKind::PermissionDenied {
+        return SourceError::workspace(
+            &error.path,
+            WorkspaceOperation::ReadProjectInstructions,
+            WorkspaceFailure::PermissionDenied,
+        );
+    }
+    error
+}
+
 #[derive(Default)]
 struct Draft {
     sources: Vec<InstructionSource>,

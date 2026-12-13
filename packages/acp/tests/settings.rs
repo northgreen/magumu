@@ -54,7 +54,7 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     }
     assert_eq!(
         magumu_run_controller::components::coordinator::INTERFACE,
-        "agent.coordinator/v6"
+        "agent.coordinator/v7"
     );
     assert_eq!(Coordinator::contract().interface.major, 2);
     assert_eq!(CoordinatorSession::contract().interface.major, 2);
@@ -63,6 +63,6 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     let serve = acp.methods.get("serve").unwrap();
     assert!(serve.arguments.iter().any(|argument| {
         matches!(argument, composition_compat::Shape::Object(id)
-            if id.key() == "agent.module_coordinator_session/v2")
+            if id.key() == "agent.module_coordinator_session/v3")
     }));
 }

@@ -444,3 +444,148 @@ fn canonical_aliases_are_deduplicated_and_non_utf8_paths_are_rejected() {
         SourceErrorKind::InvalidEncoding
     );
 }
+
+#[test]
+fn workspace_diagnosis_keeps_the_failed_path_and_operation() {
+    use magumu_session_api::{
+        Error, WorkspaceFailure as Reason, WorkspaceOperation as Op,
+    };
+
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let workspace = root.join("workspace");
+    let missing = root.join("missing");
+    let file = root.join("file");
+    let nested = workspace.join("nested");
+    let child = nested.join("child");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(nested.join(".git"), "gitdir: example").unwrap();
+    fs::write(&file, "fixture").unwrap();
+    let file_child = file.join("child");
+    let cases = [
+        (
+            &missing,
+            &missing,
+            &missing,
+            Op::OpenWorkspace,
+            Reason::Missing,
+            "路径不存在",
+        ),
+        (
+            &file,
+            &file,
+            &file,
+            Op::OpenWorkspace,
+            Reason::NotDirectory,
+            "不是目录",
+        ),
+        (
+            &file_child,
+            &file_child,
+            &file_child,
+            Op::OpenWorkspace,
+            Reason::NotDirectory,
+            "不是目录",
+        ),
+        (
+            &workspace,
+            &missing,
+            &missing,
+            Op::OpenActiveDirectory,
+            Reason::Missing,
+            "路径不存在",
+        ),
+        (
+            &workspace,
+            &root,
+            &root,
+            Op::OpenActiveDirectory,
+            Reason::OutsideWorkspace,
+            "越过工作区边界",
+        ),
+        (
+            &workspace,
+            &child,
+            &nested,
+            Op::FindRepositoryBoundary,
+            Reason::NestedRepository,
+            "嵌套仓库",
+        ),
+    ];
+    for (workspace, active, path, operation, reason, label) in cases {
+        let source =
+            ProjectScope::discover(workspace, active, true).unwrap_err();
+        let message = source.to_string();
+        assert!(message.contains(label));
+        assert!(message.contains("请"));
+        assert_eq!(source.path, *path);
+        let error = Error::from(source);
+        assert_eq!(error.to_string(), message);
+        let Error::WorkspaceUnavailable(diagnostic) = error else {
+            panic!("预期类型化工作区错误，收到 {error:?}");
+        };
+        assert_eq!(diagnostic.operation, operation);
+        assert_eq!(diagnostic.reason, reason);
+        assert_eq!(diagnostic.path, path.display().to_string());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_diagnosis_reports_system_permission_and_other_io() {
+    use magumu_session_api::{Error, WorkspaceFailure};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("not-searchable");
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o400)).unwrap();
+    let probe = directory.join(".git").try_exists();
+    let result = ProjectScope::discover(&directory, &directory, false);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    if probe.is_err_and(|error| {
+        error.kind() == std::io::ErrorKind::PermissionDenied
+    }) {
+        assert!(matches!(Error::from(result.unwrap_err()),
+            Error::WorkspaceUnavailable(diagnostic)
+                if diagnostic.reason == WorkspaceFailure::PermissionDenied));
+    }
+
+    let link = temp.path().join("self-link");
+    symlink(&link, &link).unwrap();
+    let error = ProjectScope::discover(&link, &link, false).unwrap_err();
+    assert!(
+        matches!(Error::from(error), Error::WorkspaceUnavailable(diagnostic)
+        if diagnostic.reason == WorkspaceFailure::Io)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_project_instructions_keep_agent_scope() {
+    use magumu_session_api::{Error, WorkspaceFailure, WorkspaceOperation};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let loader = loader(temp.path(), true);
+    let local = loader.project.active.join("AGENTS.md");
+    let global = loader.global.join("AGENTS.md");
+    write(&local, "project instruction");
+    write(&global, "global instruction");
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&local).is_ok() {
+        return;
+    }
+    assert!(matches!(Error::from(loader.load(1).unwrap_err()),
+        Error::WorkspaceUnavailable(diagnostic)
+            if diagnostic.path == local.display().to_string()
+            && diagnostic.operation == WorkspaceOperation::ReadProjectInstructions
+            && diagnostic.reason == WorkspaceFailure::PermissionDenied));
+
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&global, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        loader.load(1).unwrap_err().kind,
+        SourceErrorKind::PermissionDenied,
+    );
+}

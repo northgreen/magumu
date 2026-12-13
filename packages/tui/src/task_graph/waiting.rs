@@ -38,6 +38,9 @@ fn queued(snapshot: &Snapshot, task: &Task) -> Option<(String, String)> {
     else {
         return pair("等待执行者", "执行者尚未出现在快照中");
     };
+    if let Some(issue) = snapshot.workspace_failures.get(&agent.id) {
+        return Some(("工作区不可用".into(), issue.to_string()));
+    }
     if !agent.enabled {
         return pair("等待执行者", "执行者已停用，等待允许调度");
     }

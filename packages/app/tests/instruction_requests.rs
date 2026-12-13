@@ -698,12 +698,12 @@ async fn actual_requests(file_role: bool) {
     let scope = app
         .scope(
             "source_test",
-            vec!["app.sources/v2".into(), "app.skills/v1".into()],
+            vec!["app.sources/v3".into(), "app.skills/v2".into()],
         )
         .await
         .unwrap();
     let sources = sources::service::SourceServiceClient::new(
-        scope.require("app.sources/v2").await.unwrap(),
+        scope.require("app.sources/v3").await.unwrap(),
         scope.context(),
     )
     .unwrap();
@@ -1064,7 +1064,7 @@ async fn verify_skill_revocation(
     requests: &mut mpsc::Receiver<Value>,
 ) {
     let service = sources::skills::service::SkillServiceClient::new(
-        scope.require("app.skills/v1").await.unwrap(),
+        scope.require("app.skills/v2").await.unwrap(),
         scope.context(),
     )
     .unwrap();
@@ -1081,6 +1081,25 @@ async fn verify_skill_revocation(
         .unwrap()
         .unwrap_err();
     assert_eq!(denied.kind, SourceErrorKind::OutsideTrustedRoot);
+    let missing = project.join("missing-skill-workspace");
+    let failure = service
+        .expand_for(
+            missing.clone().into(),
+            "project-skill".into(),
+            old.generation,
+            String::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        failure.into_agent_error(),
+        Error::WorkspaceUnavailable(magumu_session_api::WorkspaceDiagnostic {
+            path: missing.display().to_string(),
+            reason: magumu_session_api::WorkspaceFailure::Missing,
+            operation: magumu_session_api::WorkspaceOperation::OpenWorkspace,
+        }),
+    );
     let turn =
         send_message(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
     let request = requests.recv().await.unwrap();

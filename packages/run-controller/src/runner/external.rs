@@ -161,11 +161,13 @@ impl crate::coordinator::Engine {
         }
         self.check_agent(agent.id, record.task)?;
         self.admit_mail(run, None);
+        self.admit_workspace_recovery(run);
         Ok(())
     }
 
     /// 只冻结显式选中的bridge，不调用模型Prepare或分配第二个Run。
     pub(super) fn prepare_external(&mut self, run: Id) -> Result<Preparation> {
+        self.ensure_workspace_available(self.run_of(run)?.agent)?;
         self.prepare_mail(run)?;
         let execution = self.run_of(run)?;
         let agent = self.agent_of(execution.agent)?;
@@ -188,7 +190,7 @@ impl crate::coordinator::Engine {
             .contains("acp.bridge")
             .then(execution_observer::bridge_spec);
         let tools: Vec<_> = bridge.iter().cloned().collect();
-        let system = self.context_system(agent, &agent.model, &tools);
+        let system = self.managed_input_system(agent, &agent.model, &tools);
         let live = self.context_runtime(
             agent,
             self.snapshot.tasks.get(&execution.task),

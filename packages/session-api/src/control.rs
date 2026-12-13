@@ -11,7 +11,7 @@ use std::rc::Rc;
 use tokio::sync::broadcast;
 
 /// Stable session management interface identity.
-pub const INTERFACE: &str = "agent.coordinator/v6";
+pub const INTERFACE: &str = "agent.coordinator/v7";
 
 /// Contract published by the managed session service.
 pub fn contract() -> Contract {
@@ -54,7 +54,7 @@ impl CoordinatorService {
         Self { backend }
     }
 }
-#[component_interface(namespace = "agent", name = "coordinator", version = 6)]
+#[component_interface(namespace = "agent", name = "coordinator", version = 7)]
 impl CoordinatorService {
     /// Refresh the managed read catalog.
     pub async fn prepare_snapshot_read(

@@ -156,6 +156,7 @@ Magumu 支持同时运行多个不同角色和工作区的 Agent，实现编码�
 | =/agent stop ID= | 停止准入并取消、排空当前执行 | =/agent stop 2= |
 | =/agent start ID= | 启用已停止的 Agent | =/agent start 2= |
 | =/agent restart ID= | 排空执行后重新启用，保留身份与会话 | =/agent restart 2= |
+| =/agent retry ID= | 重新检查故障 Agent 的工作区并准备指令 | =/agent retry 2= |
 | =/agent clear ID= | 空闲时开启新会话，旧会话归档 | =/agent clear 2= |
 | =/agent destroy ID= | 排空后从活动列表移除，保留历史与工作区 | =/agent destroy 2= |
 | =/role 配置.json= | 为当前 Agent 加载或更新角色配置 | =/role ./roles/reviewer.json= |
@@ -167,6 +168,11 @@ Magumu 支持同时运行多个不同角色和工作区的 Agent，实现编码�
 会话、运行结果和邮件继续留存，工作区目录与用户文件保留原样。
 已销毁 Agent 的历史窗口保留只读内容，输入窗口转向活动 Agent 或启动草稿。
 具体清理失败会保留原错误；需要重建运行环境的资源故障，在重启程序后继续收尾。
+
+恢复历史会话时，路径失效的 Agent 显示「工作区不可用」。打开对应会话可以查看
+原路径、失败原因和处理办法，其他 Agent 可以继续工作。恢复目录或访问权限后，
+运行 =/agent retry ID=。检查通过后，Agent 按原启停设置继续工作，并在下次执行时
+收到宿主提供的恢复诊断。停用的 Agent 可用 =/agent start ID= 重新启用。
 
 *** 清理会话与跨 Agent 发消息
 :PROPERTIES:

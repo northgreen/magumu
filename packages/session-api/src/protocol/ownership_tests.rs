@@ -64,3 +64,19 @@ fn snapshot_keeps_typed_id_keys_and_rejects_duplicates() {
     let wire = entries;
     assert!(<Map as ProtocolField>::from_wire(wire).is_err());
 }
+
+#[test]
+fn workspace_unavailable_keeps_diagnosis_in_component_and_journal_encodings() {
+    use crate::{WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation};
+    let error = Error::WorkspaceUnavailable(WorkspaceDiagnostic {
+        path: "/tmp/失效目录".into(),
+        reason: WorkspaceFailure::Missing,
+        operation: WorkspaceOperation::OpenWorkspace,
+    });
+    assert_eq!(error.kind(), "WorkspaceUnavailable");
+    let encoded = error.clone().into_value().unwrap();
+    assert_eq!(Error::from_value(encoded).unwrap(), error);
+    let json = serde_json::to_value(&error).unwrap();
+    assert_eq!(json["kind"], "WorkspaceUnavailable");
+    assert_eq!(serde_json::from_value::<Error>(json).unwrap(), error);
+}

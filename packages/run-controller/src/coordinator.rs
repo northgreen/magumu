@@ -1931,6 +1931,7 @@ impl Engine {
     }
     pub(crate) fn check_agent(&self, agent: Id, task: Id) -> Result<()> {
         self.ensure_agent_available(agent)?;
+        self.ensure_workspace_available(agent)?;
         let a = self
             .snapshot
             .agents

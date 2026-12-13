@@ -154,6 +154,29 @@ impl Engine {
         }
         Ok(tools)
     }
+    pub(super) fn managed_input_system(
+        &self,
+        agent: &Agent,
+        model: &str,
+        tools: &[ToolSpec],
+    ) -> PromptInstructions {
+        let mut system = self.context_system(agent, model, tools);
+        if let Some(diagnostic) =
+            self.snapshot.workspace_recoveries.get(&agent.id)
+        {
+            let text = format!(
+                "宿主工作区恢复通知：此前{diagnostic}\n\
+                 原工作区现已通过重新校验，指令已冻结。"
+            );
+            system.host.push(InstructionSection {
+                source: "host:workspace-recovery".into(),
+                digest: magumu_context::instructions::text_digest(&text),
+                text,
+            });
+        }
+        system
+    }
+
     /// 捕获当前状态；物化器在变化时追加数据，未来Task/Run身份保持未知。
     pub(super) fn context_runtime(
         &self,

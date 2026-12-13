@@ -146,6 +146,8 @@ pub(super) fn action(route: &Route, key: &str, ordinal: u64) -> Result<Action> {
 fn root(key: &str) -> Result<Action> {
     let namespace = match key {
         "agent_lifecycle" => "agent_lifecycle",
+        "workspace_failures" => "workspace_failures",
+        "workspace_recoveries" => "workspace_recoveries",
         "retired_agents" => "retired_agents",
         "created_agents" => "created_agents",
         "task_metadata" => "task_metadata",

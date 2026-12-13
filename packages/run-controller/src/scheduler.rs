@@ -29,7 +29,10 @@ impl Engine {
             let Some(agent) = self.snapshot.agents.get(&id) else {
                 continue;
             };
-            if agent.current.is_some() || !agent.enabled {
+            if agent.current.is_some()
+                || !agent.enabled
+                || self.snapshot.workspace_failures.contains_key(&id)
+            {
                 continue;
             }
             let task = agent.queue.iter().copied().find(|id| {
@@ -73,6 +76,9 @@ impl Engine {
             .collect::<std::collections::BTreeSet<_>>();
         for task in self.snapshot.tasks.values_mut() {
             if task.state == TaskState::Queued
+                && task.assigned.is_none_or(|agent| {
+                    !self.snapshot.workspace_failures.contains_key(&agent)
+                })
                 && !task.dependencies.iter().all(|id| completed.contains(id))
             {
                 task.state = TaskState::Blocked;

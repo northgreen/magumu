@@ -150,8 +150,10 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 4, {
 });
 identity_field!(TaskMetadata, TaskSplitNode, TaskExit);
 identity_field!(AgentLifecycle, AgentLifecycleOperation, AgentLifecycleStage);
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 10, {
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 11, {
     agent_lifecycle: BTreeMap<Id, AgentLifecycle>,
+    workspace_failures: BTreeMap<Id, WorkspaceDiagnostic>,
+    workspace_recoveries: BTreeMap<Id, WorkspaceDiagnostic>,
     retired_agents: BTreeMap<Id, Agent>,
     scheduling: BTreeMap<Id, SchedulingWait>,
     created_agents: BTreeMap<Id, crate::agent_creation::CreatedAgentGrant>,

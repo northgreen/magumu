@@ -40,6 +40,11 @@ proptest! {
         fs::write(&path, &bytes).unwrap();
         let error = load_config(&choice).unwrap_err();
         prop_assert_eq!(&error.path, &path);
+        let session_error = magumu_session_api::Error::from(error.clone());
+        prop_assert_eq!(
+            session_error,
+            magumu_session_api::Error::Configuration(error.to_string()),
+        );
         prop_assert_eq!(error.kind, SourceErrorKind::InvalidEncoding);
         let diagnostic = error.diagnostic.unwrap();
         prop_assert_eq!(diagnostic.position.offset, prefix.len());

@@ -42,7 +42,8 @@ impl Engine {
         command: &Command,
     ) -> Result<()> {
         let agent = match command {
-            Command::SetAgentEnabled { agent, .. }
+            Command::RetryAgentWorkspace { agent }
+            | Command::SetAgentEnabled { agent, .. }
             | Command::ChangeModel { agent, .. }
             | Command::ClearSession { agent }
             | Command::SendMessage { agent, .. }
@@ -98,6 +99,9 @@ impl Engine {
             return Ok(false);
         }
         self.ensure_agent_available(agent)?;
+        if operation == AgentLifecycleOperation::Restart {
+            self.ensure_workspace_available(agent)?;
+        }
         self.snapshot.agent_lifecycle.insert(
             agent,
             AgentLifecycle {
@@ -350,6 +354,8 @@ impl Engine {
         self.snapshot.retired_agents.insert(agent, owner);
         self.client.release_execution_domain(agent);
         self.snapshot.created_agents.remove(&agent);
+        self.snapshot.workspace_failures.remove(&agent);
+        self.snapshot.workspace_recoveries.remove(&agent);
         self.snapshot.agent_thinking.remove(&agent);
         self.snapshot.model_selections.remove(&agent);
         self.snapshot.supervisors.retain(|id| *id != agent);

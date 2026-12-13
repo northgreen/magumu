@@ -26,6 +26,8 @@ pub enum Error {
     },
     /// 配置、声明或装配约束不合法
     Configuration(String),
+    /// Agent 的工作区或活动目录不可用。
+    WorkspaceUnavailable(WorkspaceDiagnostic),
     /// 尚无已发布模型；保留配置引导，不创建模拟成功请求。
     NoAvailableModel,
     /// required审计开始记录失败；请求尚未发送。
@@ -151,6 +153,9 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::WorkspaceUnavailable(diagnostic) = self {
+            return std::fmt::Display::fmt(diagnostic, f);
+        }
         if let Self::NoAvailableModel = self {
             return write!(
                 f,
@@ -193,6 +198,7 @@ impl Error {
             Self::TaskCompletionRejected(_) => "TaskCompletionRejected",
             Self::ThinkingUnsupported { .. } => "ThinkingUnsupported",
             Self::Configuration(_) => "Configuration",
+            Self::WorkspaceUnavailable(_) => "WorkspaceUnavailable",
             Self::NoAvailableModel => "NoAvailableModel",
             Self::NetworkAuditBeforeSend => "NetworkAuditBeforeSend",
             Self::NetworkAuditAfterSend => "NetworkAuditAfterSend",
@@ -312,5 +318,112 @@ impl From<magumu_model::Failure> for Error {
             F::Io(v) => Self::Io(v),
             F::Protocol(v) => Self::Protocol(v),
         }
+    }
+}
+
+/// 目录不可用的固定分类，只描述文件系统或作用域边界。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.workspace_failure", version = 1)]
+pub enum WorkspaceFailure {
+    /// 目录或其祖先不存在。
+    Missing,
+    /// 路径或其祖先不是目录。
+    NotDirectory,
+    /// 系统拒绝访问路径或仓库标记。
+    PermissionDenied,
+    /// 活动目录解析后位于工作区之外。
+    OutsideWorkspace,
+    /// 工作区与活动目录之间存在独立仓库。
+    NestedRepository,
+    /// 其他路径 I/O 故障。
+    Io,
+}
+
+/// 产生工作区诊断的路径操作。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.workspace_operation", version = 1)]
+pub enum WorkspaceOperation {
+    /// 解析并校验 Agent 的工作区目录。
+    OpenWorkspace,
+    /// 解析并校验 Agent 的活动目录及其归属。
+    OpenActiveDirectory,
+    /// 查找 Git 或 JJ 的仓库边界。
+    FindRepositoryBoundary,
+    /// 读取工作区内的项目指令。
+    ReadProjectInstructions,
+}
+
+/// 工作区不可用的操作、展示路径与原因。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.workspace_diagnostic", version = 1)]
+pub struct WorkspaceDiagnostic {
+    /// 故障路径的展示值。
+    pub path: String,
+    /// 路径不可用的固定原因。
+    pub reason: WorkspaceFailure,
+    /// 产生诊断的操作。
+    pub operation: WorkspaceOperation,
+}
+
+impl std::fmt::Display for WorkspaceDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let operation = match self.operation {
+            WorkspaceOperation::OpenWorkspace => "打开工作区目录",
+            WorkspaceOperation::OpenActiveDirectory => "检查活动目录",
+            WorkspaceOperation::FindRepositoryBoundary => "检查仓库边界",
+            WorkspaceOperation::ReadProjectInstructions => "读取项目指令",
+        };
+        let (reason, remedy) = match self.reason {
+            WorkspaceFailure::Missing => ("路径不存在", "请恢复原目录"),
+            WorkspaceFailure::NotDirectory => {
+                ("路径不是目录", "请将原路径恢复为目录")
+            }
+            WorkspaceFailure::PermissionDenied => {
+                ("访问权限不足", "请恢复当前用户对该路径的访问权限")
+            }
+            WorkspaceFailure::OutsideWorkspace => {
+                ("活动目录越过工作区边界", "请将活动目录恢复到工作区内")
+            }
+            WorkspaceFailure::NestedRepository => {
+                ("发现嵌套仓库", "请选择当前工作区内同一仓库的活动目录")
+            }
+            WorkspaceFailure::Io => {
+                ("路径读写异常", "请检查文件系统并恢复原路径的访问")
+            }
+        };
+        write!(
+            f,
+            "{operation}失败（{path:?}）：{reason}。{remedy}。",
+            path = self.path
+        )
     }
 }

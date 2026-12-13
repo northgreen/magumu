@@ -151,6 +151,10 @@ impl Engine {
         else {
             return Ok(());
         };
+        self.ensure_workspace_available(domain.agent.id)?;
+        if let Some(owner) = domain.owner_agent {
+            self.ensure_workspace_available(owner)?;
+        }
         if let Some(session) = domain.owner_session {
             let owner = domain
                 .owner_agent

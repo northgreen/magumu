@@ -30,6 +30,7 @@ struct AgentInput {
     name: String,
     role: String,
     enabled: bool,
+    workspace_unavailable: bool,
     running: bool,
     failed: bool,
     unread: usize,
@@ -129,6 +130,10 @@ impl Ui {
                     name: agent.name.clone(),
                     role: agent.role.clone(),
                     enabled: agent.enabled,
+                    workspace_unavailable: self
+                        .snapshot
+                        .workspace_failures
+                        .contains_key(&agent.id),
                     running: agent.current.is_some(),
                     failed: self.sidebar_failed(agent.id),
                     unread: self.unread(agent.id),

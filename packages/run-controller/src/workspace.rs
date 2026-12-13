@@ -2,6 +2,9 @@
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 
+use magumu_session_api::{
+    WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation,
+};
 use magumu_tools_provider::workspace::FileFailure;
 
 pub(crate) fn file_error(path: &Path, reason: FileFailure) -> Error {
@@ -29,6 +32,30 @@ pub fn workspace_root(path: &Path) -> Result<PathBuf> {
     }
     Ok(root)
 }
+pub(crate) fn agent_workspace_root(path: &Path) -> Result<PathBuf> {
+    use std::io::ErrorKind;
+    let diagnostic = |reason| {
+        Error::WorkspaceUnavailable(WorkspaceDiagnostic {
+            path: path.display().to_string(),
+            reason,
+            operation: WorkspaceOperation::OpenWorkspace,
+        })
+    };
+    let io = |error: std::io::Error| {
+        diagnostic(match error.kind() {
+            ErrorKind::NotFound => WorkspaceFailure::Missing,
+            ErrorKind::NotADirectory => WorkspaceFailure::NotDirectory,
+            ErrorKind::PermissionDenied => WorkspaceFailure::PermissionDenied,
+            _ => WorkspaceFailure::Io,
+        })
+    };
+    let root = path.canonicalize().map_err(io)?;
+    if !root.metadata().map_err(io)?.is_dir() {
+        return Err(diagnostic(WorkspaceFailure::NotDirectory));
+    }
+    Ok(root)
+}
+
 /// 在已规范化 root 内解析路径；绝对路径与相对路径使用同一授权根。
 /// create 仅允许最后一段缺失，符号链接按操作系统语义解析后检查边界。
 pub fn resolve(root: &Path, relative: &str, create: bool) -> Result<PathBuf> {

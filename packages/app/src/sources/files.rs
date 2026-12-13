@@ -2,6 +2,9 @@
 //!
 //! 宿主传入批准根，本模块只检查路径/字节/元数据；不缓存配置或授予信任
 //! 每文件预算来自统一 FILE_LIMIT，累计指令预算由 InstructionLoader 管理
+use magumu_session_api::{
+    WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation,
+};
 use std::{
     fs::File,
     io::Read,
@@ -11,13 +14,15 @@ use std::{
 /// 来源读取/发布结果；错误只携带分类与路径，不携带正文
 pub type SourceResult<T> = Result<T, SourceError>;
 #[derive(Clone, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
-#[component_value(name = "app.source_error_kind", version = 1)]
+#[component_value(name = "app.source_error_kind", version = 2)]
 /// 配置和指令边界的显式错误分类，稳定用于来源服务 DTO
 pub enum SourceErrorKind {
     /// 可选来源不存在；是否忽略由上层决定
     Missing,
     /// 文件系统读取或元数据操作失败
     Io,
+    /// 系统拒绝读取来源或其元数据。
+    PermissionDenied,
     /// 来源不是常规文件
     NotRegularFile,
     /// 规范路径越过宿主批准根
@@ -36,6 +41,13 @@ pub enum SourceErrorKind {
     RemovedAdapterVersion,
     /// 工作区边界、平台目录或代次无效
     InvalidScope,
+    /// Agent 作用域的路径故障。
+    Workspace {
+        /// 产生故障的操作。
+        operation: WorkspaceOperation,
+        /// 路径不可用的原因。
+        reason: WorkspaceFailure,
+    },
     /// 符号链接无法解析
     BrokenSymlink,
     /// 同一打开文件的长度或修改时间在读取期间变化
@@ -73,6 +85,29 @@ impl SourceError {
             diagnostic: None,
         }
     }
+    pub(super) fn workspace(
+        path: &Path,
+        operation: WorkspaceOperation,
+        reason: WorkspaceFailure,
+    ) -> Self {
+        Self::new(SourceErrorKind::Workspace { operation, reason }, path)
+    }
+
+    pub(super) fn workspace_io(
+        path: &Path,
+        operation: WorkspaceOperation,
+        error: std::io::Error,
+    ) -> Self {
+        use std::io::ErrorKind;
+        let reason = match error.kind() {
+            ErrorKind::NotFound => WorkspaceFailure::Missing,
+            ErrorKind::NotADirectory => WorkspaceFailure::NotDirectory,
+            ErrorKind::PermissionDenied => WorkspaceFailure::PermissionDenied,
+            _ => WorkspaceFailure::Io,
+        };
+        Self::workspace(path, operation, reason)
+    }
+
     pub(super) fn document(
         kind: SourceErrorKind,
         path: &Path,
@@ -85,10 +120,32 @@ impl SourceError {
         }
     }
 }
+impl SourceErrorKind {
+    pub(super) fn workspace_diagnostic(
+        &self,
+        path: String,
+    ) -> Option<WorkspaceDiagnostic> {
+        let Self::Workspace { operation, reason } = *self else {
+            return None;
+        };
+        Some(WorkspaceDiagnostic {
+            path,
+            reason,
+            operation,
+        })
+    }
+}
+
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(diagnostic) = &self.diagnostic {
             return write!(f, "{}:{diagnostic}", self.path.display());
+        }
+        if let Some(diagnostic) = self
+            .kind
+            .workspace_diagnostic(self.path.display().to_string())
+        {
+            return std::fmt::Display::fmt(&diagnostic, f);
         }
         match self.kind {
             SourceErrorKind::RemovedConfigVersion => {
@@ -113,14 +170,15 @@ impl std::fmt::Display for SourceError {
 impl std::error::Error for SourceError {}
 impl From<SourceError> for magumu_run_controller::Error {
     fn from(error: SourceError) -> Self {
-        Self::Configuration(error.to_string())
+        super::service::SourceFailure::from(error).into_agent_error()
     }
 }
 fn io_error(path: &Path, error: std::io::Error) -> SourceError {
-    let kind = if error.kind() == std::io::ErrorKind::NotFound {
-        SourceErrorKind::Missing
-    } else {
-        SourceErrorKind::Io
+    use std::io::ErrorKind;
+    let kind = match error.kind() {
+        ErrorKind::NotFound => SourceErrorKind::Missing,
+        ErrorKind::PermissionDenied => SourceErrorKind::PermissionDenied,
+        _ => SourceErrorKind::Io,
     };
     SourceError::new(kind, path)
 }
@@ -172,9 +230,10 @@ pub(super) fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
         return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path));
     }
     let canonical = path.canonicalize().map_err(|e| {
-        if path
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink())
+        if e.kind() == std::io::ErrorKind::NotFound
+            && path
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
         {
             SourceError::new(SourceErrorKind::BrokenSymlink, path)
         } else {

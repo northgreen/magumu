@@ -145,3 +145,39 @@ async fn early_cancel_and_stale_revision_keep_snapshot_unpublished() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn workspace_notice_is_consumed_only_by_its_admitted_agent() {
+    use magumu_session_api::{
+        WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation,
+    };
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            stage(&mut engine, "next input");
+            let diagnostic = WorkspaceDiagnostic {
+                path: root.path().display().to_string(),
+                reason: WorkspaceFailure::Missing,
+                operation: WorkspaceOperation::OpenWorkspace,
+            };
+            engine.snapshot.workspace_recoveries =
+                std::collections::BTreeMap::from([
+                    (1, diagnostic.clone()),
+                    (8, diagnostic.clone()),
+                ]);
+            let rejected = CancellationToken::new();
+            rejected.cancel();
+            begin(&mut engine, rejected);
+            assert_eq!(engine.snapshot.workspace_recoveries[&1], diagnostic);
+            begin(&mut engine, CancellationToken::new());
+            assert!(!engine.snapshot.workspace_recoveries.contains_key(&1));
+            assert_eq!(engine.snapshot.workspace_recoveries[&8], diagnostic);
+            begin(&mut engine, CancellationToken::new());
+            assert_eq!(engine.snapshot.workspace_recoveries.len(), 1);
+            engine.client.application().shutdown().await.unwrap();
+        })
+        .await;
+}

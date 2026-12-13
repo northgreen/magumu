@@ -179,7 +179,7 @@ fn open_fields_are_data_not_json_strings_or_capabilities() {
     assert!(ToolCall::from_value(forged).is_err());
     let mut types = BTreeMap::new();
     assert!(!matches!(Snapshot::shape(&mut types), Shape::String));
-    assert!(types.contains_key("agent.snapshot/v6"));
+    assert!(types.contains_key("agent.snapshot/v11"));
 }
 
 #[cfg(unix)]

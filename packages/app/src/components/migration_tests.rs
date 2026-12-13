@@ -225,10 +225,10 @@ async fn check_migration() {
     )
     .unwrap();
     manager.approve_full_product(&coordinator).await.unwrap();
-    let old = app.provider("agent.coordinator/v6").await.unwrap().unwrap();
+    let old = app.provider("agent.coordinator/v7").await.unwrap().unwrap();
     assert!(manager.load_file(&coordinator).await.is_err());
     assert_eq!(
-        app.provider("agent.coordinator/v6").await.unwrap().unwrap(),
+        app.provider("agent.coordinator/v7").await.unwrap().unwrap(),
         old
     );
     assert_eq!(
@@ -249,7 +249,7 @@ async fn check_migration() {
     // Manager已释放迁移观察者，保存的状态输入仍须有真实活跃caller。
     assert_eq!(import_scopes(&app).await, 1);
     assert_ne!(
-        app.provider("agent.coordinator/v6").await.unwrap().unwrap(),
+        app.provider("agent.coordinator/v7").await.unwrap().unwrap(),
         old
     );
     assert_eq!(

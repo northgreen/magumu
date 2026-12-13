@@ -51,7 +51,9 @@ pub use approval::*;
 pub use attachments::{ContentBlock, ImageRef, ToolOutput};
 pub use compute_error::ComputeError;
 pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};
-pub use error::Error;
+pub use error::{
+    Error, WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation,
+};
 pub use inspection::{
     ContextInspection, ContextInspectionRequest, InspectionMaterialization,
 };

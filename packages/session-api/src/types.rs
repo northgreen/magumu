@@ -2,7 +2,10 @@
 //!
 //! Task 的 revision 防止过期管理命令，lease 防止旧 Run 继续执行
 //! Message 保存原始数据，Session 的摘要/恢复状态仅决定模型投影
-use crate::{ContentBlock, Error, Role, TaskBudget, TaskCompletion, TaskUsage};
+use crate::{
+    ContentBlock, Error, Role, TaskBudget, TaskCompletion, TaskUsage,
+    WorkspaceDiagnostic,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -628,6 +631,12 @@ pub struct Snapshot {
     /// 已接受的关闭操作；恢复后先续办再调度。
     #[serde(default)]
     pub agent_lifecycle: BTreeMap<Id, AgentLifecycle>,
+    /// Agent ID 到当前工作区故障的映射，启动时重新校验。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspace_failures: BTreeMap<Id, WorkspaceDiagnostic>,
+    /// 已修复、等待对应 Agent 下一次输入准入的宿主诊断。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspace_recoveries: BTreeMap<Id, WorkspaceDiagnostic>,
     /// 销毁后保留的历史身份；ID 永久保留。
     #[serde(default)]
     pub retired_agents: BTreeMap<Id, Agent>,
@@ -1036,6 +1045,11 @@ pub enum Command {
         /// 新的启用状态
         enabled: bool,
     },
+    /// 重验原工作区并冻结指令，保留 Agent 的启停意图。
+    RetryAgentWorkspace {
+        /// 目标 Agent ID。
+        agent: Id,
+    },
     /// 准备并注册受限 Lua 纯转换工具
     LoadLua(crate::LuaToolDefinition),
     /// 撤销工具当前注册代次
@@ -1233,6 +1247,7 @@ impl Command {
             Self::RestartAgent { .. } => "RestartAgent",
             Self::DestroyAgent { .. } => "DestroyAgent",
             Self::SetAgentEnabled { .. } => "SetAgentEnabled",
+            Self::RetryAgentWorkspace { .. } => "RetryAgentWorkspace",
             Self::LoadLua(_) => "LoadLua",
             Self::UnloadTool { .. } => "UnloadTool",
             Self::CreateAgent { .. } => "CreateAgent",

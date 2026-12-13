@@ -1609,6 +1609,8 @@ impl Engine {
         model: Option<String>,
         thinking: Option<Option<magumu_knowledge::Thinking>>,
     ) -> Result<Prepared> {
+        let record = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        self.ensure_workspace_available(record.agent)?;
         self.deliver_interjections(run)?;
         self.prepare_mail(run)?;
         self.prepare_recovery(run)?;
@@ -1648,7 +1650,7 @@ impl Engine {
         selection.tools.retain(|selected| {
             tools.iter().any(|spec| spec.name == selected.name)
         });
-        let system = self.context_system(&a, model_name, &tools);
+        let system = self.managed_input_system(&a, model_name, &tools);
         let live = self.context_runtime(
             &a,
             self.snapshot.tasks.get(&r.task),

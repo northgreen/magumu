@@ -53,7 +53,7 @@ pub enum MailDelivery {
     PortableValue,
 )]
 #[serde(tag = "reason", rename_all = "snake_case")]
-#[component_value(name = "agent.scheduling_wait", version = 1)]
+#[component_value(name = "agent.scheduling_wait", version = 2)]
 pub enum SchedulingWait {
     /// 接收 Agent 已停用。
     Disabled,
@@ -71,6 +71,8 @@ pub enum SchedulingWait {
         /// 占用 Agent。
         agent: Id,
     },
+    /// 目标 Agent 的工作区需要重验。
+    WorkspaceUnavailable,
     /// 等待显式任务的前置依赖或生命周期门控。
     Dependencies,
 }

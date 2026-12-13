@@ -159,6 +159,7 @@ impl Engine {
         owner: Id,
         call: &ToolCall,
     ) -> Result<Candidate> {
+        self.ensure_workspace_available(owner)?;
         let owner = self
             .snapshot
             .subject(owner)
@@ -531,6 +532,8 @@ impl Engine {
         if !self.config.btw.enabled {
             return Err(Error::ToolUnavailable("btw".into()));
         }
+        self.ensure_agent_available(agent)?;
+        self.ensure_workspace_available(agent)?;
         let session = self.agent_of(agent)?.session;
         if prompt.trim().is_empty() || prompt.len() > 2_097_152 {
             return Err(Error::InvalidArguments(

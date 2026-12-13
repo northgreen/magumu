@@ -7,11 +7,12 @@ use composition_compat::Requirement;
 use magumu_session_api::components::instruction_preparation::{
     INTERFACE, InstructionPreparationServiceClient,
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
+mod workspace_recovery;
 
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("指令准备组件调用失败：{error}"))
@@ -107,7 +108,10 @@ async fn prepare(
     .await;
     let cleanup = scope.close().await.map_err(bridge);
     let parent_cleanup = parent_scope.close().await.map_err(bridge);
-    result.and_then(|value| cleanup.and(parent_cleanup).map(|()| value))
+    if matches!(&result, Ok(_) | Err(Error::WorkspaceUnavailable(_))) {
+        cleanup.and(parent_cleanup)?;
+    }
+    result
 }
 
 impl Engine {
@@ -149,7 +153,7 @@ impl Engine {
         if !self.instructions_required {
             return Ok(());
         }
-        let sessions = self
+        let agents = self
             .snapshot
             .agents
             .values()
@@ -160,36 +164,9 @@ impl Engine {
                     .filter(|domain| !domain.read_only)
                     .map(|domain| &domain.agent),
             )
-            .map(|agent| (agent.session, agent.workspace.clone()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        for (session, workspace) in sessions {
-            self.freeze_instructions(session, &workspace, &cancel)
-                .await?;
-        }
-        let mut inherited = self
-            .snapshot
-            .subagents
-            .values()
-            .filter(|domain| domain.read_only)
-            .map(|domain| {
-                (
-                    domain.depth,
-                    domain.agent.session,
-                    domain.owner_session,
-                    domain.agent.workspace.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        inherited.sort_by_key(|(depth, ..)| *depth);
-        for (_, session, source, workspace) in inherited {
-            let source = source.ok_or_else(|| {
-                Error::Configuration("恢复btw缺少来源会话".into())
-            })?;
-            self.freeze_instructions(source, &workspace, &cancel)
-                .await?;
-            self.inherit_instructions(session, source, &cancel).await?;
-        }
-        Ok(())
+            .map(|agent| (agent.session, agent.clone()))
+            .collect::<BTreeMap<_, _>>();
+        self.restore_workspace_instructions(agents, &cancel).await
     }
 
     pub(crate) async fn freeze_instructions(
@@ -210,19 +187,20 @@ impl Engine {
             workspace: workspace.to_path_buf().into(),
             active: workspace.to_path_buf().into(),
         };
-        prepare(
+        let result = prepare(
             &self.client.application(),
             true,
             Preparation::Freeze(session, scope),
             cancel,
         )
-        .await?;
-        if cancel.is_cancelled()
-            || self.client.application().cancellation().is_cancelled()
+        .await;
+        if matches!(&result, Ok(_) | Err(Error::WorkspaceUnavailable(_)))
+            && (cancel.is_cancelled()
+                || self.client.application().cancellation().is_cancelled())
         {
             return Err(Error::Cancelled);
         }
-        Ok(())
+        result.map(|_| ())
     }
 
     pub(crate) async fn inherit_instructions(

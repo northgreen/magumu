@@ -243,6 +243,9 @@ fn mail_wait(ui: &Ui, mail: &Mail) -> Option<SchedulingWait> {
         }
         MailDelivery::Pending => {
             let receiver = ui.snapshot.agents.get(&mail.to)?;
+            if ui.snapshot.workspace_failures.contains_key(&mail.to) {
+                return Some(SchedulingWait::WorkspaceUnavailable);
+            }
             if !receiver.enabled {
                 return Some(SchedulingWait::Disabled);
             }
@@ -256,6 +259,9 @@ fn mail_wait(ui: &Ui, mail: &Mail) -> Option<SchedulingWait> {
 
 fn waiting_label(wait: &SchedulingWait) -> String {
     match wait {
+        SchedulingWait::WorkspaceUnavailable => {
+            "等待 · 接收 Agent 的工作区不可用".into()
+        }
         SchedulingWait::Disabled => "等待 · 接收Agent已停用".into(),
         SchedulingWait::Busy { execution } => {
             format!("等待 · 接收Agent正在执行轮次 #{execution}")

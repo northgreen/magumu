@@ -81,6 +81,8 @@ impl Engine {
                     {
                         return Err(Error::Cancelled);
                     }
+                    let agent = self.snapshot.runs[&run].agent;
+                    self.ensure_workspace_available(agent)?;
                     let pending = interjections
                         || mail.iter().any(|id| !control.mail.contains(id));
                     // 已准入表示宿主允许开始请求；供应商接收情况由传输层记录。
@@ -90,6 +92,7 @@ impl Engine {
                         cancel.cancel();
                     } else {
                         self.admit_mail(run, Some(index));
+                        self.admit_workspace_recovery(run);
                     }
                     self.controls.get_mut(&run).unwrap().request =
                         Some(ActiveRequest {

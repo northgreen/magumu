@@ -9,7 +9,7 @@ pub struct SkillService {
     #[input]
     catalog: SkillCatalog,
 }
-#[component_interface(namespace = "app", name = "skills", version = 1)]
+#[component_interface(namespace = "app", name = "skills", version = 2)]
 impl SkillService {
     /// 冻结当前元数据，无正文读取。
     pub fn snapshot(&self) -> composition_compat::Result<Snapshot> {
@@ -24,6 +24,7 @@ impl SkillService {
             return Ok(Err(SourceFailure {
                 kind: crate::sources::SourceErrorKind::InvalidScope,
                 path: String::new(),
+                configuration_detail: None,
             }));
         };
         Ok(self.catalog.snapshot_for(&path).map_err(Into::into))
@@ -65,9 +66,11 @@ impl SkillService {
             Ok(snapshot) if snapshot.skills.iter().any(|s| s.name == name) => {
                 self.expand(name, generation, args).await
             }
-            _ => Ok(Err(SourceFailure {
+            Err(error) => Ok(Err(error)),
+            Ok(_) => Ok(Err(SourceFailure {
                 kind: crate::sources::SourceErrorKind::OutsideTrustedRoot,
                 path: name,
+                configuration_detail: None,
             })),
         }
     }

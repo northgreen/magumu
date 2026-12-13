@@ -5,7 +5,7 @@ use futures_util::future::LocalBoxFuture;
 use std::rc::Rc;
 
 /// 可选的宿主指令准备能力；未装配来源的运行时可以省略。
-pub const INTERFACE: &str = "agent.instruction_preparation/v2";
+pub const INTERFACE: &str = "agent.instruction_preparation/v3";
 
 /// 宿主负责来源读取与不可变快照存储，运行时负责真实会话身份。
 pub trait InstructionPreparationBackend {
@@ -42,7 +42,7 @@ impl InstructionPreparationService {
 #[component_interface(
     namespace = "agent",
     name = "instruction_preparation",
-    version = 2
+    version = 3
 )]
 impl InstructionPreparationService {
     /// 释放会话的冻结正文登记。

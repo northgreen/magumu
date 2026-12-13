@@ -69,6 +69,9 @@ impl Engine {
                 self.create_independent_agent(request, None).await
             }
             Command::ClearSession { agent } => self.clear_session(agent).await,
+            Command::RetryAgentWorkspace { agent } => {
+                self.retry_agent_workspace(agent).await
+            }
             Command::StartBtw { agent, text } => {
                 self.start_btw(agent, text).await
             }
@@ -291,8 +294,9 @@ impl Engine {
             ));
         }
         match command {
-            Command::CreateIndependentAgent(_) => {
-                Err(Error::Protocol("Agent创建需要异步指令准备".into()))
+            Command::CreateIndependentAgent(_)
+            | Command::RetryAgentWorkspace { .. } => {
+                Err(Error::Protocol("Agent操作需要异步指令准备".into()))
             }
             Command::Collaborate(action) => {
                 let value = self.collaborate(
@@ -479,6 +483,7 @@ impl Engine {
         budget: TaskBudget,
         blocks: Vec<ContentBlock>,
     ) -> Result<Id> {
+        self.ensure_workspace_available(agent)?;
         let budget = budget.freeze(self.config.max_steps)?;
         if !self.snapshot.agents.contains_key(&agent) {
             return Err(Error::Unknown("agent".into()));
@@ -807,7 +812,7 @@ impl Engine {
                 "unknown role or invalid agent name".into(),
             ));
         }
-        let workspace = workspace_root(&workspace)?;
+        let workspace = crate::workspace::agent_workspace_root(&workspace)?;
         let choice = self.select_model(Some(&model));
         let model = match &choice {
             Ok(choice) => choice.resolved.clone(),
@@ -908,6 +913,7 @@ impl Engine {
         if !enabled {
             return Err(Error::Protocol("停用须经Actor排空流程".into()));
         }
+        self.ensure_workspace_available(agent)?;
         let a = self.snapshot.agents.get_mut(&agent).unwrap();
         a.enabled = true;
         a.revision += 1;
@@ -1119,6 +1125,8 @@ impl Engine {
                 Ok(agent)
             }
             Command::Compress { agent } => {
+                self.ensure_agent_available(agent)?;
+                self.ensure_workspace_available(agent)?;
                 let a = self
                     .snapshot
                     .agents

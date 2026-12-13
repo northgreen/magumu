@@ -231,6 +231,8 @@ pub(super) fn equivalent(expected: &Snapshot, actual: &Snapshot) {
     }
     fields!(
         agent_lifecycle,
+        workspace_failures,
+        workspace_recoveries,
         retired_agents,
         created_agents,
         dedicated_roles,

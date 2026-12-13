@@ -47,6 +47,11 @@ macro_rules! frozen_error {
                     crate::Error::Compute(_) => Err(crate::Error::Protocol(
                         "旧展示协议无法表达原kind Compute".into(),
                     )),
+                    crate::Error::WorkspaceUnavailable(_) => {
+                        Err(crate::Error::Protocol(
+                            "旧展示协议无法表达原kind WorkspaceUnavailable".into(),
+                        ))
+                    }
                     crate::Error::RequestInterrupted => {
                         Err(crate::Error::Protocol(
                             "旧展示协议无法表达原kind RequestInterrupted".into(),

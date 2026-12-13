@@ -18,7 +18,7 @@ struct WorkerCoordinator {
     owner_thread: std::thread::ThreadId,
 }
 
-#[component_interface(namespace = "agent", name = "coordinator", version = 6)]
+#[component_interface(namespace = "agent", name = "coordinator", version = 7)]
 impl WorkerCoordinator {
     pub async fn prepare_snapshot_read(
         &self,

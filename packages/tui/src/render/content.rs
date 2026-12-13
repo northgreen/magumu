@@ -374,7 +374,11 @@ pub(crate) fn build(
                     };
                     let a = &ui.snapshot.agents[id];
                     let failed = ui.sidebar_failed(a.id);
-                    let state = if !a.enabled {
+                    let unavailable =
+                        ui.snapshot.workspace_failures.contains_key(id);
+                    let state = if unavailable {
+                        "工作区不可用"
+                    } else if !a.enabled {
                         "OFF"
                     } else if a.current.is_some() {
                         "RUN"
@@ -396,11 +400,13 @@ pub(crate) fn build(
                             String::new()
                         }
                     )))
-                    .style(Style::group(if failed {
-                        "diagnostic.error"
-                    } else {
-                        INK
-                    }))
+                    .style(Style::group(
+                        if failed || unavailable {
+                            "diagnostic.error"
+                        } else {
+                            INK
+                        },
+                    ))
                 })
                 .collect();
             Projection {

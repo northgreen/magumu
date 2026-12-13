@@ -125,8 +125,8 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         ),
         (components::adapter::client_contract(), 6),
         (components::catalog::contract(), 2),
-        (components::context::contract(), 6),
-        (components::coordinator::contract(), 5),
+        (components::context::contract(), 7),
+        (components::coordinator::contract(), 7),
         (components::journal::contract(), 2),
         (components::policy::contract(), 3),
         (components::workspace::contract(), 3),
@@ -207,7 +207,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Variant { type_name, .. } = &mut command else {
         panic!("command variant")
     };
-    assert_eq!(type_name, "agent.command/v12");
+    assert_eq!(type_name, "agent.command/v13");
     *type_name = "agent.command/v4".into();
     assert!(Command::from_value(command).is_err());
 
@@ -215,7 +215,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut snapshot else {
         panic!("snapshot record")
     };
-    assert_eq!(type_name, "agent.snapshot/v10");
+    assert_eq!(type_name, "agent.snapshot/v11");
     assert!(fields.contains_key("capability_grants"));
     assert!(fields.contains_key("tool_selections"));
     *type_name = "agent.snapshot/v2".into();
@@ -281,7 +281,7 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
         assert!(matches!(
             &wire,
             Value::Variant { type_name, .. }
-            if type_name == "agent.command/v12"
+            if type_name == "agent.command/v13"
         ));
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
@@ -322,8 +322,8 @@ fn runtime_materialization_roundtrips_v3_and_rejects_v2() {
 #[test]
 fn combined_control_contract_keeps_every_models_and_runtime_field() {
     let contract = components::coordinator::contract();
-    assert_eq!(contract.interface.key(), "agent.coordinator/v6");
-    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v10"] else {
+    assert_eq!(contract.interface.key(), "agent.coordinator/v7");
+    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v11"] else {
         panic!("snapshot record");
     };
     for field in [
@@ -333,10 +333,12 @@ fn combined_control_contract_keeps_every_models_and_runtime_field() {
         "subagents",
         "supervisors",
         "interjections",
+        "workspace_failures",
+        "workspace_recoveries",
     ] {
         assert!(snapshot.contains_key(field), "{field}");
     }
-    let Shape::Variant(command) = &contract.types["agent.command/v12"] else {
+    let Shape::Variant(command) = &contract.types["agent.command/v13"] else {
         panic!("command variant");
     };
     for variant in [
@@ -346,6 +348,7 @@ fn combined_control_contract_keeps_every_models_and_runtime_field() {
         "StopCurrent",
         "SetSupervisor",
         "ChangeModel",
+        "RetryAgentWorkspace",
     ] {
         assert!(command.contains_key(variant), "{variant}");
     }

@@ -9,6 +9,9 @@ impl Engine {
         agent: &Agent,
         task: Id,
     ) -> Option<SchedulingWait> {
+        if self.snapshot.workspace_failures.contains_key(&agent.id) {
+            return Some(SchedulingWait::WorkspaceUnavailable);
+        }
         if !agent.enabled {
             return Some(SchedulingWait::Disabled);
         }
