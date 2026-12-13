@@ -187,8 +187,9 @@ fn build_backend(directory: &Path, target: &Path) -> std::path::PathBuf {
         include_str!("openness_native.rs"),
     )
     .unwrap();
+    prepare_backend_lock(root.parent().unwrap(), directory);
     let output = std::process::Command::new("cargo")
-        .args(["build", "--offline", "--manifest-path"])
+        .args(["build", "--offline", "--locked", "--manifest-path"])
         .arg(directory.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(target)
@@ -209,6 +210,23 @@ fn build_backend(directory: &Path, target: &Path) -> std::path::PathBuf {
     std::fs::copy(artifact, &retained).unwrap();
     retained
 }
+fn prepare_backend_lock(workspace: &Path, directory: &Path) {
+    // 保留固定宿主的依赖版本，仅解析临时模块自己的依赖图。
+    std::fs::copy(workspace.join("Cargo.lock"), directory.join("Cargo.lock"))
+        .unwrap();
+    let output = std::process::Command::new("cargo")
+        .args(["metadata", "--offline", "--format-version=1"])
+        .current_dir(directory)
+        .stdout(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "临时原生模块依赖解析失败：{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn target_directory() -> std::path::PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
