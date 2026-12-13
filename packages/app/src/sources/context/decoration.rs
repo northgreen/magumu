@@ -5,18 +5,77 @@ use magumu_run_controller::instructions::{
     InstructionInventory, InstructionSource,
 };
 
-pub(super) struct Decoration {
-    pub input: Projection,
+/// Shared instruction inputs without changing the projection's history payload.
+pub(super) trait ProjectionInput: Send + 'static {
+    fn workspace(&self) -> &protocol::PathValue;
+    fn session_id(&self) -> Id;
+    fn role(&self) -> Option<&str>;
+    fn model(&self) -> &str;
+    fn system(&self) -> &PromptInstructions;
+    fn system_mut(&mut self) -> &mut PromptInstructions;
+    fn payload_bytes(&self) -> Result<usize>;
+}
+
+impl ProjectionInput for Projection {
+    fn workspace(&self) -> &protocol::PathValue {
+        &self.workspace
+    }
+    fn session_id(&self) -> Id {
+        self.session.id
+    }
+    fn role(&self) -> Option<&str> {
+        self.role.as_deref()
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn system(&self) -> &PromptInstructions {
+        &self.system
+    }
+    fn system_mut(&mut self) -> &mut PromptInstructions {
+        &mut self.system
+    }
+    fn payload_bytes(&self) -> Result<usize> {
+        self.compute_payload_bytes()
+    }
+}
+
+impl ProjectionInput for WindowProjection {
+    fn workspace(&self) -> &protocol::PathValue {
+        &self.workspace
+    }
+    fn session_id(&self) -> Id {
+        self.work.session
+    }
+    fn role(&self) -> Option<&str> {
+        self.role.as_deref()
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn system(&self) -> &PromptInstructions {
+        &self.system
+    }
+    fn system_mut(&mut self) -> &mut PromptInstructions {
+        &mut self.system
+    }
+    fn payload_bytes(&self) -> Result<usize> {
+        self.compute_payload_bytes()
+    }
+}
+
+pub(super) struct Decoration<T> {
+    pub input: T,
     pub published: super::super::service::PromptSnapshot,
     pub skills: super::super::skills::Snapshot,
     pub language: Option<String>,
 }
-impl Decoration {
+impl<T: ProjectionInput> Decoration<T> {
     pub fn payload_bytes(&self) -> Result<usize> {
         let snapshot = &self.published.instructions;
         let mut bytes = self
             .input
-            .compute_payload_bytes()?
+            .payload_bytes()?
             .saturating_add(std::mem::size_of::<Self>())
             .saturating_add(snapshot.digest.capacity())
             .saturating_add(storage(&snapshot.sections))
@@ -61,7 +120,7 @@ impl Decoration {
         Ok(bytes
             .saturating_add(self.language.as_ref().map_or(0, String::capacity)))
     }
-    pub fn apply(self) -> (Projection, InstructionInventory) {
+    pub fn apply(self) -> (T, InstructionInventory) {
         let Self {
             mut input,
             published,
@@ -69,18 +128,18 @@ impl Decoration {
             language,
         } = self;
         let snapshot = published.instructions;
+        let system = input.system_mut();
         if let Some(role) = published.role {
-            input.system.role = role;
+            system.role = role;
         }
         let mut model_sources = Vec::new();
         if let Some(selection) = published.model {
-            input.system.model = selection.section.into_iter().collect();
+            system.model = selection.section.into_iter().collect();
             model_sources = selection.sources;
         }
-        snapshot.apply_to(&mut input.system);
+        snapshot.apply_to(system);
         let skill_text = skills.system();
-        input
-            .system
+        system
             .skills
             .push(magumu_run_controller::InstructionSection {
                 source: "app.skills:catalog".into(),
@@ -89,18 +148,17 @@ impl Decoration {
                 ),
                 text: skill_text,
             });
-        if let (Some(runtime), Some(language)) =
-            (&mut input.system.runtime, language)
+        if let (Some(runtime), Some(language)) = (&mut system.runtime, language)
         {
             runtime.language = language;
         }
-        let mut inventory = snapshot.inventory_for_prompt(&input.system);
+        let mut inventory = snapshot.inventory_for_prompt(system);
         if !model_sources.is_empty() {
             let position = inventory
                 .sources
                 .iter()
                 .position(|source| source.scope == "model")
-                .unwrap_or(input.system.host.len());
+                .unwrap_or(system.host.len());
             inventory.sources.retain(|source| source.scope != "model");
             inventory.sources.splice(position..position, model_sources);
         }

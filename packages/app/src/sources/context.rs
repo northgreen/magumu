@@ -10,7 +10,7 @@ use magumu_run_controller::{
     components::{
         context::{
             Compression, ContextService, HistorianWork, HistorySearch,
-            Projected, Projection, RecoveryRead,
+            Projected, Projection, RecoveryRead, WindowProjection,
         },
         control::CancellationService,
     },
@@ -19,7 +19,7 @@ use magumu_run_controller::{
 mod decoration;
 
 #[derive(composition_host::Component)]
-/// 完整 context/v6 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
+/// 完整 context/v7 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
@@ -30,7 +30,7 @@ pub struct InstructionContext {
     #[input]
     language: String,
 }
-#[component_interface(namespace = "agent", name = "context", version = 6)]
+#[component_interface(namespace = "agent", name = "context", version = 7)]
 impl InstructionContext {
     /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
@@ -48,7 +48,26 @@ impl InstructionContext {
         }))
     }
 
-    /// 外部 Agent 使用同一来源与槽位，但无需本地模型计数或生成。
+    /// 装饰有界来源窗口，保留宿主签发的来源及发布凭据。
+    pub async fn project_window(
+        &self,
+        input: WindowProjection,
+    ) -> composition_compat::Result<Result<Projected>> {
+        let (input, inventory) = match self.decorate(input).await? {
+            Ok(decorated) => decorated,
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(self
+            .native()
+            .project_window(input)
+            .await?
+            .map(|mut output| {
+                output.instructions = Some(inventory);
+                output
+            }))
+    }
+
+    /// 外部 Agent 使用同一指令来源，无需本地模型计数或生成。
     pub async fn guidance(
         &self,
         input: Projection,
@@ -96,35 +115,31 @@ impl InstructionContext {
     }
 }
 impl InstructionContext {
-    async fn decorate(
+    async fn decorate<T: decoration::ProjectionInput>(
         &self,
-        input: Projection,
+        input: T,
     ) -> composition_compat::Result<
-        Result<(
-            Projection,
-            magumu_run_controller::instructions::InstructionInventory,
-        )>,
+        Result<(T, instructions::InstructionInventory)>,
     > {
-        // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
-        let scope = magumu_run_controller::instructions::InstructionScope {
-            active: input.workspace.clone(),
-            workspace: input.workspace.clone(),
+        let scope = instructions::InstructionScope {
+            active: input.workspace().clone(),
+            workspace: input.workspace().clone(),
         };
         let target = input
-            .system
+            .system()
             .runtime
             .as_ref()
             .and_then(|runtime| runtime.model.as_ref())
             .map(|model| super::model_prompts::ModelTarget {
-                alias: input.model.clone(),
+                alias: input.model().to_owned(),
                 model: model.clone(),
             });
-        let result = if input.role.is_some() {
+        let result = if let Some(role) = input.role() {
             self.sources
                 .prompt_snapshot_for_agent(
-                    input.session.id,
+                    input.session_id(),
                     scope,
-                    input.role.clone(),
+                    Some(role.to_owned()),
                     target,
                 )
                 .await?
@@ -137,14 +152,12 @@ impl InstructionContext {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };
-        // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
-        // 真正的指令正文变化仍由物化器签名立即触发新代次。
         let skills =
-            match self.skills.snapshot_for(input.workspace.clone()).await? {
+            match self.skills.snapshot_for(input.workspace().clone()).await? {
                 Ok(skills) => skills,
                 Err(error) => return Ok(Err(error.into_agent_error())),
             };
-        let language = if input.system.runtime.is_some() {
+        let language = if input.system().runtime.is_some() {
             Some(self.effective_language().await?)
         } else {
             None
@@ -159,12 +172,12 @@ impl InstructionContext {
             Ok(bytes) => bytes,
             Err(error) => return Ok(Err(error)),
         };
-        let result = self
+        match self
             .application
             .compute()
             .run(bytes, move || Ok(work.apply()))
-            .await;
-        match result {
+            .await
+        {
             Ok(value) => Ok(value),
             Err(error) => Ok(Err(Error::Compute(error.into()))),
         }

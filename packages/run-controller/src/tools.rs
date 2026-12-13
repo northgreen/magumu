@@ -172,6 +172,15 @@ impl Tools {
     }
     /// 发布已注册工具的受管服务与目录，不执行工具；UI伴随组件可在首次调用前取得只读绑定
     pub async fn ready(&self) -> Result<()> {
+        self.reap_retired().await?;
+        for spec in self.snapshot() {
+            self.ensure(&spec).await?;
+        }
+        Ok(())
+    }
+
+    /// 推进已撤销工具的回收，不激活其他工具服务。
+    pub(crate) async fn reap_retired(&self) -> Result<()> {
         let retired = std::mem::take(&mut self.registry.borrow_mut().retired);
         let mut pending = vec![];
         for service in retired {
@@ -184,9 +193,6 @@ impl Tools {
             }
         }
         self.registry.borrow_mut().retired.extend(pending);
-        for spec in self.snapshot() {
-            self.ensure(&spec).await?;
-        }
         Ok(())
     }
     async fn ensure(

@@ -184,7 +184,7 @@ def main():
         launch(binary, root, env, expected="项目：仅本次信任", extra=(
             "--trust-project", "--journal", str(journal),
         ), ordinary_write=True)
-        assert journal.is_file(), "工作区内 Journal 未创建"
+        assert journal.with_suffix(".sqlite").is_file(), "工作区内 Journal 未创建"
         print(
             "PASS: 3 choices / restart / incremental review / revocation / "
             "failed assembly stays visible / frozen live sources / "

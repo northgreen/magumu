@@ -132,7 +132,7 @@ impl ToolRegistration {
     /// 撤销精确代次并推进已退休服务的受管回收。
     pub async fn revoke(&self) -> composition_compat::Result<Result<()>> {
         self.registration.borrow_mut().take();
-        Ok(self.tools.ready().await)
+        Ok(self.tools.reap_retired().await)
     }
 }
 

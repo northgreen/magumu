@@ -97,5 +97,5 @@ async fn close(state: Rc<State>) -> Result<()> {
     for registration in entries.into_values() {
         registration.borrow_mut().take();
     }
-    state.tools.ready().await
+    state.tools.reap_retired().await
 }
