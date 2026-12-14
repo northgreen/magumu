@@ -98,6 +98,28 @@ impl HistoryServiceBackend for HistoryService {
         })
     }
 
+    fn read_content_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<ContentPage>>>
+    {
+        let owner = self.owner.clone();
+        Box::pin(async move {
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.read_content_before(
+                    &view,
+                    message,
+                    before_chunk,
+                    budget,
+                )
+            })
+            .await)
+        })
+    }
+
     fn version(
         &self,
         view: FrozenView,

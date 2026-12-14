@@ -50,6 +50,7 @@ struct ChunkWriter<'a> {
     field: i64,
     limit: usize,
     chunk: i64,
+    byte_offset: i64,
     buffer: Vec<u8>,
     failure: Option<HistoryError>,
 }
@@ -58,9 +59,13 @@ impl ChunkWriter<'_> {
         if self.buffer.is_empty() {
             return Ok(());
         }
+        let next_offset = self
+            .byte_offset
+            .checked_add(self.buffer.len() as i64)
+            .ok_or(HistoryError::StorageFull)?;
         self.connection
             .execute(
-                "INSERT INTO chunks VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO chunks VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
                     self.source.project.id,
                     key(self.source.session),
@@ -69,11 +74,13 @@ impl ChunkWriter<'_> {
                     self.chunk,
                     self.buffer,
                     ends,
+                    self.byte_offset,
                 ],
             )
             .map_err(sql_error)?;
         self.chunk =
             self.chunk.checked_add(1).ok_or(HistoryError::StorageFull)?;
+        self.byte_offset = next_offset;
         self.buffer.clear();
         Ok(())
     }
@@ -111,6 +118,7 @@ pub(super) fn persist(
         field: 0,
         limit,
         chunk: 0,
+        byte_offset: 0,
         buffer: Vec::new(),
         failure: None,
     };
@@ -122,6 +130,7 @@ pub(super) fn persist(
     writer.store(true)?;
     writer.field = 1;
     writer.chunk = 0;
+    writer.byte_offset = 0;
     persist_content(&mut writer, &message.content)
 }
 

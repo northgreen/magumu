@@ -217,6 +217,23 @@ pub struct BodyPage {
     pub next: Option<BodyCursor>,
 }
 
+/// Reverse-selected Content in its original byte order.
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
+)]
+#[component_value(name = "agent.history_content_page", version = 1)]
+pub struct ContentPage {
+    /// Original UTF-8 bytes with complete graphemes at both seams.
+    pub bytes: Vec<u8>,
+    /// Absolute byte offset of the first returned byte.
+    pub start_byte: u64,
+    /// First physical chunk. Pass this as the reverse bound when nonzero,
+    /// or as `BodyCursor::next_chunk` to read forward from this position.
+    pub start_chunk: u64,
+    /// Existing forward cursor to resume directly after this page.
+    pub next: Option<BodyCursor>,
+}
+
 /// 历史存储的明确失败类别。
 #[derive(
     Clone,

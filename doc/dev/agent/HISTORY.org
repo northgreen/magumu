@@ -23,7 +23,7 @@ magumu --journal /path/to/journal.jsonl
 ** 读取目录和正文
 
 可信宿主通过原 Application 的 core 作用域调用只读
-=agent.history_storage/v2=。一个典型读取流程如下：
+=agent.history_storage/v3=。一个典型读取流程如下：
 
 1. 调用 =latest(HistoryScope)=，取得当前已确认水位的 =FrozenView=。
 2. 使用该视图调用 =directory=，按 =ordinal= 顺序取得来源目录页。
@@ -37,6 +37,7 @@ magumu --journal /path/to/journal.jsonl
 | =directory= | =FrozenView=、可选 =MetadataCursor=、=PageBudget= | =MetadataPage= |
 | =window= | =FrozenView=、可选排他 ordinal、方向、=PageBudget= | =MetadataWindow= |
 | =read= | =FrozenView=、消息身份、=BodyField=、可选 =BodyCursor=、=PageBudget= | =BodyPage= |
+| =read_content_before= | =FrozenView=、消息身份、可选排他分块编号、=PageBudget= | =ContentPage= |
 | =version= | =FrozenView=、消息身份 | =u64= 实体版本 |
 
 各方法返回 =Result<值, HistoryError>=，外层沿用组件调用结果。此只读导出与
@@ -46,6 +47,10 @@ Journal 写入共享唯一 owner 和 SQLite 连接，后台任务执行实际 I/
 
 =window= 通过顺序索引直接定位尾部或指定消息附近，返回条目保持原文正序。
 分页沿当前方向传回 =continuation=；向前翻页无需先扫描整个来源目录。
+=read_content_before= 从正文末尾或指定分块之前读取，按原文顺序返回字节、
+起始偏移和可继续正向读取的游标。历史库格式 2 持久化正文分块的字节偏移，
+格式 1 打开时在事务内补齐。对话窗口按视窗高度估算所需的相邻正文，
+每次最多加载 16 片和 128 KiB。
 
 ** 实体事务与持久确认
 

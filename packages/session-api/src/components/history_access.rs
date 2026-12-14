@@ -150,6 +150,34 @@ impl Client {
         Ok(result)
     }
 
+    /// Read the Content tail (`None`) or end strictly before `before_chunk`.
+    /// The live grant and source are checked before I/O and before delivery.
+    pub async fn read_content_before(
+        &self,
+        view: &ReadView,
+        source: SourceEntry,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> Result<HistoryResult<ContentPage>> {
+        self.recheck(&view.grant, vec![source.clone()]).await?;
+        if view.history.scope.project != view.grant.project
+            || view.history.scope.session != view.grant.session
+        {
+            return Ok(Err(HistoryError::InvalidCursor));
+        }
+        let result = self
+            .storage
+            .read_content_before(
+                view.history.clone(),
+                source.reference.message,
+                before_chunk,
+                budget,
+            )
+            .await?;
+        self.recheck(&view.grant, vec![source]).await?;
+        Ok(result)
+    }
+
     /// 复核已缓存页的当前来源授权，无需重新读取正文。
     pub async fn recheck(
         &self,

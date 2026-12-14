@@ -6,25 +6,37 @@ pub(super) fn blocks(
     ui: &Ui,
     view: HistoryView<'_>,
 ) -> Option<Vec<NativeBlock>> {
-    let (slice, header) = match view {
-        HistoryView::Memory => return None,
+    match view {
+        HistoryView::Memory => None,
         HistoryView::Loading => {
-            return Some(vec![text(styled_text("正在读取历史页…"))]);
+            Some(vec![text(styled_text("正在读取历史页…"))])
         }
-        HistoryView::Empty => {
-            return Some(vec![text(styled_text("暂无已确认历史"))]);
-        }
+        HistoryView::Empty => Some(vec![text(styled_text("暂无已确认历史"))]),
         HistoryView::Failed(error) => {
-            return Some(vec![text(styled_text(&format!(
-                "历史读取失败：{error}",
-            )))]);
+            Some(vec![text(styled_text(&format!("历史读取失败：{error}",)))])
         }
-        HistoryView::Source(slice, header) => (slice, header),
-    };
+        HistoryView::Sources(slices, unseen) => {
+            let mut blocks = Vec::new();
+            for (slice, header) in slices {
+                blocks.extend(source_blocks(ui, slice, header));
+            }
+            if unseen {
+                blocks.push(text(styled_text("有新消息 · End 回到最新")));
+            }
+            Some(blocks)
+        }
+    }
+}
+
+fn source_blocks(
+    ui: &Ui,
+    slice: crate::history_pages::SourceSlice<'_>,
+    header: magumu_session_api::history::HistoryPresentation,
+) -> Vec<NativeBlock> {
     let content = match std::str::from_utf8(slice.bytes) {
         Ok(content) => content,
         Err(_) => {
-            return Some(vec![text(styled_text("历史页 UTF-8 编码无效"))]);
+            return vec![text(styled_text("历史页 UTF-8 编码无效"))];
         }
     };
     let title = if header.role == "tool" {
@@ -75,5 +87,5 @@ pub(super) fn blocks(
         )]));
     }
     blocks.push(text(vec![Line::raw("")]));
-    Some(blocks)
+    blocks
 }

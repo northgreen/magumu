@@ -67,6 +67,11 @@ pub enum Request {
         /// 当前页的已知起点。
         position: BodyPosition,
     },
+    /// Content ending immediately before the selected chunk, or at EOF.
+    BodyBefore {
+        message: u64,
+        before_chunk: Option<u64>,
+    },
 }
 
 impl Request {
@@ -92,6 +97,10 @@ impl Request {
             Self::Window { anchor, backwards } => {
                 Key::Window(*anchor, *backwards)
             }
+            Self::BodyBefore {
+                message,
+                before_chunk,
+            } => Key::BodyBefore(*message, *before_chunk),
             Self::Body { message, position } => Key::Body {
                 message: *message,
                 chunk: position.cursor.as_ref().map_or(0, |c| c.next_chunk),
@@ -112,6 +121,7 @@ impl Request {
 pub(super) enum Key {
     Directory(Option<u64>),
     Window(Option<u64>, bool),
+    BodyBefore(u64, Option<u64>),
     Body {
         message: u64,
         chunk: u64,
@@ -122,8 +132,25 @@ pub(super) enum Key {
 impl Key {
     pub(super) fn area(self) -> Area {
         match self {
-            Self::Body { .. } => Area::Body,
+            Self::Body { .. } | Self::BodyBefore(..) => Area::Body,
             _ => Area::Metadata,
         }
+    }
+}
+
+impl BodyPosition {
+    pub(super) fn from_chunk(
+        view: FrozenView,
+        message: u64,
+        chunk: u64,
+        offset: u64,
+    ) -> Self {
+        let cursor = (chunk != 0).then_some(BodyCursor {
+            view,
+            message,
+            field: BodyField::Content,
+            next_chunk: chunk,
+        });
+        Self { cursor, offset }
     }
 }

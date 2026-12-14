@@ -5,7 +5,7 @@ use composition_compat::{Contract, ExportObject, component_interface};
 use std::{future::Future, rc::Rc};
 
 /// 由宿主显式授予的只读历史接口。
-pub const INTERFACE: &str = "agent.history_storage/v2";
+pub const INTERFACE: &str = "agent.history_storage/v3";
 
 /// 返回只读历史的唯一公共合同。
 pub fn contract() -> Contract {
@@ -46,6 +46,15 @@ pub trait HistoryServiceBackend {
         budget: PageBudget,
     ) -> LocalFuture<composition_compat::Result<HistoryResult<BodyPage>>>;
 
+    /// Read the Content tail or the page ending before a chunk boundary.
+    fn read_content_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<ContentPage>>>;
+
     /// 读取冻结水位下的来源版本。
     fn version(
         &self,
@@ -69,7 +78,7 @@ impl HistoryService {
 #[component_interface(
     namespace = "agent",
     name = "history_storage",
-    version = 2
+    version = 3
 )]
 impl HistoryService {
     /// anchor排他；None定位首部或尾部，返回条目保持原文顺序。
@@ -111,6 +120,19 @@ impl HistoryService {
     ) -> composition_compat::Result<HistoryResult<BodyPage>> {
         self.backend
             .read(view, message, field, cursor, budget)
+            .await
+    }
+
+    /// Read the Content tail (`None`) or end strictly before `before_chunk`.
+    pub async fn read_content_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> composition_compat::Result<HistoryResult<ContentPage>> {
+        self.backend
+            .read_content_before(view, message, before_chunk, budget)
             .await
     }
 
@@ -185,6 +207,22 @@ impl Client {
     ) -> Result<HistoryResult<BodyPage>> {
         self.query(move |client| async move {
             client.read(view, message, field, cursor, budget).await
+        })
+        .await
+    }
+
+    /// Read a bounded Content page from the tail or an exclusive chunk bound.
+    pub async fn read_content_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> Result<HistoryResult<ContentPage>> {
+        self.query(move |client| async move {
+            client
+                .read_content_before(view, message, before_chunk, budget)
+                .await
         })
         .await
     }

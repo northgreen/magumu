@@ -8,7 +8,7 @@ pub(super) fn initialize(
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(sql_error)?;
-    if version != 0 && version != 1 {
+    if !matches!(version, 0..=2) {
         return Err(HistoryError::UnsupportedStorageVersion(version));
     }
     if version == 0 {
@@ -24,7 +24,7 @@ pub(super) fn initialize(
             return Err(HistoryError::UnsupportedStorageVersion(0));
         }
     }
-    if version == 1 {
+    if version != 0 {
         validate_schema(connection)?;
     }
     configure_durability(connection)?;
@@ -42,6 +42,9 @@ pub(super) fn initialize(
         .map_err(sql_error)?;
     if version == 0 {
         create(connection)?;
+    }
+    if version < 2 {
+        upgrade_offsets(connection)?;
     }
     connection
         .query_row(
@@ -83,6 +86,12 @@ pub(in crate::journal) fn validate_schema(
     // 自动索引名称、SQL 空白和引号格式均由引擎自行解释。
     let expected = Connection::open_in_memory().map_err(sql_error)?;
     create(&expected)?;
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(sql_error)?;
+    if version == 2 {
+        upgrade_offsets(&expected)?;
+    }
     validate_tables(
         connection,
         &expected,
@@ -267,6 +276,31 @@ fn index_columns(
         .map_err(sql_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)
+}
+
+fn upgrade_offsets(connection: &Connection) -> HistoryResult<()> {
+    let tx = rusqlite::Transaction::new_unchecked(
+        connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )
+    .map_err(sql_error)?;
+    tx.execute_batch(
+        "ALTER TABLE chunks ADD COLUMN byte_offset INTEGER NOT NULL DEFAULT 0;
+         WITH offsets AS MATERIALIZED (
+           SELECT project,session,message,chunk,
+             coalesce(sum(length(data)) OVER (
+               PARTITION BY project,session,message ORDER BY chunk
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS offset
+           FROM chunks WHERE field=1
+         )
+         UPDATE chunks SET byte_offset=offsets.offset
+         FROM offsets WHERE
+           (chunks.project,chunks.session,chunks.message,chunks.field,chunks.chunk)
+           = (offsets.project,offsets.session,offsets.message,1,offsets.chunk);
+         PRAGMA user_version=2;",
+    )
+    .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
 }
 
 fn create(connection: &Connection) -> HistoryResult<()> {

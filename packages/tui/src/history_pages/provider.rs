@@ -1,7 +1,7 @@
 use super::Error;
 use magumu_session_api::history::{
-    BodyCursor, BodyField, BodyPage, FrozenView, HistoryScope, MetadataCursor,
-    MetadataPage, MetadataWindow, PageBudget,
+    BodyCursor, BodyField, BodyPage, ContentPage, FrozenView, HistoryScope,
+    MetadataCursor, MetadataPage, MetadataWindow, PageBudget,
 };
 use magumu_session_api::{LocalFuture, components::history::Client};
 
@@ -41,6 +41,16 @@ pub trait Provider {
         cursor: Option<BodyCursor>,
         budget: PageBudget,
     ) -> LocalFuture<Result<BodyPage, Error>>;
+    /// Read Content ending before a chunk, or at the end of the message.
+    fn read_before(
+        &self,
+        _view: FrozenView,
+        _message: u64,
+        _before_chunk: Option<u64>,
+        _budget: PageBudget,
+    ) -> LocalFuture<Result<ContentPage, Error>> {
+        Box::pin(async { Err(Error::InvalidPosition) })
+    }
 }
 
 impl Provider for Client {

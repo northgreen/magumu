@@ -246,11 +246,9 @@ pub(crate) fn markdown_sources(
                     }),
             );
         }
-        if let Some(source) =
-            crate::components::history_pages::markdown_source(ui, agent.id)
-        {
-            sources.push(source);
-        }
+        sources.extend(crate::components::history_pages::markdown_sources(
+            ui, agent.id,
+        ));
         if let Some(run) = ui
             .snapshot
             .runs

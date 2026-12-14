@@ -219,7 +219,7 @@ fn durability_permissions_versions_and_corrupt_chunks_are_explicit() {
         ("synchronous", 2),
         ("mmap_size", 0),
         ("cache_size", -4096),
-        ("user_version", 1),
+        ("user_version", 2),
     ] {
         let actual: i64 = connection
             .pragma_query_value(None, name, |row| row.get(0))

@@ -824,3 +824,73 @@ fn unknown_version_keeps_original_pragmas_and_schema() {
         ("delete", 1, "preserved")
     );
 }
+
+#[test]
+fn reverse_content_keeps_offsets_and_graphemes_after_legacy_upgrade() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("history.sqlite");
+    let mut history = store(&path);
+    let prefix = "🦀".repeat(33);
+    let giant = format!("e{}", "\u{301}".repeat(70));
+    // The giant grapheme splits into 63 + 64 + 14 bytes. Fill its last
+    // chunk so the final text starts on a separate chunk.
+    let giant_page = format!("{giant}{}", "a".repeat(50));
+    let text = format!("{prefix}{giant_page}终点");
+    let receipt = history
+        .append("reverse", &source(0), 0, 1, &Message::text("user", &text))
+        .unwrap();
+    let view = history.freeze(&receipt).unwrap();
+    history.connection.execute_batch(
+        "ALTER TABLE chunks DROP COLUMN byte_offset; PRAGMA user_version=1;",
+    ).unwrap();
+    drop(history);
+
+    let history = store(&path);
+    let single = PageBudget {
+        items: 1,
+        bytes: 256,
+    };
+    let tail = history.read_content_before(&view, 0, None, single).unwrap();
+    assert_eq!(tail.bytes, "终点".as_bytes());
+    assert_eq!(tail.start_byte as usize, prefix.len() + giant_page.len());
+    assert!(tail.next.is_none());
+    for (bound, budget, expected) in [
+        (tail.start_chunk, single, HistoryError::BudgetExceeded),
+        (tail.start_chunk - 1, single, HistoryError::InvalidCursor),
+        (u64::MAX, single, HistoryError::InvalidCursor),
+        (
+            0,
+            PageBudget {
+                items: 0,
+                bytes: 256,
+            },
+            HistoryError::InvalidBudget,
+        ),
+    ] {
+        assert_eq!(
+            history
+                .read_content_before(&view, 0, Some(bound), budget)
+                .unwrap_err(),
+            expected,
+        );
+    }
+    let previous = history
+        .read_content_before(
+            &view,
+            0,
+            Some(tail.start_chunk),
+            PageBudget {
+                items: 3,
+                bytes: 256,
+            },
+        )
+        .unwrap();
+    assert_eq!(previous.bytes, giant_page.as_bytes());
+    assert_eq!(previous.start_byte as usize, prefix.len());
+    let next = previous.next.unwrap();
+    assert_eq!(next.next_chunk, tail.start_chunk);
+    let forward = history
+        .read(&view, 0, BodyField::Content, Some(&next), single)
+        .unwrap();
+    assert_eq!(forward.bytes, tail.bytes);
+}

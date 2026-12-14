@@ -184,6 +184,14 @@ def exercise(binary, directory, configuration):
             lambda: bool(pages()) and pages()[-1].get("ordinal") == tail,
             "final assistant page committed without another request",
         )
+
+        def tail_visible():
+            frame = visible()
+            earlier = frame.find("TOOL · fixture-list")
+            latest = frame.rfind("Fixture completed.")
+            return 0 <= earlier < latest
+
+        until(tail_visible, "tail shows the preceding tool result and latest reply")
         send("\x1b[<0;60;10M\x1b[<0;60;10m")
         count = len(pages())
         send("\x1b[H")
@@ -211,7 +219,7 @@ def exercise(binary, directory, configuration):
             lambda: len(pages()) > count and pages()[-1].get("ordinal") == tail,
             "End indexed seek",
         )
-        until(lambda: "Fixture completed." in visible(), "source tail visible")
+        until(tail_visible, "source tail and preceding prompt visible")
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
         screen.resize(lines=35, columns=120)
         os.kill(process.pid, signal.SIGWINCH)

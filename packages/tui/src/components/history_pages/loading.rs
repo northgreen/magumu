@@ -3,11 +3,10 @@ use super::*;
 use crate::history_pages::{Completed, Error, Provider, Request, RequestState};
 use magumu_session_api::history::PageBudget;
 
-struct Loaded {
-    metadata: PageId,
-    body: Option<PageId>,
-    tail: bool,
-    backwards: bool,
+pub(super) struct Loaded {
+    pub(super) visible: Visible,
+    pub(super) fresh: bool,
+    pub(super) intent: Intent,
 }
 
 #[allow(clippy::too_many_arguments)] // 分页任务需携带完整 UI 上下文。
@@ -22,8 +21,27 @@ pub(super) fn spawn(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::task::spawn_local(async move {
-        let output =
-            execute(&app, &root, &state, buffer, epoch, intent, cancel).await;
+        let mut output = Err(Error::Retired);
+        for _ in 0..3 {
+            output = execute(
+                &app,
+                &root,
+                &state,
+                buffer,
+                epoch,
+                intent,
+                cancel.clone(),
+            )
+            .await;
+            if !matches!(
+                &output,
+                Err(Error::Transport(
+                    magumu_session_api::Error::Conflict { .. }
+                ))
+            ) {
+                break;
+            }
+        }
         apply(&mut state.borrow_mut(), buffer, epoch, output);
         super::super::desktop::touch(&changes);
     })
@@ -76,7 +94,7 @@ async fn execute(
         let client =
             super::authorized::Authorized::open(app.clone(), agent, previous)
                 .await?;
-        load(state, buffer, epoch, intent, &client).await
+        window::load(state, buffer, epoch, intent, &client).await
     });
     let result = tokio::select! {
         biased;
@@ -89,7 +107,7 @@ async fn execute(
     Ok(loaded)
 }
 
-fn current(
+pub(super) fn current(
     ui: &mut Ui,
     buffer: BufferId,
     epoch: u64,
@@ -101,116 +119,20 @@ fn current(
         .ok_or(Error::Retired)
 }
 
-async fn load(
-    state: &Rc<RefCell<Ui>>,
-    buffer: BufferId,
-    epoch: u64,
-    intent: Intent,
-    provider: &super::authorized::Authorized,
-) -> Result<Loaded, Error> {
-    if matches!(intent, Intent::Head | Intent::Tail) {
-        let source = current(&mut state.borrow_mut(), buffer, epoch)?
-            .scope
-            .clone();
-        let view = provider.latest(source).await?;
-        let mut ui = state.borrow_mut();
-        let c = current(&mut ui, buffer, epoch)?;
-        match &mut c.cache {
-            Some(cache) if cache.frozen_view()? == view => {}
-            Some(cache) => cache.rebind(buffer.0, view)?,
-            None => c.cache = Some(HistoryPages::new(LIMITS, buffer.0, view)?),
-        }
-    }
-    let (metadata, position, backwards) = match &intent {
-        Intent::Body(position, backwards) => {
-            let id = current(&mut state.borrow_mut(), buffer, epoch)?
-                .active
-                .ok_or(Error::MissingPage)?
-                .0;
-            (id, position.clone(), *backwards)
-        }
-        _ => {
-            let request = match intent {
-                Intent::Head => Request::Window {
-                    anchor: None,
-                    backwards: false,
-                },
-                Intent::Tail => Request::tail(),
-                Intent::Adjacent(backwards) => {
-                    let mut ui = state.borrow_mut();
-                    let c = current(&mut ui, buffer, epoch)?;
-                    let id = c.active.ok_or(Error::MissingPage)?.0;
-                    c.cache
-                        .as_ref()
-                        .ok_or(Error::MissingPage)?
-                        .adjacent(id, backwards)?
-                        .ok_or(Error::MissingPage)?
-                }
-                Intent::Body(..) => unreachable!(),
-            };
-            let id =
-                fetch(state, buffer, epoch, request, provider, true).await?;
-            (
-                id,
-                crate::history_pages::BodyPosition::start(),
-                matches!(intent, Intent::Adjacent(true)),
-            )
-        }
-    };
-    // 即使目录页命中缓存，也从该页选当前来源，避免沿用上一页授权。
-    let message = {
-        let mut ui = state.borrow_mut();
-        let c = current(&mut ui, buffer, epoch)?;
-        let items = c
-            .cache
-            .as_ref()
-            .ok_or(Error::MissingPage)?
-            .metadata(metadata)?;
-        provider.select(items.first())?
-    };
-    let body = match message {
-        Some(message) => Some(
-            fetch(
-                state,
-                buffer,
-                epoch,
-                Request::Body { message, position },
-                provider,
-                false,
-            )
-            .await?,
-        ),
-        None => None,
-    };
-    // 缓存命中同样走实时授权，失效时正文不进入渲染副本。
-    provider.confirm().await?;
-    Ok(Loaded {
-        metadata,
-        body,
-        backwards,
-        tail: matches!(intent, Intent::Tail),
-    })
-}
-
-async fn fetch(
+pub(super) async fn fetch(
     state: &Rc<RefCell<Ui>>,
     buffer: BufferId,
     epoch: u64,
     request: Request,
     provider: &dyn Provider,
-    metadata: bool,
+    fresh: bool,
+    budget: PageBudget,
 ) -> Result<PageId, Error> {
-    let budget = PageBudget {
-        items: if metadata { 1 } else { 16 },
-        bytes: if metadata { 16 * 1024 } else { 64 * 1024 },
-    };
     let pending = {
         let mut ui = state.borrow_mut();
         current(&mut ui, buffer, epoch)?
-            .cache
-            .as_mut()
-            .ok_or(Error::MissingPage)?
-            .request(request, budget, true)?
+            .read_cache(fresh)?
+            .request(request, budget, false)?
     };
     let job = match pending {
         RequestState::Ready(id) => return Ok(id),
@@ -224,9 +146,7 @@ async fn fetch(
     let completion = job.execute(provider).await;
     let mut ui = state.borrow_mut();
     match current(&mut ui, buffer, epoch)?
-        .cache
-        .as_mut()
-        .ok_or(Error::MissingPage)?
+        .read_cache(fresh)?
         .complete(completion)?
     {
         Completed::Ready(id) => Ok(id),
@@ -244,28 +164,46 @@ fn apply(
         return;
     };
     c.loading = false;
-    let loaded = match output {
+    let loaded = match output.and_then(|loaded| {
+        c.read_cache(loaded.fresh)?
+            .set_visible(&loaded.visible.ids())?;
+        Ok(loaded)
+    }) {
         Ok(loaded) => loaded,
         Err(error) => {
+            c.candidate = None;
+            c.cache = None;
+            c.visible = Visible::default();
             c.error = Some(error.to_string());
             ui.message = format!("历史读取失败：{error}");
-            invalidate(ui, buffer, false);
+            invalidate(ui, buffer, true);
             return;
         }
     };
-    let mut visible = vec![loaded.metadata];
-    visible.extend(loaded.body);
-    if let Some(cache) = &mut c.cache
-        && let Err(error) = cache.set_visible(&visible)
-    {
-        c.error = Some(error.to_string());
+    if loaded.fresh {
+        c.cache = c.candidate.take();
+    }
+    c.error = None;
+    let unchanged_viewport = matches!(loaded.intent, Intent::Recheck);
+    c.visible = loaded.visible;
+    if unchanged_viewport {
+        ui.projection_cache.remove(&buffer);
         return;
     }
-    c.active = loaded.body.map(|body| (loaded.metadata, body));
-    c.tail = loaded.tail;
-    c.error = None;
-    let restored = c.active.and_then(|(metadata, body)| {
-        let slice = c.cache.as_ref()?.slice(metadata, body).ok()?;
+    if c.intent.is_none() {
+        c.follow = matches!(loaded.intent, Intent::Tail);
+    }
+    if c.follow {
+        c.unseen = false;
+    }
+    for id in &c.visible.slices {
+        let Some(slice) = c
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.slice(id.metadata, id.body).ok())
+        else {
+            continue;
+        };
         tracing::info!(
             event = "tui_history_page_ready",
             buffer = buffer.0,
@@ -276,22 +214,8 @@ fn apply(
             page_bytes = slice.bytes.len(),
             "历史来源页已提交"
         );
-        let anchor = c.anchor.as_ref()?;
-        if anchor.source.message != slice.metadata.source.message
-            || anchor.source.digest != slice.metadata.source.digest
-        {
-            return None;
-        }
-        let offset =
-            usize::try_from(anchor.body_offset.checked_sub(slice.body_offset)?)
-                .ok()?;
-        let prefix = slice.bytes.get(..offset)?;
-        let row = prefix.iter().filter(|byte| **byte == b'\n').count() + 1;
-        Some(
-            row.saturating_sub(anchor.screen_row as usize)
-                .min(u16::MAX as usize) as u16,
-        )
-    });
+    }
+    let follow = c.follow;
     let windows: Vec<_> = ui
         .desktop
         .windows()
@@ -299,11 +223,13 @@ fn apply(
         .map(|w| w.id)
         .collect();
     for window in windows {
+        ui.finish_scroll(window);
         if let Ok(view) = ui.desktop.viewport_mut(window) {
-            view.follow = loaded.tail;
-            view.scroll = if let Some(row) = restored {
-                row
-            } else if loaded.tail || loaded.backwards {
+            view.follow = follow;
+            view.scroll = if matches!(
+                loaded.intent,
+                Intent::Tail | Intent::Adjacent(true)
+            ) {
                 u16::MAX
             } else {
                 0

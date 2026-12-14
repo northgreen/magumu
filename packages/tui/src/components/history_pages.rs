@@ -3,14 +3,15 @@ mod authorized;
 mod loading;
 mod navigation;
 mod projection;
+mod window;
 
 pub(crate) use navigation::{action, scroll};
 pub(crate) use projection::{
-    View, archived, at_tail, build, managed_agent, markdown_source,
+    View, archived, at_tail, build, managed_agent, markdown_sources,
 };
 
 use crate::framework::BufferId;
-use crate::history_pages::{HistoryPages, Limits, PageId, SourceAnchor};
+use crate::history_pages::{HistoryPages, Limits, PageId};
 use crate::state::Ui;
 use composition_compat::GuestContext;
 use composition_host::Application;
@@ -25,27 +26,66 @@ const LIMITS: Limits = Limits {
     max_inflight: 2,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 enum Intent {
     Head,
     Tail,
     Adjacent(bool),
-    Body(crate::history_pages::BodyPosition, bool),
+    Recheck,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SliceId {
+    metadata: PageId,
+    body: PageId,
+}
+
+#[derive(Clone, Default)]
+struct Visible {
+    slices: Vec<SliceId>,
+    older: bool,
+    newer: bool,
+}
+
+impl Visible {
+    fn ids(&self) -> Vec<PageId> {
+        self.slices
+            .iter()
+            .flat_map(|s| [s.metadata, s.body])
+            .collect()
+    }
+
+    fn edge(&self, backwards: bool) -> Option<SliceId> {
+        if backwards {
+            self.slices.first()
+        } else {
+            self.slices.last()
+        }
+        .copied()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Size {
+    width: u16,
+    height: u16,
 }
 
 pub(crate) struct Controller {
     scope: HistoryScope,
     epoch: u64,
-    revision: (u64, usize),
+    revision: (u64, usize, u64),
+    size: Size,
+    candidate: Option<HistoryPages>,
     cache: Option<HistoryPages>,
-    active: Option<(PageId, PageId)>,
+    visible: Visible,
     intent: Option<Intent>,
     task: Option<JoinHandle<()>>,
     cancel: CancellationToken,
     loading: bool,
     memory: bool,
-    tail: bool,
-    anchor: Option<SourceAnchor>,
+    follow: bool,
+    unseen: bool,
     error: Option<String>,
 }
 
@@ -69,7 +109,10 @@ pub(crate) struct Directory {
     epoch: u64,
 }
 
-fn scope(ui: &Ui, buffer: BufferId) -> Option<(HistoryScope, (u64, usize))> {
+fn scope(
+    ui: &Ui,
+    buffer: BufferId,
+) -> Option<(HistoryScope, (u64, usize, u64))> {
     let content = &ui.desktop.buffer(buffer)?.content;
     if content.kind != crate::BufferKind::Conversation {
         return None;
@@ -81,7 +124,11 @@ fn scope(ui: &Ui, buffer: BufferId) -> Option<(HistoryScope, (u64, usize))> {
             project: session.recovery.project.id.clone(),
             session: agent.session,
         },
-        (session.context_revision, session.messages.len()),
+        (
+            session.context_revision,
+            session.messages.len(),
+            ui.snapshot.approval.revision,
+        ),
     ))
 }
 
@@ -114,9 +161,10 @@ pub(crate) fn reconcile(ui: &mut Ui) {
         .entries
         .iter()
         .filter(|(buffer, controller)| {
-            plans
-                .get(*buffer)
-                .is_none_or(|(source, _)| *source != controller.scope)
+            plans.get(*buffer).is_none_or(|(source, revision)| {
+                *source != controller.scope
+                    || revision.2 != controller.revision.2
+            })
         })
         .map(|(buffer, _)| *buffer)
         .collect();
@@ -133,14 +181,37 @@ pub(crate) fn reconcile(ui: &mut Ui) {
         invalidate(ui, buffer, true);
     }
     ui.history_pages.retiring.retain(|task| !task.is_finished());
+    let mut sizes = BTreeMap::<BufferId, Size>::new();
+    for placement in ui.desktop.arrange(ui.last_area) {
+        let Some(window) = ui.desktop.window(placement.window) else {
+            continue;
+        };
+        let rect = window.content_rect(placement.area);
+        if rect.width == 0 || rect.height == 0 {
+            continue;
+        }
+        let size = sizes.entry(window.buffer).or_insert(Size {
+            width: 0,
+            height: 0,
+        });
+        size.width = size.width.max(rect.width);
+        size.height = size.height.max(rect.height);
+    }
     for (buffer, (source, revision)) in plans {
         if let Some(controller) = ui.history_pages.entries.get_mut(&buffer) {
-            if controller.revision != revision
-                && controller.tail
-                && !controller.memory
-            {
-                controller.intent = Some(Intent::Tail);
+            let size = sizes.get(&buffer).copied().unwrap_or(controller.size);
+            let revised = controller.revision != revision;
+            if !controller.follow && controller.revision.1 < revision.1 {
+                controller.unseen = true;
             }
+            if !controller.memory && controller.intent.is_none() {
+                if controller.follow && (revised || controller.size != size) {
+                    controller.intent = Some(Intent::Tail);
+                } else if revised && !controller.visible.slices.is_empty() {
+                    controller.intent = Some(Intent::Recheck);
+                }
+            }
+            controller.size = size;
             controller.revision = revision;
             continue;
         }
@@ -155,15 +226,20 @@ pub(crate) fn reconcile(ui: &mut Ui) {
             scope: source,
             epoch: ui.history_pages.epoch,
             revision,
+            size: sizes.get(&buffer).copied().unwrap_or(Size {
+                width: 80,
+                height: 24,
+            }),
+            candidate: None,
             cache: None,
-            active: None,
+            visible: Visible::default(),
             task: None,
             intent: available.then_some(Intent::Tail),
             cancel: CancellationToken::new(),
             loading: available,
             memory,
-            tail: true,
-            anchor: None,
+            follow: true,
+            unseen: false,
             error: (!available && !memory).then(|| {
                 "内存历史超过小型活动会话额度，等待有界来源存储".into()
             }),
@@ -195,7 +271,7 @@ pub(crate) fn pending(ui: &Ui, buffer: BufferId) -> bool {
         .is_some_and(|controller| {
             !controller.memory
                 && controller.loading
-                && controller.active.is_some()
+                && !controller.visible.slices.is_empty()
         })
 }
 
@@ -281,5 +357,21 @@ pub(crate) async fn drain(state: &Rc<RefCell<Ui>>) {
     }
     for task in directory.retiring {
         let _ = task.await;
+    }
+}
+
+impl Controller {
+    fn read_cache(
+        &mut self,
+        fresh: bool,
+    ) -> Result<&mut HistoryPages, crate::history_pages::Error> {
+        let cache = if fresh {
+            &mut self.candidate
+        } else {
+            &mut self.cache
+        };
+        cache
+            .as_mut()
+            .ok_or(crate::history_pages::Error::MissingPage)
     }
 }

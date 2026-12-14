@@ -147,7 +147,7 @@ fn validate_history_version(connection: &Connection) -> Result<()> {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(io)?;
-    if version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err(io(format!("unsupported history root version {version}")));
     }
     Ok(())

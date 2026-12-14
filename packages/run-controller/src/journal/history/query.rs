@@ -1,4 +1,5 @@
 use super::*;
+mod reverse;
 mod window;
 
 impl HistoryStore {

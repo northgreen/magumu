@@ -117,6 +117,23 @@ async fn scenario() {
         text.as_bytes()
     );
 
+    let tail = client
+        .read_content_before(
+            view.clone(),
+            source.message,
+            None,
+            PageBudget {
+                items: 1,
+                bytes: 64 * 1024,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(tail.start_chunk > 0);
+    assert_eq!(tail.bytes, text.as_bytes()[tail.start_byte as usize..]);
+    assert!(tail.next.is_none());
+
     snapshot.sequence += 1;
     let session = snapshot.sessions.get_mut(&7).unwrap();
     session
@@ -216,7 +233,14 @@ async fn scenario() {
     assert_eq!(page.items[0].source, source);
     assert_eq!(
         client_contract_methods(),
-        ["directory", "latest", "read", "version", "window"]
+        [
+            "directory",
+            "latest",
+            "read",
+            "read_content_before",
+            "version",
+            "window"
+        ]
     );
 }
 

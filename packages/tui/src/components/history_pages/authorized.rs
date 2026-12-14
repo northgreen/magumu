@@ -56,14 +56,6 @@ impl Authorized {
         Ok(message)
     }
 
-    pub(super) async fn confirm(&self) -> Result<(), Error> {
-        let sources = self.source.borrow().clone().into_iter().collect();
-        self.client
-            .recheck(&self.view.grant, sources)
-            .await
-            .map_err(Error::Transport)
-    }
-
     fn checked(&self, view: &FrozenView) -> Result<&ReadView, Error> {
         if self.view.history != *view {
             return Err(Error::History(HistoryError::InvalidCursor));
@@ -161,5 +153,54 @@ impl Provider for Authorized {
                 .map_err(Error::Transport)?
                 .map_err(Error::History)
         })
+    }
+    fn read_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> LocalFuture<Result<ContentPage, Error>> {
+        let provider = self.clone();
+        Box::pin(async move {
+            provider
+                .read_selected_before(view, message, before_chunk, budget)
+                .await
+        })
+    }
+}
+
+impl Authorized {
+    pub(super) async fn confirm_sources(
+        &self,
+        sources: Vec<SourceEntry>,
+    ) -> Result<(), Error> {
+        self.client
+            .recheck(&self.view.grant, sources)
+            .await
+            .map_err(Error::Transport)
+    }
+}
+
+impl Authorized {
+    async fn read_selected_before(
+        &self,
+        view: FrozenView,
+        message: u64,
+        before_chunk: Option<u64>,
+        budget: PageBudget,
+    ) -> Result<ContentPage, Error> {
+        let view = self.checked(&view)?;
+        let source = self
+            .source
+            .borrow()
+            .clone()
+            .filter(|source| source.reference.message == message)
+            .ok_or(Error::History(HistoryError::MissingSource))?;
+        self.client
+            .read_content_before(view, source, before_chunk, budget)
+            .await
+            .map_err(Error::Transport)?
+            .map_err(Error::History)
     }
 }

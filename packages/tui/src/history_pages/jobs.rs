@@ -70,6 +70,37 @@ impl Job {
                     .await?;
                 Page::Metadata(Metadata::Window(page))
             }
+            Request::BodyBefore {
+                message,
+                before_chunk,
+            } => {
+                let page = provider
+                    .read_before(
+                        self.view.clone(),
+                        *message,
+                        *before_chunk,
+                        self.budget,
+                    )
+                    .await?;
+                if page.next.as_ref().map(|cursor| cursor.next_chunk)
+                    != *before_chunk
+                {
+                    return Err(Error::InvalidPage);
+                }
+                Page::Body(BodyChunk {
+                    message: *message,
+                    start: super::BodyPosition::from_chunk(
+                        self.view.clone(),
+                        *message,
+                        page.start_chunk,
+                        page.start_byte,
+                    ),
+                    page: magumu_session_api::history::BodyPage {
+                        bytes: page.bytes,
+                        next: page.next,
+                    },
+                })
+            }
             Request::Body { message, position } => {
                 let page = provider
                     .read(
