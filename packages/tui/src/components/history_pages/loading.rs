@@ -223,6 +223,8 @@ fn apply(
         .map(|w| w.id)
         .collect();
     for window in windows {
+        // A page switch positions the viewport in the new page's coordinates.
+        ui.scroll_bounds.remove(&window);
         ui.finish_scroll(window);
         if let Ok(view) = ui.desktop.viewport_mut(window) {
             view.follow = follow;

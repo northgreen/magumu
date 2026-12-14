@@ -884,8 +884,22 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         view.selection,
     )) {
         let theme = theme(ui).with_focus(focused);
-        let mut cells =
-            layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
+        // A pending page can set a new scroll target before its layout lands.
+        if !layout.current(buffer.revision)
+            && let Some(previous) = ui.document_frames.get(&id)
+            && previous.key.0 == window.buffer
+            && previous.owner == buffer.content.provider
+        {
+            crate::scene::paint::copy_cells(
+                &previous.cells,
+                frame.buffer_mut(),
+                inner,
+            );
+            return;
+        }
+        let scroll = usize::from(view.scroll)
+            .min(layout.count().saturating_sub(usize::from(inner.height)));
+        let mut cells = layout.paint(inner, scroll, view.horizontal, &theme);
         if let Some(previous) = ui.document_frames.get(&id) {
             crate::scene::paint::preserve_wide_transitions(
                 &previous.cells,
@@ -1074,6 +1088,7 @@ mod stable_frame_tests {
         let position = (cache.cells.area.x, cache.cells.area.y);
         cache.cells[position].set_symbol("F");
         ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
+        ui.desktop.viewport_mut(window).unwrap().scroll = u16::MAX;
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40))
                 .unwrap();

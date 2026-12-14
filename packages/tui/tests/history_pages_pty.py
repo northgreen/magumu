@@ -187,7 +187,7 @@ def exercise(binary, directory, configuration):
 
         def tail_visible():
             frame = visible()
-            earlier = frame.find("TOOL · fixture-list")
+            earlier = frame.find("• journal.sqlite")
             latest = frame.rfind("Fixture completed.")
             return 0 <= earlier < latest
 
@@ -206,12 +206,22 @@ def exercise(binary, directory, configuration):
                 page["ordinal"] == 0 and page["body_offset"] > 0 for page in pages()
             )
 
-        for _ in range(150):
-            send("\x1b[6~")
+        for _ in range(320):
+            send("\x1b[<65;60;10M")
             pump(0.04)
             if continued():
                 break
-        until(continued, "first source continued on another page")
+        until(continued, "mouse wheel reaches the next body page")
+        count = len(pages())
+        for _ in range(320):
+            send("\x1b[<64;60;10M")
+            pump(0.04)
+            if any(
+                page["ordinal"] == 0 and page["body_offset"] == 0
+                for page in pages()[count:]
+            ):
+                break
+        until(lambda: "HISTORY_PAGE_HEAD" in visible(), "wheel returns to head")
         assert all(0 <= page["page_bytes"] <= 64 * 1024 for page in pages())
         count = len(pages())
         send("\x1b[F")

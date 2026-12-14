@@ -406,7 +406,8 @@ impl Ui {
                         .clamp(0, count.saturating_sub(1) as i64)
                         as usize
                 });
-            } else {
+            } else if !crate::components::history_pages::scroll(self, id, delta)
+            {
                 // resize间隙沿用最后成功的同Buffer/页边界，不放大到u16上限。
                 let window = self.desktop.window(id).unwrap();
                 let limit = self

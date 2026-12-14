@@ -319,6 +319,10 @@ pub(crate) fn schedule(
 
 pub(crate) fn invalidate(ui: &mut Ui, buffer: BufferId, secret: bool) {
     ui.projection_cache.remove(&buffer);
+    if !secret {
+        // Keep the last painted frame until the replacement layout is ready.
+        return;
+    }
     ui.wrap_cache
         .borrow_mut()
         .retain(|(id, _, _), _| *id != buffer);
@@ -334,7 +338,7 @@ pub(crate) fn invalidate(ui: &mut Ui, buffer: BufferId, secret: bool) {
     for window in windows {
         ui.document_frames.remove(&window);
     }
-    if secret && let Some(target) = ui.desktop.buffer_mut(buffer) {
+    if let Some(target) = ui.desktop.buffer_mut(buffer) {
         target.content.blocks.clear();
         target.content.lines.clear();
         target.content.items.clear();

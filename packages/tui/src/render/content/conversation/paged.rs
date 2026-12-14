@@ -61,6 +61,12 @@ fn source_blocks(
         );
         blocks
     } else {
+        let readable = (header.role == "tool"
+            && slice.body_offset == 0
+            && slice.next.is_none()
+            && content.len() <= 4096)
+            .then(|| super::super::tool_preview::readable(content, true));
+        let content = readable.as_deref().unwrap_or(content);
         lines.extend(content.lines().map(|line| Line::raw(safe(line))));
         vec![card(
             lines,

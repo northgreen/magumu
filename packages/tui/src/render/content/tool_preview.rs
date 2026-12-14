@@ -62,6 +62,10 @@ pub(super) async fn prepare(
     })
 }
 fn format(source: &str) -> String {
+    fold(&readable(source, false))
+}
+
+pub(super) fn readable(source: &str, history: bool) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(source).ok();
     let readable = parsed.as_ref().map(|value| {
         let result = value.get("result").unwrap_or(value);
@@ -81,10 +85,25 @@ fn format(source: &str) -> String {
         {
             return text.to_owned();
         }
+        if history
+            && let Some(entries) = result
+                .get("entries")
+                .and_then(serde_json::Value::as_array)
+                .filter(|entries| {
+                    entries.iter().all(serde_json::Value::is_string)
+                })
+        {
+            let mut text = format!("目录条目（{} 项）", entries.len());
+            for entry in entries.iter().filter_map(serde_json::Value::as_str) {
+                text.push_str("\n• ");
+                text.push_str(entry);
+            }
+            return text;
+        }
         serde_json::to_string_pretty(result)
             .unwrap_or_else(|_| source.to_owned())
     });
-    fold(readable.as_deref().unwrap_or(source))
+    readable.unwrap_or_else(|| source.to_owned())
 }
 fn fold(text: &str) -> String {
     let preview = text
