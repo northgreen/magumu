@@ -6,3 +6,9 @@
 dist/
 .aider*
 /evidence-b4-locale-integrated/
+
+# a rubbish file from my editor lol()
+conjure-log-*
+
+.envrc
+

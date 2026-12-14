@@ -1,0 +1,79 @@
+#!/usr/bin/env tclsh
+
+# Probe the host, then render the Cargo config next to the template.
+proc probe {args} {
+    if {[catch {exec {*}$args} output]} {
+        return ""
+    }
+    return [string trim $output]
+}
+
+proc availableCpus {} {
+    set commands {{nproc} {sysctl -n hw.logicalcpu} {getconf _NPROCESSORS_ONLN}}
+    foreach command $commands {
+        set count [probe {*}$command]
+        if {[string is integer -strict $count] && $count > 0} {
+            return $count
+        }
+    }
+    if {[info exists ::env(NUMBER_OF_PROCESSORS)]} {
+        set count $::env(NUMBER_OF_PROCESSORS)
+        if {[string is integer -strict $count] && $count > 0} {
+            return $count
+        }
+    }
+    puts stderr "workspacerc: CPU count unavailable; using one job"
+    return 1
+}
+
+proc replaceConfig {path rendered} {
+    if {![catch {file type $path} kind]} {
+        if {$kind ne "file"} {
+            error "refusing to replace $path ($kind)"
+        }
+        set input [open $path r]
+        try {
+            set current [read $input]
+        } finally {
+            close $input
+        }
+        if {$current eq $rendered} { return }
+        set marker [lindex [split $rendered \n] 0]
+        set legacy "\[build\]\nincremental=true\njobs=11"
+        if {[lindex [split $current \n] 0] ne $marker &&
+            [string trim $current] ne $legacy} {
+            error "refusing to overwrite $path; move your local config first"
+        }
+    }
+    set output [file tempfile temporary [file join [file dirname $path] .config]]
+    try {
+        try { puts -nonewline $output $rendered } finally { close $output }
+        file rename -force -- $temporary $path
+    } finally {
+        file delete -- $temporary
+    }
+}
+
+proc main {} {
+    if {[llength $::argv] != 0} { error "usage: tclsh workspacerc" }
+    if {[auto_execok m4] eq ""} { error "m4 is required" }
+
+    set cpus [availableCpus]
+    set jobs [expr {max(1, $cpus - 3)}]
+    set cache [expr {[probe sccache --version] ne ""}]
+    set ldd [expr {[auto_execok ldd] ne "" ? "available" : "not found"}]
+    set dir [file join [file dirname [file normalize [info script]]] .cargo]
+    set template [file join $dir config.toml.m4]
+    set config [file join $dir config.toml]
+    set rendered [exec -keepnewline m4 -P -DWORKSPACE_JOBS=$jobs \
+        -DWORKSPACE_SCCACHE=$cache $template]
+    replaceConfig $config $rendered
+    set wrapper [expr {$cache ? "enabled" : "unavailable"}]
+    puts "workspacerc: CPUs=$cpus, jobs=$jobs, sccache=$wrapper, ldd=$ldd"
+    puts "workspacerc: $config"
+}
+
+if {[catch {main} message]} {
+    puts stderr "workspacerc: $message"
+    exit 1
+}
