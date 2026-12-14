@@ -134,16 +134,20 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     ]
                 })
                 .collect::<VecDeque<_>>();
-            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(app.clone(),
-            config,
-            BTreeMap::from([(
-                "demo".into(),
-                Rc::new(ScriptedModel(RefCell::new(responses))) as Rc<dyn Model>,
-            )]),
-            tools.clone(),
-            Journal::memory(),
-            Snapshot::default(),).unwrap();
             let directory = tempfile::tempdir().unwrap();
+            let (journal, restored) =
+                Journal::open(&directory.path().join("generation.jsonl")).unwrap();
+            let magumu_run_controller::StartedSession { client, runtime: _runtime } = start_in_application(
+                app.clone(),
+                config,
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(ScriptedModel(RefCell::new(responses))) as Rc<dyn Model>,
+                )]),
+                tools.clone(),
+                journal,
+                restored,
+            ).unwrap();
             let agent = client
                 .command(Command::CreateAgent {
                     name: "reader".into(),
@@ -269,19 +273,22 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                 })
                 .await
                 .unwrap();
-            let text = desktop
-                .inspect()
-                .await
-                .unwrap()
-                .buffers
-                .into_iter()
-                .map(|buffer| buffer.text)
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(
-                text.contains("ORIGINAL_GENERATION") && text.contains("NEW_RENDERER_ONLY"),
-                "{text}"
-            );
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let text = desktop.inspect().await.unwrap().buffers
+                        .into_iter().map(|buffer| buffer.text)
+                        .collect::<Vec<_>>().join("\n");
+                    if text.contains("ORIGINAL_GENERATION")
+                        && text.contains("NEW_RENDERER_ONLY")
+                    {
+                        break;
+                    }
+                    desktop.dispatch(InputAction::Prepare {
+                        width: 120, height: 40,
+                    }).await.unwrap();
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("历史页应显示旧结果和当前代次的展示");
             assert_eq!(count.get(), 1);
             let source = client.snapshot().await.unwrap().tools[0].clone();
             desktop

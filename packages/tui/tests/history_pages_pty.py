@@ -287,10 +287,20 @@ def exercise(binary, directory, configuration):
             frame = visible()
             earlier = frame.find("• journal.sqlite")
             latest = frame.rfind("Fixture completed.")
-            return 0 <= earlier < latest
+            return 0 <= earlier < latest and "fixture-list" not in frame
 
         until(tail_visible, "tail shows the preceding tool result and latest reply")
         send("\x1b[<0;60;10M\x1b[<0;60;10m")
+        send("\x1b[<64;60;10M" * 2)
+        until(
+            lambda: (
+                "TOOL fs.list" in visible()
+                and 'path = "."' in visible()
+                and "• journal.sqlite" in visible()
+                and "fixture-list" not in visible()
+            ),
+            "tool card shows its name, input and readable result",
+        )
         count = len(pages())
         send("\x1b[H")
         until(

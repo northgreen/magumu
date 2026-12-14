@@ -1,6 +1,7 @@
 //! 内置展示只读已接受的参数与结果；绝不重新读取文件或重跑命令来生成画面
 use super::*;
 use crate::text::{Line, Span, Style};
+mod compact;
 
 fn sorted(value: &serde_json::Value) -> serde_json::Value {
     let mut output = value.clone();
@@ -13,6 +14,9 @@ pub(super) fn project(
     detail: bool,
     mut code: impl FnMut(&str, &str) -> Vec<Line<'static>>,
 ) -> Vec<Line<'static>> {
+    if !detail && let Some(lines) = compact::project(source) {
+        return lines;
+    }
     let limit = if detail { 4096 } else { 12 };
     let mut lines = Vec::new();
     let output = source.output.as_ref();

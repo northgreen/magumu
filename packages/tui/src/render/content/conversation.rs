@@ -33,7 +33,7 @@ pub(crate) fn build_for_buffer(
         !matches!(view, crate::components::history_pages::View::Memory)
     });
     let mut blocks = source
-        .and_then(|source| paged::blocks(ui, source))
+        .and_then(|source| paged::blocks(ui, agent.id, source))
         .unwrap_or_else(|| {
             let index = ToolIndex::cached(ui, agent.id, agent.session);
             history(ui, agent.session, &index)
@@ -340,10 +340,7 @@ fn message_blocks(
         blocks.extend(crate::images::content_blocks(&message.blocks));
     } else if message.role == "tool" {
         let mut lines = vec![Line::styled(
-            format!(
-                "TOOL · {} · 历史记录",
-                message.call_id.as_deref().unwrap_or("未知调用")
-            ),
+            "TOOL · 历史结果（工具信息不可用）",
             Style::group(MUTED),
         )];
         lines.extend(styled_text(&tool_preview(&message.content)));
@@ -589,9 +586,8 @@ fn tool_card(
     let mut lines = vec![
         Line::styled(
             format!(
-                "TOOL {} · {} · {} · {}",
+                "TOOL {} · {} · {}",
                 safe(&source.name),
-                safe(&source.id),
                 safe(crate::feedback::tool_state(&source.state)),
                 elapsed
             ),
@@ -698,7 +694,25 @@ fn arguments(value: &serde_json::Value) -> String {
             _ => value.clone(),
         }
     }
-    format!("参数 {}", sample(value, 0))
+    match value {
+        serde_json::Value::Object(fields) if fields.is_empty() => {
+            "参数：无".into()
+        }
+        serde_json::Value::Object(fields) => {
+            let mut parts = fields
+                .iter()
+                .take(8)
+                .map(|(key, value)| {
+                    format!("{} = {}", safe(key), sample(value, 1))
+                })
+                .collect::<Vec<_>>();
+            if fields.len() > 8 {
+                parts.push(format!("另有 {} 项", fields.len() - 8));
+            }
+            format!("参数：{}", parts.join(" · "))
+        }
+        _ => format!("参数：{}", sample(value, 0)),
+    }
 }
 pub(super) fn text(
     lines: impl Into<std::sync::Arc<Vec<Line<'static>>>>,

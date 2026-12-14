@@ -34,7 +34,7 @@ Document (最大 7 层块文档，只含文本/卡片/表格与语义组)
 Scene 保留式显示树 -> 布局与主题着色 -> 终端工具卡片 (1 次调用对应 1 张卡片)
 #+end_src
 
-默认内置展示器覆盖常见工具：=fs.read= 显示路径、行号与 Tree-sitter 高亮；=fs.patch= 显示 =expected= / =replacement= 的连续差异；=process.exec= 分栏展示程序、参数、退出码、=stdout= 与 =stderr=（长 =stdout= 保留独立 =stderr= 区域）；其余工具在最终预览阶段格式化为 JSON。=Compact= 模式在对话流中折叠长内容，=Detail= 模式（=F5=）展示完整 RAW 记录。
+默认内置展示器覆盖常见工具：=fs.read= 显示路径、行号与 Tree-sitter 高亮，=fs.patch= 显示连续差异，=process.exec= 分栏展示程序、参数、退出码、=stdout= 与 =stderr=。=fs.list= 列出目录条目，=history.read= 与 =ctx_expand= 展示读取范围、正文摘录及后续状态。对话里的工具卡显示工具名、实际参数的摘要、执行状态和结果，可打开 =F5= 详情查看完整原始记录。持久会话按当前历史窗口准备工具卡，使用相同的展示器注册和代次匹配规则。
 
 *** 最小扩展代码片段
 :PROPERTIES:

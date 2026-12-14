@@ -41,6 +41,9 @@ impl Fixture {
         let tools = Tools::in_application(app.clone());
         let registration = tools.register(sample_spec(), Sample).unwrap();
         let spec = tools.snapshot().into_iter().next().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let (journal, restored) =
+            Journal::open(&workspace.path().join("presenter.jsonl")).unwrap();
         let models = BTreeMap::from([("demo".into(), scripted_model(&spec))]);
         let magumu_run_controller::StartedSession {
             client,
@@ -50,11 +53,10 @@ impl Fixture {
             reviewer_config(&spec),
             models,
             tools,
-            Journal::memory(),
-            Snapshot::default(),
+            journal,
+            restored,
         )
         .unwrap();
-        let workspace = tempfile::tempdir().unwrap();
         let agent = client
             .command(Command::CreateAgent {
                 name: "presenter".into(),
@@ -198,14 +200,17 @@ impl Fixture {
                     .await
                     .unwrap();
                 // 每轮有准备预算；继续响应刷新，不把第一轮当成最终画面
-                if *changes.borrow() == before {
-                    break;
+                let text = visible_text(self.desktop.inspect().await.unwrap());
+                if *changes.borrow() == before
+                    && !text.contains("正在读取对话…")
+                {
+                    return text;
                 }
+                tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("展示准备必须在有界时间内收敛");
-        visible_text(self.desktop.inspect().await.unwrap())
+        .expect("展示准备必须在有界时间内收敛")
     }
     pub async fn open_details(&self) {
         let snapshot = self.client.snapshot().await.unwrap();

@@ -3,6 +3,7 @@ mod authorized;
 mod loading;
 mod navigation;
 mod projection;
+pub(crate) mod tool;
 mod window;
 
 pub(crate) use navigation::{action, layout_ready, page, projected, scroll};

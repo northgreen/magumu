@@ -120,6 +120,8 @@ incremental=false
         packages.join("session-api"),
         packages.join("tui"),
     );
+    std::fs::copy(workspace.join("Cargo.lock"), directory.join("Cargo.lock"))
+        .unwrap();
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
     std::fs::write(directory.join("module.rs"), source).unwrap();
     if shared {

@@ -111,6 +111,7 @@ fn requests(
     let ui = state.borrow();
     let mut agents = std::collections::BTreeSet::new();
     let mut details = std::collections::BTreeSet::new();
+    let mut history = std::collections::BTreeSet::new();
     for placement in ui.desktop.arrange(ui.last_area) {
         let Some(buffer) = ui
             .desktop
@@ -123,6 +124,22 @@ fn requests(
             BufferKind::Conversation => {
                 if let Some(agent) = buffer.content.agent {
                     agents.insert(agent);
+                    if let Some(super::super::history_pages::View::Sources(
+                        slices,
+                        _,
+                    )) = super::super::history_pages::build(&ui, buffer.id)
+                    {
+                        for (slice, header) in slices {
+                            if header.role == "tool"
+                                && let Some(source) =
+                                    super::super::history_pages::tool::execution(
+                                        &ui, agent, slice, &header,
+                                    )
+                            {
+                                history.insert((source.run, source.id.clone()));
+                            }
+                        }
+                    }
                 }
             }
             BufferKind::Tools | BufferKind::Diff => {
@@ -149,6 +166,13 @@ fn requests(
                 details.contains(&reference)
             } else {
                 agents.contains(&source.agent)
+                    && (history.contains(&key)
+                        || source.finished_ms.is_none()
+                        || source.state == "awaiting_batch"
+                        || !super::super::history_pages::managed_agent(
+                            &ui,
+                            source.agent,
+                        ))
                     && !ui.tool_cards.borrow().contains_key(&reference)
             };
             let cache = if mode == Mode::Detail {

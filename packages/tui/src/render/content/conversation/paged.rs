@@ -9,6 +9,7 @@ type Entry<'a> = (SourceSlice<'a>, HistoryPresentation);
 
 pub(super) fn blocks(
     ui: &Ui,
+    agent: Id,
     view: HistoryView<'_>,
 ) -> Option<Vec<NativeBlock>> {
     match view {
@@ -21,7 +22,7 @@ pub(super) fn blocks(
         HistoryView::Sources(slices, unseen) => {
             let mut blocks = Vec::new();
             for message in slices.chunk_by(continues) {
-                blocks.extend(source_blocks(ui, message));
+                blocks.extend(source_blocks(ui, agent, message));
             }
             if unseen {
                 blocks.push(text(styled_text("有新消息 · End 回到最新")));
@@ -52,8 +53,15 @@ fn content<'a>(entries: &[Entry<'a>]) -> Result<Cow<'a, str>, ()> {
     String::from_utf8(bytes).map(Cow::Owned).map_err(|_| ())
 }
 
-fn source_blocks(ui: &Ui, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
+fn source_blocks(
+    ui: &Ui,
+    agent: Id,
+    entries: &[Entry<'_>],
+) -> Vec<NativeBlock> {
     let (first, header) = &entries[0];
+    if header.role == "tool" {
+        return tool_blocks(ui, agent, entries);
+    }
     let Ok(content) = content(entries) else {
         return vec![text(styled_text("历史正文 UTF-8 编码无效"))];
     };
@@ -69,14 +77,7 @@ fn source_blocks(ui: &Ui, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
     };
     let mut lines = Vec::new();
     if !before {
-        let title = if header.role == "tool" {
-            format!(
-                "TOOL · {}",
-                header.call_id.as_deref().unwrap_or("历史调用")
-            )
-        } else {
-            header.role.to_uppercase()
-        };
+        let title = header.role.to_uppercase();
         lines.push(tagged(
             Line::styled(
                 safe(&title),
@@ -103,25 +104,13 @@ fn source_blocks(ui: &Ui, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
             block
         }));
     } else {
-        let readable =
-            (header.role == "tool" && complete && content.len() <= 4096)
-                .then(|| super::super::tool_preview::readable(&content, true));
-        if let Some(readable) = readable {
-            lines.extend(readable.lines().enumerate().map(|(row, line)| {
-                tagged(Line::raw(safe(line)), id(Part::Formatted(row)))
-            }));
-        } else {
-            let mut offset = first.body_offset;
-            for source in content.split_inclusive('\n') {
-                let line = source.strip_suffix('\n').map_or(source, |line| {
-                    line.strip_suffix('\r').unwrap_or(line)
-                });
-                lines.push(tagged(
-                    Line::raw(safe(line)),
-                    id(Part::Body(offset)),
-                ));
-                offset += source.len() as u64;
-            }
+        let mut offset = first.body_offset;
+        for source in content.split_inclusive('\n') {
+            let line = source
+                .strip_suffix('\n')
+                .map_or(source, |line| line.strip_suffix('\r').unwrap_or(line));
+            lines.push(tagged(Line::raw(safe(line)), id(Part::Body(offset))));
+            offset += source.len() as u64;
         }
         if header.role == "assistant" {
             blocks.push(text(lines));
@@ -155,6 +144,60 @@ fn source_blocks(ui: &Ui, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
         blocks.push(text(footer));
     }
     blocks
+}
+
+fn tool_blocks(ui: &Ui, agent: Id, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
+    use crate::components::history_pages::tool;
+    let (slice, header) = &entries[0];
+    let mut block = if let Some(source) =
+        tool::execution(ui, agent, *slice, header)
+    {
+        let reference = ToolRef {
+            run: source.run,
+            call: source.id.clone(),
+        };
+        tool_card(ui, reference, Arc::new(Vec::new()), Some(source))
+    } else {
+        let call = tool::call(ui, *slice);
+        let mut lines = vec![Line::styled(
+            call.map_or_else(
+                || "工具结果 · 工具信息不可用".into(),
+                |call| format!("TOOL {}", safe(&call.name)),
+            ),
+            Style::group(ACCENT).add_modifier(Modifier::BOLD),
+        )];
+        if let Some(call) = call {
+            lines.push(Line::styled(
+                arguments(&call.arguments),
+                Style::group(MUTED),
+            ));
+        }
+        if entries.len() == 1
+            && slice.body_offset == 0
+            && slice.next.is_none()
+            && slice.bytes.len() <= 4096
+            && let Ok(content) = std::str::from_utf8(slice.bytes)
+        {
+            let preview = super::super::tool_preview::readable(content, true);
+            lines.extend(preview.lines().take(8).map(|line| {
+                Line::raw(safe(&line.chars().take(160).collect::<String>()))
+            }));
+        } else {
+            lines.push(Line::raw("原始结果保存在历史记录中"));
+        }
+        card(lines, TOOL_BG)
+    };
+    let mut row = 0;
+    tag_formatted(&mut block, &mut || {
+        let part = Part::Formatted(row);
+        row += 1;
+        HistoryLine {
+            message: slice.metadata.source.message,
+            digest: slice.metadata.source.digest,
+            part,
+        }
+    });
+    vec![block, text(vec![Line::raw("")])]
 }
 
 fn tagged(mut line: Line<'static>, id: HistoryLine) -> Line<'static> {
