@@ -78,6 +78,15 @@ fn stage_module(
         "size": bytes.len(),
         "mode": mode,
     });
+    let distribution: serde_json::Value =
+        serde_json::from_str(include_str!("../../distribution.json")).unwrap();
+    let interface = distribution["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == name && entry["role"] == role)
+        .expect("测试模块须存在于正式发行清单")["interface"]
+        .clone();
     manifest["modules"]
         .as_array_mut()
         .unwrap()
@@ -85,11 +94,7 @@ fn stage_module(
             "name": name,
             "role": role,
             "path": relative,
-            "interface": {
-                "namespace": "composition",
-                "name": "component_module",
-                "major": 1,
-            },
+            "interface": interface,
         }));
 }
 

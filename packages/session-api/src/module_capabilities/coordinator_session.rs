@@ -46,7 +46,7 @@ impl CoordinatorSession {
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator_session",
-    version = 2,
+    version = 3,
     portable
 )]
 impl CoordinatorSession {

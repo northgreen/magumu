@@ -2,11 +2,11 @@
 use composition_compat::ExportObject;
 use magumu_run_controller::{
     AgentSettings, Application, Command, Journal, Model, ScriptedModel,
-    Snapshot, Tools,
-    module_capabilities::coordinator::{
-        self, Coordinator, CoordinatorClient, CoordinatorSessionClient,
-    },
-    start_in_application,
+    Snapshot, Tools, module_capabilities::coordinator, start_in_application,
+};
+use magumu_session_api::module_capabilities::coordinator::{
+    Coordinator, CoordinatorClient, CoordinatorSession,
+    CoordinatorSessionClient,
 };
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
@@ -25,12 +25,18 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
                 .scope_root("acp-connection", vec![name.clone()])
                 .await
                 .unwrap();
-            let factory = CoordinatorClient::new(
-                owner.require(&name).await.unwrap(),
-                owner.context(),
-            )
-            .unwrap();
+            let object = owner.require(&name).await.unwrap();
+            assert_eq!(
+                object.contract().fingerprint().unwrap(),
+                Coordinator::contract().fingerprint().unwrap(),
+            );
+            let factory =
+                CoordinatorClient::new(object, owner.context()).unwrap();
             let session = factory.open().await.unwrap();
+            assert_eq!(
+                session.object.contract().fingerprint().unwrap(),
+                CoordinatorSession::contract().fingerprint().unwrap(),
+            );
             let session =
                 CoordinatorSessionClient::new(session.object, owner.context())
                     .unwrap();

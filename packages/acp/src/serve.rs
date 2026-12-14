@@ -1,8 +1,9 @@
 //! 可注入拥有型管道的真实 DLL 服务端，供本地协议验收复用。
+use composition_compat::ExportObject;
 use magumu_acp_protocol::ByteTransport;
 use magumu_run_controller::ActorClient;
 use magumu_run_controller::module_capabilities::coordinator::{
-    self, CoordinatorClient,
+    self, Coordinator, CoordinatorClient,
 };
 use magumu_session_api::Result;
 /// 在原 Application 中消费管道，结束后关闭连接及独立模块。
@@ -26,18 +27,13 @@ where
     .await
     .map_err(foreign)?;
     coordinator::install(&app, client).await.map_err(foreign)?;
+    let interface = Coordinator::interface_id().key();
     let scope = app
-        .scope_root(
-            "acp-coordinator",
-            vec!["agent.module_coordinator/v3".into()],
-        )
+        .scope_root("acp-coordinator", vec![interface.clone()])
         .await
         .map_err(foreign)?;
     let coordinator = CoordinatorClient::new(
-        scope
-            .require("agent.module_coordinator/v3")
-            .await
-            .map_err(foreign)?,
+        scope.require(&interface).await.map_err(foreign)?,
         scope.context(),
     )
     .map_err(foreign)?;

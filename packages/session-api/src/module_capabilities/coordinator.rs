@@ -50,7 +50,7 @@ impl Coordinator {
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator",
-    version = 2,
+    version = 3,
     portable
 )]
 impl Coordinator {

@@ -145,16 +145,13 @@ async fn assemble(
     app.install_prepared_in(&owner.context(), prepared)
         .await
         .map_err(foreign)?;
+    let interface = Acp::interface_id().key();
     let scope = app
-        .scope_in(
-            &owner.context(),
-            "acp-connection",
-            vec!["agent.acp/v2".into()],
-        )
+        .scope_in(&owner.context(), "acp-connection", vec![interface.clone()])
         .await
         .map_err(foreign)?;
     let client = AcpClient::new(
-        scope.require("agent.acp/v2").await.map_err(foreign)?,
+        scope.require(&interface).await.map_err(foreign)?,
         scope.context(),
     )
     .map_err(foreign)?;

@@ -86,7 +86,7 @@ async fn send_and_watch(
 - =agent.module_tools/v1=：提供真实工具登记、执行回调与精确代次撤销。=initialize= 取得的 =module_tool_session/v1= 使注册跨短命管理调用存活，父组件清理时撤销全部注册；直接 =register= 归调用者作用域。
 - =agent.module_attachments/v2=：使用宿主指定附件域。=import(bytes, source) -> Result<ImageRef>= 执行格式、像素、字节与总配额校验；=read(image) -> Result<Bytes>= 返回 typed bytes，复核常规文件、8 MiB 上限、引用大小、SHA-256 及格式/尺寸。缺失、损坏或伪造引用返回 =InvalidArguments=，I/O 错误保留类型。该能力仅授予可信协议边缘，ACP 仅读取真实 Run 显式用户图片。
 - =module_audit/v1=：沿审计权威记录关联、计数与终态；=module_candidates/v1= 仅登记候选，批准权与 Journal 确认保留在原协调器。
-- =module_coordinator/v2= 与 =module_coordinator_session/v2=：仅授予可信 ACP provider，方法携带最新 =Command= 与 =Snapshot= DTO（内部 =agent.acp/v2= 引用它）。连接级 session 关闭时唤醒长轮询，取消并排空自身创建的 Agent。
+- =module_coordinator/v3= 与 =module_coordinator_session/v3=：仅授予可信 ACP provider，方法携带最新 =Command= 与 =Snapshot= DTO（内部 =agent.acp/v3= 引用它）。连接级 session 关闭时唤醒长轮询，取消并排空自身创建的 Agent。
 - =module_execution/v1=：发布完整 Agent 提供者，使用 =agent.execution/v2= 与 =agent.execution_observer/v2= 转交真实 Run 的文字、远端工具报告（标记 =remote_reported=）和实时权限回调。
 
 工具控制与执行观察者的 =subscribe_cancel= 接收已知 =module_stop_signal/v1= 对象并立即返回，取消经独立受管调用唤醒模块局部令牌；完成和清理信号优先于取消，已接受回调仍完整排空。需要 Tokio I/O 的原生模块使用 =export_async_module!= 与宿主 =open_isolated= 加载器，库内专属线程退出并 join、TLS 析构完成后才执行物理卸载。
