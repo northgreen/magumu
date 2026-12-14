@@ -91,9 +91,30 @@ async fn execute(
             };
             (agent, previous)
         };
-        let client =
-            super::authorized::Authorized::open(app.clone(), agent, previous)
-                .await?;
+        let client = match super::authorized::Authorized::open(
+            app.clone(),
+            agent,
+            previous,
+        )
+        .await
+        {
+            Ok(client) => client,
+            Err(Error::History(
+                magumu_session_api::history::HistoryError::MissingSource,
+            )) if intent.fresh()
+                && current(&mut state.borrow_mut(), buffer, epoch)?
+                    .revision
+                    .1
+                    == 0 =>
+            {
+                return Ok(Loaded {
+                    visible: Visible::default(),
+                    fresh: true,
+                    intent,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         window::load(state, buffer, epoch, intent, &client).await
     });
     let result = tokio::select! {
@@ -175,8 +196,10 @@ fn apply(
         return;
     }
     let loaded = match output.and_then(|loaded| {
-        c.read_cache(loaded.fresh)?
-            .set_visible(&loaded.visible.ids())?;
+        if !loaded.visible.slices.is_empty() {
+            c.read_cache(loaded.fresh)?
+                .set_visible(&loaded.visible.ids())?;
+        }
         Ok(loaded)
     }) {
         Ok(loaded) => loaded,

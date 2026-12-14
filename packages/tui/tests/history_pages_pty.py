@@ -256,6 +256,12 @@ def exercise(binary, directory, configuration):
             ),
             "local fixture model",
         )
+        until(
+            lambda: "暂无已确认历史" in visible(),
+            "new durable session shows an empty history",
+        )
+        assert not messages(), "fixture must not have committed messages yet"
+        assert "MissingSource" not in visible()
         content = history_fixture()
         send("\x1b[200~" + content + "\x1b[201~")
         send("\r")
