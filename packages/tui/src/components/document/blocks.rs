@@ -13,6 +13,8 @@ pub(crate) struct NativeBlock {
     pub image: Option<magumu_session_api::ImageRef>,
     pub lines: std::sync::Arc<Vec<Line<'static>>>,
     pub card: Option<(Style, u16)>,
+    pub(crate) card_continues_before: bool,
+    pub(crate) card_continues_after: bool,
     pub table: Option<std::sync::Arc<NativeTable>>,
     /// 宿主签发的命中元数据，不从外部Document解析，也不授予业务执行能力
     pub tool: Option<ToolRef>,
@@ -49,6 +51,8 @@ impl NativeBlock {
         self.image == other.image
             && self.clip_grid == other.clip_grid
             && self.card == other.card
+            && self.card_continues_before == other.card_continues_before
+            && self.card_continues_after == other.card_continues_after
             && self.tool == other.tool
             && (std::sync::Arc::ptr_eq(&self.lines, &other.lines)
                 || self.lines == other.lines)

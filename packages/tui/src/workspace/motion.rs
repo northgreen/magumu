@@ -48,9 +48,6 @@ impl Ui {
         point: Option<(u16, u16)>,
         delta: i32,
     ) {
-        if crate::components::history_pages::scroll(self, id, delta) {
-            return;
-        }
         let settings = self.keymaps.config.scroll.unwrap_or_default();
         if !settings.enabled || settings.reduced_motion {
             self.finish_scroll(id);
@@ -59,7 +56,9 @@ impl Ui {
             }
             return;
         }
-        if super::scene::animate(self, id, point, delta) {
+        if crate::components::history_pages::page(self, id, delta)
+            || super::scene::animate(self, id, point, delta)
+        {
             return;
         }
         let Some(window) = self.desktop.window(id) else {
@@ -83,12 +82,15 @@ impl Ui {
             });
         moving.motion.retarget(delta, limit);
         let target = moving.motion.target;
+        let active = moving.motion.active();
         // follow表示用户的尾部意图；Prepare在运动期间只更新目标。
+        let follow = conversation
+            && target == limit
+            && crate::components::history_pages::at_tail(self, buffer);
         if target != current {
-            self.desktop.viewport_mut(id).unwrap().follow =
-                conversation && target == limit;
+            self.desktop.viewport_mut(id).unwrap().follow = follow;
         }
-        if !moving.motion.active() {
+        if !active {
             self.scroll_motions.remove(&(id, buffer, None));
         }
     }

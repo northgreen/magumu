@@ -480,6 +480,38 @@ fn chunk_end(lines: &[Arc<Line<'static>>], start: usize) -> usize {
         .count();
     start + count
 }
+/// Keep the first shared source line at the same screen position.
+pub(super) fn map_history_scroll(
+    old: &WrappedLines,
+    new: &WrappedLines,
+    scroll: usize,
+    height: usize,
+) -> Option<usize> {
+    let start = old.logical_line(scroll);
+    let end = old.logical_line(scroll.saturating_add(height));
+    for logical in start..=end {
+        let Some(id) = old.source_line(logical).and_then(|line| line.history)
+        else {
+            continue;
+        };
+        let old_start = old.lines[..logical]
+            .iter()
+            .rposition(|line| line.history != Some(id))
+            .map_or(0, |index| index + 1);
+        let Some(new_start) =
+            new.lines.iter().position(|line| line.history == Some(id))
+        else {
+            continue;
+        };
+        return Some(
+            new.screen_line(new_start)
+                .saturating_add(scroll)
+                .saturating_sub(old.screen_line(old_start)),
+        );
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,8 +20,11 @@ pub(super) async fn load(
     intent: Intent,
     provider: &Authorized,
 ) -> Result<Loaded, Error> {
-    let fresh = matches!(intent, Intent::Head | Intent::Tail);
-    let backwards = matches!(intent, Intent::Tail | Intent::Adjacent(true));
+    let fresh = intent.fresh();
+    let backwards = matches!(
+        intent,
+        Intent::Tail | Intent::Refresh | Intent::Adjacent(true)
+    );
     if fresh {
         let scope = current(&mut state.borrow_mut(), buffer, epoch)?
             .scope
@@ -46,17 +49,14 @@ pub(super) async fn load(
             fresh,
         };
         let mut visible = reader.fill(size, &previous, backwards).await?;
-        if !fresh && visible.slices.is_empty() {
-            visible = previous;
-            if backwards {
-                visible.older = false;
-            } else {
-                visible.newer = false;
-            }
-            (visible, Intent::Recheck)
+        let intent = if fresh {
+            intent
         } else {
-            (visible, intent)
-        }
+            let empty = visible.slices.is_empty();
+            visible = reader.extend(previous, visible, backwards)?;
+            if empty { Intent::Recheck } else { intent }
+        };
+        (visible, intent)
     };
     let sources = {
         let mut ui = state.borrow_mut();
@@ -136,9 +136,9 @@ impl Reader<'_> {
         let mut bytes = 0;
         let mut cursor = edge;
         let mut more = true;
-        // One screen and at most one additional body fragment are read.
+        // Leave room for the reader to keep scrolling during the next fetch.
         while visible.slices.len() < MAX_SLICES
-            && rows < usize::from(size.height).max(1)
+            && rows < usize::from(size.height).max(1) * 3
             && bytes <= MAX_BYTES - BODY.bytes
         {
             let Some(id) = self.step(cursor, backwards).await? else {
@@ -164,15 +164,15 @@ impl Reader<'_> {
         }
         if backwards {
             if !self.fresh {
-                visible.newer = true;
+                visible.edges.newer = true;
             } else if let Some(last) = visible.slices.first() {
-                visible.newer = self.cache(|cache| {
+                visible.edges.newer = self.cache(|cache| {
                     Ok(cache.next_body_position(last.body)?.is_some())
                 })?;
             }
-            visible.older = more;
+            visible.edges.older = more;
             if more && let Some(first) = visible.slices.last() {
-                visible.older = self.cache(|cache| {
+                visible.edges.older = self.cache(|cache| {
                     let slice = cache.slice(first.metadata, first.body)?;
                     Ok(slice.body_offset > 0 || slice.metadata.ordinal > 0)
                 })?;
@@ -181,10 +181,53 @@ impl Reader<'_> {
                 visible.slices.reverse();
             }
         } else {
-            visible.older = !self.fresh;
-            visible.newer = more;
+            visible.edges.older = !self.fresh;
+            visible.edges.newer = more;
         }
         Ok(visible)
+    }
+
+    fn extend(
+        &self,
+        previous: Visible,
+        adjacent: Visible,
+        backwards: bool,
+    ) -> Result<Visible, Error> {
+        let (mut slices, mut older, mut newer) = if backwards {
+            let mut slices = adjacent.slices;
+            slices.extend(previous.slices);
+            (slices, adjacent.edges.older, previous.edges.newer)
+        } else {
+            let mut slices = previous.slices;
+            slices.extend(adjacent.slices);
+            (slices, previous.edges.older, adjacent.edges.newer)
+        };
+        self.cache(|cache| {
+            let lengths = slices
+                .iter()
+                .map(|id| Ok(cache.slice(id.metadata, id.body)?.bytes.len()))
+                .collect::<Result<Vec<_>, Error>>()?;
+            let mut bytes = lengths.iter().sum::<usize>();
+            let mut range = 0..slices.len();
+            // Keep the join and evict at the edge opposite the navigation.
+            while range.len() > MAX_SLICES * 2 || bytes > MAX_BYTES * 2 {
+                if backwards {
+                    range.end -= 1;
+                    bytes -= lengths[range.end];
+                    newer = true;
+                } else {
+                    bytes -= lengths[range.start];
+                    range.start += 1;
+                    older = true;
+                }
+            }
+            slices.truncate(range.end);
+            slices.drain(..range.start);
+            Ok(Visible {
+                slices,
+                edges: Edges { older, newer },
+            })
+        })
     }
 
     async fn step(

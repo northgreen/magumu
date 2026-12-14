@@ -17,6 +17,7 @@ mod types;
 pub use jobs::{Completion, Job};
 pub use provider::Provider;
 pub use requests::{BodyPosition, Request};
+pub(crate) use source::{HistoryLine, HistoryLinePart};
 pub use source::{SourceAnchor, SourceSlice};
 pub use types::{Area, Completed, Error, Limits, PageId, RequestState, Usage};
 

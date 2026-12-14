@@ -87,3 +87,19 @@ impl SourceSlice<'_> {
         }))
     }
 }
+
+/// Stable layout identity within one bound conversation buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HistoryLine {
+    pub message: u64,
+    pub digest: u64,
+    pub part: HistoryLinePart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HistoryLinePart {
+    Heading,
+    Body(u64),
+    Formatted(usize),
+    Footer(usize),
+}

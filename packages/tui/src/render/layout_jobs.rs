@@ -359,10 +359,14 @@ fn restore_readers(
                         None,
                     )))
                 && window.content_rect(place.area).width.max(1) == key.1)
-                .then_some((window.id, window.viewport.scroll))
+                .then_some((
+                    window.id,
+                    window.viewport.scroll,
+                    usize::from(window.content_rect(place.area).height),
+                ))
         })
         .collect::<Vec<_>>();
-    for (id, scroll) in windows {
+    for (id, scroll, height) in windows {
         let Some((buffer, width, page, _)) =
             ui.scroll_bounds.get(&id).copied().filter(
                 |(buffer, _, page, _)| *buffer == key.0 && *page == key.2,
@@ -384,6 +388,19 @@ fn restore_readers(
             let Some(old) = wrappers.get(&(buffer, width, page)) else {
                 return (scroll as usize, 0, scroll as usize);
             };
+            if let Some(mapped) = wrapped::map_history_scroll(
+                old,
+                wrapped,
+                scroll as usize,
+                height,
+            ) {
+                let line = wrapped.logical_line(mapped);
+                return (
+                    line,
+                    mapped.saturating_sub(wrapped.screen_line(line)),
+                    mapped,
+                );
+            }
             let (logical, row) = anchor
                 .as_ref()
                 .filter(|_| preserve)

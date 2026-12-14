@@ -222,10 +222,17 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
             let width = window.content_rect(placement.area).width.max(1);
             let page = window.viewport.selection;
             if ui.desktop.buffer(buffer).unwrap().content.pane.is_none() {
+                let revision = ui.desktop.buffer(buffer).unwrap().revision;
                 let max = paragraph_scroll_limit(
                     ui,
                     placement.window,
                     placement.area,
+                );
+                crate::components::history_pages::layout_ready(
+                    ui,
+                    placement.window,
+                    revision,
+                    max,
                 );
                 ui.scroll_bounds
                     .insert(placement.window, (buffer, width, page, max));
@@ -435,6 +442,7 @@ fn prepared_viewport(
         if buffer.kind == BufferKind::Conversation
             && view.scroll == max
             && !moving
+            && crate::components::history_pages::at_tail(ui, window.buffer)
         {
             view.follow = true;
         }
@@ -884,8 +892,22 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         view.selection,
     )) {
         let theme = theme(ui).with_focus(focused);
-        // A pending page can set a new scroll target before its layout lands.
+        // A history extension keeps the old layout's coordinates until its
+        // replacement lands. A seek clears those bounds and holds the frame.
+        let history_scroll = ui.scroll_bounds.get(&id).is_some_and(
+            |(bound_buffer, width, page, _)| {
+                *bound_buffer == window.buffer
+                    && *width == inner.width.max(1)
+                    && *page == view.selection
+                    && buffer.content.agent.is_some_and(|agent| {
+                        crate::components::history_pages::managed_agent(
+                            ui, agent,
+                        )
+                    })
+            },
+        );
         if !layout.current(buffer.revision)
+            && !history_scroll
             && let Some(previous) = ui.document_frames.get(&id)
             && previous.key.0 == window.buffer
             && previous.owner == buffer.content.provider

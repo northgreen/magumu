@@ -855,6 +855,14 @@ pub(super) async fn prepare(
                 target.content.offline = false;
                 target.content.error = None;
                 target.revision = target.revision.saturating_add(1);
+                let document_revision = target.revision;
+                if kind == BufferKind::Conversation {
+                    super::history_pages::projected(
+                        &mut state,
+                        buffer,
+                        document_revision,
+                    );
+                }
                 if cacheable {
                     state.projection_cache.insert(
                         buffer,

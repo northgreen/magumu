@@ -85,7 +85,10 @@ pub(super) fn layout(
     for child in block.children.iter() {
         body.extend(layout(child, body_width as u16, sources));
     }
-    let mut output = vec![decoration(width, style)];
+    let mut output = Vec::new();
+    if !block.card_continues_before {
+        output.push(decoration(width, style));
+    }
     for line in body {
         output.extend(card_rows(
             &line,
@@ -95,7 +98,9 @@ pub(super) fn layout(
             style,
         ));
     }
-    output.push(decoration(width, style));
+    if !block.card_continues_after {
+        output.push(decoration(width, style));
+    }
     output
 }
 fn decoration(width: u16, style: &Style) -> Line<'static> {
@@ -185,6 +190,7 @@ pub(super) fn card_rows(
                 column = column.saturating_add(glyph.width() as u16);
             }
             result.source_map = Some(map);
+            result.history = line.history;
             result
         })
         .collect()

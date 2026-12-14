@@ -5,12 +5,12 @@ mod navigation;
 mod projection;
 mod window;
 
-pub(crate) use navigation::{action, scroll};
+pub(crate) use navigation::{action, layout_ready, page, projected, scroll};
 pub(crate) use projection::{
     View, archived, at_tail, build, managed_agent, markdown_sources,
 };
 
-use crate::framework::BufferId;
+use crate::framework::{BufferId, WindowId};
 use crate::history_pages::{HistoryPages, Limits, PageId};
 use crate::state::Ui;
 use composition_compat::GuestContext;
@@ -30,8 +30,15 @@ const LIMITS: Limits = Limits {
 enum Intent {
     Head,
     Tail,
+    Refresh,
     Adjacent(bool),
     Recheck,
+}
+
+impl Intent {
+    fn fresh(self) -> bool {
+        matches!(self, Self::Head | Self::Tail | Self::Refresh)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,11 +47,29 @@ struct SliceId {
     body: PageId,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Edges {
+    older: bool,
+    newer: bool,
+}
+
+impl Edges {
+    fn has_more(self, backwards: bool) -> bool {
+        if backwards { self.older } else { self.newer }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Visible {
     slices: Vec<SliceId>,
-    older: bool,
-    newer: bool,
+    edges: Edges,
+}
+
+#[derive(Default)]
+struct Scrolling {
+    revision: Option<u64>,
+    edges: Edges,
+    deferred: i32,
 }
 
 impl Visible {
@@ -79,6 +104,9 @@ pub(crate) struct Controller {
     candidate: Option<HistoryPages>,
     cache: Option<HistoryPages>,
     visible: Visible,
+    scrolling: BTreeMap<WindowId, Scrolling>,
+    projected: Option<(u64, Edges)>,
+    direction: Option<bool>,
     intent: Option<Intent>,
     task: Option<JoinHandle<()>>,
     cancel: CancellationToken,
@@ -197,16 +225,24 @@ pub(crate) fn reconcile(ui: &mut Ui) {
         size.width = size.width.max(rect.width);
         size.height = size.height.max(rect.height);
     }
+    let bindings = ui
+        .desktop
+        .windows()
+        .map(|window| (window.id, window.buffer))
+        .collect::<BTreeMap<_, _>>();
     for (buffer, (source, revision)) in plans {
         if let Some(controller) = ui.history_pages.entries.get_mut(&buffer) {
+            controller
+                .scrolling
+                .retain(|window, _| bindings.get(window) == Some(&buffer));
             let size = sizes.get(&buffer).copied().unwrap_or(controller.size);
             let revised = controller.revision != revision;
-            if !controller.follow && controller.revision.1 < revision.1 {
+            if controller.revision.1 < revision.1 {
                 controller.unseen = true;
             }
             if !controller.memory && controller.intent.is_none() {
                 if controller.follow && (revised || controller.size != size) {
-                    controller.intent = Some(Intent::Tail);
+                    controller.intent = Some(Intent::Refresh);
                 } else if revised && !controller.visible.slices.is_empty() {
                     controller.intent = Some(Intent::Recheck);
                 }
@@ -233,6 +269,9 @@ pub(crate) fn reconcile(ui: &mut Ui) {
             candidate: None,
             cache: None,
             visible: Visible::default(),
+            scrolling: BTreeMap::new(),
+            projected: None,
+            direction: None,
             task: None,
             intent: available.then_some(Intent::Tail),
             cancel: CancellationToken::new(),
@@ -298,7 +337,6 @@ pub(crate) fn schedule(
             .collect()
     };
     for (buffer, epoch, intent, cancel) in plans {
-        state.borrow_mut().message = "正在读取历史页，保留当前画面…".into();
         let task = loading::spawn(
             app.clone(),
             root.clone(),
@@ -337,6 +375,7 @@ pub(crate) fn invalidate(ui: &mut Ui, buffer: BufferId, secret: bool) {
         .collect();
     for window in windows {
         ui.document_frames.remove(&window);
+        ui.scroll_bounds.remove(&window);
     }
     if let Some(target) = ui.desktop.buffer_mut(buffer) {
         target.content.blocks.clear();

@@ -114,6 +114,8 @@ pub struct Line<'a> {
     pub source_map: Option<SourceMap>,
     /// 显式源码复制时使用的共享原Markdown范围。
     pub raw_source: Option<RawSource>,
+    /// 宿主会话排版用的稳定来源坐标。
+    pub(crate) history: Option<crate::history_pages::HistoryLine>,
 }
 impl Default for Line<'_> {
     fn default() -> Self {
@@ -125,6 +127,7 @@ impl Default for Line<'_> {
             copy_range: None,
             source_map: None,
             raw_source: None,
+            history: None,
         }
     }
 }

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""用临时持久会话和本地模型验证真实 TUI 历史分页。"""
+"""用临时持久会话验证真实 TUI 的历史滚轮接缝。"""
 
 import argparse
 import errno
 import fcntl
 import json
 import os
-from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -16,12 +16,90 @@ import sys
 import tempfile
 import termios
 import time
+from pathlib import Path
 
 import pyte
 
 APP_TESTS = Path(__file__).resolve().parents[2] / "app" / "tests"
 sys.path.insert(0, str(APP_TESTS))
 from pty_smoke import read_snapshot, scripted_model  # noqa: E402
+
+SLICE_BYTES = 64 * 1024
+LINE_BYTES = 256
+SEAM_LINE = SLICE_BYTES // LINE_BYTES
+MARKER = re.compile(r"\bHISTORY_LINE_(\d{4})\b")
+PAGE_LABELS = (
+    "当前为正文片段",
+    "正在读取历史页",
+    "正在读取相邻历史页",
+    "历史页已就绪",
+)
+
+
+def history_fixture():
+    lines = []
+    compact_glyph = "e\u0301\u0323\u0308"
+    for index in range(SEAM_LINE + 64):
+        prefix = f"HISTORY_LINE_{index:04d} 中🙂 "
+        glyph = "字" if index % 32 == 16 else compact_glyph
+        padding = LINE_BYTES - len(prefix.encode()) - len(b"\n")
+        count, remainder = divmod(padding, len(glyph.encode()))
+        lines.append(prefix + glyph * count + "x" * remainder)
+    assert len("\n".join(lines[:SEAM_LINE] + [""]).encode()) == SLICE_BYTES
+    return "\n".join(lines)
+
+
+def marked_rows(frame):
+    return [
+        (int(marker[1]), row)
+        for row, text in enumerate(frame.split("\n"), 1)
+        for marker in MARKER.finditer(text)
+    ]
+
+
+def wheel_evidence(before, after, frame, delta):
+    positions = dict(after)
+    shifts = sorted(
+        {row - positions[line] for line, row in before if line in positions}
+    )
+    numbers = [line for line, _ in after]
+    consecutive = numbers == list(range(numbers[0], numbers[-1] + 1))
+    gap = None
+    if SEAM_LINE - 1 in positions and SEAM_LINE in positions:
+        gap = positions[SEAM_LINE] - positions[SEAM_LINE - 1]
+    labels = [label for label in PAGE_LABELS if label in frame]
+    if 0 not in positions and re.search(r"\bUSER\b", frame):
+        labels.append("USER")
+    detail = (
+        f"lines {before[0][0]}..{before[-1][0]} -> {numbers[0]}..{numbers[-1]}, "
+        f"shifts={shifts}, consecutive={consecutive}, seam_gap={gap}, "
+        f"labels={labels}"
+    )
+    valid = shifts == [delta] and consecutive and gap in (None, 1) and not labels
+    return gap, detail, valid
+
+
+def cross_seam(before, delta, wheel):
+    direction = "down" if delta > 0 else "up"
+    seam = first_violation = None
+    for step in range(1, 2 * SEAM_LINE + 1):
+        after, frame = wheel(before, delta)
+        gap, detail, valid = wheel_evidence(before, after, frame, delta)
+        if gap is not None and seam is None:
+            seam = detail
+        if not valid and first_violation is None:
+            first_violation = detail
+        crossed = after[0][0] >= SEAM_LINE if delta > 0 else after[-1][0] < SEAM_LINE
+        if crossed:
+            sample = seam or detail
+            print(
+                f"PTY wheel {direction} {delta:+d} rows, {step} events: {sample}",
+                flush=True,
+            )
+            failure = first_violation or (None if seam else "seam never visible")
+            return after, f"{direction}: {failure}" if failure else None
+        before = after
+    raise AssertionError(f"wheel {direction} did not cross line {SEAM_LINE}")
 
 
 def child_setup():
@@ -71,6 +149,7 @@ def exercise(binary, directory, configuration):
         stdout=slave,
         stderr=slave,
         preexec_fn=child_setup,
+        cwd=directory,
         env=environment,
     )
     screen = pyte.Screen(100, 28)
@@ -118,6 +197,25 @@ def exercise(binary, directory, configuration):
                 data = data[written:]
             pump(0)
 
+    def wheel(before, delta):
+        button = 65 if delta > 0 else 64
+        send(f"\x1b[<{button};60;10M")
+        deadline = time.monotonic() + 2
+        quiet_interval = 0.01
+        while (remaining := deadline - time.monotonic()) > 0:
+            if pump(min(quiet_interval, remaining)):
+                continue
+            frame = visible()
+            rows = marked_rows(frame)
+            if rows and rows != before:
+                return rows, frame
+            if process.poll() is not None:
+                raise AssertionError(f"wheel {delta:+d}: exited {process.returncode}")
+        raise TimeoutError(
+            f"wheel {delta:+d}: no marker movement in 2s "
+            f"from lines {before[0][0]}..{before[-1][0]}"
+        )
+
     def snapshot():
         return read_snapshot(journal) if journal.with_suffix(".sqlite").exists() else {}
 
@@ -158,14 +256,14 @@ def exercise(binary, directory, configuration):
             ),
             "local fixture model",
         )
-        content = "HISTORY_PAGE_HEAD\n" + ("中🙂 é fragment " * 20 + "\n") * 180
-        assert len(content.encode()) > 64 * 1024
+        content = history_fixture()
         send("\x1b[200~" + content + "\x1b[201~")
         send("\r")
         until(
             lambda: len(messages()) >= 2 and settled(),
             "large Unicode source committed",
         )
+        assert messages()[0]["content"] == content, "persisted fixture changed"
         send("HISTORY_PAGE_TAIL\r")
         until(
             lambda: (
@@ -199,30 +297,32 @@ def exercise(binary, directory, configuration):
             lambda: len(pages()) > count and pages()[-1].get("ordinal") == 0,
             "Home indexed seek",
         )
-        until(lambda: "HISTORY_PAGE_HEAD" in visible(), "source head visible")
-
-        def continued():
-            return any(
-                page["ordinal"] == 0 and page["body_offset"] > 0 for page in pages()
-            )
-
-        for _ in range(320):
-            send("\x1b[<65;60;10M")
-            pump(0.04)
-            if continued():
-                break
-        until(continued, "mouse wheel reaches the next body page")
-        count = len(pages())
-        for _ in range(320):
-            send("\x1b[<64;60;10M")
-            pump(0.04)
-            if any(
-                page["ordinal"] == 0 and page["body_offset"] == 0
-                for page in pages()[count:]
-            ):
-                break
-        until(lambda: "HISTORY_PAGE_HEAD" in visible(), "wheel returns to head")
-        assert all(0 <= page["page_bytes"] <= 64 * 1024 for page in pages())
+        until(
+            lambda: not pump(0.01) and "HISTORY_LINE_0000" in visible(),
+            "source head visible",
+        )
+        errors = []
+        try:
+            after, down_error = cross_seam(marked_rows(visible()), 3, wheel)
+            if down_error:
+                errors.append(down_error)
+            _, up_error = cross_seam(after, -3, wheel)
+            if up_error:
+                errors.append(up_error)
+        except TimeoutError as error:
+            errors.append(str(error))
+        observed_pages = pages()
+        slices = sorted(
+            {
+                (page["body_offset"], page["page_bytes"])
+                for page in observed_pages
+                if page["ordinal"] == 0
+            }
+        )
+        print(f"PTY source slices (offset, bytes): {slices}", flush=True)
+        assert (0, SLICE_BYTES) in slices, slices
+        assert any(offset == SLICE_BYTES for offset, _ in slices), slices
+        assert all(0 <= page["page_bytes"] <= SLICE_BYTES for page in observed_pages)
         count = len(pages())
         send("\x1b[F")
         until(
@@ -247,8 +347,9 @@ def exercise(binary, directory, configuration):
         assert process.returncode == 0, recent[-2000:]
         assert termios.tcgetattr(slave) == original
         assert b"\x1b[?1049l" in recent
+        assert not errors, "history wheel seam:\n" + "\n".join(errors)
         print(
-            "PTY PASS: persistent pages, Unicode continuation, Home/End, "
+            "PTY PASS: continuous Unicode history, Home/End, recent tool result, "
             "resize, window retirement and terminal restoration"
         )
     finally:

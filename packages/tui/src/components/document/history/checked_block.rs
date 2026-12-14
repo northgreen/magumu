@@ -59,6 +59,8 @@ impl CheckedBlock {
                 clip_grid: source.clip_grid,
                 image: source.image.clone(),
                 card: source.card.clone(),
+                card_continues_before: source.card_continues_before,
+                card_continues_after: source.card_continues_after,
                 tool: source.tool.clone(),
                 ..Default::default()
             },
@@ -83,6 +85,9 @@ impl CheckedBlock {
             || self.metadata.clip_grid != block.clip_grid
             || self.metadata.image != block.image
             || self.metadata.card != block.card
+            || self.metadata.card_continues_before
+                != block.card_continues_before
+            || self.metadata.card_continues_after != block.card_continues_after
             || self.metadata.tool != block.tool
         {
             return false;
