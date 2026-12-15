@@ -59,3 +59,38 @@ fn emit(stage: Stage) {
         "信任确认后的启动阶段完成"
     );
 }
+
+/// Report the actual core graph at the product entry boundary.
+pub(super) async fn record_assembly(
+    application: &composition_host::Application,
+    frontend: &'static str,
+) {
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
+    let Ok(graph) = application.status().await else {
+        return;
+    };
+    let application_id = application.instance_id();
+    tracing::debug!(
+        event = "app_entry_assembly",
+        frontend,
+        application_id,
+        components = graph.fibers.len(),
+        "产品入口使用的组件图"
+    );
+    for component in graph.fibers {
+        tracing::debug!(
+            event = "app_entry_component",
+            frontend,
+            application_id,
+            component = ?component.id,
+            parent = ?component.parent,
+            name = component.name,
+            state = ?component.state,
+            provided = ?component.provided,
+            dependencies = ?component.dependencies,
+            "组件实例及已绑定依赖"
+        );
+    }
+}

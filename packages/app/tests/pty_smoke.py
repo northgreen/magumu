@@ -24,24 +24,17 @@ from journal_snapshot import read_snapshot
 
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-BINARY = Path(os.environ.get(
-    "MAGUMU_BIN", TARGET / "debug/magumu"
-))
+BINARY = Path(os.environ.get("MAGUMU_BIN", TARGET / "debug/magumu"))
 
 
 def review_visible(lines, task):
     """绑定选中节点及其详情，分别核对状态、修订和真实结果摘要。"""
     header = rf"▸ #{task['id']} {re.escape(task['title'])}[ │]*$"
-    start = next(
-        (i for i, line in enumerate(lines) if re.search(header, line)), None
-    )
+    start = next((i for i, line in enumerate(lines) if re.search(header, line)), None)
     if start is None or not task.get("result"):
         return False
     end = next(
-        (
-            i for i in range(start + 1, len(lines))
-            if re.search(r"[▸●] #\d+ ", lines[i])
-        ),
+        (i for i in range(start + 1, len(lines)) if re.search(r"[▸●] #\d+ ", lines[i])),
         len(lines),
     )
     details = "\n".join(lines[start:end])
@@ -81,14 +74,14 @@ def verify_review_projection():
 
 def run(panic=False):
     """每轮独立临时Journal/日志，比较原始termios并在finally回收进程与fd。"""
-    with tempfile.TemporaryDirectory(prefix="magumu-pty-") as directory, \
-            scripted_model(directory) as configuration:
+    with (
+        tempfile.TemporaryDirectory(prefix="magumu-pty-") as directory,
+        scripted_model(directory) as configuration,
+    ):
         journal = Path(directory) / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
 
         def child_setup():
             os.setsid()
@@ -104,6 +97,8 @@ def run(panic=False):
                 "--trust-project",
                 "--journal",
                 str(journal),
+                "--log-level",
+                "debug",
                 "--log-dir",
                 str(Path(directory) / "logs"),
             ],
@@ -171,9 +166,7 @@ def run(panic=False):
                 if predicate():
                     return
                 if process.poll() is not None:
-                    raise AssertionError(
-                        f"exited during {label}: {output[-2000:]!r}"
-                    )
+                    raise AssertionError(f"exited during {label}: {output[-2000:]!r}")
             raise AssertionError(f"timeout during {label}: {output[-2000:]!r}")
 
         def send(text):
@@ -182,16 +175,14 @@ def run(panic=False):
         try:
             if panic:
                 # panic注入点在首帧后，异步正文尚未就绪时首帧可只有窗口边框。
-                until(
-                    lambda: b"\x1b[?1049h" in output, "entered alternate screen"
-                )
+                until(lambda: b"\x1b[?1049h" in output, "entered alternate screen")
                 process.wait(timeout=8)
                 for _ in range(3):
                     pump()
                 assert process.returncode != 0
-                assert (
-                    termios.tcgetattr(slave) == original
-                ), "panic left terminal in raw mode"
+                assert termios.tcgetattr(slave) == original, (
+                    "panic left terminal in raw mode"
+                )
                 assert b"\x1b[?1049l" in output, "panic did not restore screen"
                 logs = [
                     json.loads(line)
@@ -199,21 +190,21 @@ def run(panic=False):
                     .read_text()
                     .splitlines()
                 ]
-                assert any(
-                    line["fields"].get("event") == "panic" for line in logs
-                ), "panic diagnostic not flushed"
-                print(
-                    "PTY PASS: panic restores terminal flags and alternate screen"
+                assert any(line["fields"].get("event") == "panic" for line in logs), (
+                    "panic diagnostic not flushed"
                 )
+                print("PTY PASS: panic restores terminal flags and alternate screen")
                 return
             until(lambda: b"MAGUMU" in output, "first frame")
             # 命令候选只填入，不执行；模型别名参数输入后才提交
             output.clear()
             send("/mo")
             until(
-                lambda: "斜杠命令".encode() in visible_output()
-                and b"/model" in visible_output()
-                and "模型别名".encode() in visible_output(),
+                lambda: (
+                    "斜杠命令".encode() in visible_output()
+                    and b"/model" in visible_output()
+                    and "模型别名".encode() in visible_output()
+                ),
                 "slash command suggestions",
             )
             assert not snapshot().get("tasks"), "suggestions submitted a task"
@@ -221,25 +212,24 @@ def run(panic=False):
             send("\r")
             for _ in range(3):
                 pump()
-            assert not snapshot().get(
-                "tasks"
-            ), "candidate acceptance executed a task"
+            assert not snapshot().get("tasks"), "candidate acceptance executed a task"
             assert not snapshot().get("turns"), "candidate executed a turn"
             output.clear()
             send("local/demo\r")
             until(
-                lambda: any(
-                    value.get("requested") == "local/demo"
-                    for value in snapshot().get("model_selections", {}).values()
-                ) and b"local/demo" in visible_output(),
+                lambda: (
+                    any(
+                        value.get("requested") == "local/demo"
+                        for value in snapshot().get("model_selections", {}).values()
+                    )
+                    and b"local/demo" in visible_output()
+                ),
                 "completed model command and visible model identity",
             )
             assert not snapshot().get("tasks"), "model command became a task"
             assert not snapshot().get("turns"), "model command became a turn"
             send("/agent Auditor reviewer\r")
-            until(
-                lambda: len(snapshot().get("agents", {})) == 2, "second agent"
-            )
+            until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
             selected_window = None
             selected_tab = None
             for digit, view, marker in [
@@ -251,8 +241,7 @@ def run(panic=False):
                 count = len(view_events())
                 send("\x1b" + digit)
                 until(
-                    lambda: len(view_events()) > count
-                    and marker in visible_output(),
+                    lambda: len(view_events()) > count and marker in visible_output(),
                     "Alt+" + digit + " view",
                 )
                 selected = view_events()[-1]
@@ -267,9 +256,7 @@ def run(panic=False):
             send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
             for _ in range(5):
                 pump()
-            assert (
-                len(snapshot().get("tasks", {})) == 0
-            ), "paste accidentally submitted"
+            assert len(snapshot().get("tasks", {})) == 0, "paste accidentally submitted"
             assert not snapshot().get("turns"), "paste submitted a turn"
             send("\x03")  # clear draft, not quit
             send("/task -- inspect workspace\r")
@@ -290,9 +277,7 @@ def run(panic=False):
             assert task["result"], task
             # 直接读取终端单元格，按选中节点绑定分行展示的版本和结果。
             until(
-                lambda: review_visible(
-                    visible_output().decode().splitlines(), task
-                ),
+                lambda: review_visible(visible_output().decode().splitlines(), task),
                 "latest review result visible before acceptance",
             )
             current = snapshot()["tasks"][str(task["id"])]
@@ -301,8 +286,7 @@ def run(panic=False):
             send(f"/accept {task['id']}\r")
             until(
                 lambda: any(
-                    t["state"] == "Completed"
-                    for t in snapshot()["tasks"].values()
+                    t["state"] == "Completed" for t in snapshot()["tasks"].values()
                 ),
                 "task acceptance",
             )
@@ -331,16 +315,14 @@ def run(panic=False):
             send("/task -- cancel this run\r")
             until(
                 lambda: any(
-                    t["state"] == "Running"
-                    for t in snapshot()["tasks"].values()
+                    t["state"] == "Running" for t in snapshot()["tasks"].values()
                 ),
                 "run starts",
             )
             send("\x03")
             until(
                 lambda: any(
-                    t["state"] == "Cancelled"
-                    for t in snapshot()["tasks"].values()
+                    t["state"] == "Cancelled" for t in snapshot()["tasks"].values()
                 ),
                 "cancel settles",
             )
@@ -348,9 +330,7 @@ def run(panic=False):
             process.wait(timeout=8)
             pump()
             assert process.returncode == 0, output[-2000:]
-            assert (
-                termios.tcgetattr(slave) == original
-            ), "terminal flags not restored"
+            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output, "alternate screen not restored"
             logs = [
                 json.loads(line)
@@ -358,12 +338,22 @@ def run(panic=False):
                 .read_text()
                 .splitlines()
             ]
-            assert any(
-                line["fields"].get("event") == "app_stopped" for line in logs
-            ), "shutdown diagnostic not flushed"
-            assert (
-                b'"event":"app_started"' not in output
-            ), "diagnostic JSON polluted TUI"
+            assert any(line["fields"].get("event") == "app_stopped" for line in logs), (
+                "shutdown diagnostic not flushed"
+            )
+            assembly = [
+                row["fields"]
+                for row in logs
+                if row["fields"].get("event") == "app_entry_assembly"
+            ]
+            by_entry = {row["frontend"]: row for row in assembly}
+            application_id = by_entry["shared"]["application_id"]
+            assert application_id
+            assert by_entry["tui"]["application_id"] == application_id
+            assert by_entry["tui"]["components"] > by_entry["shared"]["components"]
+            assert b'"event":"app_started"' not in output, (
+                "diagnostic JSON polluted TUI"
+            )
             print(
                 "PTY PASS: two agents, Unicode multiline paste, task execution/acceptance, resize, cancellation, clean terminal restoration"
             )

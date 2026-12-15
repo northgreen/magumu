@@ -109,6 +109,16 @@ pub async fn run_with_module(
 ) -> magumu_run_controller::Result<()> {
     let app = client.application();
     install(&app, client, module).await.map_err(foreign)?;
+    run_installed(&app, workspace, role, model).await
+}
+
+/// Run the stdio entry after the product has installed its provider.
+pub async fn run_installed(
+    app: &Application,
+    workspace: std::path::PathBuf,
+    role: String,
+    model: String,
+) -> magumu_run_controller::Result<()> {
     let scope = app
         .scope("acp-stdio", vec![INTERFACE.into()])
         .await

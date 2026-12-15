@@ -104,7 +104,9 @@ async fn scenario() {
         .path()
         .join(format!("magumu{}", std::env::consts::EXE_SUFFIX));
     let mut child = tokio::process::Command::new(executable)
-        .args(["--acp-stdio", "--no-log", "--config"])
+        .args(["--acp-stdio", "--log-level", "debug", "--log-dir"])
+        .arg(root.path().join("logs"))
+        .arg("--config")
         .arg(&config)
         .arg("--workspace")
         .arg(root.path())
@@ -195,6 +197,7 @@ async fn scenario() {
     let errors = errors.await.unwrap();
     assert!(protocol.is_ok(), "{protocol:?}; stderr={errors}");
     assert!(status.success(), "stderr={errors}");
+    assert_acp_assembly(&root.path().join("logs/diagnostic.jsonl"));
     server.await.unwrap();
     assert!(!root.path().join("must-not-exist").exists());
     assert!(updates.lock().unwrap().iter().any(|update| matches!(update,
@@ -211,5 +214,37 @@ async fn scenario() {
             .any(|message| message.content == "STDIO-ACP-PROOF")
     }));
 }
+fn assert_acp_assembly(path: &std::path::Path) {
+    let log = std::fs::read_to_string(path).unwrap();
+    let fields = log
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["fields"]
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let entry = |frontend| {
+        fields
+            .iter()
+            .find(|entry| {
+                entry["event"] == "app_entry_assembly"
+                    && entry["frontend"] == frontend
+            })
+            .unwrap()
+    };
+    let id = &entry("shared")["application_id"];
+    assert!(id.as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(id, &entry("acp")["application_id"]);
+    assert!(fields.iter().any(|entry| {
+        entry["event"] == "app_entry_component"
+            && entry["frontend"] == "acp"
+            && &entry["application_id"] == id
+            && entry["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("acp_provider"))
+            && entry["state"] == "Active"
+    }));
+}
+
 #[path = "fixtures/acp_release.rs"]
 mod acp_release;

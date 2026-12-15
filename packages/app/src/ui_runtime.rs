@@ -204,6 +204,7 @@ async fn finish_setup(
         return Ok(false);
     };
     prepared?;
+    super::startup_timing::record_assembly(application, "tui").await;
     let activation = project_trust::commit_activation(startup)
         .map(|()| startup.trust_status.to_owned());
     let _ = handoff.activated.send(activation.clone());

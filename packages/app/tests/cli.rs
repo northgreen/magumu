@@ -36,6 +36,8 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         .command()
         .arg("--memory")
         .arg("--headless")
+        .args(["--log-level", "debug", "--log-dir"])
+        .arg(dir.path().join("logs"))
         .arg("--config")
         .arg(dir.path().join("config.json"))
         .arg("--keys")
@@ -65,7 +67,52 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
             .contains("proof.txt")
     );
     assert!(!output.stdout.contains(&27));
+    let diagnostics = dir.path().join("logs/diagnostic.jsonl");
+    assert_headless_assembly(&diagnostics);
 }
+
+fn assert_headless_assembly(path: &std::path::Path) {
+    let log = std::fs::read_to_string(path).unwrap();
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let entry = |name| {
+        records
+            .iter()
+            .map(|record| &record["fields"])
+            .find(|fields| {
+                fields["event"] == "app_entry_assembly"
+                    && fields["frontend"] == name
+            })
+            .unwrap()
+    };
+    let shared = entry("shared");
+    let headless = entry("headless");
+    assert!(
+        shared["application_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    assert_eq!(shared["application_id"], headless["application_id"]);
+    assert_eq!(
+        shared["components"].as_u64().unwrap() + 1,
+        headless["components"].as_u64().unwrap()
+    );
+    assert!(records.iter().any(|record| {
+        let fields = &record["fields"];
+        fields["event"] == "app_entry_component"
+            && fields["frontend"] == "headless"
+            && fields["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("headless"))
+            && fields["state"] == "Active"
+            && fields["dependencies"]
+                .as_str()
+                .is_some_and(|deps| !deps.eq("[]"))
+    }));
+}
+
 #[test]
 fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
     let directory = tempfile::tempdir().unwrap();

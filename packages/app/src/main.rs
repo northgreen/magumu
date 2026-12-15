@@ -13,13 +13,14 @@ use magumu_context::InstructionSnapshotExt;
 use magumu_run_controller::*;
 use magumu_session_api::Client;
 mod components;
+mod headless;
 mod logging;
 mod presentation;
 mod project_trust;
 mod startup_timing;
 mod ui_runtime;
 use magumu_tui::project_trust::Decision;
-use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, rc::Rc};
 
 /// `--trust-component` 缺失清单路径时的固定用法错误
 const TRUST_COMPONENT_USAGE: &str =
@@ -624,12 +625,13 @@ async fn run() -> Result<()> {
         None => return Ok(()),
     };
     let diagnostics = startup.init_diagnostics(&cli)?;
-    let application = if cli.headless || cli.acp_stdio {
-        Application::new()
-    } else {
+    let frontend = Frontend::select(&cli);
+    let application = if frontend.interactive() {
         Application::new_interactive()
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?
+    } else {
+        Application::new()
     };
     let mut lsp_runtime = None;
     let mut mcp_runtime = None;
@@ -668,10 +670,10 @@ async fn run() -> Result<()> {
                 &mut mcp_runtime,
             )
             .await?;
-            if cli.headless || cli.acp_stdio {
+            if !frontend.interactive() {
                 project_trust::commit_activation(&startup)?;
             }
-            run_frontend(&application, &cli, &startup, running).await
+            run_frontend(&application, frontend, &cli, &startup, running).await
         }
         .await
     };
@@ -1254,9 +1256,34 @@ struct TuiSetup {
     mcp_available: bool,
 }
 
-/// 按 ACP、headless 或 TUI 分支运行前台，再等待知识维护关闭
+/// 选择产品入口及其宿主执行域。
+#[derive(Clone, Copy)]
+enum Frontend {
+    Acp,
+    Headless,
+    Tui,
+}
+
+impl Frontend {
+    fn select(cli: &Cli) -> Self {
+        if cli.acp_stdio {
+            Self::Acp
+        } else if cli.headless {
+            Self::Headless
+        } else {
+            Self::Tui
+        }
+    }
+
+    fn interactive(self) -> bool {
+        matches!(self, Self::Tui)
+    }
+}
+
+/// 运行选定组件，再等待知识维护关闭。
 async fn run_frontend(
     application: &Application,
+    frontend: Frontend,
     cli: &Cli,
     startup: &Startup,
     running: Running,
@@ -1285,123 +1312,74 @@ async fn run_frontend(
         configuration_guard: _configuration_guard,
         tool_registrations: _tool_registrations,
     } = running;
-    let outcome = if cli.acp_stdio {
-        run_acp(
-            runtime,
-            default_workspace,
-            default_role,
-            cli.requested_model.clone(),
-            acp_module,
-        )
-        .await
-    } else if cli.headless {
-        run_headless(&client, cli, snapshot, launch_agent).await
-    } else {
-        let setup = TuiSetup {
-            manager,
-            default_role,
-            theme,
-            images,
-            terminal,
-            bindings,
-            localization,
-            localized_resources,
-            manifests,
-            discovery_providers,
-            discovery_directory,
-            knowledge,
-            mcp_available,
-        };
-        run_tui(application, startup, client, setup).await
+    startup_timing::record_assembly(application, "shared").await;
+    let outcome = match frontend {
+        Frontend::Acp => {
+            run_acp(
+                application,
+                runtime,
+                default_workspace,
+                default_role,
+                cli.requested_model.clone(),
+                acp_module,
+            )
+            .await
+        }
+        Frontend::Headless => {
+            let agent =
+                launch_agent.or_else(|| snapshot.agents.keys().next().copied());
+            match agent {
+                Some(agent) => {
+                    headless::run(application, agent, cli.prompt.clone()).await
+                }
+                None => Err(Error::Unknown("agent".into())),
+            }
+        }
+        Frontend::Tui => {
+            let setup = TuiSetup {
+                manager,
+                default_role,
+                theme,
+                images,
+                terminal,
+                bindings,
+                localization,
+                localized_resources,
+                manifests,
+                discovery_providers,
+                discovery_directory,
+                knowledge,
+                mcp_available,
+            };
+            ui_runtime::run(application, startup, client, setup).await
+        }
     };
     outcome.and(background.shutdown().await)
 }
 
 /// 在官方 ACP 模块上运行独占 stdio 会话
 async fn run_acp(
+    application: &Application,
     runtime: ActorClient,
     workspace: PathBuf,
     role: String,
     model: Option<String>,
     module: Option<magumu_acp::ModuleLocation>,
 ) -> Result<()> {
-    magumu_acp::component::run_with_module(
-        runtime,
+    let module = module.ok_or_else(|| {
+        Error::Configuration("ACP官方模块尚未由宿主登记".into())
+    })?;
+    magumu_acp::component::install(application, runtime, module)
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()))?;
+    startup_timing::record_assembly(application, "acp").await;
+    magumu_acp::component::run_installed(
+        application,
         workspace,
         role,
         model.unwrap_or_default(),
-        module.ok_or_else(|| {
-            Error::Configuration("ACP官方模块尚未由宿主登记".into())
-        })?,
     )
     .await
-}
-
-/// 发送一次 headless 消息并等待终态，超时或需交互即失败
-async fn run_headless(
-    client: &Client,
-    cli: &Cli,
-    snapshot: Snapshot,
-    launch_agent: Option<Id>,
-) -> Result<()> {
-    let agent =
-        launch_agent.unwrap_or_else(|| *snapshot.agents.keys().next().unwrap());
-    let task = client
-        .command(Command::SendMessage {
-            agent,
-            text: cli.prompt.clone(),
-            blocks: vec![],
-        })
-        .await?;
-    let mut events = client.subscribe();
-    tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            let snapshot = client.snapshot().await?;
-            let execution =
-                snapshot.execution(task).ok_or(Error::Interrupted)?;
-            let state = &execution.state;
-            if matches!(
-                state,
-                TaskState::Completed
-                    | TaskState::Failed
-                    | TaskState::Cancelled
-                    | TaskState::Interrupted
-            ) {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&snapshot.turns[&task])?
-                );
-                return if *state == TaskState::Completed {
-                    Ok::<_, Error>(())
-                } else {
-                    Err(execution.error.clone().unwrap_or(Error::Interrupted))
-                };
-            }
-            if *state == TaskState::AwaitingInput {
-                return Err(Error::PermissionDenied(
-                    concat!(
-                        "headless mode requires explicit ",
-                        "interactive authorization; run TUI"
-                    )
-                    .into(),
-                ));
-            }
-            let _ = events.recv().await;
-        }
-    })
-    .await
-    .map_err(|_| Error::Model("headless timeout".into()))
-    .and_then(|r| r)
-}
-
-/// 在首屏与业务输入前装配官方 UI、命令与展示设置
-async fn run_tui(
-    application: &Application,
-    startup: &Startup,
-    client: Client,
-    setup: TuiSetup,
-) -> Result<()> {
-    ui_runtime::run(application, startup, client, setup).await
 }
 
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行
