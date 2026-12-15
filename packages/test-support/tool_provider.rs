@@ -12,6 +12,7 @@ struct Gate {
     entered: Rc<Notify>,
     release: Rc<Notify>,
     used: Cell<bool>,
+    observe_cancellation: bool,
 }
 
 impl Gate {
@@ -20,6 +21,12 @@ impl Gate {
         ctx: &CallContext,
         control: &magumu_agent::Control,
     ) -> composition_compat::Result<()> {
+        if !self.observe_cancellation {
+            // This gate holds only the accepted result, even during retirement.
+            self.entered.notify_one();
+            self.release.notified().await;
+            return Ok(());
+        }
         let subscription = control.subscribe(ctx).await?;
         let waiting = subscription.wait();
         tokio::pin!(waiting);
@@ -135,6 +142,23 @@ pub async fn install_with_gate(
         entered,
         release,
         used: Cell::new(false),
+        observe_cancellation: true,
+    });
+    install_provider(application, root, Some(gate)).await
+}
+
+/// Hold an accepted result without a second managed cancellation call.
+pub async fn install_with_result_gate(
+    application: &Application,
+    root: &Path,
+    entered: Rc<Notify>,
+    release: Rc<Notify>,
+) -> magumu_session_api::AttachmentStore {
+    let gate = Rc::new(Gate {
+        entered,
+        release,
+        used: Cell::new(false),
+        observe_cancellation: false,
     });
     install_provider(application, root, Some(gate)).await
 }

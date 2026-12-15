@@ -3,6 +3,8 @@
 mod dual;
 #[path = "tool_presenters/fixture.rs"]
 mod fixture;
+#[path = "tool_presenters/fs_list.rs"]
+mod fs_list;
 #[path = "tool_presenters/native.rs"]
 mod native;
 mod support;
