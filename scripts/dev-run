@@ -167,17 +167,13 @@ def run(stage, application_args):
 
 def shared_target():
     """工作区仅消费仓库唯一共享target。"""
-    common = subprocess.check_output(
-        [
-            "git",
-            "-C",
-            str(ROOT),
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-        text=True,
-    ).strip()
+    if (ROOT / ".jj").is_dir():
+        command = ["jj", "--ignore-working-copy", "git", "root"]
+    else:
+        command = [
+            "git", "rev-parse", "--path-format=absolute", "--git-common-dir",
+        ]
+    common = subprocess.check_output(command, cwd=ROOT, text=True).strip()
     target = Path(common).parent / "target"
     configured = Path(os.environ.get("CARGO_TARGET_DIR", str(target)))
     if configured.resolve() != target.resolve():
