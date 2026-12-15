@@ -1,6 +1,6 @@
 //! 可信 CLI 的薄接线；stdio 与协调器能力都由原 core 作用域持有。
 use composition_compat::component_interface;
-use composition_host::Application;
+use composition_host::{Application, InstalledComponent};
 use magumu_acp_protocol::ByteTransport;
 use magumu_run_controller::{
     ActorClient, module_capabilities::coordinator::CoordinatorClient,
@@ -44,21 +44,21 @@ impl Provider {
             })?;
         let result = async {
             let endpoint = crate::stdio::open(&app)?;
-            let result = async {
-                let scope = app
-                    .scope_in(&context, "acp-stdio-protocol", vec![])
-                    .await
-                    .map_err(foreign)?;
-                let session = self
-                    .coordinator
-                    .in_context(scope.context())
-                    .open()
-                    .await
-                    .map_err(foreign)?;
-                let result = loaded
-                    .client
-                    .in_context(scope.context())
-                    .serve(
+            let result =
+                async {
+                    let scope = app
+                        .scope_in(&context, "acp-stdio-protocol", vec![])
+                        .await
+                        .map_err(foreign)?;
+                    let result =
+                        async {
+                            let session = self
+                                .coordinator
+                                .in_context(scope.context())
+                                .open()
+                                .await
+                                .map_err(foreign)?;
+                            loaded.client.in_context(scope.context()).serve(
                         loaded.transport(endpoint.clone())?,
                         composition_compat::portable::ServiceRef::new(
                             session.object,
@@ -69,35 +69,61 @@ impl Provider {
                         model,
                     )
                     .await
-                    .map_err(foreign)
-                    .and_then(|result| result);
-                result.and(scope.close().await.map_err(foreign))
-            }
-            .await;
+                    .map_err(foreign)?
+                        }
+                        .await;
+                    result.and(scope.close().await.map_err(foreign))
+                }
+                .await;
             result.and(endpoint.close().await)
         }
         .await;
         Ok(result.and(loaded.close().await))
     }
 }
+/// The stdio entry and its private coordinator binding, in ownership order.
+pub struct InstalledEntry {
+    provider: InstalledComponent,
+    coordinator: InstalledComponent,
+}
+
+impl InstalledEntry {
+    /// Drain the provider before releasing its coordinator binding.
+    pub async fn retire(self) -> composition_compat::Result<()> {
+        self.provider.retire().await?;
+        self.coordinator.retire().await
+    }
+}
+
 /// 原 Actor 是唯一业务协调器。
 pub async fn install(
     app: &Application,
     client: ActorClient,
     module: crate::ModuleLocation,
-) -> composition_compat::Result<()> {
-    magumu_run_controller::module_capabilities::coordinator::install(
-        app,
-        client.clone(),
-    )
-    .await?;
-    app.install::<Provider>(ProviderInputs {
-        client,
-        taken: Cell::new(false),
-        module,
-    })
-    .await?;
-    Ok(())
+) -> composition_compat::Result<InstalledEntry> {
+    let coordinator =
+        magumu_run_controller::module_capabilities::coordinator::install(
+            app,
+            client.clone(),
+        )
+        .await?;
+    let provider = app
+        .install::<Provider>(ProviderInputs {
+            client,
+            taken: Cell::new(false),
+            module,
+        })
+        .await;
+    match provider {
+        Ok(provider) => Ok(InstalledEntry {
+            provider,
+            coordinator,
+        }),
+        Err(error) => {
+            coordinator.retire().await?;
+            Err(error)
+        }
+    }
 }
 /// CLI 只访问可信入口，连接结束后显式关闭所属 Scope。
 pub async fn run_with_module(
@@ -108,8 +134,9 @@ pub async fn run_with_module(
     module: crate::ModuleLocation,
 ) -> magumu_run_controller::Result<()> {
     let app = client.application();
-    install(&app, client, module).await.map_err(foreign)?;
-    run_installed(&app, workspace, role, model).await
+    let entry = install(&app, client, module).await.map_err(foreign)?;
+    let result = run_installed(&app, workspace, role, model).await;
+    result.and(entry.retire().await.map_err(foreign))
 }
 
 /// Run the stdio entry after the product has installed its provider.

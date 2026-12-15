@@ -1369,17 +1369,25 @@ async fn run_acp(
     let module = module.ok_or_else(|| {
         Error::Configuration("ACP官方模块尚未由宿主登记".into())
     })?;
-    magumu_acp::component::install(application, runtime, module)
+    let entry = magumu_acp::component::install(application, runtime, module)
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     startup_timing::record_assembly(application, "acp").await;
-    magumu_acp::component::run_installed(
+    let result = magumu_acp::component::run_installed(
         application,
         workspace,
         role,
         model.unwrap_or_default(),
     )
-    .await
+    .await;
+    let cleanup = entry
+        .retire()
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()));
+    if cleanup.is_ok() {
+        startup_timing::record_assembly(application, "acp-retired").await;
+    }
+    result.and(cleanup)
 }
 
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行

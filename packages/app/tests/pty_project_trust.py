@@ -15,16 +15,44 @@ import termios
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMON = Path(subprocess.check_output([
-    "git", "-C", str(ROOT), "rev-parse", "--path-format=absolute",
-    "--git-common-dir",
-], text=True).strip())
-BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"))
 
 
-def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
-            mutate=False, revoke=False, ordinary_write=False,
-            startup_timeout=15, close_pending=False):
+def binary_path():
+    override = os.environ.get("MAGUMU_BIN")
+    if override:
+        return Path(override)
+    common = Path(
+        subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(ROOT),
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+            text=True,
+        ).strip()
+    )
+    return common.parent / "target/debug/magumu"
+
+
+BINARY = binary_path()
+
+
+def launch(
+    binary,
+    root,
+    env,
+    choice=None,
+    expected="项目：受限",
+    extra=(),
+    mutate=False,
+    revoke=False,
+    ordinary_write=False,
+    startup_timeout=15,
+    close_pending=False,
+):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 110, 0, 0))
@@ -34,8 +62,14 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
     child = subprocess.Popen(
-        [str(binary), "--workspace", str(root),
-         *([] if "--journal" in extra else ["--memory"]), "--no-log", *extra],
+        [
+            str(binary),
+            "--workspace",
+            str(root),
+            *([] if "--journal" in extra else ["--memory"]),
+            "--no-log",
+            *extra,
+        ],
         stdin=slave,
         stdout=slave,
         stderr=slave,
@@ -99,17 +133,28 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
             assert_no_startup_agent()
             if mutate or revoke:
                 if revoke:
-                    revoker = subprocess.run([
-                        str(binary), "--workspace", str(root), "--restrict-project",
-                        "--config-sources", "--memory", "--no-log",
-                    ], env=env, capture_output=True, timeout=8, check=False)
+                    revoker = subprocess.run(
+                        [
+                            str(binary),
+                            "--workspace",
+                            str(root),
+                            "--restrict-project",
+                            "--config-sources",
+                            "--memory",
+                            "--no-log",
+                        ],
+                        env=env,
+                        capture_output=True,
+                        timeout=8,
+                        check=False,
+                    )
                     assert revoker.returncode == 0, revoker.stderr
                 else:
-                    (root / ".magumu/runtime-change.json").write_text('{}')
+                    (root / ".magumu/runtime-change.json").write_text("{}")
                 if mutate:
                     (root / "AGENTS.md").write_text("runtime instruction\n")
                     (root / "APPEND_SYSTEM.md").write_text("runtime appendix\n")
-                    (root / ".magumu/config.json").write_text('{invalid')
+                    (root / ".magumu/config.json").write_text("{invalid")
             if mutate or revoke or ordinary_write:
                 if ordinary_write:
                     (root / "new-code.rs").write_text("fn main() {}\n")
@@ -181,9 +226,18 @@ def main():
         (root / "AGENTS.md").unlink()
         (root / "APPEND_SYSTEM.md").unlink()
         journal = root / "local-journal.jsonl"
-        launch(binary, root, env, expected="项目：仅本次信任", extra=(
-            "--trust-project", "--journal", str(journal),
-        ), ordinary_write=True)
+        launch(
+            binary,
+            root,
+            env,
+            expected="项目：仅本次信任",
+            extra=(
+                "--trust-project",
+                "--journal",
+                str(journal),
+            ),
+            ordinary_write=True,
+        )
         assert journal.with_suffix(".sqlite").is_file(), "工作区内 Journal 未创建"
         print(
             "PASS: 3 choices / restart / incremental review / revocation / "

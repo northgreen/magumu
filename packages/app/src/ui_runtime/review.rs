@@ -22,93 +22,93 @@ pub(crate) async fn run_review(
     let (chosen, choice) = oneshot::channel();
     let (installed, installation) = oneshot::channel::<Result<Activation>>();
     let (local, remote) = handshake();
-    let frontend: UiFuture<'_> = Box::pin(async move {
-        domain
-            .run(move |application| {
-                Box::pin(async move {
-                    Ok(magumu_tui::run_bootstrap_in_application(
-                        application,
-                        bindings,
-                        move |ui| async move {
-                            let decision =
-                                ui.confirm_project_trust(panel).await?;
-                            chosen
-                                .send(decision)
-                                .map_err(|_| Error::Interrupted)?;
-                            ui.dispatch(
-                                magumu_tui::components::InputAction::Notice(
-                                    "正在装配已确认的启动来源…".into(),
-                                ),
-                            )
-                            .await?;
-                            let activation =
-                                installation.await.map_err(protocol)??;
-                            ui.attach_snapshot(activation.snapshot).await?;
-                            activation.settings.configure(ui, local).await
-                        },
-                    )
-                    .await)
-                })
+    let bootstrap = move |ui| {
+        Box::pin(review_project(ui, panel, chosen, installation, local))
+            as UiFuture<'static>
+    };
+    entry::with_entry(
+        application,
+        domain,
+        bindings,
+        bootstrap,
+        |mut ui| async move {
+            let Some(decision) = wait_message(&mut ui, choice).await? else {
+                return Ok(());
+            };
+            let mut running = None;
+            let prepared = wait_stage(&mut ui, async {
+                let result = prepare_review(
+                    application,
+                    cli,
+                    startup,
+                    diagnostics,
+                    runtime_time,
+                    lsp_runtime,
+                    mcp_runtime,
+                    decision,
+                )
+                .await;
+                match result {
+                    Ok(mut value) => {
+                        let (settings, backend) =
+                            project_trust::setup(&value).split();
+                        let snapshot = std::mem::take(&mut value.snapshot);
+                        running = Some(value);
+                        installed
+                            .send(Ok(Activation { snapshot, settings }))
+                            .map_err(|_| Error::Interrupted)?;
+                        Ok(backend)
+                    }
+                    Err(error) => {
+                        let _ = installed.send(Err(error.clone()));
+                        Err(error)
+                    }
+                }
             })
-            .await
-            .map_err(protocol)?
-    });
-    let mut ui = frontend.shared();
-    let Some(decision) = wait_message(&mut ui, choice).await? else {
-        return Ok(());
-    };
-    let mut running = None;
-    let prepared = wait_stage(&mut ui, async {
-        let result = prepare_review(
-            application,
-            cli,
-            startup,
-            diagnostics,
-            runtime_time,
-            lsp_runtime,
-            mcp_runtime,
-            decision,
-        )
-        .await;
-        match result {
-            Ok(mut value) => {
-                let (settings, backend) = project_trust::setup(&value).split();
-                let snapshot = std::mem::take(&mut value.snapshot);
-                running = Some(value);
-                installed
-                    .send(Ok(Activation { snapshot, settings }))
-                    .map_err(|_| Error::Interrupted)?;
-                Ok(backend)
+            .await;
+            let result = match prepared {
+                Ok(Some(backend)) => {
+                    let active = running.as_ref().expect("已交付运行配置");
+                    finish_setup(
+                        application,
+                        startup,
+                        &active.client,
+                        backend,
+                        remote,
+                        &mut ui,
+                    )
+                    .await
+                    .map(|_| ())
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
+            let result = result.and(ui.await);
+            match running {
+                Some(value) => result.and(value.background.shutdown().await),
+                None => result,
             }
-            Err(error) => {
-                let _ = installed.send(Err(error.clone()));
-                Err(error)
-            }
-        }
-    })
-    .await;
-    let result = match prepared {
-        Ok(Some(backend)) => {
-            let active = running.as_ref().expect("已交付运行配置");
-            finish_setup(
-                application,
-                startup,
-                &active.client,
-                backend,
-                remote,
-                &mut ui,
-            )
-            .await
-            .map(|_| ())
-        }
-        Ok(None) => Ok(()),
-        Err(error) => Err(error),
-    };
-    let result = result.and(ui.await);
-    match running {
-        Some(value) => result.and(value.background.shutdown().await),
-        None => result,
-    }
+        },
+    )
+    .await
+}
+
+async fn review_project(
+    ui: DesktopSession,
+    panel: magumu_tui::project_trust::ReviewPanel,
+    chosen: oneshot::Sender<Decision>,
+    installation: oneshot::Receiver<Result<Activation>>,
+    handoff: UiHandshake,
+) -> Result<()> {
+    let decision = ui.confirm_project_trust(panel).await?;
+    chosen.send(decision).map_err(|_| Error::Interrupted)?;
+    ui.dispatch(magumu_tui::components::InputAction::Notice(
+        "正在装配已确认的启动来源…".into(),
+    ))
+    .await?;
+    let activation = installation.await.map_err(protocol)??;
+    ui.attach_snapshot(activation.snapshot).await?;
+    activation.settings.configure(ui, handoff).await
 }
 
 struct Activation {

@@ -1,9 +1,9 @@
 //! UI 专用域交接：后台负责业务装配，前台只接收设置与拥有型快照。
 use super::*;
-use futures_util::FutureExt;
 use magumu_tui::components::DesktopSession;
 use std::{future::Future, pin::Pin};
 use tokio::sync::oneshot;
+mod entry;
 mod review;
 pub(super) use review::run_review;
 
@@ -152,32 +152,33 @@ pub(super) async fn run(
     let (settings, backend) = setup.split();
     let bindings = settings.bindings.clone();
     let (local, remote) = handshake();
-    let ui: UiFuture<'_> = Box::pin(async move {
-        domain
-            .run(move |application| {
-                Box::pin(async move {
-                    Ok(magumu_tui::run_bootstrap_in_application(
-                        application,
-                        bindings,
-                        move |ui| async move {
-                            ui.attach_snapshot(snapshot).await?;
-                            settings.configure(ui, local).await
-                        },
-                    )
-                    .await)
-                })
+    entry::with_entry(
+        application,
+        domain,
+        bindings,
+        move |ui| {
+            Box::pin(async move {
+                ui.attach_snapshot(snapshot).await?;
+                settings.configure(ui, local).await
             })
+        },
+        |mut ui| async move {
+            match finish_setup(
+                application,
+                startup,
+                &client,
+                backend,
+                remote,
+                &mut ui,
+            )
             .await
-            .map_err(protocol)?
-    });
-    let mut ui = ui.shared();
-    let result =
-        finish_setup(application, startup, &client, backend, remote, &mut ui)
-            .await;
-    match result {
-        Ok(false) => Ok(()),
-        result => result.map(|_| ()).and(ui.await),
-    }
+            {
+                Ok(false) => Ok(()),
+                result => result.map(|_| ()).and(ui.await),
+            }
+        },
+    )
+    .await
 }
 
 async fn finish_setup(
@@ -260,6 +261,7 @@ async fn install_backend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
 
     #[tokio::test]
     async fn early_ui_exit_can_be_observed_by_each_stage_and_final_cleanup() {

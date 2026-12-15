@@ -235,6 +235,12 @@ fn assert_acp_assembly(path: &std::path::Path) {
     let id = &entry("shared")["application_id"];
     assert!(id.as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(id, &entry("acp")["application_id"]);
+    assert_eq!(id, &entry("acp-retired")["application_id"]);
+    assert_eq!(
+        entry("acp-retired")["components"],
+        entry("shared")["components"],
+        "stdio entry and coordinator must retire before application shutdown"
+    );
     assert!(fields.iter().any(|entry| {
         entry["event"] == "app_entry_component"
             && entry["frontend"] == "acp"

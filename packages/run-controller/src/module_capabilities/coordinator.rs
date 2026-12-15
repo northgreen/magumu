@@ -161,7 +161,7 @@ impl RuntimeCoordinator {
 pub async fn install(
     application: &crate::Application,
     client: Client,
-) -> composition_compat::Result<()> {
+) -> composition_compat::Result<composition_host::InstalledComponent> {
     if !application.same_instance(&client.application()) {
         return Err(composition_compat::Error::InvalidOperation(
             "协调器能力属于其他 Application".into(),
@@ -169,6 +169,5 @@ pub async fn install(
     }
     application
         .install::<RuntimeCoordinator>(RuntimeCoordinatorInputs { client })
-        .await?;
-    Ok(())
+        .await
 }
