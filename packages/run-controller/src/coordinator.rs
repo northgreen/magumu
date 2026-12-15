@@ -1111,6 +1111,13 @@ async fn start_core_services(
         engine.storage_error = Some(error);
         engine.stopping = true;
     }
+    if !engine.stopping
+        && let Err(error) =
+            crate::components::automatic_compression::install(application).await
+    {
+        engine.storage_error = Some(error);
+        engine.stopping = true;
+    }
     if !engine.stopping {
         match crate::components::model_directory::snapshot(application).await {
             Ok(entries) => {

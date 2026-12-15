@@ -156,6 +156,7 @@ impl Worker {
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
+            lease: self.lease,
             model: model.map(str::to_owned),
             thinking,
             catalog,
@@ -265,9 +266,16 @@ impl Worker {
             self.run,
         )
         .await?;
-        prepared.over_budget = tokens > prepared.builder.budget()?;
-        prepared.compress = compression_opportunity
-            && tokens > prepared.builder.budget()? * 4 / 5;
+        let budget = prepared.builder.budget()?;
+        prepared.over_budget = tokens > budget;
+        prepared.compress =
+            crate::components::automatic_compression::should_compress(
+                &self.client.application(),
+                tokens,
+                budget,
+                compression_opportunity,
+            )
+            .await?;
         Ok(prepared)
     }
     pub async fn execute(self) {
@@ -387,7 +395,11 @@ impl Worker {
     }
     async fn request(&self, prepared: Prepared) -> Result<Prepared> {
         if !prepared.compress {
-            return Ok(prepared);
+            return if prepared.over_budget {
+                Err(Error::ContextBudgetExceeded)
+            } else {
+                Ok(prepared)
+            };
         }
         tracing::info!(
             event = "compression_started",
@@ -405,11 +417,6 @@ impl Worker {
         let summary = self
             .compress_routed(&prepared, compression_cancel.clone())
             .await;
-        self.send(WorkerEvent::Phase {
-            run: self.run,
-            state: RunState::Generating,
-        })
-        .await?;
         let summary = match summary {
             Ok(summary) => summary,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -421,24 +428,14 @@ impl Worker {
                     fallback_allowed = !prepared.over_budget,
                     "压缩失败"
                 );
-                self.send(WorkerEvent::Summary {
-                    run: self.run,
-                    generation: prepared.recovery()?.historian_generation,
-                    session: prepared.session_id()?,
-                    revision: prepared.context_revision()?,
-                    result: Err(error.clone()),
-                })
-                .await?;
-                if prepared.over_budget {
-                    return Err(error);
-                }
-                return Ok(prepared);
+                return self.compression_failed(prepared, error).await;
             }
         };
         let Some(summary) = summary else {
             if prepared.over_budget {
                 return Err(Error::ContextBudgetExceeded);
             }
+            self.resume_generation().await?;
             return Ok(prepared);
         };
         let mut candidate = prepared.full_session()?.clone();
@@ -464,38 +461,56 @@ impl Worker {
                 fallback_allowed = !prepared.over_budget,
                 "压缩候选未通过预算检查"
             );
-            self.send(WorkerEvent::Summary {
-                run: self.run,
-                generation: prepared.recovery()?.historian_generation,
-                session: prepared.session_id()?,
-                revision: prepared.context_revision()?,
-                result: Err(error.clone()),
-            })
-            .await?;
-            if prepared.over_budget {
-                return Err(error);
-            }
-            return Ok(prepared);
+            return self.compression_failed(prepared, error).await;
         }
+        let (reply, confirmed) = oneshot::channel();
         self.send(WorkerEvent::Summary {
             run: self.run,
-            generation: prepared.recovery()?.historian_generation,
-            session: prepared.session_id()?,
-            revision: prepared.context_revision()?,
-            result: Ok(Some(summary)),
+            binding: prepared.summary_binding(self.lease)?,
+            summary: Box::new(summary),
+            reply,
         })
         .await?;
-        let next = self.prepare_model(Some(&prepared.model_name)).await?;
+        confirmed.await.map_err(|_| Error::Interrupted)??;
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         tracing::info!(
             event = "compression_completed",
             session = prepared.session_id()?,
             "压缩候选已提交"
         );
+        self.resume_generation().await?;
+        let next = self.prepare_model(Some(&prepared.model_name)).await?;
         if next.over_budget {
             return Err(Error::ContextBudgetExceeded);
         }
         Ok(next)
     }
+    async fn compression_failed(
+        &self,
+        prepared: Prepared,
+        error: Error,
+    ) -> Result<Prepared> {
+        self.send(WorkerEvent::SummaryFailed {
+            error: error.clone(),
+        })
+        .await?;
+        if prepared.over_budget {
+            return Err(error);
+        }
+        self.resume_generation().await?;
+        Ok(prepared)
+    }
+
+    async fn resume_generation(&self) -> Result<()> {
+        self.send(WorkerEvent::Phase {
+            run: self.run,
+            state: RunState::Generating,
+        })
+        .await
+    }
+
     pub(crate) async fn loop_run(&self) -> Result<()> {
         if self.agent.backend.is_some() {
             return super::external::run(self).await;

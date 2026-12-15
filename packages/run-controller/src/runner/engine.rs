@@ -94,6 +94,7 @@ pub(crate) enum WorkerEvent {
     },
     Prepare {
         run: Id,
+        lease: u64,
         model: Option<String>,
         thinking: Option<Option<magumu_knowledge::Thinking>>,
         catalog: Vec<ToolSpec>,
@@ -146,12 +147,15 @@ pub(crate) enum WorkerEvent {
         call: ToolCall,
         result: Result<Value>,
     },
+    /// 自动摘要候选，回执由该次发布的 Journal checkpoint 完成。
     Summary {
         run: Id,
-        session: Id,
-        revision: u64,
-        generation: u64,
-        result: Result<Option<Summary>>,
+        binding: SummaryBinding,
+        summary: Box<Summary>,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    SummaryFailed {
+        error: Error,
     },
     Compartments {
         session: Id,
@@ -174,6 +178,16 @@ pub(crate) enum WorkerEvent {
         text: String,
     },
 }
+/// 自动摘要发布时与 Actor 当前状态比对的准备凭据。
+pub(crate) struct SummaryBinding {
+    pub(super) session: Id,
+    pub(super) lease: u64,
+    pub(super) revision: u64,
+    pub(super) historian_generation: u64,
+    pub(super) binding_revision: u64,
+    pub(super) policy_revision: u64,
+}
+
 pub(crate) struct Prepared {
     /// 运行角色名。
     pub(super) role: String,
@@ -231,6 +245,16 @@ pub(crate) struct FrozenSummaryView {
 }
 
 impl Prepared {
+    pub(super) fn summary_binding(&self, lease: u64) -> Result<SummaryBinding> {
+        Ok(SummaryBinding {
+            session: self.session_id()?,
+            lease,
+            revision: self.context_revision()?,
+            historian_generation: self.recovery()?.historian_generation,
+            binding_revision: self.binding_revision,
+            policy_revision: self.policy_revision,
+        })
+    }
     pub(super) fn full_session(&self) -> Result<&Session> {
         match (&self.session, &self.window) {
             (Some(session), None) => Ok(session),
@@ -574,7 +598,7 @@ impl Engine {
                 | WorkerEvent::Prepare { .. }
                 | WorkerEvent::ExternalPrepare { .. }
                 | WorkerEvent::Compartments { .. }
-                | WorkerEvent::Summary { result: Ok(_), .. }
+                | WorkerEvent::Summary { .. }
         ) && !self.commits.is_empty()
         {
             // 只有摘要发布需要等待原文落盘；错误通知须先于后续回复和终态可见。
@@ -654,11 +678,14 @@ impl Engine {
             } => self.worker_usage_details(run, request, usage),
             WorkerEvent::Prepare {
                 run,
+                lease,
                 model,
                 thinking,
                 catalog,
                 reply,
-            } => self.worker_prepare(run, model, thinking, catalog, reply),
+            } => {
+                self.worker_prepare(run, lease, model, thinking, catalog, reply)
+            }
             WorkerEvent::RequestFailed {
                 run,
                 request,
@@ -724,12 +751,15 @@ impl Engine {
             }
             WorkerEvent::Summary {
                 run,
-                session,
-                revision,
-                generation,
-                result,
-            } => {
-                self.worker_summary(run, session, revision, generation, result)
+                binding,
+                summary,
+                reply,
+            } => self.worker_summary(run, binding, *summary, reply),
+            WorkerEvent::SummaryFailed { error } => {
+                self.snapshot
+                    .notices
+                    .push(format!("compression failed: {error}"));
+                self.publish(EventKind::Changed);
             }
             WorkerEvent::Progress { run, call, text } => {
                 self.worker_progress(run, call, text)
@@ -1003,11 +1033,21 @@ impl Engine {
     fn worker_prepare(
         &mut self,
         run: Id,
+        lease: u64,
         model: Option<String>,
         thinking: Option<Option<magumu_knowledge::Thinking>>,
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<Prepared>>,
     ) {
+        if self
+            .snapshot
+            .runs
+            .get(&run)
+            .is_none_or(|r| r.lease != lease)
+        {
+            self.confirm(reply, Err(Error::Cancelled));
+            return;
+        }
         self.snapshot.catalog = catalog.clone();
         let result = self.prepare(run, catalog, model, thinking);
         self.confirm(reply, result);
@@ -1479,112 +1519,145 @@ impl Engine {
         self.publish(EventKind::Changed);
     }
 
-    /// 发布通过预算复核的摘要候选。
+    /// 发布后将回执绑定到本次写入，拒绝也沿原事件顺序通知。
     fn worker_summary(
         &mut self,
         run: Id,
-        session: Id,
-        revision: u64,
-        generation: u64,
-        result: Result<Option<Summary>>,
+        binding: SummaryBinding,
+        summary: Summary,
+        reply: oneshot::Sender<Result<()>>,
     ) {
-        match result {
-            Ok(Some(summary)) => {
-                let Some(s) = self.snapshot.sessions.get(&session) else {
-                    self.snapshot.notices.push("摘要对应的会话已消失".into());
-                    self.publish(EventKind::Changed);
-                    return;
-                };
-                if s.context_revision == revision
-                    && self
-                        .controls
-                        .get(&run)
-                        .is_some_and(|control| !control.cancel.is_cancelled())
-                    && self.snapshot.runs.get(&run).is_some_and(|execution| {
-                        self.snapshot
-                            .execution(execution.task)
-                            .is_some_and(|task| task.lease == execution.lease)
-                    })
-                    && s.recovery.historian_generation == generation
-                    && summary.start <= summary.end
-                    && summary.end <= s.messages.len()
-                    && summary.source_digest
-                        == digest(&s.messages[summary.start..summary.end])
-                {
-                    let mut candidate = s.clone();
-                    let publication = self.prepare_summary_publication(
-                        &mut candidate,
-                        &summary,
-                        revision,
-                        generation,
-                    );
-                    if let Err(error) = publication {
-                        self.snapshot
-                            .notices
-                            .push(format!("Historian发布失败：{error:?}"));
-                        self.publish(EventKind::Changed);
-                        return;
-                    }
-                    candidate.summaries.push(summary);
-                    let valid = self
-                        .snapshot
-                        .agents
-                        .values()
-                        .chain(
-                            self.snapshot.subagents.values().map(|d| &d.agent),
-                        )
-                        .find(|a| a.session == session)
-                        .is_some_and(|a| {
-                            let Some(role) = self.snapshot.roles.get(&a.role)
-                            else {
-                                return false;
-                            };
-                            let Some(model) = self.models.get(&a.model) else {
-                                return false;
-                            };
-                            let visible = self
-                                .tools
-                                .snapshot()
-                                .into_iter()
-                                .filter(|s| {
-                                    self.role_allows(
-                                        role,
-                                        &s.name,
-                                        &s.permission,
-                                    )
-                                })
-                                .collect::<Vec<_>>();
-                            self.builder(&a.model)
-                                .build(
-                                    &candidate,
-                                    &role.system_prompt,
-                                    "",
-                                    &visible,
-                                    model.as_ref(),
-                                )
-                                .is_ok()
-                        });
-                    if valid {
-                        candidate.context_revision += 1;
-                        self.snapshot.sessions.insert(session, candidate);
-                    } else {
-                        self.snapshot.notices.push(
-                            concat!(
-                                "compression candidate rejected by ",
-                                "budget check; previous version retained"
-                            )
-                            .into(),
-                        );
-                    }
-                }
-            }
-            Err(error) => self
-                .snapshot
-                .notices
-                .push(format!("compression failed: {error}")),
-            _ => {}
+        let result = self.commit_summary(run, binding, summary);
+        if let Err(error) = &result {
+            let notice = match error {
+                Error::ContextBudgetExceeded => concat!(
+                    "compression candidate rejected by ",
+                    "budget check; previous version retained"
+                )
+                .into(),
+                _ => format!("Historian发布失败：{error}"),
+            };
+            self.snapshot.notices.push(notice);
         }
         self.publish(EventKind::Changed);
+        self.confirm(reply, result);
+    }
+
+    fn summary_owner(
+        &self,
+        run: Id,
+        binding: &SummaryBinding,
+    ) -> Result<&Agent> {
+        if let Some(error) = &self.storage_error {
+            return Err(error.clone());
+        }
+        if self.stopping
+            || self.client.application().cancellation().is_cancelled()
+            || self
+                .controls
+                .get(&run)
+                .is_none_or(|c| c.cancel.is_cancelled())
+        {
+            return Err(Error::Cancelled);
+        }
+        let record = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let task = self
+            .snapshot
+            .execution(record.task)
+            .ok_or(Error::Cancelled)?;
+        if record.lease != binding.lease
+            || task.lease != binding.lease
+            || task.assigned != Some(record.agent)
+        {
+            return Err(Error::Cancelled);
+        }
+        let agent = self
+            .snapshot
+            .subject(record.agent)
+            .ok_or(Error::Cancelled)?;
+        if agent.session != binding.session {
+            return Err(Error::Protocol(
+                "自动摘要的 Run 与会话绑定失配".into(),
+            ));
+        }
+        self.check_btw_sources(run)?;
+        if !self.snapshot.subagents.contains_key(&run) {
+            self.check_agent(record.agent, record.task)?;
+        }
+        Ok(agent)
+    }
+
+    fn commit_summary(
+        &mut self,
+        run: Id,
+        binding: SummaryBinding,
+        summary: Summary,
+    ) -> Result<()> {
+        let agent = self.summary_owner(run, &binding)?;
+        let session = self
+            .snapshot
+            .sessions
+            .get(&binding.session)
+            .ok_or_else(|| Error::Protocol("摘要对应的会话已消失".into()))?;
+        for (expected, actual) in [
+            (binding.revision, session.context_revision),
+            (
+                binding.historian_generation,
+                session.recovery.historian_generation,
+            ),
+            (binding.binding_revision, agent.revision),
+            (binding.policy_revision, self.snapshot.approval.revision),
+        ] {
+            if expected != actual {
+                return Err(Error::Conflict { expected, actual });
+            }
+        }
+        if session.messages.get(summary.start..summary.end).map(digest)
+            != Some(summary.source_digest)
+        {
+            return Err(Error::Protocol(
+                "自动摘要的来源范围或摘要指纹失配".into(),
+            ));
+        }
+        let mut candidate = session.clone();
+        self.prepare_summary_publication(
+            &mut candidate,
+            &summary,
+            binding.revision,
+            binding.historian_generation,
+        )
+        .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        candidate.summaries.push(summary);
+        self.check_summary_budget(agent, &candidate)?;
+        candidate.context_revision += 1;
+        self.snapshot.sessions.insert(binding.session, candidate);
+        Ok(())
+    }
+
+    fn check_summary_budget(
+        &self,
+        agent: &Agent,
+        candidate: &Session,
+    ) -> Result<()> {
+        let role = self.role_of(&agent.role)?;
+        let model = self
+            .models
+            .get(&agent.model)
+            .ok_or_else(|| Error::Unknown(agent.model.clone()))?;
+        let visible = self
+            .tools
+            .snapshot()
+            .into_iter()
+            .filter(|spec| self.role_allows(role, &spec.name, &spec.permission))
+            .collect::<Vec<_>>();
+        self.builder(&agent.model).build(
+            candidate,
+            &role.system_prompt,
+            "",
+            &visible,
+            model.as_ref(),
+        )?;
+        Ok(())
     }
 
     /// 追加工具进度增量并发布展示事件。
@@ -2196,3 +2269,7 @@ impl Engine {
 #[cfg(test)]
 #[path = "source_window_tests.rs"]
 mod source_window_tests;
+
+#[cfg(test)]
+#[path = "summary_commit_tests.rs"]
+mod summary_commit_tests;

@@ -40,8 +40,13 @@ pub(crate) async fn inspect(
             ));
         }
         let deletions = knowledge_deletions(&seed)?;
-        let report =
-            project_copy(&seed, &projector, request.draft.clone()).await?;
+        let report = project_copy(
+            &client.application(),
+            &seed,
+            &projector,
+            request.draft.clone(),
+        )
+        .await?;
         let current = client.raw_inspection_seed(request.agent).await?;
         if unchanged(&seed, &current)
             && deletions == knowledge_deletions(&current)?
@@ -107,6 +112,7 @@ fn unchanged(before: &InspectionSeed, after: &InspectionSeed) -> bool {
         && before.durable == after.durable
 }
 async fn project_copy(
+    application: &Application,
     seed: &InspectionSeed,
     projector: &crate::components::context::ContextServiceClient,
     draft: Option<String>,
@@ -207,7 +213,16 @@ async fn project_copy(
         let projected = match projected {
             Ok(projected) => projected,
             Err(error) => {
-                output.would_compress = error == Error::ContextBudgetExceeded;
+                if error == Error::ContextBudgetExceeded {
+                    output.would_compress =
+                        crate::components::automatic_compression::should_compress(
+                            application,
+                            seed.builder.limit,
+                            output.input_budget,
+                            true,
+                        )
+                        .await?;
+                }
                 output.problem = Some(error);
                 return Ok(output);
             }
@@ -238,15 +253,22 @@ async fn project_copy(
                 Some(Error::Protocol("上下文投影返回空消息集".into()));
             return Ok(output);
         }
-        if projected.tokens > output.input_budget {
-            output.problem = Some(Error::ContextBudgetExceeded);
-            output.would_compress = true;
-            return Ok(output);
-        }
-        output.would_compress = projected.tokens > output.input_budget * 4 / 5
-            && projected.materialization.as_ref().is_none_or(|view| {
+        let fresh_projection =
+            projected.materialization.as_ref().is_none_or(|view| {
                 view.reason != MaterializationReason::PrefixReplay
             });
+        output.would_compress =
+            crate::components::automatic_compression::should_compress(
+                application,
+                projected.tokens,
+                output.input_budget,
+                fresh_projection,
+            )
+            .await?;
+        if projected.tokens > output.input_budget {
+            output.problem = Some(Error::ContextBudgetExceeded);
+            return Ok(output);
+        }
         // 原文坐标由物化器冻结，临时输入不能按相似正文寻找。
         let draft_index = projected.materialization.as_ref().and_then(|view| {
             view.entries

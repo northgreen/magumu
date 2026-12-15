@@ -1,5 +1,6 @@
 //! agent能力的组件装配和受管客户端，业务状态仍由Coordinator单写
 pub mod adapter;
+pub(crate) mod automatic_compression;
 pub mod catalog;
 pub mod context;
 pub mod context_tools;

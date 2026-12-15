@@ -262,12 +262,17 @@ impl Engine {
             }
         }
         for event in std::mem::take(&mut self.deferred_workers) {
-            if let crate::runner::WorkerEvent::Prepare { reply, .. } = event {
-                let _ = reply.send(Err(Error::Cancelled));
-                continue;
-            }
-            if let crate::runner::WorkerEvent::Authorize { reply, .. } = event {
-                let _ = reply.send(Err(Error::Cancelled));
+            match event {
+                crate::runner::WorkerEvent::Prepare { reply, .. } => {
+                    let _ = reply.send(Err(Error::Cancelled));
+                }
+                crate::runner::WorkerEvent::Authorize { reply, .. } => {
+                    let _ = reply.send(Err(Error::Cancelled));
+                }
+                crate::runner::WorkerEvent::Summary { reply, .. } => {
+                    let _ = reply.send(Err(Error::Cancelled));
+                }
+                _ => {}
             }
         }
     }
