@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""扫描Git非忽略文件的物理行宽，不修改文件或打印源代码内容。"""
+"""扫描工作区非忽略文件的物理行宽，不修改文件或打印源代码内容。"""
 
 import argparse
 import json
@@ -31,10 +31,15 @@ def inspect_file(path, limit):
 
 
 def scan(root, limit):
-    """返回逐文件发现与跳过原因；Git/编码/进程错误由调用方处理。"""
-    # Git负责忽略规则，避免遍历构建产物、用户本地配置与仓库元数据。
+    """返回逐文件发现与跳过原因；枚举失败由调用方处理。"""
+    # 由工作区的版本工具解释忽略规则，保护构建产物和用户配置。
+    command = (
+        ["jj", "--no-pager", "file", "list", "-T", r'path ++ "\0"']
+        if (root / ".jj").is_dir()
+        else ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+    )
     process = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        command,
         cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -72,16 +77,10 @@ def scan(root, limit):
 def main():
     """只读CLI；正常返回0，--check发现长行返回1，扫描失败返回2。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--limit", type=int, default=80, help="字符数上限，默认80"
-    )
+    parser.add_argument("--limit", type=int, default=80, help="字符数上限，默认80")
     parser.add_argument("--json", action="store_true", help="输出完整JSON报告")
-    parser.add_argument(
-        "--details", action="store_true", help="列出每一行的行号与长度"
-    )
-    parser.add_argument(
-        "--check", action="store_true", help="发现超长行时返回退出码1"
-    )
+    parser.add_argument("--details", action="store_true", help="列出每一行的行号与长度")
+    parser.add_argument("--check", action="store_true", help="发现超长行时返回退出码1")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit必须大于0")
@@ -95,9 +94,7 @@ def main():
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         for file in report["files"]:
-            print(
-                f"{file['path']}: {file['count']}行，最长{file['maximum']}字符"
-            )
+            print(f"{file['path']}: {file['count']}行，最长{file['maximum']}字符")
             if args.details:
                 for line in file["lines"]:
                     location = f"{file['path']}:{line['line']}"

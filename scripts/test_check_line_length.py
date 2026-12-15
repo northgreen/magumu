@@ -26,6 +26,18 @@ class LineLengthTests(unittest.TestCase):
                 path.write_bytes(data)
                 self.assertEqual(inspect_file(path, 80), ([], reason))
 
+    def test_jj_scope_includes_untracked_but_not_ignored_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["jj", "git", "init", "--no-colocate"], cwd=root, check=True)
+            (root / ".gitignore").write_text("target/\n")
+            (root / "source.rs").write_text("a" * 81 + "\n")
+            (root / "target").mkdir()
+            (root / "target" / "ignored.txt").write_text("a" * 1000)
+            report = scan(root, 80)
+            self.assertEqual(report["affected_files"], 1)
+            self.assertEqual(report["files"][0]["path"], "source.rs")
+
     def test_git_scope_includes_untracked_but_not_ignored_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
