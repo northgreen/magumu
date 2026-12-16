@@ -384,13 +384,17 @@ impl WorkerSession {
         &self,
         display_only: bool,
     ) -> composition_compat::Result<Result<Snapshot>> {
-        if display_only
-            && let Some(client) =
-                refresh_client(self.scope.context(), &self.object).await?
-        {
-            return client.refresh().await;
+        if !display_only {
+            return self.service.snapshot().await;
         }
-        self.service.snapshot().await
+        let client = refresh_client(self.scope.context(), &self.object)
+            .await?
+            .ok_or_else(|| {
+                composition_compat::Error::InvalidOperation(format!(
+                    "协调器缺少同一所有者的展示投影 {TUI_REFRESH_INTERFACE}"
+                ))
+            })?;
+        client.refresh().await
     }
 
     async fn check(&self) -> composition_compat::Result<()> {
@@ -561,15 +565,69 @@ async fn activate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use composition_compat::{InterfaceId, Method, Shape};
-    use std::collections::BTreeMap;
+    use composition_compat::{ComponentValue, InterfaceId, Method, Shape};
+    use magumu_session_api::control::CoordinatorService;
+    use std::{collections::BTreeMap, sync::atomic::AtomicUsize};
+
+    fn snapshot_reply(sequence: u64) -> composition_compat::Result<Effect> {
+        Ok(Effect::read(
+            Result::<Snapshot>::Ok(Snapshot {
+                sequence,
+                ..Default::default()
+            })
+            .into_value()?,
+        ))
+    }
+
+    async fn provide_display(
+        application: &Application,
+        parent: &GuestContext,
+        sequence: u64,
+        full_reads: Arc<AtomicUsize>,
+    ) -> composition_core::FiberId {
+        application
+            .provide_bundle_in(
+                parent,
+                vec![CoordinatorService::contract(), TuiRefresh::contract()],
+                vec![],
+                move |owner, executor| {
+                    let full_reads = full_reads.clone();
+                    Box::pin(async move {
+                        let coordinator = Object::export(
+                            &executor,
+                            owner.clone(),
+                            CoordinatorService::contract(),
+                            move |_, method, _| {
+                                assert_eq!(method, "snapshot");
+                                full_reads.fetch_add(1, Ordering::Relaxed);
+                                Box::pin(
+                                    async move { snapshot_reply(sequence) },
+                                )
+                            },
+                        )?;
+                        let refresh = Object::export(
+                            &executor,
+                            owner,
+                            TuiRefresh::contract(),
+                            move |_, method, _| {
+                                assert_eq!(method, "refresh");
+                                Box::pin(
+                                    async move { snapshot_reply(sequence) },
+                                )
+                            },
+                        )?;
+                        Ok(vec![coordinator, refresh])
+                    })
+                },
+            )
+            .await
+            .unwrap()
+    }
 
     async fn provide_snapshot(
         application: &Application,
         sequence: u64,
     ) -> composition_host::Service {
-        use composition_compat::ComponentValue;
-        use magumu_session_api::control::CoordinatorService;
         let domain = application.workers().unwrap().remove(0);
         application
             .provide_on(
@@ -585,13 +643,7 @@ mod tests {
                             move |_, method, _| {
                                 Box::pin(async move {
                                     assert_eq!(method, "snapshot");
-                                    Ok(Effect::read(
-                                        Result::<Snapshot>::Ok(Snapshot {
-                                            sequence,
-                                            ..Default::default()
-                                        })
-                                        .into_value()?,
-                                    ))
+                                    snapshot_reply(sequence)
                                 })
                             },
                         )
@@ -615,28 +667,57 @@ mod tests {
                     })
                     .await
                     .unwrap();
-                let service = provide_snapshot(&application, 17).await;
                 let parent = application
                     .scope("reader.test.parent", vec![])
                     .await
                     .unwrap();
+                let full_reads = Arc::new(AtomicUsize::new(0));
+                let service = provide_display(
+                    &application,
+                    &parent.context(),
+                    17,
+                    full_reads.clone(),
+                )
+                .await;
                 let reader = WorkerSnapshotReader::mount(
                     &application,
                     &parent.context(),
                 )
                 .await
                 .unwrap();
-                // A replacement without the display contract still supports UI reads.
                 assert_eq!(reader.read(true).await.unwrap().sequence, 17);
                 let old_session =
                     reader.session.lock().await.as_ref().unwrap().scope.id();
-                service.retire().await.unwrap();
-                let replacement = provide_snapshot(&application, 29).await;
+                application.retire(service).await.unwrap();
+                let replacement = provide_display(
+                    &application,
+                    &parent.context(),
+                    29,
+                    full_reads.clone(),
+                )
+                .await;
                 assert_eq!(reader.read(true).await.unwrap().sequence, 29);
-                assert_ne!(
-                    reader.session.lock().await.as_ref().unwrap().scope.id(),
-                    old_session
-                );
+                assert_eq!(full_reads.load(Ordering::Relaxed), 0);
+                assert_eq!(reader.snapshot().await.unwrap().sequence, 29);
+                assert_eq!(full_reads.load(Ordering::Relaxed), 1);
+                {
+                    let mounted = reader.session.lock().await;
+                    let current = mounted.as_ref().unwrap();
+                    assert_ne!(current.scope.id(), old_session);
+                    let context = current.scope.context();
+                    let grant = composition_compat::CapabilityGrant::default();
+                    let guarded =
+                        context.interfaces().guarded(grant.clone()).unwrap();
+                    grant.revoke();
+                    assert!(matches!(
+                        refresh_client(
+                            context.with_interfaces(guarded),
+                            &current.object,
+                        )
+                        .await,
+                        Err(composition_compat::Error::CapabilityRevoked)
+                    ));
+                }
                 reader.close().await.unwrap();
                 assert!(reader.closed.load(Ordering::Acquire));
                 assert!(reader.session.lock().await.is_none());
@@ -645,17 +726,87 @@ mod tests {
                     Err(Error::Protocol(_))
                 ));
                 assert!(reader.session.lock().await.is_none());
-                replacement.retire().await.unwrap();
+                application.retire(replacement).await.unwrap();
                 parent.close().await.unwrap();
                 application.shutdown().await.unwrap();
             })
             .await;
     }
     #[tokio::test]
+    async fn refresh_rejects_absent_or_different_owner_projection() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let application = Application::new();
+                application.start().await.unwrap();
+                application
+                    .configure_execution(composition_host::ExecutionSettings {
+                        workers: 1,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let coordinator = provide_snapshot(&application, 17).await;
+                let parent = application
+                    .scope("reader.test.parent", vec![])
+                    .await
+                    .unwrap();
+
+                for with_unrelated_refresh in [false, true] {
+                    let unrelated = if with_unrelated_refresh {
+                        Some(
+                            application
+                                .provide(
+                                    TuiRefresh::contract(),
+                                    |owner, executor| {
+                                        Box::pin(async move {
+                                            Object::export(
+                                                &executor,
+                                                owner,
+                                                TuiRefresh::contract(),
+                                                |_, _, _| {
+                                                    Box::pin(async {
+                                                        snapshot_reply(999)
+                                                    })
+                                                },
+                                            )
+                                        })
+                                    },
+                                )
+                                .await
+                                .unwrap(),
+                        )
+                    } else {
+                        None
+                    };
+                    let reader = WorkerSnapshotReader::mount(
+                        &application,
+                        &parent.context(),
+                    )
+                    .await
+                    .unwrap();
+                    assert!(matches!(
+                        reader.read(true).await,
+                        Err(Error::Protocol(message))
+                            if message.contains("InvalidOperation")
+                                && message.contains(TUI_REFRESH_INTERFACE)
+                    ));
+                    assert_eq!(reader.snapshot().await.unwrap().sequence, 17);
+                    reader.close().await.unwrap();
+                    if let Some(unrelated) = unrelated {
+                        unrelated.retire().await.unwrap();
+                    }
+                }
+
+                coordinator.retire().await.unwrap();
+                parent.close().await.unwrap();
+                application.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn worker_snapshot_decodes_off_ui_and_pending_read_keeps_ui_running()
     {
-        use composition_compat::ComponentValue;
-        use magumu_session_api::control::CoordinatorService;
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -736,14 +887,11 @@ mod tests {
                     .unwrap();
                 let scope =
                     application.scope("snapshot.test", vec![]).await.unwrap();
-                let reader = Rc::new(WorkerSnapshotReader {
-                    scope: scope.clone(),
-                    dispatcher: domain.dispatcher(),
-                    reading: Default::default(),
-                    handle: application.execution_handle().unwrap(),
-                    session: Default::default(),
-                    closed: Default::default(),
-                });
+                let reader = Rc::new(
+                    WorkerSnapshotReader::mount(&application, &scope.context())
+                        .await
+                        .unwrap(),
+                );
                 let observer = reader.clone();
                 let reading = tokio::task::spawn_local(async move {
                     observer.snapshot().await.map(|snapshot| snapshot.sequence)
@@ -787,6 +935,7 @@ mod tests {
                 ));
                 assert!(reader.session.lock().await.is_none());
                 service.retire().await.unwrap();
+                scope.close().await.unwrap();
                 application.shutdown().await.unwrap();
             })
             .await;
@@ -817,7 +966,6 @@ mod tests {
                 ),
             ]),
         };
-        use composition_compat::ComponentValue;
         previous.interface.major = 2;
         previous.methods.get_mut("command").unwrap().arguments =
             vec![Command::shape(&mut previous.types)];
