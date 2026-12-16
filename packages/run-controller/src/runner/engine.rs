@@ -14,6 +14,9 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+#[path = "cold_projection.rs"]
+pub(super) mod cold_projection;
+
 fn next_context_revision(revision: u64) -> Result<u64> {
     revision
         .checked_add(1)
@@ -126,6 +129,18 @@ pub(crate) enum WorkerEvent {
         run: Id,
         request: crate::request_control::Identity,
         error: Error,
+    },
+    /// Recheck a measured cold view without publishing a context candidate.
+    CheckColdProjection {
+        run: Id,
+        lease: u64,
+        cover: Box<OwnedSourceCover>,
+        binding_revision: u64,
+        policy_revision: u64,
+        tools: Vec<ToolSpec>,
+        selection: crate::capability::Selection,
+        catalog: Vec<ToolSpec>,
+        reply: oneshot::Sender<Result<()>>,
     },
     ContextBuilt {
         catalog: Vec<ToolSpec>,
@@ -282,6 +297,8 @@ pub(crate) struct FrozenSummaryView {
     /// 冻结时的原文总量。
     pub(super) absolute_total: usize,
     pub(super) rejected_projection_bytes: Option<usize>,
+    pub(super) cold_projection: Option<Box<OwnedSourceCover>>,
+    historian_generation: u64,
 }
 
 impl Prepared {
@@ -290,7 +307,10 @@ impl Prepared {
             session: self.session_id()?,
             lease,
             revision: self.context_revision()?,
-            historian_generation: self.recovery()?.historian_generation,
+            historian_generation: match self.cold_view() {
+                Some((view, _)) => view.historian_generation,
+                None => self.recovery()?.historian_generation,
+            },
             binding_revision: self.binding_revision,
             policy_revision: self.policy_revision,
         })
@@ -322,7 +342,17 @@ impl Prepared {
             )),
         }
     }
+    pub(super) fn cold_view(
+        &self,
+    ) -> Option<(&FrozenSummaryView, &OwnedSourceCover)> {
+        let view = self.frozen.as_ref()?;
+        Some((view, view.cold_projection.as_deref()?))
+    }
+
     pub(super) fn session_id(&self) -> Result<Id> {
+        if let Some((_, cover)) = self.cold_view() {
+            return Ok(cover.session);
+        }
         match (&self.session, &self.window) {
             (Some(session), None) => Ok(session.id),
             (None, Some(window)) => Ok(window.session),
@@ -332,6 +362,9 @@ impl Prepared {
         }
     }
     pub(super) fn context_revision(&self) -> Result<u64> {
+        if let Some((_, cover)) = self.cold_view() {
+            return Ok(cover.context_revision);
+        }
         match (&self.session, &self.window) {
             (Some(session), None) => Ok(session.context_revision),
             (None, Some(window)) => Ok(window.context_revision),
@@ -806,6 +839,73 @@ impl Engine {
                     return;
                 }
                 self.worker_context_built(*event);
+            }
+            WorkerEvent::CheckColdProjection {
+                run,
+                lease,
+                cover,
+                binding_revision,
+                policy_revision,
+                tools,
+                selection,
+                catalog,
+                reply,
+            } => {
+                let result = (|| {
+                    if let Some(error) = &self.storage_error {
+                        return Err(error.clone());
+                    }
+                    self.prepare_context_built(
+                        run,
+                        policy_revision,
+                        &tools,
+                        &selection,
+                    )?;
+                    if self.snapshot.runs[&run].lease != lease
+                        || self.controls[&run].stop.is_cancelled()
+                    {
+                        return Err(Error::Cancelled);
+                    }
+                    let agent = self.verify_context_tools(
+                        run, catalog, &tools, &selection,
+                    )?;
+                    let session = self.verify_context_session(
+                        run,
+                        &agent,
+                        cover.context_revision,
+                        binding_revision,
+                        cover.epoch,
+                    )?;
+                    let source = self.session_of(session)?;
+                    if source.id != cover.session
+                        || source.recovery.revision != cover.recovery_revision
+                        || !cold_projection::eligible(source)
+                        || self.confirmed_source_heads.get(&session)
+                            != Some(&cover.end)
+                        || !self
+                            .all_collaboration_sources_visible(agent.id, source)
+                    {
+                        return Err(Error::Recovery(
+                            RecoveryError::SourceChanged,
+                        ));
+                    }
+                    verify_prepared_publication(
+                        source,
+                        &SourceWindowPublication {
+                            session,
+                            context_revision: cover.context_revision,
+                            recovery_revision: cover.recovery_revision,
+                            epoch: cover.epoch,
+                            absolute_total: cover.end,
+                            covers: vec![*cover],
+                            sources: Vec::new(),
+                            view: None,
+                            entities: Vec::new(),
+                        },
+                        true,
+                    )
+                })();
+                let _ = reply.send(result);
             }
             WorkerEvent::ContextBuilt { .. } => {
                 self.worker_context_built(event)
@@ -1691,10 +1791,9 @@ impl Engine {
         }
         if self.stopping
             || self.client.application().cancellation().is_cancelled()
-            || self
-                .controls
-                .get(&run)
-                .is_none_or(|c| c.cancel.is_cancelled())
+            || self.controls.get(&run).is_none_or(|c| {
+                c.cancel.is_cancelled() || c.stop.is_cancelled()
+            })
         {
             return Err(Error::Cancelled);
         }
@@ -1992,6 +2091,23 @@ impl Engine {
         // A valid replay window does not trigger automatic compression.
         // Plan the closed range only on the rebuild path that can use it.
         let frozen = if durable && (window.is_none() || cold_fold.is_some()) {
+            let rejected_projection_bytes = if window.is_none() {
+                let limit =
+                    self.client.application().compute().max_payload_bytes();
+                cold_fold::oversized_dense_projection(source, limit)
+            } else {
+                None
+            };
+            let cold_projection = if rejected_projection_bytes.is_some()
+                && cold_projection::eligible(source)
+                && self.confirmed_source_heads.get(&session_id)
+                    == Some(&source.messages.len())
+                && all_visible()
+            {
+                cold_fold::complete_cover(source)?.map(Box::new)
+            } else {
+                None
+            };
             let (range, final_interrupted) =
                 magumu_context::compression_range_with_boundary(
                     source,
@@ -2007,13 +2123,9 @@ impl Engine {
                 range,
                 final_interrupted,
                 absolute_total: source.messages.len(),
-                rejected_projection_bytes: if window.is_none() {
-                    let limit =
-                        self.client.application().compute().max_payload_bytes();
-                    cold_fold::oversized_dense_projection(source, limit)
-                } else {
-                    None
-                },
+                rejected_projection_bytes,
+                cold_projection,
+                historian_generation: source.recovery.historian_generation,
             })
         } else {
             None

@@ -10,8 +10,9 @@ use crate::coordinator::Input;
 use crate::*;
 use projection_input::PreparedProjection;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 #[path = "worker_projection.rs"]
 pub(in crate::runner) mod projection_input;
 
@@ -146,9 +147,11 @@ impl Worker {
         &self,
         prepared: &Prepared,
     ) -> Result<crate::network_audit::Correlation> {
-        let mut source = crate::network_audit::Correlation::project(
-            &prepared.recovery()?.project.id,
-        );
+        let project = match prepared.cold_view() {
+            Some((view, _)) => &view.project,
+            None => &prepared.recovery()?.project.id,
+        };
+        let mut source = crate::network_audit::Correlation::project(project);
         source.agent = Some(self.agent.id);
         source.task = matches!(self.subject, ExecutionSubject::Task(_))
             .then_some(self.task);
@@ -207,6 +210,9 @@ impl Worker {
         let prepared = rx.await.map_err(|_| Error::Interrupted)??;
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
+        }
+        if prepared.cold_view().is_some() {
+            return self.prepare_cold_projection(prepared).await;
         }
         let (mut prepared, input) = projection_input::prepare(
             self.client.application().compute(),
@@ -322,6 +328,87 @@ impl Worker {
             .await?;
         Ok(prepared)
     }
+    async fn prepare_cold_projection(
+        &self,
+        mut prepared: Prepared,
+    ) -> Result<Prepared> {
+        use super::engine::cold_projection::{
+            Decision, Probe, payload_too_large,
+        };
+
+        let application = self.client.application();
+        let (view, cover) =
+            prepared.cold_view().ok_or_else(payload_too_large)?;
+        let cancel = self.cancel.child_token();
+        let probe = Probe {
+            application: &application,
+            agent: self.agent.id,
+            cover,
+            prepared: &prepared,
+            cancel: &cancel,
+        };
+        let decision = self.drain_on_stop(probe.measure(), &cancel).await?;
+        let Decision::RequiresFinalFold { tokens, budget } = decision else {
+            return Err(payload_too_large());
+        };
+        let tokens = usize::try_from(tokens).unwrap_or(usize::MAX);
+        let compress = !view.range.is_empty()
+            && crate::components::automatic_compression::should_compress(
+                &application,
+                self.compression_context.as_ref(),
+                tokens,
+                budget,
+                true,
+            )
+            .await?;
+        if !compress {
+            return Err(if tokens > budget {
+                Error::ContextBudgetExceeded
+            } else {
+                payload_too_large()
+            });
+        }
+        crate::capability::service::snapshot(&application).await?;
+        let catalog =
+            crate::components::catalog::snapshot(&application).await?;
+        let (reply, confirmed) = oneshot::channel();
+        self.send(WorkerEvent::CheckColdProjection {
+            run: self.run,
+            lease: self.lease,
+            cover: Box::new(cover.clone()),
+            binding_revision: prepared.binding_revision,
+            policy_revision: prepared.policy_revision,
+            tools: prepared.request.tools.clone(),
+            selection: prepared.selection.clone(),
+            catalog,
+            reply,
+        })
+        .await?;
+        confirmed.await.map_err(|_| Error::Interrupted)??;
+        // The probe only measured input. Generation requires a new preparation
+        // after the summary is confirmed, including when compression fails.
+        prepared.over_budget = true;
+        prepared.compress = true;
+        Ok(prepared)
+    }
+
+    async fn drain_on_stop<T>(
+        &self,
+        work: impl Future<Output = Result<T>>,
+        cancel: &CancellationToken,
+    ) -> Result<T> {
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = self.stop.cancelled() => {
+                cancel.cancel();
+                let _ = work.await;
+                Err(Error::Cancelled)
+            }
+            result = &mut work => result,
+        }
+    }
+
     pub async fn execute(self) {
         let client = self.client.clone();
         let run = self.run;
@@ -557,7 +644,10 @@ impl Worker {
         .await?;
         let compression_cancel = self.cancel.child_token();
         let summary = self
-            .compress_routed(&prepared, compression_cancel.clone())
+            .drain_on_stop(
+                self.compress_routed(&prepared, compression_cancel.clone()),
+                &compression_cancel,
+            )
             .await;
         let summary = match summary {
             Ok(summary) => summary,
@@ -621,8 +711,9 @@ impl Worker {
         let mut prepared = prepared;
         let model = std::mem::take(&mut prepared.model_name);
         // Release the old projection before acquiring the new context.
+        let thinking = prepared.request.thinking.clone();
         drop(prepared);
-        let next = self.prepare_model(Some(&model)).await?;
+        let next = self.prepare_frozen_model(&model, thinking).await?;
         if next.over_budget {
             return Err(Error::ContextBudgetExceeded);
         }
@@ -633,18 +724,18 @@ impl Worker {
         prepared: &Prepared,
         summary: &Summary,
     ) -> Result<SummaryCandidateInput> {
-        let Some(window) = prepared
-            .window
-            .as_ref()
-            .filter(|_| prepared.cold_fold.is_some())
-        else {
-            return prepared.full_summary_candidate(summary);
+        let previous_epoch = match prepared.cold_view() {
+            Some((_, cover)) => cover.epoch,
+            None => match prepared.window.as_ref() {
+                Some(window) if prepared.cold_fold.is_some() => window.epoch,
+                _ => return prepared.full_summary_candidate(summary),
+            },
         };
         let (reply, confirmed) = oneshot::channel();
         self.send(WorkerEvent::SummaryCandidateBase {
             run: self.run,
             binding: prepared.summary_binding(self.lease)?,
-            previous_epoch: window.epoch,
+            previous_epoch,
             summary: Box::new(summary.clone()),
             reply,
         })

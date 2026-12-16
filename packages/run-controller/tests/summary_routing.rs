@@ -1,6 +1,8 @@
 //! 本地HTTP验收独立摘要路由、有限回退和原文持久化。
 #[path = "support/budget_fixture.rs"]
 mod budget_fixture;
+#[path = "summary_routing/cold.rs"]
+mod cold;
 
 use magumu_context::ProjectIdentityExt;
 use magumu_run_controller::runtime_prompt::RuntimePromptExt;
@@ -38,14 +40,26 @@ async fn request(socket: &mut tokio::net::TcpStream) -> Value {
 }
 
 async fn response(socket: &mut tokio::net::TcpStream, status: u16) {
+    response_with_usage(socket, status, Some(90)).await;
+}
+
+async fn response_with_usage(
+    socket: &mut tokio::net::TcpStream,
+    status: u16,
+    prompt_tokens: Option<usize>,
+) {
     let body = if status == 200 {
-        let frame = json!({
+        let mut frame = json!({
             "choices": [{
                 "delta": {"content": "ROUTED_RESULT"},
                 "finish_reason": "stop"
-            }],
-            "usage": {"prompt_tokens": 90, "completion_tokens": 10}
+            }]
         });
+        if let Some(prompt_tokens) = prompt_tokens {
+            frame["usage"] = json!({
+                "prompt_tokens": prompt_tokens, "completion_tokens": 10
+            });
+        }
         format!("data: {frame}\n\ndata: [DONE]\n\n")
     } else {
         json!({"error": {"message": "SUMMARY_ORIGINAL_ERROR"}}).to_string()
@@ -114,11 +128,7 @@ fn in_budget_history(
     budget_fixture::runtime_history(config, root, model, &[], runtime, 7)
 }
 
-async fn boot(
-    root: &std::path::Path,
-    url: &str,
-    automatic: bool,
-) -> (Client, Vec<Message>, std::path::PathBuf, Application) {
+fn routing_config(url: &str, automatic: bool) -> AgentSettings {
     let mut config = AgentSettings::demo();
     config
         .automatic_compression
@@ -174,6 +184,15 @@ async fn boot(
         }))
         .unwrap(),
     ];
+    config
+}
+
+async fn boot(
+    root: &std::path::Path,
+    url: &str,
+    automatic: bool,
+) -> (Client, Vec<Message>, std::path::PathBuf, Application) {
+    let config = routing_config(url, automatic);
     let (app, models) = managed_models(&config.providers).await;
     let history =
         in_budget_history(&config, root, models["p/foreground"].as_ref());

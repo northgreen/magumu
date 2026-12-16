@@ -34,6 +34,28 @@ impl HistorySummarySource {
             interrupted_end,
         }))
     }
+    /// Read one exact source and charge the serialized body before loading it.
+    pub(in crate::runner) async fn projection_message(
+        &self,
+        ordinal: usize,
+        max_bytes: usize,
+        cancel: &CancellationToken,
+    ) -> Result<(SourceEntry, Message)> {
+        check_cancel(cancel)?;
+        let entry = metadata_at(&*self.0, ordinal, cancel).await?;
+        let mut bytes = 2;
+        let request = SummaryGroupRequest {
+            start: ordinal,
+            end: ordinal.checked_add(1).ok_or(RecoveryError::SourceChanged)?,
+            max_bytes,
+        };
+        let member =
+            size_member(&*self.0, entry, &mut bytes, request, cancel).await?;
+        let message = read_message(&*self.0, &member, cancel).await?;
+        member.check_identity(&message)?;
+        check_cancel(cancel)?;
+        Ok((member.entry.source, message))
+    }
 }
 
 impl FrozenSummarySource for HistorySummarySource {
@@ -311,6 +333,22 @@ impl Member {
         message: &Message,
         owner: Option<&Message>,
     ) -> Result<()> {
+        self.check_identity(message)?;
+        let reference = &self.entry.source.reference;
+        if let Some(anchor) = &reference.call {
+            let id = owner
+                .and_then(|message| message.calls.get(anchor.slot))
+                .map(|call| call.id.as_str());
+            if id != Some(anchor.provider_id.as_str()) {
+                return Err(RecoveryError::SourceChanged.into());
+            }
+        } else if !unique_calls(message) {
+            return Err(RecoveryError::InvalidSummary.into());
+        }
+        Ok(())
+    }
+
+    fn check_identity(&self, message: &Message) -> Result<()> {
         let head = &self.entry.head;
         let reference = &self.entry.source.reference;
         if message.role != head.role
@@ -321,16 +359,6 @@ impl Member {
                 != reference.digest
         {
             return Err(RecoveryError::SourceChanged.into());
-        }
-        if let Some(anchor) = &reference.call {
-            let id = owner
-                .and_then(|message| message.calls.get(anchor.slot))
-                .map(|call| call.id.as_str());
-            if id != Some(anchor.provider_id.as_str()) {
-                return Err(RecoveryError::SourceChanged.into());
-            }
-        } else if !unique_calls(message) {
-            return Err(RecoveryError::InvalidSummary.into());
         }
         Ok(())
     }
