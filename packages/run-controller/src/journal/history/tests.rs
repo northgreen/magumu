@@ -940,9 +940,14 @@ fn reverse_content_keeps_offsets_and_graphemes_after_legacy_upgrade() {
         .append("reverse", &source(0), 0, 1, &Message::text("user", &text))
         .unwrap();
     let view = history.freeze(&receipt).unwrap();
-    history.connection.execute_batch(
-        "ALTER TABLE chunks DROP COLUMN byte_offset; PRAGMA user_version=1;",
-    ).unwrap();
+    history
+        .connection
+        .execute_batch(
+            "ALTER TABLE chunks DROP COLUMN byte_offset;
+         ALTER TABLE messages DROP COLUMN structure;
+         PRAGMA user_version=1;",
+        )
+        .unwrap();
     drop(history);
 
     let history = store(&path);
@@ -1009,6 +1014,7 @@ fn message_size_backfills_version_two_and_rejects_invalid_tail() {
         .connection
         .execute_batch(
             "UPDATE chunks SET byte_offset=0 WHERE field=0;
+          ALTER TABLE messages DROP COLUMN structure;
          PRAGMA user_version=2;",
         )
         .unwrap();

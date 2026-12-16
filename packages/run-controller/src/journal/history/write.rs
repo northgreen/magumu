@@ -63,7 +63,9 @@ impl HistoryStore {
         )?;
         transaction
             .execute(
-                "INSERT INTO messages VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO messages
+                    (project,session,message,ordinal,version,created,source)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
                     source.project.id,
                     key(source.session),

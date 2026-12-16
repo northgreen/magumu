@@ -3,6 +3,8 @@ use super::*;
 use crate::{Id, Message, Session, Snapshot, SourceRef};
 use std::collections::BTreeMap;
 
+pub(in crate::journal) mod structure;
+
 /// 与实体检查点共用事务，只渲染尚未归档的原文。
 pub(in crate::journal) fn synchronize(
     connection: &Connection,
@@ -108,11 +110,6 @@ fn archive_new_sources(
             .messages
             .get(index)
             .ok_or(HistoryError::MissingSource)?;
-        if source.digest
-            != magumu_context::digest(std::slice::from_ref(message))
-        {
-            return Err(HistoryError::Conflict);
-        }
         let ordinal =
             u64::try_from(entry.ordinal).map_err(|_| HistoryError::Conflict)?;
         archive(
@@ -175,7 +172,11 @@ fn archive(
     chunk_bytes: usize,
     metadata_bytes: usize,
 ) -> HistoryResult<()> {
+    if source.digest != magumu_context::digest(std::slice::from_ref(message)) {
+        return Err(HistoryError::Conflict);
+    }
     let encoded = presentation::encode(source, message, metadata_bytes)?;
+    let structure = structure::encode(source, message, metadata_bytes)?;
     let receipt = register(connection, b"append", source, Some(message))?;
     chunks::bounded_json(
         &MessageMetadata {
@@ -193,7 +194,10 @@ fn archive(
     )?;
     connection
         .execute(
-            "INSERT INTO messages VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO messages
+                (project,session,message,ordinal,version,created,source,
+                 structure)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 source.project.id,
                 key(source.session),
@@ -201,7 +205,8 @@ fn archive(
                 key(ordinal),
                 key(1),
                 receipt.durable_waterline,
-                encoded
+                encoded,
+                structure,
             ],
         )
         .map_err(sql_error)?;

@@ -1,6 +1,7 @@
 use super::*;
 
-pub(in crate::journal) const VERSION: i64 = 3;
+pub(in crate::journal) const VERSION: i64 = 4;
+const ADD_STRUCTURE: &str = "ALTER TABLE messages ADD COLUMN structure BLOB";
 const ADD_OFFSETS: &str =
     "ALTER TABLE chunks ADD COLUMN byte_offset INTEGER NOT NULL DEFAULT 0";
 
@@ -48,7 +49,7 @@ pub(super) fn initialize(
         create(connection)?;
     }
     if version < VERSION {
-        upgrade_offsets(connection, version.max(1))?;
+        upgrade(connection, version.max(1))?;
     }
     connection
         .query_row(
@@ -95,6 +96,9 @@ pub(in crate::journal) fn validate_schema(
         .map_err(sql_error)?;
     if version >= 2 {
         expected.execute_batch(ADD_OFFSETS).map_err(sql_error)?;
+    }
+    if version >= 4 {
+        expected.execute_batch(ADD_STRUCTURE).map_err(sql_error)?;
     }
     validate_tables(
         connection,
@@ -282,12 +286,22 @@ fn index_columns(
         .map_err(sql_error)
 }
 
-fn upgrade_offsets(connection: &Connection, version: i64) -> HistoryResult<()> {
+fn upgrade(connection: &Connection, version: i64) -> HistoryResult<()> {
     let tx = rusqlite::Transaction::new_unchecked(
         connection,
         rusqlite::TransactionBehavior::Immediate,
     )
     .map_err(sql_error)?;
+    if version < 3 {
+        upgrade_offsets(&tx, version)?;
+    }
+    tx.execute_batch(ADD_STRUCTURE).map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", VERSION)
+        .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)
+}
+
+fn upgrade_offsets(tx: &Connection, version: i64) -> HistoryResult<()> {
     if version == 1 {
         tx.execute_batch(ADD_OFFSETS).map_err(sql_error)?;
     }
@@ -307,9 +321,7 @@ fn upgrade_offsets(connection: &Connection, version: i64) -> HistoryResult<()> {
         [version == 1],
     )
     .map_err(sql_error)?;
-    tx.pragma_update(None, "user_version", VERSION)
-        .map_err(sql_error)?;
-    tx.commit().map_err(sql_error)
+    Ok(())
 }
 
 fn create(connection: &Connection) -> HistoryResult<()> {
