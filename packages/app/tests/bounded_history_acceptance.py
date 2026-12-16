@@ -2,7 +2,7 @@
 """Linux PTY probe for §4.2; emit JSONL observations from synthetic journals."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from copy import deepcopy
 import json
 import math
@@ -14,6 +14,9 @@ from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 import time
+from http.server import BaseHTTPRequestHandler
+from typing import cast
+from uuid import uuid4
 
 from journal_snapshot import read_snapshot
 from performance_ui_capture import Capture, verify_frozen_binary
@@ -27,6 +30,44 @@ COLD_PROJECT = "bounded-history-cold"
 PROMPT = "PERF_idle_bounded_history"
 TAIL = "DONE_" + PROMPT
 MODEL = "local/test"
+
+
+class HistoryFixture(Fixture):
+    def __init__(self, destination):
+        super().__init__(destination)
+        fixture = self
+        handler_class = cast(
+            type[BaseHTTPRequestHandler], self.server.RequestHandlerClass
+        )
+
+        class Handler(handler_class):
+            def send_error(self, code, message=None, explain=None):
+                fixture.event(phase="rejected", status=code)
+                super().send_error(code, message, explain)
+
+        self.server.RequestHandlerClass = Handler
+
+    def requests_since(self, offset, process):
+        with self.lock:
+            events = self.events[offset:]
+        rejected = [event["status"] for event in events if event["phase"] == "rejected"]
+        if rejected:
+            raise RuntimeError(
+                f"{process}: loopback rejected requests with HTTP {rejected}"
+            )
+        return [event["token"] for event in events if event["phase"] == "request"]
+
+    @contextmanager
+    def expect_requests(self, process, *expected):
+        with self.lock:
+            offset = len(self.events)
+        yield offset
+        accepted = self.requests_since(offset, process)
+        if accepted != list(expected):
+            raise RuntimeError(
+                f"{process}: expected {len(expected)} accepted requests {expected!r}, "
+                f"got {len(accepted)} {accepted!r}"
+            )
 
 
 class HistoryCapture(Capture):
@@ -197,6 +238,81 @@ def wait_for_tail(terminal):
     )
 
 
+def source_fingerprints(database):
+    with closing(
+        sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+    ) as connection:
+        rows = connection.execute(
+            "SELECT m.project, m.session, m.message, m.ordinal, m.version, "
+            "m.source, c.fingerprint, t.version "
+            "FROM messages m JOIN commits c ON c.seq=m.created "
+            "LEFT JOIN tombstones t USING (project, session, message)"
+        )
+        return {row[:3]: row[3:] for row in rows}
+
+
+def verify_source_fingerprints(database, expected):
+    actual = source_fingerprints(database)
+    for identity, fingerprint in expected.items():
+        if actual.get(identity) != fingerprint:
+            project, session, message = identity
+            raise ValueError(
+                f"persisted source fingerprint changed for {project}/"
+                f"{int.from_bytes(session, 'big')}/{int.from_bytes(message, 'big')}"
+            )
+    return len(expected)
+
+
+def generate_after_restore(terminal, fixture, offset, label, prompt):
+    wait_for_tail(terminal)
+    reply = "DONE_" + prompt
+    if reply in terminal.visible() or fixture.requests_since(offset, label):
+        raise RuntimeError(
+            f"{label}: generation started before fresh prompt submission"
+        )
+    start = time.monotonic_ns()
+    terminal.submit(prompt)
+
+    def finished():
+        accepted = fixture.requests_since(offset, label)
+        if accepted and accepted != [prompt]:
+            raise RuntimeError(f"{label}: unexpected accepted requests {accepted!r}")
+        return (
+            accepted == [prompt]
+            and fixture.has(prompt, "done")
+            and reply in terminal.visible()
+            and terminal.editor_ready()
+        )
+
+    end = terminal.until(finished, f"{label}: fresh loopback reply {reply}", 120)
+    return dict(prompt=prompt, reply=reply, reply_visible_ms=(end - start) / 1e6)
+
+
+def generation_sample(binary, fixture, root, config, database, size_mib):
+    label = f"{size_mib} MiB generate-after-restore"
+    prompt = f"PERF_idle_restore_{size_mib}_{uuid4().hex}"
+    expected = source_fingerprints(database)
+    print(f"Waiting for {label} loopback reply…", file=sys.stderr, flush=True)
+    with fixture.expect_requests(label, prompt) as offset:
+        datum = run_sample(
+            binary,
+            root,
+            config,
+            database,
+            lambda terminal: generate_after_restore(
+                terminal, fixture, offset, label, prompt
+            ),
+            after_exit=lambda journal: verify_source_fingerprints(journal, expected),
+        )
+    emit(
+        event="generation",
+        size_mib=size_mib,
+        accepted_requests=1,
+        clean_process_exit=True,
+        **datum,
+    )
+
+
 def verify_tail_links(connection, owner, tail):
     rows = connection.execute(
         "SELECT k, run FROM entity_message_runs WHERE owner=? AND k>=? ORDER BY k",
@@ -350,18 +466,23 @@ def emit(**data):
     print(encode(data), flush=True)
 
 
-def run_sample(binary, root, config, database, operation):
+def run_sample(binary, root, config, database, operation, *, after_exit=None):
     terminal = HistoryCapture(binary, root, config, seed=database)
     try:
-        return operation(terminal)
-    except Exception:
-        print(terminal.visible(), file=sys.stderr)
-        raise
-    finally:
         try:
-            require_clean_exit(terminal.finish())
+            datum = operation(terminal)
+        except Exception:
+            print(terminal.visible(), file=sys.stderr)
+            raise
         finally:
-            shutil.rmtree(root)
+            require_clean_exit(terminal.finish())
+        if after_exit is not None:
+            datum["preserved_sources"] = after_exit(
+                terminal.journal.with_suffix(".sqlite")
+            )
+        return datum
+    finally:
+        shutil.rmtree(root)
 
 
 def interaction(terminal, size_mib, count):
@@ -378,14 +499,16 @@ def measure_size(args, fixture, root, scenario, snapshot, size_mib):
     mode = "referenced" if args.referenced else "cold"
     print(f"Preparing {size_mib} MiB {mode} archive…", file=sys.stderr, flush=True)
     config = fixture.config()
-    database, archive = prepare_database(
-        args.binary, config, root, scenario, snapshot, size_mib, args.referenced
-    )
+    with fixture.expect_requests(f"{size_mib} MiB seed import"):
+        database, archive = prepare_database(
+            args.binary, config, root, scenario, snapshot, size_mib, args.referenced
+        )
     emit(event="archive", size_mib=size_mib, **archive)
     warmups, runs, echoes = (0, 1, 5) if args.quick else (2, 8, 30)
     measured = []
     for index in range(warmups + runs):
-        datum = run_sample(args.binary, root, config, database, startup_observation)
+        with fixture.expect_requests(f"{size_mib} MiB startup {index}"):
+            datum = run_sample(args.binary, root, config, database, startup_observation)
         emit(
             event="startup",
             size_mib=size_mib,
@@ -395,13 +518,14 @@ def measure_size(args, fixture, root, scenario, snapshot, size_mib):
         )
         if index >= warmups:
             measured.append(datum["retained_bytes"]["Rss"])
-    p95 = run_sample(
-        args.binary,
-        root,
-        config,
-        database,
-        lambda terminal: interaction(terminal, size_mib, echoes),
-    )
+    with fixture.expect_requests(f"{size_mib} MiB idle echo"):
+        p95 = run_sample(
+            args.binary,
+            root,
+            config,
+            database,
+            lambda terminal: interaction(terminal, size_mib, echoes),
+        )
     emit(
         event="summary",
         size_mib=size_mib,
@@ -419,6 +543,8 @@ def measure_size(args, fixture, root, scenario, snapshot, size_mib):
         clean_process_exits=True,
         bounded_runtime="unverified",
     )
+    if args.generate_after_restore:
+        generation_sample(args.binary, fixture, root, config, database, size_mib)
     return p95 <= 50
 
 
@@ -440,6 +566,11 @@ def main():
         action="store_true",
         help="prepend history to the live Agent Session",
     )
+    parser.add_argument(
+        "--generate-after-restore",
+        action="store_true",
+        help="check a fresh loopback reply in a separate launch at each selected size",
+    )
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("Linux /proc is required")
@@ -454,6 +585,7 @@ def main():
         sizes_mib=args.sizes,
         quick=args.quick,
         **({"history_mode": "referenced"} if args.referenced else {}),
+        **({"generate_after_restore": True} if args.generate_after_restore else {}),
         viewport=[120, 35],
         cpu_affinity=sorted(os.sched_getaffinity(0)),
         model_context_tokens=262144,
@@ -464,9 +596,10 @@ def main():
     try:
         with TemporaryDirectory(prefix="magumu-bounded-history-") as directory:
             root = Path(directory)
-            fixture = Fixture(root / "loopback.jsonl")
+            fixture = HistoryFixture(root / "loopback.jsonl")
             try:
-                snapshot = prepare_active(args.binary, fixture, root / "run")
+                with fixture.expect_requests("active seed", PROMPT):
+                    snapshot = prepare_active(args.binary, fixture, root / "run")
                 shutil.rmtree(root / "run")
                 outcomes = []
                 for size in args.sizes:
@@ -481,8 +614,6 @@ def main():
                                 size,
                             )
                         )
-                if sum(e.get("phase") == "request" for e in fixture.events) != 1:
-                    raise RuntimeError("expected only the seed's local model request")
                 if verify_frozen_binary(args.binary)["sha256"] != binary["sha256"]:
                     raise RuntimeError("frozen host changed during measurement")
                 return 0 if all(outcomes) else 1
