@@ -1,9 +1,13 @@
-use super::{Storage, bridge, read::execute_with_error};
-use crate::{Error, Id, Result, Session, journal::RunMetadata};
-use composition_compat::{
-    Contract, ExportObject, GuestContext, LocalExecutor, Object,
-    component_interface,
+use super::{
+    Storage, bridge,
+    read::{execute, execute_with_error},
 };
+use crate::{Error, Id, RequestRecord, Result, Session, journal::RunMetadata};
+use composition_compat::{
+    ComponentValue, Contract, ExportObject, GuestContext, LocalExecutor,
+    Object, component_interface,
+};
+use magumu_session_api::{entity_query::EntityView, history::HistoryResult};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},
@@ -100,7 +104,42 @@ pub(crate) async fn load_session(
     client.load(id).await.map_err(bridge)?
 }
 
-pub(crate) const EXPORT: &str = "app.journal_session_export/v1";
+pub(crate) const EXPORT: &str = "app.journal_session_export/v2";
+
+/// One address within a Run selected by the host export capture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ComponentValue)]
+#[component_value(name = "app.journal_run_payload_part", version = 1)]
+pub(crate) enum RunPayloadPart {
+    Prompt,
+    Request(usize),
+}
+
+/// Identity of the retained Run in the host capture and the confirmed root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ComponentValue)]
+#[component_value(name = "app.journal_run_payload_identity", version = 1)]
+pub(crate) struct RunPayloadIdentity {
+    pub(crate) run: Id,
+    pub(crate) agent: Id,
+    pub(crate) task: Id,
+    pub(crate) lease: u64,
+}
+
+/// One prompt or one request at its zero-based ordinal.
+#[derive(Debug, ComponentValue)]
+#[component_value(name = "app.journal_run_payload", version = 1)]
+pub(crate) enum RunPayload {
+    Prompt(String),
+    Request(usize, Box<RequestRecord>),
+}
+
+/// A verified payload and its root and Run bindings.
+#[derive(Debug, ComponentValue)]
+#[component_value(name = "app.journal_exact_run_payload", version = 1)]
+pub(crate) struct ExactRunPayload {
+    pub(crate) root: EntityView,
+    pub(crate) owner: RunPayloadIdentity,
+    pub(crate) payload: RunPayload,
+}
 
 struct SessionExport {
     owner: Arc<Mutex<Storage>>,
@@ -109,9 +148,22 @@ struct SessionExport {
 #[component_interface(
     namespace = "app",
     name = "journal_session_export",
-    version = 1
+    version = 2
 )]
 impl SessionExport {
+    /// Read one retained Run payload at the host's authorized capture root.
+    pub async fn run_payload(
+        &self,
+        view: EntityView,
+        expected: RunPayloadIdentity,
+        part: RunPayloadPart,
+    ) -> composition_compat::Result<HistoryResult<ExactRunPayload>> {
+        Ok(execute(self.owner.clone(), move |journal| {
+            journal.export_run_payload(view, expected, part)
+        })
+        .await)
+    }
+
     pub async fn retained_ids(
         &self,
     ) -> composition_compat::Result<Result<Vec<Id>>> {
@@ -177,6 +229,16 @@ impl RetainedSessions {
 
     pub(crate) async fn load(&self, id: Id) -> Result<Option<Session>> {
         self.0.load_retained(id).await.map_err(bridge)?
+    }
+
+    #[allow(dead_code, reason = "awaits coordinator Run residency wiring")]
+    pub(crate) async fn load_run_payload(
+        &self,
+        view: &EntityView,
+        expected: RunPayloadIdentity,
+        part: RunPayloadPart,
+    ) -> composition_compat::Result<HistoryResult<ExactRunPayload>> {
+        self.0.run_payload(view.clone(), expected, part).await
     }
 }
 

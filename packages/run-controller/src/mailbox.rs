@@ -168,6 +168,14 @@ pub(crate) fn recover_mail(snapshot: &mut Snapshot) {
 
 /// 启动时解析新交付记录的关联，避免缺失执行身份进入消费流程。
 pub(crate) fn validate_mail(snapshot: &Snapshot) -> Result<()> {
+    validate_mail_with_request_counts(snapshot, |_| None)
+}
+
+/// 冷 Run 的精确请求数优先；无计数时使用已载入的请求数。
+pub(crate) fn validate_mail_with_request_counts(
+    snapshot: &Snapshot,
+    cold_request_count: impl Fn(Id) -> Option<usize>,
+) -> Result<()> {
     for mail in &snapshot.mail {
         let valid = match mail.delivery {
             MailDelivery::RecipientDestroyed => {
@@ -179,10 +187,13 @@ pub(crate) fn validate_mail(snapshot: &Snapshot) -> Result<()> {
                 .execution(execution)
                 .is_some_and(|execution| execution.assigned == Some(mail.to)),
             MailDelivery::Delivered { run, request_index } => {
-                snapshot.runs.get(&run).is_some_and(|run| {
-                    run.agent == mail.to
-                        && request_index
-                            .is_none_or(|index| index < run.requests.len())
+                snapshot.runs.get(&run).is_some_and(|record| {
+                    record.agent == mail.to
+                        && request_index.is_none_or(|index| {
+                            index
+                                < cold_request_count(run)
+                                    .unwrap_or(record.requests.len())
+                        })
                 })
             }
         };
@@ -194,4 +205,101 @@ pub(crate) fn validate_mail(snapshot: &Snapshot) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUN: Id = 11;
+    const RECIPIENT: Id = 2;
+    const COUNT: usize = 3;
+
+    fn delivered_mail(request_index: Option<usize>) -> Snapshot {
+        let mut snapshot = Snapshot::default();
+        snapshot.runs.insert(
+            RUN,
+            Run {
+                id: RUN,
+                agent: RECIPIENT,
+                task: 3,
+                subject: ExecutionSubject::Task(3),
+                lease: 1,
+                state: RunState::Completed,
+                prompt: String::new(),
+                tools: vec![],
+                text: String::new(),
+                error: None,
+                steps: COUNT,
+                input_tokens: 0,
+                output_tokens: 0,
+                requests: vec![],
+            },
+        );
+        snapshot.mail.push(Mail {
+            id: 12,
+            from: 1,
+            to: RECIPIENT,
+            task: None,
+            reply_to: None,
+            text: "来信".into(),
+            delivery: MailDelivery::Delivered {
+                run: RUN,
+                request_index,
+            },
+        });
+        snapshot
+    }
+
+    fn cold_request_count(id: Id) -> Option<usize> {
+        (id == RUN).then_some(COUNT)
+    }
+
+    #[test]
+    fn delivered_mail_checks_the_exact_cold_request_bound() {
+        let last = delivered_mail(Some(COUNT - 1));
+        validate_mail_with_request_counts(&last, cold_request_count).unwrap();
+        assert!(matches!(validate_mail(&last), Err(Error::Configuration(_))));
+
+        let past_end = delivered_mail(Some(COUNT));
+        assert!(matches!(
+            validate_mail_with_request_counts(&past_end, cold_request_count),
+            Err(Error::Configuration(_))
+        ));
+    }
+
+    #[test]
+    fn delivered_mail_without_index_requires_only_the_matching_run() {
+        let snapshot = delivered_mail(None);
+        validate_mail(&snapshot).unwrap();
+        validate_mail_with_request_counts(&snapshot, |_| {
+            panic!("无请求下标的交付无需读取请求数")
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn cold_request_count_cannot_replace_run_or_recipient() {
+        for index in [Some(COUNT - 1), None] {
+            let mut snapshot = delivered_mail(index);
+            snapshot.mail[0].to = 4;
+            assert!(matches!(
+                validate_mail_with_request_counts(
+                    &snapshot,
+                    cold_request_count
+                ),
+                Err(Error::Configuration(_))
+            ));
+
+            snapshot.mail[0].to = RECIPIENT;
+            snapshot.runs.remove(&RUN);
+            assert!(matches!(
+                validate_mail_with_request_counts(
+                    &snapshot,
+                    cold_request_count
+                ),
+                Err(Error::Configuration(_))
+            ));
+        }
+    }
 }

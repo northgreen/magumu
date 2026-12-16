@@ -1,7 +1,12 @@
-use crate::components::journal::session_load::{EXPORT, RetainedSessions};
-use crate::{Error, Result, Snapshot};
+use crate::components::journal::session_load::{
+    EXPORT, ExactRunPayload, RetainedSessions, RunPayload, RunPayloadIdentity,
+    RunPayloadPart,
+};
+use crate::{Error, Id, Result, Snapshot};
 use composition_compat::GuestContext;
 use composition_host::LocalHost;
+use magumu_session_api::entity_query::EntityView;
+use std::collections::BTreeMap;
 use std::future::Future;
 
 pub(crate) async fn read(
@@ -60,3 +65,107 @@ fn bridge(error: composition_compat::Error) -> Error {
 
 #[cfg(test)]
 mod tests;
+
+/// Rebuild retained payloads on an owned compatibility export capture.
+/// `root` and `request_counts` travel with the Actor capture. For a live
+/// capture the confirmed root may be older than the capture itself.
+/// `read` is a private, authorized Journal reader. It must check retention,
+/// read from the requested root, and return the observed binding and identity.
+/// Reads are sequential and limited to one prompt and the captured ordinals
+/// per retained Run. The caller rechecks authorization before release.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "awaits managed export wiring")
+)]
+pub(crate) async fn hydrate_run_payloads(
+    mut snapshot: Snapshot,
+    root: &EntityView,
+    request_counts: &BTreeMap<Id, usize>,
+    mut read: impl AsyncFnMut(
+        &EntityView,
+        RunPayloadIdentity,
+        RunPayloadPart,
+    ) -> Result<ExactRunPayload>,
+) -> Result<Snapshot> {
+    if request_counts.is_empty() {
+        return Ok(snapshot);
+    }
+    check_run_capture(&snapshot, root, request_counts)?;
+    for (&id, &count) in request_counts {
+        let run = snapshot.runs.get_mut(&id).expect("validated Run header");
+        let owner = RunPayloadIdentity {
+            run: id,
+            agent: run.agent,
+            task: run.task,
+            lease: run.lease,
+        };
+        let prompt = read(root, owner, RunPayloadPart::Prompt).await?;
+        match prompt.check(root, owner)? {
+            RunPayload::Prompt(text) => run.prompt = text,
+            _ => return Err(wrong_payload()),
+        }
+        for ordinal in 0..count {
+            let request =
+                read(root, owner, RunPayloadPart::Request(ordinal)).await?;
+            match request.check(root, owner)? {
+                RunPayload::Request(found, record) if found == ordinal => {
+                    run.requests.push(*record);
+                }
+                _ => return Err(wrong_payload()),
+            }
+        }
+    }
+    Ok(snapshot)
+}
+
+fn check_run_capture(
+    snapshot: &Snapshot,
+    root: &EntityView,
+    counts: &BTreeMap<Id, usize>,
+) -> Result<()> {
+    use crate::RunState::*;
+    if root.sequence > snapshot.sequence || root.next_id > snapshot.next_id {
+        return Err(Error::InvalidTransition("冷 Run 根晚于导出快照".into()));
+    }
+    for &id in counts.keys() {
+        let Some(run) = snapshot.runs.get(&id) else {
+            return Err(Error::InvalidTransition(format!(
+                "冷 Run {id} 缺少头部"
+            )));
+        };
+        if run.id != id
+            || id >= root.next_id
+            || !matches!(
+                run.state,
+                Completed | Cancelled | Failed | Interrupted
+            )
+            || !run.prompt.is_empty()
+            || !run.requests.is_empty()
+        {
+            return Err(Error::InvalidTransition(format!(
+                "冷 Run {id} 头部与保留记录冲突"
+            )));
+        }
+    }
+    Ok(())
+}
+
+impl ExactRunPayload {
+    fn check(
+        self,
+        root: &EntityView,
+        owner: RunPayloadIdentity,
+    ) -> Result<RunPayload> {
+        if &self.root != root || self.owner != owner {
+            return Err(wrong_payload());
+        }
+        Ok(self.payload)
+    }
+}
+
+fn wrong_payload() -> Error {
+    Error::Protocol("冷 Run 导出返回的根或实体地址不匹配".into())
+}
+
+#[cfg(test)]
+mod run_payload_tests;

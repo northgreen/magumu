@@ -1,9 +1,22 @@
 //! 实体查询只转交稳定 Journal 中的版本化存储。
 use super::{Journal, entities::EntityJournal};
+use crate::components::journal::session_load::{
+    ExactRunPayload, RunPayloadIdentity, RunPayloadPart,
+};
 use magumu_session_api::entity_query::*;
 use magumu_session_api::history::{HistoryError, HistoryResult, PageBudget};
 
 impl Journal {
+    /// Read one exact Run payload through the host export service.
+    pub(crate) fn export_run_payload(
+        &self,
+        view: EntityView,
+        expected: RunPayloadIdentity,
+        part: RunPayloadPart,
+    ) -> HistoryResult<ExactRunPayload> {
+        self.entity_database()?
+            .export_run_payload(view, expected, part)
+    }
     /// 读取当前根活动页；旧根返回 Conflict，由调用者重取 view。
     pub(crate) fn active(
         &self,
