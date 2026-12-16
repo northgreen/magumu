@@ -108,7 +108,10 @@ async fn automatic_summary_rejects_every_stale_binding() {
             let (writer, mut writes) = mpsc::unbounded_channel();
             engine.writer = Some(writer);
             for (mutate, error) in cases {
-                let mut candidate = SummaryBinding { ..binding };
+                let mut candidate = SummaryBinding {
+                    model: binding.model.clone(),
+                    ..binding
+                };
                 mutate(&mut candidate);
                 let mut confirmed =
                     submit(&mut engine, candidate, summary.clone());

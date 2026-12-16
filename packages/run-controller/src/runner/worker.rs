@@ -22,6 +22,11 @@ pub(super) fn summary_candidate_projection(
     summary: &Summary,
 ) -> PreparedProjection {
     use crate::components::context::{Projection, WindowProjection};
+    let tools = magumu_tools_provider::object::project(&prepared.request.tools);
+    let mut system = prepared.system.clone();
+    if let Some(runtime) = system.runtime.as_mut() {
+        runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
+    }
     match candidate {
         SummaryCandidateInput::Window(window) => {
             let (work, fold) = *window;
@@ -30,12 +35,11 @@ pub(super) fn summary_candidate_projection(
                 workspace: prepared.workspace.clone(),
                 work,
                 cold_fold: Some(fold),
-                // Preflight measures the same original replay data as dense input.
-                replay_domain: None,
+                replay_domain: prepared.replay_domain.clone(),
                 builder: prepared.builder.clone(),
-                system: prepared.system.clone(),
+                system,
                 live: prepared.live.clone(),
-                tools: prepared.request.tools.clone(),
+                tools,
                 model: prepared.model_name.clone(),
             }))
         }
@@ -46,9 +50,9 @@ pub(super) fn summary_candidate_projection(
                 workspace: prepared.workspace.clone(),
                 session: *session,
                 builder: prepared.builder.clone(),
-                system: prepared.system.clone(),
+                system,
                 live: prepared.live.clone(),
-                tools: prepared.request.tools.clone(),
+                tools,
                 model: prepared.model_name.clone(),
             }))
         }

@@ -66,6 +66,7 @@ pub(super) fn freeze_candidate(
     session: &Session,
     candidate: &Summary,
     previous_epoch: u64,
+    replay_domain: Option<&str>,
 ) -> Result<Option<(OwnedSourceWindow, ColdFold)>> {
     let Some(mut cover) = complete_cover(session)? else {
         return Ok(None);
@@ -86,7 +87,24 @@ pub(super) fn freeze_candidate(
         summaries_count: summaries.len(),
         compartments_count: session.recovery.compartments.len(),
     };
+    // Select and fingerprint the originals first. Keep the raw preflight when
+    // final preparation cannot use this sparse fold for the selected domain.
+    let filter_domain = replay_domain.filter(|domain| {
+        !session.messages[candidate.start..candidate.end].iter().any(
+            |message| {
+                message.replay.as_ref().is_some_and(|r| r.domain != *domain)
+            },
+        ) && !has_ambiguous_tool_annotations(session, &selected)
+    });
     let mut window = freeze_selected_window(session, cover, selected, None);
+    if let Some(domain) = filter_domain {
+        for segment in &mut window.segments {
+            crate::model_selection::failover::discard_foreign_replay(
+                &mut segment.messages,
+                domain,
+            );
+        }
+    }
     window.epoch = previous_epoch;
     window.recovery.materialization_epoch = previous_epoch;
     window.recovery.tool_selection = session.recovery.tool_selection.clone();

@@ -223,7 +223,9 @@ pub(crate) enum WorkerEvent {
     },
 }
 /// 自动摘要发布时与 Actor 当前状态比对的准备凭据。
+#[derive(Clone)]
 pub(crate) struct SummaryBinding {
+    model: String,
     pub(super) session: Id,
     pub(super) lease: u64,
     pub(super) revision: u64,
@@ -304,6 +306,7 @@ pub(crate) struct FrozenSummaryView {
 impl Prepared {
     pub(super) fn summary_binding(&self, lease: u64) -> Result<SummaryBinding> {
         Ok(SummaryBinding {
+            model: self.model_name.clone(),
             session: self.session_id()?,
             lease,
             revision: self.context_revision()?,
@@ -327,6 +330,7 @@ impl Prepared {
                 session,
                 summary,
                 session.recovery.materialization_epoch,
+                self.replay_domain.as_deref(),
             )?
         {
             return Ok(SummaryCandidateInput::Window(Box::new(window)));
@@ -1846,11 +1850,17 @@ impl Engine {
                 return Err(Error::Conflict { expected, actual });
             }
         }
+        self.summary_model(run, agent.id, &binding.model)?;
+        let replay_domain = self.replay_domain(&binding.model);
         // Both inputs fold from the epoch before the request published a
         // baseline; preflight never publishes its temporary materialization.
         if self.all_collaboration_sources_visible(agent.id, session)
-            && let Some(window) =
-                cold_fold::freeze_candidate(session, summary, previous_epoch)?
+            && let Some(window) = cold_fold::freeze_candidate(
+                session,
+                summary,
+                previous_epoch,
+                replay_domain.as_deref(),
+            )?
         {
             return Ok(SummaryCandidateInput::Window(Box::new(window)));
         }
@@ -1902,9 +1912,16 @@ impl Engine {
         }) {
             return Err(Error::PermissionDenied("摘要来源当前不可见".into()));
         }
+        let model = self.summary_model(run, agent.id, &binding.model)?;
         let publication = SummaryPublication::stage(session, summary)
             .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-        self.check_summary_budget(agent, session, &publication)?;
+        self.check_summary_budget(
+            agent,
+            session,
+            &publication,
+            &binding.model,
+            model,
+        )?;
         let revision = next_context_revision(session.context_revision)?;
         let session = self
             .snapshot
@@ -1929,31 +1946,49 @@ impl Engine {
         Ok(())
     }
 
+    fn summary_model(
+        &self,
+        run: Id,
+        agent: Id,
+        alias: &str,
+    ) -> Result<&dyn Model> {
+        if !self.available_models.iter().any(|model| model == alias) {
+            return Err(Error::Unknown(alias.into()));
+        }
+        if matches!(self.snapshot.runs[&run].subject, ExecutionSubject::Task(_))
+        {
+            self.task_model_ready(agent, Some(alias))?;
+        }
+        self.models
+            .get(alias)
+            .map(|model| model.as_ref())
+            .ok_or_else(|| Error::Unknown(alias.into()))
+    }
+
     fn check_summary_budget(
         &self,
         agent: &Agent,
         session: &Session,
         publication: &SummaryPublication,
+        alias: &str,
+        model: &dyn Model,
     ) -> Result<()> {
         let role = self.role_of(&agent.role)?;
-        let model = self
-            .models
-            .get(&agent.model)
-            .ok_or_else(|| Error::Unknown(agent.model.clone()))?;
         let visible = self
             .tools
             .snapshot()
             .into_iter()
             .filter(|spec| self.role_allows(role, &spec.name, &spec.permission))
             .collect::<Vec<_>>();
+        let tools = magumu_tools_provider::object::project(&visible);
         let system = PromptInstructions::interactive(&role.system_prompt);
         let input = publication
-            .project(session, &system, "", &visible)
+            .project(session, &system, "", &tools)
             .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         input.build(
-            &self.builder(&agent.model),
-            &visible,
-            &SummaryBudgetModel(model.as_ref()),
+            &self.builder(alias),
+            &tools,
+            &SummaryBudgetModel(model),
         )?;
         Ok(())
     }
@@ -1983,6 +2018,21 @@ impl Engine {
             || (0..source.messages.len()).all(|ordinal| {
                 self.collaboration_source_allowed(agent, source.id, ordinal)
             })
+    }
+
+    fn replay_domain(&self, alias: &str) -> Option<String> {
+        self.config.providers.iter().find_map(|provider| {
+            let model = provider
+                .models
+                .iter()
+                .find(|model| provider.model_id(model) == alias)?;
+            Some(crate::model::replay_domain(
+                &provider.adapter,
+                &provider.name,
+                &provider.endpoint,
+                &model.model,
+            ))
+        })
     }
 
     fn prepare(
@@ -2041,18 +2091,7 @@ impl Engine {
         );
         let builder = self.builder(model_name);
         let source = self.session_of(a.session)?;
-        let replay_domain = self.config.providers.iter().find_map(|provider| {
-            let model = provider
-                .models
-                .iter()
-                .find(|model| provider.model_id(model) == model_name)?;
-            Some(crate::model::replay_domain(
-                &provider.adapter,
-                &provider.name,
-                &provider.endpoint,
-                &model.model,
-            ))
-        });
+        let replay_domain = self.replay_domain(model_name);
         let durable = self.durable_history
             && !self.snapshot.subagents.contains_key(&run)
             && !source.recovery.project.id.is_empty();
