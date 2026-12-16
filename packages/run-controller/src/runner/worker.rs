@@ -618,7 +618,11 @@ impl Worker {
             "压缩候选已提交"
         );
         self.resume_generation().await?;
-        let next = self.prepare_model(Some(&prepared.model_name)).await?;
+        let mut prepared = prepared;
+        let model = std::mem::take(&mut prepared.model_name);
+        // Release the old projection before acquiring the new context.
+        drop(prepared);
+        let next = self.prepare_model(Some(&model)).await?;
         if next.over_budget {
             return Err(Error::ContextBudgetExceeded);
         }
