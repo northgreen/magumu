@@ -15,7 +15,7 @@ mod tests;
 mod version;
 
 use super::history::HistoryStore;
-use crate::{Id, Result, Session, Snapshot};
+use crate::{Id, Result, Run, Session, Snapshot};
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::BTreeSet, path::Path};
 pub(super) use store::EntitySink;
@@ -65,6 +65,25 @@ impl EntityJournal {
             return Err(crate::Error::Unknown(format!("启动会话 {id}")));
         }
         Ok((Self { history }, snapshot, retained))
+    }
+
+    /// 恢复指定 Run 及完整会话，返回仍在磁盘上的其余 Run 成员键。
+    /// `selected` 必须包含当前根的活动及授权 pin Run。
+    #[allow(dead_code, reason = "selected Run startup awaits cold consumers")]
+    pub(super) fn open_for_selected_run_startup(
+        path: &Path,
+        selected: &BTreeSet<Id>,
+    ) -> Result<(Self, Snapshot, BTreeSet<Id>)> {
+        let history = schema::open_current(path)?;
+        let (snapshot, retained) =
+            fields::restore_selected_runs(&history.connection, selected)?;
+        Ok((Self { history }, snapshot, retained))
+    }
+
+    /// 在当前 owner 的一致读取事务中按成员键加载单个 Run。
+    #[allow(dead_code, reason = "cold Run loading awaits runtime consumers")]
+    pub(super) fn load_run(&self, id: Id) -> Result<Run> {
+        fields::load_run(self.connection(), id)
     }
 
     /// 在当前 owner 的连接上按会话成员键加载正文。

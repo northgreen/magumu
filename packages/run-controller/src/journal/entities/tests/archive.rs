@@ -14,7 +14,7 @@ fn state(text: &str) -> Snapshot {
     snapshot
 }
 
-fn archived_session(id: crate::Id, text: &str) -> Session {
+pub(super) fn archived_session(id: crate::Id, text: &str) -> Session {
     let mut session = Session {
         id,
         messages: vec![Message::text("user", text)],

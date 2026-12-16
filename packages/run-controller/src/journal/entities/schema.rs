@@ -360,7 +360,9 @@ fn initialize(connection: &Connection) -> Result<()> {
                 owner TEXT PRIMARY KEY, end_key TEXT NOT NULL) WITHOUT ROWID;
              CREATE TEMP TABLE retained_sessions(
                 owner TEXT PRIMARY KEY) WITHOUT ROWID;
-             CREATE TEMP VIEW unseen_entities AS
+              CREATE TEMP TABLE retained_runs(
+                 owner TEXT PRIMARY KEY) WITHOUT ROWID;
+              CREATE TEMP VIEW unseen_entities AS
                SELECT e.namespace,e.owner,e.k FROM main.entities e
                WHERE NOT EXISTS(
                  SELECT 1 FROM seen s WHERE s.namespace=e.namespace
@@ -375,7 +377,13 @@ fn initialize(connection: &Connection) -> Result<()> {
                      OR e.namespace GLOB 'session.*'
                      OR e.namespace GLOB 'recovery.*'
                      OR e.namespace GLOB 'materialized.*' THEN e.owner
-                 END);
+                  END)
+                AND NOT EXISTS (
+                  SELECT 1 FROM retained_runs r WHERE r.owner=CASE
+                    WHEN e.namespace='runs' AND e.owner='' THEN e.k
+                    WHEN e.namespace='run' OR e.namespace GLOB 'run.*'
+                      THEN e.owner
+                  END);
              CREATE TEMP TABLE entity_dirty(
                namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
                PRIMARY KEY(namespace,owner,k)) WITHOUT ROWID;

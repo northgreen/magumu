@@ -1,5 +1,7 @@
 //! append 与恢复共用显式的强类型 Snapshot 字段映射。
 mod nested;
+mod runs;
+pub(super) use runs::{load_run, restore_selected_runs};
 pub(super) mod startup;
 use super::{
     io,
@@ -106,7 +108,10 @@ pub(super) fn write_with_message_bases(
 }
 
 pub(super) fn restore(connection: &Connection) -> Result<Snapshot> {
-    restore_with(connection, restore_sessions)
+    restore_with(connection, |reader, snapshot| {
+        runs::restore_all(reader, snapshot)?;
+        restore_sessions(reader, snapshot)
+    })
 }
 
 pub(super) fn restore_startup(connection: &Connection) -> Result<Snapshot> {
@@ -130,6 +135,7 @@ pub(super) fn restore_startup_with_selection(
     let transaction = connection.unchecked_transaction().map_err(io)?;
     let mut retained = BTreeSet::new();
     let snapshot = restore_with(&transaction, |reader, snapshot| {
+        runs::restore_all(reader, snapshot)?;
         let selected = select(snapshot);
         retained =
             startup::restore_sessions(reader, snapshot, selected.as_ref())?;
@@ -141,7 +147,7 @@ pub(super) fn restore_startup_with_selection(
 
 fn restore_with(
     connection: &Connection,
-    restore_sessions: impl FnOnce(&Reader<'_>, &mut Snapshot) -> Result<()>,
+    restore_members: impl FnOnce(&Reader<'_>, &mut Snapshot) -> Result<()>,
 ) -> Result<Snapshot> {
     let head: Option<(Vec<u8>, Vec<u8>)> = connection
         .query_row(
@@ -185,14 +191,7 @@ fn restore_with(
         };
     }
     collaboration!(group);
-    reader.each("runs", "", |owner| {
-        snapshot.runs.insert(
-            serde_json::from_str(owner).map_err(io)?,
-            nested::read_run(&reader, owner)?,
-        );
-        Ok(())
-    })?;
-    restore_sessions(&reader, &mut snapshot)?;
+    restore_members(&reader, &mut snapshot)?;
     Ok(snapshot)
 }
 

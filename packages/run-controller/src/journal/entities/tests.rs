@@ -2,6 +2,7 @@
 mod archive;
 mod extra;
 mod fixtures;
+mod runs;
 mod schema;
 use super::*;
 use fixtures::{equivalent, fixture};

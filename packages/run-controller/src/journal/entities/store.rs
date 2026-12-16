@@ -26,6 +26,9 @@ impl<'a> Writer<'a> {
             .execute("DELETE FROM retained_sessions", [])
             .map_err(io)?;
         connection
+            .execute("DELETE FROM retained_runs", [])
+            .map_err(io)?;
+        connection
             .execute("DELETE FROM entity_dirty", [])
             .map_err(io)?;
         connection

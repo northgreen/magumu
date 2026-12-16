@@ -43,6 +43,26 @@ impl EntityJournal {
         message_bases: Option<&BTreeMap<Id, usize>>,
         retained_sessions: &BTreeSet<Id>,
     ) -> Result<()> {
+        self.commit_retaining_entities(
+            snapshot,
+            message_bases,
+            retained_sessions,
+            &BTreeSet::new(),
+        )
+    }
+
+    /// Commit a partial root, preserving these unloaded durable members.
+    /// `None` writes full message bodies. `Some` writes absolute message tails.
+    /// Retained Runs apply to this checkpoint only. Callers keep active and
+    /// authorization-pinned Runs loaded when computing the new root.
+    /// `run_sessions` remains an independently written root map.
+    pub(in crate::journal) fn commit_retaining_entities(
+        &mut self,
+        snapshot: &Snapshot,
+        message_bases: Option<&BTreeMap<Id, usize>>,
+        retained_sessions: &BTreeSet<Id>,
+        retained_runs: &BTreeSet<Id>,
+    ) -> Result<()> {
         let chunk_bytes = self.history.chunk_bytes;
         let metadata_bytes = self.history.metadata_bytes;
         let transaction = self.history.connection.transaction().map_err(io)?;
@@ -54,6 +74,14 @@ impl EntityJournal {
                 )));
             }
             writer.retain_session(*id)?;
+        }
+        for id in retained_runs {
+            if snapshot.runs.contains_key(id) {
+                return Err(io(format_args!(
+                    "Run {id} is both written and retained"
+                )));
+            }
+            writer.retain_run(*id)?;
         }
         fields::write_with_message_bases(&mut writer, snapshot, message_bases)?;
         match message_bases {
@@ -78,6 +106,22 @@ impl EntityJournal {
 }
 
 impl Writer<'_> {
+    fn retain_run(&self, id: Id) -> Result<()> {
+        let inserted = self
+            .connection
+            .execute(
+                "INSERT INTO retained_runs
+                 SELECT k FROM entities WHERE namespace='runs' AND owner=''
+                   AND k=?1",
+                [id.to_string()],
+            )
+            .map_err(io)?;
+        if inserted == 0 {
+            return Err(io(format_args!("retained Run {id} is not durable")));
+        }
+        Ok(())
+    }
+
     fn retain_session(&self, id: Id) -> Result<()> {
         let inserted = self
             .connection
