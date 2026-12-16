@@ -5,6 +5,7 @@
 use crate::coordinator::ActorClient as Client;
 use crate::coordinator::Engine;
 use crate::*;
+use magumu_context::{ContextModel, SummaryPublication};
 use magumu_session_api::source_work::{
     OwnedSourceCover, OwnedSourceSegment, OwnedSourceWindow,
     SourceWindowPublication,
@@ -13,10 +14,31 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+fn next_context_revision(revision: u64) -> Result<u64> {
+    revision
+        .checked_add(1)
+        .ok_or_else(|| Error::Protocol("上下文修订号已耗尽".into()))
+}
+
+struct SummaryBudgetModel<'a>(&'a dyn Model);
+
+impl ContextModel for SummaryBudgetModel<'_> {
+    fn input_tokens(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+    ) -> magumu_context::Result<usize> {
+        self.0
+            .input_tokens(messages, tools)
+            .map_err(|error| magumu_context::Failure::Host(Box::new(error)))
+    }
+}
+
 pub(crate) enum WorkerEvent {
     /// 有界投影先核对宿主读集，再进入既有原子提交流程。
     WindowContextBuilt {
         publication: SourceWindowPublication,
+        cold: bool,
         event: Box<WorkerEvent>,
     },
     RequestControl {
@@ -157,6 +179,13 @@ pub(crate) enum WorkerEvent {
     SummaryFailed {
         error: Error,
     },
+    SummaryCandidateBase {
+        run: Id,
+        binding: SummaryBinding,
+        previous_epoch: u64,
+        summary: Box<Summary>,
+        reply: oneshot::Sender<Result<SummaryCandidateInput>>,
+    },
     Compartments {
         session: Id,
         revision: u64,
@@ -186,6 +215,11 @@ pub(crate) struct SummaryBinding {
     pub(super) historian_generation: u64,
     pub(super) binding_revision: u64,
     pub(super) policy_revision: u64,
+}
+
+pub(crate) enum SummaryCandidateInput {
+    Window(Box<(OwnedSourceWindow, crate::components::context::ColdFold)>),
+    Full(Box<Session>),
 }
 
 pub(crate) struct Prepared {
@@ -223,6 +257,7 @@ pub(crate) struct Prepared {
     pub(super) session: Option<Session>,
     /// 有效缓存的真实来源工作集；与完整重建输入互斥。
     pub(super) window: Option<OwnedSourceWindow>,
+    pub(super) cold_fold: Option<crate::components::context::ColdFold>,
     /// 上下文构建器。
     pub(super) builder: ContextBuilder,
     /// 是否请求压缩。
@@ -238,10 +273,15 @@ pub(crate) struct Prepared {
 }
 /// 冷摘要绑定的冻结视图及原文总量。
 pub(crate) struct FrozenSummaryView {
-    /// 本次摘要读取的视图身份。
-    pub(super) view: magumu_session_api::history::FrozenView,
+    /// 冻结原文所属项目；打开持久视图时复核此身份。
+    pub(super) project: String,
+    /// 原文的连续闭合范围。
+    pub(super) range: std::ops::Range<usize>,
+    /// 末组的中断由规划时的同版历史确认。
+    pub(super) final_interrupted: bool,
     /// 冻结时的原文总量。
     pub(super) absolute_total: usize,
+    pub(super) rejected_projection_bytes: Option<usize>,
 }
 
 impl Prepared {
@@ -255,6 +295,25 @@ impl Prepared {
             policy_revision: self.policy_revision,
         })
     }
+    pub(super) fn full_summary_candidate(
+        &self,
+        summary: &Summary,
+    ) -> Result<SummaryCandidateInput> {
+        let session = self.full_session()?;
+        // A cached dense input may replay its baseline and publish an M1 delta.
+        if self.frozen.is_some()
+            && session.recovery.materialized.is_none()
+            && let Some(window) = cold_fold::freeze_candidate(
+                session,
+                summary,
+                session.recovery.materialization_epoch,
+            )?
+        {
+            return Ok(SummaryCandidateInput::Window(Box::new(window)));
+        }
+        Ok(SummaryCandidateInput::Full(Box::new(session.clone())))
+    }
+
     pub(super) fn full_session(&self) -> Result<&Session> {
         match (&self.session, &self.window) {
             (Some(session), None) => Ok(session),
@@ -293,11 +352,7 @@ impl Prepared {
 }
 
 fn window_fingerprint(value: &(impl serde::Serialize + ?Sized)) -> Result<u64> {
-    Ok(serde_json::to_vec(value)?
-        .into_iter()
-        .fold(0xcbf29ce484222325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        }))
+    Ok(magumu_context::json_fingerprint(value)?)
 }
 
 /// 仅宿主在不可变原文及已登记来源下签发；暂以目录扫描替代持久覆盖索引。
@@ -405,13 +460,26 @@ fn freeze_source_window(
     {
         return Ok(None);
     }
-    let ordinals: std::collections::BTreeSet<_> = cached
+    let ordinals = cached
         .entries
         .iter()
         .filter(|entry| entry.projected.is_none())
         .map(|entry| entry.ordinal)
-        .chain(cached.source_count..session.messages.len())
-        .collect();
+        .chain(cached.source_count..session.messages.len());
+    Ok(Some(freeze_selected_window(
+        session,
+        cover,
+        ordinals,
+        Some(cached),
+    )))
+}
+
+fn freeze_selected_window(
+    session: &Session,
+    cover: OwnedSourceCover,
+    ordinals: impl IntoIterator<Item = usize>,
+    cached: Option<&ContextMaterialization>,
+) -> OwnedSourceWindow {
     let mut ordinals = ordinals.into_iter().peekable();
     let mut segments = Vec::new();
     while let Some(start) = ordinals.next() {
@@ -465,7 +533,7 @@ fn freeze_source_window(
         // 摘要已冻结在 m0/m1，恢复源目录只登记本片段。
         ..RecoveryState::default()
     };
-    Ok(Some(OwnedSourceWindow {
+    OwnedSourceWindow {
         session: session.id,
         project: state.project.id.clone(),
         context_revision: session.context_revision,
@@ -475,16 +543,27 @@ fn freeze_source_window(
         segments,
         summaries: Vec::new(),
         recovery,
-        materialization: Some(cached.clone()),
+        materialization: cached.cloned(),
         valid_covers: vec![cover],
         view: None,
         entities: Vec::new(),
-    }))
+    }
 }
+
+#[path = "cold_fold.rs"]
+mod cold_fold;
 
 fn verify_window_publication(
     session: &Session,
     publication: &SourceWindowPublication,
+) -> Result<()> {
+    verify_prepared_publication(session, publication, false)
+}
+
+fn verify_prepared_publication(
+    session: &Session,
+    publication: &SourceWindowPublication,
+    cold: bool,
 ) -> Result<()> {
     if session.id != publication.session
         || session.context_revision != publication.context_revision
@@ -500,8 +579,12 @@ fn verify_window_publication(
     if publication.view.is_some() || !publication.entities.is_empty() {
         return Err(Error::Protocol("持久来源读集需要固定根核验".into()));
     }
-    let current = source_window_cover(session)?
-        .ok_or(Error::Recovery(RecoveryError::SourceChanged))?;
+    let current = if cold {
+        cold_fold::complete_cover(session)?
+    } else {
+        source_window_cover(session)?
+    }
+    .ok_or(Error::Recovery(RecoveryError::SourceChanged))?;
     let [cover] = publication.covers.as_slice() else {
         return Err(Error::Recovery(RecoveryError::SourceChanged));
     };
@@ -533,6 +616,7 @@ pub(crate) enum Authorization {
 }
 #[derive(Clone)]
 pub(crate) struct Worker {
+    pub compression_context: Option<composition_compat::GuestContext>,
     /// 执行租约版本。
     pub lease: u64,
     /// 执行主体：会话轮次、显式任务或内部子域。
@@ -698,10 +782,22 @@ impl Engine {
                 let result = self.admit_external_mail(run, lease);
                 self.confirm(reply, result);
             }
-            WorkerEvent::WindowContextBuilt { publication, event } => {
+            WorkerEvent::WindowContextBuilt {
+                publication,
+                cold,
+                event,
+            } => {
                 let result =
                     self.session_of(publication.session).and_then(|session| {
-                        verify_window_publication(session, &publication)
+                        if cold {
+                            verify_prepared_publication(
+                                session,
+                                &publication,
+                                true,
+                            )
+                        } else {
+                            verify_window_publication(session, &publication)
+                        }
                     });
                 if let Err(error) = result {
                     if let WorkerEvent::ContextBuilt { reply, .. } = *event {
@@ -726,7 +822,7 @@ impl Engine {
                 catalog,
                 reply,
             } => {
-                if matches!(spec.name.as_str(), "subagent" | "agent.create") {
+                if self.needs_tool_preparation(&spec.name, &call.arguments) {
                     self.deferred_workers.push(WorkerEvent::Authorize {
                         run,
                         spec,
@@ -755,6 +851,20 @@ impl Engine {
                 summary,
                 reply,
             } => self.worker_summary(run, binding, *summary, reply),
+            WorkerEvent::SummaryCandidateBase {
+                run,
+                binding,
+                previous_epoch,
+                summary,
+                reply,
+            } => {
+                let _ = reply.send(self.summary_candidate_base(
+                    run,
+                    &binding,
+                    previous_epoch,
+                    &summary,
+                ));
+            }
             WorkerEvent::SummaryFailed { error } => {
                 self.snapshot
                     .notices
@@ -899,8 +1009,11 @@ impl Engine {
         generation: u64,
         result: Result<Vec<Compartment>>,
     ) {
-        self.historians.remove(&session);
+        let Some(job) = self.historians.remove(&session) else {
+            return;
+        };
         let result = result.and_then(|layers| {
+            self.check_historian_publication(session, &job)?;
             self.publish_compartments(session, revision, generation, layers)
         });
         if let Err(error) = result {
@@ -909,6 +1022,31 @@ impl Engine {
                 .push(format!("Historian发布失败：{error}"));
         }
         self.publish(EventKind::Changed);
+    }
+
+    /// Check the original command's binding before accepting its candidate.
+    fn check_historian_publication(
+        &self,
+        session: Id,
+        job: &crate::coordinator::HistorianJob,
+    ) -> Result<()> {
+        if job.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let agent = self.agent_of(job.agent)?;
+        if agent.session != session {
+            return Err(Error::Cancelled);
+        }
+        self.ensure_workspace_available(job.agent)?;
+        for (expected, actual) in [
+            (job.binding_revision, agent.revision),
+            (job.policy_revision, self.snapshot.approval.revision),
+        ] {
+            if expected != actual {
+                return Err(Error::Conflict { expected, actual });
+            }
+        }
+        Ok(())
     }
 
     /// 记录模型终态并刷新恢复保护。
@@ -1587,6 +1725,43 @@ impl Engine {
         Ok(agent)
     }
 
+    fn summary_candidate_base(
+        &self,
+        run: Id,
+        binding: &SummaryBinding,
+        previous_epoch: u64,
+        summary: &Summary,
+    ) -> Result<SummaryCandidateInput> {
+        let agent = self.summary_owner(run, binding)?;
+        let session = self.session_of(agent.session)?;
+        for (expected, actual) in [
+            (binding.revision, session.context_revision),
+            (
+                binding.historian_generation,
+                session.recovery.historian_generation,
+            ),
+            (binding.binding_revision, agent.revision),
+            (binding.policy_revision, self.snapshot.approval.revision),
+        ] {
+            if expected != actual {
+                return Err(Error::Conflict { expected, actual });
+            }
+        }
+        // Both inputs fold from the epoch before the request published a
+        // baseline; preflight never publishes its temporary materialization.
+        if self.all_collaboration_sources_visible(agent.id, session)
+            && let Some(window) =
+                cold_fold::freeze_candidate(session, summary, previous_epoch)?
+        {
+            return Ok(SummaryCandidateInput::Window(Box::new(window)));
+        }
+        let mut candidate = session.clone();
+        self.collaboration_project(agent.id, &mut candidate);
+        candidate.recovery.materialized = None;
+        candidate.recovery.materialization_epoch = previous_epoch;
+        Ok(SummaryCandidateInput::Full(Box::new(candidate)))
+    }
+
     fn commit_summary(
         &mut self,
         run: Id,
@@ -1619,25 +1794,47 @@ impl Engine {
                 "自动摘要的来源范围或摘要指纹失配".into(),
             ));
         }
-        let mut candidate = session.clone();
-        self.prepare_summary_publication(
-            &mut candidate,
-            &summary,
-            binding.revision,
-            binding.historian_generation,
-        )
-        .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-        candidate.summaries.push(summary);
-        self.check_summary_budget(agent, &candidate)?;
-        candidate.context_revision += 1;
-        self.snapshot.sessions.insert(binding.session, candidate);
+        if (summary.start..summary.end).any(|ordinal| {
+            !self.collaboration_source_allowed(
+                agent.id,
+                binding.session,
+                ordinal,
+            )
+        }) {
+            return Err(Error::PermissionDenied("摘要来源当前不可见".into()));
+        }
+        let publication = SummaryPublication::stage(session, summary)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        self.check_summary_budget(agent, session, &publication)?;
+        let revision = next_context_revision(session.context_revision)?;
+        let session = self
+            .snapshot
+            .sessions
+            .get_mut(&binding.session)
+            .ok_or_else(|| Error::Protocol("摘要对应的会话已消失".into()))?;
+        publication
+            .apply(session)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        session.context_revision = revision;
+        Ok(())
+    }
+
+    /// Install the validated multi-layer Historian candidate.
+    fn install_context_candidate(
+        &mut self,
+        mut candidate: Session,
+    ) -> Result<()> {
+        candidate.context_revision =
+            next_context_revision(candidate.context_revision)?;
+        self.snapshot.sessions.insert(candidate.id, candidate);
         Ok(())
     }
 
     fn check_summary_budget(
         &self,
         agent: &Agent,
-        candidate: &Session,
+        session: &Session,
+        publication: &SummaryPublication,
     ) -> Result<()> {
         let role = self.role_of(&agent.role)?;
         let model = self
@@ -1650,12 +1847,14 @@ impl Engine {
             .into_iter()
             .filter(|spec| self.role_allows(role, &spec.name, &spec.permission))
             .collect::<Vec<_>>();
-        self.builder(&agent.model).build(
-            candidate,
-            &role.system_prompt,
-            "",
+        let system = PromptInstructions::interactive(&role.system_prompt);
+        let input = publication
+            .project(session, &system, "", &visible)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        input.build(
+            &self.builder(&agent.model),
             &visible,
-            model.as_ref(),
+            &SummaryBudgetModel(model.as_ref()),
         )?;
         Ok(())
     }
@@ -1675,6 +1874,18 @@ impl Engine {
             self.publish(EventKind::ToolProgress { call, text });
         }
     }
+    fn all_collaboration_sources_visible(
+        &self,
+        agent: Id,
+        source: &Session,
+    ) -> bool {
+        let collaboration = &self.snapshot.collaboration;
+        (collaboration.origins.is_empty() && collaboration.tasks.is_empty())
+            || (0..source.messages.len()).all(|ordinal| {
+                self.collaboration_source_allowed(agent, source.id, ordinal)
+            })
+    }
+
     fn prepare(
         &mut self,
         run: Id,
@@ -1731,20 +1942,91 @@ impl Engine {
         );
         let builder = self.builder(model_name);
         let source = self.session_of(a.session)?;
+        let replay_domain = self.config.providers.iter().find_map(|provider| {
+            let model = provider
+                .models
+                .iter()
+                .find(|model| provider.model_id(model) == model_name)?;
+            Some(crate::model::replay_domain(
+                &provider.adapter,
+                &provider.name,
+                &provider.endpoint,
+                &model.model,
+            ))
+        });
+        let durable = self.durable_history
+            && !self.snapshot.subagents.contains_key(&run)
+            && !source.recovery.project.id.is_empty();
+        // Both window paths require the same live visibility check.
+        let visibility = std::cell::OnceCell::new();
+        let all_visible = || {
+            *visibility.get_or_init(|| {
+                self.all_collaboration_sources_visible(a.id, source)
+            })
+        };
         let mut window = if !builder.reclaim_opportunity(source)?
-            && (0..source.messages.len()).all(|ordinal| {
-                self.collaboration_source_allowed(a.id, source.id, ordinal)
-            }) {
+            && all_visible()
+        {
             freeze_source_window(source, &builder, &system, &tools, model_name)?
+        } else {
+            None
+        };
+        let mut cold_fold = None;
+        if window.is_none()
+            && durable
+            && all_visible()
+            && let Some((selected, fold)) = cold_fold::freeze(
+                source,
+                &builder,
+                &system,
+                &tools,
+                model_name,
+                replay_domain.as_deref(),
+            )?
+        {
+            window = Some(selected);
+            cold_fold = Some(fold);
+        }
+        let session_id = source.id;
+        let context_revision = source.context_revision;
+        // A valid replay window does not trigger automatic compression.
+        // Plan the closed range only on the rebuild path that can use it.
+        let frozen = if durable && (window.is_none() || cold_fold.is_some()) {
+            let (range, final_interrupted) =
+                magumu_context::compression_range_with_boundary(
+                    source,
+                    |ordinal| {
+                        self.collaboration_source_allowed(
+                            a.id, source.id, ordinal,
+                        )
+                    },
+                )
+                .map_err(Error::Recovery)?;
+            Some(FrozenSummaryView {
+                project: source.recovery.project.id.clone(),
+                range,
+                final_interrupted,
+                absolute_total: source.messages.len(),
+                rejected_projection_bytes: if window.is_none() {
+                    let limit =
+                        self.client.application().compute().max_payload_bytes();
+                    cold_fold::oversized_dense_projection(source, limit)
+                } else {
+                    None
+                },
+            })
         } else {
             None
         };
         let session = if let Some(window) = window.as_mut() {
             window.recovery.tool_selection = selection.clone();
             None
+        } else if frozen
+            .as_ref()
+            .is_some_and(|view| view.rejected_projection_bytes.is_some())
+        {
+            None
         } else {
-            // TODO(source-window-rebuild)：冷启动、改写和压缩仍持完整会话。
-            // 后续以冻结读取计划逐完整组补载，禁止将此分支并入普通重放。
             tracing::debug!(
                 event = "context_full_rebuild_input",
                 session = source.id
@@ -1754,11 +2036,6 @@ impl Engine {
             full.recovery.tool_selection = selection.clone();
             Some(full)
         };
-        let source = self.session_of(a.session)?;
-        let session_id = source.id;
-        let context_revision = source.context_revision;
-        // TODO(frozen-summary-wiring)：发布端签发绑定后再接入冷摘要分页来源。
-        let frozen: Option<FrozenSummaryView> = None;
         let cache_key = crate::prompt_cache_scope(
             &source.recovery.project.id,
             source.id,
@@ -1780,18 +2057,6 @@ impl Engine {
             Vec::new()
         };
         let model_name = model_name.to_owned();
-        let replay_domain = self.config.providers.iter().find_map(|provider| {
-            let model = provider
-                .models
-                .iter()
-                .find(|model| provider.model_id(model) == model_name)?;
-            Some(crate::model::replay_domain(
-                &provider.adapter,
-                &provider.name,
-                &provider.endpoint,
-                &model.model,
-            ))
-        });
         let summary_models = self
             .config
             .summary
@@ -1860,6 +2125,7 @@ impl Engine {
             frozen,
             session,
             window,
+            cold_fold,
             builder,
             compress: false,
             over_budget: false,
@@ -1867,35 +2133,6 @@ impl Engine {
             live,
             model_name,
         })
-    }
-    fn prepare_summary_publication(
-        &self,
-        session: &mut Session,
-        summary: &Summary,
-        revision: u64,
-        generation: u64,
-    ) -> RecoveryResult<()> {
-        synchronize(session)?;
-        let sources = session.recovery.sources[summary.start..summary.end]
-            .iter()
-            .map(|entry| entry.reference.clone())
-            .collect();
-        let candidate = Compartment {
-            level: 1,
-            sources,
-            source_revision: revision,
-            digest: summary.source_digest,
-            text: summary.text.clone(),
-            generator: summary.generator.clone(),
-            budget: 65536,
-            generation,
-        };
-        session.recovery.publish_compartment(
-            &session.messages,
-            revision,
-            generation,
-            candidate,
-        )
     }
     /// 候选在Actor外产生；原文revision/lease/预算全通过才单写者原子切换。
     pub(crate) fn publish_compartments(
@@ -1950,9 +2187,7 @@ impl Engine {
             &[],
             self.models[&agent.model].as_ref(),
         )?;
-        candidate.context_revision += 1;
-        self.snapshot.sessions.insert(id, candidate);
-        Ok(())
+        self.install_context_candidate(candidate)
     }
     /// 只有已确认原文才可进入回收重建；Prepare在提交泵排空前会延后。
     fn prepare_recovery(&mut self, run: Id) -> Result<()> {

@@ -6,17 +6,22 @@ pub(super) use read::execute as execute_read;
 #[cfg(test)]
 #[path = "journal_interruption_tests/mod.rs"]
 mod interruption_fault_tests;
+pub(crate) mod session_load;
+#[cfg(test)]
+#[path = "journal_startup_tests.rs"]
+mod startup_tests;
 #[cfg(test)]
 #[path = "task_fault_tests/mod.rs"]
 mod task_fault_tests;
 use composition_compat::{
     ComponentValue, Contract, ExportObject, GuestContext, component_interface,
 };
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::{cell::RefCell, rc::Rc};
 /// 可替换检查点策略接口；稳定文件与锁权威另属 journal_storage
-pub const INTERFACE: &str = "agent.journal/v2";
-pub(crate) const STORAGE: &str = "agent.journal_storage/v2";
+pub const INTERFACE: &str = "agent.journal/v3";
+pub(crate) const STORAGE: &str = "agent.journal_storage/v3";
 /// 返回策略的类型化 append 契约，不把业务快照编码为组件 JSON 文本
 pub fn contract() -> Contract {
     JournalService::contract()
@@ -28,7 +33,7 @@ pub(crate) fn storage_identity() -> composition_compat::InterfaceId {
     composition_compat::InterfaceId {
         namespace: "agent".into(),
         name: "journal_storage".into(),
-        major: 2,
+        major: 3,
     }
 }
 /// 迁移只转交连续性能力：文件、独占锁和最后成功序号仍由原owner持有
@@ -42,6 +47,34 @@ pub(super) struct Storage {
     pub(super) journal: Journal,
     sequence: u64,
 }
+
+fn parse_message_bases(
+    snapshot: &Snapshot,
+    message_bases: BTreeMap<String, usize>,
+) -> Result<BTreeMap<Id, usize>> {
+    message_bases
+        .into_iter()
+        .map(|(key, base)| {
+            let id = key
+                .parse::<Id>()
+                .ok()
+                .filter(|id| id.to_string() == key)
+                .ok_or_else(|| {
+                    Error::Protocol(format!(
+                        "Journal消息基线会话ID必须为规范十进制：{key:?}"
+                    ))
+                })?;
+            let session = snapshot.sessions.get(&id).ok_or_else(|| {
+                Error::Protocol(format!("Journal消息基线引用未知会话：{id}"))
+            })?;
+            base.checked_add(session.messages.len()).ok_or_else(|| {
+                Error::Protocol(format!("Journal消息基线序号溢出：{id}"))
+            })?;
+            Ok((id, base))
+        })
+        .collect()
+}
+
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Journal组件调用失败：{error}"))
 }
@@ -51,6 +84,8 @@ fn bridge(error: composition_compat::Error) -> Error {
         storage_contract(),
         magumu_session_api::components::history::contract(),
         magumu_session_api::components::entities::contract(),
+        session_load::contract(),
+        session_load::export_contract(),
     ],
     initialize = initialize_storage,
     exports = export_storage
@@ -61,12 +96,20 @@ struct JournalService {
     #[input]
     owner_slot: Rc<RefCell<Option<GuestContext>>>,
 }
-#[component_interface(namespace = "agent", name = "journal", version = 2)]
+#[component_interface(namespace = "agent", name = "journal", version = 3)]
 impl JournalService {
     pub async fn append(
         &self,
         snapshot: Snapshot,
+        message_bases: Option<BTreeMap<String, usize>>,
     ) -> composition_compat::Result<Result<()>> {
+        let message_bases = match message_bases
+            .map(|bases| parse_message_bases(&snapshot, bases))
+            .transpose()
+        {
+            Ok(bases) => bases,
+            Err(error) => return Ok(Err(error)),
+        };
         let journal = self.journal.clone();
         let dispatch = timing_enabled()
             .then(|| tracing::dispatcher::get_default(Clone::clone));
@@ -81,7 +124,12 @@ impl JournalService {
                 }
                 let mut storage = result?;
                 let timing = Timing::new(snapshot.sequence, "storage_append");
-                let result = storage.journal.append(&snapshot);
+                let result = match &message_bases {
+                    Some(bases) => {
+                        storage.journal.append_incremental(&snapshot, bases)
+                    }
+                    None => storage.journal.append(&snapshot),
+                };
                 if let Some(timing) = timing {
                     timing.finish("returned", result.as_ref().err());
                 }
@@ -125,6 +173,13 @@ fn export_storage(
         owner.clone(),
         &executor,
     )?;
+    let session_load =
+        session_load::export(instance.journal.clone(), &owner, &executor)?;
+    let session_export = session_load::export_retained(
+        instance.journal.clone(),
+        &owner,
+        &executor,
+    )?;
     Ok(vec![
         instance.export_owned(
             &executor,
@@ -133,6 +188,8 @@ fn export_storage(
         )?,
         history,
         entities,
+        session_load,
+        session_export,
     ])
 }
 pub(crate) async fn install(
@@ -230,9 +287,27 @@ impl JournalClient {
         self.append_owned(snapshot).await
     }
     pub(crate) async fn append_owned(&self, snapshot: Snapshot) -> Result<()> {
+        self.append_payload(snapshot, None).await
+    }
+    pub(crate) async fn append_tail(
+        &self,
+        snapshot: Snapshot,
+        message_bases: BTreeMap<Id, usize>,
+    ) -> Result<()> {
+        let bases = message_bases
+            .into_iter()
+            .map(|(id, base)| (id.to_string(), base))
+            .collect();
+        self.append_payload(snapshot, Some(bases)).await
+    }
+    async fn append_payload(
+        &self,
+        snapshot: Snapshot,
+        message_bases: Option<BTreeMap<String, usize>>,
+    ) -> Result<()> {
         let sequence = snapshot.sequence;
         if self.is_cleanup() {
-            return self.append_cleanup(snapshot).await;
+            return self.append_cleanup(snapshot, message_bases).await;
         }
         let cancellation = self.application.cancellation();
         let timing = Timing::new(snapshot.sequence, "prepare_scope");
@@ -267,7 +342,7 @@ impl JournalClient {
                     }
                     result?;
                 }
-                return self.append_cleanup(snapshot).await;
+                return self.append_cleanup(snapshot, message_bases).await;
             }
         };
         let (object, lease, scope) = prepared;
@@ -275,7 +350,8 @@ impl JournalClient {
             .map_err(bridge)?;
         // 从这里起append已提交给core；即使根取消也必须排空原调用，禁止重放。
         let timing = Timing::new(sequence, "component_call");
-        let result = client.append(snapshot).await.map_err(bridge);
+        let result =
+            client.append(snapshot, message_bases).await.map_err(bridge);
         if let Some(timing) = timing {
             let error = match &result {
                 Ok(result) => result.as_ref().err(),
@@ -292,7 +368,11 @@ impl JournalClient {
         drop(lease);
         result?.and(cleanup)
     }
-    async fn append_cleanup(&self, snapshot: Snapshot) -> Result<()> {
+    async fn append_cleanup(
+        &self,
+        snapshot: Snapshot,
+        message_bases: Option<BTreeMap<String, usize>>,
+    ) -> Result<()> {
         let mut changes = self.context.subscribe();
         while !self.is_cleanup() {
             changes.changed().await.map_err(|_| Error::Interrupted)?;
@@ -300,7 +380,7 @@ impl JournalClient {
         let context =
             self.context.borrow().clone().ok_or(Error::Interrupted)?;
         // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限。
-        append_owned_in(&context, STORAGE, snapshot).await
+        append_storage(&context, snapshot, message_bases).await
     }
     async fn prepare_append(
         &self,
@@ -357,29 +437,22 @@ async fn select_policy(
     cleanup?;
     Ok(selected)
 }
-#[cfg(test)]
-async fn append_in(
+async fn append_storage(
     context: &GuestContext,
-    interface: &str,
-    snapshot: &Snapshot,
-) -> Result<()> {
-    append_owned_in(context, interface, snapshot.clone()).await
-}
-async fn append_owned_in(
-    context: &GuestContext,
-    interface: &str,
     snapshot: Snapshot,
+    message_bases: Option<BTreeMap<String, usize>>,
 ) -> Result<()> {
-    let object = context.require_object(interface).await.map_err(bridge)?;
-    let identity = if interface == STORAGE {
-        storage_identity()
-    } else {
-        contract().interface
-    };
-    let client =
-        JournalServiceClient::new_at(object, context.clone(), identity)
-            .map_err(bridge)?;
-    client.append(snapshot).await.map_err(bridge)?
+    let object = context.require_object(STORAGE).await.map_err(bridge)?;
+    let client = JournalServiceClient::new_at(
+        object,
+        context.clone(),
+        storage_identity(),
+    )
+    .map_err(bridge)?;
+    client
+        .append(snapshot, message_bases)
+        .await
+        .map_err(bridge)?
 }
 
 #[cfg(test)]
@@ -485,8 +558,26 @@ mod tests {
                 let path = directory.path().join("checkpoint.jsonl");
                 let (storage, mut snapshot) = Journal::open(&path).unwrap();
                 snapshot.sequence = 1;
-                let generation = Journal::durable_generation(&path).unwrap();
+                snapshot.sessions.insert(1, Session {
+                    id: 1,
+                    recovery: RecoveryState {
+                        project: ProjectIdentity { id: "journal-cleanup".into() },
+                        ..Default::default()
+                    },
+                    messages: vec![Message::text("user", "prefix")],
+                    summaries: vec![],
+                    context_tokens: 0,
+                    context_revision: 0,
+                });
+                crate::journal::register_appended_sources(&mut snapshot).unwrap();
                 let journal = install(&application, storage).await.unwrap();
+                journal.append_owned(snapshot.clone()).await.unwrap();
+                snapshot.sequence = 2;
+                let messages = &mut snapshot.sessions.get_mut(&1).unwrap().messages;
+                messages.push(Message::text("assistant", "tail"));
+                crate::journal::register_appended_sources(&mut snapshot).unwrap();
+                snapshot.sessions.get_mut(&1).unwrap().messages.remove(0);
+                let generation = Journal::durable_generation(&path).unwrap();
                 let owner = application
                     .scope_root("checkpoint.owner", vec![STORAGE.into()])
                     .await
@@ -525,7 +616,9 @@ mod tests {
                     .unwrap();
 
                 // 触发：精确停在首次策略发现的await之后，再取消根。
-                let mut append = std::pin::pin!(journal.append_owned(snapshot));
+                let mut append = std::pin::pin!(journal.append_tail(
+                    snapshot, BTreeMap::from([(1, 1)]),
+                ));
                 std::future::poll_fn(|cx| {
                     assert!(std::future::Future::poll(append.as_mut(), cx).is_pending());
                     std::task::Poll::Ready(())
@@ -550,10 +643,16 @@ mod tests {
                     Journal::durable_generation(&path).unwrap(),
                     generation + 1,
                 );
-                assert_eq!(Journal::read_latest(&path).unwrap().sequence, 1);
+                let durable = Journal::read_latest(&path).unwrap();
+                assert_eq!(durable.sequence, 2);
+                let messages = &durable.sessions[&1].messages;
+                assert_eq!(messages.len(), 2);
+                assert_eq!(messages[0].content, "prefix");
+                assert_eq!(messages[1].content, "tail");
+                assert_eq!(durable.sessions[&1].recovery.sources.len(), 2);
                 assert_eq!(application.executor().live_endpoints(), 0);
                 let (journal, recovered) = Journal::open(&path).unwrap();
-                assert_eq!(recovered.sequence, 1);
+                assert_eq!(recovered.sequence, 2);
                 drop(journal);
             })
             .await;

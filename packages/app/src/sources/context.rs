@@ -19,7 +19,7 @@ use magumu_run_controller::{
 mod decoration;
 
 #[derive(composition_host::Component)]
-/// 完整 context/v7 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
+/// 完整 context/v8 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
@@ -30,7 +30,7 @@ pub struct InstructionContext {
     #[input]
     language: String,
 }
-#[component_interface(namespace = "agent", name = "context", version = 7)]
+#[component_interface(namespace = "agent", name = "context", version = 8)]
 impl InstructionContext {
     /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传

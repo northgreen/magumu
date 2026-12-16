@@ -120,6 +120,20 @@ impl HistoryServiceBackend for HistoryService {
         })
     }
 
+    fn message_size(
+        &self,
+        view: FrozenView,
+        message: u64,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<u64>>> {
+        let owner = self.owner.clone();
+        Box::pin(async move {
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.message_size(&view, message)
+            })
+            .await)
+        })
+    }
+
     fn version(
         &self,
         view: FrozenView,

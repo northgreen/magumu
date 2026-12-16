@@ -35,7 +35,7 @@ async fn observe_records(
                         let (app, path, records) =
                             (app.clone(), path.clone(), records.clone());
                         Box::pin(async move {
-                            let interface = "agent.journal_storage/v2";
+                            let interface = "agent.journal_storage/v3";
                             let scope = app
                                 .scope(
                                     "test.publication",

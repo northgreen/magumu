@@ -91,19 +91,6 @@ impl Engine {
         lease: u64,
         summary: String,
     ) -> Result<TaskCompletion> {
-        let decision = magumu_tasks::complete_task(
-            &self.snapshot,
-            self.completion_control(run),
-            TaskCompletion {
-                agent,
-                run,
-                lease,
-                summary,
-            },
-            task,
-        )?;
-        let value = decision.apply_to(&mut self.snapshot)?;
-        self.publish(EventKind::Changed);
-        Ok(value)
+        self.task_exit(agent, task, run, lease, TaskExit::Complete(summary))
     }
 }

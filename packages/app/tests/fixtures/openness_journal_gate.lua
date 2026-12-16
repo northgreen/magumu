@@ -3,11 +3,11 @@ return function(ctx, input)
     local authority = ctx:capability('authority:journal')
     local audit = ctx:require('test.journal_gate/v1')
     local imported = nil
-    local journal = ctx:object(ctx:describe('agent.journal/v2'), {
+    local journal = ctx:object(ctx:describe('agent.journal/v3'), {
         append = function(args)
             assert(imported, '尚未导入Journal')
             audit:policy(args[1].sequence)
-            return imported.services['agent.journal/v2']:append(args[1])
+            return imported.services['agent.journal/v3']:append(args[1], args[2])
         end,
     })
     local protocol = 'composition.authority_journal/v1'

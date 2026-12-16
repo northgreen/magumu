@@ -120,7 +120,7 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 - =session/update= ← 将内部 Run 产生的文本增量、工具开始/更新/结果以及人工批准请求实时投影为 ACP 通知。
 - =session/cancel= → 先唤醒所有待决的授权等待，再取消内部真实 Run 并等待已接受工具收尾及 Journal 确认。
 
-宿主与动态库须来自同一份公开 DTO 源码。当前 =Command= 版本为 v13、=Snapshot= 为 v11，宿主通过 =module_coordinator/v3= 与 =module_coordinator_session/v3= 携带当前 DTO 类型表，内部 =agent.acp/v3= 入口则引用该连接的 session，对外仍统一采用官方稳定 ACP v1 协议。跨 ABI 接收对象时，=ServiceRef= 会核对完整契约指纹，若版本混用则返回 =ContractMismatch("portable reference")=。由于 =cargo test --workspace= 的测试产物无法保证显式定位路径中的动态库同步更新，开发验收须先显式构建实际加载的 cdylib（其中 =cargo build --examples= 仅选择示例目标）。刷新当前工作树相关 crate 入口 mtime 后，由 Cargo 自身协调并按顺序运行：
+宿主与动态库须来自同一份公开 DTO 源码。宿主通过 =module_coordinator/v4= 打开连接级 =module_coordinator_session/v4=，由内部 =agent.acp/v4= 入口使用。Prompt 读取当前轮次投影，终态等待 Journal 回执。对外仍采用官方稳定 ACP v1 协议。跨 ABI 接收对象时，=ServiceRef= 会核对完整契约指纹，若版本混用则返回 =ContractMismatch("portable reference")=。由于 =cargo test --workspace= 的测试产物无法保证显式定位路径中的动态库同步更新，开发验收须先显式构建实际加载的 cdylib（其中 =cargo build --examples= 仅选择示例目标）。刷新当前工作树相关 crate 入口 mtime 后，由 Cargo 自身协调并按顺序运行：
 
 #+begin_src sh
 cargo build -p magumu_acp_module

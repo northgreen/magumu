@@ -1,11 +1,42 @@
 //! 邮件沿已有会话轮次与请求准入交付，Actor 独占状态写入。
 use crate::coordinator::Engine;
 use crate::*;
+#[path = "components/mail_trigger.rs"]
+pub(crate) mod trigger;
 
 impl Engine {
+    pub(crate) async fn refresh_mail_trigger(&mut self) {
+        let application = self.client.application();
+        if self.stopping || application.cancellation().is_cancelled() {
+            self.mail_trigger_active = false;
+            return;
+        }
+        self.mail_trigger_active = match trigger::active(&application).await {
+            Ok(active) => active,
+            Err(error) => {
+                tracing::warn!(%error, "无法读取邮件唤醒组件状态");
+                false
+            }
+        };
+    }
+
+    pub(crate) fn schedule_mail(&mut self, agents: &[Id]) {
+        if !self.mail_trigger_active {
+            return;
+        }
+        let mut queued = false;
+        for &agent in agents {
+            queued |= self.queue_mail(agent);
+        }
+        if queued {
+            self.publish(EventKind::Changed);
+        }
+    }
+
     /// 空闲收件人获得一个调度项；同一待发轮次合并后来邮件。
     pub(crate) fn queue_mail(&mut self, agent: Id) -> bool {
-        if self.snapshot.agent_lifecycle.contains_key(&agent)
+        if !self.mail_trigger_active
+            || self.snapshot.agent_lifecycle.contains_key(&agent)
             || self.snapshot.workspace_failures.contains_key(&agent)
         {
             return false;

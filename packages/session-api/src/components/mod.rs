@@ -15,4 +15,8 @@ pub mod policy;
 pub mod role_inspection;
 pub mod tool;
 pub mod tool_inspection;
+pub mod withdrawn_draft;
 pub mod workspace;
+
+/// Trusted display refresh and exact message queries for the built-in TUI.
+pub mod tui_refresh;

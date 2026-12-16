@@ -334,6 +334,7 @@ async fn checkpoint_writer_failure_preserves_error_and_drains_in_sequence() {
                             ..Snapshot::default()
                         }),
                         timing: Timing::new(sequence, "writer"),
+                        message_bases: None,
                     })
                     .ok()
                     .unwrap();

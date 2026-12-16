@@ -1,6 +1,7 @@
 //! 显式runtime实现，副作用只在受管调用边缘启动。
 mod attachment_store;
 mod directory;
+mod directory_listing;
 mod file_read;
 mod file_read_index;
 mod file_search;

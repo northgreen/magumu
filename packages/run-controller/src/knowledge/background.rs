@@ -19,7 +19,7 @@ impl KnowledgeBackground {
     /// 等待 client 就绪后装配显式检索能力，并按 config 启动维护
     ///
     /// runtime 与 workspace 来自可信宿主；停用维护不启动付费/checker 循环
-    /// 来源只取 durable_snapshot；配置/权限/装配失败保留明确错误
+    /// 来源只取已确认的 Actor 状态；配置、权限及装配失败保留明确错误
     pub async fn start(
         runtime: KnowledgeRuntime,
         client: Client,
@@ -121,7 +121,7 @@ impl KnowledgeBackground {
         );
         // 独立checker启动前冻结已确认来源，授权不依赖付费周期先被poll。
         if enabled {
-            runtime.ingest(&client.durable_snapshot().await?)?;
+            runtime.ingest(&client.durable_actor_snapshot().await?)?;
         }
         runtime.maintenance_authority(enabled);
         *runtime.maintenance_jobs.borrow_mut() = runner.job_statuses();
@@ -236,61 +236,35 @@ async fn cycle(
     client: &Client,
     runner: &MaintenanceRunner,
 ) -> Result<()> {
-    let mut snapshot = client.durable_snapshot().await?;
-    runtime.ingest(&snapshot)?;
-    for publication in
-        runtime.store.publications("maintenance").map_err(bridge)?
-    {
-        if runner.job_enabled(&JobKind::Historian)
-            && publication.lease.job == "historian"
-        {
+    let initial = client.durable_actor_snapshot().await?;
+    runtime.ingest(&initial)?;
+    let historian = runner.job_enabled(&JobKind::Historian);
+    let mut receipts = runtime
+        .store
+        .publications("maintenance")
+        .map_err(bridge)?
+        .into_iter()
+        .filter(|publication| historian && publication.lease.job == "historian")
+        .peekable();
+    let snapshot = if receipts.peek().is_some() {
+        drop(initial);
+        for publication in receipts {
             let _ = deliver(client, publication).await;
         }
-    }
-    // receipt重放会提交Journal；计划必须来自重放后的持久快照。
-    snapshot = client.durable_snapshot().await?;
-    runtime.ingest(&snapshot)?;
+        // Receipt replay can advance the confirmed recovery state.
+        let snapshot = client.durable_actor_snapshot().await?;
+        runtime.ingest(&snapshot)?;
+        snapshot
+    } else {
+        initial
+    };
+    let tickets = historian_tickets(snapshot, historian)?;
     // 每job发布独立事务；一个失败不跳过其他job，也不重放失败写入。
     let mut first_error = runner.run_paid_due().await.err().map(bridge);
-    if !runner.job_enabled(&JobKind::Historian) {
-        return first_error.map_or(Ok(()), Err);
-    }
-    for session in snapshot.sessions.values() {
-        if session.recovery.sources.is_empty() {
-            continue;
-        }
-        let mut frozen = session.clone();
-        // sources只在已确认Journal边界登记；不把未登记的尾部当持久前缀。
-        frozen.messages.truncate(frozen.recovery.sources.len());
-        let plan = HistorianPlan::closed(frozen.clone(), vec![2048, 1024]);
-        if plan.validate().is_err() {
-            continue;
-        }
-        let sources = frozen.recovery.sources[..plan.end]
-            .iter()
-            .map(|entry| entry.reference.clone())
-            .collect::<Vec<_>>();
-        if frozen
-            .recovery
-            .compartments
-            .last()
-            .is_some_and(|layer| layer.sources == sources)
-        {
-            continue;
-        }
-        let prefix = ClosedPrefix {
-            session: session.id.to_string(),
-            revision: session.context_revision,
-            sources: frozen.recovery.sources[..plan.end]
-                .iter()
-                .map(|entry| runtime.source(&entry.reference))
-                .collect::<Result<_>>()?,
-            text: serde_json::to_string(&frozen.messages[..plan.end])?,
-            projection_operations: vec![
-                frozen.recovery.historian_generation.to_string(),
-            ],
-        };
+    for ticket in tickets {
         let result = async {
+            let prefix =
+                capture_historian_prefix(client, runtime, ticket).await?;
             let publication = runner
                 .run(JobKind::Historian, Some(prefix))
                 .await
@@ -304,6 +278,170 @@ async fn cycle(
     }
     first_error.map_or(Ok(()), Err)
 }
+fn live_sessions(snapshot: &Snapshot) -> impl Iterator<Item = Id> + '_ {
+    snapshot
+        .agents
+        .values()
+        .chain(snapshot.subagents.values().map(|domain| &domain.agent))
+        .map(|agent| agent.session)
+}
+
+fn historian_tickets(
+    snapshot: Snapshot,
+    enabled: bool,
+) -> Result<Vec<HistorianTicket>> {
+    if !enabled {
+        return Ok(Vec::new());
+    }
+    let owners = live_sessions(&snapshot).collect::<BTreeSet<_>>();
+    snapshot
+        .sessions
+        .into_iter()
+        .filter(|(id, _)| owners.contains(id))
+        .filter_map(|(_, session)| ready_historian_plan(session))
+        .map(|plan| HistorianTicket::from_plan(&plan))
+        .collect()
+}
+
+fn ready_historian_plan(mut session: Session) -> Option<HistorianPlan> {
+    // sources只在已确认Journal边界登记；不把未登记的尾部当持久前缀。
+    session.messages.truncate(session.recovery.sources.len());
+    let plan = HistorianPlan::closed(session, vec![2048, 1024]);
+    plan.validate().ok()?;
+    let sources = &plan.session.recovery.sources[..plan.end];
+    if already_compartmentalized(&plan.session, sources) {
+        return None;
+    }
+    Some(plan)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HistorianTicket {
+    session: Id,
+    revision: u64,
+    generation: u64,
+    confirmed_len: usize,
+    end: usize,
+    fingerprint: u64,
+    tombstones: u64,
+}
+
+pub(crate) struct HistorianPrefix {
+    sources: Vec<SourceEntry>,
+    messages: Vec<Message>,
+}
+
+impl HistorianTicket {
+    fn from_plan(plan: &HistorianPlan) -> Result<Self> {
+        let session = &plan.session;
+        Ok(Self {
+            session: session.id,
+            revision: session.context_revision,
+            generation: plan.generation,
+            confirmed_len: session.messages.len(),
+            end: plan.end,
+            fingerprint: prefix_fingerprint(
+                &session.recovery.sources[..plan.end],
+                &session.messages[..plan.end],
+            )?,
+            tombstones: magumu_context::json_fingerprint(
+                &session.recovery.deleted_sources,
+            )?,
+        })
+    }
+
+    fn verify(self, captured: &HistorianPrefix) -> Result<()> {
+        if prefix_fingerprint(&captured.sources, &captured.messages)?
+            != self.fingerprint
+        {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        Ok(())
+    }
+
+    fn capture(self, session: &Session) -> Result<HistorianPrefix> {
+        if self.session != session.id {
+            return Err(Error::Cancelled);
+        }
+        if self.revision != session.context_revision {
+            return Err(Error::Conflict {
+                expected: self.revision,
+                actual: session.context_revision,
+            });
+        }
+        if self.generation != session.recovery.historian_generation {
+            return Err(Error::Recovery(RecoveryError::InvalidLease));
+        }
+        let confirmed_len =
+            session.messages.len().min(session.recovery.sources.len());
+        if self.confirmed_len != confirmed_len {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        if self.tombstones
+            != magumu_context::json_fingerprint(
+                &session.recovery.deleted_sources,
+            )?
+        {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        let sources = &session.recovery.sources[..self.end];
+        if already_compartmentalized(session, sources) {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        Ok(HistorianPrefix {
+            sources: sources.to_vec(),
+            messages: session.messages[..self.end].to_vec(),
+        })
+    }
+}
+
+fn already_compartmentalized(
+    session: &Session,
+    sources: &[SourceEntry],
+) -> bool {
+    session.recovery.compartments.last().is_some_and(|layer| {
+        layer
+            .sources
+            .iter()
+            .eq(sources.iter().map(|entry| &entry.reference))
+    })
+}
+
+fn prefix_fingerprint(
+    sources: &[SourceEntry],
+    messages: &[Message],
+) -> Result<u64> {
+    Ok(magumu_context::json_fingerprint(&(sources, messages))?)
+}
+
+async fn capture_historian_prefix(
+    client: &Client,
+    runtime: &KnowledgeRuntime,
+    ticket: HistorianTicket,
+) -> Result<ClosedPrefix> {
+    let captured = client.durable_historian_prefix(ticket).await?;
+    historian_closed_prefix(runtime, ticket, captured)
+}
+
+fn historian_closed_prefix(
+    runtime: &KnowledgeRuntime,
+    ticket: HistorianTicket,
+    captured: HistorianPrefix,
+) -> Result<ClosedPrefix> {
+    ticket.verify(&captured)?;
+    Ok(ClosedPrefix {
+        session: ticket.session.to_string(),
+        revision: ticket.revision,
+        sources: captured
+            .sources
+            .iter()
+            .map(|entry| runtime.source(&entry.reference))
+            .collect::<Result<_>>()?,
+        text: serde_json::to_string(&captured.messages)?,
+        projection_operations: vec![ticket.generation.to_string()],
+    })
+}
+
 async fn deliver(client: &Client, publication: Publication) -> Result<()> {
     let (reply, response) = oneshot::channel();
     client
@@ -316,6 +454,23 @@ async fn deliver(client: &Client, publication: Publication) -> Result<()> {
     response.await.map_err(|_| Error::Interrupted)?
 }
 impl crate::coordinator::Engine {
+    pub(crate) fn capture_historian_prefix(
+        &self,
+        ticket: HistorianTicket,
+    ) -> Result<HistorianPrefix> {
+        if self.stopping
+            || !live_sessions(&self.snapshot).any(|id| id == ticket.session)
+        {
+            return Err(Error::Cancelled);
+        }
+        let session = self
+            .snapshot
+            .sessions
+            .get(&ticket.session)
+            .ok_or(Error::Cancelled)?;
+        ticket.capture(session)
+    }
+
     pub(crate) fn consume_knowledge(
         &mut self,
         publication: Publication,
@@ -360,7 +515,7 @@ impl crate::coordinator::Engine {
         for source in &prefix.sources {
             runtime
                 .store
-                .original("maintenance", source)
+                .check_original("maintenance", source)
                 .map_err(bridge)?;
         }
         let generation = prefix
@@ -375,7 +530,7 @@ impl crate::coordinator::Engine {
             .collect::<Result<Vec<_>>>()?;
         let end = sources.len();
         if end > session.messages.len()
-            || prefix.text != serde_json::to_string(&session.messages[..end])?
+            || !matches_prefix_bytes(&session.messages[..end], &prefix.text)?
         {
             return Err(Error::Protocol("闭合前缀已变化".into()));
         }
@@ -403,5 +558,121 @@ impl crate::coordinator::Engine {
             .push(receipt);
         self.publish(EventKind::Changed);
         Ok(())
+    }
+}
+
+/// Compare the canonical JSON prefix without allocating another copy.
+fn matches_prefix_bytes(messages: &[Message], text: &str) -> Result<bool> {
+    struct Compare<'a> {
+        remaining: &'a [u8],
+        equal: bool,
+    }
+
+    impl std::io::Write for Compare<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.equal {
+                match self.remaining.strip_prefix(bytes) {
+                    Some(tail) => self.remaining = tail,
+                    None => self.equal = false,
+                }
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut compare = Compare {
+        remaining: text.as_bytes(),
+        equal: true,
+    };
+    serde_json::to_writer(&mut compare, messages)?;
+    Ok(compare.equal && compare.remaining.is_empty())
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn confirmed_session(text: &str, count: usize) -> Session {
+        let mut session = Session {
+            id: 4,
+            messages: (0..count).map(|_| Message::text("user", text)).collect(),
+            summaries: Vec::new(),
+            context_tokens: 0,
+            context_revision: 1,
+            recovery: RecoveryState::default(),
+        };
+        session.recovery.project.id = "project".into();
+        synchronize(&mut session).unwrap();
+        session
+    }
+
+    fn ticket_for(session: &Session) -> HistorianTicket {
+        let plan = ready_historian_plan(session.clone()).unwrap();
+        HistorianTicket::from_plan(&plan).unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn late_capture_uses_only_the_ticketed_confirmed_prefix(
+            text in any::<String>(), count in 5usize..32,
+        ) {
+            let mut session = confirmed_session(&text, count);
+            let ticket = ticket_for(&session);
+            session.messages.push(Message::text("user", "unconfirmed"));
+            let captured = ticket.capture(&session).unwrap();
+            prop_assert_eq!(captured.messages.len(), count - 4);
+            prop_assert_eq!(
+                captured.sources.as_slice(),
+                &session.recovery.sources[..count - 4],
+            );
+            prop_assert!(ticket.verify(&captured).is_ok());
+            synchronize(&mut session).unwrap();
+            prop_assert!(matches!(ticket.capture(&session),
+                Err(Error::Recovery(RecoveryError::SourceChanged))));
+        }
+
+        #[test]
+        fn late_capture_rejects_revision_generation_and_unversioned_changes(
+            text in any::<String>(), count in 5usize..32,
+        ) {
+            let mut session = confirmed_session(&text, count);
+            let ticket = ticket_for(&session);
+            session.context_revision += 1;
+            prop_assert_eq!(
+                ticket.capture(&session).err(),
+                Some(Error::Conflict { expected: 1, actual: 2 }),
+            );
+            session.context_revision -= 1;
+            session.recovery.historian_generation += 1;
+            prop_assert!(matches!(ticket.capture(&session),
+                Err(Error::Recovery(RecoveryError::InvalidLease))));
+            session.recovery.historian_generation -= 1;
+            session.messages[0].content.push('!');
+            let changed = ticket.capture(&session).unwrap();
+            prop_assert!(matches!(ticket.verify(&changed),
+                Err(Error::Recovery(RecoveryError::SourceChanged))));
+            let deleted = session.recovery.sources[0].reference.message;
+            session.recovery.deleted_sources.push(deleted);
+            prop_assert!(matches!(ticket.capture(&session),
+                Err(Error::Recovery(RecoveryError::SourceChanged))));
+        }
+
+        #[test]
+        fn prefix_comparison_requires_exact_serialized_bytes(
+            text in any::<String>(),
+        ) {
+            let messages = [Message::text("user", text)];
+            let encoded = serde_json::to_string(&messages).unwrap();
+            prop_assert!(matches_prefix_bytes(&messages, &encoded).unwrap());
+            prop_assert!(!matches_prefix_bytes(&messages,
+                &encoded[..encoded.len()-1]).unwrap());
+            let with_suffix = format!("{encoded} ");
+            prop_assert!(!matches_prefix_bytes(&messages, &with_suffix).unwrap());
+        }
     }
 }

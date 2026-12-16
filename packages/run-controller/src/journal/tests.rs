@@ -173,6 +173,95 @@ fn legacy_task_with_omitted_budget_keeps_messages_and_defaults() {
 }
 
 #[test]
+fn reopen_retains_indexed_message_bytes_and_commits_recovery_metadata() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+    add_task(&mut snapshot, "原始请求", crate::TaskState::Running);
+    let session = snapshot.sessions.get_mut(&1).unwrap();
+    session.recovery.project.id = "test-project".into();
+    magumu_context::synchronize(session).unwrap();
+    let message = session.messages[0].clone();
+    journal.append(&snapshot).unwrap();
+    let old_root = journal.entity_view().unwrap();
+
+    let mut bytes = serde_json::to_vec(&message).unwrap();
+    bytes.push(b' ');
+    let digest = Sha256::digest(&bytes).to_vec();
+    let connection = journal.database.as_ref().unwrap().connection();
+    let fixture = connection.unchecked_transaction().unwrap();
+    fixture
+        .execute(
+            "UPDATE entities SET fingerprint=?1, bytes=?2
+             WHERE namespace='session.messages'",
+            params![digest, bytes.len()],
+        )
+        .unwrap();
+    fixture
+        .execute(
+            "UPDATE entity_chunks SET body=?1
+             WHERE namespace='session.messages'",
+            [&bytes],
+        )
+        .unwrap();
+    fixture.commit().unwrap();
+    drop(journal);
+
+    let (journal, restored) = Journal::open(&path).unwrap();
+    let durable = Journal::read_latest(&path).unwrap();
+    assert_eq!(restored.sessions[&1].messages[0].content, message.content);
+    assert_eq!(durable.sessions[&1].messages[0].content, message.content);
+    assert_eq!(restored.tasks[&2].state, crate::TaskState::Interrupted);
+    assert_eq!(durable.tasks[&2].state, crate::TaskState::Interrupted);
+    let current_root = journal.entity_view().unwrap();
+    assert_eq!(current_root.generation, old_root.generation + 1);
+    let connection = journal.database.as_ref().unwrap().connection();
+    let stored: Vec<u8> = connection
+        .query_row(
+            "SELECT body FROM entity_chunks
+             WHERE namespace='session.messages'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, bytes);
+    let versions: u64 = connection
+        .query_row(
+            "SELECT count(*) FROM entity_versions
+             WHERE namespace='session.messages'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(versions, 1);
+}
+
+#[test]
+fn reopen_archives_a_legacy_prefix_with_registered_sources() {
+    use magumu_session_api::history::HistoryScope;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let mut snapshot = Snapshot::default();
+    add_task(&mut snapshot, "旧档原文", crate::TaskState::Completed);
+    let session = snapshot.sessions.get_mut(&1).unwrap();
+    session.recovery.project.id = "test-project".into();
+    magumu_context::synchronize(session).unwrap();
+    let scope = HistoryScope {
+        project: session.recovery.project.id.clone(),
+        session: session.id,
+    };
+    let source = session.recovery.sources[0].clone();
+    write_snapshot(std::fs::File::create(&path).unwrap(), &snapshot).unwrap();
+
+    let (journal, restored) = Journal::open(&path).unwrap();
+    assert_eq!(restored.sessions[&1].recovery.sources, vec![source]);
+    assert!(journal.history().unwrap().latest(&scope).is_ok());
+}
+
+#[test]
 fn reopen_indexes_a_legacy_tail_without_changing_existing_sources() {
     use magumu_session_api::history::{BodyField, HistoryScope, PageBudget};
 
@@ -280,6 +369,49 @@ fn failed_entity_commit_rolls_back_and_can_be_retried() {
         Journal::read_latest(&path).unwrap().notices,
         snapshot.notices
     );
+}
+
+#[test]
+fn failed_cold_session_promotion_preserves_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+    add_task(&mut snapshot, "冷会话原文", crate::TaskState::Completed);
+    journal.append(&snapshot).unwrap();
+    journal.retained_sessions.insert(1);
+    let generation = Journal::durable_generation(&path).unwrap();
+    let set_trigger = |journal: &Journal, sql| {
+        journal
+            .database
+            .as_ref()
+            .unwrap()
+            .connection()
+            .execute_batch(sql)
+            .unwrap();
+    };
+    set_trigger(
+        &journal,
+        "CREATE TRIGGER reject_promotion BEFORE UPDATE ON entity_head
+         BEGIN SELECT RAISE(ABORT,'injected promotion failure'); END;",
+    );
+
+    snapshot.sequence += 1;
+    assert!(matches!(
+        journal.append(&snapshot),
+        Err(crate::Error::Io(_))
+    ));
+    assert!(journal.retained_sessions.contains(&1));
+    assert_eq!(Journal::durable_generation(&path).unwrap(), generation);
+    set_trigger(&journal, "DROP TRIGGER reject_promotion");
+
+    let cold = snapshot.sessions.remove(&1).unwrap();
+    journal.append(&snapshot).unwrap();
+    assert_eq!(journal.load_session(1).unwrap().messages, cold.messages);
+    assert!(journal.retained_sessions.contains(&1));
+    snapshot.sessions.insert(1, cold);
+    snapshot.sequence += 1;
+    journal.append(&snapshot).unwrap();
+    assert!(journal.retained_sessions.is_empty());
 }
 
 #[test]

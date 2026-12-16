@@ -1,7 +1,8 @@
 //! Provider连接池与并发槽按实例共享，模型只冻结远端身份与参数。
 use super::*;
-use crate::projection::{PreparedInput, TokenInput, Transport};
+use crate::projection::{PreparedInput, Transport};
 use crate::settings::descriptor;
+use crate::transport::batch_counter::{self, Encoder};
 use crate::transport::{HttpModel, ResponsesModel};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
@@ -83,10 +84,11 @@ impl Entry {
         &self,
         input: &PreparedInput,
     ) -> Result<crate::transport::token_estimate::Input> {
-        self.protocol.transport().token_input(&TokenInput::Request {
-            messages: input.messages.clone(),
-            tools: input.tools.clone(),
-        })
+        let encoder = match &self.protocol {
+            Protocol::Chat(model) => Encoder::Chat(model),
+            Protocol::Responses(model) => Encoder::Responses(model),
+        };
+        batch_counter::count(encoder, &input.messages, &input.tools, true)
     }
 }
 pub(super) fn prepare(

@@ -1,6 +1,7 @@
 //! 有序checkpoint泵：写盘在Actor之外，取消/撤权和快照读取不等待存储
 use crate::coordinator::{Engine, Input};
 use crate::*;
+use std::collections::BTreeMap;
 use tokio::sync::{mpsc, oneshot};
 mod diagnostics;
 pub(crate) use diagnostics::Timing;
@@ -11,6 +12,7 @@ mod tests;
 pub(crate) type Confirmation = Box<dyn FnOnce(Option<Error>)>;
 pub(crate) struct Batch {
     timing: Option<Timing>,
+    source_heads: BTreeMap<Id, usize>,
     pub confirmations: Vec<Confirmation>,
     pub events: Vec<Event>,
 }
@@ -18,6 +20,7 @@ pub(crate) struct Write {
     timing: Option<Timing>,
     sequence: u64,
     snapshot: Result<Snapshot>,
+    message_bases: Option<BTreeMap<Id, usize>>,
 }
 pub(crate) fn start(
     journal: crate::components::journal::JournalClient,
@@ -39,7 +42,12 @@ pub(crate) fn start(
                         .timing
                         .as_ref()
                         .and_then(|_| Timing::new(sequence, "append_wall"));
-                    let result = journal.append_owned(snapshot).await;
+                    let result = match write.message_bases {
+                        Some(bases) => {
+                            journal.append_tail(snapshot, bases).await
+                        }
+                        None => journal.append_owned(snapshot).await,
+                    };
                     if let Some(append) = append {
                         append.finish("completed", result.as_ref().err());
                     }
@@ -157,16 +165,33 @@ impl Engine {
             self.checkpoints.clear();
             let sequence = self.snapshot.sequence;
             // 登记失败也经同一队列确认，先前已受理的提交保留各自的回执。
-            let snapshot =
-                crate::journal::register_appended_sources(&mut self.snapshot)
-                    .map(|()| {
-                        let timing = Timing::new(sequence, "snapshot_clone");
-                        let snapshot = self.snapshot.clone();
-                        if let Some(timing) = timing {
-                            timing.finish("returned", None);
-                        }
-                        snapshot
-                    });
+            let mut message_bases = self.queued_message_bases.clone();
+            let snapshot = self.prepare_checkpoint(&mut message_bases);
+            // Removed sessions are omitted from the new root. The storage
+            // contract accepts bases only for sessions present in the write.
+            if let (Some(bases), Ok(snapshot)) = (&mut message_bases, &snapshot)
+            {
+                bases.retain(|id, _| snapshot.sessions.contains_key(id));
+            }
+            let next_bases = if self.durable_history {
+                snapshot.as_ref().ok().map(|snapshot| {
+                    crate::btw_persistence::message_heads(
+                        snapshot,
+                        message_bases.as_ref(),
+                    )
+                })
+            } else {
+                None
+            };
+            let next_sources = next_bases.as_ref().map(|bases| {
+                let snapshot = snapshot.as_ref().expect("prepared checkpoint");
+                bases
+                    .keys()
+                    .map(|id| {
+                        (*id, snapshot.sessions[id].recovery.sources.len())
+                    })
+                    .collect()
+            });
             let timing = Timing::new(sequence, "submit_to_confirmation");
             let writer_timing = timing.as_ref().map(|time| time.fork("writer"));
             if let Some(timing) = &timing {
@@ -182,6 +207,7 @@ impl Engine {
                             timing: writer_timing,
                             sequence,
                             snapshot,
+                            message_bases,
                         })
                         .map_err(|_| Error::Io("Journal提交任务已终止".into()))
                 });
@@ -191,8 +217,11 @@ impl Engine {
                 }
                 self.storage_failed(error);
             } else {
+                self.queued_message_bases = next_bases;
+                self.queued_source_heads = next_sources.unwrap_or_default();
                 self.commits.entry(sequence).or_insert_with(|| Batch {
                     timing,
+                    source_heads: self.queued_source_heads.clone(),
                     confirmations: vec![],
                     events: vec![],
                 });
@@ -214,6 +243,37 @@ impl Engine {
             }
         }
     }
+    fn prepare_checkpoint(
+        &mut self,
+        bases: &mut Option<BTreeMap<Id, usize>>,
+    ) -> Result<Snapshot> {
+        crate::journal::register_appended_sources(&mut self.snapshot)?;
+        // Unindexed legacy messages require one complete write when their
+        // source ledger first becomes available.
+        if bases.as_ref().is_some_and(|bases| {
+            bases.iter().any(|(id, &base)| {
+                self.snapshot.sessions.get(id).is_some_and(|session| {
+                    let indexed = self.queued_source_heads[id];
+                    indexed < base.min(session.recovery.sources.len())
+                })
+            })
+        }) {
+            *bases = None;
+        }
+        let timing = Timing::new(self.snapshot.sequence, "snapshot_clone");
+        let snapshot = match bases.as_ref() {
+            Some(bases) => crate::btw_persistence::persistent_tail(
+                &mut self.snapshot,
+                bases,
+            ),
+            None => Ok(self.snapshot.clone()),
+        };
+        if let Some(timing) = timing {
+            timing.finish("returned", snapshot.as_ref().err());
+        }
+        snapshot
+    }
+
     pub(crate) fn checkpoint(&mut self, sequence: u64, result: Result<()>) {
         if let Some(timing) = self
             .commits
@@ -230,6 +290,9 @@ impl Engine {
             }
         };
         if let Some(batch) = self.commits.remove(&sequence) {
+            if confirmation_error.is_none() {
+                self.confirmed_source_heads = batch.source_heads;
+            }
             for confirmation in batch.confirmations {
                 confirmation(confirmation_error.clone());
             }
@@ -267,6 +330,12 @@ impl Engine {
                     let _ = reply.send(Err(Error::Cancelled));
                 }
                 crate::runner::WorkerEvent::Authorize { reply, .. } => {
+                    let _ = reply.send(Err(Error::Cancelled));
+                }
+                crate::runner::WorkerEvent::SummaryCandidateBase {
+                    reply,
+                    ..
+                } => {
                     let _ = reply.send(Err(Error::Cancelled));
                 }
                 crate::runner::WorkerEvent::Summary { reply, .. } => {

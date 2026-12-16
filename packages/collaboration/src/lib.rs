@@ -23,7 +23,9 @@ pub use magumu_session_api::collaboration::*;
 pub use magumu_session_api::{ContentBlock, Id};
 pub use mailbox::{mail_context, pending_mail};
 pub use membership::CollaborationStateExt;
-pub use messages::CollaborationMessagesExt;
+pub use messages::{
+    CollaborationMessagesExt, message_page_window, select_message_page,
+};
 pub use retirement::retire_agent;
 pub use routing::CollaborationRoutingExt;
 pub use tasks::{

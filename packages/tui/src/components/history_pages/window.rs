@@ -3,7 +3,7 @@ use super::authorized::Authorized;
 use super::loading::{Loaded, current, fetch};
 use super::*;
 use crate::history_pages::{BodyPosition, Error, Provider, Request};
-use magumu_session_api::{SourceEntry, history::PageBudget};
+use magumu_session_api::history::PageBudget;
 use unicode_width::UnicodeWidthStr;
 
 const MAX_SLICES: usize = 16;
@@ -38,7 +38,7 @@ pub(super) async fn load(
         let c = current(&mut ui, buffer, epoch)?;
         (c.size, c.visible.clone())
     };
-    let (visible, intent) = if matches!(intent, Intent::Recheck) {
+    let (mut visible, intent) = if matches!(intent, Intent::Recheck) {
         (previous, intent)
     } else {
         let reader = Reader {
@@ -58,7 +58,7 @@ pub(super) async fn load(
         };
         (visible, intent)
     };
-    let sources = {
+    let mut sources = {
         let mut ui = state.borrow_mut();
         let cache = current(&mut ui, buffer, epoch)?.read_cache(fresh)?;
         visible
@@ -66,15 +66,14 @@ pub(super) async fn load(
             .iter()
             .map(|id| {
                 let slice = cache.slice(id.metadata, id.body)?;
-                Ok(SourceEntry {
-                    reference: slice.metadata.source.clone(),
-                    ordinal: usize::try_from(slice.metadata.ordinal)
-                        .map_err(|_| Error::OffsetOverflow)?,
-                })
+                tool::source(slice).ok_or(Error::OffsetOverflow)
             })
             .collect::<Result<Vec<_>, Error>>()?
     };
-    provider.confirm_sources(sources).await?;
+    sources.dedup();
+    let (revision, tools) = provider.prepare_tools(sources).await?;
+    visible.tools = tools;
+    visible.tool_revision = Some(revision);
     Ok(Loaded {
         visible,
         fresh,
@@ -226,6 +225,7 @@ impl Reader<'_> {
             Ok(Visible {
                 slices,
                 edges: Edges { older, newer },
+                ..Visible::default()
             })
         })
     }

@@ -1,8 +1,11 @@
-//! Prompt 进入真实会话轮次；部分正文和工具状态来自协调器快照。
+//! Prompt 进入真实会话轮次；局部投影提供正文、工具和待答交互。
 use crate::provider::{Peer, State};
 use agent_client_protocol::{Error, Result, v1::schema::*};
 use base64::Engine;
-use magumu_session_api::{Command, Id, InteractionKind, Snapshot, TaskState};
+use magumu_session_api::{
+    Command, Id, InteractionKind, TaskState,
+    module_capabilities::coordinator::PromptRun,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 
@@ -61,18 +64,7 @@ pub(crate) async fn prompt(
     .await;
     if result.is_err() {
         state.bridge.cancel_current(agent).await?;
-        let mut after = None;
-        loop {
-            let snapshot = state.bridge.snapshot(after).await?;
-            after = Some(snapshot.sequence);
-            if snapshot
-                .agents
-                .get(&agent)
-                .is_none_or(|agent| agent.current.is_none())
-            {
-                break;
-            }
-        }
+        state.bridge.wait_idle(agent).await?;
     }
     if let Some(session) =
         state.sessions.lock().await.get_mut(&request.session_id)
@@ -102,16 +94,12 @@ async fn execute(
     let mut projection = Projection::default();
     let mut after = None;
     loop {
-        let snapshot = state.bridge.snapshot(after).await?;
-        after = Some(snapshot.sequence);
-        projection.update(session, task, &snapshot, &peer)?;
-        for interaction in
-            snapshot.interactions.values().filter(|interaction| {
-                interaction.task == task
-                    && !interaction.expired
-                    && interaction.answer.is_none()
-            })
-        {
+        let turn = state.bridge.prompt_turn(agent, task, after).await?;
+        after = Some(turn.sequence);
+        if let Some(run) = &turn.run {
+            projection.update(session, run, &peer)?;
+        }
+        for interaction in turn.run.iter().flat_map(|run| &run.pending) {
             if !projection.answered.insert(interaction.id) {
                 continue;
             }
@@ -143,10 +131,8 @@ async fn execute(
                     .await?;
             }
         }
-        let execution =
-            snapshot.execution(task).ok_or_else(Error::internal_error)?;
         if matches!(
-            execution.state,
+            turn.state,
             TaskState::AwaitingReview
                 | TaskState::Completed
                 | TaskState::Failed
@@ -154,7 +140,7 @@ async fn execute(
                 | TaskState::Interrupted
         ) {
             state.bridge.durable().await?;
-            return match execution.state {
+            return match turn.state {
                 TaskState::AwaitingReview | TaskState::Completed => {
                     Ok(PromptResponse::new(StopReason::EndTurn))
                 }
@@ -181,19 +167,9 @@ impl Projection {
     fn update(
         &mut self,
         session: &SessionId,
-        task: Id,
-        snapshot: &Snapshot,
+        run: &PromptRun,
         peer: &Peer,
     ) -> Result<()> {
-        let Some(run) = snapshot
-            .execution(task)
-            .ok_or_else(Error::internal_error)?
-            .attempts
-            .last()
-            .and_then(|id| snapshot.runs.get(id))
-        else {
-            return Ok(());
-        };
         if run.text.len() > self.text {
             let text = run.text[self.text..].to_owned();
             self.text = run.text.len();
@@ -205,7 +181,7 @@ impl Projection {
                 )),
             )?;
         }
-        for tool in snapshot.tools.iter().filter(|tool| tool.run == run.id) {
+        for tool in &run.tools {
             if self.tools.get(&tool.id) == Some(tool) {
                 continue;
             }

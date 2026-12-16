@@ -301,17 +301,6 @@ fn facts(s: &Snapshot) -> serde_json::Value {
         s.tasks
     ])
 }
-fn read_checkpoint(path: &Path) -> Snapshot {
-    // 按 journal.rs 的完整行提交协议读取首条路由检查点。
-    let bytes = std::fs::read(path).unwrap();
-    let end = bytes.iter().rposition(|b| *b == b'\n').unwrap();
-    bytes[..=end]
-        .split(|b| *b == b'\n')
-        .filter(|l| !l.is_empty())
-        .map(|line| serde_json::from_slice::<Snapshot>(line).unwrap())
-        .find(|s| !s.collaboration.routes.is_empty())
-        .unwrap()
-}
 async fn exercise(
     host: &mut Host,
     root: &Path,
@@ -409,6 +398,9 @@ async fn exercise(
         client.command(Command::Collaborate(action)).await?;
     }
     let settled = processed(&client, offline).await?;
+    // Confirm and read the routed state before changing the membership.
+    client.durable_snapshot().await?;
+    let checkpoint = Journal::read_latest(&path)?;
     check(&settled, models, agents, prefix, offline, revision);
     let stable = settled.collaboration.messages[0].deliveries.clone();
     let mut member = settled
@@ -461,7 +453,6 @@ async fn exercise(
     models[0].client.borrow_mut().take();
     host.close().await;
     drop(client);
-    let checkpoint = read_checkpoint(&path);
     assert_eq!(
         checkpoint.collaboration.routes,
         settled.collaboration.routes

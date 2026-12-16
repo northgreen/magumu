@@ -66,10 +66,13 @@ pub(super) fn parent(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-pub(super) fn open_existing(path: &Path) -> Result<(EntityJournal, Snapshot)> {
-    // EntityJournal::open 可创建新库；已发布路径先通过只读验证。
-    let _ = read_root(path)?;
-    EntityJournal::open(path)
+pub(super) fn open_existing<T>(
+    path: &Path,
+    open: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    // Entity openers can create databases; validate a published path first.
+    read_root(path)?;
+    open(path)
 }
 
 pub(super) fn read_latest(path: &Path) -> Result<Snapshot> {

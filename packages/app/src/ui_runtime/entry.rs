@@ -64,13 +64,18 @@ where
         }))),
     })
     .map_err(protocol)?;
-    let entry = application
-        .install_prepared(prepared)
-        .await
-        .map_err(protocol)?;
-    let ui: UiFuture<'static> = Box::pin(call_once(application.clone()));
-    let result = drive(ui.shared()).await;
-    result.and(entry.retire().await.map_err(protocol))
+    super::super::product_entry::run(
+        application,
+        "tui-entry",
+        application.install_prepared(prepared),
+        async {
+            let ui: UiFuture<'static> =
+                Box::pin(call_once(application.clone()));
+            drive(ui.shared()).await
+        },
+        async |entry| entry.retire().await,
+    )
+    .await
 }
 
 async fn call_once(application: Application) -> Result<()> {

@@ -244,3 +244,263 @@ proptest! {
             fact.content);
     }
 }
+
+#[test]
+fn retained_grants_require_exact_metadata_and_live_membership() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut fixture = fixture(directory.path(), 100, "retained");
+    let runtime = KnowledgeRuntime::open(
+        Path::new(":memory:"),
+        super::authority_tests::project(),
+    )
+    .unwrap();
+    let cold = fixture.agent.session;
+    let session = fixture.snapshot.sessions.get_mut(&cold).unwrap();
+    session.messages[0].run = Some(200);
+    let mut output = Message::text("assistant", "x".repeat(1024 * 1024));
+    output.run = Some(200);
+    session.messages.push(output);
+    session
+        .messages
+        .push(Message::text("user", "journal tombstone"));
+    session.recovery.sources.clear();
+    synchronize(session).unwrap();
+    let group = source_at(&runtime, session, 0);
+    let private = source_at(&runtime, session, 1);
+    let same_run = source_at(&runtime, session, 2);
+    let deleted = source_at(&runtime, session, 3);
+    let deleted_ref = runtime.agent_source(&deleted).unwrap();
+    runtime.ingest(&fixture.snapshot).unwrap();
+    runtime.maintenance_authority(true);
+    let fact = runtime
+        .store
+        .write(
+            "maintenance",
+            knowledge::Draft {
+                kind: knowledge::EntryKind::Memory(
+                    knowledge::Category::Architecture,
+                ),
+                content: "retained shared fact".into(),
+                sources: vec![same_run.clone()],
+            },
+        )
+        .unwrap();
+
+    let (journal, mut snapshot) = reopen_with_missing_body(
+        &directory.path().join("retained.jsonl"),
+        &mut fixture,
+        &deleted_ref,
+    );
+
+    let principal = principal(&fixture.agent, &fixture.task);
+    let fact_principal = fact_principal(&fixture.agent, &fixture.task);
+    runtime.refresh(&snapshot);
+    assert_denied(&runtime, &principal, &private);
+
+    let candidates = runtime.retained_source_candidates(&snapshot);
+    let without_origins =
+        RetainedSources::read(&journal, candidates, &[]).unwrap();
+    runtime.install_retained_sources(&snapshot, without_origins);
+    assert_denied(&runtime, &principal, &same_run);
+    assert_original(&runtime, &principal, &private, &fixture.control);
+
+    let candidates = runtime.retained_source_candidates(&snapshot);
+    let proof =
+        RetainedSources::read(&journal, candidates, &[(cold, 0)]).unwrap();
+    runtime.install_retained_sources(&snapshot, proof);
+    assert_original(&runtime, &principal, &group, &fixture.secret);
+    runtime.store.check_original(&principal, &same_run).unwrap();
+    assert_eq!(
+        runtime.store.get(&fact_principal, fact.id).unwrap().id,
+        fact.id
+    );
+    assert_denied(&runtime, &principal, &deleted);
+    assert_rejects_changed_identity(
+        &runtime,
+        &snapshot,
+        fixture.agent.id,
+        &private,
+    );
+
+    let revision = snapshot
+        .collaboration
+        .group(fixture.group)
+        .unwrap()
+        .revision;
+    snapshot
+        .collaboration
+        .remove_member(
+            fixture.group,
+            revision,
+            fixture.agent.id,
+            &Principal::User,
+        )
+        .unwrap();
+    runtime.refresh(&snapshot);
+    assert_denied(&runtime, &principal, &group);
+    assert_denied(&runtime, &principal, &same_run);
+    assert_eq!(
+        runtime.store.get(&fact_principal, fact.id).unwrap_err(),
+        knowledge::Error::Denied
+    );
+    assert_original(&runtime, &principal, &private, &fixture.control);
+    runtime.forget_source(&private).unwrap();
+    assert_eq!(
+        runtime
+            .store
+            .check_original(&principal, &private)
+            .unwrap_err(),
+        knowledge::Error::DeletedSource
+    );
+}
+
+#[tokio::test]
+async fn startup_grants_retained_knowledge_without_journal_body_chunks() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let mut fixture = fixture(directory.path(), 100, "retained");
+            let runtime = KnowledgeRuntime::open(
+                &directory.path().join("knowledge.sqlite3"),
+                super::authority_tests::project(),
+            )
+            .unwrap();
+            let cold = fixture.agent.session;
+            let session = fixture.snapshot.sessions.get_mut(&cold).unwrap();
+            session.messages[0].run = Some(200);
+            let mut reply = Message::text("assistant", "same run");
+            reply.run = Some(200);
+            session.messages.push(reply);
+            session.messages.push(Message::text("user", "deleted"));
+            session.recovery.sources.clear();
+            synchronize(session).unwrap();
+            let same_run = source_at(&runtime, session, 2);
+            let deleted = source_at(&runtime, session, 3);
+            runtime.ingest(&fixture.snapshot).unwrap();
+
+            let (journal, snapshot) = reopen_with_missing_body(
+                &directory.path().join("journal.jsonl"),
+                &mut fixture,
+                &runtime.agent_source(&deleted).unwrap(),
+            );
+            let principal = principal(&fixture.agent, &fixture.task);
+            runtime.refresh(&snapshot);
+            assert_denied(&runtime, &principal, &same_run);
+
+            let app = Application::new();
+            app.start().await.unwrap();
+            let client = crate::coordinator::start_with_knowledge(
+                app.clone(),
+                AgentSettings::demo(),
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(DemoModel) as Rc<dyn Model>,
+                )]),
+                Tools::in_application(app.clone()),
+                journal,
+                snapshot,
+                runtime.clone(),
+            )
+            .unwrap()
+            .runtime;
+            client.wait_ready().await.unwrap();
+            assert_original(&runtime, &principal, &same_run, "same run");
+            assert_denied(&runtime, &principal, &deleted);
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+fn reopen_with_missing_body(
+    path: &Path,
+    fixture: &mut Fixture,
+    deleted: &SourceRef,
+) -> (crate::journal::Journal, Snapshot) {
+    use crate::journal::Journal;
+
+    let snapshot = &mut fixture.snapshot;
+    // Persist without an explicit origin reference so this session stays cold.
+    let collaboration = std::mem::take(&mut snapshot.collaboration);
+    let cold = fixture.agent.session;
+    let session = snapshot.sessions.get_mut(&cold).unwrap();
+    session.recovery.deleted_sources.push(deleted.message);
+    fixture.agent.session = 220;
+    snapshot.sessions.insert(
+        220,
+        Session {
+            id: 220,
+            messages: vec![],
+            summaries: vec![],
+            recovery: Default::default(),
+            context_tokens: 0,
+            context_revision: 0,
+        },
+    );
+    snapshot
+        .agents
+        .insert(fixture.agent.id, fixture.agent.clone());
+    snapshot.next_id = 300;
+    let (mut journal, _) = Journal::open(path).unwrap();
+    journal.append(snapshot).unwrap();
+    drop(journal);
+
+    let db = rusqlite::Connection::open(path.with_extension("sqlite")).unwrap();
+    assert!(
+        db.execute("DELETE FROM chunks WHERE session=?1", [cold.to_be_bytes()])
+            .unwrap()
+            > 0
+    );
+    // Legacy metadata predates the presentation header. The exact Run
+    // association must still be provable without reading archived chunks.
+    assert!(
+        db.execute(
+            "UPDATE messages SET source=CAST(json_remove(CAST(source AS TEXT),
+         '$.presentation') AS BLOB) WHERE session=?1",
+            [cold.to_be_bytes()],
+        )
+        .unwrap()
+            > 0
+    );
+    drop(db);
+    let (journal, mut snapshot) = Journal::open_referenced(path).unwrap();
+    assert!(journal.retained_sessions().contains(&cold));
+    assert!(!snapshot.sessions.contains_key(&cold));
+    snapshot.collaboration = collaboration;
+    (journal, snapshot)
+}
+
+fn assert_denied(
+    runtime: &KnowledgeRuntime,
+    principal: &str,
+    source: &knowledge::SourceRef,
+) {
+    assert_eq!(
+        runtime.store.check_original(principal, source).unwrap_err(),
+        knowledge::Error::Denied
+    );
+}
+
+fn assert_rejects_changed_identity(
+    runtime: &KnowledgeRuntime,
+    snapshot: &Snapshot,
+    agent: Id,
+    valid: &knowledge::SourceRef,
+) {
+    let original = runtime.agent_source(valid).unwrap();
+    let mut digest = original.clone();
+    digest.digest ^= 1;
+    let mut part = original.clone();
+    part.part = magumu_session_api::SourcePart::Content;
+    let mut project = original.clone();
+    project.project.id = "another-project".into();
+    let mut call = original;
+    call.call = Some(magumu_session_api::SourceCall {
+        owner: call.message,
+        slot: 0,
+        provider_id: "unverified".into(),
+    });
+    for source in [digest, part, project, call] {
+        let source = runtime.source(&source).unwrap();
+        assert!(!runtime.group_source_allowed(snapshot, agent, &source));
+    }
+}

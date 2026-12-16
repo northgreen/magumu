@@ -7,6 +7,7 @@
 mod codec;
 mod fields;
 mod query;
+pub(super) mod run_locator;
 mod schema;
 mod store;
 #[cfg(test)]
@@ -14,9 +15,9 @@ mod tests;
 mod version;
 
 use super::history::HistoryStore;
-use crate::{Result, Snapshot};
+use crate::{Id, Result, Session, Snapshot};
 use rusqlite::{Connection, OpenFlags};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 pub(super) use store::EntitySink;
 
 /// 受管 Journal writer 独占的同步实体存储。
@@ -27,8 +28,49 @@ pub(super) struct EntityJournal {
 impl EntityJournal {
     /// 打开 owner 指定的 SQLite 文件并恢复当前实体根。
     pub(super) fn open(path: &Path) -> Result<(Self, Snapshot)> {
-        let (history, snapshot) = schema::open(path)?;
+        let (history, snapshot) = schema::open(path, fields::restore)?;
         Ok((Self { history }, snapshot))
+    }
+
+    /// 先核验当前根的会话目录，再沿用完整正文恢复。
+    pub(super) fn open_for_startup(path: &Path) -> Result<(Self, Snapshot)> {
+        let (history, snapshot) = schema::open(path, fields::restore_startup)?;
+        Ok((Self { history }, snapshot))
+    }
+
+    /// 恢复当前运行根引用的会话，其余正文保留在持久库中。
+    pub(super) fn open_referenced(
+        path: &Path,
+    ) -> Result<(Self, Snapshot, BTreeSet<Id>)> {
+        let (history, snapshot, retained) = schema::open_referenced(path)?;
+        Ok((Self { history }, snapshot, retained))
+    }
+
+    /// 从当前格式恢复明确选中的持久会话，返回其余持久会话的保留集合。
+    /// 旧格式仍由完整启动入口迁移。
+    #[allow(dead_code, reason = "selected startup is not wired into runtime")]
+    pub(super) fn open_for_selected_startup(
+        path: &Path,
+        selected: &BTreeSet<Id>,
+    ) -> Result<(Self, Snapshot, BTreeSet<Id>)> {
+        let history = schema::open_current(path)?;
+        let (snapshot, retained) = fields::restore_startup_with_selection(
+            &history.connection,
+            |_| Some(selected.clone()),
+        )?;
+        if let Some(id) = selected
+            .iter()
+            .find(|id| !snapshot.sessions.contains_key(id))
+        {
+            return Err(crate::Error::Unknown(format!("启动会话 {id}")));
+        }
+        Ok((Self { history }, snapshot, retained))
+    }
+
+    /// 在当前 owner 的连接上按会话成员键加载正文。
+    #[allow(dead_code, reason = "cold loading is not wired into runtime")]
+    pub(super) fn load_session(&self, id: Id) -> Result<Session> {
+        fields::startup::load_session(self.connection(), id)
     }
 
     /// 核验只读探针所用的持久格式，兼容已发布实体版本。
@@ -81,6 +123,7 @@ impl EntityJournal {
         // 当前逐行确认类型，完整坏行不得被后续有效快照覆盖。
         let snapshot = fields::restore(&transaction)?;
         store::active::update(&transaction, &snapshot)?;
+        run_locator::populate(&transaction, &snapshot)?;
         transaction.commit().map_err(io)?;
         Ok(true)
     }

@@ -1,6 +1,30 @@
 //! 详情绑定固定(run,call)且校验agent，不随新调用或焦点变化静默重定向
 use super::*;
-use crate::components::document::{NativeBlock, ToolRef};
+use crate::components::{
+    document::{NativeBlock, ToolRef},
+    history_pages::detail,
+    tool_presenters,
+};
+use magumu_session_api::ToolExecution;
+
+pub(in crate::render) fn historical(
+    ui: &Ui,
+    buffer: crate::framework::BufferId,
+) -> Option<Projection> {
+    if !detail::bound(ui, buffer) {
+        return None;
+    }
+    Some(match detail::result(ui, buffer) {
+        Some(Ok(Some(view))) => project(ui, &view.source, Some(view)),
+        Some(Ok(None)) => {
+            Projection::text("该来源没有已归档的工具执行记录".into())
+        }
+        Some(Err(error)) => {
+            Projection::text(format!("历史工具读取失败：{error}"))
+        }
+        None => Projection::text("正在核验历史工具记录…".into()),
+    })
+}
 pub(super) fn build(
     ui: &Ui,
     agent: Option<Id>,
@@ -18,6 +42,18 @@ pub(super) fn build(
             "没有匹配的工具记录；在对话中点击工具卡片后按F5".into(),
         );
     };
+    let view = ui
+        .tool_details
+        .get(&(source.run, source.id.clone()))
+        .filter(|view| view.source == *source);
+    project(ui, source, view)
+}
+
+fn project(
+    ui: &Ui,
+    source: &ToolExecution,
+    view: Option<&tool_presenters::View>,
+) -> Projection {
     let mut blocks = vec![NativeBlock {
         lines: vec![Line::styled(
             format!(
@@ -43,11 +79,7 @@ pub(super) fn build(
         });
     }
     blocks.extend(crate::images::tool_blocks(&ui.snapshot, source));
-    if let Some(view) = ui
-        .tool_details
-        .get(&(source.run, source.id.clone()))
-        .filter(|view| view.source == *source)
-    {
+    if let Some(view) = view {
         if let Some(error) = &view.error {
             blocks.push(NativeBlock {
                 lines: vec![Line::styled(

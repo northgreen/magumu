@@ -1,6 +1,7 @@
 //! Actor 单写者输入裁决：稳定身份、FIFO 交付与 LIFO 撤回。
 use crate::coordinator::Engine;
 use crate::*;
+use magumu_session_api::components::withdrawn_draft::WithdrawnDraft;
 
 impl Engine {
     pub(crate) fn active_input_run(&self, agent: Id) -> Option<Id> {
@@ -82,6 +83,26 @@ impl Engine {
         Ok(id)
     }
 
+    pub(crate) fn withdrawn_draft(&self, id: Id) -> Result<WithdrawnDraft> {
+        if let Some(item) = self
+            .snapshot
+            .interjections
+            .iter()
+            .find(|item| item.id == id && item.withdrawn)
+        {
+            return Ok(draft(item.agent, &item.text, &item.blocks));
+        }
+        let input = &self
+            .snapshot
+            .turns
+            .get(&id)
+            .filter(|turn| turn.execution.state == TaskState::Cancelled)
+            .ok_or_else(|| Error::InvalidTransition("撤回记录已失效".into()))?
+            .execution;
+        let agent = input.assigned.ok_or(Error::Cancelled)?;
+        Ok(draft(agent, &input.title, &input.blocks))
+    }
+
     pub(crate) fn update_input(
         &mut self,
         agent: Id,
@@ -141,5 +162,20 @@ impl Engine {
                 ));
             }
         }
+    }
+}
+
+fn draft(agent: Id, text: &str, blocks: &[ContentBlock]) -> WithdrawnDraft {
+    let images = blocks
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Image { image } => Some(image.clone()),
+            _ => None,
+        })
+        .collect();
+    WithdrawnDraft {
+        agent,
+        text: text.into(),
+        images,
     }
 }

@@ -3,10 +3,12 @@
 //! 普通请求重放M0/M1并追加原始尾部；状态记录保持发送位置。所有权仍归
 //! Coordinator：这里仅返回候选，修订、lease和取消检查后才能持久提交。
 use super::*;
+use crate::ContextBuilder;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
 mod build;
+pub use build::{FrozenFoldRequest, FrozenFoldSource};
 #[cfg(test)]
 mod tests;
 pub(crate) mod window;
@@ -43,12 +45,7 @@ pub fn runtime_context_message(live: &str) -> Message {
 }
 
 fn fingerprint(value: &(impl Serialize + ?Sized)) -> Result<u64> {
-    // 本地指纹计算使用独立编码；编码失败向上传播，不用空签名兜底。
-    Ok(serde_json::to_vec(value)?
-        .into_iter()
-        .fold(0xcbf29ce484222325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        }))
+    Ok(super::json_fingerprint(value)?)
 }
 /// 与模型工具定义保持同一字段集及顺序，宿主元数据留在执行准入中。
 fn tools_digest(tools: &[ToolSpec]) -> Result<u64> {
@@ -105,6 +102,45 @@ fn count_tokens(
     model: &dyn Model,
 ) -> Result<usize> {
     model.input_tokens(messages, tools)
+}
+
+/// Identifies folds whose reason does not depend on decorated instructions.
+fn unconditional_fold_reason(
+    session: &Session,
+    model: &str,
+) -> Result<Option<MaterializationReason>> {
+    use MaterializationReason::*;
+    let Some(cached) = &session.recovery.materialized else {
+        return Ok(Some(Initial));
+    };
+    Ok(if cached.format_version != FORMAT_VERSION {
+        Some(RendererChanged)
+    } else if cached.system.role != "system"
+        || fingerprint(&cached.system.content)? != cached.system_digest
+    {
+        Some(InvalidMaterialization)
+    } else if cached.model != model {
+        Some(ModelChanged)
+    } else {
+        None
+    })
+}
+
+/// Determine whether the frozen model input requires a fresh baseline.
+pub fn frozen_fold_reason(
+    builder: &ContextBuilder,
+    session: &Session,
+    system: &str,
+    tools: &[ToolSpec],
+    model: &str,
+) -> Result<Option<MaterializationReason>> {
+    AlgorithmBuilder::from(builder).rebuild_reason(
+        session,
+        system,
+        tools,
+        model,
+        crate::now_ms(),
+    )
 }
 
 impl AlgorithmBuilder {
@@ -272,18 +308,11 @@ impl AlgorithmBuilder {
         now: u64,
     ) -> Result<Option<MaterializationReason>> {
         use MaterializationReason::*;
-        let Some(cached) = &session.recovery.materialized else {
-            return Ok(Some(Initial));
-        };
-        let reason = if cached.format_version != FORMAT_VERSION {
-            Some(RendererChanged)
-        } else if cached.system.role != "system"
-            || fingerprint(&cached.system.content)? != cached.system_digest
-        {
-            Some(InvalidMaterialization)
-        } else if cached.model != model {
-            Some(ModelChanged)
-        } else if cached.project != session.recovery.project.id {
+        if let Some(reason) = unconditional_fold_reason(session, model)? {
+            return Ok(Some(reason));
+        }
+        let cached = session.recovery.materialized.as_ref().unwrap();
+        let reason = if cached.project != session.recovery.project.id {
             Some(ProjectChanged)
         } else if cached.system_digest != fingerprint(&system)? {
             Some(SystemChanged)

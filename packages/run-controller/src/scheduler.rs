@@ -15,13 +15,7 @@ impl Engine {
         }
         self.schedule_task_integrations();
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
-        let mut mail_queued = false;
-        for id in &agents {
-            mail_queued |= self.queue_mail(*id);
-        }
-        if mail_queued {
-            self.publish(EventKind::Changed);
-        }
+        self.schedule_mail(&agents);
         for id in agents {
             if self.controls.len() >= self.config.max_agents {
                 break;
@@ -194,6 +188,7 @@ impl Engine {
             },
         );
         let worker = crate::runner::Worker {
+            compression_context: self.compression_context(agent),
             lease,
             subject,
             resource_project: self

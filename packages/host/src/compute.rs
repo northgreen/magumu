@@ -139,6 +139,11 @@ impl ComputePool {
             .map_err(|error| Error::Panicked(error.to_string()))
     }
 
+    /// 每项计算允许申报的最大载荷字节数。
+    pub fn max_payload_bytes(&self) -> usize {
+        self.0.max_bytes
+    }
+
     /// 获取当前活动和等待计数；快照本身不会提交计算。
     pub fn status(&self) -> ComputeStatus {
         let counts = self.0.counts.lock().expect("compute state");

@@ -2,7 +2,7 @@
 use composition_compat::{ComponentValue, ExportObject};
 use magumu_run_controller::{Agent, AgentSettings, Command, Snapshot};
 use magumu_session_api::module_capabilities::coordinator::{
-    Coordinator, CoordinatorSession,
+    Coordinator, CoordinatorSession, PromptTurn,
 };
 use std::collections::BTreeMap;
 
@@ -43,26 +43,34 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     Command::shape(&mut types);
     Agent::shape(&mut types);
     Snapshot::shape(&mut types);
-    for name in ["agent.command/v13", "agent.agent/v2", "agent.snapshot/v11"] {
+    assert!(types.contains_key("agent.agent/v2"));
+    assert!(types.contains_key("agent.snapshot/v11"));
+    PromptTurn::shape(&mut types);
+    let coordinator = Coordinator::contract();
+    let session = CoordinatorSession::contract();
+    for contract in [&coordinator, &session] {
+        assert_eq!(
+            contract.types.get("agent.command/v13"),
+            types.get("agent.command/v13")
+        );
+        assert!(!contract.types.contains_key("agent.snapshot/v11"));
+        assert!(!contract.methods.contains_key("snapshot"));
+    }
+    for name in ["agent.acp_turn/v1", "agent.acp_run/v1"] {
         assert!(types.contains_key(name), "{name}");
-        // 两层ACP协调器能力须同步携带当前完整DTO Shape。
-        for contract in
-            [Coordinator::contract(), CoordinatorSession::contract()]
-        {
-            assert_eq!(contract.types.get(name), types.get(name), "{name}");
-        }
+        assert_eq!(session.types.get(name), types.get(name), "{name}");
     }
     assert_eq!(
         magumu_run_controller::components::coordinator::INTERFACE,
         "agent.coordinator/v7"
     );
-    assert_eq!(Coordinator::contract().interface.major, 3);
-    assert_eq!(CoordinatorSession::contract().interface.major, 3);
+    assert_eq!(Coordinator::contract().interface.major, 4);
+    assert_eq!(CoordinatorSession::contract().interface.major, 4);
     let acp = magumu_acp_protocol::Acp::contract();
-    assert_eq!(acp.interface.key(), "agent.acp/v3");
+    assert_eq!(acp.interface.key(), "agent.acp/v4");
     let serve = acp.methods.get("serve").unwrap();
     assert!(serve.arguments.iter().any(|argument| {
         matches!(argument, composition_compat::Shape::Object(id)
-            if id.key() == "agent.module_coordinator_session/v3")
+            if id.key() == "agent.module_coordinator_session/v4")
     }));
 }

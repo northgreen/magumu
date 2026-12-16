@@ -48,6 +48,76 @@ proptest! {
     }
 }
 
+#[test]
+fn cold_provenance_window_verifies_source_ordinal_and_run_without_body() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cold-provenance.sqlite");
+    let open = || HistoryStore::open(&path, 4096, 2048, 128).unwrap();
+    let mut history = open();
+    let first = source(1);
+    history
+        .append("first", &first, 0, 1, &Message::text("user", "first"))
+        .unwrap();
+
+    let mut message = Message::text("assistant", "x".repeat(1024 * 1024));
+    let run = u64::MAX;
+    message.run = Some(run);
+    let mut target = source(7);
+    target.digest = magumu_context::digest(std::slice::from_ref(&message));
+    let ordinal: u64 = 2;
+    let receipt = history
+        .append("target", &target, ordinal, 1, &message)
+        .unwrap();
+    drop(message);
+    drop(history);
+
+    let history = open();
+    let view = history.latest(&receipt.scope).unwrap();
+    assert!(history.message_size(&view, target.message).unwrap() > 1024 * 1024);
+    history
+        .connection
+        .execute("DELETE FROM chunks WHERE message=?1", [key(target.message)])
+        .unwrap();
+    assert_eq!(
+        history.message_size(&view, target.message),
+        Err(HistoryError::StorageCorrupt)
+    );
+
+    let budget = PageBudget {
+        items: 1,
+        bytes: 2048,
+    };
+    let page = history.window(&view, ordinal.checked_sub(1), false, budget);
+    let page = page.unwrap();
+    let [metadata] = page.items.as_slice() else {
+        panic!("expected one metadata row for the archived source");
+    };
+    assert_eq!(metadata.source, target);
+    assert_eq!(metadata.ordinal, ordinal);
+    assert_eq!(metadata.presentation.as_ref().unwrap().run, Some(run));
+    for address in [
+        MetadataKey::Message(target.message),
+        MetadataKey::Ordinal(ordinal),
+    ] {
+        let exact = history.lookup_metadata(&view, address).unwrap().unwrap();
+        assert_eq!(exact.source, target);
+        assert_eq!(exact.ordinal, ordinal);
+        assert_eq!(exact.presentation.unwrap().run, Some(run));
+    }
+    assert!(
+        history
+            .lookup_metadata(&view, MetadataKey::Ordinal(1))
+            .unwrap()
+            .is_none()
+    );
+
+    let from_start = history.window(&view, None, false, budget).unwrap();
+    assert_eq!(from_start.items[0].source, first);
+    assert_eq!(from_start.items[0].ordinal, 0);
+    let gap = history.window(&view, Some(0), false, budget).unwrap();
+    assert_eq!(gap.items[0].ordinal, ordinal);
+}
+
 /// 大容量原文仅在显式验收时生成，避免日常门禁重复写入。
 #[test]
 #[ignore = "显式运行65MiB历史分页规模验收"]
@@ -167,6 +237,8 @@ proptest! {
         let budget = PageBudget { items: 16, bytes: 1024 };
         let raw = all_body(&history, &view, u64::MAX, BodyField::Message,
             budget);
+        prop_assert_eq!(history.message_size(&view, u64::MAX),
+            Ok(raw.len() as u64));
         prop_assert_eq!(serde_json::from_slice::<Message>(&raw).unwrap(),
             message.clone());
         drop(history);
@@ -197,6 +269,22 @@ fn snapshots_and_directory_budgets() {
     let before_delete = history.freeze(&second).unwrap();
     let deletion = history.tombstone("d", &first_source, 1).unwrap();
     let current = history.freeze(&deletion).unwrap();
+    for address in [MetadataKey::Message(0), MetadataKey::Ordinal(0)] {
+        let item = history.lookup_metadata(&old, address).unwrap().unwrap();
+        assert_eq!(item.source, first_source);
+        assert!(
+            history
+                .lookup_metadata(&current, address)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        history
+            .lookup_metadata(&old, MetadataKey::Message(1))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         history.directory(&old, None, budget).unwrap().items.len(),
         1
@@ -213,6 +301,18 @@ fn snapshots_and_directory_budgets() {
     assert_eq!(visible.items.len(), 1);
     assert_eq!(visible.items[0].source.message, 1);
     assert_eq!(history.version(&old, 0).unwrap(), 1);
+    let size = serde_json::to_vec(&Message::text("user", "原文"))
+        .unwrap()
+        .len() as u64;
+    assert_eq!(history.message_size(&old, 0), Ok(size));
+    assert_eq!(
+        history.message_size(&old, 1),
+        Err(HistoryError::MissingSource)
+    );
+    assert_eq!(
+        history.message_size(&current, 0),
+        Err(HistoryError::SourceDeleted)
+    );
     assert_eq!(
         history.version(&current, 0),
         Err(HistoryError::SourceDeleted)
@@ -846,6 +946,8 @@ fn reverse_content_keeps_offsets_and_graphemes_after_legacy_upgrade() {
     drop(history);
 
     let history = store(&path);
+    let serialized = serde_json::to_vec(&Message::text("user", &text)).unwrap();
+    assert_eq!(history.message_size(&view, 0), Ok(serialized.len() as u64));
     let single = PageBudget {
         items: 1,
         bytes: 256,
@@ -893,4 +995,52 @@ fn reverse_content_keeps_offsets_and_graphemes_after_legacy_upgrade() {
         .read(&view, 0, BodyField::Content, Some(&next), single)
         .unwrap();
     assert_eq!(forward.bytes, tail.bytes);
+}
+
+#[test]
+fn message_size_backfills_version_two_and_rejects_invalid_tail() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("history.sqlite");
+    let mut history = store(&path);
+    let message = Message::text("user", "🦀\n\"".repeat(20));
+    let receipt = history.append("size", &source(0), 0, 1, &message).unwrap();
+    let view = history.freeze(&receipt).unwrap();
+    history
+        .connection
+        .execute_batch(
+            "UPDATE chunks SET byte_offset=0 WHERE field=0;
+         PRAGMA user_version=2;",
+        )
+        .unwrap();
+    drop(history);
+
+    let history = store(&path);
+    let expected = serde_json::to_vec(&message).unwrap().len() as u64;
+    assert_eq!(history.message_size(&view, 0), Ok(expected));
+    let mut forged = view.clone();
+    forged.binding[0] ^= 1;
+    assert_eq!(
+        history.message_size(&forged, 0),
+        Err(HistoryError::InvalidCursor)
+    );
+    history
+        .connection
+        .execute(
+            "UPDATE chunks SET ends=0 WHERE field=0
+         AND chunk=(SELECT max(chunk) FROM chunks WHERE field=0)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        history.message_size(&view, 0),
+        Err(HistoryError::StorageCorrupt)
+    );
+    history
+        .connection
+        .execute("DELETE FROM chunks WHERE field=0", [])
+        .unwrap();
+    assert_eq!(
+        history.message_size(&view, 0),
+        Err(HistoryError::StorageCorrupt)
+    );
 }

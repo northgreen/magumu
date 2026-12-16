@@ -202,6 +202,7 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         json!({"path":""}),
         json!({"name":"../invalid"}),
         json!({"requires":["agent.coordinator/v7"]}),
+        json!({"requires":["app.journal_session_load/v3"]}),
         json!({"requires":["ui.desktop/v1"]}),
         json!({"requires":["test.x/v01"]}),
         json!({"requires":["test.x/v1","test.x/v1"]}),

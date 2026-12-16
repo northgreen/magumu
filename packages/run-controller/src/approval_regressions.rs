@@ -110,6 +110,12 @@ pub(crate) fn fixture(
         .resolve(&config.roles[0])
         .unwrap();
     let engine = Engine {
+        mail_trigger_active: false,
+        durable_history: false,
+        queued_message_bases: None,
+        queued_source_heads: BTreeMap::new(),
+        confirmed_source_heads: BTreeMap::new(),
+        agent_compression: BTreeMap::new(),
         startup_held: false,
         instructions_required: false,
         instruction_releases: Default::default(),

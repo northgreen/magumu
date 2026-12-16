@@ -1,4 +1,5 @@
 //! 受管客户端合同与真实后端委托；状态和注册权由宿主持有。
+use super::coordinator::PromptTurn;
 use crate::*;
 use composition_compat::component_interface;
 
@@ -12,15 +13,25 @@ pub trait CoordinatorSessionBackend {
         &self,
         command: Command,
     ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Id>>>;
-    /// 委托受管操作 snapshot。
-    fn snapshot(
+    /// 委托受管单轮查询。
+    fn prompt_turn(
         &self,
+        agent: Id,
+        turn: Id,
         after: Option<u64>,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>>;
-    /// 委托受管操作 durable。
+    ) -> LocalBoxFuture<
+        '_,
+        composition_compat::Result<Result<Option<PromptTurn>>>,
+    >;
+    /// 查询连接所有的 Agent 是否正在运行。
+    fn agent_busy(
+        &self,
+        agent: Id,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<bool>>>;
+    /// 等待原 Journal 确认。
     fn durable(
         &self,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>>;
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<()>>>;
     /// 委托受管操作 cancel_current。
     fn cancel_current(
         &self,
@@ -46,7 +57,7 @@ impl CoordinatorSession {
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator_session",
-    version = 3,
+    version = 4,
     portable
 )]
 impl CoordinatorSession {
@@ -57,17 +68,24 @@ impl CoordinatorSession {
     ) -> composition_compat::Result<Result<Id>> {
         self.backend.command(command).await
     }
-    /// 经真实后端执行 snapshot。
-    pub async fn snapshot(
+    /// 读取所选轮次；事件序号未推进时返回 None。
+    pub async fn prompt_turn(
         &self,
+        agent: Id,
+        turn: Id,
         after: Option<u64>,
-    ) -> composition_compat::Result<Result<Snapshot>> {
-        self.backend.snapshot(after).await
+    ) -> composition_compat::Result<Result<Option<PromptTurn>>> {
+        self.backend.prompt_turn(agent, turn, after).await
     }
-    /// 经真实后端执行 durable。
-    pub async fn durable(
+    /// 查询连接所有的 Agent 是否正在运行；已移除则返回 false。
+    pub async fn agent_busy(
         &self,
-    ) -> composition_compat::Result<Result<Snapshot>> {
+        agent: Id,
+    ) -> composition_compat::Result<Result<bool>> {
+        self.backend.agent_busy(agent).await
+    }
+    /// 等待原 Journal 确认已接受的变更。
+    pub async fn durable(&self) -> composition_compat::Result<Result<()>> {
         self.backend.durable().await
     }
     /// 经真实后端执行 cancel_current。

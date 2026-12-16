@@ -1,5 +1,8 @@
 //! 群提交在首次等待前冻结身份和内容，经原协调器受管入口确认。
 use super::*;
+use crate::components::bridge::{
+    declare_refresh, refresh_client, refresh_requirements,
+};
 use magumu_session_api::control::{CoordinatorServiceClient, INTERFACE};
 type FormTarget = (crate::framework::WindowId, crate::framework::BufferId, u64);
 fn bridge(error: composition_compat::Error) -> Error {
@@ -110,16 +113,20 @@ async fn run(
     command: magumu_session_api::Command,
     form_target: Option<FormTarget>,
 ) -> magumu_session_api::Result<()> {
+    declare_refresh(application).map_err(bridge)?;
     let scope = application
-        .scope_in(root, "ui.group.submit", vec![INTERFACE.into()])
+        .scope_in_with_requirements(
+            root,
+            "ui.group.submit",
+            refresh_requirements(),
+        )
         .await
         .map_err(bridge)?;
     let result = async {
-        let client = CoordinatorServiceClient::new(
-            scope.require(INTERFACE).await.map_err(bridge)?,
-            scope.context(),
-        )
-        .map_err(bridge)?;
+        let coordinator = scope.require(INTERFACE).await.map_err(bridge)?;
+        let client =
+            CoordinatorServiceClient::new(coordinator.clone(), scope.context())
+                .map_err(bridge)?;
         let command = if let Some(submission) = &submission {
             submission.command(&state.borrow())?
         } else {
@@ -131,7 +138,13 @@ async fn run(
         {
             submission.accepted(&mut state.borrow_mut());
         }
-        if let Ok(Ok(snapshot)) = client.snapshot().await {
+        let refreshed =
+            match refresh_client(scope.context(), &coordinator).await {
+                Ok(Some(refresh)) => refresh.refresh().await,
+                Ok(None) => client.snapshot().await,
+                Err(error) => Err(error),
+            };
+        if let Ok(Ok(snapshot)) = refreshed {
             state.borrow_mut().update(snapshot);
         }
         outcome?;

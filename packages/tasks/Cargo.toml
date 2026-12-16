@@ -8,6 +8,7 @@ publish = false
 name = "magumu_tasks"
 
 [dependencies]
+composition_compat.workspace = true
 magumu_session_api = { path = "../session-api" }
 
 [dev-dependencies]

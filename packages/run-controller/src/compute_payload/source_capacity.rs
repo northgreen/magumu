@@ -7,6 +7,8 @@ use magumu_session_api::source_work::{
 };
 
 fields!(OwnedSourceSegment, messages, sources);
+fields!(magumu_context::SummarizedProjection, note);
+fields!(components::context::ColdFold, summary);
 fields!(EntityKey, namespace, owner, key);
 fields!(
     OwnedSourceWindow,
@@ -53,6 +55,7 @@ impl Heap for components::context::WindowProjection {
             self.role.heap(),
             self.replay_domain.heap(),
             self.work.heap(),
+            self.cold_fold.heap(),
             self.system.heap(),
             self.live.heap(),
             self.tools.heap(),

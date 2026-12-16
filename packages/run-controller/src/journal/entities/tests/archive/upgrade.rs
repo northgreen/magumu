@@ -7,6 +7,7 @@ fn make_legacy(journal: &EntityJournal) {
         .connection()
         .execute_batch(
             "DROP TABLE entity_active;
+             DROP TABLE entity_message_runs;
              UPDATE entity_schema SET version=2 WHERE singleton=1;",
         )
         .unwrap();
@@ -16,7 +17,8 @@ fn assert_legacy(connection: &Connection) {
     let (version, objects): (u64, u64) = connection
         .query_row(
             "SELECT version,(SELECT count(*) FROM sqlite_schema
-             WHERE name IN ('entity_active','entity_active_address'))
+             WHERE name IN ('entity_active','entity_active_address',
+                            'entity_message_runs','entity_message_runs_lookup'))
              FROM entity_schema WHERE singleton=1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),

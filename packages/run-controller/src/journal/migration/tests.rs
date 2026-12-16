@@ -174,3 +174,63 @@ fn wal_checkpoint_fails_while_an_external_reader_holds_old_frames() {
     backend::sync_file(&path).unwrap();
     assert_eq!(EntityJournal::read_snapshot(&path).unwrap().sequence, 3);
 }
+
+#[test]
+fn migration_archives_unreferenced_messages_before_selective_startup() {
+    use magumu_session_api::history::{BodyField, HistoryScope, PageBudget};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("legacy.jsonl");
+    let text = "保留历史 e\u{301}🙂";
+    let mut snapshot = Snapshot {
+        next_id: 8,
+        ..Snapshot::default()
+    };
+    snapshot.sessions.insert(
+        7,
+        crate::Session {
+            id: 7,
+            messages: vec![crate::Message::text("user", text)],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+            recovery: crate::RecoveryState {
+                project: crate::ProjectIdentity {
+                    id: "legacy-cold".into(),
+                },
+                ..Default::default()
+            },
+        },
+    );
+    let original = golden(&snapshot);
+    std::fs::write(&path, &original).unwrap();
+
+    let (journal, restored) = Journal::open_referenced(&path).unwrap();
+    assert!(!restored.sessions.contains_key(&7));
+    assert!(journal.retained_sessions().contains(&7));
+    let history = journal.history().unwrap();
+    let scope = HistoryScope {
+        project: "legacy-cold".into(),
+        session: 7,
+    };
+    let view = history.latest(&scope).unwrap();
+    let budget = PageBudget {
+        items: 4,
+        bytes: 4096,
+    };
+    let directory = history.directory(&view, None, budget).unwrap();
+    let [entry] = directory.items.as_slice() else {
+        panic!("expected one archived source");
+    };
+    let page = history
+        .read(
+            &view,
+            entry.source.message,
+            BodyField::Content,
+            None,
+            budget,
+        )
+        .unwrap();
+    assert_eq!(page.bytes, text.as_bytes());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}

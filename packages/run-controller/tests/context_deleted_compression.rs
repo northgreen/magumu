@@ -3,7 +3,7 @@
 mod budget_fixture;
 
 use magumu_context::RUNTIME_RULES;
-use magumu_context::RecoveryStateExt;
+use magumu_context::{ProjectIdentityExt, RecoveryStateExt};
 use magumu_run_controller::runtime_prompt::RuntimePromptExt;
 use magumu_run_controller::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
@@ -142,7 +142,10 @@ async fn exercise(explicit: bool) {
     let mut snapshot = seed(root.path());
     let session = snapshot.sessions.get_mut(&2).unwrap();
     session.messages.splice(1.., history);
-    session.recovery = RecoveryState::default();
+    session.recovery = RecoveryState {
+        project: ProjectIdentity::session_workspace(root.path()),
+        ..Default::default()
+    };
     synchronize(session).unwrap();
     session
         .recovery
@@ -404,7 +407,10 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 message.role = "user".into();
             }
             session.messages.splice(4.., suffix);
-            session.recovery = RecoveryState::default();
+            session.recovery = RecoveryState {
+                project: ProjectIdentity::session_workspace(root.path()),
+                ..Default::default()
+            };
             synchronize(session).unwrap();
             let deleted = session.recovery.sources[3].reference.message;
             session.recovery.deleted_sources.push(deleted);

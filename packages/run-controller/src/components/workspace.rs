@@ -9,6 +9,9 @@ use std::{
     cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc,
 };
 use tokio::sync::Mutex;
+
+mod create_candidate;
+use create_candidate::WorkspaceCreateCandidateClient;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +88,8 @@ struct WorkspaceService {
     vcs: crate::vcs::WritableDirectoryClient,
     #[inject]
     directory: crate::vcs::DirectoryClient,
+    #[inject]
+    create_candidate: WorkspaceCreateCandidateClient,
     #[input]
     locks: Rc<RefCell<BTreeMap<PathBuf, Arc<Mutex<()>>>>>,
 }
@@ -241,44 +246,31 @@ impl WorkspaceService {
             control.object.clone(),
             caller.clone(),
         )?;
-        let lock = self
-            .locks
-            .borrow_mut()
-            .entry(root.clone())
-            .or_default()
-            .clone();
-        let guard = tokio::select! {
-            biased;
-            _ = crate::vcs::control::wait(observer, caller.clone().into()) => return Ok(TypedEffect::read(Err(Error::Cancelled))),
-            guard = lock.lock_owned() => guard,
-        };
-        let output = async {
-            let directory = self.vcs.in_context(caller.clone());
-            let repository = directory
-                .open(root.into())
-                .await
-                .map_err(bridge)?
-                .map_err(crate::vcs::agent_error)?
-                .ok_or_else(|| {
-                    crate::vcs::agent_error(crate::vcs::Failure::NotRepository)
-                })?;
-            let repository = crate::vcs::WritableRepositoryClient::new(
-                repository.object,
-                caller.clone(),
-            )
-            .map_err(bridge)?;
-            let result = repository
-                .create(
-                    destination,
-                    composition_compat::portable::ServiceRef::new(
-                        control.object.into(),
-                    )
-                    .map_err(bridge)?,
-                )
-                .await;
-            result.map_err(bridge)?.map_err(crate::vcs::agent_error)
+        if observer.is_cancelled().await? {
+            return Ok(TypedEffect::read(Err(Error::Cancelled)));
         }
-        .await;
+        let candidate = self
+            .create_candidate
+            .in_context(caller.clone())
+            .check_repository(root.clone().into())
+            .await;
+        if observer.is_cancelled().await? {
+            return Ok(TypedEffect::read(Err(Error::Cancelled)));
+        }
+        if let Err(error) = candidate.map_err(bridge).and_then(|result| result)
+        {
+            return Ok(TypedEffect::read(Err(error)));
+        }
+        let guard = match self
+            .lock_paths(&caller, &control, vec![root.clone()])
+            .await?
+        {
+            Ok(guard) => guard,
+            Err(error) => return Ok(TypedEffect::read(Err(error))),
+        };
+        let output = self
+            .create_locked(caller, root.into(), destination, control, observer)
+            .await;
         // 无论业务成功还是失败，锁回执都归真实调用 Scope，等待确认后释放。
         Ok(TypedEffect::new(
             output,
@@ -292,6 +284,41 @@ impl WorkspaceService {
     }
 }
 impl WorkspaceService {
+    async fn create_locked(
+        &self,
+        caller: GuestContext,
+        root: PathValue,
+        destination: PathValue,
+        control: ObjectRef<crate::vcs::control::Probe>,
+        observer: crate::vcs::control::ProbeClient,
+    ) -> Result<crate::vcs::Workspace> {
+        if observer.is_cancelled().await.map_err(bridge)? {
+            return Err(Error::Cancelled);
+        }
+        let repository = self.vcs.in_context(caller.clone()).open(root).await;
+        if observer.is_cancelled().await.map_err(bridge)? {
+            return Err(Error::Cancelled);
+        }
+        let repository = repository
+            .map_err(bridge)?
+            .map_err(crate::vcs::agent_error)?
+            .ok_or_else(|| {
+                crate::vcs::agent_error(crate::vcs::Failure::NotRepository)
+            })?;
+        crate::vcs::WritableRepositoryClient::new(repository.object, caller)
+            .map_err(bridge)?
+            .create(
+                destination,
+                composition_compat::portable::ServiceRef::new(
+                    control.object.into(),
+                )
+                .map_err(bridge)?,
+            )
+            .await
+            .map_err(bridge)?
+            .map_err(crate::vcs::agent_error)
+    }
+
     async fn lock_paths(
         &self,
         caller: &GuestContext,
@@ -340,6 +367,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
     let locks =
         Rc::new(RefCell::new(BTreeMap::<PathBuf, Arc<Mutex<()>>>::new()));
     crate::vcs::install(application).await?;
+    create_candidate::install(application).await?;
     super::path_catalog::install(application).await?;
     application
         .install::<WorkspaceService>(WorkspaceServiceInputs { locks })
@@ -394,6 +422,28 @@ pub(crate) async fn create_with_cancel(
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|workspace| cleanup.map(|_| workspace))
 }
+pub(crate) async fn list(
+    application: &Application,
+    root: PathBuf,
+) -> Result<Vec<crate::vcs::Workspace>> {
+    install(application).await?;
+    let scope = application
+        .scope("workspace.list", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let client = WorkspaceServiceClient::new(
+            scope.require(INTERFACE).await.map_err(bridge)?,
+            scope.context(),
+        )
+        .map_err(bridge)?;
+        client.list(root.into()).await.map_err(bridge)?
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|workspaces| cleanup.map(|()| workspaces))
+}
+
 pub(crate) async fn retire(
     application: &Application,
     root: PathBuf,

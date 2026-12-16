@@ -13,7 +13,7 @@ mod chrome;
 mod context_meter;
 pub(crate) mod conversation;
 pub(crate) mod mail;
-mod tool_details;
+pub(super) mod tool_details;
 mod tool_preview;
 
 /// 显式摘要详情同时展示物化代次与回收状态，不把Applied字节误称净省token。
@@ -134,16 +134,8 @@ pub(crate) fn history_usage(ui: &Ui) -> (usize, usize) {
 pub(crate) fn reconcile_history(ui: &Ui, next: &magumu_session_api::Snapshot) {
     // Authoritative replacement may change tools at the same sequence/length.
     ui.tool_cards.borrow_mut().clear();
-    // Ordered identity determines lookup positions and legacy ambiguity.
-    // Progress/output updates can keep the existing index and pairing set.
-    let same_tools = ui.snapshot.tools.len() == next.tools.len()
-        && ui.snapshot.tools.iter().zip(&next.tools).all(|(old, new)| {
-            old.agent == new.agent
-                && old.run == new.run
-                && old.id == new.id
-                && old.name == new.name
-        });
     let mut cache = ui.history_lines.borrow_mut();
+    let same_tools = std::cell::OnceCell::new();
     cache.retain(|id, history| {
         let Some(session) = next.sessions.get(id) else {
             return false;
@@ -156,7 +148,18 @@ pub(crate) fn reconcile_history(ui: &Ui, next: &magumu_session_api::Snapshot) {
                 .take_while(|(old, new)| old == new)
                 .count()
         });
-        let common = if same_tools {
+        let unchanged = same_tools.get_or_init(|| {
+            ui.snapshot.tools.len() == next.tools.len()
+                && ui.snapshot.tools.iter().zip(&next.tools).all(
+                    |(old, new)| {
+                        old.agent == new.agent
+                            && old.run == new.run
+                            && old.id == new.id
+                            && old.name == new.name
+                    },
+                )
+        });
+        let common = if *unchanged {
             common
         } else {
             conversation::tool_common_prefix(ui, next, session, history, common)
@@ -177,6 +180,11 @@ pub(crate) async fn prepare_tools(
             .filter_map(|place| ui.desktop.window(place.window))
             .filter_map(|window| ui.desktop.buffer(window.buffer))
             .filter(|buffer| buffer.content.kind == BufferKind::Conversation)
+            .filter(|buffer| {
+                !crate::components::history_pages::uses_paged_projection(
+                    &ui, buffer.id,
+                )
+            })
             .filter_map(|buffer| buffer.content.agent)
             .collect::<std::collections::BTreeSet<_>>();
         agents

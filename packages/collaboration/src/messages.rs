@@ -106,25 +106,10 @@ impl CollaborationMessagesExt for State {
         after: Option<Id>,
         limit: usize,
     ) -> Result<Vec<GroupMessage>, Failure> {
-        self.require_member(group, principal)?;
-        if !(1..=200).contains(&limit) {
-            return Err(invalid("读取数量须为 1..200"));
-        }
-        let start = match after {
-            Some(id) => {
-                self.message(group, id)?;
-                self.messages
-                    .iter()
-                    .position(|item| item.id == id)
-                    .expect("消息预检已确认游标存在")
-                    + 1
-            }
-            None => 0,
-        };
-        Ok(self.messages[start..]
+        let window = message_page_window(self, group, principal, after, limit)?;
+        Ok(select_message_page(&window, after, limit)
             .iter()
-            .filter(|message| message.group == group)
-            .take(limit)
+            .cloned()
             .cloned()
             .collect())
     }
@@ -153,6 +138,44 @@ impl CollaborationMessagesExt for State {
         self.messages.push(message);
         Ok(())
     }
+}
+
+/// Authorize and freeze at most one page plus its inclusive cursor.
+pub fn message_page_window<'a>(
+    state: &'a State,
+    group: Id,
+    principal: &Principal,
+    after: Option<Id>,
+    limit: usize,
+) -> Result<Vec<&'a GroupMessage>, Failure> {
+    state.require_member(group, principal)?;
+    if !(1..=200).contains(&limit) {
+        return Err(invalid("读取数量须为 1..200"));
+    }
+    let start = if let Some(id) = after {
+        state
+            .messages
+            .iter()
+            .position(|message| message.group == group && message.id == id)
+            .ok_or(Failure::UnknownMessage { message: id })?
+    } else {
+        0
+    };
+    Ok(state.messages[start..]
+        .iter()
+        .filter(|message| message.group == group)
+        .take(limit + usize::from(after.is_some()))
+        .collect())
+}
+
+/// Select an acceptance-ordered page from an inclusive, authorized window.
+pub fn select_message_page<T>(
+    window: &[T],
+    after: Option<Id>,
+    limit: usize,
+) -> &[T] {
+    let start = usize::from(after.is_some()).min(window.len());
+    &window[start..start + limit.min(window.len() - start)]
 }
 
 pub(crate) fn validate_insert(

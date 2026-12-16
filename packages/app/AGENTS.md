@@ -1,5 +1,10 @@
 # 应用装配
 
+TUI、headless 和 ACP 共用 `product_entry::run` 管理入口激活、驱动和退役，
+并在同一 `Application` 中装配。各入口保留自己的调用作用域和协议职责。
+TUI 的前台仍在专用 UI 线程；ACP 在关闭连接后退役入口与协调器绑定。
+运行失败保留原错误，运行成功时返回退役错误。
+
 基础可信主UI首屏后，以深色模态浮窗提供仅本次、记住当前worktree、保持受限
 三选择；项目来源获批后才装配。保持受限或关闭确认窗保留基础UI，等待与失败
 在当前UI反馈。同一Application、Desktop和Terminal承载整个启动生命周期。
@@ -90,6 +95,11 @@ Journal 与组件管理。交互入口使用独立的 core 控制线程和专用
 ui_runtime.rs 通过拥有型设置、快照及受管能力完成启动交接。
 UI 线程负责终端输入、绘制和视图提交，普通 worker 与 compute 由同一
 Application 管理。入口负责配置加载、模型和工具装配、日志恢复及运行方式选择。
+Headless 和 TUI 冻结一次性启动输入，通过 `PreparedAssembly` 安装入口；
+TUI 首次审查和已有信任的启动共用入口，保留首屏、确认与后端交接的次序。
+ACP stdio 安装 Provider 与其协调器绑定，连接排空后按逆序退役。三种入口
+沿用原 Application。DEBUG 日志的 `app_entry_assembly` 和
+`app_entry_component` 提供实际宿主身份、实例和绑定；模块在连接内按需加载。
 
 ## 执行预算与装配
 
@@ -229,7 +239,8 @@ RequestRecord保持原值。SHA-256/generation记录冻结来源身份。
 Agent启动准备超限返回TooLarge并放弃候选，已有Agent快照及generation/digest
 继续保留，指令按完整正文校验预算。
 
-`sources/context.rs`装饰完整agent.context/v6，复用原恢复、检索、Historian、计数与压缩取消。
+`sources/context.rs` 装饰 `agent.context/v8` 的完整与窗口投影，
+复用原恢复、检索、Historian、计数与压缩取消。
 装饰前在原受管来源中冻结指令、角色、模型、技能及语言；纯拥有型装饰交共享计算池，
 按分配容量计费，返回后沿原上下文服务继续投影。装饰期间保持来源快照代次一致。
 guidance与project共用decorate；前者服务外部完整Agent，后者服务实际生成和检视。

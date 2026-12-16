@@ -125,6 +125,24 @@ impl LocalHost {
         name: impl Into<String>,
         dependencies: Vec<String>,
     ) -> Result<ExecutionScope> {
+        self.scope_in_with_requirements(
+            parent,
+            name,
+            dependencies
+                .into_iter()
+                .map(composition_compat::Requirement::required)
+                .collect(),
+        )
+        .await
+    }
+
+    /// Open a worker-local scope with optional as well as required services.
+    pub async fn scope_in_with_requirements(
+        &self,
+        parent: &GuestContext,
+        name: impl Into<String>,
+        dependencies: Vec<composition_compat::Requirement<String>>,
+    ) -> Result<ExecutionScope> {
         if !parent.belongs_to(&self.handle.runtime) {
             return Err(Error::InvalidDefinition(
                 "调用父作用域属于其他Runtime".into(),
@@ -137,7 +155,15 @@ impl LocalHost {
         let interfaces = parent.interfaces();
         let mut spec = ComponentSpec::new();
         for dependency in dependencies {
-            spec = spec.inject_service(interfaces.service_key(&dependency)?);
+            let key = interfaces.service_key(&dependency.target)?;
+            spec = match dependency.presence {
+                composition_compat::Presence::Required => {
+                    spec.inject_service(key)
+                }
+                composition_compat::Presence::Optional => {
+                    spec.inject_optional_service(key)
+                }
+            };
         }
         let (send, receive) = oneshot::channel();
         let send = Arc::new(Mutex::new(Some(send)));

@@ -103,6 +103,7 @@ fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart
     let derived = original(903, vec![source(902)]);
     for original in [&root, &recovered, &derived] {
         store.index_original(original).unwrap();
+        store.check_original("reader", &original.source).unwrap();
     }
     assert_eq!(
         store
@@ -129,6 +130,10 @@ fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart
         store.original("reader", &source(901)).unwrap_err(),
         Error::Denied
     );
+    assert_eq!(
+        store.check_original("reader", &source(901)),
+        Err(Error::Denied)
+    );
     authority.0.set(true);
     let memory = store
         .write(
@@ -145,6 +150,10 @@ fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart
         assert_eq!(
             store.original("reader", &original.source).unwrap_err(),
             Error::DeletedSource
+        );
+        assert_eq!(
+            store.check_original("reader", &original.source),
+            Err(Error::DeletedSource),
         );
         assert_eq!(store.index_original(original), Err(Error::DeletedSource));
     }
@@ -229,4 +238,43 @@ fn existing_schema_three_backfills_incremental_inventory_without_payloads() {
     assert!(metadata[0].payload.is_empty());
     assert!(metadata[0].search_text.is_empty());
     assert!(store.original_metadata_since(cursor).unwrap().1.is_empty());
+}
+
+#[test]
+fn metadata_check_enforces_dependency_authority_and_exact_identity() {
+    struct DenyParent;
+
+    impl SourceAuthority for DenyParent {
+        fn permits(&self, _: &str, source: &SourceRef) -> bool {
+            source.message != "1"
+        }
+    }
+
+    let store = KnowledgeStore::open(
+        std::path::Path::new(":memory:"),
+        project(),
+        Rc::new(DenyParent),
+    )
+    .unwrap();
+    store.index_original(&original(1, vec![])).unwrap();
+    store.index_original(&original(2, vec![source(1)])).unwrap();
+    store.index_original(&original(3, vec![])).unwrap();
+
+    for (reference, expected) in [
+        (source(2), Error::Denied),
+        (source(4), Error::NotFound),
+        (
+            SourceRef {
+                digest: "different".into(),
+                ..source(3)
+            },
+            Error::Conflict,
+        ),
+    ] {
+        assert_eq!(
+            store.check_original("reader", &reference),
+            Err(expected.clone())
+        );
+        assert_eq!(store.original("reader", &reference).unwrap_err(), expected);
+    }
 }

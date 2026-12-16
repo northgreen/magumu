@@ -1,5 +1,5 @@
 //! 只读上下文检查：冻结Actor输入后调用同一投影器，不创建Run或发布候选。
-use crate::runner::InspectionSeed;
+use crate::runner::{InspectionRevision, InspectionSeed};
 use crate::*;
 
 #[cfg(test)]
@@ -26,7 +26,7 @@ pub(crate) async fn inspect(
         return Err(Error::InvalidArguments("临时预览正文超过2MiB".into()));
     }
     for _ in 0..3 {
-        let seed = client.raw_inspection_seed(request.agent).await?;
+        let mut seed = client.raw_inspection_seed(request.agent).await?;
         let interface = crate::components::model::interface(&seed.agent.model);
         if client
             .application()
@@ -39,19 +39,29 @@ pub(crate) async fn inspect(
                 "目标模型能力尚未激活，无法准备检视".into(),
             ));
         }
-        let deletions = knowledge_deletions(&seed)?;
+        let deletions = knowledge_deletions(
+            seed.knowledge.as_ref(),
+            &seed.session.recovery.project,
+            &seed.session.recovery.sources,
+        )?;
+        let revision = InspectionRevision::capture(&seed.session, false);
         let report = project_copy(
             &client.application(),
-            &seed,
+            &mut seed,
             &projector,
             request.draft.clone(),
         )
-        .await?;
-        let current = client.raw_inspection_seed(request.agent).await?;
-        if unchanged(&seed, &current)
-            && deletions == knowledge_deletions(&current)?
+        .await;
+        let current = client.raw_inspection_revision(request.agent).await?;
+        if unchanged(&seed, &revision, &current)
+            && deletions
+                == knowledge_deletions(
+                    current.knowledge.as_ref(),
+                    &current.session.project,
+                    &current.session.sources,
+                )?
         {
-            return Ok(report);
+            return report;
         }
     }
     Err(Error::InvalidTransition(
@@ -60,15 +70,16 @@ pub(crate) async fn inspect(
 }
 
 /// SQLite墓碑可独立于Actor快照推进，异步计数返回后也必须复核。
-fn knowledge_deletions(seed: &InspectionSeed) -> Result<Vec<u64>> {
-    let Some(runtime) = &seed.knowledge else {
+fn knowledge_deletions(
+    runtime: Option<&crate::knowledge::KnowledgeRuntime>,
+    project: &ProjectIdentity,
+    sources: &[SourceEntry],
+) -> Result<Vec<u64>> {
+    let Some(runtime) = runtime.filter(|_| !project.id.is_empty()) else {
         return Ok(Vec::new());
     };
-    if seed.session.recovery.project.id.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut deleted = Vec::new();
-    for entry in &seed.session.recovery.sources {
+    for entry in sources {
         let source = runtime.source(&entry.reference)?;
         if runtime
             .store
@@ -81,25 +92,25 @@ fn knowledge_deletions(seed: &InspectionSeed) -> Result<Vec<u64>> {
     Ok(deleted)
 }
 /// 只比较会改变投影的事实；全局sequence会随在途Delta变化，不能据此无限重试。
-fn unchanged(before: &InspectionSeed, after: &InspectionSeed) -> bool {
+fn unchanged(
+    before: &InspectionSeed,
+    revision: &InspectionRevision,
+    after: &InspectionSeed<InspectionRevision>,
+) -> bool {
     before.agent.revision == after.agent.revision
         && before.thinking == after.thinking
         && before.agent.session == after.agent.session
         && before.agent.workspace == after.agent.workspace
         && before.agent.enabled == after.agent.enabled
         && before.agent.model == after.agent.model
-        && before.session.context_revision == after.session.context_revision
-        && before.session.recovery.materialization_epoch
-            == after.session.recovery.materialization_epoch
-        && before.session.recovery.project == after.session.recovery.project
-        && before.session.recovery.revision == after.session.recovery.revision
-        && before.session.recovery.next_operation
-            == after.session.recovery.next_operation
-        && before.session.recovery.next_message
-            == after.session.recovery.next_message
-        && before.session.recovery.restored == after.session.recovery.restored
-        && before.session.recovery.deleted_sources
-            == after.session.recovery.deleted_sources
+        && revision.context == after.session.context
+        && revision.epoch == after.session.epoch
+        && revision.project == after.session.project
+        && revision.recovery == after.session.recovery
+        && revision.operation == after.session.operation
+        && revision.message == after.session.message
+        && revision.restored == after.session.restored
+        && revision.deleted == after.session.deleted
         && before.task == after.task
         && before.lease == after.lease
         && before.run == after.run
@@ -113,11 +124,16 @@ fn unchanged(before: &InspectionSeed, after: &InspectionSeed) -> bool {
 }
 async fn project_copy(
     application: &Application,
-    seed: &InspectionSeed,
+    seed: &mut InspectionSeed,
     projector: &crate::components::context::ContextServiceClient,
     draft: Option<String>,
 ) -> Result<ContextInspection> {
-    let mut session = seed.session.clone();
+    let mut session = Session {
+        messages: std::mem::take(&mut seed.session.messages),
+        summaries: std::mem::take(&mut seed.session.summaries),
+        recovery: std::mem::take(&mut seed.session.recovery),
+        ..seed.session
+    };
     let mut warnings = Vec::new();
     if seed.task.is_some() {
         warnings.push(
@@ -183,7 +199,7 @@ async fn project_copy(
         agent: seed.agent.id,
         session: session.id,
         model: seed.agent.model.clone(),
-        revision: seed.session.context_revision,
+        revision: session.context_revision,
         task: seed.task,
         run: seed.run,
         input_budget: seed.builder.budget()?,
@@ -196,12 +212,25 @@ async fn project_copy(
         problem: None,
         warnings,
     };
+    let cache_key = prompt_cache_scope(
+        &session.recovery.project.id,
+        session.id,
+        "conversation",
+    );
+    // Without pending recovery work, there is no projection retry to feed.
+    let may_rebuild = seed.durable && !session.recovery.operations.is_empty();
+    let mut session = Some(session);
     for _ in 0..2 {
+        let input_session = if may_rebuild {
+            session.as_ref().expect("inspection retry input").clone()
+        } else {
+            session.take().expect("single inspection input")
+        };
         let projected = projector
             .project(crate::components::context::Projection {
                 role: Some(seed.agent.role.clone()),
                 workspace: seed.agent.workspace.clone().into(),
-                session: session.clone(),
+                session: input_session,
                 builder: seed.builder.clone(),
                 system: seed.system.clone(),
                 live: seed.live.clone(),
@@ -217,6 +246,7 @@ async fn project_copy(
                     output.would_compress =
                         crate::components::automatic_compression::should_compress(
                             application,
+                            seed.compression_context.as_ref(),
                             seed.builder.limit,
                             output.input_budget,
                             true,
@@ -227,7 +257,7 @@ async fn project_copy(
                 return Ok(output);
             }
         };
-        if seed.durable
+        if let Some(session) = session.as_mut()
             && projected.materialization.as_ref().is_some_and(|view| {
                 view.reason != MaterializationReason::PrefixReplay
             })
@@ -241,7 +271,7 @@ async fn project_copy(
                 "inspection_simulation",
             );
             output.would_apply =
-                applied_operations(&session).saturating_sub(applied);
+                applied_operations(session).saturating_sub(applied);
             if session.recovery.revision != previous {
                 continue;
             }
@@ -260,6 +290,7 @@ async fn project_copy(
         output.would_compress =
             crate::components::automatic_compression::should_compress(
                 application,
+                seed.compression_context.as_ref(),
                 projected.tokens,
                 output.input_budget,
                 fresh_projection,
@@ -290,11 +321,7 @@ async fn project_copy(
         output.request = Some(ModelRequest {
             audit: None,
             thinking: seed.thinking.clone(),
-            cache_key: prompt_cache_scope(
-                &session.recovery.project.id,
-                session.id,
-                "conversation",
-            ),
+            cache_key,
             messages: projected.messages,
             tools: seed.tools.clone(),
             output_limit: seed.output_limit,

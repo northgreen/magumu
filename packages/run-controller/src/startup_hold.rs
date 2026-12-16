@@ -1,6 +1,7 @@
 //! 宿主启动准备的调度许可；Actor 保持命令、检查点及关闭服务。
 use super::{
-    ActorClient, Engine, Input, StartedSession, prepare_host, run_host,
+    ActorClient, Engine, Input, PreparedHost, StartedSession, prepare_host,
+    run_host,
 };
 use crate::*;
 use tokio::sync::oneshot;
@@ -46,6 +47,36 @@ pub fn start_for_initialization(
     snapshot: Snapshot,
     knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<(StartedSession, StartupHold)> {
+    let host = prepare_host(
+        application.clone(),
+        false,
+        config,
+        models,
+        tools,
+        snapshot,
+        knowledge,
+    )?;
+    Ok(spawn_held_host(application, host, journal))
+}
+
+/// 暂停调度启动，并以 Journal 已提交的消息前缀构造首个检查点。
+pub fn start_recovered_for_initialization(
+    application: Application,
+    config: AgentSettings,
+    models: Models,
+    tools: Tools,
+    startup: JournalStartup,
+    knowledge: Option<crate::knowledge::KnowledgeRuntime>,
+) -> Result<(StartedSession, StartupHold)> {
+    let (journal, snapshot) = startup.into_parts();
+    let durable_heads = journal.path().map(|_| {
+        let messages = crate::btw_persistence::message_heads(&snapshot, None);
+        let sources = messages
+            .keys()
+            .map(|id| (*id, snapshot.sessions[id].recovery.sources.len()))
+            .collect();
+        (messages, sources)
+    });
     let mut host = prepare_host(
         application.clone(),
         false,
@@ -55,13 +86,25 @@ pub fn start_for_initialization(
         snapshot,
         knowledge,
     )?;
+    if let Some((messages, sources)) = durable_heads {
+        host.engine.queued_message_bases = Some(messages);
+        host.engine.queued_source_heads = sources;
+    }
+    Ok(spawn_held_host(application, host, journal))
+}
+
+fn spawn_held_host(
+    application: Application,
+    mut host: PreparedHost,
+    journal: Journal,
+) -> (StartedSession, StartupHold) {
     host.engine.startup_held = true;
     let client = host.client.clone();
     let hold = StartupHold {
         client: client.clone(),
     };
     tokio::task::spawn_local(run_host(application, host, journal));
-    Ok((StartedSession::new(client), hold))
+    (StartedSession::new(client), hold)
 }
 
 impl Engine {

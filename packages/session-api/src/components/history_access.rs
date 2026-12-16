@@ -5,6 +5,8 @@ use crate::{Application, Error, LocalFuture, Result, SourceEntry};
 use composition_compat::component_interface;
 use std::rc::Rc;
 
+pub mod tool;
+
 /// 可信宿主读取历史的实时核验接口。
 pub const INTERFACE: &str = "agent.history_access/v1";
 
@@ -50,6 +52,14 @@ pub struct ReadView {
     pub grant: HistoryReadGrant,
     /// 同会话持久历史的固定视图。
     pub history: FrozenView,
+}
+
+impl ReadView {
+    /// A storage cursor may only be used with the grant for its own session.
+    fn matches_grant(&self) -> bool {
+        self.history.scope.project == self.grant.project
+            && self.history.scope.session == self.grant.session
+    }
 }
 
 /// 应用级历史读取门面；每次核验复用原 Application。
@@ -99,6 +109,9 @@ impl Client {
         backwards: bool,
         budget: PageBudget,
     ) -> Result<HistoryResult<MetadataWindow>> {
+        if !view.matches_grant() {
+            return Ok(Err(HistoryError::InvalidCursor));
+        }
         self.recheck(&view.grant, Vec::new()).await?;
         let result = self
             .storage
@@ -135,6 +148,9 @@ impl Client {
         cursor: Option<BodyCursor>,
         budget: PageBudget,
     ) -> Result<HistoryResult<BodyPage>> {
+        if !view.matches_grant() {
+            return Ok(Err(HistoryError::InvalidCursor));
+        }
         self.recheck(&view.grant, vec![source.clone()]).await?;
         let result = self
             .storage
@@ -159,12 +175,10 @@ impl Client {
         before_chunk: Option<u64>,
         budget: PageBudget,
     ) -> Result<HistoryResult<ContentPage>> {
-        self.recheck(&view.grant, vec![source.clone()]).await?;
-        if view.history.scope.project != view.grant.project
-            || view.history.scope.session != view.grant.session
-        {
+        if !view.matches_grant() {
             return Ok(Err(HistoryError::InvalidCursor));
         }
+        self.recheck(&view.grant, vec![source.clone()]).await?;
         let result = self
             .storage
             .read_content_before(
@@ -173,6 +187,24 @@ impl Client {
                 before_chunk,
                 budget,
             )
+            .await?;
+        self.recheck(&view.grant, vec![source]).await?;
+        Ok(result)
+    }
+
+    /// 查询序列化 Message 的字节数，并在查询前后核验来源授权。
+    pub async fn message_size(
+        &self,
+        view: &ReadView,
+        source: SourceEntry,
+    ) -> Result<HistoryResult<u64>> {
+        if !view.matches_grant() {
+            return Ok(Err(HistoryError::InvalidCursor));
+        }
+        self.recheck(&view.grant, vec![source.clone()]).await?;
+        let result = self
+            .storage
+            .message_size(view.history.clone(), source.reference.message)
             .await?;
         self.recheck(&view.grant, vec![source]).await?;
         Ok(result)
@@ -218,4 +250,74 @@ impl Client {
 
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("历史来源核验调用失败：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn foreign_view_is_rejected_before_contacting_the_host() {
+        tokio::task::LocalSet::new()
+            .run_until(reject_foreign_view())
+            .await;
+    }
+
+    async fn reject_foreign_view() {
+        let client = Client::new(Application::new());
+        let view = ReadView {
+            grant: HistoryReadGrant {
+                agent: 1,
+                session: 2,
+                project: "project".into(),
+                context_revision: 0,
+                policy_revision: 0,
+            },
+            history: FrozenView {
+                scope: HistoryScope {
+                    project: "project".into(),
+                    session: 3,
+                },
+                durable_waterline: 0,
+                binding: vec![],
+            },
+        };
+        let budget = PageBudget {
+            items: 1,
+            bytes: 1024,
+        };
+        let source = SourceEntry {
+            reference: crate::SourceRef {
+                project: crate::ProjectIdentity {
+                    id: "project".into(),
+                },
+                session: 2,
+                message: 1,
+                digest: 0,
+                part: crate::SourcePart::Content,
+                call: None,
+            },
+            ordinal: 0,
+        };
+        assert!(matches!(
+            client.window(&view, None, false, budget).await,
+            Ok(Err(HistoryError::InvalidCursor))
+        ));
+        assert!(matches!(
+            client
+                .read(&view, source.clone(), BodyField::Message, None, budget)
+                .await,
+            Ok(Err(HistoryError::InvalidCursor))
+        ));
+        assert!(matches!(
+            client.message_size(&view, source.clone()).await,
+            Ok(Err(HistoryError::InvalidCursor))
+        ));
+        assert!(matches!(
+            client
+                .read_content_before(&view, source, None, budget)
+                .await,
+            Ok(Err(HistoryError::InvalidCursor))
+        ));
+    }
 }

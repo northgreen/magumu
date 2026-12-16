@@ -236,20 +236,33 @@ fn assert_acp_assembly(path: &std::path::Path) {
     assert!(id.as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(id, &entry("acp")["application_id"]);
     assert_eq!(id, &entry("acp-retired")["application_id"]);
-    assert_eq!(
-        entry("acp-retired")["components"],
-        entry("shared")["components"],
-        "stdio entry and coordinator must retire before application shutdown"
-    );
-    assert!(fields.iter().any(|entry| {
-        entry["event"] == "app_entry_component"
-            && entry["frontend"] == "acp"
-            && &entry["application_id"] == id
-            && entry["name"]
-                .as_str()
-                .is_some_and(|name| name.contains("acp_provider"))
-            && entry["state"] == "Active"
-    }));
+    let components = |frontend| {
+        fields.iter().filter(move |entry| {
+            entry["event"] == "app_entry_component"
+                && entry["frontend"] == frontend
+                && &entry["application_id"] == id
+        })
+    };
+    let identities = fields
+        .iter()
+        .find(|event| event["event"] == "app_acp_entry")
+        .expect("missing ACP entry identities");
+    assert_eq!(&identities["application_id"], id);
+    for service in ["provider", "coordinator"] {
+        let component = &identities[service];
+        assert!(component.is_string());
+        assert!(
+            components("acp").any(|entry| {
+                &entry["component"] == component && entry["state"] == "Active"
+            }),
+            "missing active ACP {service} instance"
+        );
+        assert!(
+            !components("acp-retired")
+                .any(|entry| &entry["component"] == component),
+            "ACP {service} must retire before application shutdown"
+        );
+    }
 }
 
 #[path = "fixtures/acp_release.rs"]

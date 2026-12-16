@@ -39,6 +39,44 @@ pub(super) fn publish_compartment(
     generation: u64,
     candidate: Compartment,
 ) -> RecoveryResult<()> {
+    let publication = stage_compartment(
+        this,
+        messages,
+        revision,
+        generation,
+        candidate,
+        |source| this.locate(source, messages),
+    )?;
+    publication.apply(this);
+    Ok(())
+}
+
+pub(super) struct CompartmentPublication {
+    pub(super) compartment: Compartment,
+    operations: Vec<ProjectionOperation>,
+    next_operation: u64,
+    pending_tokens: usize,
+    generation: u64,
+}
+
+impl CompartmentPublication {
+    pub(super) fn apply(self, state: &mut RecoveryState) {
+        state.operations.extend(self.operations);
+        state.next_operation = self.next_operation;
+        state.stats.pending_tokens = self.pending_tokens;
+        state.compartments.push(self.compartment);
+        state.historian_generation = self.generation;
+    }
+}
+
+pub(super) fn stage_compartment(
+    this: &RecoveryState,
+    messages: &[Message],
+    revision: u64,
+    generation: u64,
+    candidate: Compartment,
+    mut locate: impl FnMut(&SourceRef) -> RecoveryResult<usize>,
+) -> RecoveryResult<CompartmentPublication> {
     if generation != this.historian_generation
         || candidate.generation != generation
     {
@@ -54,43 +92,93 @@ pub(super) fn publish_compartment(
     if candidate.text.len() > candidate.budget || candidate.budget > 65536 {
         return Err(RecoveryError::BudgetExceeded);
     }
-    let mut selected = Vec::new();
     let mut start = None;
     let mut previous = None;
     for source in &candidate.sources {
         if source.part != SourcePart::Message {
             return Err(RecoveryError::InvalidSummary);
         }
-        let ordinal = this.locate(source, messages)?;
+        let ordinal = locate(source)?;
         start.get_or_insert(ordinal);
         if previous.is_some_and(|index| ordinal != index + 1) {
             return Err(RecoveryError::InvalidSummary);
         }
         previous = Some(ordinal);
-        selected.push(messages[ordinal].clone());
     }
     let range = start.unwrap()..previous.unwrap() + 1;
-    if super::super::digest(&selected) != candidate.digest
-        || !closed(messages, range)?
+    if super::super::digest(&messages[range.clone()]) != candidate.digest
+        || !closed(messages, range.clone())?
     {
         return Err(RecoveryError::InvalidSummary);
     }
-    let mut next = this.clone();
-    for source in &candidate.sources {
-        next.reduce(messages, source.clone(), revision)?;
+    stage_operations(this, messages, revision, candidate, range.start)
+}
+
+fn stage_operations(
+    state: &RecoveryState,
+    messages: &[Message],
+    revision: u64,
+    compartment: Compartment,
+    start: usize,
+) -> RecoveryResult<CompartmentPublication> {
+    let mut operations = Vec::new();
+    let mut next_operation = state.next_operation;
+    let mut pending_tokens = state.stats.pending_tokens;
+    // Index the existing reductions once; the covered range may be large.
+    let mut queued: std::collections::BTreeSet<_> = state
+        .operations
+        .iter()
+        .map(|op| {
+            let source = &op.source;
+            (source.project.id.as_str(), source.session, source.message)
+        })
+        .collect();
+    for (source, message) in compartment.sources.iter().zip(&messages[start..])
+    {
+        if !queued.insert((
+            source.project.id.as_str(),
+            source.session,
+            source.message,
+        )) {
+            continue;
+        }
+        let operation = projection::pending_operation(
+            next_operation,
+            source.clone(),
+            revision,
+        )?;
+        next_operation = operation.id;
+        pending_tokens =
+            pending_tokens.saturating_add(projection::mass(message));
+        operations.push(operation);
     }
-    next.compartments.push(candidate);
-    next.historian_generation += 1;
-    *this = next;
-    Ok(())
+    let generation = state
+        .historian_generation
+        .checked_add(1)
+        .ok_or(RecoveryError::InvalidLease)?;
+    Ok(CompartmentPublication {
+        compartment,
+        operations,
+        next_operation,
+        pending_tokens,
+        generation,
+    })
 }
 
 fn closed(
     messages: &[Message],
     range: std::ops::Range<usize>,
 ) -> RecoveryResult<bool> {
-    // 全文中的后续消息可确认中断；选区两端必须保持完整原文组。
-    let groups = super::super::interrupted_calls::closed_groups(messages)?;
-    Ok(groups.iter().any(|group| group.start == range.start)
-        && groups.iter().any(|group| group.end == range.end))
+    // 后续消息可以确认中断；只记录候选两端是否落在完整组边界。
+    let mut start = false;
+    let mut end = false;
+    super::super::interrupted_calls::visit_closed_groups(
+        messages,
+        |group, _| {
+            start |= group.start == range.start;
+            end |= group.end == range.end;
+            Ok(())
+        },
+    )?;
+    Ok(start && end)
 }

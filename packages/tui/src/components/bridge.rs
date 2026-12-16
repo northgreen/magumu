@@ -1,10 +1,17 @@
 //! UI的agent桥接组件；订阅泵归组件所有，关闭UI不会调用全局agent.shutdown
 use super::desktop::DesktopSession;
+use crate::input_queue::WithdrawnDraft;
 use composition_compat::{
-    Effect, GuestContext, LocalExecutor, Object, Value as Wire,
+    Effect, ExportObject, GuestContext, LocalExecutor, Object, Value as Wire,
     component_interface,
 };
 use composition_host::Application;
+use magumu_session_api::components::tui_refresh::{
+    INTERFACE as TUI_REFRESH_INTERFACE, TuiRefresh, TuiRefreshClient,
+};
+use magumu_session_api::components::withdrawn_draft::{
+    INTERFACE as WITHDRAWN_DRAFT_INTERFACE, WithdrawnDraftQueryClient,
+};
 use magumu_session_api::control::INTERFACE as SNAPSHOT_INTERFACE;
 use magumu_session_api::control::{
     CoordinatorServiceClient, EventStreamClient,
@@ -19,7 +26,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 const INTERFACE: &str = "ui.agent_bridge/v2";
 #[cfg(test)]
-use composition_compat::{Contract, ExportObject};
+use composition_compat::Contract;
 #[cfg(test)]
 fn contract() -> Contract {
     BridgeService::contract()
@@ -238,6 +245,36 @@ impl AgentBridge {
     pub async fn snapshot(&self) -> Result<Snapshot> {
         self.snapshots.snapshot().await
     }
+    pub(crate) async fn refresh(&self) -> Result<Snapshot> {
+        self.snapshots.read(true).await
+    }
+    pub(crate) async fn withdrawn_draft(
+        &self,
+        id: magumu_session_api::Id,
+    ) -> Result<WithdrawnDraft> {
+        let scope = self
+            .scope
+            .application()
+            .scope_in(
+                &self.scope.context(),
+                "ui.agent.withdrawn_draft",
+                vec![WITHDRAWN_DRAFT_INTERFACE.into()],
+            )
+            .await
+            .map_err(bridge)?;
+        let result = async {
+            let object = scope
+                .require(WITHDRAWN_DRAFT_INTERFACE)
+                .await
+                .map_err(bridge)?;
+            let query = WithdrawnDraftQueryClient::new(object, scope.context())
+                .map_err(bridge)?;
+            query.read(id).await.map_err(bridge)?
+        }
+        .await;
+        let cleanup = scope.close().await.map_err(bridge);
+        result.and_then(|draft| cleanup.map(|_| draft))
+    }
     /// 转交业务命令并等待协调器确认，返回业务身份，不乐观修改UI副本
     pub async fn command(
         &self,
@@ -268,6 +305,39 @@ struct WorkerSession {
     service: CoordinatorServiceClient,
 }
 
+pub(super) fn refresh_requirements()
+-> Vec<composition_compat::Requirement<String>> {
+    vec![
+        composition_compat::Requirement::required(SNAPSHOT_INTERFACE.into()),
+        composition_compat::Requirement::optional(TUI_REFRESH_INTERFACE.into()),
+    ]
+}
+
+pub(super) fn declare_refresh(
+    application: &Application,
+) -> composition_compat::Result<()> {
+    application
+        .interfaces()
+        .declare_contract(TuiRefresh::contract())?;
+    Ok(())
+}
+
+pub(super) async fn refresh_client(
+    context: GuestContext,
+    coordinator: &Object,
+) -> composition_compat::Result<Option<TuiRefreshClient>> {
+    let Some(refresh) = context
+        .require_optional_object(TUI_REFRESH_INTERFACE)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if refresh.owner_identity() != coordinator.owner_identity() {
+        return Ok(None);
+    }
+    TuiRefreshClient::new(refresh, context).map(Some)
+}
+
 fn stale_session(error: &composition_compat::Error) -> bool {
     matches!(
         error,
@@ -284,10 +354,10 @@ impl WorkerSession {
         parent: &GuestContext,
     ) -> composition_compat::Result<Self> {
         let scope = host
-            .scope_in(
+            .scope_in_with_requirements(
                 parent,
                 "ui.agent.snapshot.session",
-                vec![SNAPSHOT_INTERFACE.into()],
+                refresh_requirements(),
             )
             .await?;
         let bound = async {
@@ -308,6 +378,19 @@ impl WorkerSession {
                 Err(error)
             }
         }
+    }
+
+    async fn read(
+        &self,
+        display_only: bool,
+    ) -> composition_compat::Result<Result<Snapshot>> {
+        if display_only
+            && let Some(client) =
+                refresh_client(self.scope.context(), &self.object).await?
+        {
+            return client.refresh().await;
+        }
+        self.service.snapshot().await
     }
 
     async fn check(&self) -> composition_compat::Result<()> {
@@ -334,6 +417,7 @@ async fn read_worker_session(
     parent: &GuestContext,
     session: &tokio::sync::Mutex<Option<WorkerSession>>,
     closed: &AtomicBool,
+    display_only: bool,
 ) -> composition_compat::Result<Result<Snapshot>> {
     let mut session = session.lock().await;
     for attempt in 0..2 {
@@ -345,7 +429,7 @@ async fn read_worker_session(
         }
         let current = session.as_ref().unwrap();
         let result = match current.check().await {
-            Ok(()) => current.service.snapshot().await,
+            Ok(()) => current.read(display_only).await,
             Err(error) => Err(error),
         };
         match result {
@@ -358,6 +442,21 @@ async fn read_worker_session(
     unreachable!("只读会话最多执行两次")
 }
 
+/// Fetch the initial display state on the same worker path as refresh.
+pub(super) async fn initial_display(
+    desktop: &DesktopSession,
+) -> Result<Snapshot> {
+    let reader = WorkerSnapshotReader::mount(
+        &desktop.application(),
+        &desktop.root_context(),
+    )
+    .await
+    .map_err(bridge)?;
+    let snapshot = reader.read(true).await;
+    let cleanup = reader.close().await;
+    snapshot.and_then(|snapshot| cleanup.map(|()| snapshot))
+}
+
 impl WorkerSnapshotReader {
     async fn mount(
         application: &Application,
@@ -366,6 +465,7 @@ impl WorkerSnapshotReader {
         fn assert_send<T: Send>() {}
         assert_send::<Snapshot>();
         assert_send::<WorkerSession>();
+        declare_refresh(application)?;
         let domain = application
             .workers()
             .and_then(|domains| domains.into_iter().next())
@@ -384,6 +484,10 @@ impl WorkerSnapshotReader {
     }
 
     async fn snapshot(&self) -> Result<Snapshot> {
+        self.read(false).await
+    }
+
+    async fn read(&self, display_only: bool) -> Result<Snapshot> {
         if self.closed.load(Ordering::Acquire) {
             return Err(bridge(composition_compat::Error::Closed));
         }
@@ -405,9 +509,9 @@ impl WorkerSnapshotReader {
                         &worker_caller,
                         &session,
                         &closed,
+                        display_only,
                     )
                     .await;
-                    // DTO只通过拥有型通道交回UI，core回执保持常量大小。
                     let _ = send.send(result);
                     Ok(Effect::read(Wire::Null))
                 })
@@ -522,12 +626,13 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                assert_eq!(reader.snapshot().await.unwrap().sequence, 17);
+                // A replacement without the display contract still supports UI reads.
+                assert_eq!(reader.read(true).await.unwrap().sequence, 17);
                 let old_session =
                     reader.session.lock().await.as_ref().unwrap().scope.id();
                 service.retire().await.unwrap();
                 let replacement = provide_snapshot(&application, 29).await;
-                assert_eq!(reader.snapshot().await.unwrap().sequence, 29);
+                assert_eq!(reader.read(true).await.unwrap().sequence, 29);
                 assert_ne!(
                     reader.session.lock().await.as_ref().unwrap().scope.id(),
                     old_session
@@ -641,7 +746,7 @@ mod tests {
                 });
                 let observer = reader.clone();
                 let reading = tokio::task::spawn_local(async move {
-                    observer.snapshot().await
+                    observer.snapshot().await.map(|snapshot| snapshot.sequence)
                 });
                 started.await.unwrap();
                 let input_and_draw = tokio::task::spawn_local(async move {
@@ -653,7 +758,7 @@ mod tests {
                 assert!(!reading.is_finished());
                 assert!(!finished.load(Ordering::Acquire));
                 release.send(()).unwrap();
-                assert_eq!(reading.await.unwrap().unwrap().sequence, 73);
+                assert_eq!(reading.await.unwrap().unwrap(), 73);
                 assert!(finished.load(Ordering::Acquire));
                 finished.store(false, Ordering::Release);
                 let (entered, started) = tokio::sync::oneshot::channel();

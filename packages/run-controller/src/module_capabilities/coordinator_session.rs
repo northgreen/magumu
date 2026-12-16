@@ -1,9 +1,10 @@
-//! ACP 连接级调用域：关闭先唤醒快照等待，再取消并排空本连接创建的 Agent。
+//! ACP 连接级调用域：关闭先拒绝新查询，再取消并排空本连接创建的 Agent。
 use super::coordinator::{CoordinatorSession, RuntimeCoordinator};
 use crate::coordinator::ActorClient as Client;
-use crate::{Command, Id, Result, Snapshot};
+use crate::{Command, Error, Id, Result};
 use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
 use futures_util::future::LocalBoxFuture;
+use magumu_session_api::module_capabilities::coordinator::PromptTurn;
 use magumu_session_api::module_capabilities::coordinator_session::CoordinatorSessionBackend;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 use tokio_util::sync::CancellationToken;
@@ -13,6 +14,17 @@ struct State {
     stop: CancellationToken,
     agents: RefCell<BTreeSet<Id>>,
     closing: futures_util::lock::Mutex<()>,
+}
+impl State {
+    fn authorize_agent(&self, agent: Id) -> Result<()> {
+        if self.stop.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if !self.agents.borrow().contains(&agent) {
+            return Err(Error::PermissionDenied("ACP connection agent".into()));
+        }
+        Ok(())
+    }
 }
 impl CoordinatorSessionBackend for State {
     /// 进入原协调器，记下本连接真正创建的 Agent，关闭时由原 Actor 回收。
@@ -37,27 +49,42 @@ impl CoordinatorSessionBackend for State {
             Ok(result)
         })
     }
-    /// 等待新快照；close 会同步唤醒全部已接受的长轮询。
-    fn snapshot(
+    fn prompt_turn(
         &self,
+        agent: Id,
+        turn: Id,
         after: Option<u64>,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
+    ) -> LocalBoxFuture<
+        '_,
+        composition_compat::Result<Result<Option<PromptTurn>>>,
+    > {
         Box::pin(async move {
-            tokio::select! {
-                _ = self.stop.cancelled() => Ok(Err(crate::Error::Cancelled)),
-                result = self.coordinator.snapshot(after) => result,
+            if let Err(error) = self.authorize_agent(agent) {
+                return Ok(Err(error));
             }
+            Ok(self.coordinator.prompt_turn(agent, turn, after).await)
+        })
+    }
+    fn agent_busy(
+        &self,
+        agent: Id,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<bool>>> {
+        Box::pin(async move {
+            if let Err(error) = self.authorize_agent(agent) {
+                return Ok(Err(error));
+            }
+            Ok(self.coordinator.agent_busy(agent).await)
         })
     }
     /// 等待原持久化检查点，连接关闭后明确拒绝新工作。
     fn durable(
         &self,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<()>>> {
         Box::pin(async move {
             if self.stop.is_cancelled() {
                 return Ok(Err(crate::Error::Cancelled));
             }
-            self.coordinator.durable().await
+            Ok(self.coordinator.durable().await)
         })
     }
     /// 取消原 Run，权限、Journal 和真实执行回收仍归宿主。
@@ -65,7 +92,12 @@ impl CoordinatorSessionBackend for State {
         &self,
         agent: Id,
     ) -> LocalBoxFuture<'_, composition_compat::Result<Result<()>>> {
-        Box::pin(self.coordinator.cancel_current(agent))
+        Box::pin(async move {
+            if let Err(error) = self.authorize_agent(agent) {
+                return Ok(Err(error));
+            }
+            self.coordinator.cancel_current(agent).await
+        })
     }
     /// 观察连接结束或原 Application 关闭。
     fn cancelled(&self) -> LocalBoxFuture<'_, composition_compat::Result<()>> {
@@ -129,26 +161,13 @@ async fn close(state: &State) -> Result<()> {
             return observed_completion(state).unwrap_or(Err(error));
         }
     }
-    let mut after = None;
-    loop {
-        let snapshot =
-            match state.coordinator.snapshot(after).await.map_err(foreign)? {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    return observed_completion(state).unwrap_or(Err(error));
-                }
-            };
-        if agents.iter().all(|id| {
-            snapshot
-                .agents
-                .get(id)
-                .is_none_or(|agent| agent.current.is_none())
-        }) {
-            state.agents.borrow_mut().clear();
-            return Ok(());
+    for agent in agents {
+        if let Err(error) = state.coordinator.wait_idle(agent).await {
+            return observed_completion(state).unwrap_or(Err(error));
         }
-        after = Some(snapshot.sequence);
     }
+    state.agents.borrow_mut().clear();
+    Ok(())
 }
 fn observed_completion(state: &State) -> Option<Result<()>> {
     let result = state.coordinator.shutdown_result()?;

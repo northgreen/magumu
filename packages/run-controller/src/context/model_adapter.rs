@@ -4,7 +4,7 @@ use std::rc::Rc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub(super) struct BorrowedModel<'a>(pub &'a dyn Model);
+pub(crate) struct BorrowedModel<'a>(pub &'a dyn Model);
 pub(super) struct OwnedModel(pub Rc<dyn Model>);
 fn failure(error: Error) -> Failure {
     Failure::Host(Box::new(error))

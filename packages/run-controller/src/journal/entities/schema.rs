@@ -1,9 +1,10 @@
 //! 同连接实体附加表、版本迁移与私有文件权限。
 mod legacy;
 
-use super::super::history::{HistoryStore, schema::validate_tables};
-use super::{fields, io};
+use super::super::history::{HistoryStore, schema as history_schema};
+use super::{fields, io, run_locator};
 use crate::{Result, Snapshot};
+use history_schema::validate_tables;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
@@ -21,9 +22,48 @@ const LEGACY_TABLES: &[&str] = &[
 enum Version {
     Legacy,
     Active,
+    RunLocator,
 }
 
-pub(super) fn open(path: &Path) -> Result<(HistoryStore, Snapshot)> {
+pub(super) fn open(
+    path: &Path,
+    restore: fn(&Connection) -> Result<Snapshot>,
+) -> Result<(HistoryStore, Snapshot)> {
+    let (history, restored) = open_database(path, upgrade)?;
+    let snapshot = match restored {
+        Some(snapshot) => snapshot,
+        None => restore(&history.connection)?,
+    };
+    Ok((history, snapshot))
+}
+
+/// Defer unreferenced session bodies after the one-time legacy upgrade.
+pub(super) fn open_referenced(
+    path: &Path,
+) -> Result<(
+    HistoryStore,
+    Snapshot,
+    std::collections::BTreeSet<crate::Id>,
+)> {
+    let (history, restored) = open_database(path, upgrade)?;
+    let (snapshot, retained) = match restored {
+        Some(snapshot) => (snapshot, std::collections::BTreeSet::new()),
+        None => fields::restore_referenced_sessions(&history.connection)?,
+    };
+    Ok((history, snapshot, retained))
+}
+
+pub(super) fn open_current(path: &Path) -> Result<HistoryStore> {
+    open_database(path, |_, _| {
+        Err(io("selected startup requires a current entity schema"))
+    })
+    .map(|(history, _)| history)
+}
+
+fn open_database(
+    path: &Path,
+    restore_legacy: impl FnOnce(&Path, Version) -> Result<Snapshot>,
+) -> Result<(HistoryStore, Option<Snapshot>)> {
     if path.as_os_str().is_empty()
         || path.to_str().is_some_and(|p| p.starts_with("file:"))
         || path == Path::new(":memory:")
@@ -31,7 +71,9 @@ pub(super) fn open(path: &Path) -> Result<(HistoryStore, Snapshot)> {
         return Err(io("expected a concrete checkpoint path"));
     }
     let restored = match preflight(path)? {
-        Some(Version::Legacy) => Some(upgrade(path)?),
+        Some(version @ (Version::Legacy | Version::Active)) => {
+            Some(restore_legacy(path, version)?)
+        }
         _ => None,
     };
     secure_file(path)?;
@@ -40,11 +82,7 @@ pub(super) fn open(path: &Path) -> Result<(HistoryStore, Snapshot)> {
     #[cfg(unix)]
     private_sidecars(path)?;
     initialize(&history.connection)?;
-    let snapshot = match restored {
-        Some(snapshot) => snapshot,
-        None => fields::restore(&history.connection)?,
-    };
-    Ok((history, snapshot))
+    Ok((history, restored))
 }
 
 fn secure_file(path: &Path) -> Result<()> {
@@ -87,7 +125,7 @@ fn preflight(path: &Path) -> Result<Option<Version>> {
     Ok(version)
 }
 
-fn upgrade(path: &Path) -> Result<Snapshot> {
+fn upgrade(path: &Path, previous: Version) -> Result<Snapshot> {
     // 迁移前只设置当前连接的 pragma，保留旧库 journal_mode。
     let mut connection = Connection::open_with_flags(
         path,
@@ -104,12 +142,11 @@ fn upgrade(path: &Path) -> Result<Snapshot> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(io)?;
     validate_history_version(&transaction)?;
-    super::super::history::schema::validate_schema(&transaction)
-        .map_err(corruption)?;
-    if existing_schema(&transaction)? != Some(Version::Legacy) {
+    history_schema::validate_schema(&transaction).map_err(corruption)?;
+    if existing_schema(&transaction)? != Some(previous) {
         return Err(corruption("legacy schema changed during open"));
     }
-    let snapshot = legacy::upgrade(&transaction)?;
+    let snapshot = legacy::upgrade(&transaction, previous)?;
     transaction.commit().map_err(io)?;
     Ok(snapshot)
 }
@@ -147,7 +184,7 @@ fn validate_history_version(connection: &Connection) -> Result<()> {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(io)?;
-    if !matches!(version, 1 | 2) {
+    if !matches!(version, 1..=history_schema::VERSION) {
         return Err(io(format!("unsupported history root version {version}")));
     }
     Ok(())
@@ -194,6 +231,7 @@ fn read_version(connection: &Connection) -> Result<Version> {
     match version {
         2 => Ok(Version::Legacy),
         3 => Ok(Version::Active),
+        4 => Ok(Version::RunLocator),
         _ => Err(io(format!("unsupported entity root version {version}"))),
     }
 }
@@ -209,9 +247,10 @@ fn validate_layout(connection: &Connection, version: Version) -> Result<()> {
         return Err(corruption("invalid entity change index"));
     }
     match version {
-        Version::Legacy => validate_legacy_layout(connection),
-        Version::Active => validate_active_layout(connection, &expected),
+        Version::Legacy => validate_legacy_layout(connection)?,
+        _ => validate_active_layout(connection, &expected)?,
     }
+    validate_run_locator(connection, &expected, version)
 }
 
 fn validate_legacy_layout(connection: &Connection) -> Result<()> {
@@ -239,6 +278,36 @@ fn validate_active_layout(
     let address = |db| index(db, "entity_active", "entity_active_address");
     if address(connection)? != address(expected)? {
         return Err(corruption("invalid entity active address index"));
+    }
+    Ok(())
+}
+
+fn validate_run_locator(
+    connection: &Connection,
+    expected: &Connection,
+    version: Version,
+) -> Result<()> {
+    if version != Version::RunLocator {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name)
+             IN ('entity_message_runs','entity_message_runs_lookup'))",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(corruption)?;
+        if exists {
+            return Err(corruption("unexpected run locator objects"));
+        }
+        return Ok(());
+    }
+    run_locator::create(expected)?;
+    validate_tables(connection, expected, &["entity_message_runs"])
+        .map_err(corruption)?;
+    let lookup =
+        |db| index(db, "entity_message_runs", "entity_message_runs_lookup");
+    if lookup(connection)? != lookup(expected)? {
+        return Err(corruption("invalid run locator index"));
     }
     Ok(())
 }
@@ -271,14 +340,15 @@ fn initialize(connection: &Connection) -> Result<()> {
         None => {
             create_base(&transaction)?;
             create_active(&transaction)?;
+            run_locator::create(&transaction)?;
             transaction
-                .execute("INSERT INTO entity_schema VALUES(1,3)", [])
+                .execute("INSERT INTO entity_schema VALUES(1,4)", [])
                 .map_err(io)?;
         }
-        Some(Version::Legacy) => {
-            return Err(corruption("unmigrated entity version 2"));
+        Some(Version::Legacy | Version::Active) => {
+            return Err(corruption("unmigrated entity schema"));
         }
-        Some(Version::Active) => {}
+        Some(Version::RunLocator) => {}
     }
     transaction.commit().map_err(io)?;
     connection
@@ -286,6 +356,26 @@ fn initialize(connection: &Connection) -> Result<()> {
             "CREATE TEMP TABLE seen(
                namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
                PRIMARY KEY(namespace,owner,k)) WITHOUT ROWID;
+             CREATE TEMP TABLE retained_message_prefix(
+                owner TEXT PRIMARY KEY, end_key TEXT NOT NULL) WITHOUT ROWID;
+             CREATE TEMP TABLE retained_sessions(
+                owner TEXT PRIMARY KEY) WITHOUT ROWID;
+             CREATE TEMP VIEW unseen_entities AS
+               SELECT e.namespace,e.owner,e.k FROM main.entities e
+               WHERE NOT EXISTS(
+                 SELECT 1 FROM seen s WHERE s.namespace=e.namespace
+                   AND s.owner=e.owner AND s.k=e.k)
+               AND NOT (e.namespace='session.messages' AND EXISTS(
+                 SELECT 1 FROM retained_message_prefix p
+                 WHERE p.owner=e.owner AND e.k<p.end_key))
+               AND NOT EXISTS (
+                 SELECT 1 FROM retained_sessions r WHERE r.owner=CASE
+                   WHEN e.namespace='sessions' AND e.owner='' THEN e.k
+                   WHEN e.namespace IN ('session','recovery','materialized')
+                     OR e.namespace GLOB 'session.*'
+                     OR e.namespace GLOB 'recovery.*'
+                     OR e.namespace GLOB 'materialized.*' THEN e.owner
+                 END);
              CREATE TEMP TABLE entity_dirty(
                namespace TEXT NOT NULL, owner TEXT NOT NULL, k TEXT NOT NULL,
                PRIMARY KEY(namespace,owner,k)) WITHOUT ROWID;

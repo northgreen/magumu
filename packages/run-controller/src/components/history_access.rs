@@ -3,8 +3,12 @@ use crate::coordinator::ActorClient;
 use crate::{Application, Error, Result};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
 use magumu_session_api::LocalFuture;
+use magumu_session_api::components::history_access::tool;
 use magumu_session_api::components::history_access::{Backend, Service};
-use magumu_session_api::history_access::{HistoryReadCheck, HistoryReadGrant};
+use magumu_session_api::history_access::{
+    HistoryReadCheck, HistoryReadGrant, HistoryToolLookup,
+    HistoryToolPresentation, HistoryToolPresentations, HistoryToolRecord,
+};
 use std::rc::Rc;
 
 struct Access {
@@ -20,8 +24,31 @@ impl Backend for Access {
     }
 }
 
+impl tool::Backend for Access {
+    fn presentations(
+        &self,
+        request: HistoryToolPresentations,
+    ) -> LocalFuture<Result<Vec<Option<HistoryToolPresentation>>>> {
+        let client = self.client.clone();
+        Box::pin(
+            async move { client.raw_history_tool_presentations(request).await },
+        )
+    }
+
+    fn lookup(
+        &self,
+        request: HistoryToolLookup,
+    ) -> LocalFuture<Result<Option<HistoryToolRecord>>> {
+        let client = self.client.clone();
+        Box::pin(async move { client.raw_history_tool(request).await })
+    }
+}
+
 #[derive(composition_host::Component)]
-#[component(contracts = vec![Service::contract()], exports = export)]
+#[component(
+    contracts = vec![Service::contract(), tool::Service::contract()],
+    exports = export
+)]
 struct HistoryAccess {
     /// 读取服务先排空，随后才允许原运行权威关闭。
     #[inject]
@@ -36,14 +63,23 @@ fn export(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    let service = Rc::new(Service::new(Rc::new(Access {
+    let backend = Rc::new(Access {
         client: instance.client.clone(),
-    })));
-    Ok(vec![service.export_owned(
-        &executor,
-        owner.core_owner(),
-        Service::contract().interface,
-    )?])
+    });
+    let access = Rc::new(Service::new(backend.clone()));
+    let tool = Rc::new(tool::Service::new(backend));
+    Ok(vec![
+        access.export_owned(
+            &executor,
+            owner.core_owner(),
+            Service::contract().interface,
+        )?,
+        tool.export_owned(
+            &executor,
+            owner.core_owner(),
+            tool::Service::contract().interface,
+        )?,
+    ])
 }
 
 pub(crate) async fn install(

@@ -6,7 +6,7 @@ use magumu_session_api::{LocalFuture, SourceEntry};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone)]
-pub(super) struct Authorized {
+pub(crate) struct Authorized {
     client: Client,
     view: ReadView,
     source: Rc<RefCell<Option<SourceEntry>>>,
@@ -171,6 +171,28 @@ impl Provider for Authorized {
 }
 
 impl Authorized {
+    pub(super) async fn tool_execution(
+        &self,
+        source: SourceEntry,
+        context: u64,
+        policy: u64,
+    ) -> Result<Option<magumu_session_api::ToolExecution>, Error> {
+        for (expected, actual) in [
+            (context, self.view.grant.context_revision),
+            (policy, self.view.grant.policy_revision),
+        ] {
+            if expected != actual {
+                return Err(Error::Transport(
+                    magumu_session_api::Error::Conflict { expected, actual },
+                ));
+            }
+        }
+        self.client
+            .tool_execution(&self.view, source)
+            .await
+            .map_err(Error::Transport)
+    }
+
     pub(super) async fn confirm_sources(
         &self,
         sources: Vec<SourceEntry>,
@@ -179,6 +201,23 @@ impl Authorized {
             .recheck(&self.view.grant, sources)
             .await
             .map_err(Error::Transport)
+    }
+
+    pub(super) async fn prepare_tools(
+        &self,
+        sources: Vec<SourceEntry>,
+    ) -> Result<(u64, super::tool::Presentations), Error> {
+        let revision = self.view.grant.context_revision;
+        if sources.iter().all(|source| source.reference.call.is_none()) {
+            self.confirm_sources(sources).await?;
+            return Ok((revision, Default::default()));
+        }
+        let records = self
+            .client
+            .tool_presentations(&self.view, sources.clone())
+            .await
+            .map_err(Error::Transport)?;
+        Ok((revision, super::tool::bind_presentations(sources, records)?))
     }
 }
 

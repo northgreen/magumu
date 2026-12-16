@@ -25,6 +25,9 @@
 `hosting::Factory` 发布固定代次 `Binding`；LSP 会话带显式生命周期能力。
 `packages/app/src/tool_runtime.rs` 装配唯一附件存储与 runtime 工厂，模型只获授读取能力。平台剪贴板归 TUI。
 路径经 `compat::path::PathValue` 传递，原生编码无损，异平台转换明确拒绝。
+生产 `fs.list` 在受管工作区解析路径后，将进程内的类型化请求交给独立目录
+枚举组件。工具工厂和注册代次保持原状，后续调用从受管作用域取得当前资源
+实例。展示器从已记录的结果生成预览，目录变化不改变历史详情。
 
 工具在工作区锁之后复核实时权限、父 ceiling、lease 和注册代次。
 Lua 准备完成后再次复核，撤权唤醒等待者。进程使用 program/args，输出有界，

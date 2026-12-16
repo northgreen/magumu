@@ -204,21 +204,38 @@ impl KnowledgeStore {
         })
         .collect()
     }
-    /// 按精确 source 恢复正文，同时授权 principal 对该来源及依赖的访问
-    ///
-    /// 缺失为 NotFound，修订/摘要值不匹配为 Conflict；墓碑为 DeletedSource
-    /// 共享事实证据不授予这里的原文读取权限
+    /// 读取精确来源的正文，并核对主体对该来源及其依赖的实时授权。
+    /// 缺失、身份冲突和删除分别返回 NotFound、Conflict 和 DeletedSource。
     pub fn original(
         &self,
         principal: &str,
         source: &SourceRef,
     ) -> Result<Original> {
+        self.read_original(principal, source, true)
+    }
+
+    /// Verify the exact source and its dependencies without loading its body.
+    pub fn check_original(
+        &self,
+        principal: &str,
+        source: &SourceRef,
+    ) -> Result<()> {
+        self.read_original(principal, source, false).map(drop)
+    }
+
+    fn read_original(
+        &self,
+        principal: &str,
+        source: &SourceRef,
+        include_body: bool,
+    ) -> Result<Original> {
         let db = self.db.borrow();
         self.authorize(&db, principal, std::slice::from_ref(source))?;
         let row = db
             .query_row(
-                "SELECT reference,payload,owner,task FROM originals WHERE source=?1",
-                [crate::store::source_key(source)?],
+                "SELECT reference,CASE WHEN ?2 THEN payload ELSE '' END,
+                 owner,task FROM originals WHERE source=?1",
+                params![crate::store::source_key(source)?, include_body],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,

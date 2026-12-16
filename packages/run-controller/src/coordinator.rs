@@ -4,25 +4,45 @@
 //! 快照表示当前内存事实；命令/批准的成功确认仍须经过有序检查点落盘
 use crate::components::coordinator::SnapshotReader;
 use crate::declarations::AgentSettings;
+use crate::knowledge::RetainedSources;
 use crate::*;
 use futures_util::future::LocalBoxFuture;
-use magumu_session_api::RuntimeOverview;
+use magumu_session_api::components::withdrawn_draft::WithdrawnDraft;
 pub use magumu_session_api::control::Client;
 use magumu_session_api::control::ClientBackend;
+use magumu_session_api::module_capabilities::coordinator::PromptTurn;
+use magumu_session_api::{ConversationTurn, RuntimeOverview};
 use std::collections::BTreeMap;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 mod history_access;
+pub(crate) mod snapshot_export;
 #[path = "startup_hold.rs"]
 mod startup_hold;
-pub use startup_hold::{StartupHold, start_for_initialization};
+pub use startup_hold::{
+    StartupHold, start_for_initialization, start_recovered_for_initialization,
+};
 
 pub(crate) enum Input {
     HistoryRead {
         request: magumu_session_api::history_access::HistoryReadCheck,
         reply: oneshot::Sender<
             Result<magumu_session_api::history_access::HistoryReadGrant>,
+        >,
+    },
+    HistoryTool {
+        request: magumu_session_api::history_access::HistoryToolLookup,
+        reply: oneshot::Sender<
+            Result<
+                Option<magumu_session_api::history_access::HistoryToolRecord>,
+            >,
+        >,
+    },
+    HistoryToolPresentations {
+        request: magumu_session_api::history_access::HistoryToolPresentations,
+        reply: oneshot::Sender<
+            Result<Vec<Option<magumu_session_api::history_access::HistoryToolPresentation>>>,
         >,
     },
     TaskExit {
@@ -58,6 +78,26 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    TuiRefresh(oneshot::Sender<Snapshot>),
+    TuiMessages {
+        sequence: u64,
+        agent: Id,
+        offset: usize,
+        limit: usize,
+        reply: oneshot::Sender<Result<Vec<Message>>>,
+    },
+    ConversationTurn(Id, oneshot::Sender<Option<ConversationTurn>>),
+    /// 成功回执等待当前检查点，避免暴露未提交的撤回状态。
+    WithdrawnDraft(Id, oneshot::Sender<Result<WithdrawnDraft>>),
+    AcpPromptTurn {
+        agent: Id,
+        turn: Id,
+        after: Option<u64>,
+        reply: oneshot::Sender<Result<Option<PromptTurn>>>,
+    },
+    AcpAgentBusy(Id, oneshot::Sender<Option<bool>>),
+    AcpDurableBarrier(oneshot::Sender<Result<()>>),
+    StartupRoster(oneshot::Sender<StartupRoster>),
     /// 当前内存事件水位与集合长度，响应具有固定字段数。
     Overview(oneshot::Sender<RuntimeOverview>),
     /// core 目录已完成准备后的当前发布顺序；不改变在途 Run。
@@ -69,6 +109,17 @@ pub(crate) enum Input {
         agent: Id,
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<crate::runner::InspectionSeed>>,
+    },
+    InspectRevision {
+        agent: Id,
+        catalog: Vec<ToolSpec>,
+        reply: oneshot::Sender<
+            Result<
+                crate::runner::InspectionSeed<
+                    crate::runner::InspectionRevision,
+                >,
+            >,
+        >,
     },
     InspectRoles {
         request: magumu_session_api::role_inspection::RoleInspectionRequest,
@@ -91,7 +142,12 @@ pub(crate) enum Input {
         arguments: serde_json::Value,
         reply: oneshot::Sender<Result<crate::runner::Authorization>>,
     },
+    ConfirmSources(oneshot::Sender<Result<()>>),
     DurableSnapshot(oneshot::Sender<Result<Snapshot>>),
+    HistorianPrefix {
+        ticket: crate::knowledge::HistorianTicket,
+        reply: oneshot::Sender<Result<crate::knowledge::HistorianPrefix>>,
+    },
     Worker(crate::runner::WorkerEvent),
     Stop(
         oneshot::Sender<Result<()>>,
@@ -104,12 +160,50 @@ pub(crate) struct PreparedLua {
     pub reply: oneshot::Sender<Result<Id>>,
     pub origin: Option<(Id, ToolSpec, ToolCall)>,
 }
+/// 可信宿主启动使用的 Agent 名册，按活跃 Agent ID 升序排列。
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartupRoster {
+    /// 当前仍存在的 Agent，包含暂停调度的 Agent。
+    pub agents: Vec<StartupAgent>,
+    /// 是否保留过已销毁的 Agent，用于抑制默认 Agent 的创建。
+    pub has_retired_agents: bool,
+}
+
+/// 启动模型恢复所需的单个 Agent 身份。
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartupAgent {
+    /// 活跃 Agent ID。
+    pub id: Id,
+    /// 当前模型别名。
+    pub model: String,
+    /// 是否使用完整的外部执行后端。
+    pub has_backend: bool,
+}
+
+impl StartupRoster {
+    fn project(snapshot: &Snapshot) -> Self {
+        Self {
+            agents: snapshot
+                .agents
+                .iter()
+                .map(|(&id, agent)| StartupAgent {
+                    id,
+                    model: agent.model.clone(),
+                    has_backend: agent.backend.is_some(),
+                })
+                .collect(),
+            has_retired_agents: !snapshot.retired_agents.is_empty(),
+        }
+    }
+}
+
 /// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
 pub struct ActorClient {
     execution_domains: std::rc::Rc<std::cell::RefCell<BTreeMap<Id, usize>>>,
     execution_cursor: std::rc::Rc<std::cell::Cell<usize>>,
     pub(crate) snapshot_reader: std::rc::Rc<SnapshotReader>,
+    cold_export: std::rc::Rc<std::cell::Cell<bool>>,
     capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
@@ -221,6 +315,18 @@ impl ActorClient {
     pub async fn snapshot(&self) -> Result<Snapshot> {
         crate::components::coordinator::snapshot(self).await
     }
+    /// 通过同一应用的协调器读取启动名册；Actor 通道关闭为 Interrupted。
+    pub async fn startup_roster(&self) -> Result<StartupRoster> {
+        crate::components::coordinator::startup_roster(self).await
+    }
+    pub(crate) async fn raw_startup_roster(&self) -> Result<StartupRoster> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::StartupRoster(reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)
+    }
     /// 经 core 读取当前事件水位与计数；Actor 消失为 Interrupted。
     pub async fn overview(&self) -> Result<RuntimeOverview> {
         crate::components::coordinator::overview(self).await
@@ -253,6 +359,26 @@ impl ActorClient {
             .map_err(|_| Error::Interrupted)?;
         receiver.await.map_err(|_| Error::Interrupted)?
     }
+    pub(crate) async fn raw_inspection_revision(
+        &self,
+        agent: Id,
+    ) -> Result<crate::runner::InspectionSeed<crate::runner::InspectionRevision>>
+    {
+        crate::capability::service::snapshot(&self.application).await?;
+        let catalog =
+            crate::components::catalog::snapshot(&self.application).await?;
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::InspectRevision {
+                agent,
+                catalog,
+                reply,
+            })
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
+    }
+
     /// 查询全过程只使用已注册目录，复核异步间隔中的候选和代次变化。
     pub(crate) async fn raw_tool_inspection(
         &self,
@@ -299,6 +425,68 @@ impl ActorClient {
             .map_err(|_| Error::Interrupted)?;
         receiver.await.map_err(|_| Error::Interrupted)?
     }
+    pub(crate) async fn raw_conversation_turn(
+        &self,
+        turn: Id,
+    ) -> Result<ConversationTurn> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::ConversationTurn(turn, reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver
+            .await
+            .map_err(|_| Error::Interrupted)?
+            .ok_or(Error::Interrupted)
+    }
+    pub(crate) async fn raw_withdrawn_draft(
+        &self,
+        id: Id,
+    ) -> Result<WithdrawnDraft> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::WithdrawnDraft(id, reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
+    }
+    pub(crate) async fn acp_prompt_turn(
+        &self,
+        agent: Id,
+        turn: Id,
+        after: Option<u64>,
+    ) -> Result<Option<PromptTurn>> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::AcpPromptTurn {
+                agent,
+                turn,
+                after,
+                reply,
+            })
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
+    }
+    pub(crate) async fn acp_agent_busy(
+        &self,
+        agent: Id,
+    ) -> Result<Option<bool>> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::AcpAgentBusy(agent, reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)
+    }
+    pub(crate) async fn acp_durable_barrier(&self) -> Result<()> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::AcpDurableBarrier(reply))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
+    }
     pub(crate) async fn raw_overview(&self) -> Result<RuntimeOverview> {
         let (reply, receiver) = oneshot::channel();
         self.tx
@@ -309,9 +497,36 @@ impl ActorClient {
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         crate::capability::service::snapshot(&self.application).await?;
+        self.export_snapshot(|| self.capture_snapshot(Input::Snapshot))
+            .await
+    }
+
+    pub(crate) fn uses_cold_export(&self) -> bool {
+        self.cold_export.get()
+    }
+
+    async fn export_snapshot(
+        &self,
+        mut capture: impl AsyncFnMut() -> Result<Snapshot>,
+    ) -> Result<Snapshot> {
+        if !self.uses_cold_export() {
+            return capture().await;
+        }
+        let host = self
+            .application
+            .execution_handle()
+            .map_err(|error| Error::Protocol(error.to_string()))?
+            .local(self.application.executor());
+        snapshot_export::read(&host, None, capture).await
+    }
+
+    pub(crate) async fn capture_snapshot(
+        &self,
+        request: fn(oneshot::Sender<Snapshot>) -> Input,
+    ) -> Result<Snapshot> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send(Input::Snapshot(tx))
+            .send(request(tx))
             .await
             .map_err(|_| Error::Interrupted)?;
         rx.await.map_err(|_| Error::Interrupted)
@@ -320,6 +535,33 @@ impl ActorClient {
     pub async fn durable_snapshot(&self) -> Result<Snapshot> {
         self.wait_ready().await?;
         crate::capability::service::snapshot(&self.application).await?;
+        self.export_snapshot(|| self.capture_durable_snapshot())
+            .await
+    }
+
+    /// Capture confirmed Actor state for consumers that only use live owners.
+    /// Retained sessions are hydrated only for explicit full exports.
+    pub(crate) async fn durable_actor_snapshot(&self) -> Result<Snapshot> {
+        self.wait_ready().await?;
+        crate::capability::service::snapshot(&self.application).await?;
+        self.capture_durable_snapshot().await
+    }
+
+    pub(crate) async fn durable_historian_prefix(
+        &self,
+        ticket: crate::knowledge::HistorianTicket,
+    ) -> Result<crate::knowledge::HistorianPrefix> {
+        self.wait_ready().await?;
+        crate::capability::service::snapshot(&self.application).await?;
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(Input::HistorianPrefix { ticket, reply })
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        response.await.map_err(|_| Error::Interrupted)?
+    }
+
+    async fn capture_durable_snapshot(&self) -> Result<Snapshot> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::DurableSnapshot(tx))
@@ -492,6 +734,19 @@ pub(crate) struct Control {
 type LifecycleWaiter = (&'static str, oneshot::Sender<Result<Id>>);
 
 pub(crate) struct Engine {
+    /// Current discovery state of the automatic mail wake-up component.
+    pub(crate) mail_trigger_active: bool,
+    /// Whether confirmed source bodies are available through the Journal.
+    pub(crate) durable_history: bool,
+    /// Absolute message counts after the last write admitted to the FIFO.
+    pub(crate) queued_message_bases: Option<BTreeMap<Id, usize>>,
+    /// Source counts after the last accepted write, including legacy gaps.
+    pub(crate) queued_source_heads: BTreeMap<Id, usize>,
+    pub(crate) confirmed_source_heads: BTreeMap<Id, usize>,
+    pub(crate) agent_compression: BTreeMap<
+        Id,
+        crate::components::automatic_compression::AgentCompression,
+    >,
     /// 宿主启动准备期间暂停任务、邮件及审查调度。
     pub startup_held: bool,
     /// 当前运行环境中由真实 Scope.close 报告的失败，按 Run 保留。
@@ -581,6 +836,9 @@ pub(crate) struct Engine {
 }
 pub(crate) struct HistorianJob {
     pub cancel: CancellationToken,
+    pub agent: Id,
+    pub binding_revision: u64,
+    pub policy_revision: u64,
 }
 impl Drop for HistorianJob {
     fn drop(&mut self) {
@@ -885,6 +1143,7 @@ fn create_client(
         execution_domains: Default::default(),
         execution_cursor: Default::default(),
         snapshot_reader: Default::default(),
+        cold_export: Default::default(),
         capabilities: capabilities.clone(),
         owns_host,
         ready: readiness,
@@ -937,6 +1196,12 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
         resource_registrations,
     } = input;
     let engine = Engine {
+        mail_trigger_active: false,
+        durable_history: false,
+        queued_message_bases: None,
+        queued_source_heads: BTreeMap::new(),
+        confirmed_source_heads: BTreeMap::new(),
+        agent_compression: BTreeMap::new(),
         startup_held: false,
         instructions_required: false,
         instruction_releases: Default::default(),
@@ -1112,8 +1377,7 @@ async fn start_core_services(
         engine.stopping = true;
     }
     if !engine.stopping
-        && let Err(error) =
-            crate::components::automatic_compression::install(application).await
+        && let Err(error) = crate::mailbox::trigger::install(application).await
     {
         engine.storage_error = Some(error);
         engine.stopping = true;
@@ -1253,6 +1517,7 @@ async fn start_coordinator_services(
 async fn finish_startup(
     engine: &mut Engine,
     application: &Application,
+    retained: Option<RetainedSources>,
 ) -> Result<()> {
     if let Some(error) = engine.storage_error.clone() {
         return Err(error);
@@ -1286,6 +1551,9 @@ async fn finish_startup(
         engine.quiesce_agent(agent)?;
     }
     engine.prepare_restored_instructions().await?;
+    engine.restore_agent_compression().await?;
+    crate::task_review::candidates::install(application).await?;
+    crate::collaboration_engine::message_page::install(application).await?;
     crate::components::inspection::install(application, engine.client.clone())
         .await?;
     crate::components::tool_inspection::install(
@@ -1309,9 +1577,55 @@ async fn finish_startup(
         engine.writer = Some(writer);
         engine.writer_task = Some(task);
     }
-    engine.publish(EventKind::Changed);
+    if let (Some(knowledge), Some(retained)) = (&engine.knowledge, retained) {
+        knowledge.install_retained_sources(&engine.snapshot, retained);
+        engine.enqueue_event(EventKind::Changed);
+    } else {
+        engine.publish(EventKind::Changed);
+    }
     engine.persist();
     engine.storage_error.clone().map_or(Ok(()), Err)
+}
+
+async fn prepare_retained_sources(
+    engine: &Engine,
+    journal: Journal,
+    cancel: CancellationToken,
+) -> Result<(Journal, Option<RetainedSources>)> {
+    let Some(knowledge) = &engine.knowledge else {
+        return Ok((journal, None));
+    };
+    if journal.retained_sessions().is_empty() {
+        return Ok((journal, None));
+    }
+    if cancel.is_cancelled() {
+        return Err(Error::Interrupted);
+    }
+    let candidates = knowledge.retained_source_candidates(&engine.snapshot);
+    if candidates.is_empty() {
+        return Ok((journal, Some(RetainedSources::default())));
+    }
+    let origins: Vec<_> = engine
+        .snapshot
+        .collaboration
+        .origins
+        .iter()
+        .map(|origin| (origin.session, origin.ordinal))
+        .collect();
+    // 工作线程持有 Journal 独占锁；取消后也要等它退出再返回。
+    let (journal, proofs) = tokio::task::spawn_blocking(move || {
+        let proofs = RetainedSources::read(&journal, candidates, &origins);
+        (journal, proofs)
+    })
+    .await
+    .map_err(|error| Error::Io(format!("保留来源读取任务失败：{error}")))?;
+    if cancel.is_cancelled() {
+        return Err(Error::Interrupted);
+    }
+    let proofs = proofs.map_err(|error| {
+        Error::Io(format!("Journal保留来源元数据读取失败：{error}"))
+    })?;
+    Ok((journal, Some(proofs)))
 }
 
 /// 按依赖顺序装配启动服务，保留首次启动错误。
@@ -1321,6 +1635,14 @@ async fn start_components(
     journal: Journal,
     completion: watch::Receiver<Option<ActorCompletion>>,
 ) -> Result<()> {
+    engine.durable_history = journal.path().is_some();
+    engine
+        .client
+        .cold_export
+        .set(!journal.retained_sessions().is_empty());
+    let (journal, retained) =
+        prepare_retained_sources(engine, journal, application.cancellation())
+            .await?;
     let mut journal = Some(journal);
     let core = start_core_services(engine, application, &mut journal).await;
     if let Some(error) = core {
@@ -1334,7 +1656,7 @@ async fn start_components(
     {
         return Err(error);
     }
-    finish_startup(engine, application).await
+    finish_startup(engine, application, retained).await
 }
 
 /// 下一次循环输入或终止信号。
@@ -1466,6 +1788,7 @@ fn handle_overview(engine: &Engine, reply: oneshot::Sender<RuntimeOverview>) {
 /// 刷新工具选择和 Lua 组件状态后返回内存快照。
 async fn handle_snapshot(
     engine: &mut Engine,
+    display_only: bool,
     reply: oneshot::Sender<Snapshot>,
 ) {
     engine.snapshot.tool_selections = engine
@@ -1482,8 +1805,19 @@ async fn handle_snapshot(
     if let Ok(components) = engine.lua.status().await {
         engine.snapshot.components = components;
     }
-    let _ = reply.send(engine.snapshot.clone());
+    let snapshot = if display_only {
+        tui_refresh::project(
+            &mut engine.snapshot,
+            &engine.confirmed_source_heads,
+        )
+    } else {
+        engine.snapshot.clone()
+    };
+    let _ = reply.send(snapshot);
 }
+
+#[path = "coordinator/tui_refresh.rs"]
+mod tui_refresh;
 
 /// 停止接收新工作并取消现存 Run、Historian 的等待。
 fn begin_shutdown(
@@ -1565,18 +1899,93 @@ async fn dispatch_input(
             engine.release_startup(reply);
         }
         Input::Snapshot(reply) => {
-            handle_snapshot(engine, reply).await;
+            handle_snapshot(engine, false, reply).await;
+        }
+        Input::TuiRefresh(reply) => {
+            handle_snapshot(engine, true, reply).await;
+        }
+        Input::TuiMessages {
+            sequence,
+            agent,
+            offset,
+            limit,
+            reply,
+        } => {
+            let _ = reply.send(tui_refresh::messages(
+                &engine.snapshot,
+                sequence,
+                agent,
+                offset,
+                limit,
+                engine.client.application().compute().max_payload_bytes(),
+            ));
+        }
+        Input::StartupRoster(reply) => {
+            let _ = reply.send(StartupRoster::project(&engine.snapshot));
         }
         Input::Overview(reply) => handle_overview(engine, reply),
+        Input::ConversationTurn(turn, reply) => {
+            let _ = reply.send(engine.snapshot.turns.get(&turn).cloned());
+        }
+        Input::WithdrawnDraft(id, reply) => match engine.withdrawn_draft(id) {
+            Ok(draft) => engine.confirm(reply, Ok(draft)),
+            Err(error) => {
+                let _ = reply.send(Err(error));
+            }
+        },
+        Input::AcpPromptTurn {
+            agent,
+            turn,
+            after,
+            reply,
+        } => {
+            let _ = reply.send(
+                crate::module_capabilities::coordinator::project_prompt_turn(
+                    &engine.snapshot,
+                    agent,
+                    turn,
+                    after,
+                ),
+            );
+        }
+        Input::AcpAgentBusy(agent, reply) => {
+            let current = engine.snapshot.agents.get(&agent);
+            let _ = reply.send(current.map(|agent| agent.current.is_some()));
+        }
+        Input::AcpDurableBarrier(reply) => engine.confirm(reply, Ok(())),
         Input::HistoryRead { request, reply } => {
             let _ = reply.send(engine.history_read_grant(request));
+        }
+        Input::HistoryTool { request, reply } => {
+            let _ = reply.send(engine.history_tool_record(request));
+        }
+        Input::HistoryToolPresentations { request, reply } => {
+            let _ = reply.send(engine.history_tool_presentations(request));
         }
         Input::Inspect {
             agent,
             catalog,
             reply,
         } => {
-            let _ = reply.send(engine.inspection_seed(agent, catalog));
+            let _ = reply.send(engine.inspection_seed(
+                agent,
+                catalog,
+                Session::clone,
+            ));
+        }
+        Input::InspectRevision {
+            agent,
+            catalog,
+            reply,
+        } => {
+            let check_tombstones = engine.knowledge.is_some();
+            let result = engine.inspection_seed(agent, catalog, |session| {
+                crate::runner::InspectionRevision::capture(
+                    session,
+                    check_tombstones,
+                )
+            });
+            let _ = reply.send(result);
         }
         Input::InspectRoles { request, reply } => {
             let _ = reply.send(engine.inspect_roles(request));
@@ -1596,12 +2005,22 @@ async fn dispatch_input(
             arguments,
             reply,
         } => {
-            let result = engine.user_context_tool(agent, tool, arguments);
+            let result = engine.user_context_tool(agent, tool, arguments).await;
+            engine.confirm(reply, result);
+        }
+        Input::ConfirmSources(reply) => {
+            let result = engine.synchronize_sources();
             engine.confirm(reply, result);
         }
         Input::DurableSnapshot(reply) => {
             let result = engine.synchronize_sources();
             let result = result.map(|()| engine.snapshot.clone());
+            engine.confirm(reply, result);
+        }
+        Input::HistorianPrefix { ticket, reply } => {
+            let result = engine
+                .synchronize_sources()
+                .and_then(|()| engine.capture_historian_prefix(ticket));
             engine.confirm(reply, result);
         }
         Input::Worker(event) => engine.worker(event),
@@ -1656,7 +2075,8 @@ async fn settle_actor(
     } else {
         Ok(())
     };
-    let mut cleanup_result = engine.lua.close().await;
+    let mut cleanup_result = engine.close_agent_compression().await;
+    cleanup_result = cleanup_result.and(engine.lua.close().await);
     engine.writer.take();
     if let Some(task) = engine.writer_task.take()
         && let Err(error) = task.await
@@ -1696,7 +2116,8 @@ async fn run_host(
     if let Err(error) = startup {
         engine.storage_error = Some(error.clone());
         engine.stopping = true;
-        let mut cleanup_result = engine.lua.close().await;
+        let mut cleanup_result = engine.close_agent_compression().await;
+        cleanup_result = cleanup_result.and(engine.lua.close().await);
         engine.writer.take();
         if let Some(task) = engine.writer_task.take()
             && let Err(error) = task.await
@@ -1716,6 +2137,7 @@ async fn run_host(
     loop {
         match next_input(&mut rx, &root_cancel, &mut root_seen).await {
             NextInput::Input(input) => {
+                engine.refresh_mail_trigger().await;
                 dispatch_input(&mut engine, &application, input).await;
                 if let Err(error) = engine.drain_instruction_releases().await {
                     engine
@@ -1866,6 +2288,10 @@ impl Engine {
         {
             knowledge.refresh(&self.snapshot);
         }
+        self.enqueue_event(kind);
+    }
+
+    fn enqueue_event(&mut self, kind: EventKind) {
         self.snapshot.sequence += 1;
         if !matches!(
             kind,

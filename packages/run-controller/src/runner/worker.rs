@@ -2,16 +2,57 @@
 //!
 //! Worker不直接修改业务状态；上下文提交检查revision，工具执行检查实时授权与lease。
 //! 取消后仍须收尾已接受的调用，不能因丢弃future而假定外部副作用没有发生
+use super::engine::SummaryCandidateInput;
 use super::{Prepared, Worker, WorkerEvent};
 use crate::components::context::{compress, retry_task_model};
 use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
 use crate::*;
+use projection_input::PreparedProjection;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 #[path = "worker_projection.rs"]
 pub(in crate::runner) mod projection_input;
+
+pub(super) fn summary_candidate_projection(
+    prepared: &Prepared,
+    candidate: SummaryCandidateInput,
+    summary: &Summary,
+) -> PreparedProjection {
+    use crate::components::context::{Projection, WindowProjection};
+    match candidate {
+        SummaryCandidateInput::Window(window) => {
+            let (work, fold) = *window;
+            PreparedProjection::Window(Box::new(WindowProjection {
+                role: Some(prepared.role.clone()),
+                workspace: prepared.workspace.clone(),
+                work,
+                cold_fold: Some(fold),
+                // Preflight measures the same original replay data as dense input.
+                replay_domain: None,
+                builder: prepared.builder.clone(),
+                system: prepared.system.clone(),
+                live: prepared.live.clone(),
+                tools: prepared.request.tools.clone(),
+                model: prepared.model_name.clone(),
+            }))
+        }
+        SummaryCandidateInput::Full(mut session) => {
+            session.summaries.push(summary.clone());
+            PreparedProjection::Full(Box::new(Projection {
+                role: Some(prepared.role.clone()),
+                workspace: prepared.workspace.clone(),
+                session: *session,
+                builder: prepared.builder.clone(),
+                system: prepared.system.clone(),
+                live: prepared.live.clone(),
+                tools: prepared.request.tools.clone(),
+                model: prepared.model_name.clone(),
+            }))
+        }
+    }
+}
 
 /// 计数与物化仅消费当前连接域的派生快照，原始会话交由 Journal 保留。
 fn projection_session(session: &Session, domain: Option<&str>) -> Session {
@@ -178,7 +219,8 @@ impl Worker {
             {
                 Ok(value) => value,
                 Err(Error::ContextBudgetExceeded)
-                    if prepared.window.is_some() =>
+                    if prepared.window.is_some()
+                        && prepared.cold_fold.is_none() =>
                 {
                     // TODO(source-window-rebuild)：超限窗口沿分段重建重新准备。
                     return Err(Error::ContextBudgetExceeded);
@@ -238,6 +280,7 @@ impl Worker {
         let commit = match prepared.window.as_ref() {
             Some(window) => WorkerEvent::WindowContextBuilt {
                 publication: window.publication(),
+                cold: prepared.cold_fold.is_some(),
                 event: Box::new(commit),
             },
             None => commit,
@@ -271,6 +314,7 @@ impl Worker {
         prepared.compress =
             crate::components::automatic_compression::should_compress(
                 &self.client.application(),
+                self.compression_context.as_ref(),
                 tokens,
                 budget,
                 compression_opportunity,
@@ -298,10 +342,15 @@ impl Worker {
         let application = self.client.application();
         let cleanup_client = self.client.clone();
         let run = self.run;
-        let scope = application
-            .scope(format!("run:{}:task:{}", self.run, self.task), vec![])
-            .await
-            .map_err(|error| Error::Protocol(error.to_string()))?;
+        let scope_name = format!("run:{}:task:{}", self.run, self.task);
+        // The Run inherits its Agent's view and is drained with its owner.
+        let scope = match &self.compression_context {
+            Some(owner) => {
+                application.scope_in(owner, scope_name, vec![]).await
+            }
+            None => application.scope(scope_name, vec![]).await,
+        }
+        .map_err(|error| Error::Protocol(error.to_string()))?;
         // 执行入口是一次性能力，不放在会被依赖变化重新激活的组件工厂中
         let worker = std::rc::Rc::new(std::cell::RefCell::new(Some(self)));
         let endpoint = application
@@ -365,6 +414,9 @@ impl Worker {
         prepared: &Prepared,
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Option<Summary>> {
+        if let Some(frozen) = &prepared.frozen {
+            return self.compress_durable(prepared, frozen, cancel).await;
+        }
         let mut first_error = None;
         for (model, builder, output_limit) in &prepared.summary_models {
             let input = crate::components::context::Compression {
@@ -393,6 +445,96 @@ impl Worker {
         let no_model = || Error::Configuration("summary模型候选为空".into());
         Err(first_error.unwrap_or_else(no_model))
     }
+    async fn compress_durable(
+        &self,
+        prepared: &Prepared,
+        frozen: &super::engine::FrozenSummaryView,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Summary>> {
+        use magumu_context::{FrozenSummaryInput, FrozenSummaryLimits};
+        use magumu_session_api::components::history_access::Client;
+
+        if frozen.range.is_empty() {
+            return Ok(None);
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let application = self.client.application();
+        let client = Client::new(application.clone());
+        let view = client.latest(self.agent.id).await?.map_err(|error| {
+            Error::Protocol(format!("无法打开冻结摘要视图：{error}"))
+        })?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let binding = prepared.summary_binding(self.lease)?;
+        if view.grant.session != binding.session
+            || view.grant.project != frozen.project
+            || view.grant.context_revision != binding.revision
+            || view.grant.policy_revision != binding.policy_revision
+        {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        let source = super::frozen_summary_source::HistorySummarySource::new(
+            client,
+            view,
+            frozen.final_interrupted.then_some(frozen.range.end),
+        );
+        // A group, a rendered request and the accumulated summary each have
+        // separate bounds; the model's token budget still applies.
+        let bytes = application.compute().max_payload_bytes();
+        let limits = FrozenSummaryLimits {
+            read_bytes: bytes,
+            input_bytes: bytes,
+            // Publication allows at most 64 KiB. Keep room for a merge
+            // request to carry the accumulated notes and another fragment.
+            summary_bytes: 65_536.min(bytes.saturating_sub(512) / 2),
+        };
+        let audit = self.audit(prepared)?;
+        let mut first_error = None;
+        for (name, builder, output_limit) in &prepared.summary_models {
+            let candidate_cancel = cancel.child_token();
+            let model = crate::components::context::task_model(
+                &application,
+                name,
+                prepared.summary_thinking.clone(),
+                Some(audit.clone()),
+            );
+            let work = crate::context::compress_frozen(
+                FrozenSummaryInput {
+                    session: binding.session,
+                    project: &frozen.project,
+                    absolute_total: frozen.absolute_total,
+                    range: frozen.range.clone(),
+                    builder,
+                    output_limit: *output_limit,
+                    limits,
+                },
+                &source,
+                model,
+                candidate_cancel.clone(),
+            );
+            match await_candidate(
+                work,
+                &cancel,
+                &candidate_cancel,
+                prepared.compression_timeout,
+            )
+            .await
+            {
+                Ok(value) => return Ok(value),
+                Err(error) if retry_task_model(&error) => {
+                    first_error.get_or_insert(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(first_error.unwrap_or_else(|| {
+            Error::Configuration("summary模型候选为空".into())
+        }))
+    }
+
     async fn request(&self, prepared: Prepared) -> Result<Prepared> {
         if !prepared.compress {
             return if prepared.over_budget {
@@ -438,22 +580,17 @@ impl Worker {
             self.resume_generation().await?;
             return Ok(prepared);
         };
-        let mut candidate = prepared.full_session()?.clone();
-        candidate.summaries.push(summary.clone());
-        if let Err(error) = crate::components::context::project(
-            &self.client.application(),
-            crate::components::context::Projection {
-                role: Some(prepared.role.clone()),
-                workspace: prepared.workspace.clone(),
-                session: candidate,
-                builder: prepared.builder.clone(),
-                system: prepared.system.clone(),
-                live: prepared.live.clone(),
-                tools: prepared.request.tools.clone(),
-                model: prepared.model_name.clone(),
-            },
-        )
-        .await
+        let candidate =
+            match self.summary_candidate_base(&prepared, &summary).await {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    return self.compression_failed(prepared, error).await;
+                }
+            };
+        let input =
+            summary_candidate_projection(&prepared, candidate, &summary);
+        if let Err(error) =
+            projection_input::project(&self.client.application(), input).await
         {
             tracing::warn!(
                 event = "compression_candidate_rejected",
@@ -487,6 +624,30 @@ impl Worker {
         }
         Ok(next)
     }
+    async fn summary_candidate_base(
+        &self,
+        prepared: &Prepared,
+        summary: &Summary,
+    ) -> Result<SummaryCandidateInput> {
+        let Some(window) = prepared
+            .window
+            .as_ref()
+            .filter(|_| prepared.cold_fold.is_some())
+        else {
+            return prepared.full_summary_candidate(summary);
+        };
+        let (reply, confirmed) = oneshot::channel();
+        self.send(WorkerEvent::SummaryCandidateBase {
+            run: self.run,
+            binding: prepared.summary_binding(self.lease)?,
+            previous_epoch: window.epoch,
+            summary: Box::new(summary.clone()),
+            reply,
+        })
+        .await?;
+        confirmed.await.map_err(|_| Error::Interrupted)?
+    }
+
     async fn compression_failed(
         &self,
         prepared: Prepared,

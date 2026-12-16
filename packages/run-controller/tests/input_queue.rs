@@ -2,6 +2,9 @@
 #[path = "../../test-support/tool_provider.rs"]
 mod tool_provider;
 use magumu_run_controller::*;
+use magumu_session_api::components::withdrawn_draft::{
+    INTERFACE, WithdrawnDraftQueryClient,
+};
 use proptest::prelude::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -69,21 +72,27 @@ proptest! {
     #[test]
     fn fifo_terminal_transfer_lifo_withdraw_and_stable_edit(
         prefix in "[a-z一-龥]{1,20}", count in 2usize..6,
+        digest in "[a-f0-9]{64}",
     ) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all().build().unwrap();
         runtime.block_on(tokio::task::LocalSet::new().run_until(
             async {
                 tokio::time::timeout(Duration::from_secs(20), async {
-                    scenario(prefix.clone(), count, false).await;
-                    scenario(prefix, count, true).await;
+                    scenario(prefix.clone(), count, digest.clone(), false).await;
+                    scenario(prefix, count, digest, true).await;
                 }).await.expect("输入场景须在 20 秒内排空");
             },
         ));
     }
 }
 
-async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
+async fn scenario(
+    prefix: String,
+    count: usize,
+    digest: String,
+    tool_boundary: bool,
+) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
@@ -118,16 +127,17 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
             root.path().join("attachments"),
         ))
         .unwrap();
-    let client = start_in_application(
+    let (session, hold) = start_for_initialization(
         app.clone(),
         config,
         BTreeMap::from([("test".into(), model)]),
         tools,
         journal,
         snapshot,
+        None,
     )
-    .unwrap()
-    .client;
+    .unwrap();
+    let client = session.client;
     let agent = client
         .command(Command::CreateAgent {
             name: "输入验证".into(),
@@ -144,6 +154,59 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
             text: format!("{prefix}附件"),
         }],
     };
+    let image = ImageRef {
+        digest,
+        source: prefix.clone(),
+        mime: "image/png".into(),
+        width: 1,
+        height: 1,
+        bytes: 70,
+    };
+    let scope = app
+        .scope("input-query", vec![INTERFACE.into()])
+        .await
+        .unwrap();
+    let object = scope.require(INTERFACE).await.unwrap();
+    let query =
+        WithdrawnDraftQueryClient::new(object, scope.context()).unwrap();
+    let queued_text = format!("{prefix}队列");
+    let queued = client
+        .command(Command::SendMessage {
+            agent,
+            text: queued_text.clone(),
+            blocks: vec![ContentBlock::Image {
+                image: image.clone(),
+            }],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        query.read(queued).await.unwrap(),
+        Err(Error::InvalidTransition(_))
+    ));
+    let receipt = client
+        .command(Command::WithdrawInput {
+            agent,
+            id: Some(queued),
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipt, queued);
+    let draft = query.read(receipt).await.unwrap().unwrap();
+    assert_eq!(draft.agent, agent);
+    assert_eq!(draft.text, queued_text);
+    assert_eq!(draft.images, vec![image.clone()]);
+    let denied = app.scope("input-query-denied", vec![]).await.unwrap();
+    assert!(
+        query
+            .in_context(denied.context())
+            .read(receipt)
+            .await
+            .is_err()
+    );
+    denied.close().await.unwrap();
+
+    hold.release().await.unwrap();
     client.command(send(format!("{prefix}主线"))).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), entered.notified())
         .await
@@ -165,24 +228,47 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
             .unwrap();
         }
     }
+    let pending = *ids.last().unwrap();
+    assert!(matches!(
+        query.read(pending).await.unwrap(),
+        Err(Error::InvalidTransition(_))
+    ));
+    let latest_text = format!("{prefix}撤回前修改");
+    let latest_blocks = vec![
+        ContentBlock::Image {
+            image: image.clone(),
+        },
+        ContentBlock::Text {
+            text: format!("{prefix}附件"),
+        },
+    ];
+    client
+        .command(Command::UpdateInput {
+            agent,
+            id: pending,
+            text: latest_text.clone(),
+            blocks: latest_blocks.clone(),
+        })
+        .await
+        .unwrap();
     let last = client
         .command(Command::WithdrawInput { agent, id: None })
         .await
         .unwrap();
-    assert_eq!(last, *ids.last().unwrap());
+    assert_eq!(last, pending);
+    let draft = query.read(last).await.unwrap().unwrap();
+    assert_eq!(draft.agent, agent);
+    assert_eq!(draft.text, latest_text);
+    assert_eq!(draft.images, vec![image]);
+    scope.close().await.unwrap();
     let withdrawn = client.snapshot().await.unwrap();
     let withdrawn = withdrawn
         .interjections
         .iter()
         .find(|item| item.id == last)
         .unwrap();
-    assert_eq!(withdrawn.text, format!("{prefix}{}", count - 1));
-    assert_eq!(
-        withdrawn.blocks,
-        vec![ContentBlock::Text {
-            text: format!("{prefix}附件"),
-        }]
-    );
+    assert_eq!(withdrawn.text, latest_text);
+    assert_eq!(withdrawn.blocks, latest_blocks);
     assert!(
         client
             .command(Command::WithdrawInput {
@@ -203,7 +289,7 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
         .unwrap();
     let frozen = client.snapshot().await.unwrap();
     assert_eq!(frozen.interjections.len(), count);
-    assert_eq!(frozen.turns.len(), 1);
+    assert_eq!(frozen.turns.len(), 2);
     release.notify_one();
     let mut events = client.subscribe();
     let snapshot = tokio::time::timeout(Duration::from_secs(10), async {
@@ -229,7 +315,7 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     let mut expected = vec![format!("{prefix}主线"), format!("{prefix}修改")];
     expected.extend((1..count - 1).map(|index| format!("{prefix}{index}")));
     assert_eq!(users, expected);
-    let turn_count = 1;
+    let turn_count = 2;
     assert_eq!(snapshot.turns.len(), turn_count);
     if tool_boundary {
         let tool = snapshot
@@ -255,6 +341,10 @@ async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
     assert_eq!(recovered.turns.len(), turn_count);
+    assert_eq!(
+        recovered.turns[&queued].execution.state,
+        TaskState::Cancelled
+    );
     assert_eq!(
         recovered
             .interjections

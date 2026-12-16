@@ -1,5 +1,56 @@
 use super::*;
-use std::io::{BufRead, BufReader};
+use composition_compat::{Effect, ExportObject, Object};
+use std::{path::Path, time::Duration};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Default)]
+struct ProjectionGate {
+    entered: Rc<Notify>,
+    release: CancellationToken,
+}
+
+impl ProjectionGate {
+    async fn install(&self, app: &Application) {
+        let host = app.clone();
+        let gate = self.clone();
+        app.provide(components::context::contract(), move |owner, executor| {
+            let (host, gate) = (host.clone(), gate.clone());
+            Box::pin(async move {
+                let native =
+                    Rc::new(components::context::ContextService::new(host))
+                        .export(&executor, owner.clone())?;
+                Object::export(
+                    &executor,
+                    owner,
+                    components::context::contract(),
+                    move |context, method, args| {
+                        let (native, gate) = (native.clone(), gate.clone());
+                        Box::pin(async move {
+                            if matches!(
+                                method.as_str(),
+                                "project" | "project_window"
+                            ) {
+                                gate.entered.notify_one();
+                                gate.release.cancelled().await;
+                            }
+                            let result =
+                                native.invoke(&context, &method, args).await?;
+                            Ok(Effect::read(result))
+                        })
+                    },
+                )
+            })
+        })
+        .await
+        .unwrap();
+    }
+}
+
+async fn read_checkpoint(client: &Client, path: &Path) -> Snapshot {
+    client.durable_snapshot().await.expect("须确认检查点");
+    Journal::read_latest(path).expect("须从 SQLite 读取检查点")
+}
 
 #[tokio::test]
 async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
@@ -8,13 +59,24 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("original.jsonl");
             let (journal, snapshot) = Journal::open(&path).unwrap();
-            let model = ProbeModel::plain(false);
-            let client = start_client(
+            let app = Application::new();
+            app.start().await.unwrap();
+            let projection = ProjectionGate::default();
+            projection.install(&app).await;
+            let model = ProbeModel::plain(true);
+            let client = start_in_application(
+                app.clone(),
                 config(),
-                BTreeMap::from([("test".into(), model as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    model.clone() as Rc<dyn Model>,
+                )]),
+                Tools::in_application(app.clone()),
                 journal,
                 snapshot,
-            );
+            )
+            .unwrap()
+            .client;
             let from = add(&client, "sender", "test", root.path()).await;
             let to = add(&client, "receiver", "test", root.path()).await;
             client
@@ -25,23 +87,27 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                 .await
                 .unwrap();
             let id = send(&client, from, to, "recover-new-mail").await;
-            wait(&client, |snapshot| match mail(snapshot, id).delivery {
-                MailDelivery::Queued { execution } => {
-                    snapshot.scheduling.get(&execution)
-                        == Some(&SchedulingWait::Disabled)
-                }
-                _ => false,
-            })
-            .await;
-            let queued = client.durable_snapshot().await.unwrap();
-            let MailDelivery::Queued { execution } = mail(&queued, id).delivery
+            let waiting =
+                wait(&client, |snapshot| match mail(snapshot, id).delivery {
+                    MailDelivery::Queued { execution } => {
+                        snapshot.scheduling.get(&execution)
+                            == Some(&SchedulingWait::Disabled)
+                    }
+                    _ => false,
+                })
+                .await;
+            let MailDelivery::Queued { execution } =
+                mail(&waiting, id).delivery
             else {
                 panic!("新邮件须绑定队列执行项")
             };
+            let queued = read_checkpoint(&client, &path).await;
             assert_eq!(
-                queued.scheduling.get(&execution),
-                Some(&SchedulingWait::Disabled)
+                mail(&queued, id).delivery,
+                MailDelivery::Queued { execution }
             );
+            assert!(queued.runs.is_empty());
+
             client
                 .command(Command::SetAgentEnabled {
                     agent: to,
@@ -49,42 +115,44 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                 })
                 .await
                 .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                projection.entered.notified(),
+            )
+            .await
+            .expect("须进入请求准入前的上下文投影");
+            let preparing = read_checkpoint(&client, &path).await;
+            assert_eq!(
+                mail(&preparing, id).delivery,
+                MailDelivery::Queued { execution }
+            );
+            assert_eq!(preparing.runs.len(), 1);
+            let run = preparing.runs.values().next().unwrap();
+            assert_eq!((run.agent, run.task), (to, execution));
+            assert!(run.requests.is_empty(), "准备阶段尚未准入请求");
+            let run = run.id;
+            projection.release.cancel();
+
+            model.wait_entered().await;
+            let admitted = Journal::read_latest(&path)
+                .expect("调用模型前须已落盘交付准入");
+            assert_eq!(delivered(&admitted, id), Some((run, 0)));
+            assert_eq!(admitted.runs[&run].state, RunState::Generating);
+            assert_eq!(admitted.runs[&run].requests.len(), 1);
+            assert!(admitted.runs[&run].requests[0].finish.is_none());
+            assert!(admitted.runs[&run].text.is_empty());
+            model.release.notify_one();
             let completed = wait(&client, |s| done(s, to)).await;
-            let (run, _) = delivered(&completed, id).unwrap();
+            assert_eq!(delivered(&completed, id), Some((run, 0)));
+            assert_eq!(completed.runs[&run].state, RunState::Completed);
             client.shutdown().await.unwrap();
-            let records = BufReader::new(std::fs::File::open(&path).unwrap())
-                .lines()
-                .map(|line| {
-                    serde_json::from_str::<Snapshot>(&line.unwrap()).unwrap()
-                })
-                .collect::<Vec<_>>();
-            let preparing = records
-                .iter()
-                .find(|snapshot| {
-                    snapshot
-                        .runs
-                        .get(&run)
-                        .is_some_and(|run| run.requests.is_empty())
-                        && matches!(
-                            mail(snapshot, id).delivery,
-                            MailDelivery::Queued { .. }
-                        )
-                })
-                .expect("须有真实Run创建后、请求准入前的检查点")
-                .clone();
-            let admitted = records
-                .iter()
-                .find(|snapshot| {
-                    delivered(snapshot, id).is_some()
-                        && snapshot.runs[&run].state == RunState::Generating
-                })
-                .expect("交付准入须先于模型结果单独落盘")
-                .clone();
+            app.shutdown().await.unwrap();
             for (index, mut crash) in
                 [queued, preparing, admitted].into_iter().enumerate()
             {
-                let expected_runs = crash.runs.len() + usize::from(index < 2);
-                let delivered_before_restart = delivered(&crash, id).is_some();
+                let prior_delivery = delivered(&crash, id);
+                let expected_runs =
+                    crash.runs.len() + usize::from(prior_delivery.is_none());
                 let legacy = crash.next_id + 1;
                 crash.next_id = legacy;
                 crash.mail.push(
@@ -104,13 +172,14 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                     mail(&recovered, legacy).delivery,
                     MailDelivery::Historical
                 );
-                assert_eq!(
-                    matches!(
+                if let Some(delivery) = prior_delivery {
+                    assert_eq!(delivered(&recovered, id), Some(delivery));
+                } else {
+                    assert_eq!(
                         mail(&recovered, id).delivery,
                         MailDelivery::Pending
-                    ),
-                    !delivered_before_restart
-                );
+                    );
+                }
                 let model = ProbeModel::plain(false);
                 let resumed = start_client(
                     config(),
@@ -128,7 +197,7 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                     })
                     .await
                     .unwrap();
-                let snapshot = if delivered_before_restart {
+                let snapshot = if prior_delivery.is_some() {
                     resumed.durable_snapshot().await.unwrap()
                 } else {
                     wait(&resumed, |s| {
@@ -139,10 +208,13 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                     .await
                 };
                 assert_eq!(snapshot.runs.len(), expected_runs);
-                assert!(delivered(&snapshot, id).is_some());
+                let resumed_delivery = delivered(&snapshot, id).unwrap();
+                if let Some(delivery) = prior_delivery {
+                    assert_eq!(resumed_delivery, delivery);
+                }
                 assert_eq!(
                     model.requests.borrow().len(),
-                    usize::from(!delivered_before_restart)
+                    usize::from(prior_delivery.is_none())
                 );
                 assert_eq!(
                     mail(&snapshot, legacy).delivery,
@@ -150,6 +222,7 @@ async fn recovery_requeues_only_unadmitted_mail_and_never_old_records() {
                 );
                 resumed.shutdown().await.unwrap();
                 let (journal, recovered) = Journal::open(&restart).unwrap();
+                assert_eq!(delivered(&recovered, id), Some(resumed_delivery));
                 let probe = ProbeModel::plain(false);
                 let again = start_client(
                     config(),

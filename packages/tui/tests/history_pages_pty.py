@@ -307,6 +307,23 @@ def exercise(binary, directory, configuration):
             ),
             "tool card shows its name, input and readable result",
         )
+        # Select the historical card before verifying its source-bound detail.
+        header = next(
+            row
+            for row, line in enumerate(visible().splitlines(), 1)
+            if "TOOL fs.list" in line
+        )
+        send(f"\x1b[<0;60;{header}M\x1b[<0;60;{header}m")
+        send("\x1b[15~")
+        until(
+            lambda: "工具详情 · fs.list" in visible() and '"entries": [' in visible(),
+            "F5 opens the selected historical tool record",
+        )
+        # The raw section follows the preview below the float's first viewport.
+        send("\x1b[<65;60;12M" * 3)
+        until(lambda: "完整原始记录" in visible(), "raw record below preview")
+        send("\x1b")
+        until(lambda: "工具详情 · fs.list" not in visible(), "detail closed")
         count = len(pages())
         send("\x1b[H")
         until(

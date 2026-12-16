@@ -51,6 +51,12 @@ Magumu 在启动时读取并冻结一次配置快照，运行期间保持该快�
 - *显式 =null= 受限*：=null= 仅允许用于明确支持可空的字段（例如 =max_steps: null= 表示无限步数，=compression_timeout_ms: null= 表示无限等待），不可用于表示“继承”或“删除”。
 - *合并规则*：分层合并时，*对象递归合并，数组整体替换*。例如项目级配置若声明了 =roles= 数组，会完整替换用户级的 =roles= 列表（而空数组 =roles: []= 会因违反“至少包含一个角色”的约束被拒绝）。
 
+** 按 Agent 选择自动压缩
+
+将 ="automatic_compression": {"Reviewer": false}= 加到配置文件根部，
+重启后名为 =Reviewer= 的 Agent 只使用手动压缩。未列出的名称默认启用
+自动压缩；所有 Agent 仍遵守模型输入预算。
+
 ** 常用 CLI 启动参数与子命令全览
 :PROPERTIES:
 :CUSTOM_ID: 常用-cli-启动参数与子命令全览

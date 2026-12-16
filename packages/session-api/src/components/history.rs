@@ -5,7 +5,7 @@ use composition_compat::{Contract, ExportObject, component_interface};
 use std::{future::Future, rc::Rc};
 
 /// 由宿主显式授予的只读历史接口。
-pub const INTERFACE: &str = "agent.history_storage/v3";
+pub const INTERFACE: &str = "agent.history_storage/v4";
 
 /// 返回只读历史的唯一公共合同。
 pub fn contract() -> Contract {
@@ -55,6 +55,13 @@ pub trait HistoryServiceBackend {
         budget: PageBudget,
     ) -> LocalFuture<composition_compat::Result<HistoryResult<ContentPage>>>;
 
+    /// 读取冻结视图内序列化 Message 的字节数。
+    fn message_size(
+        &self,
+        view: FrozenView,
+        message: u64,
+    ) -> LocalFuture<composition_compat::Result<HistoryResult<u64>>>;
+
     /// 读取冻结水位下的来源版本。
     fn version(
         &self,
@@ -78,7 +85,7 @@ impl HistoryService {
 #[component_interface(
     namespace = "agent",
     name = "history_storage",
-    version = 3
+    version = 4
 )]
 impl HistoryService {
     /// anchor排他；None定位首部或尾部，返回条目保持原文顺序。
@@ -134,6 +141,15 @@ impl HistoryService {
         self.backend
             .read_content_before(view, message, before_chunk, budget)
             .await
+    }
+
+    /// 读取冻结视图内序列化 Message 的字节数。
+    pub async fn message_size(
+        &self,
+        view: FrozenView,
+        message: u64,
+    ) -> composition_compat::Result<HistoryResult<u64>> {
+        self.backend.message_size(view, message).await
     }
 
     /// 取得冻结水位下的来源版本或删除状态。
@@ -223,6 +239,18 @@ impl Client {
             client
                 .read_content_before(view, message, before_chunk, budget)
                 .await
+        })
+        .await
+    }
+
+    /// 通过受管存储查询序列化 Message 的字节数。
+    pub async fn message_size(
+        &self,
+        view: FrozenView,
+        message: u64,
+    ) -> Result<HistoryResult<u64>> {
+        self.query(move |client| async move {
+            client.message_size(view, message).await
         })
         .await
     }

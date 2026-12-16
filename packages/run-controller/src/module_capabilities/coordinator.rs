@@ -1,13 +1,15 @@
 //! 可信 ACP provider 的协调器能力；保持原 Actor、权限和 Journal 权威。
 use crate::coordinator::ActorClient as Client;
-use crate::{Command, Id, Result, Snapshot};
+use crate::{Command, Error, Id, Result, Snapshot};
 use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
 use futures_util::future::LocalBoxFuture;
-use magumu_session_api::module_capabilities::coordinator::CoordinatorBackend;
 pub use magumu_session_api::module_capabilities::coordinator::{
     Coordinator, CoordinatorClient, CoordinatorSession,
     CoordinatorSessionClient,
+};
+use magumu_session_api::module_capabilities::coordinator::{
+    CoordinatorBackend, PromptRun, PromptTurn,
 };
 use std::rc::Rc;
 
@@ -47,19 +49,6 @@ impl CoordinatorBackend for RuntimeCoordinator {
         Box::pin(self.command(command))
     }
 
-    fn snapshot(
-        &self,
-        after: Option<u64>,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
-        Box::pin(self.snapshot(after))
-    }
-
-    fn durable(
-        &self,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
-        Box::pin(self.durable())
-    }
-
     fn cancel_current(
         &self,
         agent: Id,
@@ -80,41 +69,45 @@ impl RuntimeCoordinator {
     ) -> composition_compat::Result<Result<Id>> {
         Ok(self.client.command(command).await)
     }
-    /// 查询或等待指定 sequence 之后的真实快照；父关闭时退出等待。
-    pub(super) async fn snapshot(
+    pub(super) async fn prompt_turn(
         &self,
+        agent: Id,
+        turn: Id,
         after: Option<u64>,
-    ) -> composition_compat::Result<Result<Snapshot>> {
+    ) -> Result<Option<PromptTurn>> {
+        self.client.acp_prompt_turn(agent, turn, after).await
+    }
+
+    pub(super) async fn agent_busy(&self, agent: Id) -> Result<bool> {
+        Ok(self.client.acp_agent_busy(agent).await?.unwrap_or(false))
+    }
+
+    /// 等待指定 Agent 排空；父关闭时退出等待。
+    pub(super) async fn wait_idle(&self, agent: Id) -> Result<()> {
         let mut events = self.client.subscribe();
         let application = self.client.application();
         let cancellation = application.cancellation();
         loop {
-            let snapshot = match self.client.snapshot().await {
-                Ok(snapshot) => snapshot,
-                Err(error) => return Ok(Err(error)),
-            };
-            if after.is_none_or(|sequence| snapshot.sequence > sequence) {
-                return Ok(Ok(snapshot));
+            if !self.agent_busy(agent).await? {
+                return Ok(());
             }
             tokio::select! {
                 _ = cancellation.cancelled() => {
-                    return Ok(Err(crate::Error::Cancelled));
+                    return Err(Error::Cancelled);
                 },
                 event = events.recv() => {
                     if matches!(event,
                         Err(tokio::sync::broadcast::error::RecvError::Closed))
                     {
-                        return Ok(Err(crate::Error::Interrupted));
+                        return Err(Error::Interrupted);
                     }
                 },
             }
         }
     }
     /// 等待原 Journal 的持久化确认，不创建旁路快照。
-    pub(super) async fn durable(
-        &self,
-    ) -> composition_compat::Result<Result<Snapshot>> {
-        Ok(self.client.durable_snapshot().await)
+    pub(super) async fn durable(&self) -> Result<()> {
+        self.client.acp_durable_barrier().await
     }
     /// 取消原 Agent 的当前 Run；已确认 idle 时视为幂等完成。
     pub(super) async fn cancel_current(
@@ -126,18 +119,11 @@ impl RuntimeCoordinator {
         Ok(match result {
             Ok(_) => Ok(()),
             Err(crate::Error::InvalidTransition(_)) => {
-                match self.client.snapshot().await {
-                    Ok(snapshot)
-                        if snapshot
-                            .agents
-                            .get(&agent)
-                            .is_some_and(|agent| agent.current.is_none()) =>
-                    {
-                        Ok(())
+                match self.client.acp_agent_busy(agent).await {
+                    Ok(Some(false)) => Ok(()),
+                    Ok(_) => {
+                        Err(Error::InvalidTransition("ACP取消状态冲突".into()))
                     }
-                    Ok(_) => Err(crate::Error::InvalidTransition(
-                        "ACP取消状态冲突".into(),
-                    )),
                     Err(error) => Err(error),
                 }
             }
@@ -154,6 +140,57 @@ impl RuntimeCoordinator {
     }
     pub(super) fn new(client: Client) -> Self {
         Self { client }
+    }
+}
+
+pub(crate) fn project_prompt_turn(
+    snapshot: &Snapshot,
+    agent: Id,
+    turn: Id,
+    after: Option<u64>,
+) -> Result<Option<PromptTurn>> {
+    let turn = snapshot
+        .turns
+        .get(&turn)
+        .ok_or_else(|| Error::Unknown("ACP conversation turn".into()))?;
+    if turn.execution.assigned != Some(agent) {
+        return Err(Error::PermissionDenied("ACP conversation turn".into()));
+    }
+    if after.is_some_and(|after| snapshot.sequence <= after) {
+        return Ok(None);
+    }
+    let run = turn
+        .execution
+        .attempts
+        .last()
+        .and_then(|id| snapshot.runs.get(id));
+    Ok(Some(PromptTurn {
+        sequence: snapshot.sequence,
+        state: turn.execution.state.clone(),
+        run: run.map(|run| project_prompt_run(snapshot, run)),
+    }))
+}
+
+fn project_prompt_run(snapshot: &Snapshot, run: &crate::Run) -> PromptRun {
+    PromptRun {
+        text: run.text.clone(),
+        tools: snapshot
+            .tools
+            .iter()
+            .filter(|tool| tool.run == run.id)
+            .cloned()
+            .collect(),
+        pending: snapshot
+            .interactions
+            .range(run.id..)
+            .map(|(_, interaction)| interaction)
+            .filter(|interaction| {
+                interaction.run == run.id
+                    && !interaction.expired
+                    && interaction.answer.is_none()
+            })
+            .cloned()
+            .collect(),
     }
 }
 

@@ -1,6 +1,6 @@
 //! Session、Run、恢复及物化字段各自拥有独立磁盘行。
-use super::super::store::{Reader, Writer};
-use crate::{Result, Run, Session};
+use super::super::store::{Reader, SESSION_MESSAGES, Writer};
+use crate::{Id, Result, Run, Session};
 use magumu_session_api::{ContextMaterialization, RecoveryState};
 
 macro_rules! run_scalars {
@@ -72,6 +72,7 @@ pub(super) fn write_session(
     writer: &mut Writer<'_>,
     owner: &str,
     session: &Session,
+    message_base: Option<usize>,
 ) -> Result<()> {
     writer.put("session", owner, "context_tokens", &session.context_tokens)?;
     writer.put(
@@ -80,7 +81,16 @@ pub(super) fn write_session(
         "context_revision",
         &session.context_revision,
     )?;
-    writer.list("session.messages", owner, &session.messages)?;
+    match message_base {
+        Some(base) => {
+            writer.append_message_tail(owner, base, &session.messages)?
+        }
+        None => writer.write_messages(
+            owner,
+            0..session.messages.len(),
+            &session.messages,
+        )?,
+    }
     writer.list("session.summaries", owner, &session.summaries)?;
     let recovery = &session.recovery;
     macro_rules! field {
@@ -117,6 +127,14 @@ pub(super) fn read_session(
     reader: &Reader<'_>,
     owner: &str,
 ) -> Result<Session> {
+    read_session_with_id(reader, owner, reader.value("sessions", "", owner)?)
+}
+
+pub(super) fn read_session_with_id(
+    reader: &Reader<'_>,
+    owner: &str,
+    id: Id,
+) -> Result<Session> {
     let mut recovery = RecoveryState::default();
     macro_rules! field {
         (scalar, $name:ident) => {
@@ -133,10 +151,10 @@ pub(super) fn read_session(
         recovery.materialized = Some(read_materialized(reader, owner)?);
     }
     Ok(Session {
-        id: reader.value("sessions", "", owner)?,
+        id,
         context_tokens: reader.value("session", owner, "context_tokens")?,
         context_revision: reader.value("session", owner, "context_revision")?,
-        messages: reader.list("session.messages", owner)?,
+        messages: reader.list(SESSION_MESSAGES, owner)?,
         summaries: reader.list("session.summaries", owner)?,
         recovery,
     })

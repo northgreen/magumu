@@ -180,15 +180,31 @@ impl Model for AllTools {
         Box::pin(async move {
             if first {
                 for spec in request.tools {
-                    let arguments = sample(&spec.input);
-                    events
-                        .send(ModelEvent::Call(ToolCall {
-                            id: spec.name.clone(),
-                            name: spec.name,
-                            arguments,
-                        }))
-                        .await
-                        .map_err(|_| Error::Cancelled)?;
+                    let calls = match spec.name.as_str() {
+                        "send" => spec.input["oneOf"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|branch| {
+                                let arguments = sample(branch);
+                                let kind = arguments["target"]["kind"]
+                                    .as_str()
+                                    .unwrap();
+                                (format!("send:{kind}"), arguments)
+                            })
+                            .collect(),
+                        _ => vec![(spec.name.clone(), sample(&spec.input))],
+                    };
+                    for (id, arguments) in calls {
+                        events
+                            .send(ModelEvent::Call(ToolCall {
+                                id,
+                                name: spec.name.clone(),
+                                arguments,
+                            }))
+                            .await
+                            .map_err(|_| Error::Cancelled)?;
+                    }
                 }
             } else {
                 events
@@ -303,8 +319,15 @@ async fn every_turn_available_entry_is_reviewed_even_with_yolo() {
                         .any(|a| a.tool == name && a.decision == "deny"),
                     "audit {name}"
                 );
+                let projected_id = match name.as_str() {
+                    "agent.ask" => Some("send:User"),
+                    "agent.send" => Some("send:Agent"),
+                    "group.send" => Some("send:Group"),
+                    _ => None,
+                };
                 assert!(
-                    snapshot.tools.iter().any(|t| t.name == name
+                    snapshot.tools.iter().any(|t| (t.name == name
+                        || projected_id == Some(t.id.as_str()))
                         && matches!(
                             &t.error,
                             Some(Error::PermissionRejected(PermissionDenied {

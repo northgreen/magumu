@@ -209,8 +209,8 @@ where
     let bridge = components::AgentBridge::mount_local(&ui).await?;
     startup_stage("bridge", started);
     let mut events = bridge.subscribe();
-    // 订阅后获取首屏快照，覆盖初始化期间已确认的更新。
-    let snapshot = bridge.snapshot().await?;
+    // 订阅后读取与常规刷新相同的展示视图，覆盖初始化期间已确认的更新。
+    let snapshot = bridge.refresh().await?;
     ui.apply_prepared_snapshot(snapshot).await?;
     startup_stage("snapshot", started);
     let terminal = match terminal {
@@ -268,9 +268,11 @@ where
                 .iter()
                 .map(|(agent, buffers)| (*agent, buffers.editor))
                 .collect::<std::collections::BTreeMap<_, _>>();
-            let (reply, snapshot) =
-                resolve_command_reply(reply, || reply_bridge.snapshot()).await;
-            if resolved.send((reply, snapshot, targets)).await.is_err() {
+            let (reply, draft) = resolve_command_reply(reply, |id| {
+                reply_bridge.withdrawn_draft(id)
+            })
+            .await;
+            if resolved.send((reply, draft, targets)).await.is_err() {
                 break;
             }
         }
@@ -450,16 +452,16 @@ where
                             _ => {},
                         }
                     },
-                    Some((result, snapshot, targets)) = resolutions.recv() => {
+                    Some((result, draft, targets)) = resolutions.recv() => {
         let (level, notice) = match result {
                             Ok((id, withdrawn)) => {
                                 if withdrawn {
-                                    let snapshot = snapshot.ok_or_else(|| {
-                                        Error::Protocol("撤回快照缺失".into())
+                                    let draft = draft.ok_or_else(|| {
+                                        Error::Protocol("撤回草稿缺失".into())
                                     })??;
                                     input_queue::restore_checked(
                                         &mut ui.state().borrow_mut(),
-                                        &snapshot, id, &targets,
+                                        draft, &targets,
                                     )?;
                                 }
         confirmation_notice(id)
@@ -547,7 +549,7 @@ where
                                 let display = display.clone();
                                 syncing.spawn_local(async move {
                                     let result = async {
-                                        let snapshot = bridge.snapshot().await?;
+                                        let snapshot = bridge.refresh().await?;
                                         ui.apply_snapshot_when_ready(
                                             snapshot, display.lock(),
                                         ).await?;
@@ -702,19 +704,18 @@ fn confirmation_notice(
 
 async fn resolve_command_reply<F, Fut>(
     reply: Result<(magumu_session_api::Id, bool)>,
-    snapshot: F,
+    read_draft: F,
 ) -> (
     Result<(magumu_session_api::Id, bool)>,
-    Option<Result<magumu_session_api::Snapshot>>,
+    Option<Result<input_queue::WithdrawnDraft>>,
 )
 where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<magumu_session_api::Snapshot>>,
+    F: FnOnce(magumu_session_api::Id) -> Fut,
+    Fut: std::future::Future<Output = Result<input_queue::WithdrawnDraft>>,
 {
-    let restored = if matches!(&reply, Ok((_, true))) {
-        Some(snapshot().await)
-    } else {
-        None
+    let restored = match &reply {
+        Ok((id, true)) => Some(read_draft(*id).await),
+        _ => None,
     };
     (reply, restored)
 }
@@ -788,10 +789,11 @@ mod tests {
             let (release, blocked) = tokio::sync::oneshot::channel();
             let (started, observing) = tokio::sync::oneshot::channel();
             let mut resolving = tokio::task::JoinSet::new();
-            resolving.spawn_local(resolve_command_reply(Ok((42, true)), || async {
+            resolving.spawn_local(resolve_command_reply(Ok((42, true)), |id| async move {
+                assert_eq!(id, 42);
                 started.send(()).unwrap();
                 blocked.await.unwrap();
-                Ok(magumu_session_api::Snapshot::default())
+                Err(Error::Cancelled)
             }));
             observing.await.unwrap();
             let mut initial = magumu_session_api::Snapshot::default();
@@ -832,9 +834,9 @@ mod tests {
                 }
             }
             release.send(()).unwrap();
-            let (reply, snapshot) = resolving.join_next().await.unwrap().unwrap();
+            let (reply, draft) = resolving.join_next().await.unwrap().unwrap();
             assert_eq!(reply.unwrap(), (42, true));
-            snapshot.unwrap().unwrap();
+            assert!(matches!(draft, Some(Err(Error::Cancelled))));
         }).await;
     }
     #[test]

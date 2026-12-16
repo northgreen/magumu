@@ -17,13 +17,24 @@ async fn usage_attribution_preserves_frozen_request_and_layout() {
             run: Some(11),
             draft: None,
         },
-    );
+    )
+    .unwrap();
     let original = serde_json::to_value(&prepared.request).unwrap();
+    // Archived content is unrelated to usage of the actual model request.
+    let archive = "x".repeat(3 * 1024 * 1024);
+    prepared
+        .session
+        .as_mut()
+        .unwrap()
+        .messages
+        .push(Message::text("assistant", archive));
     let pool = ComputePool::new(1, 2, 2, 2 * 1024 * 1024).unwrap();
     let returned = attribute_usage(pool.clone(), prepared, 37, false, None, 11)
         .await
         .unwrap();
     assert_eq!(serde_json::to_value(&returned.request).unwrap(), original);
+    let archived = returned.full_session().unwrap().messages.last().unwrap();
+    assert_eq!(archived.content.len(), 3 * 1024 * 1024);
     assert_eq!(
         serde_json::to_value(&returned.context_usage).unwrap(),
         serde_json::to_value(Some(expected)).unwrap(),
@@ -82,6 +93,7 @@ fn fixture() -> Prepared {
             context_revision: 17,
         }),
         window: None,
+        cold_fold: None,
         frozen: None,
         builder: ContextBuilder {
             limit: 8192,

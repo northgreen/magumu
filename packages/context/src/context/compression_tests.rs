@@ -350,3 +350,74 @@ proptest! {
             Err(RecoveryError::InvalidSummary)));
     }
 }
+
+#[test]
+fn compression_plan_freezes_interruption_at_exclusive_boundary() {
+    let state = session(vec![
+        call(17, &["pending"]),
+        Message::text("user", "closes pending call"),
+        Message::text("assistant", "two"),
+        Message::text("user", "three"),
+        Message::text("assistant", "four"),
+    ]);
+
+    // The first retained message can prove closure without being readable
+    // through the summary's authorized range.
+    let plan = compression_range_with_boundary(&state, |ordinal| ordinal == 0)
+        .unwrap();
+    assert_eq!(plan, (0..1, true));
+    assert_eq!(
+        compression_range_with_boundary(&state, |_| false).unwrap(),
+        (1..1, false)
+    );
+}
+
+#[test]
+fn staged_summary_matches_published_history_without_replacing_originals() {
+    let mut original = session(vec![
+        Message::text("user", "retain this request"),
+        call(17, &["interrupted"]),
+        Message::text("assistant", "latest reply"),
+    ]);
+    synchronize(&mut original).unwrap();
+    let summary = Summary {
+        start: 0,
+        end: 2,
+        source_digest: digest(&original.messages[..2]),
+        text: "summary".into(),
+        generator: "test".into(),
+        active: true,
+    };
+    let publication =
+        crate::SummaryPublication::stage(&original, summary.clone()).unwrap();
+    let system = crate::PromptInstructions::interactive("system");
+    let model = Summarizer::default();
+    let budget = crate::ContextBuilder {
+        limit: 12000,
+        output_reserve: 2000,
+        margin: 0,
+    };
+    let staged = publication
+        .project(&original, &system, "", &[])
+        .unwrap()
+        .build(&budget, &[], &model)
+        .unwrap();
+    let mut reference = original.clone();
+    publish(&mut reference, &summary).unwrap();
+    reference.summaries.push(summary);
+    let (messages, tokens, indices) = builder()
+        .build_indexed(&reference, &system.assemble(), "", &[], &model)
+        .unwrap();
+    assert_eq!(
+        (staged.messages, staged.tokens, staged.source_indices),
+        (messages, tokens, indices)
+    );
+
+    let bodies = original.messages.as_ptr();
+    publication.apply(&mut original).unwrap();
+    assert_eq!(bodies, original.messages.as_ptr());
+    assert_eq!(
+        serde_json::to_value(original).unwrap(),
+        serde_json::to_value(reference).unwrap()
+    );
+}

@@ -3,7 +3,7 @@ use composition_compat::{
     ComponentValue, ExportObject, GuestContext, Result, component_interface,
 };
 use composition_host::{Application, authority::Authority};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use tokio::sync::{Notify, watch};
 
 #[derive(Clone, Debug, PartialEq, ComponentValue)]
@@ -133,11 +133,12 @@ struct GatedJournal {
     app: Application,
     gate: Rc<Gate>,
 }
-#[component_interface(namespace = "agent", name = "journal", version = 2)]
+#[component_interface(namespace = "agent", name = "journal", version = 3)]
 impl GatedJournal {
     pub async fn append(
         &self,
         snapshot: magumu_run_controller::Snapshot,
+        message_bases: Option<BTreeMap<String, usize>>,
     ) -> Result<magumu_run_controller::Result<()>> {
         self.gate.before_append(snapshot.sequence).await;
         // 真实文件与独占锁仍归生产storage；门只控制进入写入的时刻。
@@ -145,19 +146,19 @@ impl GatedJournal {
             .app
             .scope_root(
                 "gated-journal-storage",
-                vec!["agent.journal_storage/v2".into()],
+                vec!["agent.journal_storage/v3".into()],
             )
             .await?;
         let identity = composition_compat::InterfaceId {
             namespace: "agent".into(),
             name: "journal_storage".into(),
-            major: 2,
+            major: 3,
         };
         let object = scope.require(&identity.key()).await?;
         let client =
             GatedJournalClient::new_at(object, scope.context(), identity)?;
         let sequence = snapshot.sequence;
-        let result = client.append(snapshot).await;
+        let result = client.append(snapshot, message_bases).await;
         let cleanup = scope.close().await;
         let result = result?;
         cleanup?;

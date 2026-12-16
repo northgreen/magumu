@@ -269,6 +269,8 @@ async fn check_migration() {
         app.interfaces().describe("ui.desktop/v4").unwrap(),
         app.interfaces().describe("ui.desktop_control/v3").unwrap(),
         app.interfaces().describe("ui.image_import/v1").unwrap(),
+        app.interfaces().describe("ui.group_control/v1").unwrap(),
+        app.interfaces().describe("ui.notify/v1").unwrap(),
     ];
     std::fs::write(
         &desktop_path,

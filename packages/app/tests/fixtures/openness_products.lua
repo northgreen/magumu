@@ -2,7 +2,7 @@
 return function(ctx)
     local audit = ctx:require('test.openness_audit/v1')
     local original = ctx:require('test.context_baseline/v3')
-    local contract = ctx:describe('agent.context/v7')
+    local contract = ctx:describe('agent.context/v8')
     local context_handlers = {}
     for method, _ in pairs(contract.methods) do
         local selected = method

@@ -1,12 +1,12 @@
-//! 撤回确认前保持草稿，确认后恢复所属 Buffer 的正文和图片。
+//! 将已确认的撤回草稿恢复到原输入 Buffer。
 use super::*;
-use magumu_session_api::{Agent, Command, ImageRef, Interjection};
+use magumu_session_api::{Agent, Command, ImageRef};
 use proptest::prelude::*;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4))]
     #[test]
-    fn actor_confirmation_restores_text_and_image_to_original_buffer(
+    fn withdrawn_draft_restores_text_and_image_to_original_buffer(
         body in "[a-z一-龥]{1,24}", draft in "[a-z一-龥]{1,24}",
         digest in "[a-f0-9]{64}",
     ) {
@@ -43,32 +43,29 @@ fn restore_scenario(body: String, draft: String, digest: String) {
             },
         );
     }
-    snapshot.interjections.push(Interjection {
-        id: 20,
-        agent: 1,
-        session: 11,
-        run: Some(30),
-        delivered: false,
-        withdrawn: false,
-        text: body.clone(),
-        blocks: vec![ContentBlock::Image {
-            image: image.clone(),
-        }],
-    });
     let mut ui = Ui::new(Snapshot::default());
-    ui.update(snapshot.clone());
+    ui.update(snapshot);
     let original = ui.agent_buffers[&1].editor;
     let other = ui.agent_buffers[&2].editor;
     ui.replace_editor_text(original, draft.clone()).unwrap();
     ui.replace_editor_text(other, "另一主体草稿".into())
         .unwrap();
-    assert!(restore(&mut ui, &snapshot, 20).is_err());
     assert!(matches!(
         ui.command("/withdraw 20".into()).unwrap(),
         Some(Command::WithdrawInput { id: Some(20), .. })
     ));
-    snapshot.interjections[0].withdrawn = true;
-    restore(&mut ui, &snapshot, 20).unwrap();
+    let withdrawn = WithdrawnDraft {
+        agent: 1,
+        text: body.clone(),
+        images: vec![image.clone()],
+    };
+    let stale_targets = [(1, other)].into_iter().collect();
+    assert!(matches!(
+        restore_checked(&mut ui, withdrawn.clone(), &stale_targets),
+        Err(Error::InvalidTransition(_))
+    ));
+    let targets = [(1, original), (2, other)].into_iter().collect();
+    restore_checked(&mut ui, withdrawn, &targets).unwrap();
     let restored = ui
         .desktop
         .buffer(original)

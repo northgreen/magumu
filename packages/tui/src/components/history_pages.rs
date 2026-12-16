@@ -1,5 +1,6 @@
 //! 原 UI owner 下的会话来源分页和后台读取生命周期。
 mod authorized;
+pub(crate) mod detail;
 mod loading;
 mod navigation;
 mod projection;
@@ -8,7 +9,8 @@ mod window;
 
 pub(crate) use navigation::{action, layout_ready, page, projected, scroll};
 pub(crate) use projection::{
-    View, archived, at_tail, build, managed_agent, markdown_sources,
+    DisplaySource, View, archived, at_tail, build, managed_agent,
+    markdown_sources,
 };
 
 use crate::framework::{BufferId, WindowId};
@@ -64,6 +66,8 @@ impl Edges {
 struct Visible {
     slices: Vec<SliceId>,
     edges: Edges,
+    tools: BTreeMap<u64, Rc<tool::Presentation>>,
+    tool_revision: Option<u64>,
 }
 
 #[derive(Default)]
@@ -134,6 +138,7 @@ impl Drop for Controller {
 #[derive(Default)]
 pub(crate) struct Directory {
     entries: BTreeMap<BufferId, Controller>,
+    details: BTreeMap<BufferId, detail::Entry>,
     retiring: Vec<JoinHandle<()>>,
     epoch: u64,
 }
@@ -301,6 +306,14 @@ pub(crate) fn reconcile(ui: &mut Ui) {
         }
         invalidate(ui, buffer, true);
     }
+    detail::reconcile(ui);
+}
+
+pub(crate) fn uses_paged_projection(ui: &Ui, buffer: BufferId) -> bool {
+    ui.history_pages
+        .entries
+        .get(&buffer)
+        .is_some_and(|controller| !controller.memory)
 }
 
 /// 准备期间保留旧正文，等待完成通知再重新投影当前 Buffer。

@@ -16,7 +16,10 @@ mod components;
 mod headless;
 mod logging;
 mod presentation;
+mod product_entry;
 mod project_trust;
+#[cfg(test)]
+mod startup_roster_tests;
 mod startup_timing;
 mod ui_runtime;
 use magumu_tui::project_trust::Decision;
@@ -591,7 +594,6 @@ struct Running {
     runtime: ActorClient,
     client: Client,
     background: magumu_run_controller::knowledge::KnowledgeBackground,
-    snapshot: Snapshot,
     manager: Rc<components::Manager>,
     theme: magumu_tui::configuration::theme::ThemeConfig,
     images: magumu_tui::configuration::ImageSettings,
@@ -949,8 +951,7 @@ async fn install_tooling(
 
 /// Journal、工具注册与 LSP/MCP 的启动结果
 struct AgentServices {
-    journal: Journal,
-    snapshot: Snapshot,
+    journal: JournalStartup,
     tool_registrations: Vec<Registration>,
     mcp_available: bool,
 }
@@ -979,10 +980,16 @@ async fn open_agent_services(
         journal_path =
             Some(startup.directories.state.join(format!("{hash:016x}.jsonl")));
     }
-    let (journal, snapshot) = if let Some(path) = journal_path {
-        Journal::open(&path)?
+    let journal = if let Some(path) = journal_path {
+        tokio::task::spawn_blocking(move || {
+            JournalStartup::open_referenced(&path)
+        })
+        .await
+        .map_err(|error| {
+            Error::Io(format!("Journal 恢复任务失败：{error}"))
+        })??
     } else {
-        (Journal::memory(), Snapshot::default())
+        JournalStartup::memory()
     };
     let tool_registrations = tools.builtins()?;
     if startup.trust_project {
@@ -1026,7 +1033,6 @@ async fn open_agent_services(
     }
     Ok(AgentServices {
         journal,
-        snapshot,
         tool_registrations,
         mcp_available,
     })
@@ -1089,13 +1095,12 @@ async fn start_agent_runtime(
     )?;
     let background_config = config.knowledge_settings();
     let (StartedSession { runtime, client }, startup_hold) =
-        start_for_initialization(
+        start_recovered_for_initialization(
             application.clone(),
             config.agent,
             models,
             tools,
             services.journal,
-            services.snapshot,
             Some(knowledge.clone()),
         )?;
     // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
@@ -1107,7 +1112,7 @@ async fn start_agent_runtime(
             cli.workspace.clone(),
         )
         .await?;
-    let mut snapshot = client.snapshot().await?;
+    let roster = runtime.startup_roster().await?;
     let acp_module = if cli.acp_stdio || !external_configurations.is_empty() {
         Some(magumu::acp_module::official()?)
     } else {
@@ -1139,22 +1144,15 @@ async fn start_agent_runtime(
                 .collect(),
         )
         .await?;
-    snapshot = recover_agent_models(&client, snapshot).await?;
-    let (snapshot, launch_agent) = create_agents(
-        &client,
-        cli,
-        &default_role,
-        &default_workspace,
-        snapshot,
-    )
-    .await?;
+    recover_agent_models(&client, roster).await?;
+    let launch_agent =
+        create_agents(&runtime, cli, &default_role, &default_workspace).await?;
     startup_hold.release().await?;
     startup.timings.record("agents.ready");
     Ok(Running {
         runtime,
         client,
         background,
-        snapshot,
         manager,
         theme,
         images,
@@ -1179,16 +1177,16 @@ async fn start_agent_runtime(
 /// 候选模型全部发布后再解析恢复身份，准备中的组件不会被判成缺失
 async fn recover_agent_models(
     client: &Client,
-    snapshot: Snapshot,
-) -> Result<Snapshot> {
-    for agent in snapshot.agents.values() {
-        if agent.backend.is_some() {
+    roster: StartupRoster,
+) -> Result<()> {
+    for agent in roster.agents {
+        if agent.has_backend {
             continue;
         }
         match client
             .command(Command::ChangeModel {
                 agent: agent.id,
-                model: agent.model.clone(),
+                model: agent.model,
             })
             .await
         {
@@ -1196,21 +1194,21 @@ async fn recover_agent_models(
             Err(error) => return Err(error),
         }
     }
-    client.snapshot().await
+    Ok(())
 }
 
 /// 创建显式外部 Agent，必要时补建默认 Builder Agent
 async fn create_agents(
-    client: &Client,
+    runtime: &ActorClient,
     cli: &Cli,
     default_role: &str,
     default_workspace: &std::path::Path,
-    mut snapshot: Snapshot,
-) -> Result<(Snapshot, Option<Id>)> {
+) -> Result<Option<Id>> {
+    let mut roster = runtime.startup_roster().await?;
     let mut launch_agent = None;
     if let Some(backend) = &cli.external_agent {
         launch_agent = Some(
-            client
+            runtime
                 .command(Command::CreateExternalAgent {
                     name: "ACP".into(),
                     role: default_role.to_owned(),
@@ -1219,14 +1217,12 @@ async fn create_agents(
                 })
                 .await?,
         );
-        snapshot = client.snapshot().await?;
+        roster = runtime.startup_roster().await?;
     }
-    if snapshot.agents.is_empty()
-        && snapshot.retired_agents.is_empty()
-        && !cli.acp_stdio
+    if roster.agents.is_empty() && !roster.has_retired_agents && !cli.acp_stdio
     {
         let model = cli.requested_model.clone().unwrap_or_default();
-        client
+        runtime
             .command(Command::CreateAgent {
                 name: "Builder".into(),
                 role: default_role.to_owned(),
@@ -1234,9 +1230,9 @@ async fn create_agents(
                 workspace: cli.workspace.clone(),
             })
             .await?;
-        snapshot = client.snapshot().await?;
+        roster = runtime.startup_roster().await?;
     }
-    Ok((snapshot, launch_agent))
+    Ok(launch_agent.or_else(|| roster.agents.first().map(|agent| agent.id)))
 }
 
 /// TUI 装配所需的组件、来源与展示设置
@@ -1292,7 +1288,6 @@ async fn run_frontend(
         runtime,
         client,
         background,
-        snapshot,
         manager,
         theme,
         images,
@@ -1325,16 +1320,12 @@ async fn run_frontend(
             )
             .await
         }
-        Frontend::Headless => {
-            let agent =
-                launch_agent.or_else(|| snapshot.agents.keys().next().copied());
-            match agent {
-                Some(agent) => {
-                    headless::run(application, agent, cli.prompt.clone()).await
-                }
-                None => Err(Error::Unknown("agent".into())),
+        Frontend::Headless => match launch_agent {
+            Some(agent) => {
+                headless::run(application, agent, cli.prompt.clone()).await
             }
-        }
+            None => Err(Error::Unknown("agent".into())),
+        },
         Frontend::Tui => {
             let setup = TuiSetup {
                 manager,
@@ -1369,25 +1360,32 @@ async fn run_acp(
     let module = module.ok_or_else(|| {
         Error::Configuration("ACP官方模块尚未由宿主登记".into())
     })?;
-    let entry = magumu_acp::component::install(application, runtime, module)
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
-    startup_timing::record_assembly(application, "acp").await;
-    let result = magumu_acp::component::run_installed(
+    product_entry::run(
         application,
-        workspace,
-        role,
-        model.unwrap_or_default(),
+        "acp",
+        async {
+            let entry =
+                magumu_acp::component::install(application, runtime, module)
+                    .await?;
+            let [provider, coordinator] = entry.components();
+            tracing::debug!(
+                event = "app_acp_entry",
+                application_id = application.instance_id(),
+                provider = ?provider,
+                coordinator = ?coordinator,
+                "ACP 入口组件及协调器实例"
+            );
+            Ok(entry)
+        },
+        magumu_acp::component::run_installed(
+            application,
+            workspace,
+            role,
+            model.unwrap_or_default(),
+        ),
+        async |entry| entry.retire().await,
     )
-    .await;
-    let cleanup = entry
-        .retire()
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()));
-    if cleanup.is_ok() {
-        startup_timing::record_assembly(application, "acp-retired").await;
-    }
-    result.and(cleanup)
+    .await
 }
 
 /// 按 LSP、MCP、Application 顺序关闭并记录退出；信任落盘最后执行

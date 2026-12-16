@@ -171,10 +171,12 @@ proptest! {
 }
 
 #[test]
-fn schema_three_requires_activity_table_and_address_index() {
+fn current_schema_requires_both_derived_indexes() {
     for ddl in [
         "DROP TABLE entity_active",
         "DROP INDEX entity_active_address",
+        "DROP TABLE entity_message_runs",
+        "DROP INDEX entity_message_runs_lookup",
     ] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("schema.sqlite");
@@ -188,7 +190,7 @@ fn schema_three_requires_activity_table_and_address_index() {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
     }
 }
 

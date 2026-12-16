@@ -59,6 +59,7 @@ impl Engine {
             {
                 let current = self
                     .collaboration_recipient(delivery.agent, delivery.input)?;
+                self.ensure_workspace_available(delivery.agent)?;
                 if current.session != delivery.session || !current.enabled {
                     return Err(Error::InvalidTransition(
                         "群投递会话已失效".into(),
@@ -166,5 +167,75 @@ impl Engine {
                     .push(format!("群撤员后任务{task}保持原终态：{error}",));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collaboration::{Action, Budget, Mention, Principal};
+    use magumu_session_api::{
+        WorkspaceDiagnostic, WorkspaceFailure, WorkspaceOperation,
+    };
+
+    #[tokio::test]
+    async fn unavailable_workspace_keeps_group_post_unapplied() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut engine, _, _registrations) =
+                    crate::approval::regressions::fixture(root.path());
+                engine.snapshot.sessions.insert(
+                    4,
+                    Session {
+                        id: 4,
+                        recovery: Default::default(),
+                        messages: vec![],
+                        summaries: vec![],
+                        context_tokens: 0,
+                        context_revision: 0,
+                    },
+                );
+                let group = engine
+                    .collaborate(
+                        Principal::User,
+                        Action::Create {
+                            name: "workspace admission".into(),
+                            coordinator: 1,
+                            members: vec![1],
+                            budget: Budget::default(),
+                        },
+                    )
+                    .unwrap()["id"]
+                    .as_u64()
+                    .unwrap();
+                let failure = WorkspaceDiagnostic {
+                    path: root.path().display().to_string(),
+                    reason: WorkspaceFailure::Missing,
+                    operation: WorkspaceOperation::OpenWorkspace,
+                };
+                engine
+                    .snapshot
+                    .workspace_failures
+                    .insert(1, failure.clone());
+                let before = serde_json::to_value(&engine.snapshot).unwrap();
+                let result = engine.collaborate(
+                    Principal::User,
+                    Action::Post {
+                        group,
+                        text: "message".into(),
+                        blocks: vec![],
+                        mentions: vec![Mention::Agent { agent: 1 }],
+                        reply_to: None,
+                    },
+                );
+                assert_eq!(result, Err(Error::WorkspaceUnavailable(failure)));
+                assert_eq!(
+                    serde_json::to_value(&engine.snapshot).unwrap(),
+                    before
+                );
+                engine.client.application().shutdown().await.unwrap();
+            })
+            .await;
     }
 }

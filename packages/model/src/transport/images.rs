@@ -20,11 +20,9 @@ impl HttpModel {
         ))
     }
     pub(super) fn check_images(&self, messages: &[InputMessage]) -> Result<()> {
-        let count = messages
-            .iter()
-            .flat_map(|m| &m.blocks)
-            .filter(|b| matches!(b, Part::Image { .. }))
-            .count();
+        self.check_image_count(image_count(messages))
+    }
+    pub(super) fn check_image_count(&self, count: usize) -> Result<()> {
         if count > crate::attachments::MAX_IMAGES {
             return Err(Error::InvalidArguments("单次请求图片超过8张".into()));
         }
@@ -39,74 +37,94 @@ impl HttpModel {
         &self,
         messages: &[InputMessage],
     ) -> Result<Vec<Value>> {
-        self.encode_chat_messages(messages, true)
-    }
-    pub(super) fn encode_chat_messages(
-        &self,
-        messages: &[InputMessage],
-        payload: bool,
-    ) -> Result<Vec<Value>> {
         self.check_images(messages)?;
         let mut result = Vec::new();
-        let mut tool_images = Vec::new();
+        let mut deferred = Vec::new();
         for message in messages {
             if message.role != "tool" {
-                result.append(&mut tool_images);
+                result.append(&mut deferred);
             }
-            if message.replay.is_some() {
-                return Err(Error::Protocol(
-                    "Chat不能重放其他API的opaque状态".into(),
-                ));
-            }
-            let mut value = json!({
-                "role": message.role, "content": message.content
+            let (item, visual) = self.chat_item(message, true)?;
+            result.push(item);
+            deferred.extend(visual);
+        }
+        result.append(&mut deferred);
+        Ok(result)
+    }
+
+    pub(super) fn chat_item(
+        &self,
+        message: &InputMessage,
+        payload: bool,
+    ) -> Result<(Value, Option<Value>)> {
+        if message.replay.is_some() {
+            return Err(Error::Protocol(
+                "Chat不能重放其他API的opaque状态".into(),
+            ));
+        }
+        let mut value = json!({
+            "role": message.role, "content": message.content
+        });
+        if !message.calls.is_empty() {
+            value["tool_calls"] =
+                Value::Array(message.calls.iter().map(chat_call).collect());
+        }
+        if let Some(id) = &message.call_id {
+            value["tool_call_id"] = json!(id);
+        }
+        if message.blocks.is_empty() {
+            return Ok((value, None));
+        }
+        self.chat_blocks(message, payload, value)
+    }
+
+    fn chat_blocks(
+        &self,
+        message: &InputMessage,
+        payload: bool,
+        mut value: Value,
+    ) -> Result<(Value, Option<Value>)> {
+        let mut content = vec![json!({
+            "type": "text", "text": message.content
+        })];
+        for block in &message.blocks {
+            content.push(match block {
+                Part::Text { text } => json!({
+                    "type": "text", "text": text
+                }),
+                Part::Image { image } => json!({
+                    "type": "image_url", "image_url": {
+                        "url": if payload { self.image_url(image)? }
+                            else { image.digest.clone() }, "detail": "auto"
+                    }
+                }),
             });
-            if !message.calls.is_empty() {
-                value["tool_calls"] =
-                    Value::Array(message.calls.iter().map(chat_call).collect());
-            }
-            if let Some(id) = &message.call_id {
-                value["tool_call_id"] = json!(id);
-            }
-            if message.blocks.is_empty() {
-                result.push(value);
-                continue;
-            }
-            let mut content = vec![json!({
-                "type": "text", "text": message.content
-            })];
-            for block in &message.blocks {
-                content.push(match block {
-                    Part::Text { text } => json!({
-                        "type": "text", "text": text
-                    }),
-                    Part::Image { image } => json!({
-                        "type": "image_url", "image_url": {
-                            "url": if payload { self.image_url(image)? }
-                                else { image.digest.clone() }, "detail": "auto"
-                        }
-                    }),
-                });
-            }
-            if message.role == "tool" {
+        }
+        match message.role.as_str() {
+            "tool" => {
                 // Chat的tool内容不接受image_url；保留原配对，再明确附上观察图片
-                result.push(value);
                 content[0] = json!({
                     "type": "text",
                     "text": format!("以下是工具调用 {} 的图片结果",
                         message.call_id.as_deref().unwrap_or(""))
                 });
-                tool_images.push(json!({"role": "user", "content": content}));
-            } else if message.role == "user" {
-                value["content"] = Value::Array(content);
-                result.push(value);
-            } else {
-                return Err(Error::Protocol("附件只允许user/tool消息".into()));
+                let visual = json!({"role": "user", "content": content});
+                Ok((value, Some(visual)))
             }
+            "user" => {
+                value["content"] = Value::Array(content);
+                Ok((value, None))
+            }
+            _ => Err(Error::Protocol("附件只允许user/tool消息".into())),
         }
-        result.append(&mut tool_images);
-        Ok(result)
     }
+}
+pub(super) fn image_count(messages: &[InputMessage]) -> usize {
+    messages
+        .iter()
+        .flat_map(|message| &message.blocks)
+        .filter(|part| matches!(part, Part::Image { .. }))
+        .count()
 }
 fn chat_call(call: &FunctionCall) -> Value {
     json!({

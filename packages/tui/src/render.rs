@@ -664,6 +664,10 @@ pub(crate) fn project_buffer(
             items,
             pages: vec![],
         }
+    } else if matches!(buffer.kind, BufferKind::Tools | BufferKind::Diff)
+        && let Some(projection) = content::tool_details::historical(ui, id)
+    {
+        projection
     } else {
         content::build(
             ui,

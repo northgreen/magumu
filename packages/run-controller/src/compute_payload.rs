@@ -9,7 +9,7 @@ mod source_capacity;
 #[cfg(test)]
 mod tests;
 
-pub(super) trait Heap {
+pub(crate) trait Heap {
     fn heap(&self) -> usize;
 }
 pub(crate) fn capacity<T: Heap>(value: &T) -> usize {

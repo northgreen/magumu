@@ -407,6 +407,10 @@ Responses只覆盖reasoning.effort，保留reasoning的其他选项。
 =fallback=至多四项，按显式顺序尝试；空数组关闭回退，省略或null继承默认链。
 前台summary与显式historian的默认链为空。仅生成失败触发前台回退，
 取消、授权、预算及协议错误直接结束当前摘要尝试，HTTP 401/403保留原错误。
+根字段 =automatic_compression= 按 Agent 名称选择是否装配自动压缩触发器。
+例如 ="automatic_compression": {"Reviewer": false}= 让 Reviewer 只使用手动压缩。
+未列出的名称默认启用；配置随应用重启生效，手动 Historian 和输入硬预算保持原有语义。
+
 根字段=compression_timeout_ms=控制前台自动压缩每个候选的等待时限：
 省略为30000毫秒，正整数指定毫秒数，=null=表示一直等待。
 配置拒绝0、负数、非整数、字符串以及平台无法表示的时限；修改后重启生效。

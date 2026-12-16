@@ -758,6 +758,12 @@ impl DesktopSession {
     pub async fn attach_agent(&self, client: &Client) -> Result<()> {
         self.attach_snapshot(client.snapshot().await?).await
     }
+    /// 接入当前运行的展示视图，保留首屏 Desktop 和窗口身份。
+    pub async fn attach_current_display(&self) -> Result<()> {
+        let snapshot = super::bridge::initial_display(self).await?;
+        self.attach_snapshot(snapshot).await
+    }
+
     /// 将批准后的拥有型快照接入原Desktop，保留窗口及其内容身份。
     /// Agent服务由共享core提供，装配及快照提交在UI线程内完成。
     pub async fn attach_snapshot(&self, snapshot: Snapshot) -> Result<()> {

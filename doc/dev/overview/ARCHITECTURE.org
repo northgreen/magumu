@@ -28,6 +28,12 @@
 :END:
 Magumu 通过同一个 =composition_host::Application= 装配内置与动态组件，所有受管调用沿 =core= 的作用域、所有权和代次管理执行。全部包源码统一位于根 =packages/=；下表的目录相对 =packages/=。根目录保留 Cargo 清单、文档、脚本、规则与共享 =target/=。
 
+*** 产品入口与 Agent 行为
+
+TUI、headless 和 ACP 在同一 =Application= 内装配。产品入口负责激活、调用和退役；各入口各自持有终端、单次执行或协议连接所需的作用域。TUI 仍在专用 UI 线程运行，headless 查询本次轮次，ACP 连接查询它所创建的 Agent 和轮次。调试日志 =app_entry_component= 记录入口使用的实例和依赖。
+
+Agent 子图决定是否装配自动压缩；Role 继续定义权限和任务约束。自动压缩生成可提交的摘要，手动 Historian 生成分层记录。Run 控制器复核候选，自动压缩收到 Journal 回执后才继续准备主模型请求。邮件唤醒策略独立于邮件保存，目录枚举资源独立于 =fs.list= 的模型调用入口和 Tool Presenter。
+
 *** 为什么这样分层
 :PROPERTIES:
 :CUSTOM_ID: 为什么这样分层

@@ -168,6 +168,45 @@ async fn create(client: &Client, title: &str, dependencies: Vec<Id>) -> Id {
 async fn revision(client: &Client, task: Id) -> u64 {
     client.snapshot().await.unwrap().tasks[&task].revision
 }
+
+#[test]
+fn split_children_advance_revision_only_on_assignment() {
+    local(async {
+        let root = tempfile::tempdir().unwrap();
+        let (client, agent) = fixture(root.path(), false, false, false).await;
+        let task = create(&client, "整体", vec![]).await;
+        let initial_revision = revision(&client, task).await;
+        let nodes = [(None, vec![]), (Some(agent), vec![0])]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (agent, dependencies))| TaskSplitNode {
+                title: format!("子任务 {index}"),
+                acceptance: "子验收".into(),
+                coverage: format!("覆盖 {index}"),
+                dependencies,
+                agent,
+            })
+            .collect();
+        client
+            .command(Command::SplitTask {
+                task,
+                revision: initial_revision,
+                nodes,
+            })
+            .await
+            .unwrap();
+        let snapshot = client.durable_snapshot().await.unwrap();
+        let children = &snapshot.task_metadata(task).unwrap().split_children;
+        let [unassigned, assigned] = children.as_slice() else {
+            panic!("拆分应产生两个子任务");
+        };
+        assert_eq!(snapshot.tasks[unassigned].assigned, None);
+        assert_eq!(snapshot.tasks[unassigned].revision, initial_revision);
+        assert_eq!(snapshot.tasks[assigned].assigned, Some(agent));
+        assert_eq!(snapshot.tasks[assigned].revision, initial_revision + 1);
+        client.shutdown().await.unwrap();
+    });
+}
 async fn accept(client: &Client, task: Id) {
     let snapshot = wait(client, |s| {
         s.tasks[&task].state == TaskState::AwaitingReview
@@ -294,8 +333,11 @@ proptest! {
             assert!(client.command(Command::SplitTask { task,
                 revision: revision(&client, task).await, nodes: invalid })
                 .await.is_err());
-            assert_eq!(client.snapshot().await.unwrap().tasks.len(),
-                before.tasks.len());
+            let rejected = client.durable_snapshot().await.unwrap();
+            assert_eq!(rejected.tasks.len(), before.tasks.len());
+            assert_eq!(rejected.next_id, before.next_id);
+            assert_eq!(rejected.tasks[&task].revision, before.tasks[&task].revision);
+            assert_eq!(rejected.agents[&agent].queue, before.agents[&agent].queue);
             client.command(Command::SplitTask { task,
                 revision: revision(&client, task).await, nodes })
                 .await.unwrap();

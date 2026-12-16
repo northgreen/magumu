@@ -589,11 +589,16 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.mail.next" => crate::render::content::mail::page(ui, false)?,
         "ui.tool.details" => {
             let reference = tool_reference(args)?;
-            if !ui.snapshot.tools.iter().any(|source| {
-                source.run == reference.run
-                    && source.id == reference.call
-                    && Some(source.agent) == ui.focused_agent()
-            }) {
+            let belongs = ui.focused_agent().is_some_and(|agent| {
+                crate::components::history_pages::detail::matches_visible(
+                    ui, agent, &reference,
+                ) || ui.snapshot.tools.iter().any(|source| {
+                    source.run == reference.run
+                        && source.id == reference.call
+                        && source.agent == agent
+                })
+            });
+            if !belongs {
                 return Err(Error::InvalidArguments(
                     "该工具调用不属于当前agent".into(),
                 ));

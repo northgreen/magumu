@@ -1,5 +1,16 @@
-use magumu_run_controller::{Application, create_worktree, vcs};
-use std::{path::Path, process::Command};
+use futures_util::future::LocalBoxFuture;
+use magumu_run_controller::{Application, Error, create_worktree, vcs};
+use magumu_tools_provider::vcs::Result as VcsResult;
+use magumu_vcs_provider::{Backend, ProcessBackend, RepositoryBackend};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+    time::Duration,
+};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 #[path = "fixtures/vcs_provider.rs"]
 mod vcs_provider;
 
@@ -150,9 +161,92 @@ async fn coordinator_workspace_command_uses_the_same_directory_and_ownership_led
             .await
             .unwrap();
             assert!(!destination.exists());
+            assert!(vcs.list(&root).await.unwrap().is_empty());
             client.shutdown().await.unwrap();
             application.shutdown().await.unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct GatedRepositoryLookup {
+    backend: ProcessBackend,
+    opens: Cell<usize>,
+    started: Notify,
+    release: Notify,
+}
+
+impl Backend for GatedRepositoryLookup {
+    fn open(
+        &self,
+        path: PathBuf,
+    ) -> LocalBoxFuture<'_, VcsResult<Option<Rc<dyn RepositoryBackend>>>> {
+        Box::pin(async move {
+            let count = self.opens.get() + 1;
+            self.opens.set(count);
+            if count == 1 {
+                self.started.notify_one();
+                self.release.notified().await;
+            }
+            self.backend.open(path).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn workspace_candidate_keeps_cancellation_and_destination_checks() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("repo");
+            std::fs::create_dir(&repo).unwrap();
+            git(&repo, &["init"]);
+            let destination = temp.path().join("workspace");
+            let app = Application::new();
+            app.start().await.unwrap();
+            let backend = Rc::new(GatedRepositoryLookup::default());
+            magumu_vcs_provider::install_backend(&app, backend.clone())
+                .await
+                .unwrap();
+            let client = vcs::Client::new(app.clone());
+            let cancel = CancellationToken::new();
+            let deny_write = async {
+                backend.started.notified().await;
+                cancel.cancel();
+                backend.release.notify_one();
+            };
+            let (result, ()) =
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(
+                        client.create(&repo, &destination, &cancel),
+                        deny_write
+                    )
+                })
+                .await
+                .unwrap();
+            assert!(matches!(result, Err(Error::Cancelled)));
+            assert_eq!(backend.opens.get(), 1, "writable directory was opened");
+            assert!(!destination.exists());
+
+            std::fs::write(&destination, "existing file").unwrap();
+            let result = client
+                .create(&repo, &destination, &CancellationToken::new())
+                .await;
+            assert!(matches!(result, Err(Error::Io(message))
+                if message == "VCS：DestinationExists"));
+            assert_eq!(
+                backend.opens.get(),
+                3,
+                "writer did not re-open the repository"
+            );
+            assert_eq!(
+                std::fs::read_to_string(destination).unwrap(),
+                "existing file"
+            );
+            assert!(client.list(&repo).await.unwrap().is_empty());
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
         })
         .await;
 }

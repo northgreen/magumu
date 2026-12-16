@@ -12,7 +12,9 @@ mod recovery;
 
 use crate::{Result, Snapshot};
 use entities::EntityJournal;
+use rusqlite::params;
 use std::{
+    collections::BTreeSet,
     fs::File,
     path::{Path, PathBuf},
 };
@@ -21,7 +23,34 @@ use std::{
 pub struct Journal {
     path: Option<PathBuf>,
     database: Option<EntityJournal>,
+    retained_sessions: BTreeSet<crate::Id>,
     _lock: Option<File>,
+}
+
+/// Journal 与其已确认的启动快照，作为不可拆分的宿主启动输入。
+pub struct JournalStartup {
+    journal: Journal,
+    snapshot: Snapshot,
+}
+
+impl JournalStartup {
+    /// 打开 Journal 并携带其已提交的引用会话快照。
+    pub fn open_referenced(path: &Path) -> Result<Self> {
+        let (journal, snapshot) = Journal::open_referenced(path)?;
+        Ok(Self { journal, snapshot })
+    }
+
+    /// 创建不含持久历史的启动输入。
+    pub fn memory() -> Self {
+        Self {
+            journal: Journal::memory(),
+            snapshot: Snapshot::default(),
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (Journal, Snapshot) {
+        (self.journal, self.snapshot)
+    }
 }
 
 impl Journal {
@@ -30,6 +59,7 @@ impl Journal {
         Self {
             path: None,
             database: None,
+            retained_sessions: BTreeSet::new(),
             _lock: None,
         }
     }
@@ -38,21 +68,52 @@ impl Journal {
     ///
     /// 首次打开会迁移旧 JSONL；完整来源文件始终保留。
     pub fn open(path: &Path) -> Result<(Self, Snapshot)> {
+        Self::open_with(path, |path| {
+            let (database, snapshot) = EntityJournal::open_for_startup(path)?;
+            Ok((database, snapshot, BTreeSet::new()))
+        })
+    }
+
+    /// 恢复当前根引用的会话，其余会话由 Journal 保存并按需读取。
+    pub fn open_referenced(path: &Path) -> Result<(Self, Snapshot)> {
+        Self::open_with(path, EntityJournal::open_referenced)
+    }
+
+    fn open_with(
+        path: &Path,
+        restore: impl FnOnce(
+            &Path,
+        ) -> Result<(
+            EntityJournal,
+            Snapshot,
+            BTreeSet<crate::Id>,
+        )>,
+    ) -> Result<(Self, Snapshot)> {
         let database_path = backend::database_path(path)?;
         let lock = backend::acquire_lock(path)?;
         if !backend::exists(&database_path)? {
             migration::create(path, &database_path)?;
         }
-        // TODO：分页消费者接替后移除此处完整 Snapshot 恢复适配。
-        let (database, mut snapshot) = backend::open_existing(&database_path)?;
+        let (database, mut snapshot, retained_sessions) =
+            backend::open_existing(&database_path, restore)?;
         recovery::recover(&mut snapshot);
-        register_appended_sources(&mut snapshot)?;
+        let registered_tails = register_appended_sources(&mut snapshot)?;
+        let archive_current = archive_is_current(&database, &snapshot)?;
+        let reuse_messages = !registered_tails && archive_current;
         let mut journal = Self {
             path: Some(path.into()),
             database: Some(database),
+            retained_sessions,
             _lock: Some(lock),
         };
-        journal.append(&snapshot)?;
+        if reuse_messages {
+            let bases = crate::btw_persistence::message_heads(&snapshot, None);
+            let metadata =
+                crate::btw_persistence::persistent_tail(&mut snapshot, &bases)?;
+            journal.append_incremental(&metadata, &bases)?;
+        } else {
+            journal.append(&snapshot)?;
+        }
         Ok((journal, snapshot))
     }
 
@@ -60,13 +121,58 @@ impl Journal {
     ///
     /// BTW 与组件进程态沿用原有持久投影；外部副作用由调用方确认。
     pub fn append(&mut self, snapshot: &Snapshot) -> Result<()> {
+        let retained = self.retention_after(snapshot);
         let Some(database) = self.database.as_mut() else {
             return Ok(());
         };
         let persisted = crate::btw_persistence::persistent(snapshot);
         measure(snapshot.sequence, "entity_commit", || {
-            database.commit(&persisted)
-        })
+            if self.retained_sessions.is_empty() {
+                database.commit(&persisted)
+            } else {
+                database.commit_retaining(&persisted, None, &retained)
+            }
+        })?;
+        self.retained_sessions = retained;
+        Ok(())
+    }
+
+    /// 提交已过滤的检查点元数据及新消息尾段；基线使用绝对序数。
+    pub(crate) fn append_incremental(
+        &mut self,
+        snapshot: &Snapshot,
+        message_bases: &std::collections::BTreeMap<crate::Id, usize>,
+    ) -> Result<()> {
+        let retained = self.retention_after(snapshot);
+        let Some(database) = self.database.as_mut() else {
+            return Ok(());
+        };
+        measure(snapshot.sequence, "entity_commit", || {
+            if self.retained_sessions.is_empty() {
+                database.commit_incremental(snapshot, message_bases)
+            } else {
+                database.commit_incremental_retaining(
+                    snapshot,
+                    message_bases,
+                    &retained,
+                )
+            }
+        })?;
+        self.retained_sessions = retained;
+        Ok(())
+    }
+
+    pub(crate) fn retained_sessions(&self) -> &BTreeSet<crate::Id> {
+        &self.retained_sessions
+    }
+
+    fn retention_after(&self, snapshot: &Snapshot) -> BTreeSet<crate::Id> {
+        // Promotion only takes effect after the checkpoint is durable.
+        self.retained_sessions
+            .iter()
+            .copied()
+            .filter(|id| !snapshot.sessions.contains_key(id))
+            .collect()
     }
 
     /// 只读持久实体根，沿用来源路径定位已发布的 SQLite 库。
@@ -76,9 +182,79 @@ impl Journal {
         backend::read_latest(&backend::database_path(path)?)
     }
 
+    pub(crate) fn load_session(&self, id: crate::Id) -> Result<crate::Session> {
+        let database = self.database.as_ref().ok_or(crate::Error::Recovery(
+            magumu_session_api::RecoveryError::NotDurable,
+        ))?;
+        let present: bool = database
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM entities
+                 WHERE namespace='sessions' AND owner='' AND k=?1)",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(backend::io)?;
+        if !present {
+            return Err(crate::Error::Unknown(format!("会话 {id}")));
+        }
+        database.load_session(id)
+    }
+
     /// 只读查询持久实体根的写入代次。
     pub fn durable_generation(path: &Path) -> Result<u64> {
         backend::durable_generation(&backend::database_path(path)?)
+    }
+
+    pub fn legacy_message_session(
+        &self,
+        run: crate::Id,
+    ) -> Result<Option<crate::Id>> {
+        self.find_legacy_message_session(run, |_| true)
+    }
+
+    /// Read the exact persisted Run association for an archived ordinal.
+    pub(crate) fn retained_message_run(
+        &self,
+        session: crate::Id,
+        ordinal: u64,
+    ) -> magumu_session_api::history::HistoryResult<Option<crate::Id>> {
+        use magumu_session_api::history::HistoryError;
+        if !self.retained_sessions.contains(&session) {
+            return Err(HistoryError::MissingSource);
+        }
+        let database =
+            self.database.as_ref().ok_or(HistoryError::NotDurable)?;
+        entities::run_locator::message_run(
+            database.connection(),
+            session,
+            ordinal,
+        )
+        .map_err(|_| HistoryError::StorageCorrupt)
+    }
+
+    pub(crate) fn retained_legacy_message_session(
+        &self,
+        run: crate::Id,
+    ) -> Result<Option<crate::Id>> {
+        self.find_legacy_message_session(run, |id| {
+            self.retained_sessions.contains(&id)
+        })
+    }
+
+    fn find_legacy_message_session(
+        &self,
+        run: crate::Id,
+        include: impl Fn(crate::Id) -> bool,
+    ) -> Result<Option<crate::Id>> {
+        let Some(database) = &self.database else {
+            return Ok(None);
+        };
+        entities::run_locator::first_session(
+            database.connection(),
+            run,
+            include,
+        )
     }
 
     /// 返回原始来源路径；内存 Journal 返回 None。
@@ -98,21 +274,79 @@ impl Journal {
     }
 }
 
+fn archive_is_current(
+    database: &EntityJournal,
+    snapshot: &Snapshot,
+) -> Result<bool> {
+    for session in snapshot.sessions.values() {
+        let count = session.recovery.sources.len();
+        if count > session.messages.len() {
+            return Ok(false);
+        }
+        if archive_prefix_len(
+            database.connection(),
+            &session.recovery.project.id,
+            session.id,
+        )? != count as u64
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Verify the contiguous ordinal prefix required by append-only archival.
+fn archive_prefix_len(
+    connection: &rusqlite::Connection,
+    project: &str,
+    session: crate::Id,
+) -> Result<u64> {
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT ordinal FROM messages WHERE project=?1 AND session=?2
+             ORDER BY ordinal",
+        )
+        .map_err(backend::io)?;
+    let mut rows = statement
+        .query(params![project, session.to_be_bytes()])
+        .map_err(backend::io)?;
+    let mut count = 0u64;
+    while let Some(row) = rows.next().map_err(backend::io)? {
+        let ordinal: Vec<u8> = row.get(0).map_err(backend::io)?;
+        if ordinal != count.to_be_bytes() {
+            return Err(crate::Error::Io(format!(
+                "non-contiguous archive ordinals for session {session} \
+                 in project {project:?}: expected {count}",
+            )));
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// 在检查点边界登记正式会话中新接受的原文，供事务和实时读端共用。
-pub(crate) fn register_appended_sources(snapshot: &mut Snapshot) -> Result<()> {
+pub(crate) fn register_appended_sources(
+    snapshot: &mut Snapshot,
+) -> Result<bool> {
     let ephemeral: std::collections::BTreeSet<_> = snapshot
         .subagents
         .values()
         .filter(|domain| domain.read_only)
         .map(|domain| domain.agent.session)
         .collect();
-    let sessions = snapshot.sessions.values_mut().filter(|session| {
-        !session.recovery.project.id.is_empty()
-            && session.recovery.sources.len() != session.messages.len()
-            && !ephemeral.contains(&session.id)
-    });
+    let mut sessions = snapshot
+        .sessions
+        .values_mut()
+        .filter(|session| {
+            !session.recovery.project.id.is_empty()
+                && session.recovery.sources.len() != session.messages.len()
+                && !ephemeral.contains(&session.id)
+        })
+        .peekable();
+    let had_tails = sessions.peek().is_some();
     magumu_context::register_appended_sources(sessions)
-        .map_err(crate::Error::Recovery)
+        .map_err(crate::Error::Recovery)?;
+    Ok(had_tails)
 }
 
 // 旧存档夹具与流式迁移共用的 golden writer。

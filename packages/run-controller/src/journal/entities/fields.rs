@@ -1,11 +1,13 @@
 //! append 与恢复共用显式的强类型 Snapshot 字段映射。
 mod nested;
+pub(super) mod startup;
 use super::{
     io,
     store::{Reader, Writer},
 };
-use crate::{Result, Snapshot};
+use crate::{Id, Result, Snapshot};
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::{BTreeMap, BTreeSet};
 
 // Map 键采用 JSON 标量编码；List 键采用宽 20 的补零十进制 ordinal。
 // 根标量位于 snapshot namespace，键为 Rust 字段名。
@@ -58,6 +60,14 @@ pub(super) fn write(
     writer: &mut Writer<'_>,
     snapshot: &Snapshot,
 ) -> Result<()> {
+    write_with_message_bases(writer, snapshot, None)
+}
+
+pub(super) fn write_with_message_bases(
+    writer: &mut Writer<'_>,
+    snapshot: &Snapshot,
+    message_bases: Option<&BTreeMap<Id, usize>>,
+) -> Result<()> {
     macro_rules! field {
         (map, $name:ident) => {
             writer.map(stringify!($name), &snapshot.$name)?;
@@ -83,7 +93,9 @@ pub(super) fn write(
     for (key, session) in &snapshot.sessions {
         let owner = key.to_string();
         writer.put("sessions", "", &owner, &session.id)?;
-        nested::write_session(writer, &owner, session)?;
+        let message_base = message_bases
+            .map(|bases| bases.get(key).copied().unwrap_or_default());
+        nested::write_session(writer, &owner, session, message_base)?;
     }
     for (key, run) in &snapshot.runs {
         let owner = key.to_string();
@@ -94,6 +106,43 @@ pub(super) fn write(
 }
 
 pub(super) fn restore(connection: &Connection) -> Result<Snapshot> {
+    restore_with(connection, restore_sessions)
+}
+
+pub(super) fn restore_startup(connection: &Connection) -> Result<Snapshot> {
+    restore_startup_with_selection(connection, |_| None)
+        .map(|(snapshot, _)| snapshot)
+}
+
+/// Resolve the hot session set from the same root used to read its bodies.
+pub(super) fn restore_referenced_sessions(
+    connection: &Connection,
+) -> Result<(Snapshot, BTreeSet<Id>)> {
+    restore_startup_with_selection(connection, |snapshot| {
+        Some(startup::explicit_references(snapshot))
+    })
+}
+
+pub(super) fn restore_startup_with_selection(
+    connection: &Connection,
+    select: impl FnOnce(&Snapshot) -> Option<BTreeSet<Id>>,
+) -> Result<(Snapshot, BTreeSet<Id>)> {
+    let transaction = connection.unchecked_transaction().map_err(io)?;
+    let mut retained = BTreeSet::new();
+    let snapshot = restore_with(&transaction, |reader, snapshot| {
+        let selected = select(snapshot);
+        retained =
+            startup::restore_sessions(reader, snapshot, selected.as_ref())?;
+        Ok(())
+    })?;
+    transaction.commit().map_err(io)?;
+    Ok((snapshot, retained))
+}
+
+fn restore_with(
+    connection: &Connection,
+    restore_sessions: impl FnOnce(&Reader<'_>, &mut Snapshot) -> Result<()>,
+) -> Result<Snapshot> {
     let head: Option<(Vec<u8>, Vec<u8>)> = connection
         .query_row(
             "SELECT seq,next_id FROM entity_head WHERE singleton=1",
@@ -136,13 +185,6 @@ pub(super) fn restore(connection: &Connection) -> Result<Snapshot> {
         };
     }
     collaboration!(group);
-    reader.each("sessions", "", |owner| {
-        snapshot.sessions.insert(
-            serde_json::from_str(owner).map_err(io)?,
-            nested::read_session(&reader, owner)?,
-        );
-        Ok(())
-    })?;
     reader.each("runs", "", |owner| {
         snapshot.runs.insert(
             serde_json::from_str(owner).map_err(io)?,
@@ -150,7 +192,21 @@ pub(super) fn restore(connection: &Connection) -> Result<Snapshot> {
         );
         Ok(())
     })?;
+    restore_sessions(&reader, &mut snapshot)?;
     Ok(snapshot)
+}
+
+fn restore_sessions(
+    reader: &Reader<'_>,
+    snapshot: &mut Snapshot,
+) -> Result<()> {
+    reader.each("sessions", "", |owner| {
+        snapshot.sessions.insert(
+            serde_json::from_str(owner).map_err(io)?,
+            nested::read_session(reader, owner)?,
+        );
+        Ok(())
+    })
 }
 
 fn number(bytes: &[u8]) -> Result<u64> {

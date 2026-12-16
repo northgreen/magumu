@@ -88,6 +88,11 @@ pub struct InstalledEntry {
 }
 
 impl InstalledEntry {
+    /// Identities of the stdio provider and its coordinator binding.
+    pub fn components(&self) -> [composition_core::FiberId; 2] {
+        [self.provider.component, self.coordinator.component]
+    }
+
     /// Drain the provider before releasing its coordinator binding.
     pub async fn retire(self) -> composition_compat::Result<()> {
         self.provider.retire().await?;

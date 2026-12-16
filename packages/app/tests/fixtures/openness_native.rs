@@ -69,12 +69,30 @@ async fn append(
     if method != "append" {
         return Err("未知Journal方法".into());
     }
+    let Some(Wire::Variant {
+        type_name,
+        case,
+        value,
+    }) = args.pop()
+    else {
+        return Err("Journal消息基线必须是Option".into());
+    };
     let Some(Wire::Record { mut fields, .. }) = args.pop() else {
         return Err("Snapshot必须是名义Record".into());
     };
     let Some(Wire::Unsigned(sequence)) = fields.remove("sequence") else {
         return Err("Snapshot缺少u64 sequence".into());
     };
+    if type_name != "Option" {
+        return Err("Journal消息基线必须是Option".into());
+    }
+    match (sequence, case.as_str(), *value) {
+        (9, "some", Wire::Map(bases))
+            if bases.len() == 1
+                && matches!(bases.get("1"), Some(Wire::Unsigned(7))) => {}
+        (8 | 10, "none", Wire::Null) => {}
+        _ => return Err("Journal消息基线载荷错误".into()),
+    }
     // 只有真实fsync确认后才返回成功；示例不把内存计数冒充持久化
     let mut file = std::fs::OpenOptions::new()
         .create(true)

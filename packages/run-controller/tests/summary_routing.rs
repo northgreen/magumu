@@ -2,6 +2,7 @@
 #[path = "support/budget_fixture.rs"]
 mod budget_fixture;
 
+use magumu_context::ProjectIdentityExt;
 use magumu_run_controller::runtime_prompt::RuntimePromptExt;
 use magumu_run_controller::*;
 use serde_json::{Value, json};
@@ -92,7 +93,10 @@ fn seed(root: &std::path::Path, history: Vec<Message>) -> Snapshot {
             summaries: vec![],
             context_tokens: 0,
             context_revision: 0,
-            recovery: Default::default(),
+            recovery: RecoveryState {
+                project: ProjectIdentity::session_workspace(root),
+                ..Default::default()
+            },
         },
     );
     snapshot
@@ -113,8 +117,12 @@ fn in_budget_history(
 async fn boot(
     root: &std::path::Path,
     url: &str,
+    automatic: bool,
 ) -> (Client, Vec<Message>, std::path::PathBuf, Application) {
     let mut config = AgentSettings::demo();
+    config
+        .automatic_compression
+        .insert("reader".into(), automatic);
     config.context_limit = 10000;
     config.output_reserve = 1024;
     config.roles[1].tools.clear();
@@ -267,7 +275,8 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
                     response(&mut socket, status).await;
                 }
             });
-            let (client, original, path, app) = boot(root.path(), &url).await;
+            let (client, original, path, app) =
+                boot(root.path(), &url, true).await;
             let id = turn(&client).await;
             let snapshot = until(&client, |s| {
                 s.turns[&id].execution.state == TaskState::Completed
@@ -303,6 +312,60 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
             let (_, restored) = Journal::open(&path).unwrap();
             assert_eq!(&restored.sessions[&2].messages[..7], &original);
             assert_eq!(restored.sessions[&2].recovery.compartments.len(), 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn omitting_trigger_keeps_foreground_and_manual_historian() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/chat", listener.local_addr().unwrap());
+            let server = tokio::task::spawn_local(async move {
+                for model in ["foreground", "historian", "historian"] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    assert_eq!(request(&mut socket).await["model"], model);
+                    response(&mut socket, 200).await;
+                }
+            });
+            let (client, original, path, app) =
+                boot(root.path(), &url, false).await;
+            let id = turn(&client).await;
+            let snapshot =
+                until(&client, |s| s.turns[&id].execution.state.terminal())
+                    .await;
+            assert_eq!(
+                snapshot.turns[&id].execution.state,
+                TaskState::Completed
+            );
+            assert!(snapshot.sessions[&2].summaries.is_empty());
+            client
+                .command(Command::Compress { agent: 1 })
+                .await
+                .unwrap();
+            until(&client, |s| s.sessions[&2].recovery.compartments.len() == 2)
+                .await;
+            tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .unwrap()
+                .unwrap();
+            client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
+            let restored = Journal::read_latest(&path).unwrap();
+            let session = &restored.sessions[&2];
+            assert_eq!(
+                session
+                    .recovery
+                    .compartments
+                    .iter()
+                    .map(|layer| layer.level)
+                    .collect::<Vec<_>>(),
+                [1, 2]
+            );
+            assert!(session.summaries.is_empty());
+            assert_eq!(&session.messages[..original.len()], &original);
         })
         .await;
 }
@@ -356,7 +419,8 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
                     response(&mut socket, status).await;
                 }
             });
-            let (client, original, path, app) = boot(root.path(), &url).await;
+            let (client, original, path, app) =
+                boot(root.path(), &url, true).await;
             let id = turn(&client).await;
             let snapshot = until(&client, |s| {
                 s.turns[&id].execution.state == TaskState::Completed
@@ -402,9 +466,14 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
             let root = tempfile::tempdir().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/chat", listener.local_addr().unwrap());
-            let (client, original, _, app) = boot(root.path(), &url).await;
+            let (client, original, _, app) =
+                boot(root.path(), &url, true).await;
             let id = turn(&client).await;
-            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut socket, _) =
+                tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                    .await
+                    .expect("自动压缩必须发出首个摘要请求")
+                    .unwrap();
             assert_eq!(request(&mut socket).await["model"], "summary");
             client
                 .command(Command::CancelCurrent { agent: 1 })

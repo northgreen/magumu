@@ -63,7 +63,7 @@ fn emit(stage: Stage) {
 /// Report the actual core graph at the product entry boundary.
 pub(super) async fn record_assembly(
     application: &composition_host::Application,
-    frontend: &'static str,
+    frontend: &str,
 ) {
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return;

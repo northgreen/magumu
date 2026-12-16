@@ -20,7 +20,7 @@ pub(crate) async fn run_review(
         changes: startup.review.changes.clone(),
     };
     let (chosen, choice) = oneshot::channel();
-    let (installed, installation) = oneshot::channel::<Result<Activation>>();
+    let (installed, installation) = oneshot::channel::<Result<UiSettings>>();
     let (local, remote) = handshake();
     let bootstrap = move |ui| {
         Box::pin(review_project(ui, panel, chosen, installation, local))
@@ -49,13 +49,12 @@ pub(crate) async fn run_review(
                 )
                 .await;
                 match result {
-                    Ok(mut value) => {
+                    Ok(value) => {
                         let (settings, backend) =
                             project_trust::setup(&value).split();
-                        let snapshot = std::mem::take(&mut value.snapshot);
                         running = Some(value);
                         installed
-                            .send(Ok(Activation { snapshot, settings }))
+                            .send(Ok(settings))
                             .map_err(|_| Error::Interrupted)?;
                         Ok(backend)
                     }
@@ -97,7 +96,7 @@ async fn review_project(
     ui: DesktopSession,
     panel: magumu_tui::project_trust::ReviewPanel,
     chosen: oneshot::Sender<Decision>,
-    installation: oneshot::Receiver<Result<Activation>>,
+    installation: oneshot::Receiver<Result<UiSettings>>,
     handoff: UiHandshake,
 ) -> Result<()> {
     let decision = ui.confirm_project_trust(panel).await?;
@@ -106,14 +105,9 @@ async fn review_project(
         "正在装配已确认的启动来源…".into(),
     ))
     .await?;
-    let activation = installation.await.map_err(protocol)??;
-    ui.attach_snapshot(activation.snapshot).await?;
-    activation.settings.configure(ui, handoff).await
-}
-
-struct Activation {
-    snapshot: Snapshot,
-    settings: UiSettings,
+    let settings = installation.await.map_err(protocol)??;
+    ui.attach_current_display().await?;
+    settings.configure(ui, handoff).await
 }
 
 #[allow(clippy::too_many_arguments)]

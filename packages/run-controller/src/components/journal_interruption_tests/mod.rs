@@ -358,7 +358,7 @@ async fn scenario(prefix: String, cut: Cut) {
     let path = root.path().join("source");
     let (journal, snapshot) = Journal::open(&path).expect("打开临时文件");
     let app = Application::new();
-    let gate = Gate::new(cut, prefix.clone());
+    let gate = Gate::new(path.clone(), cut, prefix.clone());
     let probe = Rc::new(Probe::default());
     let mut client = None;
     let observed = bounded(async {

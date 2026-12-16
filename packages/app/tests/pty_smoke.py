@@ -350,6 +350,32 @@ def run(panic=False):
             application_id = by_entry["shared"]["application_id"]
             assert application_id
             assert by_entry["tui"]["application_id"] == application_id
+            assert by_entry["tui-entry"]["application_id"] == application_id
+            assert by_entry["tui-entry-retired"]["application_id"] == application_id
+            components = [
+                row["fields"]
+                for row in logs
+                if row["fields"].get("event") == "app_entry_component"
+            ]
+            active = next(
+                row
+                for row in components
+                if row["frontend"] == "tui-entry"
+                and row["name"] == "assembly:app.tui/v1"
+            )
+            assert active["state"] == "Active", active
+            assert all(
+                row["component"] != active["component"]
+                and row["name"] != active["name"]
+                for row in components
+                if row["frontend"] == "tui-entry-retired"
+            ), "TUI entry is still present in the retired graph"
+            assert any(
+                row["fields"].get("event") == "app_product_entry_retired"
+                and row["fields"].get("profile") == "tui-entry"
+                and row["fields"].get("application_id") == application_id
+                for row in logs
+            ), "TUI entry did not retire in the original Application"
             assert by_entry["tui"]["components"] > by_entry["shared"]["components"]
             assert b'"event":"app_started"' not in output, (
                 "diagnostic JSON polluted TUI"

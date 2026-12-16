@@ -47,24 +47,58 @@ pub fn record_manual_review(
     Ok(decision)
 }
 
-/// Eligible independent reviews; host creates reviewers and actual tasks.
-pub fn review_candidates(snapshot: &Snapshot) -> Vec<Id> {
+/// Facts needed to decide whether a task can enter independent review.
+#[derive(Clone, composition_compat::ComponentValue)]
+#[component_value(name = "agent.task_review_input", version = 1)]
+pub struct ReviewInput {
+    /// Identity of the task awaiting review.
+    pub task: Id,
+    authorized_trigger: bool,
+    has_review: bool,
+    blocked: bool,
+}
+
+impl ReviewInput {
+    /// Whether the current review rules admit this task.
+    pub fn eligible(&self) -> bool {
+        self.authorized_trigger && !self.has_review && !self.blocked
+    }
+}
+
+/// Project review facts without copying task bodies or unrelated state.
+pub fn review_inputs(
+    snapshot: &Snapshot,
+) -> impl Iterator<Item = ReviewInput> + '_ {
     snapshot
         .tasks
         .values()
-        .filter(|task| {
-            task.state == TaskState::AwaitingReview
-                && (task.assigned.is_some_and(|a| snapshot.approval.yolo(a))
-                    || snapshot.collaboration.tasks.iter().any(|link| {
+        .filter(|task| task.state == TaskState::AwaitingReview)
+        .map(|task| {
+            let metadata = snapshot.task_metadata(task.id);
+            let automatic =
+                task.assigned.is_some_and(|id| snapshot.approval.yolo(id));
+            let explicit =
+                || {
+                    snapshot.collaboration.tasks.iter().any(|link| {
                         link.task == task.id && link.reviewer.is_some()
-                    }))
-                && snapshot.task_metadata(task.id).is_none_or(|m| {
-                    m.review_of.is_none()
-                        && m.review_task.is_none()
-                        && m.review_blocked.is_none()
-                })
+                    })
+                };
+            ReviewInput {
+                task: task.id,
+                authorized_trigger: automatic || explicit(),
+                has_review: metadata.is_some_and(|m| {
+                    m.review_of.is_some() || m.review_task.is_some()
+                }),
+                blocked: metadata.is_some_and(|m| m.review_blocked.is_some()),
+            }
         })
-        .map(|task| task.id)
+}
+
+/// Eligible independent reviews; host creates reviewers and actual tasks.
+pub fn review_candidates(snapshot: &Snapshot) -> Vec<Id> {
+    review_inputs(snapshot)
+        .filter(ReviewInput::eligible)
+        .map(|input| input.task)
         .collect()
 }
 

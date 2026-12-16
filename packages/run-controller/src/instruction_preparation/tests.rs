@@ -128,18 +128,28 @@ fn idle(engine: &mut Engine) {
 }
 
 #[tokio::test]
-async fn lifecycle_retries_final_instruction_release_with_a_real_call() {
+async fn destroy_preserves_drained_btw_until_instruction_release_succeeds() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let (mut engine, _, _registrations) =
                 crate::approval::regressions::fixture(root.path());
             idle(&mut engine);
+            let app = engine.client.application();
+            engine.client.wait_ready().await.unwrap();
             let source = Source::default();
-            // 注册真实指令服务前启动 fixture 的宿主根。
-            engine.client.application().start().await.unwrap();
-            source.install(&engine.client.application()).await;
-            engine.instructions_required = true;
+            source.install(&app).await;
+            engine.prepare_restored_instructions().await.unwrap();
+            engine.models.insert("test".into(), Rc::new(UnusedModel));
+            let btw = engine.start_btw(1, "inspect".into()).await.unwrap();
+            let session = engine.snapshot.subagents[&btw].agent.session;
+            engine.controls[&btw].cancel.cancel();
+            engine.worker(crate::runner::WorkerEvent::Done {
+                run: btw,
+                result: Err(Error::Cancelled),
+            });
+            assert!(engine.snapshot.subagents[&btw].drained);
+            source.calls.borrow_mut().clear();
             source.release_failures.set(1);
             engine
                 .begin_agent_lifecycle(1, AgentLifecycleOperation::Destroy)
@@ -152,13 +162,13 @@ async fn lifecycle_retries_final_instruction_release_with_a_real_call() {
                 failed.error,
                 Some(Error::Io("instruction-release-failed".into()))
             );
-            let attempts = source
-                .calls
-                .borrow()
-                .iter()
-                .filter(|call| matches!(call, Observed::Release(4)))
-                .count();
-            assert_eq!(attempts, 1);
+            assert_eq!(*source.calls.borrow(), [Observed::Release(4)]);
+            assert!(engine.snapshot.agents.contains_key(&1));
+            assert!(!engine.snapshot.retired_agents.contains_key(&1));
+            assert!(engine.snapshot.subagents[&btw].drained);
+            assert!(engine.snapshot.sessions.contains_key(&session));
+            assert_eq!(engine.snapshot.run_sessions.get(&btw), Some(&session));
+            assert!(source.frozen.borrow().contains_key(&session));
             engine
                 .begin_agent_lifecycle(1, AgentLifecycleOperation::Destroy)
                 .unwrap();
@@ -166,17 +176,19 @@ async fn lifecycle_retries_final_instruction_release_with_a_real_call() {
             engine.settle_agent_lifecycles().await;
             assert!(engine.snapshot.agent_lifecycle.is_empty());
             assert!(engine.snapshot.retired_agents.contains_key(&1));
-            assert!(
-                source
-                    .calls
-                    .borrow()
-                    .iter()
-                    .filter(|call| matches!(call, Observed::Release(4)))
-                    .count()
-                    > attempts
+            assert!(!engine.snapshot.subagents.contains_key(&btw));
+            assert!(!engine.snapshot.sessions.contains_key(&session));
+            assert!(!engine.snapshot.run_sessions.contains_key(&btw));
+            assert!(source.frozen.borrow().is_empty());
+            assert_eq!(
+                *source.calls.borrow(),
+                [
+                    Observed::Release(4),
+                    Observed::Release(4),
+                    Observed::Release(session)
+                ]
             );
-            assert_eq!(source.release_failures.get(), 0);
-            engine.client.application().shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }

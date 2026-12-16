@@ -211,10 +211,12 @@ fn build(path: &Path, source: &mut Option<File>) -> Result<Ready> {
     // TODO：当前实体恢复仍物化全集；迁移 token 接收端保持分块写入。
     let snapshot = database.restore()?;
     let expected = (snapshot.sequence, snapshot.next_id);
-    let persisted = crate::btw_persistence::persistent(&snapshot);
-    database.append(&persisted)?;
-    drop(persisted);
+    let mut persisted = crate::btw_persistence::persistent(&snapshot);
     drop(snapshot);
+    // Archive imported sources before selective startup can leave them cold.
+    super::register_appended_sources(&mut persisted)?;
+    database.commit(&persisted)?;
+    drop(persisted);
     database.clean_versions()?;
     // 清除早期快照及BTW清理留下的空闲页，随后截断历史WAL帧再发布。
     database
@@ -224,7 +226,8 @@ fn build(path: &Path, source: &mut Option<File>) -> Result<Ready> {
     backend::checkpoint(&database)?;
     drop(database);
     backend::sync_file(path)?;
-    let (reopened, snapshot) = backend::open_existing(path)?;
+    let (reopened, snapshot) =
+        backend::open_existing(path, EntityJournal::open)?;
     if (snapshot.sequence, snapshot.next_id) != expected {
         return Err(backend::io("migration root changed after reopen"));
     }

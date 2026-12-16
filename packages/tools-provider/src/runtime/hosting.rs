@@ -1,26 +1,53 @@
 //! app唯一附件实例与语言后端的工具工厂。
+use super::directory_listing::{self, DirectoryListing};
 use super::{AttachmentStore, Directory, Registration};
 use crate::capabilities::Executor;
 use crate::hosting::{Binding, Factory, Lifetime, LspSession, ServerConfig};
 use crate::resources::Accounting;
 use crate::{Error, Result, ToolSpec};
 use composition_compat::portable::{CallContext, ServiceRef};
-use composition_host::Application;
+use composition_host::{Application, PreparedAssembly};
 use std::{path::PathBuf, rc::Rc};
 
 type Managed<T> = composition_compat::Result<Result<T>>;
 
 mod lsp_cleanup;
 
-/// app在已有受管组件中发布工厂，并传入同一个附件存储实例。
+/// 独立宿主工厂，直接执行已解析的目录读取。
 pub fn factory(
     application: Application,
     store: AttachmentStore,
 ) -> Result<Factory> {
+    factory_with_listing(application, store, DirectoryListing::Direct)
+}
+
+/// 准备生产目录枚举组件；枚举请求由受管工作区解析后在进程内签发。
+pub fn prepare_directory_listing()
+-> composition_compat::Result<PreparedAssembly> {
+    directory_listing::prepare()
+}
+
+/// 应用工厂使用单独装配的目录枚举组件及共享附件存储。
+pub fn managed_factory(
+    application: Application,
+    store: AttachmentStore,
+) -> Result<Factory> {
+    let listing = DirectoryListing::Managed(application.clone());
+    factory_with_listing(application, store, listing)
+}
+
+fn factory_with_listing(
+    application: Application,
+    store: AttachmentStore,
+    listing: DirectoryListing,
+) -> Result<Factory> {
     let directory = Directory::default();
     let root = store.root().to_owned();
-    let registrations =
-        Rc::new(directory.builtins_with_compute(store, application.compute())?);
+    let registrations = Rc::new(directory.builtins_with_listing(
+        store,
+        application.compute(),
+        listing,
+    )?);
     Ok(Factory {
         builtin: Rc::new(move |ctx, (name, expected)| {
             Box::pin(builtin(

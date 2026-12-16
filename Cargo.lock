@@ -2477,6 +2477,7 @@ dependencies = [
 name = "magumu_tasks"
 version = "0.1.0"
 dependencies = [
+ "composition_compat",
  "magumu_session_api",
  "proptest",
 ]

@@ -67,6 +67,7 @@ async fn verify() {
         changes,
         token: CancellationToken::new(),
         revision: 0,
+        authority: None,
     })
     .export(&application.executor(), root.context())
     .unwrap();

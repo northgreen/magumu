@@ -4,8 +4,8 @@
 协议解析、请求表、SDK客户端和服务端只位于本模块；禁止手造JSON-RPC替代官方类型。
 入口export_async_module在库内专属线程创建Tokio reactor/LocalSet，跨ABI只传拥有型值。
 这里没有业务Application、Actor或Journal，所有任务通过宿主CoordinatorSession
-内部入口使用agent.acp/v2，协调器连接能力为module_coordinator_session/v2；
-宿主及动态库须同步构建Command v9、Snapshot v6及其完整契约。
+内部入口使用 `agent.acp/v4`，协调器连接能力为 `module_coordinator_session/v4`。
+宿主及动态库共享命令、轮次投影及持久确认契约。
 
 `lib.rs`的组件只装配共享调用表，图片导入依赖原module_attachments/v2。
 外部Run图片由宿主从同一受管owner读取为typed Bytes后传入；模块只在ACP边缘
@@ -18,7 +18,7 @@ SDK回调经有界通道转交`bridge.rs`和`remote.rs`，禁止从spawn_local�
 
 服务端保留连接内会话表、可信规范cwd根、最多64会话及真实Task/Run/权限流程。
 长Prompt通过SDK连接spawn让permission与session/cancel继续分派。
-`prompt.rs`只经宿主图片导入、命令、快照和durable确认，不读写附件目录
+`prompt.rs` 经宿主导入图片、提交命令、读取当前轮次并等待持久确认。
 
 外部Agent客户端消费原execution_observer/v2及推送StopSignal取消。
 图片字节由可信宿主从原Run的ImageRef读取后显式传入；模块不打开全局附件目录。

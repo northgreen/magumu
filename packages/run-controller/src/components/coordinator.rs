@@ -1,22 +1,26 @@
 //! 业务状态仍由单写者处理；此服务只提供受管的命令、快照和事件能力
-use crate::coordinator::ActorClient;
+use crate::coordinator::{ActorClient, Input};
 use crate::*;
 use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object,
     ObjectRef, TypedEffect, Value as Wire,
 };
 use futures_util::future::LocalBoxFuture;
-use magumu_session_api::RuntimeOverview;
 use magumu_session_api::control::{CoordinatorBackend, EventBackend};
 pub use magumu_session_api::control::{
     CoordinatorService, CoordinatorServiceClient, EventStream,
     EventStreamClient, INTERFACE, contract,
 };
+use magumu_session_api::{RuntimeOverview, components::tui_refresh};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
+/// 宿主的一次会话轮次只读查询。
+pub mod turn_query;
+
 mod read_session;
+mod withdrawn_draft;
 mod worker_snapshot;
 pub(crate) use read_session::SnapshotReader;
 
@@ -91,6 +95,52 @@ impl CoordinatorBackend for RuntimeCoordinator {
         export_events(&self.executor, caller, self.client.subscribe())
     }
 }
+impl tui_refresh::Backend for RuntimeCoordinator {
+    fn refresh(
+        &self,
+        _caller: GuestContext,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
+        Box::pin(async {
+            if let Err(error) = self.prepare_snapshot_read().await {
+                return Ok(Err(error));
+            }
+            Ok(async {
+                let mut snapshot =
+                    self.client.capture_snapshot(Input::TuiRefresh).await?;
+                snapshot.catalog =
+                    super::catalog::snapshot(&self.client.application())
+                        .await?;
+                Ok(snapshot)
+            }
+            .await)
+        })
+    }
+
+    fn messages(
+        &self,
+        sequence: u64,
+        agent: Id,
+        offset: usize,
+        limit: usize,
+    ) -> LocalBoxFuture<'_, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let (reply, receive) = tokio::sync::oneshot::channel();
+            self.client
+                .tx
+                .send(Input::TuiMessages {
+                    sequence,
+                    agent,
+                    offset,
+                    limit,
+                    reply,
+                })
+                .await
+                .map_err(|_| Error::Interrupted)?;
+            receive.await.map_err(|_| Error::Interrupted)?
+        })
+    }
+}
+
 /// 调用级事件订阅，落后必须重新取快照，不能静默跳过缺口
 struct RuntimeEvents {
     events: Mutex<broadcast::Receiver<Event>>,
@@ -131,7 +181,7 @@ pub(crate) async fn install(
         .map_err(bridge)?;
 
     let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
-    let source = worker_snapshot::source(
+    let sources = worker_snapshot::source(
         application,
         owner.clone(),
         state_client.clone(),
@@ -142,7 +192,7 @@ pub(crate) async fn install(
     let authority = composition_host::authority::Authority::new_typed::<
         Snapshot,
         _,
-    >(vec![source], move |_| {
+    >(sources, move |_| {
         let client = state_client.clone();
         Box::pin(async move {
             use composition_compat::ComponentValue;
@@ -166,7 +216,15 @@ pub(crate) async fn install(
     Ok(owner)
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![engine_contract()],initialize=initialize_coordinator,exports=export_assembly)]
+#[component(
+    contracts = vec![
+        engine_contract(),
+        turn_query::TurnQuery::contract(),
+        withdrawn_draft::contract(),
+    ],
+    initialize = initialize_coordinator,
+    exports = export_assembly
+)]
 struct CoordinatorAssembly {
     #[inject(identity=super::journal::storage_identity())]
     _journal: super::journal::JournalServiceClient,
@@ -209,6 +267,8 @@ fn export_assembly(
             owner.core_owner(),
             engine_contract().interface,
         )?,
+        turn_query::export(&executor, owner.clone(), instance.client.clone())?,
+        withdrawn_draft::export(&executor, owner, instance.client.clone())?,
     ])
 }
 
@@ -296,16 +356,20 @@ mod completion_result_tests {
     }
 }
 
-fn export_coordinator(
+fn export_local_sources(
     executor: &LocalExecutor,
     owner: GuestContext,
     client: ActorClient,
-) -> composition_compat::Result<Object> {
-    Rc::new(CoordinatorService::new(Rc::new(RuntimeCoordinator {
+) -> composition_compat::Result<Vec<Object>> {
+    let backend = Rc::new(RuntimeCoordinator {
         client,
         executor: executor.clone(),
-    })))
-    .export(executor, owner)
+    });
+    let coordinator = Rc::new(CoordinatorService::new(backend.clone()))
+        .export(executor, owner.clone())?;
+    let refresh = Rc::new(tui_refresh::TuiRefresh::new(backend))
+        .export(executor, owner)?;
+    Ok(vec![coordinator, refresh])
 }
 
 async fn snapshot_with_catalog(client: &ActorClient) -> Result<Snapshot> {
@@ -398,6 +462,18 @@ pub(crate) async fn command(
     )
     .await
 }
+pub(crate) async fn startup_roster(
+    client: &ActorClient,
+) -> Result<StartupRoster> {
+    call(client, |service| async move {
+        if let Err(error) = service.prepare_snapshot_read().await? {
+            return Ok(Err(error));
+        }
+        Ok(client.raw_startup_roster().await)
+    })
+    .await
+}
+
 pub(crate) async fn snapshot(client: &ActorClient) -> Result<Snapshot> {
     // 组件调用继承实际caller；只有可信宿主入口复用根下的只读会话。
     if composition_compat::active_context().is_none() {

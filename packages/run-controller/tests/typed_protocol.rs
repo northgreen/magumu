@@ -127,7 +127,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         (components::catalog::contract(), 2),
         (components::context::contract(), 7),
         (components::coordinator::contract(), 7),
-        (components::journal::contract(), 2),
+        (components::journal::contract(), 3),
         (components::policy::contract(), 3),
         (components::workspace::contract(), 3),
     ];

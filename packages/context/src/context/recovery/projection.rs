@@ -25,35 +25,48 @@ pub(super) fn reduce(
     source: SourceRef,
     revision: u64,
 ) -> RecoveryResult<u64> {
-    this.locate(&source, messages)?;
+    let index = this.locate(&source, messages)?;
     if matches!(source.part, SourcePart::Call { .. }) {
         return Err(RecoveryError::InvalidPage);
     }
-    if let Some(operation) = this.operations.iter().find(|op| {
-        op.source.message == source.message
-            && op.source.session == source.session
-            && op.source.project == source.project
-    }) {
+    if let Some(operation) = existing_operation(this, &source) {
         return Ok(operation.id);
     }
-    let id = this
-        .next_operation
-        .checked_add(1)
-        .ok_or(RecoveryError::SourceChanged)?;
+    let operation = pending_operation(this.next_operation, source, revision)?;
+    let id = operation.id;
     this.next_operation = id;
-    this.operations.push(ProjectionOperation {
-        id,
-        source,
-        requested_revision: revision,
-        status: ProjectionStatus::Pending,
-    });
-    let index =
-        this.locate(&this.operations.last().unwrap().source, messages)?;
+    this.operations.push(operation);
     this.stats.pending_tokens = this
         .stats
         .pending_tokens
         .saturating_add(mass(&messages[index]));
     Ok(id)
+}
+
+pub(super) fn existing_operation<'a>(
+    state: &'a RecoveryState,
+    source: &SourceRef,
+) -> Option<&'a ProjectionOperation> {
+    state.operations.iter().find(|op| {
+        op.source.message == source.message
+            && op.source.session == source.session
+            && op.source.project == source.project
+    })
+}
+
+pub(super) fn pending_operation(
+    previous: u64,
+    source: SourceRef,
+    revision: u64,
+) -> RecoveryResult<ProjectionOperation> {
+    Ok(ProjectionOperation {
+        id: previous
+            .checked_add(1)
+            .ok_or(RecoveryError::SourceChanged)?,
+        source,
+        requested_revision: revision,
+        status: ProjectionStatus::Pending,
+    })
 }
 
 /// 重建由 Coordinator 单写者执行。durable_messages 只能来自已确认快照。
@@ -239,7 +252,7 @@ pub(crate) fn project_source(
     projected
 }
 
-fn mass(message: &Message) -> usize {
+pub(super) fn mass(message: &Message) -> usize {
     // 与 DemoModel 的字节预算一致；统计为保守估算，供应商 usage 单独记录。
     message.content.len()
 }

@@ -5,9 +5,11 @@ mod historian;
 mod projection;
 pub(crate) use projection::project_source;
 mod protection;
+mod summary_publication;
 use crate::*;
 pub use extension::RecoveryStateExt;
 use std::collections::{BTreeMap, BTreeSet};
+pub use summary_publication::SummaryPublication;
 /// 原子登记会话追加的稳定来源，校验失败时保留原账本。
 pub fn synchronize(session: &mut Session) -> RecoveryResult<()> {
     session.recovery.synchronize(session.id, &session.messages)

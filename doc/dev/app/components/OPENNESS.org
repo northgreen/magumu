@@ -27,9 +27,9 @@
 | 扩展面           | 生产接口                                                       | 替换方式                                                                                   |
 |------------------+----------------------------------------------------------------+--------------------------------------------------------------------------------------------|
 | 工具授权策略     | =agent.policy/v2.authorize=                                    | 完整返回=Result<AuthorizationReply>=，不能用字符串伪造Allowed或回答能力                    |
-| 上下文与恢复     | =agent.context/v6=                                             | 实现project/guidance/compress/expand/search/historian全部方法；装饰器转发完整原协议        |
+| 上下文与恢复     | =agent.context/v8=                                             | 实现完整与窗口投影及指导、压缩、恢复、检索和 Historian 方法；装饰器转发完整合同        |
 | 主题             | =ui.theme_provider/v2.snapshot=                                | 返回结构化Theme；可变主题使用v3 revision协议                                               |
-| 检查点策略       | =agent.journal/v2.append=                                      | 成功确认必须承担实际提交责任；原生示例写入并sync_all后才返回                               |
+| 检查点策略       | =agent.journal/v3.append=                                      | 成功确认必须承担实际提交责任；原生示例写入并sync_all后才返回                               |
 | 内置调度控制门面 | =agent.coordinator/v7=和=composition.authority_coordinator/v1= | 经连续性协议替换，稳定Actor仍为单写者                                                      |
 | 未知服务与子图   | =AssemblyDefinition.provides/requires=                         | 使用任意合法、版本化Contract；无需宿主预登记产品名称                                       |
 | 图管理           | =ctx:capability('graph')=                                      | inspect/define/prepare/difference/mount/replace/discard/retire/grant/revoke                |
@@ -61,7 +61,7 @@
 :END:
 =full_product=不保证任意现有服务都已设计为可热替换的状态权威。改变一个注入依赖会触发core对依赖组件的正常退役/重激活
 
-=CoordinatorAssembly=硬依赖稳定=agent.journal_storage/v2=，文件、独占锁及最后成功序号归该权威；正常检查点通过短Scope发现可替换的=agent.journal/v2=策略。替换必须同时提供=composition.authority_journal/v1=，校验=journal-v2026=领域版本并转交导入的原服务，不能重建原文件或重放Run。在途append先排空，冻结期间后续检查点等待当前策略；append已经开始就不重试写入。失败导入同步恢复旧策略，Actor与storage保持原代次。根退役时沿Coordinator清理上下文直接向稳定storage确认最后落盘，随后释放独占锁
+=CoordinatorAssembly=硬依赖稳定=agent.journal_storage/v3=，文件、独占锁及最后成功序号归该权威；正常检查点通过短Scope发现可替换的=agent.journal/v3=策略。替换必须同时提供=composition.authority_journal/v1=，校验=journal-v2026=领域版本并转交导入的原服务，不能重建原文件或重放Run。策略原样转发快照与可选消息基线；在途append先排空，冻结期间后续检查点等待当前策略；append已经开始就不重试写入。失败导入同步恢复旧策略，Actor与storage保持原代次。根退役时沿Coordinator清理上下文直接向稳定storage确认最后落盘，随后释放独占锁
 
 已签发对象和回调保留原主体授权链。撤销后旧对象立即拒绝，即使转交其他调用者也不能恢复。撤销不等于销毁状态，资源回收仍须完成；Faulted不得强制卸载代码
 

@@ -36,6 +36,11 @@ impl Gate {
                         Box::pin(async move {
                             let snapshot =
                                 Snapshot::from_value(args.remove(0))?;
+                            let message_bases = Option::<
+                                std::collections::BTreeMap<String, usize>,
+                            >::from_value(
+                                args.remove(0)
+                            )?;
                             let cut = gate.armed.borrow_mut().take();
                             if matches!(cut, Some(Cut::BeforeAppend)) {
                                 gate.entered.notify_one();
@@ -47,10 +52,10 @@ impl Gate {
                                     vec![super::super::STORAGE.into()],
                                 )
                                 .await?;
-                            let result = super::super::append_in(
+                            let result = super::super::append_storage(
                                 &scope.context(),
-                                super::super::STORAGE,
-                                &snapshot,
+                                snapshot,
+                                message_bases,
                             )
                             .await;
                             scope.close().await?;

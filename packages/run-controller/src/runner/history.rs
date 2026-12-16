@@ -53,37 +53,24 @@ impl Engine {
         agent: &Agent,
         task: &Execution,
         args: Value,
+        reader: (Id, &str),
     ) -> Result<Authorization> {
         let run = args["run"].as_u64().unwrap_or(0);
-        let source = self
-            .snapshot
-            .runs
-            .get(&run)
-            .ok_or_else(|| Error::Unknown("history run".into()))?;
-        if source.agent != agent.id && source.task != task.id {
-            return Err(Error::PermissionDenied("history run".into()));
-        }
-        let source_task = source.task;
-        let session_id = self
-            .snapshot
-            .run_sessions
-            .get(&run)
-            .copied()
-            .or_else(|| {
-                self.snapshot
-                    .sessions
-                    .values()
-                    .find(|session| {
-                        session.messages.iter().any(|m| m.run == Some(run))
-                    })
-                    .map(|session| session.id)
-            })
-            .unwrap_or(
-                self.snapshot
-                    .subject(source.agent)
-                    .ok_or(Error::Cancelled)?
-                    .session,
-            );
+        let source = self.history_run(agent, task, run)?;
+        let session_id = self.history_session_id(source, None)?;
+        self.history_from_live_session(agent, task, args, session_id, reader)
+    }
+
+    pub(super) fn history_from_live_session(
+        &mut self,
+        agent: &Agent,
+        task: &Execution,
+        args: Value,
+        session_id: Id,
+        reader: (Id, &str),
+    ) -> Result<Authorization> {
+        let run = args["run"].as_u64().unwrap_or(0);
+        self.history_run(agent, task, run)?;
         // 同轮追加的工具消息尚未经过下一次Prepare，也必须先登记稳定身份。
         // synchronize保留已有来源和墓碑，原文变更仍显式拒绝。
         let pending = self
@@ -93,7 +80,74 @@ impl Engine {
             .ok_or(Error::Cancelled)?;
         synchronize(pending).map_err(history_recovery_error)?;
         let session = self.session_of(session_id)?;
+        self.history_page(agent, task, run, session, &args, reader)
+    }
+
+    pub(super) fn history_run(
+        &self,
+        agent: &Agent,
+        task: &Execution,
+        run: Id,
+    ) -> Result<&Run> {
+        let source = self
+            .snapshot
+            .runs
+            .get(&run)
+            .ok_or_else(|| Error::Unknown("history run".into()))?;
+        if source.agent != agent.id && source.task != task.id {
+            return Err(Error::PermissionDenied("history run".into()));
+        }
+        Ok(source)
+    }
+
+    pub(super) fn history_session_id(
+        &self,
+        source: &Run,
+        durable: Option<Id>,
+    ) -> Result<Id> {
+        let fallback = self
+            .snapshot
+            .subject(source.agent)
+            .ok_or(Error::Cancelled)?
+            .session;
+        Ok(history_session_id(
+            &self.snapshot,
+            source.id,
+            fallback,
+            durable,
+        ))
+    }
+
+    pub(super) fn cold_history(
+        &self,
+        agent: &Agent,
+        task: &Execution,
+        args: &Value,
+        mut session: Session,
+        reader: (Id, &str),
+    ) -> Result<Authorization> {
+        let run = args["run"].as_u64().unwrap_or(0);
+        self.history_run(agent, task, run)?;
+        synchronize(&mut session).map_err(history_recovery_error)?;
+        self.history_page(agent, task, run, &session, args, reader)
+    }
+
+    fn history_page(
+        &self,
+        agent: &Agent,
+        task: &Execution,
+        run: Id,
+        session: &Session,
+        args: &Value,
+        reader: (Id, &str),
+    ) -> Result<Authorization> {
         if let Some(call) = args["call"].as_str() {
+            if reader == (run, call) {
+                return Err(Error::PermissionDenied(
+                    "history audit source unavailable".into(),
+                ));
+            }
+            let source_task = self.history_run(agent, task, run)?.task;
             if args.get("message").is_some()
                 || args.get("message_start").is_some()
                 || args.get("message_limit").is_some()
@@ -121,7 +175,10 @@ impl Engine {
                 .snapshot
                 .tools
                 .iter()
-                .filter(|entry| entry.run == run)
+                // This read cannot publish its own result until it returns.
+                .filter(|entry| {
+                    entry.run == run && (entry.run, entry.id.as_str()) != reader
+                })
                 .count();
             if paired_sources == 0 || paired_sources < audits {
                 return Err(Error::PermissionDenied(
@@ -159,17 +216,17 @@ impl Engine {
                 "started_ms": execution.started_ms, "finished_ms": execution.finished_ms,
                 "source": null, "source_basis": "audit_record; no inferred SourceRef"
             });
-            return paginate(metadata, vec![], part, &text, &args);
+            return paginate(metadata, vec![], part, &text, args);
         }
         if args["part"].as_str().is_some_and(|part| part != "content") {
             return Err(Error::InvalidArguments(
                 "消息读取的part须为content".into(),
             ));
         }
-        let (start, end) = selection(session, &args)?;
+        let (start, end) = selection(session, args)?;
         let mut metadata = Vec::new();
         let mut parts = Vec::new();
-        let mut text = String::new();
+        let mut offset = 0;
         for ordinal in start..end {
             self.history_source(agent, task, session, ordinal)?;
             let message = &session.messages[ordinal];
@@ -179,10 +236,10 @@ impl Engine {
                 .iter()
                 .find(|entry| entry.ordinal == ordinal)
                 .ok_or_else(|| Error::Unknown("history source".into()))?;
-            let offset = text.chars().count();
-            text.push_str(&message.content);
+            let total_chars = message.content.chars().count();
             parts.push(json!({"source": entry.reference,
-                "offset": offset, "total_chars": message.content.chars().count()}));
+                "offset": offset, "total_chars": total_chars}));
+            offset += total_chars;
             metadata.push(json!({"source": entry.reference, "ordinal": ordinal,
                 "role": message.role, "run": message.run, "call_id": message.call_id,
                 "calls": message.calls.iter().enumerate().map(|(slot, call)| {
@@ -192,14 +249,16 @@ impl Engine {
                 "recorded_at_ms": message.recorded_at_ms, "finish": message.finish,
                 "block_count": message.blocks.len()}));
         }
-        paginate(
+        paginate_segments(
             json!({"kind": "messages", "session": session.id,
             "message_start": start, "message_end": end,
             "messages": metadata}),
             parts,
             "content",
-            &text,
-            &args,
+            session.messages[start..end]
+                .iter()
+                .map(|m| m.content.as_str()),
+            args,
         )
     }
 
@@ -210,7 +269,7 @@ impl Engine {
         session: &Session,
         ordinal: usize,
     ) -> Result<()> {
-        if !self.context_source_allowed(agent, task, session.id, ordinal) {
+        if !self.context_source_allowed(agent, task, session, ordinal) {
             return Err(Error::PermissionDenied(
                 "history message source".into(),
             ));
@@ -238,6 +297,30 @@ impl Engine {
         Ok(())
     }
 }
+fn history_session_id(
+    snapshot: &Snapshot,
+    run: Id,
+    fallback: Id,
+    durable: Option<Id>,
+) -> Id {
+    if let Some(id) = snapshot.run_sessions.get(&run) {
+        return *id;
+    }
+    let live = snapshot
+        .sessions
+        .values()
+        .find(|session| session_has_run(session, run))
+        .map(|session| session.id);
+    live.into_iter().chain(durable).min().unwrap_or(fallback)
+}
+
+pub(super) fn session_has_run(session: &Session, run: Id) -> bool {
+    session
+        .messages
+        .iter()
+        .any(|message| message.run == Some(run))
+}
+
 fn history_recovery_error(error: RecoveryError) -> Error {
     match error {
         RecoveryError::SourceChanged => Error::SourceChanged {
@@ -318,10 +401,25 @@ fn paginate(
     text: &str,
     args: &Value,
 ) -> Result<Authorization> {
+    paginate_segments(metadata, parts, part, std::iter::once(text), args)
+}
+
+/// Hash the same byte sequence as concatenation and allocate only the page.
+fn paginate_segments<'a>(
+    metadata: Value,
+    parts: Vec<Value>,
+    part: &str,
+    text: impl Iterator<Item = &'a str> + Clone,
+    args: &Value,
+) -> Result<Authorization> {
     let mut hasher = Sha256::new();
     hasher.update(serde_json::to_vec(&metadata)?);
     hasher.update(part.as_bytes());
-    hasher.update(text.as_bytes());
+    let mut total = 0;
+    for segment in text.clone() {
+        hasher.update(segment.as_bytes());
+        total += segment.chars().count();
+    }
     let version = format!("{:x}", hasher.finalize());
     if let Some(expected) = args["version"].as_str()
         && expected != version
@@ -333,11 +431,11 @@ fn paginate(
     }
     let offset = super::context_selection::page_number(args, "offset", 0)?;
     let limit = super::context_selection::page_number(args, "limit", 4096)?;
-    let total = text.chars().count();
     if offset > total {
         return Err(Error::InvalidArguments("offset超出正文".into()));
     }
-    let page: String = text.chars().skip(offset).take(limit).collect();
+    let page: String =
+        text.flat_map(str::chars).skip(offset).take(limit).collect();
     let next = offset + page.chars().count();
     Ok(Authorization::Special(
         json!({"metadata": metadata, "parts": parts,

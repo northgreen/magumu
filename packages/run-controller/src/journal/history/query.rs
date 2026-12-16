@@ -1,4 +1,6 @@
 use super::*;
+mod lookup;
+pub(crate) use lookup::MetadataKey;
 mod reverse;
 mod window;
 
@@ -97,6 +99,52 @@ impl HistoryStore {
             Some((_, Some(_))) => Err(HistoryError::SourceDeleted),
             Some((version, None)) => decode(&version),
         }
+    }
+
+    /// 通过最后一块的元数据计算序列化 Message 的字节数。
+    pub(crate) fn message_size(
+        &self,
+        view: &FrozenView,
+        message: u64,
+    ) -> HistoryResult<u64> {
+        self.version(view, message)?;
+        let (chunk, offset, size, ends, blob): (u64, i64, i64, i64, bool) = self
+            .connection
+            .query_row(
+                "SELECT chunk,byte_offset,length(data),ends,typeof(data)='blob'
+                 FROM chunks
+                 WHERE project=?1 AND session=?2 AND message=?3 AND field=?4
+                 ORDER BY chunk DESC LIMIT 1",
+                params![
+                    view.scope.project,
+                    key(view.scope.session),
+                    key(message),
+                    field_number(BodyField::Message),
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .map_err(sql_error)?;
+        if !blob
+            || ends != 1
+            || size <= 0
+            || offset < 0
+            || (chunk == 0) != (offset == 0)
+        {
+            return Err(HistoryError::StorageCorrupt);
+        }
+        sequence(
+            offset
+                .checked_add(size)
+                .ok_or(HistoryError::StorageCorrupt)?,
+        )
     }
 
     /// 用 SQL 块范围查询正文，结果同时受条数和原文字节预算约束。

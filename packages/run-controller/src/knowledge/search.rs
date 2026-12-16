@@ -175,23 +175,40 @@ impl Engine {
         }
         Ok(Authorization::Special(serde_json::to_value(page)?))
     }
+    pub(crate) fn knowledge_expand_session(&self, args: &Value) -> Option<Id> {
+        let reference = expand_reference(args).ok()?;
+        let runtime = self.knowledge.as_ref()?;
+        runtime
+            .agent_source(&reference)
+            .ok()
+            .map(|source| source.session)
+    }
+
+    pub(crate) fn check_knowledge_expand(
+        &self,
+        agent: &Agent,
+        task: &Execution,
+        args: &Value,
+    ) -> Result<()> {
+        let runtime = self.knowledge.as_ref().unwrap();
+        runtime.ingest(&self.snapshot)?;
+        let reference = expand_reference(args)?;
+        let count = message_page_limits(args)?.2;
+        runtime
+            .select_expand_sources(&principal(agent, task), &reference, count)
+            .map(drop)
+    }
+
     pub(crate) fn knowledge_expand(
         &mut self,
         agent: &Agent,
         task: &Execution,
-        args: Value,
+        args: &Value,
+        retained: Option<Result<Session>>,
     ) -> Result<Authorization> {
         let runtime = self.knowledge.as_ref().unwrap();
-        if ["message", "tag", "start", "end", "drop"]
-            .iter()
-            .any(|key| args.get(*key).is_some())
-        {
-            return Err(Error::InvalidArguments(
-                "source不能混用其他选择器".into(),
-            ));
-        }
-        let reference: knowledge::SourceRef =
-            serde_json::from_value(args["source"].clone())?;
+        runtime.ingest(&self.snapshot)?;
+        let reference = expand_reference(args)?;
         let selected_part = args["part"].as_str().unwrap_or(
             if args["verbose"].as_bool() == Some(false) {
                 "content"
@@ -204,12 +221,12 @@ impl Engine {
                 .store
                 .original(&principal(agent, task), &reference)
                 .map_err(bridge)?;
-            let offset = page_number(&args, "offset", 0)?;
-            let limit = page_number(&args, "limit", 4096)?;
+            let offset = page_number(args, "offset", 0)?;
+            let limit = page_number(args, "limit", 4096)?;
             if limit == 0 || limit > 8192 {
                 return Err(Error::InvalidArguments("limit".into()));
             }
-            if page_number(&args, "message_limit", 1)? != 1 {
+            if page_number(args, "message_limit", 1)? != 1 {
                 return Err(Error::InvalidArguments(
                     "Git来源只支持单提交分页".into(),
                 ));
@@ -241,64 +258,53 @@ impl Engine {
                 "next_offset": (offset + limit < total).then_some(offset + limit),
             })));
         }
-        let anchor = runtime.agent_source(&reference)?;
-        let offset = page_number(&args, "offset", 0)?;
-        let limit = page_number(&args, "limit", 4096)?;
-        let count = page_number(&args, "message_limit", 1)?;
-        if limit == 0 || limit > 8192 || count == 0 || count > 20 {
-            return Err(Error::InvalidArguments("原文分页范围".into()));
-        }
-        let mut candidates = runtime
-            .authority
-            .originals
-            .borrow()
-            .values()
-            .filter_map(|original| {
-                let source = runtime.agent_source(&original.source).ok()?;
-                (source.project == anchor.project
-                    && source.session == anchor.session
-                    && source.message >= anchor.message)
-                    .then_some((source, original.source.clone()))
+        let (offset, limit, count) = message_page_limits(args)?;
+        let principal = principal(agent, task);
+        let candidates =
+            runtime.select_expand_sources(&principal, &reference, count)?;
+        let anchor = &candidates[0].0;
+        let retained = retained.transpose()?;
+        let session = self
+            .snapshot
+            .sessions
+            .get(&anchor.session)
+            .or(retained.as_ref())
+            .filter(|session| {
+                session.id == anchor.session
+                    && session.recovery.project == anchor.project
             })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|(source, _)| source.message);
-        candidates.truncate(count);
-        if candidates
-            .first()
-            .is_none_or(|(_, source)| source != &reference)
-        {
-            return Err(Error::Knowledge(knowledge::Error::NotFound));
+            .ok_or_else(|| Error::Unknown("context session".into()))?;
+        if candidates.iter().any(|(source, _)| {
+            session.recovery.deleted_sources.contains(&source.message)
+        }) {
+            return Err(Error::Knowledge(knowledge::Error::DeletedSource));
         }
-        // 整个范围先授权，不能先输出第一页再发现后续消息属于别的任务。
-        let originals = candidates
-            .iter()
-            .map(|(_, source)| {
-                runtime
-                    .store
-                    .original(&principal(agent, task), source)
-                    .map_err(bridge)
-            })
-            .collect::<Result<Vec<_>>>()?;
         let mut remaining = limit;
         let mut pages = Vec::new();
         let mut restored = Vec::new();
         let mut next_source = None;
         let mut continuation = 0;
         let mut text = String::new();
-        for (index, ((source, reference), original)) in
-            candidates.iter().zip(originals.iter()).enumerate()
-        {
+        for (index, (source, reference)) in candidates.iter().enumerate() {
             if index > 0
                 && source.message != candidates[index - 1].0.message + 1
             {
                 return Err(Error::Knowledge(knowledge::Error::NotFound));
             }
+            if remaining == 0 {
+                next_source = Some(reference.clone());
+                break;
+            }
+            let original = runtime
+                .store
+                .original(&principal, reference)
+                .map_err(bridge)?;
             let message = checked_message(&original.payload, source)?;
             let part = match selected_part {
-                "message" => original.payload.clone(),
+                "message" => original.payload,
                 "content" => message.content,
                 "call" => {
-                    let slot = page_number(&args, "slot", 0)?;
+                    let slot = page_number(args, "slot", 0)?;
                     serde_json::to_string(message.calls.get(slot).ok_or_else(
                         || Error::InvalidArguments("call slot不存在".into()),
                     )?)?
@@ -309,10 +315,6 @@ impl Engine {
             let total = part.chars().count();
             if start > total {
                 return Err(Error::InvalidArguments("offset超出原文".into()));
-            }
-            if remaining == 0 {
-                next_source = Some(reference.clone());
-                break;
             }
             let page: String =
                 part.chars().skip(start).take(remaining).collect();
@@ -328,26 +330,93 @@ impl Engine {
                 break;
             }
         }
-        if let Some(session) = self.snapshot.sessions.get_mut(&anchor.session)
-            && session.recovery.project == anchor.project
-        {
-            let mut recovery = session.recovery.clone();
-            for source in &restored {
-                recovery
-                    .restore(source, &session.messages)
-                    .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-            }
-            session.recovery = recovery;
-            session.context_revision += restored.len() as u64;
+        let mut recovery = session.recovery.clone();
+        for source in &restored {
+            recovery
+                .restore(source, &session.messages)
+                .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         }
+        self.commit_context_recovery(
+            anchor.session,
+            retained,
+            recovery,
+            restored.len() as u64,
+        );
         let next_offset = next_source.as_ref().map(|_| continuation);
-        self.publish(EventKind::Changed);
         Ok(Authorization::Special(
             json!({"source":reference,"text":text,"pages":pages,
             "offset":offset,"next_source":next_source,"next_offset":next_offset}),
         ))
     }
 }
+
+impl KnowledgeRuntime {
+    fn select_expand_sources(
+        &self,
+        principal: &str,
+        reference: &knowledge::SourceRef,
+        count: usize,
+    ) -> Result<Vec<(SourceRef, knowledge::SourceRef)>> {
+        let anchor = self.agent_source(reference)?;
+        let mut candidates: Vec<(SourceRef, knowledge::SourceRef)> =
+            Vec::with_capacity(count);
+        for original in self.authority.originals.borrow().values() {
+            let Ok(source) = self.agent_source(&original.source) else {
+                continue;
+            };
+            if source.project != anchor.project
+                || source.session != anchor.session
+                || source.message < anchor.message
+            {
+                continue;
+            }
+            // Equal ordinals retain the original inventory order.
+            let slot = candidates
+                .partition_point(|(entry, _)| entry.message <= source.message);
+            if slot == count {
+                continue;
+            }
+            if candidates.len() == count {
+                candidates.pop();
+            }
+            candidates.insert(slot, (source, original.source.clone()));
+        }
+        if candidates
+            .first()
+            .is_none_or(|(_, source)| source != reference)
+        {
+            return Err(Error::Knowledge(knowledge::Error::NotFound));
+        }
+        // 整个范围先授权，不能先输出第一页再发现后续消息属于别的任务。
+        for (_, source) in &candidates {
+            self.store
+                .check_original(principal, source)
+                .map_err(bridge)?;
+        }
+        Ok(candidates)
+    }
+}
+
+fn expand_reference(args: &Value) -> Result<knowledge::SourceRef> {
+    if ["message", "tag", "start", "end", "drop"]
+        .iter()
+        .any(|key| args.get(*key).is_some())
+    {
+        return Err(Error::InvalidArguments("source不能混用其他选择器".into()));
+    }
+    Ok(serde_json::from_value(args["source"].clone())?)
+}
+
+fn message_page_limits(args: &Value) -> Result<(usize, usize, usize)> {
+    let offset = page_number(args, "offset", 0)?;
+    let limit = page_number(args, "limit", 4096)?;
+    let count = page_number(args, "message_limit", 1)?;
+    if !(1..=8192).contains(&limit) || !(1..=20).contains(&count) {
+        return Err(Error::InvalidArguments("原文分页范围".into()));
+    }
+    Ok((offset, limit, count))
+}
+
 fn search_selection(
     selected: &[String],
     scope: String,

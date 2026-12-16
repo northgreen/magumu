@@ -135,6 +135,13 @@ impl Ui {
                 })
                 .and_then(|id| self.selected_tools.get(&id))
                 .filter(|reference| {
+                    if kind == BufferKind::Tools && agent.is_some_and(|agent| {
+                        crate::components::history_pages::detail::matches_visible(
+                            self, agent, reference,
+                        )
+                    }) {
+                        return true;
+                    }
                     self.snapshot.tools.iter().any(|source| {
                         source.run == reference.run
                             && source.id == reference.call
@@ -173,7 +180,7 @@ impl Ui {
             .map(|b| b.id);
         let buffer = existing.unwrap_or_else(|| {
             let mut content = AppBuffer::view(kind, agent);
-            content.tool_reference = reference;
+            content.tool_reference = reference.clone();
             self.desktop.create_buffer(format!("{kind:?}"), content)
         });
         self.save_cursor();
@@ -218,6 +225,11 @@ impl Ui {
             )
             .map_err(framework_error)?;
         self.focus_window(id)?;
+        if let (Some(agent), Some(reference)) = (agent, reference.as_ref()) {
+            crate::components::history_pages::detail::bind_visible(
+                self, buffer, agent, reference,
+            );
+        }
         tracing::info!(
             event = "tui_float_opened",
             window = id.0,

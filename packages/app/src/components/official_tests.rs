@@ -41,6 +41,9 @@ fn artifact(library: &Path) -> ModuleArtifact {
     };
     #[cfg(not(unix))]
     let mode = 0o644;
+    use composition_compat::{
+        ExportObject, portable::factory::ComponentModule,
+    };
     let document = serde_json::json!({
         "format": 1,
         "files": {
@@ -54,11 +57,7 @@ fn artifact(library: &Path) -> ModuleArtifact {
             "name": "fixture",
             "role": "test",
             "path": filename,
-            "interface": {
-                "namespace": "composition",
-                "name": "component_module",
-                "major": 1,
-            },
+            "interface": ComponentModule::interface_id(),
         }],
     });
     std::fs::write(

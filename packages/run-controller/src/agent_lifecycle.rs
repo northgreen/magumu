@@ -5,6 +5,49 @@ use crate::*;
 mod tests;
 
 impl Engine {
+    pub(crate) async fn restore_agent_compression(&mut self) -> Result<()> {
+        let application = self.client.application();
+        for agent in self.snapshot.agents.values() {
+            let graph = crate::components::automatic_compression::AgentCompression::mount(
+                &application,
+                agent.id,
+                agent.enabled && self.config.mounts_automatic_compression(&agent.name),
+            ).await?;
+            self.agent_compression.insert(agent.id, graph);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn close_agent_compression(&mut self) -> Result<()> {
+        let mut result = Ok(());
+        for (_, graph) in std::mem::take(&mut self.agent_compression) {
+            result = result.and(graph.close().await);
+        }
+        result
+    }
+
+    pub(crate) fn compression_context(
+        &self,
+        agent: Id,
+    ) -> Option<composition_compat::GuestContext> {
+        self.agent_compression
+            .get(&agent)
+            .map(|graph| graph.context())
+    }
+
+    pub(crate) fn child_compression_context(
+        &self,
+        mut run: Id,
+    ) -> Option<composition_compat::GuestContext> {
+        while let Some(domain) = self.snapshot.subagents.get(&run) {
+            if let Some(owner) = domain.owner_agent {
+                return self.compression_context(owner);
+            }
+            run = domain.parent_run?;
+        }
+        self.compression_context(self.snapshot.runs.get(&run)?.agent)
+    }
+
     pub(crate) fn lifecycle_command(
         command: &Command,
     ) -> Option<(Id, AgentLifecycleOperation)> {
@@ -183,11 +226,6 @@ impl Engine {
             .collect::<Vec<_>>();
         for run in runs {
             self.btw_pending.remove(&run);
-            if self.snapshot.subagents.get(&run).is_some_and(|domain| {
-                domain.read_only && domain.parent_run.is_none()
-            }) {
-                self.btw_closing.insert(run);
-            }
             if let Some(control) = self.controls.get_mut(&run) {
                 control.pause = false;
                 control.handoff = None;
@@ -310,14 +348,45 @@ impl Engine {
         }
     }
 
+    fn retire_released_btw(&mut self, branches: Vec<(Id, Id)>) {
+        for (run, session) in branches {
+            self.btw_closing.insert(run);
+            self.finish_btw(run);
+            // The release barrier has already accepted this branch's session.
+            self.instruction_releases.remove(&session);
+        }
+    }
+
     async fn finish_agent_lifecycle(
         &mut self,
         agent: Id,
         operation: AgentLifecycleOperation,
     ) -> Result<()> {
         use AgentLifecycleOperation::*;
-        self.drain_instruction_releases().await?;
+        let branches = self
+            .snapshot
+            .subagents
+            .values()
+            .filter(|domain| {
+                domain.read_only
+                    && (operation == Destroy || domain.parent_run.is_none())
+                    && self.lifecycle_owns_agent(agent, domain.agent.id)
+            })
+            .map(|domain| (domain.run, domain.agent.session))
+            .collect::<Vec<_>>();
         if operation != Destroy {
+            self.instruction_releases
+                .extend(branches.iter().map(|(_, session)| *session));
+            self.drain_instruction_releases().await?;
+            let remount = operation == Restart
+                && self.snapshot.agents.get(&agent).is_some_and(|owner| {
+                    self.config.mounts_automatic_compression(&owner.name)
+                });
+            if let Some(graph) = self.agent_compression.get_mut(&agent) {
+                graph.set_enabled(false).await?;
+                graph.set_enabled(remount).await?;
+            }
+            self.retire_released_btw(branches);
             let owner = self
                 .snapshot
                 .agents
@@ -344,10 +413,15 @@ impl Engine {
             .collect::<Vec<_>>();
         self.instruction_releases.extend(child_sessions);
         self.drain_instruction_releases().await?;
+        if let Some(graph) = self.agent_compression.get(&agent) {
+            graph.close().await?;
+            self.agent_compression.remove(&agent);
+        }
         magumu_collaboration::retire_agent(
             &mut self.snapshot.collaboration,
             agent,
         )?;
+        self.retire_released_btw(branches);
         let mut owner = self.snapshot.agents.remove(&agent).unwrap();
         owner.current = None;
         owner.queue.clear();

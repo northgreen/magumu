@@ -3,7 +3,8 @@ use super::*;
 use composition_host::compute::ComputePool;
 use std::rc::Rc;
 
-const ARCHIVE_MESSAGES: usize = 64;
+const ARCHIVE_MESSAGES: usize = 65;
+const COVERED_USER: usize = 1;
 const MIB: usize = 1024 * 1024;
 const COMPUTE_LIMIT: usize = 16 * MIB;
 const INPUT_BUDGET: usize = 128 * 1024;
@@ -38,7 +39,12 @@ fn seed_archive(engine: &mut Engine) -> Prepared {
 
     // 大正文先于物化存在；发布后只追加新消息，保持来源指纹真实。
     let mut messages: Vec<_> = (0..ARCHIVE_MESSAGES)
-        .map(|_| Message::text("assistant", "x".repeat(MIB)))
+        .map(|ordinal| {
+            if ordinal == COVERED_USER {
+                return Message::text("user", "retain inside summary range");
+            }
+            Message::text("assistant", "x".repeat(MIB))
+        })
         .collect();
     let source_digest = digest(&messages);
     messages.push(Message::text("user", "retained baseline tail"));
@@ -78,7 +84,8 @@ fn seed_archive(engine: &mut Engine) -> Prepared {
             .materialization
             .entries
             .iter()
-            .all(|entry| { entry.ordinal >= ARCHIVE_MESSAGES })
+            .all(|entry| entry.ordinal == COVERED_USER
+                || entry.ordinal >= ARCHIVE_MESSAGES)
     );
     assert!(baseline.materialization.m0.len() < MIB);
     assert!(baseline.materialization.m1.len() < MIB);
@@ -129,8 +136,9 @@ fn prepare_active(engine: &mut Engine) -> Prepared {
         .iter()
         .flat_map(|segment| &segment.sources)
         .collect();
-    assert_eq!(selected.len(), 2);
-    for (entry, ordinal) in selected.iter().zip(ARCHIVE_MESSAGES..) {
+    assert_eq!(selected.len(), 3);
+    let ordinals = std::iter::once(COVERED_USER).chain(ARCHIVE_MESSAGES..);
+    for (entry, ordinal) in selected.iter().zip(ordinals) {
         assert_eq!(entry.ordinal, ordinal);
         assert_eq!(*entry, &source.recovery.sources[ordinal]);
         assert_eq!(entry.reference.session, 4);
@@ -225,7 +233,10 @@ async fn production_prepare_keeps_large_archive_outside_compute_payload() {
             let prepared =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     drop(seed_archive(&mut engine));
-                    prepare_active(&mut engine)
+                    engine.durable_history = true;
+                    let prepared = prepare_active(&mut engine);
+                    assert!(prepared.frozen.is_none());
+                    prepared
                 }));
             let pool = ComputePool::new(1, 2, 2, COMPUTE_LIMIT).unwrap();
             let outcome = match prepared {
@@ -256,4 +267,349 @@ async fn production_prepare_keeps_large_archive_outside_compute_payload() {
             }
         })
         .await;
+}
+
+#[tokio::test]
+async fn production_prepare_folds_large_summary_covered_cold_history() {
+    tokio::task::LocalSet::new()
+        .run_until(check_cold_history())
+        .await;
+}
+
+async fn check_cold_history() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut engine, _, _registrations) =
+        crate::approval::regressions::fixture(root.path());
+    let application = engine.client.application();
+    let pool = ComputePool::new(1, 2, 2, COMPUTE_LIMIT).unwrap();
+    let result = std::panic::AssertUnwindSafe(async {
+        drop(seed_archive(&mut engine));
+        engine.durable_history = true;
+        for reason in [
+            MaterializationReason::ModelChanged,
+            MaterializationReason::ToolsChanged,
+        ] {
+            check_cold_history_for(&mut engine, &pool, reason).await;
+        }
+    });
+    let result = futures_util::FutureExt::catch_unwind(result).await;
+    pool.close().await.unwrap();
+    application.shutdown().await.unwrap();
+    assert_eq!(application.executor().live_endpoints(), 0);
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+async fn check_cold_history_for(
+    engine: &mut Engine,
+    pool: &ComputePool,
+    reason: MaterializationReason,
+) {
+    use crate::runner::worker::projection_input::{self, PreparedProjection};
+
+    let source = engine.snapshot.sessions.get_mut(&4).unwrap();
+    let cache = source.recovery.materialized.as_mut().unwrap();
+    let original = cache.clone();
+    match reason {
+        MaterializationReason::ModelChanged => cache.model = "old-model".into(),
+        MaterializationReason::ToolsChanged => cache.tools_digest ^= 1,
+        _ => unreachable!(),
+    }
+    let prepared = engine
+        .prepare(3, engine.tools.snapshot(), None, None)
+        .unwrap();
+    assert!(prepared.session.is_none());
+    assert!(prepared.frozen.is_some());
+    assert!(prepared.cold_fold.is_some());
+    assert!(crate::compute_payload::capacity(&prepared) < COMPUTE_LIMIT);
+
+    let (_, PreparedProjection::Window(input)) =
+        projection_input::prepare(pool.clone(), prepared)
+            .await
+            .unwrap()
+    else {
+        panic!("cold fold must use a sparse source window");
+    };
+    compare_cold_fold(engine, &input, reason);
+    engine
+        .snapshot
+        .sessions
+        .get_mut(&4)
+        .unwrap()
+        .recovery
+        .materialized = Some(original);
+}
+
+fn compare_cold_fold(
+    engine: &mut Engine,
+    input: &crate::components::context::WindowProjection,
+    reason: MaterializationReason,
+) {
+    let ordinals: Vec<_> = input
+        .work
+        .segments
+        .iter()
+        .flat_map(|segment| segment.sources.iter().map(|source| source.ordinal))
+        .collect();
+    assert_eq!(
+        ordinals,
+        [COVERED_USER, ARCHIVE_MESSAGES, ARCHIVE_MESSAGES + 1]
+    );
+    assert_eq!(input.work.absolute_total, ARCHIVE_MESSAGES + 2);
+    let source = engine.snapshot.sessions.get_mut(&4).unwrap();
+    source.recovery.tool_selection = input.work.recovery.tool_selection.clone();
+    let expected = input
+        .builder
+        .materialize_frozen(
+            source,
+            &input.system.assemble(),
+            &input.system.render_runtime(&input.live),
+            &input.tools,
+            &DemoModel,
+            &input.model,
+        )
+        .unwrap();
+    let actual = crate::components::context::materialize_cold(
+        &input.builder,
+        input,
+        &DemoModel,
+    )
+    .unwrap();
+    assert_eq!(actual.messages, expected.messages);
+    assert_eq!(actual.tokens, expected.tokens);
+    let mut materialized = actual.materialization;
+    assert_eq!(materialized.reason, reason);
+    assert_eq!(
+        materialized.epoch,
+        source.recovery.materialization_epoch + 1
+    );
+    assert_eq!(materialized.m1, HISTORY_SINCE_EMPTY);
+    materialized.last_used_ms = expected.materialization.last_used_ms;
+    assert_eq!(
+        serde_json::to_value(materialized).unwrap(),
+        serde_json::to_value(expected.materialization).unwrap(),
+    );
+    let proof = input.work.publication();
+    verify_prepared_publication(source, &proof, true).unwrap();
+    source.recovery.revision += 1;
+    assert!(matches!(
+        verify_prepared_publication(source, &proof, true),
+        Err(Error::Conflict { .. })
+    ));
+    source.recovery.revision -= 1;
+    source.summaries[0].text.push('!');
+    assert!(matches!(
+        verify_prepared_publication(source, &proof, true),
+        Err(Error::Recovery(RecoveryError::SourceChanged))
+    ));
+    source.summaries[0].text.pop();
+}
+
+#[tokio::test]
+async fn uncovered_durable_prepare_skips_clone_only_on_proven_rejection() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            let application = engine.client.application();
+            let check = std::panic::AssertUnwindSafe(
+                check_uncovered_admission(&mut engine, application.compute()),
+            );
+            let result = futures_util::FutureExt::catch_unwind(check).await;
+            application.shutdown().await.unwrap();
+            if let Err(panic) = result {
+                std::panic::resume_unwind(panic);
+            }
+        })
+        .await;
+}
+
+async fn check_uncovered_admission(engine: &mut Engine, pool: ComputePool) {
+    use crate::runner::worker::projection_input::{self, PreparedProjection};
+
+    engine.models.insert("test".into(), Rc::new(DemoModel));
+    engine.available_models = vec!["test".into()];
+    engine.durable_history = true;
+    engine.snapshot.sessions.insert(
+        4,
+        session(vec![Message::text("user", "uncovered history"); 6]),
+    );
+    let prepared = engine
+        .prepare(3, engine.tools.snapshot(), None, None)
+        .unwrap();
+    assert_eq!(prepared.frozen.as_ref().unwrap().range, 0..2);
+    assert!(prepared.full_session().is_ok());
+    assert!(matches!(
+        projection_input::prepare(pool.clone(), prepared).await,
+        Ok((_, PreparedProjection::Full(_)))
+    ));
+
+    let limit = pool.max_payload_bytes();
+    let mut messages = vec![Message::text("user", "uncovered history"); 6];
+    messages[0].content = "x".repeat(limit + 1);
+    engine.snapshot.sessions.insert(4, session(messages));
+    let prepared = engine
+        .prepare(3, engine.tools.snapshot(), None, None)
+        .unwrap();
+    let frozen = prepared.frozen.as_ref().unwrap();
+    assert_eq!(frozen.range, 0..2);
+    assert_eq!(frozen.rejected_projection_bytes, Some(limit + 1));
+    assert!(prepared.session.is_none());
+    assert!(prepared.window.is_none());
+    assert!(!prepared.compress);
+    assert!(matches!(
+        projection_input::prepare(pool, prepared).await,
+        Err(Error::Compute(crate::ComputeError::PayloadTooLarge))
+    ));
+}
+
+#[tokio::test]
+async fn summary_preflight_folds_candidate_without_copying_large_archive() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            let application = engine.client.application();
+            let pool = ComputePool::new(1, 2, 2, COMPUTE_LIMIT).unwrap();
+            let check = std::panic::AssertUnwindSafe(
+                check_candidate_preflight(&mut engine, &pool),
+            );
+            let result = futures_util::FutureExt::catch_unwind(check).await;
+            pool.close().await.unwrap();
+            application.shutdown().await.unwrap();
+            if let Err(panic) = result {
+                std::panic::resume_unwind(panic);
+            }
+        })
+        .await;
+}
+
+async fn check_candidate_preflight(engine: &mut Engine, pool: &ComputePool) {
+    use crate::runner::worker::{
+        projection_input::PreparedProjection, summary_candidate_projection,
+    };
+
+    drop(seed_archive(engine));
+    engine.durable_history = true;
+    let source = engine.snapshot.sessions.get_mut(&4).unwrap();
+    let summary = extend_candidate_archive(source);
+    source.recovery.materialized.as_mut().unwrap().model = "old-model".into();
+    let prepared = engine
+        .prepare(3, engine.tools.snapshot(), None, None)
+        .unwrap();
+    assert!(prepared.cold_fold.is_some());
+    let epoch = prepared.recovery().unwrap().materialization_epoch;
+    let (reply, confirmed) = oneshot::channel();
+    engine.worker(WorkerEvent::SummaryCandidateBase {
+        run: 3,
+        binding: prepared.summary_binding(1).unwrap(),
+        previous_epoch: epoch,
+        summary: Box::new(summary.clone()),
+        reply,
+    });
+    let candidate = confirmed.await.unwrap().unwrap();
+    let PreparedProjection::Window(input) =
+        summary_candidate_projection(&prepared, candidate, &summary)
+    else {
+        panic!("candidate preflight must select a sparse window");
+    };
+
+    let source = engine.snapshot.sessions.get_mut(&4).unwrap();
+    assert_eq!(source.summaries.len(), 1);
+    assert!(crate::compute_payload::capacity(source) > COMPUTE_LIMIT);
+    let original_cache = source.recovery.materialized.take();
+    source.summaries.push(summary.clone());
+    let expected = input
+        .builder
+        .materialize_frozen(
+            source,
+            &input.system.assemble(),
+            &input.system.render_runtime(&input.live),
+            &input.tools,
+            &DemoModel,
+            &input.model,
+        )
+        .unwrap();
+    source.summaries.pop();
+    source.recovery.materialized = original_cache;
+    source.context_revision += 1;
+    assert!(matches!(
+        engine.summary_candidate_base(
+            3,
+            &prepared.summary_binding(1).unwrap(),
+            epoch,
+            &summary,
+        ),
+        Err(Error::Conflict { .. })
+    ));
+
+    let bytes = input.compute_payload_bytes().unwrap();
+    let actual = pool
+        .run(bytes, move || {
+            crate::components::context::materialize_cold(
+                &input.builder,
+                &input,
+                &DemoModel,
+            )
+        })
+        .await
+        .expect("16 MiB quota must admit the sparse candidate")
+        .unwrap();
+    assert_eq!(actual.messages, expected.messages);
+    assert_eq!(actual.tokens, expected.tokens);
+    assert_eq!(actual.materialization.summaries_count, 2);
+    assert_eq!(
+        actual.materialization.summaries_digest,
+        expected.materialization.summaries_digest,
+    );
+    let ordinals: Vec<_> = actual
+        .materialization
+        .entries
+        .iter()
+        .map(|entry| entry.ordinal)
+        .collect();
+    assert_eq!(
+        ordinals,
+        [
+            COVERED_USER,
+            ARCHIVE_MESSAGES,
+            ARCHIVE_MESSAGES + 1,
+            summary.end,
+            summary.end + 1,
+        ],
+    );
+    assert!(actual.messages.windows(2).any(|pair| {
+        pair[0].calls.iter().any(|call| call.id == "pair")
+            && pair[1].call_id.as_deref() == Some("pair")
+    }));
+}
+
+fn extend_candidate_archive(source: &mut Session) -> Summary {
+    source
+        .messages
+        .push(Message::text("assistant", "superseded tail"));
+    let end = source.messages.len();
+    let mut calling = Message::text("assistant", "retained tool call");
+    calling.run = Some(3);
+    calling.calls.push(magumu_session_api::ToolCall {
+        id: "pair".into(),
+        name: "fs.list".into(),
+        arguments: serde_json::json!({}),
+    });
+    let mut result = Message::text("tool", "retained tool result");
+    result.run = Some(3);
+    result.call_id = Some("pair".into());
+    source.messages.extend([calling, result]);
+    source.context_revision += 1;
+    Summary {
+        start: 0,
+        end,
+        source_digest: digest(&source.messages[..end]),
+        text: "New candidate includes the superseded tail.".into(),
+        generator: "test".into(),
+        active: true,
+    }
 }

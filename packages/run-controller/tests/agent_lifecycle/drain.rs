@@ -75,6 +75,15 @@ async fn destroy_waits_for_tool_cleanup_and_commits_resource_release() {
 
 #[tokio::test]
 async fn stop_waits_for_internal_subdomain_cleanup() {
+    retire_with_internal_subdomain(false).await;
+}
+
+#[tokio::test]
+async fn destroy_waits_for_internal_subdomain_cleanup() {
+    retire_with_internal_subdomain(true).await;
+}
+
+async fn retire_with_internal_subdomain(destroy: bool) {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -115,20 +124,24 @@ async fn stop_waits_for_internal_subdomain_cleanup() {
             message(&client, agent, "spawn-child").await;
             notified(&child.entered).await;
             let request = client.clone();
-            let stopping = tokio::task::spawn_local(async move {
-                request
-                    .command(Command::SetAgentEnabled {
+            let retiring = tokio::task::spawn_local(async move {
+                let command = if destroy {
+                    Command::DestroyAgent { agent }
+                } else {
+                    Command::SetAgentEnabled {
                         agent,
                         enabled: false,
-                    })
-                    .await
+                    }
+                };
+                request.command(command).await
             });
             notified(&child.cancelling).await;
-            assert!(!stopping.is_finished());
+            assert!(!retiring.is_finished());
             child.release.notify_one();
-            stopping.await.unwrap().unwrap();
+            assert_eq!(retiring.await.unwrap().unwrap(), agent);
             assert!(child.cleaned.get());
             let snapshot = client.durable_snapshot().await.unwrap();
+            assert_eq!(snapshot.retired_agents.contains_key(&agent), destroy);
             assert!(!snapshot.subagents.is_empty());
             assert!(snapshot.subagents.values().all(|domain| domain.drained));
             assert!(

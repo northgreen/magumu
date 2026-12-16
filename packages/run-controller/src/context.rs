@@ -15,7 +15,8 @@ pub use magumu_context::{
 pub(crate) use magumu_context::{
     MaterializedProjection, PromptInstructionsExt, RecoveryStateExt,
 };
-use model_adapter::{BorrowedModel, OwnedModel};
+pub(crate) use model_adapter::BorrowedModel;
+use model_adapter::OwnedModel;
 
 /// 在计算线程使用同步预算适配器准备窗口；提供者计数归受管服务。
 pub(crate) fn prepare_source_window(
@@ -239,6 +240,23 @@ pub async fn generate_compartments(
     magumu_context::generate_compartments(
         plan,
         builder,
+        Rc::new(OwnedModel(model)),
+        cancel,
+    )
+    .await
+    .map_err(Into::into)
+}
+
+/// Adapt the managed model to the incremental summary algorithm.
+pub(crate) async fn compress_frozen(
+    input: magumu_context::FrozenSummaryInput<'_>,
+    source: &dyn magumu_context::FrozenSummarySource,
+    model: Rc<dyn Model>,
+    cancel: CancellationToken,
+) -> Result<Option<Summary>> {
+    magumu_context::compress_frozen(
+        input,
+        source,
         Rc::new(OwnedModel(model)),
         cancel,
     )

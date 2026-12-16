@@ -28,7 +28,7 @@ fn export_attachments(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    let factory = runtime::hosting::factory(
+    let factory = runtime::hosting::managed_factory(
         instance.application.clone(),
         instance.store.clone(),
     )
@@ -60,13 +60,34 @@ pub async fn install_attachments(
         ));
     }
     let runtime = runtime::AttachmentStore::new(store.root().to_owned());
-    application
+    let listing =
+        runtime::hosting::prepare_directory_listing().map_err(protocol)?;
+    let listing = application
+        .install_prepared(listing)
+        .await
+        .map_err(protocol)?;
+    let attachments = match application
         .install::<AttachmentAssembly>(AttachmentAssemblyInputs {
             store: runtime,
             application: application.clone(),
         })
         .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
-    store.attach(application)?;
+    {
+        Ok(attachments) => attachments,
+        Err(error) => {
+            listing.retire().await.map_err(protocol)?;
+            return Err(protocol(error));
+        }
+    };
+    if let Err(error) = store.attach(application) {
+        let attachments_cleanup = attachments.retire().await;
+        let listing_cleanup = listing.retire().await;
+        attachments_cleanup.and(listing_cleanup).map_err(protocol)?;
+        return Err(error);
+    }
     Ok(store)
+}
+
+fn protocol(error: composition_compat::Error) -> Error {
+    Error::Protocol(error.to_string())
 }

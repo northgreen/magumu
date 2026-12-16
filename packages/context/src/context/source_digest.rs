@@ -37,13 +37,18 @@ impl Write for Anchor {
     }
 }
 
+/// 以原始 JSON 字节顺序计算指纹，保持常量额外缓冲并传播编码错误。
+pub fn json_fingerprint(
+    value: &(impl serde::Serialize + ?Sized),
+) -> serde_json::Result<u64> {
+    let mut writer = Anchor::new();
+    serde_json::to_writer(&mut writer, value)?;
+    Ok(writer.hash)
+}
+
 /// 对原始消息编码计算确定性锚点，用于检测来源变更。
 pub fn digest(messages: &[Message]) -> u64 {
-    let mut writer = Anchor::new();
-    match serde_json::to_writer(&mut writer, messages) {
-        Ok(()) => writer.hash,
-        Err(_) => INITIAL,
-    }
+    json_fingerprint(messages).unwrap_or(INITIAL)
 }
 
 pub(super) struct MessageDigest {

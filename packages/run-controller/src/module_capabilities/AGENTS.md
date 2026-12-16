@@ -2,9 +2,10 @@
 
 这些组件只在可信组合根显式安装，保留原 Application、Actor、Tools、附件、权限与 Journal 权威；模块输入不得携带宿主私有句柄
 
-ACP 协调器及连接 session 使用 `module_coordinator/v2` 与
-`module_coordinator_session/v2`，方法类型表携带 Command v9 和 Snapshot v6。
-内部 ACP 入口为 `agent.acp/v2`；DTO Shape 变化需同步核对引用能力和动态库。
+ACP 协调器及连接 session 使用 `module_coordinator/v4` 与
+`module_coordinator_session/v4`。连接读取自己创建的 Agent 与对应轮次；
+终态经 Journal 确认。内部 ACP 入口为 `agent.acp/v4`，DTO 变更须同步核对
+引用能力与动态库。
 
 - `tools`：类型化 ToolCallback、Invocation、ToolOutput 与 ToolControl。真实执行走原 Schema/代次/锁/实时授权链；ToolControl 进度受原通道背压，完成会唤醒取消观察，迟到进度返回 Closed
 - `tool_session`：组件 initialize 中取得 ToolRegistry.open 的回执，后续动态注册跨短命管理 scope 存活；显式 revoke 只撤销精确代次，session.close/父组件清理撤销全部注册。登记先进入 session 再 await，防止并发关闭漏掉已接收注册。Ticket 按 Registration.generation 匹配，禁止并发同名替换偷换回执身份。ToolRegistry.register 便利入口仍归直接 caller scope

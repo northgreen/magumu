@@ -8,10 +8,11 @@ use crate::*;
 mod handoff_tests;
 
 /// 仅进程内的可信输入，含知识读取句柄；不能放进公共检视结果跨ABI传递。
-pub(crate) struct InspectionSeed {
+pub(crate) struct InspectionSeed<S = Session> {
+    pub compression_context: Option<composition_compat::GuestContext>,
     pub thinking: Option<magumu_knowledge::Thinking>,
     pub agent: Agent,
-    pub session: Session,
+    pub session: S,
     pub task: Option<Id>,
     pub lease: Option<u64>,
     pub run: Option<Id>,
@@ -23,6 +24,41 @@ pub(crate) struct InspectionSeed {
     pub protection: ProjectionProtection,
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     pub durable: bool,
+}
+
+/// Session facts needed to revalidate an inspection without copying bodies.
+pub(crate) struct InspectionRevision {
+    pub context: u64,
+    pub epoch: u64,
+    pub recovery: u64,
+    pub operation: u64,
+    pub message: u64,
+    pub project: ProjectIdentity,
+    pub restored: Vec<u64>,
+    pub deleted: Vec<u64>,
+    pub sources: Vec<SourceEntry>,
+}
+
+impl InspectionRevision {
+    pub(crate) fn capture(session: &Session, check_tombstones: bool) -> Self {
+        let recovery = &session.recovery;
+        Self {
+            context: session.context_revision,
+            epoch: recovery.materialization_epoch,
+            recovery: recovery.revision,
+            operation: recovery.next_operation,
+            message: recovery.next_message,
+            project: recovery.project.clone(),
+            restored: recovery.restored.clone(),
+            deleted: recovery.deleted_sources.clone(),
+            // Only the post-projection knowledge check consumes the ledger.
+            sources: if check_tombstones && !recovery.project.id.is_empty() {
+                recovery.sources.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    }
 }
 
 impl Engine {
@@ -255,11 +291,12 @@ impl Engine {
             })
     }
     /// 只克隆内存事实，不调用prepare、分配ID、修改回收队列或发布检查点。
-    pub(crate) fn inspection_seed(
-        &self,
+    pub(crate) fn inspection_seed<'a, S>(
+        &'a self,
         id: Id,
         catalog: Vec<ToolSpec>,
-    ) -> Result<InspectionSeed> {
+        session_input: impl FnOnce(&'a Session) -> S,
+    ) -> Result<InspectionSeed<S>> {
         let agent = self
             .snapshot
             .agents
@@ -287,11 +324,12 @@ impl Engine {
             self.validate_thinking(&agent.model, thinking)?;
         }
         Ok(InspectionSeed {
+            compression_context: self.compression_context(id),
             thinking,
             live: self.context_runtime(agent, task, run),
             tools,
             agent: agent.clone(),
-            session: self.session_of(agent.session)?.clone(),
+            session: session_input(self.session_of(agent.session)?),
             task: task.map(|task| task.id),
             lease: execution.map(|task| task.lease),
             run,

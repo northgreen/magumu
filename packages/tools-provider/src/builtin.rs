@@ -106,7 +106,7 @@ pub fn specs() -> Vec<ToolSpec> {
         output: json!({"type":"object"}),
         generation: 0,
         permission,
-        parallel: true,
+        parallel: name != "fs.patch",
         default_policy: None,
     })
     .collect()

@@ -354,13 +354,20 @@ async fn scenario(mode: &str) {
         client.command(Command::UpdateRole(role)).await.unwrap();
     }
     release.notify_one();
-    if let Some(held) = held {
-        super::permissions::wait_for(&client, |s| {
+    if let Some((held, workspace)) = held {
+        let state = super::permissions::wait_for(&client, |s| {
             s.tools
                 .iter()
                 .any(|t| t.name == "fs.patch" && t.approval.is_some())
         })
         .await;
+        let run = state
+            .tools
+            .iter()
+            .find(|t| t.name == "fs.patch" && t.approval.is_some())
+            .unwrap()
+            .run;
+        wait_for_workspace_acquire(&app, workspace, run, mode).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
         let command = match mode {
             "lock-deny" => Command::ReplacePermissions {
@@ -538,11 +545,45 @@ async fn ancestor_revocation_after_workspace_lock_wait_over_real_http() {
         .await;
 }
 
+async fn wait_for_workspace_acquire(
+    app: &Application,
+    workspace: composition_core::BindingId,
+    run: Id,
+    mode: &str,
+) {
+    let caller = format!("tool.call:{run}");
+    let is_in_flight = |fiber: &composition_core::Status, expected: &str| {
+        fiber.blockers.iter().any(|blocker| {
+            matches!(blocker, composition_core::Blocker::InFlight { effect }
+                if effect == expected)
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let status = app.status().await.unwrap();
+            let provider = status.get(workspace.fiber).unwrap();
+            // 仅此叶工具会调用工作区服务；测试 Scope 仍持有同一根的锁回执。
+            if provider.epoch == workspace.epoch
+                && is_in_flight(provider, "exported callable")
+                && status.fibers.iter().any(|fiber| {
+                    fiber.name == caller
+                        && is_in_flight(fiber, "compat endpoint")
+                })
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{mode}: leaf did not reach workspace acquire"));
+}
+
 /// 用真实 workspace 组件持有锁回执，直到测试显式关闭 Scope。
 async fn hold_workspace(
     app: &Application,
     root: std::path::PathBuf,
-) -> composition_host::Scope {
+) -> (composition_host::Scope, composition_core::BindingId) {
     use composition_compat::{
         Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire,
     };
@@ -601,5 +642,5 @@ async fn hold_workspace(
         .unwrap()
         .unwrap();
     release.cancel();
-    scope
+    (scope, lock.owner_identity())
 }

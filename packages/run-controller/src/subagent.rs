@@ -488,6 +488,7 @@ impl Engine {
         let (reply, answer) = oneshot::channel();
         self.child_answers.insert(run, reply);
         let worker = crate::runner::Worker {
+            compression_context: self.child_compression_context(run),
             lease: 1,
             subject: ExecutionSubject::Subagent(task),
             resource_project: project,

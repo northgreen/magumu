@@ -77,11 +77,7 @@ fn range_ids(session: &Session, args: &Value) -> Result<Vec<u64>> {
         .as_u64()
         .or_else(|| args["message"].as_u64())
         .ok_or_else(|| invalid("需要稳定message ID"))?;
-    let index = session
-        .recovery
-        .sources
-        .iter()
-        .position(|entry| entry.reference.message == start)
+    let index = source_index(session, start)
         .ok_or_else(|| Error::Unknown("context start".into()))?;
     let count = if args.get("start").is_some() {
         if args.get("message_limit").is_some() {
@@ -90,11 +86,7 @@ fn range_ids(session: &Session, args: &Value) -> Result<Vec<u64>> {
         let end = args["end"]
             .as_u64()
             .ok_or_else(|| invalid("start需要end"))?;
-        let last = session
-            .recovery
-            .sources
-            .iter()
-            .position(|entry| entry.reference.message == end)
+        let last = source_index(session, end)
             .filter(|last| *last >= index)
             .ok_or_else(|| invalid("end须为不早于start的稳定ID"))?;
         last - index + 1
@@ -104,14 +96,20 @@ fn range_ids(session: &Session, args: &Value) -> Result<Vec<u64>> {
     if count == 0 || count > 20 {
         return Err(invalid("恢复范围须为1..=20条消息"));
     }
-    Ok(session
-        .recovery
-        .sources
+    Ok(session.recovery.sources[index..]
         .iter()
-        .skip(index)
         .take(count)
         .map(|entry| entry.reference.message)
         .collect())
+}
+
+// The source ledger is ordered by stable message ID, as in Recovery::locate.
+fn source_index(session: &Session, message: u64) -> Option<usize> {
+    session
+        .recovery
+        .sources
+        .binary_search_by_key(&message, |entry| entry.reference.message)
+        .ok()
 }
 fn part(args: &Value) -> Result<SourcePart> {
     let default = if args["verbose"].as_bool() == Some(false) {

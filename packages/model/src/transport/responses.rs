@@ -22,7 +22,7 @@ impl ResponsesModel {
         self.0 = self.0.for_model(model, parameters).with_prompt_cache(cache);
         self
     }
-    fn domain(&self) -> String {
+    pub(super) fn domain(&self) -> String {
         super::replay::replay_domain(
             "openai-responses",
             &self.0.provider,
@@ -142,17 +142,12 @@ impl Transport for ResponsesModel {
             return token_estimate::Input::portable(input);
         }
         let (messages, tools, complete) = token_estimate::parts(input);
-        self.0.check_images(messages)?;
-        let mut values = Vec::new();
-        for message in messages {
-            self.message(message, &mut values, false)?;
-        }
-        Ok(token_estimate::Input::encoded(
-            values,
-            token_estimate::tool_values(tools),
-            crate::attachments::image_tokens(messages),
+        batch_counter::count(
+            batch_counter::Encoder::Responses(self),
+            messages,
+            tools,
             complete,
-        ))
+        )
     }
     fn generate(
         &self,

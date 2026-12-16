@@ -301,13 +301,18 @@ pub(crate) async fn prepare(
         .declare_contract(magumu_tool_presenter::syntax::Syntax::contract())
         .map_err(foreign)?;
     let provider = application.provider(INTERFACE).await.map_err(foreign)?;
+    let identity = format!("{}/{provider:?}", application.instance_id());
+    // During startup the official syntax provider can appear while a frame is
+    // being prepared. With no provider to call, leave the frame on plain text.
+    if provider.is_none() {
+        return Ok((identity, Arc::default()));
+    }
     let owners: Vec<_> = sources
         .iter()
         .map(|source| source.owner)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let identity = format!("{}/{provider:?}", application.instance_id());
     let scope = application
         .scope_in_with_requirements(
             parent,

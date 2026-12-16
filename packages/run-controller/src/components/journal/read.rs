@@ -13,10 +13,23 @@ where
     T: Send + 'static,
     F: FnOnce(&Journal) -> HistoryResult<T> + Send + 'static,
 {
+    execute_with_error(owner, || HistoryError::WorkerFailed, operation).await
+}
+
+pub(super) async fn execute_with_error<T, E, F>(
+    owner: Arc<Mutex<Storage>>,
+    worker_failed: fn() -> E,
+    operation: F,
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    F: FnOnce(&Journal) -> Result<T, E> + Send + 'static,
+{
     tokio::task::spawn_blocking(move || {
-        let storage = owner.lock().map_err(|_| HistoryError::WorkerFailed)?;
+        let storage = owner.lock().map_err(|_| worker_failed())?;
         operation(&storage.journal)
     })
     .await
-    .map_err(|_| HistoryError::WorkerFailed)?
+    .map_err(|_| worker_failed())?
 }

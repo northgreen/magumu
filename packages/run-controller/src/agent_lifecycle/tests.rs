@@ -263,3 +263,77 @@ async fn subdomain_error(cleanup_failed: bool) {
         })
         .await;
 }
+
+#[tokio::test]
+async fn destroy_removes_drained_btw_branches_with_or_without_a_parent_run() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            let owner = engine.snapshot.agents[&1].clone();
+            for (run, parent_run) in [(10, Some(3)), (20, None)] {
+                let agent = run + 1;
+                let session = run + 2;
+                let task = run + 3;
+                engine.snapshot.subagents.insert(
+                    run,
+                    crate::subagent::Domain {
+                        read_only: true,
+                        parent_sources: vec![],
+                        max_steps: None,
+                        parent_run,
+                        owner_agent: Some(owner.id),
+                        owner_session: Some(owner.session),
+                        run,
+                        task,
+                        agent: Agent {
+                            id: agent,
+                            session,
+                            current: None,
+                            enabled: false,
+                            ..owner.clone()
+                        },
+                        depth: 1,
+                        drained: true,
+                    },
+                );
+                engine.snapshot.sessions.insert(
+                    session,
+                    Session {
+                        id: session,
+                        recovery: Default::default(),
+                        messages: vec![],
+                        summaries: vec![],
+                        context_tokens: 0,
+                        context_revision: 0,
+                    },
+                );
+                engine.snapshot.run_sessions.insert(run, session);
+            }
+
+            engine
+                .begin_agent_lifecycle(
+                    owner.id,
+                    AgentLifecycleOperation::Destroy,
+                )
+                .unwrap();
+            assert!(engine.controls[&3].cancel.is_cancelled());
+            assert!(!engine.snapshot.subagents.is_empty());
+            engine.worker(WorkerEvent::Done {
+                run: 3,
+                result: Err(Error::Cancelled),
+            });
+            engine.checkpoints.clear();
+            engine.settle_agent_lifecycles().await;
+
+            assert!(engine.snapshot.retired_agents.contains_key(&owner.id));
+            assert!(engine.snapshot.subagents.is_empty());
+            assert!(engine.snapshot.sessions.is_empty());
+            assert!(engine.snapshot.run_sessions.is_empty());
+            assert!(engine.btw_closing.is_empty());
+            assert!(engine.instruction_releases.is_empty());
+            assert_eq!(engine.snapshot.runs[&3].state, RunState::Cancelled);
+        })
+        .await;
+}

@@ -63,35 +63,9 @@ impl Client {
         let cleanup = scope.close().await.map_err(bridge);
         result.and_then(|value| cleanup.map(|_| value))
     }
-    /// 列举本提供者持久登记的隔离工作区；重启后仍可读取。
     pub async fn list(&self, path: &Path) -> crate::Result<Vec<Workspace>> {
-        let scope = self
-            .application
-            .scope("vcs.list", vec![DIRECTORY.into()])
+        crate::components::workspace::list(&self.application, path.to_owned())
             .await
-            .map_err(bridge)?;
-        let result = async {
-            let directory = DirectoryClient::new(
-                scope.require(DIRECTORY).await.map_err(bridge)?,
-                scope.context(),
-            )
-            .map_err(bridge)?;
-            let repository = directory
-                .open(path.to_owned().into())
-                .await
-                .map_err(bridge)?
-                .map_err(agent_error)?
-                .ok_or_else(|| agent_error(Failure::NotRepository))?;
-            RepositoryClient::new(repository.object, scope.context())
-                .map_err(bridge)?
-                .list()
-                .await
-                .map_err(bridge)?
-                .map_err(agent_error)
-        }
-        .await;
-        let cleanup = scope.close().await.map_err(bridge);
-        result.and_then(|value| cleanup.map(|_| value))
     }
     /// 创建工作区；取消观察先唤醒再排空 Scope。
     pub async fn create(

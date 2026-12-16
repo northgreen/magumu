@@ -1,11 +1,11 @@
 //! 通过真实组件取消能力验证来源命令回收，HTTP尚未发送。
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 use super::*;
 use crate::{Application, components, discovery, knowledge::semantic};
 use composition_compat::{ExportObject, ObjectRef};
+use std::{fs, io, num::NonZeroU32, os::fd::AsRawFd};
 use tokio::net::TcpListener;
 
-#[cfg(unix)]
 #[tokio::test]
 async fn credentials_semantic_and_discovery_cancel_reap_before_return() {
     tokio::task::LocalSet::new().run_until(async {
@@ -16,7 +16,11 @@ async fn credentials_semantic_and_discovery_cancel_reap_before_return() {
             let address = listener.local_addr().unwrap();
             let source = CredentialSource::Command(CredentialCommand {
                 argv: vec!["python3".into(), "-c".into(),
-                    "import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)".into(),
+                    concat!(
+                        "import os,pathlib,sys,time; marker=pathlib.Path(sys.argv[1]); ",
+                        "pending=marker.with_suffix('.tmp'); pending.write_text(str(os.getpid())); ",
+                        "pending.replace(marker); time.sleep(30)",
+                    ).into(),
                     marker.to_string_lossy().into_owned()],
                 timeout_ms: 3000,
             });
@@ -61,11 +65,18 @@ async fn credentials_semantic_and_discovery_cancel_reap_before_return() {
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
             }).await.unwrap();
-            let pid = std::fs::read_to_string(&marker).unwrap();
+            let pid = fs::read_to_string(&marker).unwrap().parse::<NonZeroU32>().unwrap();
+            let process = fs::File::open(format!("/proc/{pid}")).unwrap();
+            let stat = format!("/proc/self/fd/{}/stat", process.as_raw_fd());
+            assert!(fs::read_to_string(&stat).unwrap().starts_with(&format!("{pid} (")));
             stopped.cancel();
             let result = tokio::time::timeout(std::time::Duration::from_secs(2), work).await.unwrap().unwrap();
             assert_eq!(result, Err(Error::Cancelled));
-            assert!(std::fs::read_to_string(format!("/proc/{pid}/stat")).is_err());
+            let error = fs::read_to_string(&stat).expect_err("credential command still present after cancellation returned");
+            assert!(
+                error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(nix::libc::ESRCH),
+                "unexpected proc stat error for credential command {pid}: {error}",
+            );
             assert!(tokio::time::timeout(std::time::Duration::from_millis(20), listener.accept()).await.is_err());
             drop(models);
             app.shutdown().await.unwrap();

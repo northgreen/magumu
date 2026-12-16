@@ -5,6 +5,7 @@
 mod chunks;
 mod presentation;
 mod query;
+pub(crate) use query::MetadataKey;
 pub(in crate::journal) mod schema;
 pub(in crate::journal) mod snapshot;
 #[cfg(test)]

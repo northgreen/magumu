@@ -8,6 +8,15 @@ pub(super) fn append_sources(
     session: Id,
     messages: &[Message],
 ) -> RecoveryResult<()> {
+    stage_sources(this, session, messages)?.apply(this);
+    Ok(())
+}
+
+pub(super) fn stage_sources(
+    this: &RecoveryState,
+    session: Id,
+    messages: &[Message],
+) -> RecoveryResult<Tail> {
     let mut previous = 0;
     for (index, entry) in this.sources.iter().enumerate() {
         if entry.ordinal != index
@@ -26,8 +35,7 @@ pub(super) fn append_sources(
             return Err(RecoveryError::SourceChanged);
         }
     }
-    Tail::prepare(this, session, messages)?.apply(this);
-    Ok(())
+    Tail::prepare(this, session, messages)
 }
 
 pub(super) fn append_tails<'a>(
@@ -46,8 +54,8 @@ pub(super) fn append_tails<'a>(
 }
 
 /// 新增的来源元数据。整批校验成功后才能推进高水位。
-struct Tail {
-    entries: Vec<SourceEntry>,
+pub(super) struct Tail {
+    pub(super) entries: Vec<SourceEntry>,
     next: u64,
 }
 
@@ -87,7 +95,7 @@ impl Tail {
         Ok(Self { entries, next })
     }
 
-    fn apply(self, state: &mut RecoveryState) {
+    pub(super) fn apply(self, state: &mut RecoveryState) {
         state.sources.extend(self.entries);
         state.next_message = self.next;
     }
@@ -150,14 +158,27 @@ pub(super) fn locate(
     source: &SourceRef,
     messages: &[Message],
 ) -> RecoveryResult<usize> {
+    locate_entry(this, source, messages, || {
+        let index = this
+            .sources
+            .binary_search_by_key(&source.message, |entry| {
+                entry.reference.message
+            })
+            .ok()?;
+        this.sources.get(index)
+    })
+}
+
+pub(super) fn locate_entry<'a>(
+    this: &RecoveryState,
+    source: &SourceRef,
+    messages: &[Message],
+    entry: impl FnOnce() -> Option<&'a SourceEntry>,
+) -> RecoveryResult<usize> {
     if this.deleted_sources.contains(&source.message) {
         return Err(RecoveryError::SourceDeleted);
     }
-    let index = this
-        .sources
-        .binary_search_by_key(&source.message, |entry| entry.reference.message)
-        .map_err(|_| RecoveryError::MissingSource)?;
-    let entry = &this.sources[index];
+    let entry = entry().ok_or(RecoveryError::MissingSource)?;
     if entry.reference.session != source.session
         || entry.reference.project != source.project
     {

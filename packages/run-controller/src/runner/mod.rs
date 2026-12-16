@@ -4,6 +4,7 @@ mod context_selection;
 mod context_tools;
 mod engine;
 mod external;
+mod frozen_summary_source;
 mod history;
 mod inspection;
 mod policy;
@@ -12,7 +13,7 @@ mod remote_report;
 pub(crate) mod worker;
 pub(crate) use context_tools::specs as context_specs;
 pub(crate) use engine::{Authorization, Prepared, Worker, WorkerEvent};
-pub(crate) use inspection::InspectionSeed;
+pub(crate) use inspection::{InspectionRevision, InspectionSeed};
 #[cfg(test)]
 mod object_send_tests;
 mod role_inspection;

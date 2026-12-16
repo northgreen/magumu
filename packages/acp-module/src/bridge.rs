@@ -2,23 +2,29 @@
 use agent_client_protocol::{Error, Result};
 use composition_compat::portable::CallContext;
 use magumu_session_api::{
-    Command, Id, ImageRef, Snapshot,
+    Command, Id, ImageRef,
     module_capabilities::{
-        attachments::AttachmentsClient, coordinator::CoordinatorSessionClient,
+        attachments::AttachmentsClient,
+        coordinator::{CoordinatorSessionClient, PromptTurn},
     },
 };
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+type Reply<T> = oneshot::Sender<Result<T>>;
 
 #[derive(Clone)]
 pub(crate) struct Bridge {
     tx: mpsc::Sender<Action>,
 }
 enum Action {
-    Cancel(Id, oneshot::Sender<Result<()>>),
-    Command(Box<Command>, oneshot::Sender<Result<Id>>),
-    Snapshot(oneshot::Sender<Result<Snapshot>>),
-    Durable(oneshot::Sender<Result<Snapshot>>),
-    Image(Vec<u8>, oneshot::Sender<Result<ImageRef>>),
+    Cancel(Id, Reply<()>),
+    Command(Box<Command>, Reply<Id>),
+    PromptTurn(Id, Id, Option<u64>, Reply<Option<PromptTurn>>),
+    AgentBusy(Id, Reply<bool>),
+    Durable(Reply<()>),
+    Image(Vec<u8>, Reply<ImageRef>),
 }
 impl Bridge {
     pub(crate) fn new(
@@ -42,9 +48,14 @@ impl Bridge {
                         let _ = reply
                             .send(flatten(session.command(*command).await));
                     }
-                    Action::Snapshot(reply) => {
-                        let _ =
-                            reply.send(flatten(session.snapshot(None).await));
+                    Action::PromptTurn(agent, turn, after, reply) => {
+                        let _ = reply.send(flatten(
+                            session.prompt_turn(agent, turn, after).await,
+                        ));
+                    }
+                    Action::AgentBusy(agent, reply) => {
+                        let _ = reply
+                            .send(flatten(session.agent_busy(agent).await));
                     }
                     Action::Durable(reply) => {
                         let _ = reply.send(flatten(session.durable().await));
@@ -74,21 +85,38 @@ impl Bridge {
             .map_err(closed)?;
         rx.await.map_err(closed)?
     }
-    pub(crate) async fn snapshot(
+    pub(crate) async fn prompt_turn(
         &self,
+        agent: Id,
+        turn: Id,
         after: Option<u64>,
-    ) -> Result<Snapshot> {
+    ) -> Result<PromptTurn> {
         loop {
             let (tx, rx) = oneshot::channel();
-            self.tx.send(Action::Snapshot(tx)).await.map_err(closed)?;
-            let snapshot = rx.await.map_err(closed)??;
-            if after.is_none_or(|sequence| snapshot.sequence > sequence) {
-                return Ok(snapshot);
+            self.tx
+                .send(Action::PromptTurn(agent, turn, after, tx))
+                .await
+                .map_err(closed)?;
+            if let Some(turn) = rx.await.map_err(closed)?? {
+                return Ok(turn);
             }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            tokio::time::sleep(POLL_INTERVAL).await;
         }
     }
-    pub(crate) async fn durable(&self) -> Result<Snapshot> {
+    pub(crate) async fn wait_idle(&self, agent: Id) -> Result<()> {
+        loop {
+            let (tx, rx) = oneshot::channel();
+            self.tx
+                .send(Action::AgentBusy(agent, tx))
+                .await
+                .map_err(closed)?;
+            if !rx.await.map_err(closed)?? {
+                return Ok(());
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+    pub(crate) async fn durable(&self) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(Action::Durable(tx)).await.map_err(closed)?;
         rx.await.map_err(closed)?

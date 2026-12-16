@@ -7,6 +7,9 @@ pub(super) async fn project_window(
     application: &Application,
     input: WindowProjection,
 ) -> Result<Projected> {
+    if input.cold_fold.is_some() {
+        return project_calibrated(application, input).await;
+    }
     let budget = input.builder.budget()?;
     let bytes = input.compute_payload_bytes()?;
     let compute = application.compute();
@@ -63,14 +66,22 @@ pub(super) async fn project(
     application: &Application,
     input: Projection,
 ) -> Result<Projected> {
-    let budget = input.builder.budget()?;
-    let bytes = input.compute_payload_bytes()?;
+    project_calibrated(application, input).await
+}
+
+async fn project_calibrated<T: FoldInput>(
+    application: &Application,
+    input: T,
+) -> Result<Projected> {
+    let budget = input.builder().budget()?;
+    let bytes = crate::compute_payload::capacity(&input);
     let compute = application.compute();
     let (mut stage, counting) = compute
         .run(bytes, move || initial_projection(input))
         .await
         .map_err(crate::compute_error::map)??;
-    let mut tokens = measure(application, &stage.input.model, counting).await?;
+    let mut tokens =
+        measure(application, stage.input.model(), counting).await?;
     // 校准偏低时同样重做软预算投影，避免公式提前裁剪可用正文。
     if tokens != stage.projected.tokens
         || stage.projected.materialization.budget != budget
@@ -84,7 +95,7 @@ pub(super) async fn project(
             .await
             .map_err(crate::compute_error::map)??;
         stage = revised;
-        tokens = measure(application, &stage.input.model, counting).await?;
+        tokens = measure(application, stage.input.model(), counting).await?;
     }
     compute
         .run(stage.payload_bytes()?, move || stage.finish(tokens, budget))
@@ -92,16 +103,18 @@ pub(super) async fn project(
         .map_err(crate::compute_error::map)?
 }
 
-fn initial_projection(input: Projection) -> Result<(Stage, TokenInput)> {
-    let projected = match materialize(&input.builder, &input, &DemoModel) {
+fn initial_projection<T: FoldInput>(
+    input: T,
+) -> Result<(Stage<T>, TokenInput)> {
+    let projected = match input.materialize(input.builder(), &DemoModel) {
         Ok(projected) => projected,
         Err(Error::ContextBudgetExceeded) => {
             // 公式超限仍给校准值一次准入机会；资源字节上限由原边界保留。
             let provisional = ContextBuilder {
                 limit: usize::MAX / 2,
-                ..input.builder.clone()
+                ..input.builder().clone()
             };
-            materialize(&provisional, &input, &DemoModel)?
+            input.materialize(&provisional, &DemoModel)?
         }
         Err(error) => return Err(error),
     };
@@ -110,29 +123,31 @@ fn initial_projection(input: Projection) -> Result<(Stage, TokenInput)> {
     Ok((stage, counting))
 }
 
-struct Stage {
-    input: Projection,
+struct Stage<T> {
+    input: T,
     projected: MaterializedProjection,
 }
-impl Stage {
+impl<T: FoldInput> Stage<T> {
     fn payload_bytes(&self) -> Result<usize> {
-        Ok(self.input.compute_payload_bytes()?.saturating_add(
-            crate::compute_payload::capacity(&self.projected.messages)
-                .saturating_add(crate::compute_payload::capacity(
-                    &self.projected.materialization,
-                )),
-        ))
+        Ok(
+            crate::compute_payload::capacity(&self.input).saturating_add(
+                crate::compute_payload::capacity(&self.projected.messages)
+                    .saturating_add(crate::compute_payload::capacity(
+                        &self.projected.materialization,
+                    )),
+            ),
+        )
     }
     fn counting(&self) -> TokenInput {
         TokenInput::Request {
             messages: self.projected.messages.clone(),
-            tools: self.input.tools.clone(),
+            tools: self.input.tools().to_vec(),
         }
     }
     fn reproject(self, sizing: Sizing) -> Result<(Self, TokenInput)> {
         let Self { input, projected } = self;
         drop(projected);
-        let projected = materialize(&input.builder, &input, &sizing)?;
+        let projected = input.materialize(input.builder(), &sizing)?;
         let stage = Self { input, projected };
         let counting = stage.counting();
         Ok((stage, counting))
@@ -142,26 +157,117 @@ impl Stage {
             return Err(Error::ContextBudgetExceeded);
         }
         Ok(Projected {
-            instructions: Some(self.input.system.inventory()),
+            instructions: Some(self.input.system().inventory()),
             materialization: Some(self.projected.materialization),
             messages: self.projected.messages,
             tokens,
         })
     }
 }
-fn materialize(
+trait FoldInput: crate::compute_payload::Heap + Send + 'static {
+    fn builder(&self) -> &ContextBuilder;
+    fn model(&self) -> &str;
+    fn tools(&self) -> &[ToolSpec];
+    fn system(&self) -> &PromptInstructions;
+    fn materialize(
+        &self,
+        builder: &ContextBuilder,
+        model: &dyn Model,
+    ) -> Result<MaterializedProjection>;
+}
+
+macro_rules! fold_input_fields {
+    () => {
+        fn builder(&self) -> &ContextBuilder {
+            &self.builder
+        }
+        fn model(&self) -> &str {
+            &self.model
+        }
+        fn tools(&self) -> &[ToolSpec] {
+            &self.tools
+        }
+        fn system(&self) -> &PromptInstructions {
+            &self.system
+        }
+    };
+}
+
+impl FoldInput for Projection {
+    fold_input_fields!();
+    fn materialize(
+        &self,
+        builder: &ContextBuilder,
+        model: &dyn Model,
+    ) -> Result<MaterializedProjection> {
+        builder.materialize_frozen(
+            &self.session,
+            &self.system.assemble(),
+            &self.system.render_runtime(&self.live),
+            &self.tools,
+            model,
+            &self.model,
+        )
+    }
+}
+
+impl FoldInput for WindowProjection {
+    fold_input_fields!();
+    fn materialize(
+        &self,
+        builder: &ContextBuilder,
+        model: &dyn Model,
+    ) -> Result<MaterializedProjection> {
+        materialize_cold(builder, self, model)
+    }
+}
+
+pub(crate) fn materialize_cold(
     builder: &ContextBuilder,
-    input: &Projection,
+    input: &WindowProjection,
     model: &dyn Model,
 ) -> Result<MaterializedProjection> {
-    builder.materialize_frozen(
-        &input.session,
+    use magumu_context::{FrozenFoldRequest, FrozenFoldSource};
+    let work = &input.work;
+    let ([cover], Some(fold)) = (&work.valid_covers[..], &input.cold_fold)
+    else {
+        return Err(Error::Recovery(RecoveryError::MissingSource));
+    };
+    let live = input.system.render_runtime(&input.live);
+    let sources = work
+        .segments
+        .iter()
+        .flat_map(|segment| segment.sources.iter().zip(&segment.messages));
+    let selected = fold.summary.project(
+        work.session,
+        &work.recovery,
         &input.system.assemble(),
-        &input.system.render_runtime(&input.live),
+        &live,
         &input.tools,
-        model,
-        &input.model,
-    )
+        sources,
+    );
+    let selection_digest =
+        magumu_context::json_fingerprint(&work.recovery.tool_selection)?;
+    Ok(FrozenFoldRequest {
+        source: FrozenFoldSource {
+            project: &work.project,
+            previous_epoch: work.epoch,
+            source_count: work.absolute_total,
+            source_digest: cover.source_digest,
+            visibility_digest: cover.visibility_digest,
+            summaries_digest: cover.summaries_digest,
+            summaries_count: fold.summaries_count,
+            compartments_count: fold.compartments_count,
+            selection_digest,
+        },
+        live: &live,
+        tools: &input.tools,
+        model: &crate::context::BorrowedModel(model),
+        model_name: &input.model,
+        now: now_ms(),
+        reason: fold.reason,
+    }
+    .fold(builder, &selected)?)
 }
 async fn measure(
     application: &Application,

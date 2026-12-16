@@ -42,7 +42,7 @@ pub struct FrozenSummaryInput<'a> {
 pub struct SummaryGroupRequest {
     /// 必须从该绝对 ordinal 开始。
     pub start: usize,
-    /// 允许读取的区间终点（不含）；只允许查证该位置的边界元数据。
+    /// 允许读取的区间终点（不含）；末组中断依据由宿主在冻结计划中确认。
     pub end: usize,
     /// 加载正文前须通过的单组序列化字节预算。
     pub max_bytes: usize,

@@ -25,7 +25,8 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     let root = Definition::typed::<Config>("application").unwrap();
     let root = root.schema.into_json().unwrap();
     let fields = owner["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), 23);
+    assert_eq!(fields.len(), 24);
+    assert!(fields.contains_key("automatic_compression"));
     assert!(fields.contains_key("tool_execution"));
     assert!(fields.contains_key("thinking"));
     assert!(fields.contains_key("subagents"));
@@ -50,6 +51,34 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
         .unwrap()
         .compile()
         .unwrap();
+}
+
+#[test]
+fn automatic_compression_composes_by_name_in_owner_and_root_config() {
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    let mut document = agent_document();
+    let settings = json!({"Reviewer": false, "Builder": true});
+    document["automatic_compression"] = settings.clone();
+    let owner: AgentSettings = definition.decode(document.clone()).unwrap();
+    let root = Config::parse(&document.to_string()).unwrap();
+    assert_eq!(owner.automatic_compression, root.automatic_compression);
+    assert_eq!(
+        serde_json::to_value(root).unwrap()["automatic_compression"],
+        settings
+    );
+
+    for invalid in [Value::Null, json!({"Reviewer": "false"})] {
+        document["automatic_compression"] = invalid;
+        assert!(
+            definition
+                .decode::<AgentSettings>(document.clone())
+                .is_err()
+        );
+        assert!(Config::parse(&document.to_string()).is_err());
+    }
 }
 
 #[test]

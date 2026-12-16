@@ -1,12 +1,16 @@
 //! 事务内的当前成员目录与实体行替换。
-use super::{codec, io};
-use crate::Result;
+use super::{codec, io, run_locator};
+use crate::{Message, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write};
 
 #[path = "active.rs"]
 pub(in crate::journal) mod active;
+#[path = "incremental.rs"]
+mod incremental;
+
+pub(super) const SESSION_MESSAGES: &str = "session.messages";
 
 pub(super) struct Writer<'a> {
     connection: &'a Connection,
@@ -15,6 +19,12 @@ pub(super) struct Writer<'a> {
 impl<'a> Writer<'a> {
     pub(super) fn new(connection: &'a Connection) -> Result<Self> {
         connection.execute("DELETE FROM seen", []).map_err(io)?;
+        connection
+            .execute("DELETE FROM retained_message_prefix", [])
+            .map_err(io)?;
+        connection
+            .execute("DELETE FROM retained_sessions", [])
+            .map_err(io)?;
         connection
             .execute("DELETE FROM entity_dirty", [])
             .map_err(io)?;
@@ -117,6 +127,22 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
+    pub(super) fn write_messages(
+        &mut self,
+        owner: &str,
+        ordinals: std::ops::Range<usize>,
+        messages: &[Message],
+    ) -> Result<()> {
+        for (ordinal, message) in ordinals.zip(messages) {
+            let key = format!("{ordinal:020}");
+            self.put(SESSION_MESSAGES, owner, &key, message)?;
+            if let Some(run) = message.run {
+                run_locator::record(self.connection, owner, &key, run)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn index(&self, snapshot: &crate::Snapshot) -> Result<()> {
         active::update(self.connection, snapshot)
     }
@@ -126,9 +152,8 @@ impl<'a> Writer<'a> {
         let deleted = self
             .connection
             .execute(
-                "DELETE FROM entities WHERE NOT EXISTS(
-             SELECT 1 FROM seen WHERE seen.namespace=entities.namespace
-             AND seen.owner=entities.owner AND seen.k=entities.k)",
+                "DELETE FROM entities WHERE (namespace,owner,k) IN (
+                   SELECT namespace,owner,k FROM unseen_entities)",
                 [],
             )
             .map_err(io)?;

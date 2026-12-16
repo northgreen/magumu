@@ -154,50 +154,50 @@ impl Engine {
         task: Id,
         nodes: Vec<TaskSplitNode>,
     ) -> Result<()> {
-        let parent = self.snapshot.tasks[&task].clone();
-        if parent.state.terminal()
-            || parent.completion.is_some()
-            || self.snapshot.task_metadata(task).is_some_and(|m| {
-                !m.split_children.is_empty() || m.review_of.is_some()
-            })
-        {
-            return Err(invalid("任务当前状态禁止拆分"));
+        magumu_tasks::ensure_task_splittable(&self.snapshot, task)?;
+        magumu_tasks::validate_split(&nodes)?;
+        let parent = &self.snapshot.tasks[&task];
+        let assigned = parent.assigned;
+        let next_id = self.snapshot.next_id;
+        let count = u64::try_from(nodes.len())
+            .map_err(|_| invalid("任务拆分身份序列耗尽"))?;
+        if next_id.checked_add(count).is_none() {
+            return Err(invalid("任务拆分身份序列耗尽"));
         }
-        validate_split(&nodes)?;
+        if parent.revision == u64::MAX {
+            return Err(invalid("任务候选版本溢出"));
+        }
         for node in &nodes {
-            if let Some(agent) = node.agent.or(parent.assigned) {
+            if let Some(agent) = node.agent.or(assigned) {
                 self.check_agent(agent, task)?;
             }
         }
-        let original = self.snapshot.clone();
-        let result = self.insert_split(task, &parent, nodes);
-        if result.is_err() {
-            self.snapshot = original;
+        let mut ids = Vec::with_capacity(nodes.len());
+        if let Err(error) = self.apply_split(task, &nodes, &mut ids) {
+            for id in ids {
+                self.snapshot.tasks.remove(&id);
+                self.snapshot.task_metadata.remove(&id);
+            }
+            self.snapshot.next_id = next_id;
+            return Err(error);
         }
-        result?;
-        // 运行中的原执行先排空；父节点仍保留整合执行权。
-        if let Some(run) = parent.attempts.last()
-            && let Some(control) = self.controls.get_mut(run)
-        {
-            control.cancel.cancel();
+        for (id, node) in ids.into_iter().zip(nodes) {
+            // Binding is part of creation. Assignment owns the first revision.
+            self.snapshot.tasks.get_mut(&id).unwrap().revision = 0;
+            if let Some(agent) = node.agent.or(assigned) {
+                self.assign(id, agent);
+            }
         }
-        for agent in self.snapshot.agents.values_mut() {
-            agent.queue.retain(|id| *id != task);
-        }
-        let t = self.snapshot.tasks.get_mut(&task).unwrap();
-        t.state = TaskState::Blocked;
-        t.revision += 1;
         Ok(())
     }
 
-    fn insert_split(
+    fn apply_split(
         &mut self,
         task: Id,
-        parent: &Task,
-        nodes: Vec<TaskSplitNode>,
+        nodes: &[TaskSplitNode],
+        ids: &mut Vec<Id>,
     ) -> Result<()> {
-        let mut ids = Vec::new();
-        for node in &nodes {
+        for node in nodes {
             ids.push(self.insert_task(TaskDraft {
                 title: node.title.clone(),
                 acceptance: node.acceptance.clone(),
@@ -207,39 +207,15 @@ impl Engine {
                 blocks: vec![],
             })?);
         }
-        for (index, node) in nodes.iter().enumerate() {
-            let id = ids[index];
-            let dependencies =
-                node.dependencies.iter().map(|index| ids[*index]).collect();
-            self.snapshot.tasks.get_mut(&id).unwrap().dependencies =
-                dependencies;
-            let m = self.snapshot.task_metadata.get_mut(&id).unwrap();
-            m.split_parent = Some(task);
-            m.coverage = node.coverage.clone();
-            if let Some(agent) = node.agent.or(parent.assigned) {
-                self.assign(id, agent);
+        let mut decision =
+            magumu_tasks::bind_split(&self.snapshot, task, nodes, ids)?;
+        let cancel = std::mem::take(&mut decision.cancel);
+        decision.apply_to(&mut self.snapshot)?;
+        for request in cancel {
+            if let Some(control) = self.controls.get(&request.run) {
+                control.cancel.cancel();
             }
         }
-        let m = self.snapshot.task_metadata.entry(task).or_default();
-        m.shadow = Some(TaskShadow {
-            executor: parent.assigned,
-            authority: parent.authority.clone(),
-            ceiling: parent.ceiling.clone(),
-            handoff_ceilings: parent
-                .handoff_ceilings
-                .iter()
-                .map(|(source, role)| TaskCeiling {
-                    source: *source,
-                    role: role.clone(),
-                })
-                .collect(),
-            title: parent.title.clone(),
-            acceptance: parent.acceptance.clone(),
-            budget: parent.budget.clone(),
-            usage: parent.usage.clone(),
-            dependencies: parent.dependencies.clone(),
-        });
-        m.split_children = ids;
         Ok(())
     }
 
@@ -317,39 +293,6 @@ impl Engine {
                 self.assign(id, agent);
                 self.publish(EventKind::Changed);
             }
-        }
-    }
-}
-
-fn validate_split(nodes: &[TaskSplitNode]) -> Result<()> {
-    if nodes.is_empty() {
-        return Err(invalid("拆分图为空"));
-    }
-    let mut done = BTreeSet::new();
-    for (index, node) in nodes.iter().enumerate() {
-        if node.title.trim().is_empty()
-            || node.acceptance.trim().is_empty()
-            || node.coverage.trim().is_empty()
-            || node.dependencies.contains(&index)
-            || node.dependencies.iter().any(|id| *id >= nodes.len())
-            || node.dependencies.iter().collect::<BTreeSet<_>>().len()
-                != node.dependencies.len()
-        {
-            return Err(invalid("子图目标、覆盖或依赖无效"));
-        }
-    }
-    loop {
-        let previous = done.len();
-        for (index, node) in nodes.iter().enumerate() {
-            if node.dependencies.iter().all(|dep| done.contains(dep)) {
-                done.insert(index);
-            }
-        }
-        if done.len() == nodes.len() {
-            return Ok(());
-        }
-        if done.len() == previous {
-            return Err(invalid("拆分图存在环"));
         }
     }
 }

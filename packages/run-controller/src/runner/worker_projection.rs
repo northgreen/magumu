@@ -19,6 +19,7 @@ impl Heap for Prepared {
             frozen,
             session,
             window,
+            cold_fold,
             system,
             live,
             model_name,
@@ -59,9 +60,10 @@ impl Heap for Prepared {
             request.heap(),
             session.heap(),
             window.heap(),
+            cold_fold.heap(),
             frozen
                 .as_ref()
-                .map_or(0, |frozen| frozen.view.heap() + frozen.absolute_total),
+                .map_or(0, |frozen| frozen.project.capacity()),
             system.heap(),
             live.heap(),
             model_name.heap(),
@@ -83,7 +85,11 @@ async fn prepare_with(
 ) -> Result<(Prepared, PreparedProjection)> {
     fn assert_send<T: Send + 'static>() {}
     assert_send::<Prepared>();
-    let bytes = crate::compute_payload::capacity(&prepared);
+    let bytes = prepared
+        .frozen
+        .as_ref()
+        .and_then(|view| view.rejected_projection_bytes)
+        .unwrap_or_else(|| crate::compute_payload::capacity(&prepared));
     compute
         .run(bytes, move || {
             before();
@@ -98,10 +104,19 @@ async fn prepare_with(
                 }
                 let input = match (&prepared.window, &prepared.session) {
                     (Some(window), None) => {
+                        let mut work = window.clone();
+                        if prepared.cold_fold.is_some()
+                            && let Some(domain) = &prepared.replay_domain
+                        {
+                            for segment in &mut work.segments {
+                                crate::model_selection::failover::discard_foreign_replay(&mut segment.messages, domain);
+                            }
+                        }
                         PreparedProjection::Window(Box::new(WindowProjection {
                             role: Some(prepared.role.clone()),
                             workspace: prepared.workspace.clone(),
-                            work: window.clone(),
+                            work,
+                            cold_fold: prepared.cold_fold.clone(),
                             replay_domain: prepared.replay_domain.clone(),
                             builder: prepared.builder.clone(),
                             system: prepared.system.clone(),
@@ -250,7 +265,7 @@ pub(super) fn visible_entries(
     Ok(visible.into_values().collect())
 }
 
-/// 用量归因遍历完整冻结请求，随拥有型Prepared在计算域执行。
+/// 用量归因只把已冻结的模型请求交给计算域。
 pub(super) async fn attribute_usage(
     compute: ComputePool,
     mut prepared: Prepared,
@@ -259,29 +274,36 @@ pub(super) async fn attribute_usage(
     runtime: Option<usize>,
     run: crate::Id,
 ) -> Result<Prepared> {
-    let bytes = crate::compute_payload::capacity(&prepared);
-    compute
+    let capacity = prepared.builder.limit;
+    let reserve = prepared.builder.output_reserve;
+    let budget = prepared.builder.budget()?;
+    let mut request = prepared.request;
+    let tools = magumu_tools_provider::object::project(&request.tools);
+    let original_tools = std::mem::replace(&mut request.tools, tools);
+    let bytes = crate::compute_payload::capacity(&request);
+    let (mut request, usage) = compute
         .run(bytes, move || {
-            let mut request = prepared.request.clone();
-            request.tools =
-                magumu_tools_provider::object::project(&prepared.request.tools);
-            prepared.context_usage = Some(crate::ContextUsage::attribute(
+            let usage = crate::ContextUsage::attribute(
                 &request,
                 tokens,
-                prepared.builder.limit,
-                prepared.builder.output_reserve,
-                prepared.builder.budget()?,
+                capacity,
+                reserve,
+                budget,
                 crate::context_usage::UsageLayout {
                     materialized,
                     runtime,
                     run: Some(run),
                     draft: None,
                 },
-            )?);
-            Ok(prepared)
+            )?;
+            Ok::<_, Error>((request, usage))
         })
         .await
-        .map_err(crate::compute_error::map)?
+        .map_err(crate::compute_error::map)??;
+    request.tools = original_tools;
+    prepared.request = request;
+    prepared.context_usage = Some(usage);
+    Ok(prepared)
 }
 
 #[cfg(test)]

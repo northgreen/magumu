@@ -1,6 +1,6 @@
 //! ModelService 代次拥有校准；关闭服务即释放，历史预算始终保持事实。
 use crate::input_feedback::InputTokenFeedback;
-use crate::transport::token_estimate::Input;
+use crate::transport::token_estimate::{Input, MAX_ANCHOR_ITEMS};
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -51,7 +51,10 @@ impl Calibration {
         let Some(actual) = sample.input.filter(|n| *n > 0) else {
             return;
         };
-        if !sample.success || input.base == 0 || input.items.len() > 4096 {
+        if !sample.success
+            || input.base == 0
+            || input.items.len() > MAX_ANCHOR_ITEMS
+        {
             return;
         }
         let ratio = actual as f64 / input.base as f64;
@@ -90,7 +93,7 @@ impl Calibration {
             self.input_limit
                 .map_or(feedback.limit, |limit| limit.min(feedback.limit)),
         );
-        if input.base == 0 || input.items.len() > 4096 {
+        if input.base == 0 || input.items.len() > MAX_ANCHOR_ITEMS {
             return;
         }
         self.domains

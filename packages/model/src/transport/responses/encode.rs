@@ -92,7 +92,7 @@ impl ResponsesModel {
         }
         Ok(Value::Array(parts))
     }
-    pub(super) fn message(
+    pub(in crate::transport) fn message(
         &self,
         message: &InputMessage,
         input: &mut Vec<Value>,

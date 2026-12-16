@@ -1,11 +1,10 @@
 //! Present a chronological range without exposing storage page boundaries.
 use super::*;
-use crate::components::history_pages::View as HistoryView;
-use crate::history_pages::{HistoryLine, HistoryLinePart as Part, SourceSlice};
-use magumu_session_api::history::HistoryPresentation;
+use crate::components::history_pages::{
+    DisplaySource as Entry, View as HistoryView,
+};
+use crate::history_pages::{HistoryLine, HistoryLinePart as Part};
 use std::{borrow::Cow, sync::Arc};
-
-type Entry<'a> = (SourceSlice<'a>, HistoryPresentation);
 
 pub(super) fn blocks(
     ui: &Ui,
@@ -47,7 +46,7 @@ fn content<'a>(entries: &[Entry<'a>]) -> Result<Cow<'a, str>, ()> {
     }
     let bytes = entries
         .iter()
-        .flat_map(|(slice, _)| slice.bytes)
+        .flat_map(|(slice, _, _)| slice.bytes)
         .copied()
         .collect();
     String::from_utf8(bytes).map(Cow::Owned).map_err(|_| ())
@@ -58,7 +57,7 @@ fn source_blocks(
     agent: Id,
     entries: &[Entry<'_>],
 ) -> Vec<NativeBlock> {
-    let (first, header) = &entries[0];
+    let (first, header, _) = &entries[0];
     if header.role == "tool" {
         return tool_blocks(ui, agent, entries);
     }
@@ -148,9 +147,9 @@ fn source_blocks(
 
 fn tool_blocks(ui: &Ui, agent: Id, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
     use crate::components::history_pages::tool;
-    let (slice, header) = &entries[0];
+    let (slice, header, call) = &entries[0];
     let mut block = if let Some(source) =
-        tool::execution(ui, agent, *slice, header)
+        tool::legacy_execution(ui, agent, *slice, header, *call)
     {
         let reference = ToolRef {
             run: source.run,
@@ -158,7 +157,7 @@ fn tool_blocks(ui: &Ui, agent: Id, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
         };
         tool_card(ui, reference, Arc::new(Vec::new()), Some(source))
     } else {
-        let call = tool::call(ui, *slice);
+        let reference = tool::reference(*slice, header);
         let mut lines = vec![Line::styled(
             call.map_or_else(
                 || "工具结果 · 工具信息不可用".into(),
@@ -166,26 +165,31 @@ fn tool_blocks(ui: &Ui, agent: Id, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
             ),
             Style::group(ACCENT).add_modifier(Modifier::BOLD),
         )];
-        if let Some(call) = call {
-            lines.push(Line::styled(
-                arguments(&call.arguments),
-                Style::group(MUTED),
-            ));
+        if let Some(args) = call.and_then(|call| call.arguments.as_ref()) {
+            lines.push(Line::styled(arguments(args), Style::group(MUTED)));
         }
-        if entries.len() == 1
-            && slice.body_offset == 0
-            && slice.next.is_none()
-            && slice.bytes.len() <= 4096
-            && let Ok(content) = std::str::from_utf8(slice.bytes)
-        {
-            let preview = super::super::tool_preview::readable(content, true);
+        if !slice.bytes.is_empty() {
+            let (preview, truncated) = tool_preview(slice.bytes);
+            let preview = if !truncated
+                && slice.body_offset == 0
+                && slice.next.is_none()
+            {
+                Cow::Owned(super::super::tool_preview::readable(preview, true))
+            } else {
+                Cow::Borrowed(preview)
+            };
             lines.extend(preview.lines().take(8).map(|line| {
                 Line::raw(safe(&line.chars().take(160).collect::<String>()))
             }));
-        } else {
+        }
+        if reference.is_some() {
+            lines.push(Line::raw("F5 查看原始记录"));
+        } else if lines.len() == 1 {
             lines.push(Line::raw("原始结果保存在历史记录中"));
         }
-        card(lines, TOOL_BG)
+        let mut block = card(lines, TOOL_BG);
+        block.tool = reference;
+        block
     };
     let mut row = 0;
     tag_formatted(&mut block, &mut || {
@@ -198,6 +202,14 @@ fn tool_blocks(ui: &Ui, agent: Id, entries: &[Entry<'_>]) -> Vec<NativeBlock> {
         }
     });
     vec![block, text(vec![Line::raw("")])]
+}
+
+fn tool_preview(bytes: &[u8]) -> (&str, bool) {
+    let prefix = &bytes[..bytes.len().min(4096)];
+    let preview = std::str::from_utf8(prefix).unwrap_or_else(|error| {
+        std::str::from_utf8(&prefix[..error.valid_up_to()]).unwrap_or_default()
+    });
+    (preview, preview.len() != bytes.len())
 }
 
 fn tagged(mut line: Line<'static>, id: HistoryLine) -> Line<'static> {
@@ -224,5 +236,19 @@ fn tag_formatted(
     }
     for child in Arc::make_mut(&mut block.children) {
         tag_formatted(child, next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool_preview;
+
+    #[test]
+    fn preview_caps_bytes_without_splitting_utf8() {
+        let long = "界".repeat(1_000_000);
+        let (preview, truncated) = tool_preview(long.as_bytes());
+        assert_eq!(preview.len(), 4095);
+        assert!(truncated);
+        assert_eq!(tool_preview("界".as_bytes()), ("界", false));
     }
 }

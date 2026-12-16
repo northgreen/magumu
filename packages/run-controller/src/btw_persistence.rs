@@ -1,13 +1,83 @@
 //! BTW 状态投影与排空后的关联数据回收。
-use crate::{Id, Snapshot};
-use std::collections::BTreeSet;
+use crate::{Error, Id, Result, Session, Snapshot};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 持久状态保留普通执行；BTW 及其注入的运行数据仅存在于内存。
 pub(crate) fn persistent(snapshot: &Snapshot) -> Snapshot {
     let mut projected = snapshot.clone();
-    projected.components.clear();
-    remove(&mut projected, None);
+    retain_persistent(&mut projected);
     projected
+}
+
+/// Clone checkpoint metadata without cloning archived message bodies.
+/// Bases refer to the preceding write in the Journal's FIFO queue.
+pub(crate) fn persistent_tail(
+    snapshot: &mut Snapshot,
+    bases: &BTreeMap<Id, usize>,
+) -> Result<Snapshot> {
+    let ephemeral: BTreeSet<_> = snapshot
+        .subagents
+        .values()
+        .filter(|domain| domain.read_only)
+        .map(|domain| domain.agent.session)
+        .collect();
+    let sessions = snapshot
+        .sessions
+        .iter()
+        .filter(|(id, _)| !ephemeral.contains(id))
+        .map(|(&id, session)| {
+            let base = bases.get(&id).copied().unwrap_or_default();
+            let tail = session.messages.get(base..).ok_or_else(|| {
+                Error::Protocol(format!("检查点会话 {id} 的原文前缀缩短"))
+            })?;
+            Ok((
+                id,
+                Session {
+                    id: session.id,
+                    messages: tail.to_vec(),
+                    summaries: session.summaries.clone(),
+                    context_tokens: session.context_tokens,
+                    context_revision: session.context_revision,
+                    recovery: session.recovery.clone(),
+                },
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    // The Actor is the sole owner and does not yield while preparing the write.
+    let original = std::mem::take(&mut snapshot.sessions);
+    let mut projected = snapshot.clone();
+    snapshot.sessions = original;
+    projected.sessions = sessions;
+    retain_persistent(&mut projected);
+    Ok(projected)
+}
+
+/// The next write is based on the previous accepted write in FIFO order.
+pub(crate) fn message_heads(
+    snapshot: &Snapshot,
+    bases: Option<&BTreeMap<Id, usize>>,
+) -> BTreeMap<Id, usize> {
+    let ephemeral: BTreeSet<_> = snapshot
+        .subagents
+        .values()
+        .filter(|domain| domain.read_only)
+        .map(|domain| domain.agent.session)
+        .collect();
+    snapshot
+        .sessions
+        .iter()
+        .filter(|(id, _)| !ephemeral.contains(id))
+        .map(|(&id, session)| {
+            let base =
+                bases.and_then(|bases| bases.get(&id)).copied().unwrap_or(0);
+            (id, base + session.messages.len())
+        })
+        .collect()
+}
+
+fn retain_persistent(snapshot: &mut Snapshot) {
+    snapshot.components.clear();
+    remove(snapshot, None);
 }
 
 /// None 清除全部 BTW；指定会话用于实际排空后的回收。

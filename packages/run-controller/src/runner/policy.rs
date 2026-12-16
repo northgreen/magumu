@@ -3,10 +3,15 @@
 //! 模型可见工具快照仅用于请求构造，不能替代执行时检查。
 //! 人工批准、YOLO和正则仅满足确认步骤，不能扩大角色或工作区能力
 use super::Authorization;
+use crate::components::journal::session_load::{INTERFACE, SessionLoadClient};
 use crate::coordinator::Engine;
 use crate::*;
 use serde_json::json;
 use tokio::sync::oneshot;
+
+fn history_storage_error(error: composition_compat::Error) -> Error {
+    Error::Protocol(format!("历史会话读取失败：{error}"))
+}
 
 /// 授权分派前冻结的实时主体与结算结果。
 struct AuthorizeState {
@@ -163,12 +168,14 @@ impl Engine {
         approved: bool,
         catalog: Option<Vec<ToolSpec>>,
     ) -> Result<Authorization> {
-        if !matches!(spec.name.as_str(), "subagent" | "agent.create") {
+        let cold_context =
+            self.cold_context_selector(&spec.name, &call.arguments);
+        if !self.needs_tool_preparation(&spec.name, &call.arguments) {
             return self.authorize(run, spec, call, approved, catalog);
         }
         Self::normalize_and_validate(&mut spec, &call)?;
         self.check_live_authority(run, &spec, &call)?;
-        let (needs_confirmation, approved) =
+        let (needs_confirmation, settled) =
             self.settle_approval(run, &spec, &call, approved)?;
         let (agent, task, role) = self.current_authority(run)?;
         let state = AuthorizeState {
@@ -176,11 +183,50 @@ impl Engine {
             agent,
             task,
             role,
-            approved,
+            approved: settled,
             needs_confirmation,
         };
         self.record_tool_start(run, &spec, &call, state.agent.id);
-        if !approved {
+        if spec.name == "group.read" {
+            return self.authorize_group_read(&state, &spec, &call).await;
+        }
+        if spec.name == "history.read" {
+            return self
+                .authorize_history_managed(&state, &spec, &call, approved)
+                .await;
+        }
+        if let Some(id) = cold_context {
+            if needs_confirmation && !settled {
+                return self.defer_approval(&state, &spec, &call);
+            }
+            let retained = self
+                .load_authorized_context_selector(
+                    &state.agent,
+                    &state.task,
+                    &spec.name,
+                    &call.arguments,
+                    id,
+                )
+                .await;
+            if self.client.application().cancellation().is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.check_live_authority(run, &spec, &call)?;
+            let (confirmation, allowed) =
+                self.settle_approval(run, &spec, &call, approved)?;
+            if confirmation && !allowed {
+                return self.defer_approval(&state, &spec, &call);
+            }
+            let (agent, task, _) = self.current_authority(run)?;
+            return self.apply_prepared_context_selector(
+                &agent,
+                &task,
+                &spec.name,
+                &call.arguments,
+                retained,
+            );
+        }
+        if !settled {
             return self.defer_approval(&state, &spec, &call);
         }
         match spec.name.as_str() {
@@ -188,6 +234,45 @@ impl Engine {
             "agent.create" => self.authorize_agent_create(&state, &call).await,
             _ => unreachable!("创建准备仅接受创建工具"),
         }
+    }
+
+    pub(super) fn needs_tool_preparation(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> bool {
+        matches!(name, "subagent" | "agent.create" | "group.read")
+            || (name == "history.read" && self.client.uses_cold_export())
+            || self.cold_context_selector(name, args).is_some()
+    }
+
+    async fn authorize_group_read(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Authorization> {
+        use crate::collaboration::{Action, Principal};
+        let Action::Read {
+            group,
+            after,
+            limit,
+        } = crate::collaboration_tools::parse(
+            &spec.name,
+            call.arguments.clone(),
+        )?
+        else {
+            return Err(Error::Protocol("群读取工具必须绑定 Read 动作".into()));
+        };
+        let principal = Principal::Agent {
+            agent: state.agent.id,
+            run: state.run,
+        };
+        let result = self
+            .collaboration_read_managed(&principal, group, after, limit)
+            .await?;
+        self.check_live_authority(state.run, spec, call)?;
+        Ok(Authorization::Special(result))
     }
 
     pub(super) fn authorize(
@@ -525,7 +610,10 @@ impl Engine {
             "agent.send" => {
                 return self.authorize_agent_send(state, call).map(Some);
             }
-            "group.read" | "group.send" | "group.manage" => {
+            "group.read" => {
+                return Err(Error::Protocol("群消息读取需要受管分页".into()));
+            }
+            "group.send" | "group.manage" => {
                 let action = crate::collaboration_tools::parse(
                     &spec.name,
                     call.arguments.clone(),
@@ -608,8 +696,99 @@ impl Engine {
         state: &AuthorizeState,
         call: &ToolCall,
     ) -> Result<Authorization> {
-        self.history(&state.agent, &state.task, call.arguments.clone())
+        self.history(
+            &state.agent,
+            &state.task,
+            call.arguments.clone(),
+            (state.run, &call.id),
+        )
     }
+    /// Read a retained session without promoting it into the live Actor.
+    async fn authorize_history_managed(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+        approved: bool,
+    ) -> Result<Authorization> {
+        if state.needs_confirmation && !state.approved {
+            return self.defer_approval(state, spec, call);
+        }
+        let run = call.arguments["run"].as_u64().unwrap_or(0);
+        self.history_run(&state.agent, &state.task, run)?;
+        let app = self.client.application();
+        let scope = app
+            .scope_root("history.read.retained", vec![INTERFACE.into()])
+            .await
+            .map_err(history_storage_error)?;
+        let result = self
+            .read_history_with_storage(state, spec, call, approved, &scope)
+            .await;
+        let cleanup = scope.close().await.map_err(history_storage_error);
+        result.and_then(|authorization| cleanup.map(|_| authorization))
+    }
+
+    async fn read_history_with_storage(
+        &mut self,
+        state: &AuthorizeState,
+        spec: &ToolSpec,
+        call: &ToolCall,
+        approved: bool,
+        scope: &composition_host::Scope,
+    ) -> Result<Authorization> {
+        let run = call.arguments["run"].as_u64().unwrap_or(0);
+        let object = scope
+            .require(INTERFACE)
+            .await
+            .map_err(history_storage_error)?;
+        let client = SessionLoadClient::new(object, scope.context())
+            .map_err(history_storage_error)?;
+        let durable = if self.snapshot.run_sessions.contains_key(&run) {
+            None
+        } else {
+            client
+                .locate_retained_run(run)
+                .await
+                .map_err(history_storage_error)??
+        };
+        self.check_live_authority(state.run, spec, call)?;
+        let (confirmation, allowed) =
+            self.settle_approval(state.run, spec, call, approved)?;
+        if confirmation && !allowed {
+            return self.defer_approval(state, spec, call);
+        }
+        let (agent, task, _) = self.current_authority(state.run)?;
+        let source = self.history_run(&agent, &task, run)?;
+        let session = self.history_session_id(source, durable)?;
+        if self.snapshot.sessions.contains_key(&session) {
+            return self.history_from_live_session(
+                &agent,
+                &task,
+                call.arguments.clone(),
+                session,
+                (state.run, &call.id),
+            );
+        }
+        let body = client
+            .load(session)
+            .await
+            .map_err(history_storage_error)??;
+        self.check_live_authority(state.run, spec, call)?;
+        let (confirmation, allowed) =
+            self.settle_approval(state.run, spec, call, approved)?;
+        if confirmation && !allowed {
+            return self.defer_approval(state, spec, call);
+        }
+        let (agent, task, _) = self.current_authority(state.run)?;
+        self.cold_history(
+            &agent,
+            &task,
+            &call.arguments,
+            body,
+            (state.run, &call.id),
+        )
+    }
+
     /// 知识工具沿用当前主体与实时授权。
     fn authorize_knowledge_tool(
         &mut self,

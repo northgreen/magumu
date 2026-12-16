@@ -94,22 +94,40 @@ fn assert_headless_assembly(path: &std::path::Path) {
             .as_str()
             .is_some_and(|id| !id.is_empty())
     );
+    let retired = entry("headless-retired");
     assert_eq!(shared["application_id"], headless["application_id"]);
+    assert_eq!(shared["application_id"], retired["application_id"]);
+    assert!(records.iter().any(|record| {
+        let fields = &record["fields"];
+        fields["event"] == "app_product_entry_retired"
+            && fields["profile"] == "headless"
+            && fields["application_id"] == shared["application_id"]
+    }));
     assert_eq!(
         shared["components"].as_u64().unwrap() + 1,
         headless["components"].as_u64().unwrap()
     );
-    assert!(records.iter().any(|record| {
-        let fields = &record["fields"];
-        fields["event"] == "app_entry_component"
-            && fields["frontend"] == "headless"
-            && fields["name"]
-                .as_str()
-                .is_some_and(|name| name.contains("headless"))
-            && fields["state"] == "Active"
-            && fields["dependencies"]
-                .as_str()
-                .is_some_and(|deps| !deps.eq("[]"))
+    let components = |frontend| {
+        records
+            .iter()
+            .map(|record| &record["fields"])
+            .filter(move |fields| {
+                fields["event"] == "app_entry_component"
+                    && fields["frontend"] == frontend
+            })
+    };
+    let active = components("headless")
+        .find(|fields| fields["name"] == "assembly:app.headless/v1")
+        .unwrap();
+    assert_eq!(active["state"], "Active");
+    assert!(
+        active["dependencies"]
+            .as_str()
+            .is_some_and(|deps| deps != "[]")
+    );
+    assert!(components("headless-retired").all(|fields| {
+        fields["component"] != active["component"]
+            && fields["name"] != active["name"]
     }));
 }
 

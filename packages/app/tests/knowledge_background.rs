@@ -142,6 +142,15 @@ async fn boot_with_config(
     url: String,
     config: Config,
 ) -> (Client, KnowledgeRuntime) {
+    boot_with_snapshot(root, url, config, seed(root)).await
+}
+
+async fn boot_with_snapshot(
+    root: &std::path::Path,
+    url: String,
+    config: Config,
+    snapshot: Snapshot,
+) -> (Client, KnowledgeRuntime) {
     let runtime = KnowledgeRuntime::open(
         &root.join("knowledge.sqlite3"),
         magumu_knowledge::ProjectIdentity {
@@ -204,7 +213,7 @@ async fn boot_with_config(
         models,
         Tools::default(),
         journal,
-        seed(root),
+        snapshot,
         runtime.clone(),
     )
     .map(|started| started.runtime)
@@ -351,7 +360,17 @@ async fn enabled_http_historian_consumes_projection_and_restarts_without_duplica
                     reply(&mut socket, text).await;
                 }
             });
-            let (client, runtime) = boot(root.path(), url, true).await;
+            let mut initial = seed(root.path());
+            let cold = 3;
+            let mut archive = initial.sessions[&2].clone();
+            archive.id = cold;
+            archive.recovery.sources.clear();
+            archive.messages[0].content = "UNBOUND_ARCHIVE ".repeat(2500);
+            synchronize(&mut archive).unwrap();
+            initial.sessions.insert(cold, archive);
+            initial.next_id = cold + 1;
+            let (client, runtime) =
+                boot_with_snapshot(root.path(), url, config(true), initial).await;
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
@@ -449,6 +468,11 @@ async fn enabled_http_historian_consumes_projection_and_restarts_without_duplica
                 1
             );
             assert_eq!(recovered.sessions[&2].recovery.compartments.len(), 2);
+            assert!(recovered.sessions[&cold].messages[0]
+                .content.contains("UNBOUND_ARCHIVE"));
+            assert!(requests.borrow().iter().all(|request| {
+                !request["messages"].to_string().contains("UNBOUND_ARCHIVE")
+            }));
             assert!(
                 recovered.sessions[&2].messages[0]
                     .content

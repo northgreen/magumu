@@ -1,5 +1,9 @@
 use super::*;
 
+pub(in crate::journal) const VERSION: i64 = 3;
+const ADD_OFFSETS: &str =
+    "ALTER TABLE chunks ADD COLUMN byte_offset INTEGER NOT NULL DEFAULT 0";
+
 pub(super) fn initialize(
     connection: &Connection,
     cache_kib: usize,
@@ -8,7 +12,7 @@ pub(super) fn initialize(
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(sql_error)?;
-    if !matches!(version, 0..=2) {
+    if !matches!(version, 0..=VERSION) {
         return Err(HistoryError::UnsupportedStorageVersion(version));
     }
     if version == 0 {
@@ -43,8 +47,8 @@ pub(super) fn initialize(
     if version == 0 {
         create(connection)?;
     }
-    if version < 2 {
-        upgrade_offsets(connection)?;
+    if version < VERSION {
+        upgrade_offsets(connection, version.max(1))?;
     }
     connection
         .query_row(
@@ -89,8 +93,8 @@ pub(in crate::journal) fn validate_schema(
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(sql_error)?;
-    if version == 2 {
-        upgrade_offsets(&expected)?;
+    if version >= 2 {
+        expected.execute_batch(ADD_OFFSETS).map_err(sql_error)?;
     }
     validate_tables(
         connection,
@@ -278,28 +282,33 @@ fn index_columns(
         .map_err(sql_error)
 }
 
-fn upgrade_offsets(connection: &Connection) -> HistoryResult<()> {
+fn upgrade_offsets(connection: &Connection, version: i64) -> HistoryResult<()> {
     let tx = rusqlite::Transaction::new_unchecked(
         connection,
         rusqlite::TransactionBehavior::Immediate,
     )
     .map_err(sql_error)?;
-    tx.execute_batch(
-        "ALTER TABLE chunks ADD COLUMN byte_offset INTEGER NOT NULL DEFAULT 0;
-         WITH offsets AS MATERIALIZED (
-           SELECT project,session,message,chunk,
+    if version == 1 {
+        tx.execute_batch(ADD_OFFSETS).map_err(sql_error)?;
+    }
+    tx.execute(
+        "WITH offsets AS MATERIALIZED (
+           SELECT project,session,message,field,chunk,
              coalesce(sum(length(data)) OVER (
-               PARTITION BY project,session,message ORDER BY chunk
+               PARTITION BY project,session,message,field ORDER BY chunk
                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS offset
-           FROM chunks WHERE field=1
+           FROM chunks WHERE field=0 OR ?1
          )
          UPDATE chunks SET byte_offset=offsets.offset
          FROM offsets WHERE
            (chunks.project,chunks.session,chunks.message,chunks.field,chunks.chunk)
-           = (offsets.project,offsets.session,offsets.message,1,offsets.chunk);
-         PRAGMA user_version=2;",
+           = (offsets.project,offsets.session,offsets.message,offsets.field,offsets.chunk)
+           AND chunks.byte_offset<>offsets.offset",
+        [version == 1],
     )
     .map_err(sql_error)?;
+    tx.pragma_update(None, "user_version", VERSION)
+        .map_err(sql_error)?;
     tx.commit().map_err(sql_error)
 }
 

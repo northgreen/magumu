@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
+pub(crate) mod batch_counter;
 mod chat;
 mod chat_parser;
 mod images;
@@ -93,12 +94,12 @@ impl Transport for HttpModel {
             return token_estimate::Input::portable(input);
         }
         let (messages, tools, complete) = token_estimate::parts(input);
-        Ok(token_estimate::Input::encoded(
-            self.encode_chat_messages(messages, false)?,
-            token_estimate::tool_values(tools),
-            crate::attachments::image_tokens(messages),
+        batch_counter::count(
+            batch_counter::Encoder::Chat(self),
+            messages,
+            tools,
             complete,
-        ))
+        )
     }
     fn generate(
         &self,

@@ -7,9 +7,7 @@ pub(super) fn mark_deleted(connection: &Connection) -> Result<()> {
     connection
         .execute(
             "INSERT OR IGNORE INTO entity_dirty
-         SELECT namespace,owner,k FROM entities e WHERE NOT EXISTS(
-           SELECT 1 FROM seen s WHERE s.namespace=e.namespace
-           AND s.owner=e.owner AND s.k=e.k)",
+             SELECT namespace,owner,k FROM unseen_entities",
             [],
         )
         .map_err(io)?;

@@ -126,12 +126,12 @@ async fn overlapping_modules_keep_connection_local_publications() {
             let scope = app
                 .scope_root(
                     "coordinator-owner",
-                    vec!["agent.module_coordinator/v3".into()],
+                    vec!["agent.module_coordinator/v4".into()],
                 )
                 .await
                 .unwrap();
             let coordinator = CoordinatorClient::new(
-                scope.require("agent.module_coordinator/v3").await.unwrap(),
+                scope.require("agent.module_coordinator/v4").await.unwrap(),
                 scope.context(),
             )
             .unwrap();

@@ -1,8 +1,7 @@
 //! 输入查询与 Actor 确认后的恢复；始终定位输入所属 Agent 的 Buffer。
 use crate::Ui;
-use magumu_session_api::{
-    ContentBlock, Error, Id, Result, Snapshot, TaskState,
-};
+pub(crate) use magumu_session_api::components::withdrawn_draft::WithdrawnDraft;
+use magumu_session_api::{Error, Id, Result, Snapshot};
 #[cfg(test)]
 #[path = "input_queue_tests.rs"]
 mod tests;
@@ -48,54 +47,23 @@ pub(crate) fn describe(
     rows.join("\n\n")
 }
 
-#[cfg(test)]
-pub(crate) fn restore(ui: &mut Ui, snapshot: &Snapshot, id: Id) -> Result<()> {
-    restore_inner(ui, snapshot, id, None)
-}
-
 pub(crate) fn restore_checked(
     ui: &mut Ui,
-    snapshot: &Snapshot,
-    id: Id,
+    withdrawn: WithdrawnDraft,
     targets: &std::collections::BTreeMap<Id, crate::framework::BufferId>,
 ) -> Result<()> {
-    restore_inner(ui, snapshot, id, Some(targets))
-}
-
-fn restore_inner(
-    ui: &mut Ui,
-    snapshot: &Snapshot,
-    id: Id,
-    targets: Option<
-        &std::collections::BTreeMap<Id, crate::framework::BufferId>,
-    >,
-) -> Result<()> {
-    let (agent, text, blocks) = if let Some(item) = snapshot
-        .interjections
-        .iter()
-        .find(|item| item.id == id && item.withdrawn)
-    {
-        (item.agent, &item.text, &item.blocks)
-    } else {
-        let input = &snapshot
-            .turns
-            .get(&id)
-            .filter(|turn| turn.execution.state == TaskState::Cancelled)
-            .ok_or_else(|| Error::InvalidTransition("撤回记录已失效".into()))?
-            .execution;
-        (
-            input.assigned.ok_or(Error::Cancelled)?,
-            &input.title,
-            &input.blocks,
-        )
-    };
+    let WithdrawnDraft {
+        agent,
+        text,
+        images,
+    } = withdrawn;
     let buffer = ui
         .agent_buffers
         .get(&agent)
         .ok_or_else(|| Error::InvalidTransition("原输入 Buffer 已关闭".into()))?
         .editor;
     // BufferId is allocated monotonically; a replacement gets a fresh identity.
-    if targets.is_some_and(|targets| targets.get(&agent) != Some(&buffer)) {
+    if targets.get(&agent) != Some(&buffer) {
         return Err(Error::InvalidTransition("原输入 Buffer 已更换".into()));
     }
     let pane = ui
@@ -105,16 +73,12 @@ fn restore_inner(
         .ok_or_else(|| {
             Error::InvalidTransition("原输入 Buffer 已失效".into())
         })?;
-    let mut draft = text.clone();
+    let mut draft = text;
     if !pane.editor.text.is_empty() {
         draft.push('\n');
         draft.push_str(&pane.editor.text);
     }
-    pane.attachments
-        .extend(blocks.iter().filter_map(|block| match block {
-            ContentBlock::Image { image } => Some(image.clone()),
-            _ => None,
-        }));
+    pane.attachments.extend(images);
     ui.replace_editor_text(buffer, draft)?;
     Ok(())
 }

@@ -148,7 +148,6 @@ pub(super) async fn run(
     setup: TuiSetup,
 ) -> Result<()> {
     let domain = application.ui_domain().await.map_err(protocol)?;
-    let snapshot = client.snapshot().await?;
     let (settings, backend) = setup.split();
     let bindings = settings.bindings.clone();
     let (local, remote) = handshake();
@@ -158,7 +157,7 @@ pub(super) async fn run(
         bindings,
         move |ui| {
             Box::pin(async move {
-                ui.attach_snapshot(snapshot).await?;
+                ui.attach_current_display().await?;
                 settings.configure(ui, local).await
             })
         },

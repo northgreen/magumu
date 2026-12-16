@@ -2,6 +2,9 @@
 use crate::{Application, Journal, Message, RecoveryState, Session, Snapshot};
 use magumu_session_api::components::history::{Client, INTERFACE, contract};
 use magumu_session_api::history::*;
+use magumu_session_api::history_access::{HistoryReadCheck, HistoryReadGrant};
+use magumu_session_api::{SourceEntry, components::history_access};
+use std::{cell::Cell, rc::Rc};
 
 fn source_scope() -> HistoryScope {
     HistoryScope {
@@ -111,6 +114,15 @@ async fn scenario() {
     assert_eq!(
         client.version(view.clone(), source.message).await.unwrap(),
         Ok(1)
+    );
+    assert_eq!(
+        client
+            .message_size(view.clone(), source.message)
+            .await
+            .unwrap(),
+        Ok(serde_json::to_vec(&snapshot.sessions[&7].messages[0])
+            .unwrap()
+            .len() as u64)
     );
     assert_eq!(
         read_content(&client, &view, source.message).await,
@@ -236,6 +248,7 @@ async fn scenario() {
         [
             "directory",
             "latest",
+            "message_size",
             "read",
             "read_content_before",
             "version",
@@ -246,6 +259,90 @@ async fn scenario() {
 
 fn client_contract_methods() -> Vec<String> {
     contract().methods.keys().cloned().collect()
+}
+
+#[derive(composition_host::Component)]
+struct AccessFixture {
+    #[input]
+    checks: Rc<Cell<usize>>,
+}
+
+#[composition_compat::component_interface(
+    namespace = "agent",
+    name = "history_access",
+    version = 1
+)]
+impl AccessFixture {
+    pub fn check(
+        &self,
+        request: HistoryReadCheck,
+    ) -> composition_compat::Result<crate::Result<HistoryReadGrant>> {
+        let grant = request.expected.unwrap();
+        assert_eq!(request.agent, grant.agent);
+        assert_eq!(request.sources.len(), 1);
+        let check = self.checks.get() + 1;
+        self.checks.set(check);
+        if check >= 4 {
+            return Ok(Err(crate::Error::PermissionDenied("revoked".into())));
+        }
+        Ok(Ok(grant))
+    }
+}
+
+#[tokio::test]
+async fn authorized_size_rechecks_live_access_before_delivery() {
+    tokio::task::LocalSet::new()
+        .run_until(authorized_size_scenario())
+        .await;
+}
+
+async fn authorized_size_scenario() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut journal, _) =
+        Journal::open(&directory.path().join("auth")).unwrap();
+    let snapshot = snapshot(&"🦀\n\"".repeat(64 * 1024));
+    let session = &snapshot.sessions[&7];
+    let source: SourceEntry = session.recovery.sources[0].clone();
+    let size = serde_json::to_vec(&session.messages[0]).unwrap().len() as u64;
+    journal.append(&snapshot).unwrap();
+    let application = Application::new();
+    application.start().await.unwrap();
+    let _writer = super::super::journal::install(&application, journal)
+        .await
+        .unwrap();
+    let checks = Rc::new(Cell::new(0));
+    application
+        .install::<AccessFixture>(AccessFixtureInputs {
+            checks: checks.clone(),
+        })
+        .await
+        .unwrap();
+    let storage = Client::new(application.clone());
+    let client = history_access::Client::new(application.clone());
+    let history = storage.latest(source_scope()).await.unwrap().unwrap();
+    let view = history_access::ReadView {
+        grant: HistoryReadGrant {
+            project: history.scope.project.clone(),
+            session: history.scope.session,
+            agent: 1,
+            context_revision: 0,
+            policy_revision: 0,
+        },
+        history,
+    };
+    assert_eq!(
+        client.message_size(&view, source.clone()).await.unwrap(),
+        Ok(size)
+    );
+    assert_eq!(checks.get(), 2);
+    for expected_checks in [4, 5] {
+        assert!(matches!(
+            client.message_size(&view, source.clone()).await,
+            Err(crate::Error::PermissionDenied(_))
+        ));
+        assert_eq!(checks.get(), expected_checks);
+    }
+    application.shutdown().await.unwrap();
 }
 
 #[tokio::test]

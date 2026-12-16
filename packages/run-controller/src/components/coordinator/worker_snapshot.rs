@@ -4,7 +4,42 @@ use composition_compat::component_interface;
 use composition_host::LocalHost;
 use tokio::sync::{mpsc, oneshot};
 
-type ReadRequest = oneshot::Sender<Snapshot>;
+use crate::coordinator::Input;
+use magumu_session_api::Message;
+
+enum ReadRequest {
+    Snapshot(oneshot::Sender<Snapshot>),
+    Refresh(oneshot::Sender<Snapshot>),
+    Messages {
+        sequence: u64,
+        agent: Id,
+        offset: usize,
+        limit: usize,
+        reply: oneshot::Sender<Result<Vec<Message>>>,
+    },
+}
+
+impl From<ReadRequest> for Input {
+    fn from(request: ReadRequest) -> Self {
+        match request {
+            ReadRequest::Snapshot(reply) => Self::Snapshot(reply),
+            ReadRequest::Refresh(reply) => Self::TuiRefresh(reply),
+            ReadRequest::Messages {
+                sequence,
+                agent,
+                offset,
+                limit,
+                reply,
+            } => Self::TuiMessages {
+                sequence,
+                agent,
+                offset,
+                limit,
+                reply,
+            },
+        }
+    }
+}
 type Relay = mpsc::Sender<ReadRequest>;
 
 struct WorkerCoordinator {
@@ -14,6 +49,7 @@ struct WorkerCoordinator {
     owner: GuestContext,
     executor: LocalExecutor,
     events: broadcast::Receiver<Event>,
+    cold_export: bool,
     #[cfg(test)]
     owner_thread: std::thread::ThreadId,
 }
@@ -61,7 +97,15 @@ impl WorkerCoordinator {
         if let Err(error) = self.prepare_snapshot_read(caller).await? {
             return Ok(Err(error));
         }
-        Ok(self.read().await)
+        if !self.cold_export {
+            return Ok(self.read(ReadRequest::Snapshot).await);
+        }
+        Ok(crate::coordinator::snapshot_export::read(
+            &self.host,
+            Some(&self.owner),
+            || self.read(ReadRequest::Snapshot),
+        )
+        .await)
     }
 
     pub async fn overview(
@@ -79,11 +123,51 @@ impl WorkerCoordinator {
     }
 }
 
+impl tui_refresh::Backend for WorkerCoordinator {
+    fn refresh(
+        &self,
+        caller: GuestContext,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>> {
+        Box::pin(async move {
+            if let Err(error) = self.prepare_snapshot_read(caller).await? {
+                return Ok(Err(error));
+            }
+            Ok(self.read(ReadRequest::Refresh).await)
+        })
+    }
+
+    fn messages(
+        &self,
+        sequence: u64,
+        agent: Id,
+        offset: usize,
+        limit: usize,
+    ) -> LocalBoxFuture<'_, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let (reply, receive) = oneshot::channel();
+            self.relay
+                .send(ReadRequest::Messages {
+                    sequence,
+                    agent,
+                    offset,
+                    limit,
+                    reply,
+                })
+                .await
+                .map_err(|_| Error::Interrupted)?;
+            receive.await.map_err(|_| Error::Interrupted)?
+        })
+    }
+}
+
 impl WorkerCoordinator {
-    async fn read(&self) -> Result<Snapshot> {
+    async fn read(
+        &self,
+        request: fn(oneshot::Sender<Snapshot>) -> ReadRequest,
+    ) -> Result<Snapshot> {
         let (send, receive) = oneshot::channel();
         self.relay
-            .send(send)
+            .send(request(send))
             .await
             .map_err(|_| Error::Interrupted)?;
         let mut snapshot = receive.await.map_err(|_| Error::Interrupted)?;
@@ -140,7 +224,7 @@ async fn pump(
         tokio::select! {
             biased;
             _ = stop.cancelled() => break,
-            result = actor.send(crate::coordinator::Input::Snapshot(request)) => {
+            result = actor.send(request.into()) => {
                 if result.is_err() { break; }
             },
         }
@@ -185,7 +269,7 @@ pub(super) async fn source(
     application: &Application,
     owner: GuestContext,
     client: Client,
-) -> composition_compat::Result<Object> {
+) -> composition_compat::Result<Vec<Object>> {
     fn assert_send<T: Send>() {}
     assert_send::<Snapshot>();
     assert_send::<Relay>();
@@ -193,7 +277,7 @@ pub(super) async fn source(
         .workers()
         .and_then(|domains| domains.into_iter().next())
     else {
-        return export_coordinator(&application.executor(), owner, client);
+        return export_local_sources(&application.executor(), owner, client);
     };
     let executor = application.executor();
     let relay = relay(&owner, &executor, client.tx.clone()).await?;
@@ -209,6 +293,7 @@ pub(super) async fn source(
         )?;
     let handle = application.execution_handle()?;
     let events = client.subscribe();
+    let cold_export = client.uses_cold_export();
     let worker_owner = owner.clone();
     #[cfg(test)]
     let owner_thread = domain.thread_id();
@@ -228,18 +313,33 @@ pub(super) async fn source(
                     owner: worker_owner.clone(),
                     executor: executor.clone(),
                     events,
+                    cold_export,
                     #[cfg(test)]
                     owner_thread,
-                })
-                .export(&executor, worker_owner)?;
-                Ok(Effect::read(Wire::Object(source)))
+                });
+                let refresh =
+                    Rc::new(tui_refresh::TuiRefresh::new(source.clone()))
+                        .export(&executor, worker_owner.clone())?;
+                let coordinator = source.export(&executor, worker_owner)?;
+                Ok(Effect::read(Wire::List(vec![
+                    Wire::Object(coordinator),
+                    Wire::Object(refresh),
+                ])))
             })
         })
         .await?;
-    match source {
-        Wire::Object(source) => Ok(source),
-        _ => Err(composition_compat::Error::ValueType("协调器工作域源对象")),
-    }
+    let Wire::List(sources) = source else {
+        return Err(composition_compat::Error::ValueType("协调器工作域源列表"));
+    };
+    sources
+        .into_iter()
+        .map(|source| match source {
+            Wire::Object(source) => Ok(source),
+            _ => {
+                Err(composition_compat::Error::ValueType("协调器工作域源对象"))
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -268,7 +368,9 @@ mod tests {
                 );
                 let (requests, receive) = mpsc::channel(1);
                 let (reply, result) = oneshot::channel();
-                requests.send(reply).await.unwrap();
+                assert!(
+                    requests.send(ReadRequest::Snapshot(reply)).await.is_ok()
+                );
                 let stop = CancellationToken::new();
                 let task = tokio::task::spawn_local(pump(
                     receive,

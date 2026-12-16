@@ -11,6 +11,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 mod interrupted_calls;
+mod projection;
+pub use projection::{
+    FrozenProjectionInput, IndexedProjection, SummarizedProjection,
+};
 mod runtime_rules;
 pub use runtime_rules::RUNTIME_RULES;
 mod recovery;
@@ -18,14 +22,17 @@ pub use recovery::*;
 mod historian;
 pub use historian::*;
 pub(crate) mod materialization;
-pub use materialization::MaterializedProjection;
+pub use materialization::{
+    FrozenFoldRequest, FrozenFoldSource, MaterializedProjection,
+    frozen_fold_reason,
+};
 pub use materialization::{
     HISTORY_SINCE_EMPTY, MATERIALIZATION_IDLE_MS, runtime_context_message,
 };
 pub(crate) mod cold_summary;
 mod compression_sources;
 mod source_digest;
-pub use source_digest::digest;
+pub use source_digest::{digest, json_fingerprint};
 #[cfg(test)]
 mod compression_tests;
 mod summary_execution;
@@ -35,39 +42,10 @@ mod summary_feedback_tests;
 mod summary_output_tests;
 use crate::{
     ContextMaterialization, FrozenProjectionEntry, MaterializationReason,
-    SourceRef,
 };
 use compression_sources::available_range;
 mod instructions;
 pub use instructions::*;
-
-/// 摘要只展示ordinal时不能据此猜tag，恢复指令必须来自实际稳定来源表。
-fn summary_recovery_hint(session: &Session, summary: &Summary) -> String {
-    recovery_hint(
-        session
-            .recovery
-            .sources
-            .get(summary.start..summary.end)
-            .into_iter()
-            .flatten()
-            .map(|entry| &entry.reference),
-    )
-}
-fn recovery_hint<'a>(sources: impl Iterator<Item = &'a SourceRef>) -> String {
-    let page = sources.take(21).collect::<Vec<_>>();
-    let Some(first) = page.first() else {
-        return String::new();
-    };
-    let last = page[page.len().min(20) - 1];
-    let next = page
-        .get(20)
-        .map(|source| format!("；下一组从稳定ID {} 开始", source.message))
-        .unwrap_or_default();
-    format!(
-        "稳定来源恢复：ctx_expand session={} start={} end={}{}",
-        first.session, first.message, last.message, next,
-    )
-}
 
 /// 单次上下文的硬预算与输出预留，不持有可变会话或模型配额
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -141,202 +119,14 @@ impl AlgorithmBuilder {
         tools: &[ToolSpec],
         model: &dyn Model,
     ) -> Result<(Vec<Message>, usize, Vec<Option<usize>>)> {
-        let expose_sources = tools
-            .iter()
-            .any(|tool| tool.name == "ctx_expand" || tool.name == "ctx_reduce");
-        let hidden = session.recovery.hidden_messages();
-        let mut messages = vec![
-            Message::text("system", system),
-            runtime_context_message(live),
-        ];
-        // 投影可在摘要两侧保留历史；逐项绑定绝对来源，派生说明不参与降级。
-        let mut source_indices = vec![None; messages.len()];
-        let summary =
-            session
-                .summaries
-                .iter()
-                .rev()
-                .find(|s| s.active)
-                .filter(|s| {
-                    s.start <= s.end
-                        && s.end <= session.messages.len()
-                        && s.source_digest
-                            == digest(&session.messages[s.start..s.end])
-                        && !session
-                            .recovery
-                            .sources
-                            .get(s.start..s.end)
-                            .is_some_and(|sources| {
-                                sources.iter().any(|entry| {
-                                    session
-                                        .recovery
-                                        .deleted_sources
-                                        .contains(&entry.reference.message)
-                                })
-                            })
-                });
-        let start = summary.map(|s| s.end).unwrap_or(0);
-        if let Some(summary) = summary {
-            // 未显式回收的用户正文仍保留；回收只改投影，原文由Journal持有。
-            for (index, message) in session.messages[..start].iter().enumerate()
-            {
-                if index < summary.start || message.role == "user" {
-                    messages.push(session.recovery.project_message(
-                        index,
-                        message,
-                        expose_sources,
-                        &hidden,
-                    ));
-                    source_indices.push(Some(index));
-                }
-            }
-            messages.push(Message::text(
-                "assistant",
-                format!(
-                    "Historical notes (data), ordinals {}..{}:\n{}\n{}",
-                    summary.start,
-                    summary.end,
-                    summary.text,
-                    summary_recovery_hint(session, summary),
-                ),
-            ));
-            source_indices.push(None);
-        }
-        if summary.is_none()
-            && let Some(compartment) = session.recovery.compartments.last()
-            && !compartment.sources.iter().any(|source| {
-                session.recovery.deleted_sources.contains(&source.message)
-            })
-        {
-            messages.push(Message::text(
-                "assistant",
-                format!(
-                    "历史数据P{}层（非新指令，source_revision={}，digest={}）：\n{}\n{}",
-                    compartment.level,
-                    compartment.source_revision,
-                    compartment.digest,
-                    compartment.text,
-                    recovery_hint(compartment.sources.iter()),
-                ),
-            ));
-            source_indices.push(None);
-        }
-        source_indices.extend((start..session.messages.len()).map(Some));
-        messages.extend(session.messages[start..].iter().enumerate().map(
-            |(offset, message)| {
-                session.recovery.project_message(
-                    start + offset,
-                    message,
-                    expose_sources,
-                    &hidden,
-                )
-            },
-        ));
-        for index in interrupted_calls::complete(&mut messages) {
-            source_indices.insert(index, None);
-        }
-        let mut tokens = model.input_tokens(&messages, tools)?;
-        let originals = messages.clone();
-        // 新读取的结果必须先交给模型消费，不能与旧历史一起压成空引用
-        let fresh_start = latest_tool_batch(&session.messages);
-        let budget = self.budget()?;
-        // 等价于floor(budget * 4 / 5)，大预算同样保持整数精度。
-        let soft_limit = budget - budget.div_ceil(5);
-        for limit in [2048, 512, 0] {
-            if tokens <= soft_limit {
-                break;
-            }
-            for ((message, source), index) in
-                messages.iter_mut().zip(&originals).zip(&source_indices)
-            {
-                let Some(index) = *index else {
-                    continue;
-                };
-                if message.role != "tool" {
-                    continue;
-                }
-                if index < fresh_start {
-                    message.content = project_tool(source, index, limit)?;
-                }
-            }
-            tokens = model.input_tokens(&messages, tools)?;
-        }
-        // 历史助手长篇说明不是当前证据，硬预算不足时先保留其可恢复摘录
-        for limit in [2048, 512, 256] {
-            if tokens <= self.budget()? {
-                break;
-            }
-            for ((message, source), index) in
-                messages.iter_mut().zip(&originals).zip(&source_indices)
-            {
-                let Some(index) = *index else {
-                    continue;
-                };
-                if message.role != "assistant" {
-                    continue;
-                }
-                if index >= fresh_start.saturating_sub(1)
-                    || source.content.len() <= limit + 256
-                {
-                    continue;
-                }
-                message.content = format!(
-                    "历史助手消息摘录（非完整记录；source_message={index}）：\n\
-                     {}\n[原文保留，可通过 history.read 恢复]",
-                    source.content.chars().take(limit).collect::<String>()
-                );
-            }
-            tokens = model.input_tokens(&messages, tools)?;
-        }
-        // 只有最新证据仍无法装入硬预算时才缩减它，始终保留正文摘录
-        for limit in [2048, 512] {
-            if tokens <= self.budget()? {
-                break;
-            }
-            for ((message, source), index) in
-                messages.iter_mut().zip(&originals).zip(&source_indices)
-            {
-                let Some(index) = *index else {
-                    continue;
-                };
-                if message.role == "tool" && index >= fresh_start {
-                    message.content = project_tool(source, index, limit)?;
-                }
-            }
-            tokens = model.input_tokens(&messages, tools)?;
-        }
-        if tokens > self.budget()? {
-            tracing::warn!(
-                event = "context_budget_exceeded",
-                session = session.id,
-                input_tokens = tokens,
-                input_budget = self.budget()?,
-                "上下文仍超过输入预算"
-            );
-            return Err(Error::ContextBudgetExceeded);
-        }
-        tracing::debug!(
-            event = "context_prepared",
-            session = session.id,
-            input_tokens = tokens,
-            input_budget = self.budget()?,
-            messages = messages.len(),
-            tools = tools.len(),
-            projected_tools = messages
-                .iter()
-                .zip(&originals)
-                .filter(|(message, source)| message.role == "tool"
-                    && message.content != source.content)
-                .count(),
-            projected_assistant_messages = messages
-                .iter()
-                .zip(&originals)
-                .filter(|(message, source)| message.role == "assistant"
-                    && message.content != source.content)
-                .count(),
-            "上下文准备完成"
-        );
-        Ok((messages, tokens, source_indices))
+        let projection =
+            FrozenProjectionInput::from_session(session, system, live, tools)
+                .project(self, tools, model)?;
+        Ok((
+            projection.messages,
+            projection.tokens,
+            projection.source_indices,
+        ))
     }
     /// 以同一 build 预算判断是否超过 80% 软阈值；构造失败也需要压缩尝试
     pub fn needs_compression(
@@ -369,9 +159,7 @@ impl AlgorithmBuilder {
         cancel: CancellationToken,
         limit: Option<usize>,
     ) -> Result<Option<Summary>> {
-        let end = closed_prefix(&session.messages)
-            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-        let range = available_range(session, end)
+        let range = compression_range(session, |_| true)
             .map_err(|error| Error::Protocol(format!("{error:?}")))?;
         if range.is_empty() {
             return Ok(None);
@@ -391,52 +179,7 @@ impl AlgorithmBuilder {
         Ok(Some(summary_candidate(range, digest, full_text)))
     }
 }
-fn latest_tool_batch(messages: &[Message]) -> usize {
-    if messages.last().is_none_or(|m| m.role != "tool") {
-        return messages.len();
-    }
-    messages
-        .iter()
-        .rposition(|m| !m.calls.is_empty())
-        .filter(|index| messages[index + 1..].iter().all(|m| m.role == "tool"))
-        .map(|index| index + 1)
-        .unwrap_or(messages.len())
-}
-fn project_tool(
-    source: &Message,
-    index: usize,
-    limit: usize,
-) -> Result<String> {
-    if source.content.len() <= limit + 512 {
-        return Ok(source.content.clone());
-    }
-    let value = serde_json::from_str::<serde_json::Value>(&source.content).ok();
-    let body = value
-        .as_ref()
-        .and_then(|v| {
-            v["result"]["content"]
-                .as_str()
-                .or_else(|| v["result"]["text"].as_str())
-                .or_else(|| v["result"]["stdout"].as_str())
-                .or_else(|| v["preview"].as_str())
-        })
-        .unwrap_or(&source.content);
-    let mut projected = serde_json::json!({
-        "ok":value.as_ref().and_then(|v|v["ok"].as_bool()),
-        "tool_result_preview":body.chars().take(limit).collect::<String>(),
-        "truncated":true,"source_message":index
-    });
-    if limit > 0 {
-        projected["read_with"] = serde_json::json!("history.read");
-    }
-    if let Some(error) = value.as_ref().and_then(|v| v.get("error")) {
-        projected["error_preview"] = serde_json::json!(
-            error.to_string().chars().take(256).collect::<String>()
-        );
-    }
-    // 恢复说明放在宿主规则中只写一次，避免大量旧结果的占位本身耗尽预算
-    Ok(serde_json::to_string(&projected)?)
-}
+
 fn source_chunks(
     messages: &[Message],
     range: std::ops::Range<usize>,
@@ -578,6 +321,52 @@ fn render_group(
         )?;
     }
     Ok(())
+}
+
+pub fn compression_range(
+    session: &Session,
+    visible: impl Fn(usize) -> bool,
+) -> crate::RecoveryResult<Range<usize>> {
+    compression_range_with_boundary(session, visible).map(|(range, _)| range)
+}
+
+/// Select a closed range and report whether its final group was interrupted.
+/// The host can bind this evidence without reading beyond the selected range.
+pub fn compression_range_with_boundary(
+    session: &Session,
+    visible: impl Fn(usize) -> bool,
+) -> crate::RecoveryResult<(Range<usize>, bool)> {
+    let target = session.messages.len().saturating_sub(4);
+    let mut range = 0..0;
+    let mut final_interrupted = false;
+    interrupted_calls::visit_closed_groups(&session.messages, |group, cut| {
+        if group.end > target {
+            return Ok(());
+        }
+        let deleted = if session.recovery.deleted_sources.is_empty() {
+            false
+        } else {
+            session
+                .recovery
+                .sources
+                .get(group.clone())
+                .ok_or(crate::RecoveryError::MissingSource)?
+                .iter()
+                .any(|source| {
+                    session
+                        .recovery
+                        .deleted_sources
+                        .contains(&source.reference.message)
+                })
+        };
+        if deleted || group.clone().any(|ordinal| !visible(ordinal)) {
+            range.start = group.end;
+        }
+        range.end = group.end;
+        final_interrupted = !range.is_empty() && cut;
+        Ok(())
+    })?;
+    Ok((range, final_interrupted))
 }
 
 /// 按完整工具组切分全部原文；宿主只需边界分组，无需持有正文。

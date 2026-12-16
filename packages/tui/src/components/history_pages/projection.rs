@@ -2,13 +2,20 @@
 use super::*;
 use crate::history_pages::SourceSlice;
 use magumu_session_api::history::{HistoryPresentation, MessageMetadata};
+use std::borrow::Cow;
+
+pub(crate) type DisplaySource<'a> = (
+    SourceSlice<'a>,
+    Cow<'a, HistoryPresentation>,
+    Option<&'a tool::Presentation>,
+);
 
 pub(crate) enum View<'a> {
     Memory,
     Loading,
     Empty,
     Failed(&'a str),
-    Sources(Vec<(SourceSlice<'a>, HistoryPresentation)>, bool),
+    Sources(Vec<DisplaySource<'a>>, bool),
 }
 
 pub(crate) fn managed_agent(ui: &Ui, agent: magumu_session_api::Id) -> bool {
@@ -46,7 +53,17 @@ pub(crate) fn build(ui: &Ui, buffer: BufferId) -> Option<View<'_>> {
         .map(|id| {
             let slice = cache.slice(id.metadata, id.body).ok()?;
             let header = presentation(ui, slice.metadata)?;
-            Some((slice, header))
+            let tool = c
+                .visible
+                .tools
+                .get(&slice.metadata.source.message)
+                .filter(|tool| {
+                    c.visible.tool_revision == Some(c.revision.0)
+                        && super::tool::reference(slice, &header)
+                            .is_some_and(|reference| reference.run == tool.run)
+                })
+                .map(Rc::as_ref);
+            Some((slice, header, tool))
         })
         .collect::<Option<Vec<_>>>();
     Some(match slices {
@@ -55,12 +72,12 @@ pub(crate) fn build(ui: &Ui, buffer: BufferId) -> Option<View<'_>> {
     })
 }
 
-fn presentation(
+fn presentation<'a>(
     ui: &Ui,
-    metadata: &MessageMetadata,
-) -> Option<HistoryPresentation> {
+    metadata: &'a MessageMetadata,
+) -> Option<Cow<'a, HistoryPresentation>> {
     if let Some(header) = &metadata.presentation {
-        return Some(header.clone());
+        return Some(Cow::Borrowed(header));
     }
     let session = ui.snapshot.sessions.get(&metadata.source.session)?;
     let ordinal = usize::try_from(metadata.ordinal).ok()?;
@@ -78,7 +95,7 @@ fn presentation(
     {
         return None;
     }
-    Some(HistoryPresentation::from_message(message))
+    Some(Cow::Owned(HistoryPresentation::from_message(message)))
 }
 
 pub(crate) fn at_tail(ui: &Ui, buffer: BufferId) -> bool {
@@ -94,7 +111,7 @@ pub(crate) fn archived(
     run: magumu_session_api::Id,
 ) -> bool {
     matches!(build(ui, buffer), Some(View::Sources(slices, _))
-        if slices.iter().any(|(_, header)| header.role == "assistant" && header.run == Some(run)))
+        if slices.iter().any(|(_, header, _)| header.role == "assistant" && header.run == Some(run)))
 }
 
 pub(crate) fn markdown_sources(
@@ -109,7 +126,7 @@ pub(crate) fn markdown_sources(
     };
     slices
         .into_iter()
-        .filter_map(|(slice, header)| {
+        .filter_map(|(slice, header, _)| {
             if header.role != "assistant" {
                 return None;
             }
@@ -121,4 +138,42 @@ pub(crate) fn markdown_sources(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use magumu_session_api::{Message, ProjectIdentity, SourcePart, SourceRef};
+
+    #[test]
+    fn paged_header_is_borrowed_without_a_snapshot_source_ledger() {
+        let mut metadata = MessageMetadata {
+            presentation: Some(HistoryPresentation::from_message(
+                &Message::text("assistant", ""),
+            )),
+            source: SourceRef {
+                project: ProjectIdentity {
+                    id: "history".into(),
+                },
+                session: 42,
+                message: 3,
+                part: SourcePart::Message,
+                call: None,
+                digest: 4,
+            },
+            ordinal: 2,
+            entity_version: 1,
+            created_at: 1,
+        };
+        let ui = Ui::new(Default::default());
+        assert!(matches!(
+            presentation(&ui, &metadata),
+            Some(Cow::Borrowed(header)) if std::ptr::eq(
+                header,
+                metadata.presentation.as_ref().unwrap()
+            )
+        ));
+        metadata.presentation = None;
+        assert!(presentation(&ui, &metadata).is_none());
+    }
 }

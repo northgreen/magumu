@@ -3,10 +3,34 @@ pub use super::coordinator_session::{
     CoordinatorSession, CoordinatorSessionClient,
 };
 use crate::*;
-use composition_compat::component_interface;
 use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
+use composition_compat::{ComponentValue, PortableValue, component_interface};
 use futures_util::future::LocalBoxFuture;
 use std::rc::Rc;
+
+/// ACP 单轮轮询结果，所有字段来自同一次 Actor 读取。
+#[derive(ComponentValue, PortableValue)]
+#[component_value(name = "agent.acp_turn", version = 1)]
+pub struct PromptTurn {
+    /// 当前 Actor 事件序号。
+    pub sequence: u64,
+    /// 所选会话轮次的调度状态。
+    pub state: TaskState,
+    /// 轮次最近一次尝试的流式投影。
+    pub run: Option<PromptRun>,
+}
+
+/// 所选 Run 当前可投递给 ACP 的事实。
+#[derive(ComponentValue, PortableValue)]
+#[component_value(name = "agent.acp_run", version = 1)]
+pub struct PromptRun {
+    /// 已累计模型正文。
+    pub text: String,
+    /// 当前尝试的工具执行。
+    pub tools: Vec<ToolExecution>,
+    /// 当前尝试中未回答且仍有效的交互。
+    pub pending: Vec<Interaction>,
+}
 
 /// 宿主提供的Coordinator真实操作。
 pub trait CoordinatorBackend {
@@ -20,15 +44,6 @@ pub trait CoordinatorBackend {
         &self,
         command: Command,
     ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Id>>>;
-    /// 委托受管操作 snapshot。
-    fn snapshot(
-        &self,
-        after: Option<u64>,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>>;
-    /// 委托受管操作 durable。
-    fn durable(
-        &self,
-    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Snapshot>>>;
     /// 委托受管操作 cancel_current。
     fn cancel_current(
         &self,
@@ -50,7 +65,7 @@ impl Coordinator {
 #[component_interface(
     namespace = "agent",
     name = "module_coordinator",
-    version = 3,
+    version = 4,
     portable
 )]
 impl Coordinator {
@@ -68,19 +83,6 @@ impl Coordinator {
         command: Command,
     ) -> composition_compat::Result<Result<Id>> {
         self.backend.command(command).await
-    }
-    /// 经真实后端执行 snapshot。
-    pub async fn snapshot(
-        &self,
-        after: Option<u64>,
-    ) -> composition_compat::Result<Result<Snapshot>> {
-        self.backend.snapshot(after).await
-    }
-    /// 经真实后端执行 durable。
-    pub async fn durable(
-        &self,
-    ) -> composition_compat::Result<Result<Snapshot>> {
-        self.backend.durable().await
     }
     /// 经真实后端执行 cancel_current。
     pub async fn cancel_current(

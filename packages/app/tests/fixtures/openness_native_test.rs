@@ -7,18 +7,19 @@ use composition_host::{
     graph::{GraphAuthority, GraphControlClient},
 };
 use sha2::{Digest, Sha256};
-use std::{cell::Cell, path::Path, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, path::Path, rc::Rc};
 
 #[derive(Component)]
 struct JournalProbe {
     #[input]
     committed: Rc<Cell<u64>>,
 }
-#[component_interface(namespace = "agent", name = "journal", version = 2)]
+#[component_interface(namespace = "agent", name = "journal", version = 3)]
 impl JournalProbe {
     pub fn append(
         &self,
         snapshot: magumu_run_controller::Snapshot,
+        _message_bases: Option<BTreeMap<String, usize>>,
     ) -> Result<magumu_run_controller::Result<()>> {
         self.committed.set(snapshot.sequence);
         Ok(Ok(()))
@@ -93,7 +94,7 @@ pub async fn check_native_persistence() {
     let graph =
         GraphControlClient::new(grant.control.object, owner.context()).unwrap();
     let before = app
-        .scope_root("journal-before", vec!["agent.journal/v2".into()])
+        .scope_root("journal-before", vec!["agent.journal/v3".into()])
         .await
         .unwrap();
     append(&before.context(), 7).await.unwrap();
@@ -126,7 +127,7 @@ pub async fn check_native_persistence() {
         .unwrap();
     let instance = graph.replace(revision, candidate).await.unwrap().unwrap();
     let caller = app
-        .scope_root("journal-after", vec!["agent.journal/v2".into()])
+        .scope_root("journal-after", vec!["agent.journal/v3".into()])
         .await
         .unwrap();
     append(&caller.context(), 8).await.unwrap();
@@ -159,13 +160,19 @@ pub async fn check_native_persistence() {
     );
 }
 async fn append(context: &GuestContext, sequence: u64) -> Result<()> {
-    let journal = context.require_object("agent.journal/v2").await?;
+    let journal = context.require_object("agent.journal/v3").await?;
     let snapshot = magumu_run_controller::Snapshot {
         sequence,
         ..Default::default()
     };
+    let message_bases =
+        (sequence == 9).then(|| BTreeMap::from([("1".to_owned(), 7_usize)]));
     let reply = journal
-        .invoke(context, "append", vec![snapshot.into_value()?])
+        .invoke(
+            context,
+            "append",
+            vec![snapshot.into_value()?, message_bases.into_value()?],
+        )
         .await?;
     <magumu_run_controller::Result<()>>::from_value(reply)?
         .map_err(|error| composition_compat::Error::Script(error.to_string()))

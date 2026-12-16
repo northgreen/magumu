@@ -1,4 +1,5 @@
 //! 内置工具装配与文件副作用；执行入口由Directory受管发布。
+use super::directory_listing::DirectoryListing;
 use super::{AttachmentStore, Directory, Registration, Tool, ToolContext};
 use super::{file_read, file_read_index::LineIndex, file_search};
 use crate::{Error, Result, ToolOutput};
@@ -24,6 +25,15 @@ impl Directory {
         store: AttachmentStore,
         compute: composition_host::compute::ComputePool,
     ) -> Result<Vec<Registration>> {
+        self.builtins_with_listing(store, compute, DirectoryListing::Direct)
+    }
+
+    pub(super) fn builtins_with_listing(
+        &self,
+        store: AttachmentStore,
+        compute: composition_host::compute::ComputePool,
+        listing: DirectoryListing,
+    ) -> Result<Vec<Registration>> {
         let mut registrations = Vec::new();
         for spec in crate::builtin::specs() {
             let name = spec.name.clone();
@@ -34,6 +44,7 @@ impl Directory {
                     store: store.clone(),
                     index: Rc::default(),
                     compute: compute.clone(),
+                    listing: listing.clone(),
                 },
             )?);
             self.mark_builtin_read(&name);
@@ -46,6 +57,7 @@ struct Builtin {
     store: AttachmentStore,
     index: Rc<RefCell<LineIndex>>,
     compute: composition_host::compute::ComputePool,
+    listing: DirectoryListing,
 }
 impl Tool for Builtin {
     fn execute(
@@ -57,6 +69,7 @@ impl Tool for Builtin {
         let store = self.store.clone();
         let index = self.index.clone();
         let compute = self.compute.clone();
+        let listing = self.listing.clone();
         Box::pin(async move {
             ctx.cancelled()?;
             match name.as_str() {
@@ -69,28 +82,16 @@ impl Tool for Builtin {
                 "process.exec" => ToolContext::output(
                     super::process::execute(ctx, args).await?,
                 ),
-                "fs.list" => ToolContext::output(list(&ctx, args).await?),
+                "fs.list" => {
+                    let path = args["path"].as_str().unwrap_or("").into();
+                    let entries = listing.list(&ctx, path).await?;
+                    ToolContext::output(json!({"entries": entries}))
+                }
                 "fs.patch" => ToolContext::output(patch(&ctx, args).await?),
                 _ => Err(Error::ToolUnavailable(name)),
             }
         })
     }
-}
-async fn list(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let path = ctx
-        .resolve(args["path"].as_str().unwrap_or("").into(), false)
-        .await?;
-    let mut dir = tokio::fs::read_dir(path).await?;
-    let mut entries = Vec::new();
-    while let Some(entry) = dir.next_entry().await? {
-        ctx.cancelled()?;
-        if entries.len() >= 4096 {
-            return Err(Error::Io("directory exceeds 4096 entries".into()));
-        }
-        entries.push(entry.file_name().to_string_lossy().into_owned());
-    }
-    entries.sort();
-    Ok(json!({"entries": entries}))
 }
 async fn patch(ctx: &ToolContext, args: Value) -> Result<Value> {
     let path = ctx

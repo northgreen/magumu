@@ -51,7 +51,7 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v7";
+pub const INTERFACE: &str = "agent.context/v8";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projection", version = 4)]
@@ -79,9 +79,23 @@ impl Projection {
         Ok(crate::compute_payload::capacity(self))
     }
 }
-/// 有效物化基线的有界请求输入；只携实际加载的来源片段。
+/// 摘要覆盖下冷折叠所需的完整历史元数据。
+#[derive(Clone, composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_cold_fold", version = 1)]
+pub struct ColdFold {
+    /// 已验证的摘要正文与绝对坐标边界。
+    pub summary: magumu_context::SummarizedProjection,
+    /// 完整历史的摘要数量。
+    pub summaries_count: usize,
+    /// 完整历史的区隔数量。
+    pub compartments_count: usize,
+    /// 进入冷折叠的确定原因。
+    pub reason: MaterializationReason,
+}
+
+/// 有界上下文输入；只携实际加载的来源片段。
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_window_projection", version = 1)]
+#[component_value(name = "agent.context_window_projection", version = 2)]
 pub struct WindowProjection {
     /// 冻结的交互角色。
     pub role: Option<String>,
@@ -89,6 +103,8 @@ pub struct WindowProjection {
     pub workspace: crate::protocol::PathValue,
     /// 真实来源片段、宿主覆盖及发布读集。
     pub work: magumu_session_api::source_work::OwnedSourceWindow,
+    /// None replays a cached baseline; Some folds summary-selected history.
+    pub cold_fold: Option<ColdFold>,
     /// 当前提供者重放域；来源核验后再过滤派生请求。
     pub replay_domain: Option<String>,
     /// 本次硬预算及预留。
@@ -196,7 +212,7 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 7)]
+#[component_interface(namespace = "agent", name = "context", version = 8)]
 impl ContextService {
     /// 外部执行复用同一分层正文与尾部数据，无需调用模型计数。
     pub fn guidance(
@@ -474,7 +490,7 @@ impl Model for TaskModelClient {
         self.inner.tokens(text)
     }
 }
-fn task_model(
+pub(crate) fn task_model(
     application: &Application,
     name: &str,
     thinking: Option<magumu_knowledge::Thinking>,
@@ -495,6 +511,8 @@ async fn project_native(
 }
 #[path = "context_projection.rs"]
 mod native_projection;
+#[cfg(test)]
+pub(crate) use native_projection::materialize_cold;
 pub(crate) async fn project_window(
     application: &Application,
     input: WindowProjection,

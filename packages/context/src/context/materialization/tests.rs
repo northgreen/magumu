@@ -3,6 +3,7 @@ use super::*;
 use crate::{ProjectionProtection, RecoveryState};
 use magumu_session_api::ProjectIdentity;
 
+mod frozen_fold;
 mod runtime_records;
 mod tool_cache;
 

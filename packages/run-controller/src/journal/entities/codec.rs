@@ -4,7 +4,7 @@ use crate::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 
 pub(super) const CHUNK_BYTES: usize = 16 * 1024;
 
@@ -110,12 +110,21 @@ impl Read for ChunkReader<'_> {
             return Ok(0);
         }
         if self.offset == self.buffer.len() {
-            let chunk: Option<Vec<u8>> = self
+            // Enforce the physical chunk bound before materializing a blob.
+            let chunk: Option<Option<Vec<u8>>> = self
                 .connection
                 .query_row(
-                    "SELECT body FROM entity_chunks WHERE namespace=?1
-                 AND owner=?2 AND k=?3 AND ordinal=?4",
-                    params![self.namespace, self.owner, self.key, self.ordinal],
+                    "SELECT CASE WHEN typeof(body)='blob'
+                        AND length(body) BETWEEN 1 AND ?5 THEN body END
+                     FROM entity_chunks WHERE namespace=?1
+                        AND owner=?2 AND k=?3 AND ordinal=?4",
+                    params![
+                        self.namespace,
+                        self.owner,
+                        self.key,
+                        self.ordinal,
+                        CHUNK_BYTES,
+                    ],
                     |row| row.get(0),
                 )
                 .optional()
@@ -132,10 +141,9 @@ impl Read for ChunkReader<'_> {
                 }
                 return Ok(0);
             };
-            if chunk.is_empty() || chunk.len() > CHUNK_BYTES {
-                return Err(std::io::Error::other("invalid entity chunk size"));
-            }
-            self.buffer = chunk;
+            self.buffer = chunk.ok_or_else(|| {
+                std::io::Error::other("invalid entity chunk type or size")
+            })?;
             self.offset = 0;
             self.ordinal += 1;
         }
@@ -163,7 +171,7 @@ pub(super) fn read<T: DeserializeOwned>(
         )
         .map_err(io)?;
     // TODO：用分页消费者接替单个巨型字段的完整解码。
-    serde_json::from_reader(ChunkReader {
+    let chunks = ChunkReader {
         connection,
         namespace,
         owner,
@@ -174,8 +182,10 @@ pub(super) fn read<T: DeserializeOwned>(
         fingerprint: Fingerprint::default(),
         expected,
         finished: false,
-    })
-    .map_err(io)
+    };
+    // JSON decoding reads byte by byte; hash and fetch in bounded batches.
+    serde_json::from_reader(BufReader::with_capacity(CHUNK_BYTES, chunks))
+        .map_err(io)
 }
 
 pub(super) fn fingerprint<T: Serialize + ?Sized>(

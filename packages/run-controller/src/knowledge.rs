@@ -10,6 +10,8 @@ pub mod git;
 #[path = "knowledge/group_visibility_tests.rs"]
 mod group_visibility_tests;
 mod model;
+mod retained;
+pub(crate) use retained::RetainedSources;
 mod search;
 mod settings;
 #[cfg(test)]
@@ -26,6 +28,7 @@ pub(crate) mod tools;
 
 use crate::*;
 pub use background::KnowledgeBackground;
+pub(crate) use background::{HistorianPrefix, HistorianTicket};
 pub use settings::{KnowledgeSettings, MaintenanceModelBudget};
 
 /// 可信宿主的维护与费用观测；不包含知识正文或原文凭据
@@ -80,6 +83,7 @@ pub struct KnowledgeRuntime {
     pub store: knowledge::KnowledgeStore,
     project: knowledge::ProjectIdentity,
     authority: Rc<Authority>,
+    retained: Rc<RefCell<RetainedSources>>,
 }
 impl KnowledgeRuntime {
     /// path由宿主选择state目录，绝不从模型参数读取。
@@ -103,6 +107,7 @@ impl KnowledgeRuntime {
             store,
             project,
             authority,
+            retained: Default::default(),
             maintenance_error: Default::default(),
             maintenance_jobs: Default::default(),
             maintenance_config: Default::default(),
@@ -295,25 +300,50 @@ impl KnowledgeRuntime {
         agent: Id,
         source: &knowledge::SourceRef,
     ) -> bool {
-        let Ok(source) = self.agent_source(source) else {
-            // 仓库与其他已授权来源维持原权限路径。
-            return true;
+        let Ok(reference) = self.agent_source(source) else {
+            return source.project == self.project
+                && source.session == "git_commit";
         };
-        let Some(session) = snapshot.sessions.get(&source.session) else {
-            return false;
+        let Some(session) = snapshot.sessions.get(&reference.session) else {
+            return self.retained.borrow().allows(snapshot, agent, &reference);
         };
         let Some(entry) = session
             .recovery
             .sources
             .iter()
-            .find(|entry| entry.reference.message == source.message)
+            .find(|entry| entry.reference.message == reference.message)
         else {
             return false;
         };
         snapshot.collaboration_source_allowed(agent, session.id, entry.ordinal)
     }
 
+    /// Snapshot the indexed identities before submitting a metadata-only read.
+    pub(crate) fn retained_source_candidates(
+        &self,
+        snapshot: &Snapshot,
+    ) -> Vec<SourceRef> {
+        self.authority
+            .originals
+            .borrow()
+            .keys()
+            .filter_map(|source| self.agent_source(source).ok())
+            .filter(|source| !snapshot.sessions.contains_key(&source.session))
+            .collect()
+    }
+
+    /// Replace evidence from the current Journal owner, then recompute grants.
+    pub(crate) fn install_retained_sources(
+        &self,
+        snapshot: &Snapshot,
+        retained: RetainedSources,
+    ) {
+        *self.retained.borrow_mut() = retained;
+        self.refresh(snapshot);
+    }
+
     pub(crate) fn refresh(&self, snapshot: &Snapshot) {
+        self.retained.borrow_mut().discard_live(snapshot);
         let directory = self.capabilities.borrow();
         let mut grants = BTreeMap::new();
         let mut searchers = BTreeSet::new();
@@ -474,7 +504,6 @@ fn collect_sources(
 
 impl crate::coordinator::Engine {
     pub(crate) fn synchronize_sources(&mut self) -> Result<()> {
-        let mut changed = false;
         for agent in self.snapshot.agents.values() {
             let session = self
                 .snapshot
@@ -485,12 +514,8 @@ impl crate::coordinator::Engine {
                 session.recovery.project =
                     ProjectIdentity::session_workspace(&agent.workspace);
             }
-            let before = session.recovery.sources.len();
-            synchronize(session)
-                .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-            changed |= before != session.recovery.sources.len();
         }
-        if changed {
+        if crate::journal::register_appended_sources(&mut self.snapshot)? {
             self.publish(EventKind::Changed);
         }
         Ok(())

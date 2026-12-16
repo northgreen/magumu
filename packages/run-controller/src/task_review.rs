@@ -3,6 +3,9 @@ use crate::coordinator::Engine;
 use crate::dispatch::TaskDraft;
 use crate::*;
 
+#[path = "components/task_review_candidates.rs"]
+pub(crate) mod candidates;
+
 impl Engine {
     /// 人工裁决失效已有自动审查，保留其真实执行与副作用记录。
     pub(crate) fn invalidate_task_review(&mut self, task: Id) {
@@ -38,7 +41,19 @@ impl Engine {
     }
 
     pub(crate) async fn schedule_task_reviews(&mut self) {
-        let candidates = magumu_tasks::review_candidates(&self.snapshot);
+        let application = self.client.application();
+        let candidates = match candidates::select(
+            &application,
+            magumu_tasks::review_inputs(&self.snapshot).collect(),
+        )
+        .await
+        {
+            Ok(candidates) => candidates,
+            Err(error) => {
+                tracing::warn!(%error, "无法计算任务审查候选");
+                return;
+            }
+        };
         for task in candidates {
             if let Err(error) = self.start_task_review(task).await {
                 self.snapshot

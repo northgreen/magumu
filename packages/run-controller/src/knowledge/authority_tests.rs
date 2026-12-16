@@ -142,9 +142,16 @@ fn another_connection_publishes_shared_fact_without_reopening_the_reader() {
             },
         )
         .unwrap();
-    snapshot.sessions.clear();
-    reader.ingest(&snapshot).unwrap();
     let facts = format!("{}:facts", principal(&agent, &running));
+    // A peer publication still needs locally verifiable source provenance.
+    let sessions = std::mem::take(&mut snapshot.sessions);
+    reader.ingest(&snapshot).unwrap();
+    assert_eq!(
+        reader.store.get(&facts, entry.id).unwrap_err(),
+        knowledge::Error::Denied,
+    );
+    snapshot.sessions = sessions;
+    reader.ingest(&snapshot).unwrap();
     assert_eq!(
         reader.store.get(&facts, entry.id).unwrap().content,
         "live shared fact"

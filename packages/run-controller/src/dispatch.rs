@@ -68,6 +68,10 @@ impl Engine {
             Command::CreateIndependentAgent(request) => {
                 self.create_independent_agent(request, None).await
             }
+            Command::SetAgentEnabled {
+                agent,
+                enabled: true,
+            } => self.command_enable_agent(agent).await,
             Command::ClearSession { agent } => self.clear_session(agent).await,
             Command::RetryAgentWorkspace { agent } => {
                 self.retry_agent_workspace(agent).await
@@ -744,8 +748,8 @@ impl Engine {
             | Command::CreateExternalAgent { .. } => {
                 Err(Error::Protocol("Agent创建需要异步指令准备".into()))
             }
-            Command::SetAgentEnabled { agent, enabled } => {
-                self.command_set_agent_enabled(agent, enabled)
+            Command::SetAgentEnabled { .. } => {
+                Err(Error::Protocol("Agent启停须经异步装配流程".into()))
             }
             Command::RestartAgent { .. } | Command::DestroyAgent { .. } => {
                 Err(Error::Protocol("关闭操作须经Actor排空流程".into()))
@@ -827,6 +831,25 @@ impl Engine {
             return Err(error);
         }
         let id = self.id();
+        let graph =
+            crate::components::automatic_compression::AgentCompression::mount(
+                &self.client.application(),
+                id,
+                self.config.mounts_automatic_compression(&name),
+            )
+            .await;
+        let graph = match graph {
+            Ok(graph) => graph,
+            Err(error) => {
+                self.discard_instructions(session).await;
+                return Err(error);
+            }
+        };
+        if cancel.is_cancelled() {
+            self.discard_instructions(session).await;
+            graph.close().await?;
+            return Err(Error::Cancelled);
+        }
         let notices = self.snapshot.notices.len();
         if let Ok(choice) = choice {
             self.record_model_choice(id, choice);
@@ -867,8 +890,10 @@ impl Engine {
             self.snapshot.model_selections.remove(&id);
             self.snapshot.notices.truncate(notices);
             self.discard_instructions(session).await;
+            graph.close().await?;
             return Err(error);
         }
+        self.agent_compression.insert(id, graph);
         self.publish(EventKind::Changed);
         Ok(id)
     }
@@ -901,19 +926,16 @@ impl Engine {
         Ok(id)
     }
 
-    /// 控制是否调度 Agent 的新任务。
-    ///
-    /// 禁用时先递增修订号，再取消其尚未进入终态和待验收的任务。
-    fn command_set_agent_enabled(
-        &mut self,
-        agent: Id,
-        enabled: bool,
-    ) -> Result<Id> {
-        self.ensure_agent_available(agent)?;
-        if !enabled {
-            return Err(Error::Protocol("停用须经Actor排空流程".into()));
-        }
+    async fn command_enable_agent(&mut self, agent: Id) -> Result<Id> {
         self.ensure_workspace_available(agent)?;
+        let enabled = self
+            .config
+            .mounts_automatic_compression(&self.snapshot.agents[&agent].name);
+        let graph =
+            self.agent_compression.get_mut(&agent).ok_or_else(|| {
+                Error::Protocol(format!("Agent {agent} 缺少组件所有者"))
+            })?;
+        graph.set_enabled(enabled).await?;
         let a = self.snapshot.agents.get_mut(&agent).unwrap();
         a.enabled = true;
         a.revision += 1;
@@ -1176,6 +1198,9 @@ impl Engine {
                     session,
                     crate::coordinator::HistorianJob {
                         cancel: cancel.clone(),
+                        agent,
+                        binding_revision: a.revision,
+                        policy_revision: self.snapshot.approval.revision,
                     },
                 );
                 tokio::task::spawn_local(async move {

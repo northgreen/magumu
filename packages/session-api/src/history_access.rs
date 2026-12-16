@@ -29,3 +29,49 @@ pub struct HistoryReadCheck {
     /// 本页涉及的原始来源，允许初次定位时为空。
     pub sources: Vec<SourceEntry>,
 }
+
+/// Exact archived result to resolve under a previously granted identity.
+#[derive(Clone, Debug, ComponentValue, PortableValue)]
+#[component_value(name = "agent.history_tool_lookup", version = 1)]
+pub struct HistoryToolLookup {
+    /// Expected live session and authorization revisions.
+    pub grant: HistoryReadGrant,
+    /// Tool result entry, including its original call anchor.
+    pub result: SourceEntry,
+}
+
+/// Internal result and call owner for the endpoint's final access check.
+#[derive(Clone, Debug)]
+pub struct HistoryToolRecord {
+    /// Exact live source entry declaring the call.
+    pub owner: SourceEntry,
+    /// Original execution, including registration identity and typed error.
+    pub execution: crate::ToolExecution,
+}
+
+/// Maximum number of loaded sources in one tool-presentation request.
+pub const MAX_TOOL_PRESENTATION_SOURCES: usize = 32;
+
+/// Resolve display data only for sources already loaded in one window.
+#[derive(Clone, Debug, ComponentValue, PortableValue)]
+#[component_value(name = "agent.history_tool_presentations", version = 1)]
+pub struct HistoryToolPresentations {
+    /// Expected live session and authorization revisions.
+    pub grant: HistoryReadGrant,
+    /// Exact loaded entries, in response order.
+    pub sources: Vec<SourceEntry>,
+}
+
+/// Bounded display data from a verified call owner, not an execution record.
+#[derive(Clone, Debug, ComponentValue, PortableValue)]
+#[component_value(name = "agent.history_tool_presentation", version = 1)]
+pub struct HistoryToolPresentation {
+    /// Exact call owner, which can be outside the visible window.
+    pub owner: SourceEntry,
+    /// Run shared by the owner and result.
+    pub run: Id,
+    /// Registered call name.
+    pub name: String,
+    /// Exact arguments encoded as JSON when they fit the preview budget.
+    pub arguments: Option<String>,
+}

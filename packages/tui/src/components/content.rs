@@ -19,6 +19,7 @@ struct ContentSource {
     changes: watch::Sender<u64>,
     token: CancellationToken,
     revision: u64,
+    authority: Option<(Application, GuestContext)>,
 }
 #[component_interface(namespace = "ui", name = "content_source", version = 2)]
 impl ContentSource {
@@ -26,15 +27,86 @@ impl ContentSource {
         self.token.cancelled().await;
         Ok(())
     }
-    pub fn read(
+    pub async fn read(
         &self,
         query: Read,
     ) -> composition_compat::Result<Result<ReadReply>> {
+        self.check_revision()?;
+        if let Some((application, root)) = &self.authority
+            && matches!(query.section, Section::Messages)
+        {
+            let result = self.read_messages(application, root, query).await;
+            self.check_revision()?;
+            return Ok(result);
+        }
+        Ok(read(&self.state.borrow(), query))
+    }
+}
+
+impl ContentSource {
+    fn check_revision(&self) -> composition_compat::Result<()> {
         if self.token.is_cancelled() || *self.changes.borrow() != self.revision
         {
             return Err(foreign("内容快照已过期，正在等待刷新，请稍后重试"));
         }
-        Ok(read(&self.state.borrow(), query))
+        Ok(())
+    }
+
+    async fn read_messages(
+        &self,
+        application: &Application,
+        root: &GuestContext,
+        query: Read,
+    ) -> Result<ReadReply> {
+        use magumu_session_api::control::{
+            CoordinatorServiceClient, INTERFACE,
+        };
+        check_limit(query.limit)?;
+        let (agent, sequence) = {
+            let state = self.state.borrow();
+            let agent = query
+                .id
+                .or_else(|| state.agent().map(|agent| agent.id))
+                .ok_or_else(|| Error::Unknown("agent".into()))?;
+            (agent, state.snapshot.sequence)
+        };
+        super::bridge::declare_refresh(application).map_err(bridge)?;
+        let scope = application
+            .scope_in_with_requirements(
+                root,
+                "ui.content.messages",
+                super::bridge::refresh_requirements(),
+            )
+            .await
+            .map_err(bridge)?;
+        let result = async {
+            let coordinator = scope.require(INTERFACE).await.map_err(bridge)?;
+            let refresh =
+                super::bridge::refresh_client(scope.context(), &coordinator)
+                    .await
+                    .map_err(bridge)?;
+            if let Some(refresh) = refresh {
+                return refresh
+                    .messages(sequence, agent, query.offset, query.limit)
+                    .await
+                    .map_err(bridge)?
+                    .map(ReadReply::Messages);
+            }
+            let service =
+                CoordinatorServiceClient::new(coordinator, scope.context())
+                    .map_err(bridge)?;
+            let snapshot = service.snapshot().await.map_err(bridge)??;
+            if snapshot.sequence != sequence {
+                return Err(Error::Conflict {
+                    expected: sequence,
+                    actual: snapshot.sequence,
+                });
+            }
+            read_session_messages(&snapshot, agent, query.offset, query.limit)
+        }
+        .await;
+        let cleanup = scope.close().await.map_err(bridge);
+        result.and_then(|messages| cleanup.map(|_| messages))
     }
 }
 struct ContentProvider {
@@ -526,12 +598,42 @@ async fn declare_content_groups(
     directory.declare(declarations).await?;
     Ok(())
 }
-fn read(state: &Ui, request: Read) -> Result<ReadReply> {
-    if request.limit == 0 || request.limit > 100 {
+fn check_limit(limit: usize) -> Result<()> {
+    if limit == 0 || limit > 100 {
         return Err(Error::InvalidArguments(
             "内容读取limit必须为1..100".into(),
         ));
     }
+    Ok(())
+}
+
+fn read_session_messages(
+    snapshot: &magumu_session_api::Snapshot,
+    agent: magumu_session_api::Id,
+    offset: usize,
+    limit: usize,
+) -> Result<ReadReply> {
+    let agent = snapshot
+        .agents
+        .get(&agent)
+        .ok_or_else(|| Error::Unknown("agent".into()))?;
+    let session = snapshot
+        .sessions
+        .get(&agent.session)
+        .ok_or_else(|| Error::Unknown("session".into()))?;
+    Ok(ReadReply::Messages(
+        session
+            .messages
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect(),
+    ))
+}
+
+fn read(state: &Ui, request: Read) -> Result<ReadReply> {
+    check_limit(request.limit)?;
     match request.section {
         Section::Agents => Ok(ReadReply::Agents(
             state
@@ -571,25 +673,12 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
                 .id
                 .or_else(|| state.agent().map(|agent| agent.id))
                 .ok_or_else(|| Error::Unknown("agent".into()))?;
-            let agent = state
-                .snapshot
-                .agents
-                .get(&agent)
-                .ok_or_else(|| Error::Unknown("agent".into()))?;
-            let session = state
-                .snapshot
-                .sessions
-                .get(&agent.session)
-                .ok_or_else(|| Error::Unknown("session".into()))?;
-            Ok(ReadReply::Messages(
-                session
-                    .messages
-                    .iter()
-                    .skip(request.offset)
-                    .take(request.limit)
-                    .cloned()
-                    .collect(),
-            ))
+            read_session_messages(
+                &state.snapshot,
+                agent,
+                request.offset,
+                request.limit,
+            )
         }
         Section::Run => {
             let run = state
@@ -926,6 +1015,7 @@ async fn project(
         changes,
         token: token.clone(),
         revision,
+        authority: Some((application.clone(), root.clone())),
     })
     .export(&application.executor(), scope.context())
     .map_err(bridge)?;

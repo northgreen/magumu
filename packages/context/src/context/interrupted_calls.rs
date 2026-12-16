@@ -61,11 +61,23 @@ pub(super) fn closed_groups(
     messages: &[Message],
 ) -> RecoveryResult<Vec<std::ops::Range<usize>>> {
     let mut groups = Vec::new();
+    visit_closed_groups(messages, |range, _| {
+        groups.push(range);
+        Ok(())
+    })?;
+    Ok(groups)
+}
+
+/// Visit closed groups without retaining coordinates for archived history.
+pub(super) fn visit_closed_groups(
+    messages: &[Message],
+    mut visit: impl FnMut(std::ops::Range<usize>, bool) -> RecoveryResult<()>,
+) -> RecoveryResult<()> {
     let mut pending = PendingCalls::default();
     let mut start = 0;
     for (ordinal, message) in messages.iter().enumerate() {
         if interrupts(message) && !pending.0.is_empty() {
-            groups.push(start..ordinal);
+            visit(start..ordinal, true)?;
             start = ordinal;
             pending.0.clear();
         }
@@ -73,11 +85,11 @@ pub(super) fn closed_groups(
             return Err(RecoveryError::InvalidSummary);
         }
         if pending.0.is_empty() {
-            groups.push(start..ordinal + 1);
+            visit(start..ordinal + 1, false)?;
             start = ordinal + 1;
         }
     }
-    Ok(groups)
+    Ok(())
 }
 
 /// 单次读取必须给出恰好一个闭合组；历史中断由同一冻结视图确认。

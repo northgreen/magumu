@@ -11,6 +11,7 @@ pub(super) enum Cut {
 
 /// 仅供本组私有测试使用的持久释放门。
 pub(super) struct Gate {
+    path: std::path::PathBuf,
     pub(super) cut: Cut,
     pub(super) prefix: String,
     pub(super) fired: Cell<bool>,
@@ -21,8 +22,13 @@ pub(super) struct Gate {
 }
 impl Gate {
     /// 创建尚未命中的私有测试门。
-    pub(super) fn new(cut: Cut, prefix: String) -> Rc<Self> {
+    pub(super) fn new(
+        path: std::path::PathBuf,
+        cut: Cut,
+        prefix: String,
+    ) -> Rc<Self> {
         Rc::new(Self {
+            path,
             cut,
             prefix,
             fired: Cell::new(false),
@@ -95,32 +101,38 @@ struct Policy {
     gate: Rc<Gate>,
 }
 
-#[component_interface(namespace = "agent", name = "journal", version = 2)]
+#[component_interface(namespace = "agent", name = "journal", version = 3)]
 impl Policy {
     /// 私有测试策略：同步真实存储并关闭调用域后才持有确认。
     pub async fn append(
         &self,
         snapshot: Snapshot,
+        message_bases: Option<BTreeMap<String, usize>>,
     ) -> composition_compat::Result<Result<()>> {
-        let hold = self.gate.matches(&snapshot);
-        if hold {
-            self.gate.fired.set(true);
-            self.gate.hits.set(self.gate.hits.get() + 1);
-        }
         let scope = self
             .app
             .scope("journal-interruption.storage", vec![super::STORAGE.into()])
             .await?;
         self.gate.writes.set(self.gate.writes.get() + 1);
         let result =
-            super::append_in(&scope.context(), super::STORAGE, &snapshot).await;
+            super::append_storage(&scope.context(), snapshot, message_bases)
+                .await;
         scope.close().await?;
         if let Err(error) = result {
             return Ok(Err(error));
         }
-        if !hold {
+        if self.gate.fired.get() {
             return Ok(Ok(()));
         }
+        let durable = match Journal::read_latest(&self.gate.path) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Ok(Err(error)),
+        };
+        if !self.gate.matches(&durable) {
+            return Ok(Ok(()));
+        }
+        self.gate.fired.set(true);
+        self.gate.hits.set(self.gate.hits.get() + 1);
         self.gate.entered.notify_one();
         self.gate.release.cancelled().await;
         Ok(match self.gate.cut {

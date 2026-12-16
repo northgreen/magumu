@@ -16,7 +16,14 @@ impl crate::coordinator::ActorClient {
         tool: ContextTool,
         arguments: Value,
     ) -> Result<Value> {
-        self.durable_snapshot().await?;
+        self.wait_ready().await?;
+        crate::capability::service::snapshot(&self.application()).await?;
+        let (confirmed, ready) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(crate::coordinator::Input::ConfirmSources(confirmed))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        ready.await.map_err(|_| Error::Interrupted)??;
         let (reply, receiver) = tokio::sync::oneshot::channel();
         self.tx
             .send(crate::coordinator::Input::ContextTool {
@@ -46,14 +53,54 @@ impl crate::coordinator::ActorClient {
 
 impl crate::coordinator::Engine {
     /// 可信客户端也不得绕过角色、知识主体、Schema和当前任务归属。
-    pub(crate) fn user_context_tool(
+    pub(crate) async fn user_context_tool(
         &mut self,
         id: Id,
         tool: ContextTool,
         arguments: Value,
     ) -> Result<Authorization> {
+        let (agent, task, run) =
+            self.user_context_authority(id, &tool, &arguments)?;
+        if let Some(session) =
+            self.cold_context_selector(tool.name(), &arguments)
+        {
+            let retained = self
+                .load_authorized_context_selector(
+                    &agent,
+                    &task,
+                    tool.name(),
+                    &arguments,
+                    session,
+                )
+                .await;
+            let (agent, task, _) =
+                self.user_context_authority(id, &tool, &arguments)?;
+            return self.apply_prepared_context_selector(
+                &agent,
+                &task,
+                tool.name(),
+                &arguments,
+                retained,
+            );
+        }
+        match tool {
+            ContextTool::Memory | ContextTool::Note => {
+                self.knowledge_tool(&agent, &task, tool.name(), arguments)
+            }
+            _ => self.context_tool(run, &agent, &task, tool.name(), arguments),
+        }
+    }
+
+    fn user_context_authority(
+        &mut self,
+        id: Id,
+        tool: &ContextTool,
+        arguments: &Value,
+    ) -> Result<(Agent, Execution, Id)> {
         self.ensure_agent_available(id)?;
-        if self.stopping {
+        if self.stopping
+            || self.client.application().cancellation().is_cancelled()
+        {
             return Err(Error::Interrupted);
         }
         if let Some(error) = &self.storage_error {
@@ -78,7 +125,7 @@ impl crate::coordinator::Engine {
             .iter()
             .find(|spec| spec.name == tool.name())
             .ok_or_else(|| Error::Unknown(tool.name().into()))?;
-        crate::schema::validate(&spec.input, &arguments)?;
+        crate::schema::validate(&spec.input, arguments)?;
         let modifies = matches!(tool, ContextTool::Memory | ContextTool::Note)
             && !matches!(
                 arguments["action"].as_str(),
@@ -142,11 +189,6 @@ impl crate::coordinator::Engine {
         {
             return Err(Error::PermissionRejected(denial));
         }
-        match tool {
-            ContextTool::Memory | ContextTool::Note => {
-                self.knowledge_tool(&agent, &task, tool.name(), arguments)
-            }
-            _ => self.context_tool(run, &agent, &task, tool.name(), arguments),
-        }
+        Ok((agent, task, run))
     }
 }

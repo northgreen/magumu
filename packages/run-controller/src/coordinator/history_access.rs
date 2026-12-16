@@ -3,6 +3,7 @@ use super::*;
 use magumu_session_api::history_access::{HistoryReadCheck, HistoryReadGrant};
 #[cfg(test)]
 mod tests;
+mod tool;
 
 impl Engine {
     pub(crate) fn history_read_grant(

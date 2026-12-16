@@ -54,21 +54,76 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
                 client.snapshot().await.unwrap().agents.contains_key(&agent),
                 "能力调用必须落到原 Actor 的真实身份表"
             );
-            let snapshot = session.durable().await.unwrap().unwrap();
-            assert!(snapshot.agents.contains_key(&agent));
+            session.durable().await.unwrap().unwrap();
+            assert!(!session.agent_busy(agent).await.unwrap().unwrap());
+            assert!(
+                client
+                    .durable_snapshot()
+                    .await
+                    .unwrap()
+                    .agents
+                    .contains_key(&agent)
+            );
+
+            let turn = session
+                .command(Command::SendMessage {
+                    agent,
+                    text: "读取本连接的轮次".into(),
+                    blocks: vec![],
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let projection = session
+                .prompt_turn(agent, turn, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .expect("已有轮次必须返回投影");
+            assert!(
+                session
+                    .prompt_turn(agent, turn, Some(u64::MAX))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .is_none(),
+                "水位未推进时不应再次传输轮次"
+            );
+            assert!(projection.sequence > 0);
+
+            let foreign = factory.open().await.unwrap();
+            let foreign =
+                CoordinatorSessionClient::new(foreign.object, owner.context())
+                    .unwrap();
+            for result in [
+                foreign.agent_busy(agent).await.unwrap().map(|_| ()),
+                foreign
+                    .prompt_turn(agent, turn, None)
+                    .await
+                    .unwrap()
+                    .map(|_| ()),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(magumu_run_controller::Error::PermissionDenied(_))
+                ));
+            }
+            foreign.close().await.unwrap().unwrap();
+            drop(foreign);
 
             let waiting = session.clone();
-            let pending = tokio::task::spawn_local(async move {
-                waiting.snapshot(Some(u64::MAX)).await
-            });
+            let pending =
+                tokio::task::spawn_local(
+                    async move { waiting.cancelled().await },
+                );
             session.close().await.unwrap().unwrap();
-            let result = tokio::time::timeout(Duration::from_secs(2), pending)
+            tokio::time::timeout(Duration::from_secs(2), pending)
                 .await
                 .unwrap()
                 .unwrap()
                 .unwrap();
             assert!(matches!(
-                result,
+                session.agent_busy(agent).await.unwrap(),
                 Err(magumu_run_controller::Error::Cancelled)
             ));
             assert!(matches!(

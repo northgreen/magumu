@@ -272,6 +272,11 @@ async fn audit_parts() {
                     "run": 4, "call": "catalog", "part": "output", "limit": 8192
                 }),
             ),
+            call(
+                "self-read",
+                "history.read",
+                json!({"run": 4, "call": "self-read"}),
+            ),
             call("bad", "tools.capabilities", json!({"arguments": {}})),
             call(
                 "error",
@@ -291,6 +296,13 @@ async fn audit_parts() {
     let decoded: Value =
         serde_json::from_str(body["text"].as_str().unwrap()).unwrap();
     assert_eq!(decoded, *output(&snapshot, "catalog"));
+    let self_read = snapshot
+        .tools
+        .iter()
+        .find(|tool| tool.id == "self-read")
+        .unwrap();
+    assert!(matches!(self_read.error, Some(Error::PermissionDenied(_))));
+    assert!(self_read.output.is_none());
     let error = output(&snapshot, "error");
     assert_eq!(error["metadata"]["error_kind"], "InvalidArguments");
     let decoded: Error =

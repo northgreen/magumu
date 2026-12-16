@@ -49,6 +49,10 @@ pub struct AgentSettings {
     /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
     #[serde(default)]
     pub summary: magumu_knowledge::TaskModel,
+    /// 按 Agent 名称装配自动压缩；省略的名称默认启用。
+    /// 手动 Historian 不受此设置影响。
+    #[serde(default)]
+    pub automatic_compression: BTreeMap<String, bool>,
     /// 自动压缩每个候选的生成时限，默认 30000 毫秒。
     /// 正整数毫秒；null 无限等待，父取消仍等待真实排空。
     /// Provider 阶段时限独立生效；显式 Historian 沿用自身等待机制。
@@ -150,6 +154,14 @@ pub struct AgentSettings {
 }
 
 impl AgentSettings {
+    /// Resolve whether this Agent includes the automatic compression trigger.
+    pub(crate) fn mounts_automatic_compression(&self, name: &str) -> bool {
+        self.automatic_compression
+            .get(name)
+            .copied()
+            .unwrap_or(true)
+    }
+
     /// 解析编排措施的严格 JSON 设置；应用 JSONC 由应用组合根处理。
     pub fn parse(text: &str) -> Result<Self> {
         let value = composition_config::strict::parse(text)?;
@@ -286,6 +298,7 @@ impl AgentSettings {
             external_agents: BTreeMap::new(),
             resources: Default::default(),
             summary: Default::default(),
+            automatic_compression: BTreeMap::new(),
             compression_timeout_ms: compression_timeout::default_limit(),
             historian: Default::default(),
             roles: demo_roles(),

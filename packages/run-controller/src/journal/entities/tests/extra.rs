@@ -67,6 +67,55 @@ fn readonly_probe_preserves_execution_and_detects_missing_scalar() {
 }
 
 #[test]
+fn buffered_restore_rejects_valid_json_with_a_changed_fingerprint() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("fingerprint.sqlite");
+    let (mut journal, _) = EntityJournal::open(&path).unwrap();
+    let text = "x".repeat(codec::CHUNK_BYTES * 2);
+    journal.append(&fixture(&text, 1)).unwrap();
+    let connection = journal.connection();
+    let changed = connection
+        .execute(
+            "UPDATE entity_chunks
+             SET body=CAST('y' || substr(CAST(body AS TEXT),2) AS BLOB)
+             WHERE namespace='notices' AND owner=''
+               AND k='00000000000000000000' AND ordinal=1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let error = journal.restore().unwrap_err();
+    assert!(
+        error.to_string().contains("fingerprint mismatch"),
+        "{error}"
+    );
+}
+
+#[test]
+fn buffered_restore_rejects_oversized_physical_chunk() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("oversized.sqlite");
+    let (mut journal, _) = EntityJournal::open(&path).unwrap();
+    journal.append(&fixture("正文", 1)).unwrap();
+    let changed = journal
+        .connection()
+        .execute(
+            "UPDATE entity_chunks SET body=zeroblob(?1)
+         WHERE namespace='notices' AND owner=''
+           AND k='00000000000000000000' AND ordinal=0",
+            [codec::CHUNK_BYTES + 1],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let error = journal.restore().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("invalid entity chunk type or size")
+    );
+}
+
+#[test]
 fn owner_transaction_commits_and_rolls_back_both_surfaces() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("joint.sqlite");

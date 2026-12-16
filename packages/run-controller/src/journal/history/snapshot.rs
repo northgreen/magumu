@@ -1,6 +1,7 @@
 //! 检查点内新增来源的原子归档；旧正文留在同一数据库。
 use super::*;
-use crate::{Message, Snapshot, SourceRef};
+use crate::{Id, Message, Session, Snapshot, SourceRef};
+use std::collections::BTreeMap;
 
 /// 与实体检查点共用事务，只渲染尚未归档的原文。
 pub(in crate::journal) fn synchronize(
@@ -9,83 +10,159 @@ pub(in crate::journal) fn synchronize(
     chunk_bytes: usize,
     metadata_bytes: usize,
 ) -> HistoryResult<()> {
-    for session in snapshot.sessions.values() {
-        let project = &session.recovery.project.id;
-        let previous: Option<Vec<u8>> = connection
-            .query_row(
-                "SELECT ordinal FROM messages WHERE project=?1 AND session=?2
+    synchronize_with_message_bases(
+        connection,
+        snapshot,
+        None,
+        chunk_bytes,
+        metadata_bytes,
+    )
+}
+
+pub(in crate::journal) fn synchronize_incremental(
+    connection: &rusqlite::Transaction<'_>,
+    snapshot: &Snapshot,
+    message_bases: &BTreeMap<Id, usize>,
+    chunk_bytes: usize,
+    metadata_bytes: usize,
+) -> HistoryResult<()> {
+    synchronize_with_message_bases(
+        connection,
+        snapshot,
+        Some(message_bases),
+        chunk_bytes,
+        metadata_bytes,
+    )
+}
+
+fn synchronize_with_message_bases(
+    connection: &Connection,
+    snapshot: &Snapshot,
+    message_bases: Option<&BTreeMap<Id, usize>>,
+    chunk_bytes: usize,
+    metadata_bytes: usize,
+) -> HistoryResult<()> {
+    for (id, session) in &snapshot.sessions {
+        let base = message_bases
+            .map(|bases| bases.get(id).copied().unwrap_or_default());
+        archive_new_sources(
+            connection,
+            session,
+            base,
+            chunk_bytes,
+            metadata_bytes,
+        )?;
+        archive_tombstones(connection, session)?;
+    }
+    Ok(())
+}
+
+fn archive_start(
+    connection: &Connection,
+    session: &Session,
+) -> HistoryResult<usize> {
+    let previous: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT ordinal FROM messages WHERE project=?1 AND session=?2
              ORDER BY ordinal DESC LIMIT 1",
-                params![project, key(session.id)],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql_error)?;
-        let start = previous
-            .as_deref()
-            .map(decode)
-            .transpose()?
-            .map(|ordinal| ordinal.checked_add(1).ok_or(HistoryError::Conflict))
-            .transpose()?
-            .unwrap_or(0);
-        let start =
-            usize::try_from(start).map_err(|_| HistoryError::Conflict)?;
-        for entry in session.recovery.sources.iter().skip(start) {
-            let source = &entry.reference;
-            if source.project.id != *project || source.session != session.id {
-                return Err(HistoryError::Conflict);
-            }
-            let message = session
-                .messages
-                .get(entry.ordinal)
-                .ok_or(HistoryError::MissingSource)?;
-            if source.digest
-                != magumu_context::digest(std::slice::from_ref(message))
-            {
-                return Err(HistoryError::Conflict);
-            }
-            let ordinal = u64::try_from(entry.ordinal)
-                .map_err(|_| HistoryError::Conflict)?;
-            archive(
-                connection,
-                source,
-                ordinal,
-                message,
-                chunk_bytes,
-                metadata_bytes,
-            )?;
+            params![session.recovery.project.id, key(session.id)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql_error)?;
+    let Some(previous) = previous else {
+        return Ok(0);
+    };
+    usize::try_from(decode(&previous)?)
+        .ok()
+        .and_then(|ordinal| ordinal.checked_add(1))
+        .ok_or(HistoryError::Conflict)
+}
+
+fn archive_new_sources(
+    connection: &Connection,
+    session: &Session,
+    base: Option<usize>,
+    chunk_bytes: usize,
+    metadata_bytes: usize,
+) -> HistoryResult<()> {
+    let start = archive_start(connection, session)?;
+    let sources = &session.recovery.sources;
+    if base.is_some_and(|base| start != base.min(sources.len())) {
+        return Err(HistoryError::Conflict);
+    }
+    let project = &session.recovery.project.id;
+    for (index, entry) in sources.iter().enumerate().skip(start) {
+        let source = &entry.reference;
+        if source.project.id != *project
+            || source.session != session.id
+            || (base.is_some() && entry.ordinal != index)
+        {
+            return Err(HistoryError::Conflict);
         }
-        for message in &session.recovery.deleted_sources {
-            if connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tombstones
+        let index = entry
+            .ordinal
+            .checked_sub(base.unwrap_or_default())
+            .ok_or(HistoryError::Conflict)?;
+        let message = session
+            .messages
+            .get(index)
+            .ok_or(HistoryError::MissingSource)?;
+        if source.digest
+            != magumu_context::digest(std::slice::from_ref(message))
+        {
+            return Err(HistoryError::Conflict);
+        }
+        let ordinal =
+            u64::try_from(entry.ordinal).map_err(|_| HistoryError::Conflict)?;
+        archive(
+            connection,
+            source,
+            ordinal,
+            message,
+            chunk_bytes,
+            metadata_bytes,
+        )?;
+    }
+    Ok(())
+}
+
+fn archive_tombstones(
+    connection: &Connection,
+    session: &Session,
+) -> HistoryResult<()> {
+    let project = &session.recovery.project.id;
+    for message in &session.recovery.deleted_sources {
+        if connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tombstones
                  WHERE project=?1 AND session=?2 AND message=?3)",
-                    params![project, key(session.id), key(*message)],
-                    |row| row.get::<_, bool>(0),
-                )
-                .map_err(sql_error)?
-            {
-                continue;
-            }
-            let entry = session
-                .recovery
-                .sources
-                .binary_search_by_key(message, |entry| entry.reference.message)
-                .map_err(|_| HistoryError::MissingSource)?;
-            let source = &session.recovery.sources[entry].reference;
-            let receipt = register(connection, b"delete", source, None)?;
-            connection
-                .execute(
-                    "INSERT INTO tombstones VALUES(?1,?2,?3,?4,?5)",
-                    params![
-                        project,
-                        key(session.id),
-                        key(*message),
-                        key(2),
-                        receipt.durable_waterline
-                    ],
-                )
-                .map_err(sql_error)?;
+                params![project, key(session.id), key(*message)],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(sql_error)?
+        {
+            continue;
         }
+        let entry = session
+            .recovery
+            .sources
+            .binary_search_by_key(message, |entry| entry.reference.message)
+            .map_err(|_| HistoryError::MissingSource)?;
+        let source = &session.recovery.sources[entry].reference;
+        let receipt = register(connection, b"delete", source, None)?;
+        connection
+            .execute(
+                "INSERT INTO tombstones VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    project,
+                    key(session.id),
+                    key(*message),
+                    key(2),
+                    receipt.durable_waterline
+                ],
+            )
+            .map_err(sql_error)?;
     }
     Ok(())
 }

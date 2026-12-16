@@ -4,6 +4,9 @@ use crate::coordinator::Engine;
 use crate::*;
 use serde_json::{Value, json};
 
+#[path = "components/collaboration_message_page.rs"]
+pub(crate) mod message_page;
+
 impl Engine {
     pub(crate) fn collaborate(
         &mut self,
@@ -161,17 +164,7 @@ impl Engine {
                     .snapshot
                     .collaboration
                     .messages(group, &principal, after, limit)?;
-                let tasks = self.snapshot.collaboration.tasks.iter()
-                    .filter(|link| link.group == group).filter_map(|link| {
-                        self.snapshot.tasks.get(&link.task)
-                            .map(|task| json!({"link": link, "task": task,
-                                "metadata": self.snapshot.task_metadata(task.id)}))
-                    }).collect::<Vec<_>>();
-                Ok(json!({"id": group,
-                    "group": self.snapshot.collaboration.group(group)?,
-                    "routes": self.snapshot.collaboration.routes.iter()
-                        .filter(|route| route.group == group).collect::<Vec<_>>(),
-                    "messages": messages, "tasks": tasks}))
+                self.collaboration_read_result(group, &messages)
             }
             Action::Acknowledge { group, message } => {
                 self.collaboration_acknowledge(principal, group, message)
@@ -182,6 +175,59 @@ impl Engine {
                 agent,
             } => self.collaboration_retry(&principal, group, message, agent),
         }
+    }
+
+    pub(crate) async fn collaboration_read_managed(
+        &self,
+        principal: &Principal,
+        group: Id,
+        after: Option<Id>,
+        limit: usize,
+    ) -> Result<Value> {
+        let window = magumu_collaboration::message_page_window(
+            &self.snapshot.collaboration,
+            group,
+            principal,
+            after,
+            limit,
+        )?;
+        let selected = message_page::select(
+            &self.client.application(),
+            window.iter().map(|message| message.id).collect(),
+            after,
+            limit,
+        )
+        .await?;
+        let messages =
+            magumu_collaboration::select_message_page(&window, after, limit);
+        message_page::check_selection(&selected, messages)?;
+        self.collaboration_read_result(group, messages)
+    }
+
+    fn collaboration_read_result(
+        &self,
+        group: Id,
+        messages: &[impl serde::Serialize],
+    ) -> Result<Value> {
+        let state = &self.snapshot.collaboration;
+        let tasks = state
+            .tasks
+            .iter()
+            .filter(|link| link.group == group)
+            .filter_map(|link| {
+                self.snapshot.tasks.get(&link.task).map(|task| {
+                    json!({"link": link, "task": task,
+                        "metadata": self.snapshot.task_metadata(task.id)})
+                })
+            })
+            .collect::<Vec<_>>();
+        let routes = state
+            .routes
+            .iter()
+            .filter(|route| route.group == group)
+            .collect::<Vec<_>>();
+        Ok(json!({"id": group, "group": state.group(group)?,
+            "routes": routes, "messages": messages, "tasks": tasks}))
     }
 
     fn collaboration_post(
