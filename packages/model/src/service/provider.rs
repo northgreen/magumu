@@ -13,6 +13,12 @@ pub(super) enum Protocol {
     Responses(ResponsesModel),
 }
 impl Protocol {
+    pub(super) fn encoder(&self) -> Encoder<'_> {
+        match self {
+            Self::Chat(model) => Encoder::Chat(model),
+            Self::Responses(model) => Encoder::Responses(model),
+        }
+    }
     pub(super) fn transport(&self) -> &dyn Transport {
         match self {
             Self::Chat(model) => model,
@@ -74,21 +80,24 @@ impl Entry {
     ) -> Result<u64> {
         let input = self.input(request)?;
         let count = self.count(&input)?;
-        Ok(self
-            .calibration
-            .lock()
-            .expect("模型校准锁")
-            .estimate(&count) as u64)
+        Ok(self.estimate_count(&count))
+    }
+    pub(super) fn estimate_count(
+        &self,
+        count: &crate::calculation::Snapshot,
+    ) -> u64 {
+        self.calibration.lock().expect("模型校准锁").estimate(count) as u64
     }
     pub(super) fn count(
         &self,
         input: &PreparedInput,
     ) -> Result<crate::transport::token_estimate::Input> {
-        let encoder = match &self.protocol {
-            Protocol::Chat(model) => Encoder::Chat(model),
-            Protocol::Responses(model) => Encoder::Responses(model),
-        };
-        batch_counter::count(encoder, &input.messages, &input.tools, true)
+        batch_counter::count(
+            self.protocol.encoder(),
+            &input.messages,
+            &input.tools,
+            true,
+        )
     }
 }
 pub(super) fn prepare(

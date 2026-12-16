@@ -134,6 +134,39 @@ fn reply(reply: &content::ToolReply) -> Result<InputMessage> {
         replay: None,
     })
 }
+pub(crate) fn project_message(
+    message: &content::Message,
+    mut emit: impl FnMut(InputMessage),
+) -> Result<()> {
+    if message.replies.is_empty()
+        || !message.text.is_empty()
+        || !message.calls.is_empty()
+        || !message.content.is_empty()
+        || message.replay.is_some()
+    {
+        emit(InputMessage::from_core(message)?);
+    }
+    for tool_reply in &message.replies {
+        emit(reply(tool_reply)?);
+    }
+    Ok(())
+}
+
+pub(crate) fn project_tools(
+    tools: &[model::ToolDefinition],
+) -> Result<Vec<Function>> {
+    tools
+        .iter()
+        .map(|tool| {
+            Ok(Function {
+                name: tool.name.clone(),
+                description: tool.description.clone(),
+                input: tool.input_schema.clone().into_json().map_err(bridge)?,
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub(crate) struct PreparedInput {
     pub audit: Option<crate::AuditLink>,
@@ -146,33 +179,9 @@ impl PreparedInput {
     pub(crate) fn from_core(request: &model::Request) -> Result<Self> {
         let mut messages = Vec::new();
         for message in &request.messages {
-            if message.replies.is_empty()
-                || !message.text.is_empty()
-                || !message.calls.is_empty()
-                || !message.content.is_empty()
-                || message.replay.is_some()
-            {
-                messages.push(InputMessage::from_core(message)?);
-            }
-            for tool_reply in &message.replies {
-                messages.push(reply(tool_reply)?);
-            }
+            project_message(message, |item| messages.push(item))?;
         }
-        let tools = request
-            .tools
-            .iter()
-            .map(|tool| {
-                Ok(Function {
-                    name: tool.name.clone(),
-                    description: tool.description.clone(),
-                    input: tool
-                        .input_schema
-                        .clone()
-                        .into_json()
-                        .map_err(bridge)?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let tools = project_tools(&request.tools)?;
         Ok(Self {
             audit: None,
             thinking: ThinkingMetadata::from_core(&request.thinking)?,

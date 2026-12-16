@@ -20,7 +20,7 @@ pub(crate) fn count(
     counter.finish()
 }
 
-struct BatchCounter<'a> {
+pub(crate) struct BatchCounter<'a> {
     encoder: Encoder<'a>,
     encoded: EncodedAccumulator,
     deferred_chat_items: EncodedItems,
@@ -31,7 +31,7 @@ struct BatchCounter<'a> {
 }
 
 impl<'a> BatchCounter<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         encoder: Encoder<'a>,
         tools: &[Function],
         complete: bool,
@@ -49,7 +49,7 @@ impl<'a> BatchCounter<'a> {
         }
     }
 
-    pub(super) fn push(&mut self, messages: &[InputMessage]) {
+    pub(crate) fn push(&mut self, messages: &[InputMessage]) {
         // Later batches can still trigger a request-wide image error.
         self.image_count =
             self.image_count.saturating_add(image_count(messages));
@@ -95,7 +95,7 @@ impl<'a> BatchCounter<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<Input> {
+    pub(crate) fn finish(mut self) -> Result<Input> {
         self.encoder.http().check_image_count(self.image_count)?;
         if let Some(error) = self.encoding_error {
             return Err(error);

@@ -14,6 +14,8 @@ pub use managed::{
     Counter, CounterClient, ProviderBinding, ProviderFactory,
     ProviderFactoryClient,
 };
+mod paged_count;
+pub use paged_count::PagedCount;
 mod provider;
 use crate::{Error, ProviderSettings, Result};
 use composition_compat::component_interface;
