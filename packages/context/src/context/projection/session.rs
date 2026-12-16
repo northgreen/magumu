@@ -158,7 +158,7 @@ fn selected_ordinals(
         .collect()
 }
 
-fn expose_sources(tools: &[ToolSpec]) -> bool {
+pub(super) fn expose_sources(tools: &[ToolSpec]) -> bool {
     tools
         .iter()
         .any(|tool| matches!(tool.name.as_str(), "ctx_expand" | "ctx_reduce"))
@@ -226,7 +226,9 @@ impl FrozenProjectionInput {
                 }
             }
             input.push_derived(summary_message(&history, summary));
-        } else if let Some(message) = compartment_message(&history) {
+        } else if let Some(message) =
+            compartment_message(history.recovery, history.compartment)
+        {
             input.push_derived(message);
         }
         for (index, message) in history.messages.iter().enumerate().skip(start)
@@ -269,11 +271,16 @@ fn summary_message(
     )
 }
 
-fn compartment_message(history: &ProjectionHistory<'_>) -> Option<Message> {
-    let compartment = history.compartment?;
-    if compartment.sources.iter().any(|source| {
-        history.recovery.deleted_sources.contains(&source.message)
-    }) {
+pub(super) fn compartment_message(
+    recovery: &RecoveryState,
+    compartment: Option<&Compartment>,
+) -> Option<Message> {
+    let compartment = compartment?;
+    if compartment
+        .sources
+        .iter()
+        .any(|source| recovery.deleted_sources.contains(&source.message))
+    {
         return None;
     }
     Some(Message::text(

@@ -13,7 +13,9 @@ use tokio_util::sync::CancellationToken;
 mod interrupted_calls;
 mod projection;
 pub use projection::{
-    FrozenProjectionInput, IndexedProjection, SummarizedProjection,
+    FrozenProjectionInput, FrozenProjectionPass, FrozenProjectionPlan,
+    FrozenProjectionScan, IndexedProjection, ProjectedHistoryMessage,
+    ProjectionDegradation, SummarizedProjection,
 };
 mod runtime_rules;
 pub use runtime_rules::RUNTIME_RULES;

@@ -5,8 +5,13 @@ use crate::{
 use std::ops::RangeBounds;
 
 mod session;
+mod streaming;
 pub(super) use session::ProjectionHistory;
 pub use session::SummarizedProjection;
+pub use streaming::{
+    FrozenProjectionPass, FrozenProjectionPlan, FrozenProjectionScan,
+    ProjectedHistoryMessage,
+};
 #[cfg(test)]
 mod tests;
 
@@ -133,29 +138,28 @@ impl FrozenProjectionInput {
         model: &dyn ContextModel,
     ) -> Result<usize> {
         let first_fresh_tool = self.first_fresh_tool;
-        // 新工具证据不参与软预算降级。
-        let soft_limit = soft_limit(budget);
-        for limit in OLDER_TOOL_LIMITS {
-            if tokens <= soft_limit {
-                break;
+        let mut level = ProjectionDegradation::default();
+        while let Some(next) = level.next(tokens, budget) {
+            if next.older_tools != level.older_tools {
+                self.degrade_tools(
+                    originals,
+                    ..first_fresh_tool,
+                    OLDER_TOOL_LIMITS[level.older_tools],
+                )?;
+            } else if next.older_assistants != level.older_assistants {
+                self.degrade_assistants(
+                    originals,
+                    OLDER_ASSISTANT_LIMITS[level.older_assistants],
+                );
+            } else {
+                self.degrade_tools(
+                    originals,
+                    first_fresh_tool..,
+                    FRESH_TOOL_LIMITS[level.fresh_tools],
+                )?;
             }
-            self.degrade_tools(originals, ..first_fresh_tool, limit)?;
             tokens = model.input_tokens(&self.messages, tools)?;
-        }
-        for limit in OLDER_ASSISTANT_LIMITS {
-            if tokens <= budget {
-                break;
-            }
-            self.degrade_assistants(originals, limit);
-            tokens = model.input_tokens(&self.messages, tools)?;
-        }
-        // 最后才缩减新工具证据，保留正文摘录。
-        for limit in FRESH_TOOL_LIMITS {
-            if tokens <= budget {
-                break;
-            }
-            self.degrade_tools(originals, first_fresh_tool.., limit)?;
-            tokens = model.input_tokens(&self.messages, tools)?;
+            level = next;
         }
         Ok(tokens)
     }
@@ -191,17 +195,12 @@ impl FrozenProjectionInput {
             .zip(&self.source_indices)
         {
             let Some(index) = *index else { continue };
-            if message.role != "assistant"
-                || index >= protected_start
-                || source.content.len() <= limit + 256
+            if message.role == "assistant"
+                && index < protected_start
+                && let Some(content) = project_assistant(source, index, limit)
             {
-                continue;
+                message.content = content;
             }
-            message.content = format!(
-                "历史助手消息摘录（非完整记录；source_message={index}）：\n\
-                 {}\n[原文保留，可通过 history.read 恢复]",
-                source.content.chars().take(limit).collect::<String>()
-            );
         }
     }
 
@@ -288,4 +287,54 @@ fn project_tool(
     }
     // 恢复说明放在宿主规则中只写一次，避免大量旧结果的占位本身耗尽预算
     Ok(serde_json::to_string(&projected)?)
+}
+
+/// Cumulative degradation selected by counting each complete request in order.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProjectionDegradation {
+    older_tools: usize,
+    older_assistants: usize,
+    fresh_tools: usize,
+}
+
+impl ProjectionDegradation {
+    /// Select the next dense budget step. `None` indicates that the current
+    /// input fits or all steps are exhausted. Check the hard budget as well.
+    pub fn next(self, tokens: usize, budget: usize) -> Option<Self> {
+        if tokens > soft_limit(budget)
+            && self.older_tools < OLDER_TOOL_LIMITS.len()
+        {
+            return Some(Self {
+                older_tools: self.older_tools + 1,
+                ..self
+            });
+        }
+        if tokens <= budget {
+            return None;
+        }
+        if self.older_assistants < OLDER_ASSISTANT_LIMITS.len() {
+            return Some(Self {
+                older_assistants: self.older_assistants + 1,
+                ..self
+            });
+        }
+        (self.fresh_tools < FRESH_TOOL_LIMITS.len()).then(|| Self {
+            fresh_tools: self.fresh_tools + 1,
+            ..self
+        })
+    }
+}
+
+fn project_assistant(
+    source: &Message,
+    index: usize,
+    limit: usize,
+) -> Option<String> {
+    (source.content.len() > limit + 256).then(|| {
+        format!(
+            "历史助手消息摘录（非完整记录；source_message={index}）：\n\
+         {}\n[原文保留，可通过 history.read 恢复]",
+            source.content.chars().take(limit).collect::<String>()
+        )
+    })
 }

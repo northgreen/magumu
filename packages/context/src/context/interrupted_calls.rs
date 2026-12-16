@@ -9,17 +9,16 @@ pub(super) fn complete(messages: &mut Vec<Message>) -> Vec<usize> {
     let mut inserted = Vec::new();
     let mut output = Vec::with_capacity(messages.len());
     for message in std::mem::take(messages) {
-        if interrupts(&message) {
-            flush(&mut pending, &mut output, &mut inserted);
-        } else {
-            pending.resolve(&message);
-        }
-        if message.role == "assistant" {
-            pending.record(&message);
-        }
+        pending.before(&message, |receipt| {
+            inserted.push(output.len());
+            output.push(receipt);
+        });
         output.push(message);
     }
-    flush(&mut pending, &mut output, &mut inserted);
+    pending.finish(|receipt| {
+        inserted.push(output.len());
+        output.push(receipt);
+    });
     *messages = output;
     inserted
 }
@@ -31,9 +30,45 @@ pub(super) fn interrupts(message: &Message) -> bool {
 
 /// 调用身份同时包含 Run 与 call_id，供分组和派生回执共用。
 #[derive(Default)]
-struct PendingCalls(Vec<(Option<Id>, String)>);
+pub(super) struct PendingCalls(Vec<(Option<Id>, String)>);
 
 impl PendingCalls {
+    pub(super) fn before(
+        &mut self,
+        message: &Message,
+        mut emit: impl FnMut(Message),
+    ) {
+        for (run, call_id) in self.observe(message) {
+            emit_receipt(run, call_id, &mut emit);
+        }
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        message: &Message,
+    ) -> Vec<(Option<Id>, String)> {
+        let interrupted = if interrupts(message) {
+            std::mem::take(&mut self.0)
+        } else {
+            self.resolve(message);
+            Vec::new()
+        };
+        if message.role == "assistant" {
+            self.record(message);
+        }
+        interrupted
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn finish(&mut self, mut emit: impl FnMut(Message)) {
+        for (run, call_id) in self.0.drain(..) {
+            emit_receipt(run, call_id, &mut emit);
+        }
+    }
+
     fn record(&mut self, message: &Message) -> bool {
         let mut unique = true;
         for call in &message.calls {
@@ -109,25 +144,19 @@ pub(super) fn validate_group(messages: &[Message], interrupted: bool) -> bool {
     pending.0.is_empty() != interrupted
 }
 
-fn flush(
-    pending: &mut PendingCalls,
-    output: &mut Vec<Message>,
-    inserted: &mut Vec<usize>,
+pub(super) fn interrupted_content() -> String {
+    serde_json::json!({"ok": false, "error": Error::Interrupted}).to_string()
+}
+
+fn emit_receipt(
+    run: Option<Id>,
+    call_id: String,
+    mut emit: impl FnMut(Message),
 ) {
-    for (run, call_id) in pending.0.drain(..) {
-        let mut result = Message::text(
-            "tool",
-            serde_json::json!({
-                "ok": false,
-                "error": Error::Interrupted,
-            })
-            .to_string(),
-        );
-        result.run = run;
-        result.call_id = Some(call_id);
-        inserted.push(output.len());
-        output.push(result);
-    }
+    let mut result = Message::text("tool", interrupted_content());
+    result.run = run;
+    result.call_id = Some(call_id);
+    emit(result);
 }
 
 #[cfg(test)]
