@@ -142,6 +142,41 @@ struct ProviderModelService {
     >,
     owner: GuestContext,
 }
+
+pub(super) struct ProviderPagedModel(
+    Option<super::adapter::ApiPagedModelClient>,
+);
+
+#[component_interface(
+    namespace = "agent",
+    name = "model_paged_template",
+    version = 1
+)]
+impl ProviderPagedModel {
+    pub async fn count(
+        &self,
+        caller: GuestContext,
+        header: magumu_agent::model::Request,
+        source: composition_compat::portable::ServiceRef<
+            magumu_model::service::CountPageSource,
+        >,
+    ) -> composition_compat::Result<Result<Option<u64>>> {
+        let Some(client) = &self.0 else {
+            return Ok(Ok(None));
+        };
+        client.in_context(caller).count(header, source).await
+    }
+}
+
+pub(super) fn paged_model_contract(
+    alias: &str,
+) -> composition_compat::Contract {
+    let mut identity = super::model::contract(alias).interface;
+    identity.name.push_str("_paged");
+    identity.major = 1;
+    ProviderPagedModel::contract_at(identity)
+}
+
 #[component_interface(
     namespace = "agent",
     name = "provider_model_template",
@@ -342,10 +377,18 @@ fn validate_failover_readiness(providers: &[ProviderConfig]) -> Result<()> {
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![inputs.descriptor.clone()],exports_async=export_provider_model)]
+#[component(
+    contracts = vec![
+        inputs.descriptor.clone(),
+        paged_model_contract(&inputs.provider.model_id(&inputs.model)),
+    ],
+    exports_async = export_provider_model
+)]
 struct ProviderModelAssembly {
     #[inject(identity=super::adapter::contract(&inputs.provider.adapter,inputs.provider.adapter_version).interface)]
     adapter: super::adapter::AdapterFactoryClient,
+    #[inject(identity=super::adapter::paged_factory_contract(&inputs.provider.adapter,inputs.provider.adapter_version).interface)]
+    paged_adapter: Option<super::adapter::PagedAdapterFactoryClient>,
     #[input]
     application: Application,
     #[input]
@@ -362,22 +405,19 @@ async fn export_provider_model(
     owner: GuestContext,
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    let object = bind(
-        &instance.application,
-        owner,
-        &executor,
-        instance.provider.clone(),
-        instance.model.clone(),
-        instance.policy.clone(),
-        instance.adapter.clone(),
-    )
-    .await?;
-    if object.fingerprint() != instance.descriptor.fingerprint()? {
+    let (model, paged) = bind(&instance, owner.clone(), &executor).await?;
+    if model.fingerprint() != instance.descriptor.fingerprint()? {
         return Err(composition_compat::Error::ContractMismatch(
             "Provider模型装配".into(),
         ));
     }
-    Ok(vec![object])
+    let alias = instance.provider.model_id(&instance.model);
+    let paged = Rc::new(ProviderPagedModel(paged)).export_owned(
+        &executor,
+        owner.core_owner(),
+        paged_model_contract(&alias).interface,
+    )?;
+    Ok(vec![model, paged])
 }
 /// 解析实际 Adapter 并完成纯配置校验；缺少凭据仍须经过此边界。
 /// 此阶段只调用 describe，绝不打开模型或创建网络客户端。
@@ -456,59 +496,99 @@ async fn validate_provider(
     result.and_then(|value| cleanup.map(|_| value))
 }
 async fn bind(
-    application: &Application,
+    instance: &ProviderModelAssembly,
     owner: GuestContext,
     executor: &composition_compat::LocalExecutor,
-    provider: ProviderConfig,
-    model: ModelConfig,
-    policy: Policy,
-    factory: super::adapter::AdapterFactoryClient,
-) -> composition_compat::Result<Object> {
-    let descriptor = factory.describe().await?;
-    super::adapter::validate(&descriptor, &provider).map_err(foreign)?;
-    let allows_tools = descriptor.capabilities.tools;
-    let thinking = descriptor.capabilities.thinking.clone();
-    let request = super::adapter::OpenRequest {
-        provider: provider.clone(),
-        model: model.clone(),
-    };
-    let client = factory
-        .open(request)
-        .await
-        .map_err(|error| {
-            if matches!(error, composition_compat::Error::ContractMismatch(_)) {
-                foreign("Adapter客户端契约不匹配")
-            } else {
-                error
-            }
-        })?
-        .map_err(foreign)?
-        .object;
-    if client.contract().fingerprint()?
-        != super::adapter::client_contract().fingerprint()?
-    {
-        return Err(foreign("Adapter客户端契约不匹配"));
-    }
-    let contract = super::model::contract(&provider.model_id(&model));
+) -> composition_compat::Result<(
+    Object,
+    Option<super::adapter::ApiPagedModelClient>,
+)> {
+    let provider = &instance.provider;
+    let model = &instance.model;
+    let descriptor = instance.adapter.describe().await?;
+    super::adapter::validate(&descriptor, provider).map_err(foreign)?;
+    let (client, paged) = open_adapter(instance, &owner).await?;
     let managed = composition_compat::portable::CallContext::local(
         owner.clone(),
         owner.clone(),
         executor.clone(),
     );
-    let managed_factory = composition_compat::portable::ServiceRef::new(
-        managed.publish(policy.factory.clone())?,
+    let factory = composition_compat::portable::ServiceRef::new(
+        managed.publish(instance.policy.factory.clone())?,
     )?;
-    Rc::new(ProviderModelService {
-        application: application.clone(),
+    let service = Rc::new(ProviderModelService {
+        application: instance.application.clone(),
         client,
-        model,
-        provider: provider.name,
-        allows_tools,
-        thinking,
-        factory: managed_factory,
+        model: model.clone(),
+        provider: provider.name.clone(),
+        allows_tools: descriptor.capabilities.tools,
+        thinking: descriptor.capabilities.thinking,
+        factory,
         owner: owner.clone(),
     })
-    .export_owned(executor, owner.core_owner(), contract.interface)
+    .export_owned(
+        executor,
+        owner.core_owner(),
+        instance.descriptor.interface.clone(),
+    )?;
+    Ok((service, paged))
+}
+
+async fn open_adapter(
+    instance: &ProviderModelAssembly,
+    owner: &GuestContext,
+) -> composition_compat::Result<(
+    Object,
+    Option<super::adapter::ApiPagedModelClient>,
+)> {
+    use super::adapter;
+    let provider = &instance.provider;
+    let request = adapter::OpenRequest {
+        provider: provider.clone(),
+        model: instance.model.clone(),
+    };
+    if let Some(paged) = &instance.paged_adapter
+        && adapter::paired_factories(&instance.adapter, paged)
+    {
+        let primary_key =
+            adapter::interface(&provider.adapter, provider.adapter_version);
+        let paged_key = adapter::paged_factory_contract(
+            &provider.adapter,
+            provider.adapter_version,
+        )
+        .interface
+        .key();
+        let primary_owner = owner.provider_owner(&primary_key).await?;
+        let paged_owner = owner.provider_owner(&paged_key).await?;
+        if primary_owner.same_owner(&paged_owner) {
+            let (model, counter) = paged
+                .open(request)
+                .await
+                .map_err(open_error)?
+                .map_err(foreign)?;
+            return Ok((
+                model.object,
+                Some(adapter::ApiPagedModelClient::new(
+                    counter.object,
+                    owner.clone(),
+                )?),
+            ));
+        }
+    }
+    let model = instance
+        .adapter
+        .open(request)
+        .await
+        .map_err(open_error)?
+        .map_err(foreign)?;
+    Ok((model.object, None))
+}
+
+fn open_error(error: composition_compat::Error) -> composition_compat::Error {
+    if matches!(error, composition_compat::Error::ContractMismatch(_)) {
+        return foreign("Adapter客户端契约不匹配");
+    }
+    error
 }
 /// 首条命中规则决定次数及退避；未命中沿用 statuses/transport_errors。
 /// max_attempts 包含首次请求；超时、协议、业务及清理错误均不隐式重试。

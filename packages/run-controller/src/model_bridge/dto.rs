@@ -84,7 +84,7 @@ fn block(value: &ContentBlock) -> c::ContentBlock {
         }),
     }
 }
-fn message(value: &Message) -> Result<c::Message> {
+pub(super) fn message(value: &Message) -> Result<c::Message> {
     Ok(c::Message {
         role: value.role.clone(),
         text: if value.call_id.is_some() {

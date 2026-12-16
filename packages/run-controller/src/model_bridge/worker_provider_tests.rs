@@ -112,6 +112,50 @@ async fn generate_run(app: &Application, interface: &str) {
     scope.close().await.unwrap();
 }
 
+async fn verify_managed_count(app: &Application, alias: &str) {
+    use crate::model_bridge::paged_count::{PagedCountOutcome, publish_source};
+    use composition_compat::{in_context, portable::CallContext};
+    use std::cell::Cell;
+    use tokio_util::sync::CancellationToken;
+
+    let run = app.scope("same-provider.paged-run", vec![]).await.unwrap();
+    let context =
+        CallContext::local(run.context(), run.context(), app.executor());
+    let pulls = Rc::new(Cell::new(0));
+    let reads = pulls.clone();
+    let source =
+        publish_source(&context, CancellationToken::new(), move |_| {
+            let pull = reads.get();
+            reads.set(pull + 1);
+            Box::pin(async move {
+                Ok((pull == 0)
+                    .then(|| vec![Message::text("user", "same provider run")]))
+            })
+        })
+        .unwrap();
+    let header = magumu_agent::model::Request {
+        id: "same-provider.paged-count".into(),
+        messages: vec![],
+        tools: vec![],
+        thinking: magumu_agent::model::Thinking::Adaptive,
+        output_limit: Some(32),
+        cache_key: None,
+    };
+    let outcome = in_context(
+        run.context(),
+        crate::components::model::count_paged(app, alias, header, source),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, PagedCountOutcome::Counted(123));
+    assert_eq!(
+        pulls.get(),
+        2,
+        "the managed source must be read through EOF"
+    );
+    run.close().await.unwrap();
+}
+
 pub(super) async fn scenario(observed: Threads, responses: bool, limit: usize) {
     let main = std::thread::current().id();
     let root = tempfile::tempdir().unwrap();
@@ -165,6 +209,7 @@ pub(super) async fn scenario(observed: Threads, responses: bool, limit: usize) {
     )
     .await;
     server.await.unwrap();
+    verify_managed_count(&app, "same-provider/remote").await;
     assert_eq!(
         std::fs::read_to_string(marker).unwrap(),
         "1",

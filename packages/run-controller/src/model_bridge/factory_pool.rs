@@ -1,4 +1,5 @@
 //! 同连接每工作域一个长寿命工厂；按真实调用者选择，创建future合并等待者。
+use super::factory::FactoryExports;
 use super::factory_creation::{Creation, Creations};
 use crate::*;
 use composition_compat::portable::ServiceRef;
@@ -16,13 +17,24 @@ impl From<ServiceRef<Factory>> for Factories {
     }
 }
 impl Factories {
+    pub(super) async fn paged_for_caller(
+        &self,
+        caller: &GuestContext,
+    ) -> Result<Option<ServiceRef<magumu_model::service::PagedCountFactory>>>
+    {
+        match self {
+            Self::Single(_) => Ok(None),
+            Self::Pool(pool) => Ok(Some(pool.for_caller(caller).await?.1)),
+        }
+    }
+
     pub(crate) async fn for_caller(
         &self,
         caller: &GuestContext,
     ) -> Result<ServiceRef<Factory>> {
         match self {
             Self::Single(factory) => Ok(factory.clone()),
-            Self::Pool(pool) => pool.for_caller(caller).await,
+            Self::Pool(pool) => Ok(pool.for_caller(caller).await?.0),
         }
     }
 }
@@ -33,7 +45,7 @@ pub(crate) struct FactoryPool {
     executor: LocalExecutor,
     provider: magumu_model::ProviderSettings,
     calibration: magumu_model::service::CalibrationStore,
-    entries: Creations<ServiceRef<Factory>>,
+    entries: Creations<FactoryExports>,
 }
 impl FactoryPool {
     pub(crate) fn new(
@@ -56,7 +68,7 @@ impl FactoryPool {
     async fn for_caller(
         &self,
         caller: &GuestContext,
-    ) -> Result<ServiceRef<Factory>> {
+    ) -> Result<FactoryExports> {
         let domain = super::factory::placement(
             &self.application,
             caller,

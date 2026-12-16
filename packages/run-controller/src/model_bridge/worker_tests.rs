@@ -362,6 +362,7 @@ async fn scenario(observed: Threads, responses: bool) {
     let right = b.tokens(other.context(), counted).await.unwrap();
     assert_eq!(left, right, "同模型共享校准须跨域一致");
     assert!([123, 246].contains(&left), "完整输入须保留真实usage锚点");
+    verify_paged_count(&a, &app, &caller, left).await;
     caller.close().await.unwrap();
     other.close().await.unwrap();
     let next = app
@@ -423,4 +424,93 @@ async fn scenario(observed: Threads, responses: bool) {
         assert!(callbacks.iter().all(|(_, _, thread)| *thread == main));
     }
     assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+async fn verify_paged_count(
+    backend: &crate::model_bridge::service::Backend,
+    app: &Application,
+    scope: &composition_host::Scope,
+    expected: u64,
+) {
+    use crate::model_bridge::paged_count::{self, PagedCountOutcome};
+    use composition_compat::portable::CallContext;
+    use std::cell::Cell;
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    let context =
+        CallContext::local(scope.context(), scope.context(), app.executor());
+    let header = magumu_agent::model::Request {
+        id: "worker-count".into(),
+        messages: vec![],
+        tools: vec![],
+        thinking: magumu_agent::model::Thinking::Adaptive,
+        output_limit: None,
+        cache_key: None,
+    };
+    let pulls = Rc::new(Cell::new(0));
+    let reads = pulls.clone();
+    let caller_thread = std::thread::current().id();
+    let source = paged_count::publish_source(
+        &context,
+        CancellationToken::new(),
+        move |_| {
+            assert_eq!(std::thread::current().id(), caller_thread);
+            let pull = reads.get();
+            reads.set(pull + 1);
+            Box::pin(async move {
+                Ok((pull == 0)
+                    .then(|| vec![Message::text("user", "worker probe")]))
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        paged_count::count(
+            scope.context(),
+            None,
+            backend.alias.clone(),
+            header.clone(),
+            source.clone(),
+        )
+        .await
+        .unwrap(),
+        PagedCountOutcome::Unsupported,
+    );
+    assert_eq!(pulls.get(), 0);
+    assert_eq!(
+        backend
+            .count_paged(scope.context(), header.clone(), source)
+            .await
+            .unwrap(),
+        PagedCountOutcome::Counted(expected),
+    );
+    assert_eq!(pulls.get(), 2);
+
+    let started = Rc::new(Notify::new());
+    let signal = started.clone();
+    let drained = Rc::new(Cell::new(false));
+    let finished = drained.clone();
+    let cancel = CancellationToken::new();
+    let source =
+        paged_count::publish_source(&context, cancel.clone(), move |cancel| {
+            let finished = finished.clone();
+            signal.notify_one();
+            Box::pin(async move {
+                cancel.cancelled().await;
+                tokio::task::yield_now().await;
+                finished.set(true);
+                Ok(None)
+            })
+        })
+        .unwrap();
+    let (result, ()) = tokio::join!(
+        backend.count_paged(scope.context(), header, source),
+        async {
+            started.notified().await;
+            cancel.cancel();
+        },
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(drained.get());
 }

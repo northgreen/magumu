@@ -16,8 +16,11 @@ use tracing::Instrument;
 pub(crate) mod batching;
 #[path = "model_calibration.rs"]
 mod calibration;
+#[path = "model_paged_count.rs"]
+mod paged_count;
 #[path = "model_task_budget.rs"]
 mod task_budget;
+pub(crate) use paged_count::count_paged;
 use task_budget::task_admission;
 
 #[cfg(test)]

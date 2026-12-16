@@ -15,7 +15,10 @@ pub use managed::{
     ProviderFactoryClient,
 };
 mod paged_count;
-pub use paged_count::PagedCount;
+pub use paged_count::{
+    CountPageSource, CountPageSourceClient, MAX_PAGED_COUNT_MESSAGES,
+    PagedCount, PagedCountFactory, PagedCountFactoryClient,
+};
 mod provider;
 use crate::{Error, ProviderSettings, Result};
 use composition_compat::component_interface;

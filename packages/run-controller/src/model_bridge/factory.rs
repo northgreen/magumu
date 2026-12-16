@@ -4,7 +4,10 @@ use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{
     ComponentValue, GuestContext, LocalExecutor, WorkerDomain,
 };
-use magumu_model::{Factory, service::CalibrationStore};
+use magumu_model::{
+    Factory,
+    service::{CalibrationStore, PagedCountFactory},
+};
 use std::rc::Rc;
 
 fn bridge(error: composition_compat::Error) -> Error {
@@ -36,15 +39,40 @@ pub(crate) async fn create(
     executor: LocalExecutor,
     provider: magumu_model::ProviderSettings,
 ) -> Result<ServiceRef<Factory>> {
-    create_on(
+    create_many(
         application,
         owner,
         executor,
-        provider,
+        Blueprint {
+            providers: vec![provider],
+            calibration: Some(CalibrationStore::default()),
+        },
         None,
-        CalibrationStore::default(),
+        Into::into,
+        publish_factory,
     )
     .await
+}
+
+pub(super) type FactoryExports =
+    (ServiceRef<Factory>, ServiceRef<PagedCountFactory>);
+
+fn publish_factory(
+    context: &CallContext,
+    factory: Rc<Factory>,
+) -> composition_compat::Result<ServiceRef<Factory>> {
+    ServiceRef::new(context.publish(factory)?)
+}
+
+fn publish_pool_factory(
+    context: &CallContext,
+    factory: Rc<Factory>,
+) -> composition_compat::Result<FactoryExports> {
+    let pages = Rc::new(PagedCountFactory::new(factory.clone()));
+    Ok((
+        publish_factory(context, factory)?,
+        ServiceRef::new(context.publish(pages)?)?,
+    ))
 }
 
 pub(crate) fn placement(
@@ -68,14 +96,14 @@ pub(crate) fn placement(
     ))
 }
 
-pub(crate) async fn create_on(
+pub(super) async fn create_on(
     application: &Application,
     owner: GuestContext,
     executor: LocalExecutor,
     provider: magumu_model::ProviderSettings,
     domain: Option<WorkerDomain>,
     calibration: CalibrationStore,
-) -> Result<ServiceRef<Factory>> {
+) -> Result<FactoryExports> {
     create_many(
         application,
         owner,
@@ -86,6 +114,7 @@ pub(crate) async fn create_on(
         },
         domain,
         Into::into,
+        publish_pool_factory,
     )
     .await
 }
@@ -111,18 +140,20 @@ pub(crate) async fn connections(
         },
         domain,
         map_failure,
+        publish_factory,
     )
     .await
 }
 
-async fn create_many(
+async fn create_many<T: ComponentValue + 'static>(
     application: &Application,
     owner: GuestContext,
     executor: LocalExecutor,
     blueprint: Blueprint,
     domain: Option<WorkerDomain>,
     map_failure: fn(magumu_model::Failure) -> Error,
-) -> Result<ServiceRef<Factory>> {
+    publish: fn(&CallContext, Rc<Factory>) -> composition_compat::Result<T>,
+) -> Result<T> {
     let Some(domains) = application.workers() else {
         let context = CallContext::local(owner.clone(), owner, executor);
         let factory = blueprint
@@ -130,10 +161,7 @@ async fn create_many(
                 application.clone(),
             ))
             .map_err(map_failure)?;
-        return ServiceRef::new(
-            context.publish(Rc::new(factory)).map_err(bridge)?,
-        )
-        .map_err(bridge);
+        return publish(&context, Rc::new(factory)).map_err(bridge);
     };
     if domains.is_empty() {
         return Err(bridge(composition_compat::Error::Closed));
@@ -156,9 +184,7 @@ async fn create_many(
                 let result = match blueprint.build(
                     magumu_model::network_audit::Client::in_domain(local),
                 ) {
-                    Ok(factory) => Ok(ServiceRef::<Factory>::new(
-                        context.publish(Rc::new(factory))?,
-                    )?),
+                    Ok(factory) => Ok(publish(&context, Rc::new(factory))?),
                     Err(error) => Err(error.into_call_failure()),
                 };
                 Ok(composition_compat::Effect::read(result.into_value()?))
@@ -166,10 +192,9 @@ async fn create_many(
         })
         .await
         .map_err(bridge)?;
-    std::result::Result::<
-        ServiceRef<Factory>,
-        magumu_agent::execution::CallFailure,
-    >::from_value(value)
+    std::result::Result::<T, magumu_agent::execution::CallFailure>::from_value(
+        value,
+    )
     .map_err(bridge)?
     .map_err(|failure| {
         match magumu_model::Failure::from_call_failure(&failure) {

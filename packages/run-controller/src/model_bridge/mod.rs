@@ -13,6 +13,7 @@ pub(crate) mod factory_cache;
 mod factory_creation;
 pub(crate) mod factory_pool;
 pub(crate) mod http;
+pub mod paged_count;
 pub(crate) mod service;
 pub(crate) mod settings;
 

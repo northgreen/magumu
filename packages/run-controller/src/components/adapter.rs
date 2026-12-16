@@ -5,10 +5,13 @@ pub use crate::model_bridge::factory_cache::{
 };
 use crate::model_bridge::factory_pool::{Factories, FactoryPool};
 use crate::*;
+use composition_compat::portable::ServiceRef;
 use composition_compat::{
     Contract, ExportObject, GuestContext, InterfaceId, LocalExecutor, Object,
     ObjectRef, TypedEffect, component_interface,
 };
+use magumu_agent::model::Request;
+use magumu_model::service::CountPageSource;
 use std::rc::Rc;
 /// 内置 Chat Completions API type 名称
 pub const OPENAI: &str = "openai-chat-completions";
@@ -70,7 +73,7 @@ pub fn client_contract() -> Contract {
 }
 /// 同一模型实现的API客户端身份；不重新实现生成、计数或取消行为
 pub struct ApiModelService {
-    model: crate::model_bridge::service::Backend,
+    model: Rc<crate::model_bridge::service::Backend>,
 }
 #[component_interface(namespace = "api", name = "model_client", version = 6)]
 impl ApiModelService {
@@ -92,6 +95,76 @@ impl ApiModelService {
         self.model.generate(context, input, observer).await
     }
 }
+/// The paged peer returns both clients from one adapter open.
+pub(crate) struct PagedAdapterFactory(Rc<AdapterFactory>);
+
+pub(crate) fn paged_factory_contract(name: &str, major: u32) -> Contract {
+    let mut identity = contract(name, major).interface;
+    identity.name.push_str("_paged");
+    PagedAdapterFactory::contract_at(identity)
+}
+
+pub(crate) fn paired_factories(
+    model: &AdapterFactoryClient,
+    paged: &PagedAdapterFactoryClient,
+) -> bool {
+    model.object.shares_origin(&paged.object)
+}
+
+#[component_interface(
+    namespace = "api",
+    name = "adapter_paged_template",
+    version = 8
+)]
+impl PagedAdapterFactory {
+    pub async fn open(
+        &self,
+        caller: GuestContext,
+        request: OpenRequest,
+    ) -> composition_compat::Result<
+        Result<(ObjectRef<ApiModelService>, ObjectRef<ApiPagedModel>)>,
+    > {
+        let factory = &self.0;
+        let model = match factory.open_model(caller.clone(), request).await? {
+            Ok(model) => Rc::new(model),
+            Err(error) => return Ok(Err(error)),
+        };
+        let primary = Rc::new(ApiModelService {
+            model: model.clone(),
+        })
+        .export(&factory.executor, caller.clone())?;
+        let paged =
+            Rc::new(ApiPagedModel(model)).export(&factory.executor, caller)?;
+        Ok(Ok((ObjectRef::new(primary)?, ObjectRef::new(paged)?)))
+    }
+}
+
+pub(crate) struct ApiPagedModel(Rc<crate::model_bridge::service::Backend>);
+
+#[component_interface(
+    namespace = "api",
+    name = "model_paged_count",
+    version = 1
+)]
+impl ApiPagedModel {
+    pub async fn count(
+        &self,
+        caller: GuestContext,
+        header: Request,
+        source: ServiceRef<CountPageSource>,
+    ) -> composition_compat::Result<Result<Option<u64>>> {
+        use crate::model_bridge::paged_count::PagedCountOutcome;
+        Ok(self
+            .0
+            .count_paged(caller, header, source)
+            .await
+            .map(|outcome| match outcome {
+                PagedCountOutcome::Unsupported => None,
+                PagedCountOutcome::Counted(count) => Some(count),
+            }))
+    }
+}
+
 /// 内置 Adapter 工厂，共享同 Provider 配置的连接池，不在 open 时生成回复
 pub struct AdapterFactory {
     application: Application,
@@ -155,7 +228,9 @@ impl AdapterFactory {
             Ok(model) => model,
             Err(error) => return Ok(Err(error)),
         };
-        let service = Rc::new(ApiModelService { model });
+        let service = Rc::new(ApiModelService {
+            model: Rc::new(model),
+        });
         Ok(Ok(ObjectRef::new(service.export(&self.executor, caller)?)?))
     }
 }
@@ -343,6 +418,7 @@ pub async fn install_builtin_with_attachments(
 #[component(
     contracts = vec![
         contract(&inputs.name, ADAPTER_PROTOCOL_MAJOR),
+        paged_factory_contract(&inputs.name, ADAPTER_PROTOCOL_MAJOR),
         crate::discovery::protocol::contract(&inputs.name),
     ],
     exports = export_builtin_adapter
@@ -368,10 +444,16 @@ fn export_builtin_adapter(
         executor: executor.clone(),
         owner: owner.clone(),
     });
-    let factory = adapter.export_owned(
+    let factory = adapter.clone().export_owned(
         &executor,
         owner.core_owner(),
         contract(&instance.name, ADAPTER_PROTOCOL_MAJOR).interface,
+    )?;
+    let paged = Rc::new(PagedAdapterFactory(adapter)).export_owned(
+        &executor,
+        owner.core_owner(),
+        paged_factory_contract(&instance.name, ADAPTER_PROTOCOL_MAJOR)
+            .interface,
     )?;
     let discovery = crate::discovery::protocol::export_openai(
         &instance.name,
@@ -379,7 +461,7 @@ fn export_builtin_adapter(
         owner,
         crate::network_audit::Client::new(instance.application.clone()),
     )?;
-    Ok(vec![factory, discovery])
+    Ok(vec![factory, paged, discovery])
 }
 pub(crate) async fn describe(
     context: &GuestContext,

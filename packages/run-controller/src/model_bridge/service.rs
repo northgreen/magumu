@@ -1,11 +1,12 @@
 //! 旧API对象只转换wire，生成、计数和传输均调用独立领域受管服务。
+use super::paged_count::PagedCountOutcome;
 use crate::*;
 use composition_compat::portable::{CallContext, ServiceRef};
 use composition_compat::{GuestContext, LocalExecutor, ObjectRef, TypedEffect};
 use magumu_agent::{execution::CallFailure, interfaces as k};
 use magumu_model::{
     FactoryClient,
-    service::{Admission, Bindings},
+    service::{Admission, Bindings, CountPageSource},
 };
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ pub(crate) struct Backend {
     pub executor: LocalExecutor,
     pub attachments: Option<ServiceRef<k::AttachmentReader>>,
 }
-fn bridge(error: composition_compat::Error) -> Error {
+pub(super) fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("模型受管调用失败：{error}"))
 }
 pub(super) fn failure(value: CallFailure) -> Error {
@@ -35,6 +36,23 @@ pub(super) fn failure(value: CallFailure) -> Error {
     Error::Model(format!("{}:{}", value.domain, value.code))
 }
 impl Backend {
+    pub(crate) async fn count_paged(
+        &self,
+        caller: GuestContext,
+        header: magumu_agent::model::Request,
+        source: ServiceRef<CountPageSource>,
+    ) -> Result<PagedCountOutcome> {
+        let factory = self.factory.paged_for_caller(&caller).await?;
+        super::paged_count::count(
+            caller,
+            factory,
+            self.alias.clone(),
+            header,
+            source,
+        )
+        .await
+    }
+
     pub async fn tokens(
         &self,
         caller: GuestContext,

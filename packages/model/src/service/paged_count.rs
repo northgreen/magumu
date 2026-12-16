@@ -2,7 +2,90 @@ use super::{Factory, provider};
 use crate::projection::{project_message, project_tools};
 use crate::transport::batch_counter::BatchCounter;
 use crate::{Error, Result};
-use magumu_agent::{content::Message, model::Request};
+use composition_compat::component_interface;
+use composition_compat::portable::{CallContext, ServiceRef};
+use magumu_agent::{
+    content::Message,
+    execution::{CallFailure, CallResult},
+    interfaces::Handler,
+    model::Request,
+};
+use std::rc::Rc;
+
+/// Maximum number of projected messages in one managed count page.
+pub const MAX_PAGED_COUNT_MESSAGES: usize = 128;
+
+/// Supplies ordered pages from one authorized frozen projection.
+pub struct CountPageSource(pub Handler<(), Option<Vec<Message>>>);
+
+#[component_interface(
+    namespace = "model",
+    name = "count_page_source",
+    version = 1,
+    portable
+)]
+impl CountPageSource {
+    /// Return a nonempty bounded page, or `None` when the projection ends.
+    pub async fn next(
+        &self,
+        context: CallContext,
+    ) -> composition_compat::Result<CallResult<Option<Vec<Message>>>> {
+        (self.0)(context, ()).await
+    }
+}
+
+/// Optional managed count capability alongside the existing Factory contract.
+/// Publish it on the same executor and with the same owner as its Factory.
+pub struct PagedCountFactory(Rc<Factory>);
+
+impl PagedCountFactory {
+    /// Use an existing factory and its current shared calibration.
+    pub fn new(factory: Rc<Factory>) -> Self {
+        Self(factory)
+    }
+}
+
+#[component_interface(
+    namespace = "model",
+    name = "paged_count_factory",
+    version = 1,
+    portable
+)]
+impl PagedCountFactory {
+    /// Count one frozen projection in this managed invocation. The source
+    /// owns authorization and cooperative cancellation, including its EOF
+    /// check. The invocation awaits each pull, then drops its counter on exit.
+    pub async fn count(
+        &self,
+        context: CallContext,
+        model: String,
+        header: Request,
+        source: ServiceRef<CountPageSource>,
+    ) -> composition_compat::Result<CallResult<u64>> {
+        let source = CountPageSourceClient::new(source.object, context)?;
+        let result = async {
+            let mut count = self
+                .0
+                .begin_paged_count(&model, &header)
+                .map_err(Error::into_call_failure)?;
+            drop(header);
+            while let Some(page) =
+                source.next().await.map_err(CallFailure::managed)??
+            {
+                if page.is_empty() || page.len() > MAX_PAGED_COUNT_MESSAGES {
+                    return Err(Error::InvalidArguments(
+                        "分页计数要求非空且有界的消息页".into(),
+                    )
+                    .into_call_failure());
+                }
+                count.push(&page).map_err(Error::into_call_failure)?;
+            }
+            count.finish().map_err(Error::into_call_failure)
+        }
+        .await;
+        Ok(result)
+    }
+}
 
 /// Offline input estimate for one complete built-in HTTP request, fed in order.
 ///
