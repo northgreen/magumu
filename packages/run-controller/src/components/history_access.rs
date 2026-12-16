@@ -2,13 +2,14 @@
 use crate::coordinator::ActorClient;
 use crate::{Application, Error, Result};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
-use magumu_session_api::LocalFuture;
-use magumu_session_api::components::history_access::tool;
 use magumu_session_api::components::history_access::{Backend, Service};
+use magumu_session_api::components::history_access::{presentation, tool};
+use magumu_session_api::history::HistoryPresentation;
 use magumu_session_api::history_access::{
     HistoryReadCheck, HistoryReadGrant, HistoryToolLookup,
     HistoryToolPresentation, HistoryToolPresentations, HistoryToolRecord,
 };
+use magumu_session_api::{LocalFuture, SourceEntry};
 use std::rc::Rc;
 
 struct Access {
@@ -21,6 +22,19 @@ impl Backend for Access {
     ) -> LocalFuture<Result<HistoryReadGrant>> {
         let client = self.client.clone();
         Box::pin(async move { client.raw_history_read(request).await })
+    }
+}
+
+impl presentation::Backend for Access {
+    fn presentations(
+        &self,
+        grant: HistoryReadGrant,
+        sources: Vec<SourceEntry>,
+    ) -> LocalFuture<Result<Vec<HistoryPresentation>>> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            client.raw_history_presentations(grant, sources).await
+        })
     }
 }
 
@@ -46,7 +60,11 @@ impl tool::Backend for Access {
 
 #[derive(composition_host::Component)]
 #[component(
-    contracts = vec![Service::contract(), tool::Service::contract()],
+    contracts = vec![
+        Service::contract(),
+        presentation::Service::contract(),
+        tool::Service::contract(),
+    ],
     exports = export
 )]
 struct HistoryAccess {
@@ -67,12 +85,18 @@ fn export(
         client: instance.client.clone(),
     });
     let access = Rc::new(Service::new(backend.clone()));
+    let presentation = Rc::new(presentation::Service::new(backend.clone()));
     let tool = Rc::new(tool::Service::new(backend));
     Ok(vec![
         access.export_owned(
             &executor,
             owner.core_owner(),
             Service::contract().interface,
+        )?,
+        presentation.export_owned(
+            &executor,
+            owner.core_owner(),
+            presentation::Service::contract().interface,
         )?,
         tool.export_owned(
             &executor,

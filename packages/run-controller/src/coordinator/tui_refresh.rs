@@ -329,7 +329,6 @@ fn display_recovery(recovery: &crate::RecoveryState) -> crate::RecoveryState {
     // Historian layers belong to the execution side.
     crate::RecoveryState {
         project: recovery.project.clone(),
-        sources: recovery.sources.clone(),
         deleted_sources: recovery.deleted_sources.clone(),
         revision: recovery.revision,
         stats: recovery.stats.clone(),
@@ -550,8 +549,11 @@ mod tests {
                 let display = project(snapshot, &head);
                 assert_eq!(display.tools, [live]);
                 assert_eq!(snapshot.tools[0], archived);
+                assert!(
+                    display.sessions[&session_id].recovery.sources.is_empty()
+                );
                 assert_eq!(
-                    display.sessions[&session_id].recovery.sources[1],
+                    snapshot.sessions[&session_id].recovery.sources[1],
                     source
                 );
                 assert_eq!(
@@ -565,7 +567,7 @@ mod tests {
                 );
 
                 let grant = engine
-                    .history_read_grant(HistoryReadCheck {
+                    .history_read_grant(&HistoryReadCheck {
                         agent: archived.agent,
                         expected: None,
                         sources: vec![],
@@ -740,7 +742,8 @@ mod tests {
         let original = &state.sessions[&7];
         let display = &view.sessions[&7];
         assert_eq!(display.messages.len(), original.messages.len());
-        assert_eq!(display.recovery.sources, original.recovery.sources);
+        assert!(display.recovery.sources.is_empty());
+        assert_eq!(original.recovery.sources.len(), original.messages.len());
         assert!(display.recovery.knowledge_publications.is_empty());
         assert_eq!(original.recovery.knowledge_publications, ["handoff"]);
         assert_eq!(display.messages[0].calls, original.messages[0].calls);

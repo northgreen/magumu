@@ -66,7 +66,7 @@ fn visible_source(
         return Ok(None);
     };
     unique_source(slices.into_iter().filter_map(|(slice, header, _)| {
-        (tool::reference(slice, &header).as_ref() == Some(reference))
+        (tool::reference(slice, header).as_ref() == Some(reference))
             .then(|| tool::source(slice))
             .flatten()
     }))

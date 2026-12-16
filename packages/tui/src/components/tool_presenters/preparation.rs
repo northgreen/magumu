@@ -175,7 +175,7 @@ fn requests(
                                 continue;
                             }
                             if let Some(source) = tool::legacy_execution(
-                                &ui, agent, slice, &header, origin,
+                                &ui, agent, slice, header, origin,
                             ) {
                                 history.insert((
                                     agent,
@@ -185,7 +185,7 @@ fn requests(
                                     },
                                 ));
                             } else if let Some(reference) =
-                                tool::reference(slice, &header)
+                                tool::reference(slice, header)
                             {
                                 paged.insert((agent, reference));
                             }

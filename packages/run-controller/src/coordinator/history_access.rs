@@ -1,6 +1,7 @@
 //! 每页读取前后的来源核验只读取当前单写者元数据。
 use super::*;
 use magumu_session_api::history_access::{HistoryReadCheck, HistoryReadGrant};
+mod presentation;
 #[cfg(test)]
 mod tests;
 mod tool;
@@ -8,7 +9,7 @@ mod tool;
 impl Engine {
     pub(crate) fn history_read_grant(
         &self,
-        request: HistoryReadCheck,
+        request: &HistoryReadCheck,
     ) -> Result<HistoryReadGrant> {
         if request.sources.len() > 256 {
             return Err(Error::InvalidArguments("来源核验页最多256项".into()));

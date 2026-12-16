@@ -14,7 +14,7 @@ impl Engine {
         &self,
         request: HistoryToolLookup,
     ) -> Result<Option<HistoryToolRecord>> {
-        let grant = self.history_read_grant(HistoryReadCheck {
+        let grant = self.history_read_grant(&HistoryReadCheck {
             agent: request.grant.agent,
             expected: Some(request.grant),
             sources: vec![request.result.clone()],
@@ -23,7 +23,7 @@ impl Engine {
         let (run, anchor) = result_anchor(session, &request.result)?;
         let anchor = anchor.clone();
         let owner = call_owner(session, &anchor)?;
-        self.history_read_grant(HistoryReadCheck {
+        self.history_read_grant(&HistoryReadCheck {
             agent: grant.agent,
             expected: Some(grant.clone()),
             sources: vec![request.result, owner.clone()],
@@ -43,7 +43,7 @@ impl Engine {
                 "too many tool presentation sources".into(),
             ));
         }
-        let grant = self.history_read_grant(HistoryReadCheck {
+        let grant = self.history_read_grant(&HistoryReadCheck {
             agent: request.grant.agent,
             expected: Some(request.grant),
             sources: request.sources.clone(),
@@ -76,7 +76,7 @@ impl Engine {
     ) -> Result<Option<HistoryToolPresentation>> {
         let (run, anchor) = result_anchor(session, result)?;
         let owner = call_owner(session, anchor)?;
-        self.history_read_grant(HistoryReadCheck {
+        self.history_read_grant(&HistoryReadCheck {
             agent: grant.agent,
             expected: Some(grant.clone()),
             sources: vec![owner.clone()],

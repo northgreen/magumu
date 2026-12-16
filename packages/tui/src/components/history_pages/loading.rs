@@ -68,6 +68,8 @@ async fn execute(
                 magumu_session_api::components::history::INTERFACE.into(),
                 magumu_session_api::components::history_access::INTERFACE
                     .into(),
+                magumu_session_api::components::history_access::presentation::INTERFACE
+                    .into(),
                 magumu_session_api::components::history_access::tool::INTERFACE
                     .into(),
             ],

@@ -5,6 +5,7 @@ use crate::{Application, Error, LocalFuture, Result, SourceEntry};
 use composition_compat::component_interface;
 use std::rc::Rc;
 
+pub mod presentation;
 pub mod tool;
 
 /// 可信宿主读取历史的实时核验接口。
@@ -113,11 +114,11 @@ impl Client {
             return Ok(Err(HistoryError::InvalidCursor));
         }
         self.recheck(&view.grant, Vec::new()).await?;
-        let result = self
+        let mut result = self
             .storage
             .window(view.history.clone(), anchor, backwards, budget)
             .await?;
-        if let Ok(page) = &result {
+        if let Ok(page) = &mut result {
             let sources = page
                 .items
                 .iter()
@@ -134,7 +135,13 @@ impl Client {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
+            let enriched = self
+                .enrich_window(&view.grant, &sources, page, backwards, budget)
+                .await?;
             self.recheck(&view.grant, sources).await?;
+            if let Err(error) = enriched {
+                return Ok(Err(error));
+            }
         }
         Ok(result)
     }

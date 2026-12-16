@@ -6,6 +6,8 @@ use magumu_session_api::history_access::{HistoryReadCheck, HistoryReadGrant};
 use magumu_session_api::{SourceEntry, components::history_access};
 use std::{cell::Cell, rc::Rc};
 
+mod legacy;
+
 fn source_scope() -> HistoryScope {
     HistoryScope {
         project: "isolated-history-service".into(),

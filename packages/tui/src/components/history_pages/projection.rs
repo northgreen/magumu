@@ -1,12 +1,11 @@
-//! 只借用当前缓存片段；旧存储展示头通过稳定来源映射校对。
+//! Borrow display headers and bodies from the authorized page cache.
 use super::*;
 use crate::history_pages::SourceSlice;
-use magumu_session_api::history::{HistoryPresentation, MessageMetadata};
-use std::borrow::Cow;
+use magumu_session_api::history::HistoryPresentation;
 
 pub(crate) type DisplaySource<'a> = (
     SourceSlice<'a>,
-    Cow<'a, HistoryPresentation>,
+    &'a HistoryPresentation,
     Option<&'a tool::Presentation>,
 );
 
@@ -52,14 +51,14 @@ pub(crate) fn build(ui: &Ui, buffer: BufferId) -> Option<View<'_>> {
         .iter()
         .map(|id| {
             let slice = cache.slice(id.metadata, id.body).ok()?;
-            let header = presentation(ui, slice.metadata)?;
+            let header = slice.metadata.presentation.as_ref()?;
             let tool = c
                 .visible
                 .tools
                 .get(&slice.metadata.source.message)
                 .filter(|tool| {
                     c.visible.tool_revision == Some(c.revision.0)
-                        && super::tool::reference(slice, &header)
+                        && super::tool::reference(slice, header)
                             .is_some_and(|reference| reference.run == tool.run)
                 })
                 .map(Rc::as_ref);
@@ -70,32 +69,6 @@ pub(crate) fn build(ui: &Ui, buffer: BufferId) -> Option<View<'_>> {
         Some(slices) => View::Sources(slices, c.unseen),
         None => View::Failed("来源页或展示头无效，请 Home/End 重新定位"),
     })
-}
-
-fn presentation<'a>(
-    ui: &Ui,
-    metadata: &'a MessageMetadata,
-) -> Option<Cow<'a, HistoryPresentation>> {
-    if let Some(header) = &metadata.presentation {
-        return Some(Cow::Borrowed(header));
-    }
-    let session = ui.snapshot.sessions.get(&metadata.source.session)?;
-    let ordinal = usize::try_from(metadata.ordinal).ok()?;
-    let entry = session.recovery.sources.get(ordinal)?;
-    if entry.reference.message != metadata.source.message
-        || entry.reference.project != metadata.source.project
-        || entry.reference.session != metadata.source.session
-        || entry.reference.digest != metadata.source.digest
-    {
-        return None;
-    }
-    let message = session.messages.get(entry.ordinal)?;
-    if message.role.len() > 64
-        || message.call_id.as_ref().is_some_and(|id| id.len() > 1024)
-    {
-        return None;
-    }
-    Some(Cow::Owned(HistoryPresentation::from_message(message)))
 }
 
 pub(crate) fn at_tail(ui: &Ui, buffer: BufferId) -> bool {
@@ -138,42 +111,4 @@ pub(crate) fn markdown_sources(
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use magumu_session_api::{Message, ProjectIdentity, SourcePart, SourceRef};
-
-    #[test]
-    fn paged_header_is_borrowed_without_a_snapshot_source_ledger() {
-        let mut metadata = MessageMetadata {
-            presentation: Some(HistoryPresentation::from_message(
-                &Message::text("assistant", ""),
-            )),
-            source: SourceRef {
-                project: ProjectIdentity {
-                    id: "history".into(),
-                },
-                session: 42,
-                message: 3,
-                part: SourcePart::Message,
-                call: None,
-                digest: 4,
-            },
-            ordinal: 2,
-            entity_version: 1,
-            created_at: 1,
-        };
-        let ui = Ui::new(Default::default());
-        assert!(matches!(
-            presentation(&ui, &metadata),
-            Some(Cow::Borrowed(header)) if std::ptr::eq(
-                header,
-                metadata.presentation.as_ref().unwrap()
-            )
-        ));
-        metadata.presentation = None;
-        assert!(presentation(&ui, &metadata).is_none());
-    }
 }

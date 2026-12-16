@@ -27,7 +27,7 @@ async fn grant_rejects_forged_sources_policy_changes_and_clear() {
                 expected: None,
                 sources: vec![source.clone()],
             };
-            let grant = engine.history_read_grant(request).unwrap();
+            let grant = engine.history_read_grant(&request).unwrap();
             assert_eq!(grant.session, 4);
             assert_eq!(grant.context_revision, 7);
             let mut check = HistoryReadCheck {
@@ -37,13 +37,13 @@ async fn grant_rejects_forged_sources_policy_changes_and_clear() {
             };
             check.sources[0].reference.digest ^= 1;
             assert!(matches!(
-                engine.history_read_grant(check.clone()),
+                engine.history_read_grant(&check),
                 Err(Error::Recovery(RecoveryError::SourceChanged))
             ));
             check.sources[0].reference.digest ^= 1;
             engine.snapshot.approval.revision += 1;
             assert!(matches!(
-                engine.history_read_grant(check.clone()),
+                engine.history_read_grant(&check),
                 Err(Error::Conflict { .. })
             ));
             engine.snapshot.approval.revision -= 1;
@@ -56,7 +56,7 @@ async fn grant_rejects_forged_sources_policy_changes_and_clear() {
                 .deleted_sources
                 .push(check.sources[0].reference.message);
             assert!(matches!(
-                engine.history_read_grant(check.clone()),
+                engine.history_read_grant(&check),
                 Err(Error::Recovery(RecoveryError::SourceDeleted))
             ));
             engine.snapshot.agents.get_mut(&1).unwrap().session = 9;
@@ -72,7 +72,7 @@ async fn grant_rejects_forged_sources_policy_changes_and_clear() {
                 },
             );
             assert!(matches!(
-                engine.history_read_grant(check),
+                engine.history_read_grant(&check),
                 Err(Error::PermissionDenied(_))
             ));
             engine.client.shutdown().await.unwrap();
@@ -125,7 +125,7 @@ async fn exact_tool_result_preserves_the_record_and_rejects_stale_bindings() {
             unrelated.tool_generation += 1;
             engine.snapshot.tools.extend([unrelated, record.clone()]);
             let grant = engine
-                .history_read_grant(HistoryReadCheck {
+                .history_read_grant(&HistoryReadCheck {
                     agent: record.agent,
                     expected: None,
                     sources: vec![],
