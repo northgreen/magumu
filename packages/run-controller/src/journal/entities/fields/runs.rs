@@ -1,6 +1,6 @@
 //! Explicit Run selection on one confirmed SQLite root.
 use super::{Reader, io, nested, restore_sessions, restore_with};
-use crate::{Error, Id, Result, Run, Snapshot};
+use crate::{Error, Id, Result, Run, Snapshot, journal::RunMetadata};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 
@@ -72,6 +72,27 @@ pub(in crate::journal::entities) fn load_run(
     connection: &Connection,
     id: Id,
 ) -> Result<Run> {
+    read_exact_run(connection, id, nested::read_run)
+}
+
+pub(in crate::journal::entities) fn load_run_metadata(
+    connection: &Connection,
+    id: Id,
+) -> Result<RunMetadata> {
+    read_exact_run(connection, id, |reader, owner| {
+        Ok(RunMetadata {
+            id,
+            agent: reader.value("run", owner, "agent")?,
+            task: reader.value("run", owner, "task")?,
+        })
+    })
+}
+
+fn read_exact_run<T>(
+    connection: &Connection,
+    id: Id,
+    read: impl FnOnce(&Reader<'_>, &str) -> Result<T>,
+) -> Result<T> {
     let transaction = connection.unchecked_transaction().map_err(io)?;
     let owner = id.to_string();
     let present: bool = transaction
@@ -85,9 +106,15 @@ pub(in crate::journal::entities) fn load_run(
     if !present {
         return Err(unknown_run(id));
     }
-    let run = nested::read_run(&Reader(&transaction), &owner)?;
+    let reader = Reader(&transaction);
+    let member: Id = reader.value("runs", "", &owner)?;
+    let stored: Id = reader.value("run", &owner, "id")?;
+    if member != id || stored != id {
+        return Err(io("Run membership id mismatch"));
+    }
+    let result = read(&reader, &owner)?;
     transaction.commit().map_err(io)?;
-    Ok(run)
+    Ok(result)
 }
 
 fn unknown_run(id: Id) -> Error {

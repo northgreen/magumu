@@ -27,6 +27,17 @@ pub struct Journal {
     _lock: Option<File>,
 }
 
+/// 按持久 Run 成员键读取的归档身份。
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, composition_compat::ComponentValue,
+)]
+#[component_value(name = "app.journal_run_metadata", version = 1)]
+pub(crate) struct RunMetadata {
+    pub(crate) id: crate::Id,
+    pub(crate) agent: crate::Id,
+    pub(crate) task: crate::Id,
+}
+
 /// Journal 与其已确认的启动快照，作为不可拆分的宿主启动输入。
 pub struct JournalStartup {
     journal: Journal,
@@ -180,6 +191,16 @@ impl Journal {
     /// 此操作保持执行状态原样，适用于持久确认探针。
     pub fn read_latest(path: &Path) -> Result<Snapshot> {
         backend::read_latest(&backend::database_path(path)?)
+    }
+
+    pub(crate) fn load_run_metadata(
+        &self,
+        id: crate::Id,
+    ) -> Result<RunMetadata> {
+        let database = self.database.as_ref().ok_or(crate::Error::Recovery(
+            magumu_session_api::RecoveryError::NotDurable,
+        ))?;
+        database.load_run_metadata(id)
     }
 
     pub(crate) fn load_session(&self, id: crate::Id) -> Result<crate::Session> {

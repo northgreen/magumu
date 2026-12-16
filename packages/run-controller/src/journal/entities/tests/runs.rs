@@ -134,9 +134,20 @@ fn selected_startup_checks_membership_and_hot_runs_without_decoding_cold_body()
         EntityJournal::open_for_selected_run_startup(&path, &selected).unwrap();
     assert_eq!(retained, BTreeSet::from([12]));
     assert_eq!(journal.entity_view().unwrap(), frozen);
+    assert_eq!(
+        journal.load_run_metadata(12).unwrap(),
+        crate::journal::RunMetadata {
+            id: 12,
+            agent: 1,
+            task: 3,
+        },
+    );
     assert!(matches!(journal.load_run(12), Err(Error::Io(_))));
     assert!(
         matches!(journal.load_run(99), Err(Error::Unknown(message)) if message == "Run 99")
+    );
+    assert!(
+        matches!(journal.load_run_metadata(99), Err(Error::Unknown(message)) if message == "Run 99")
     );
 }
 
@@ -205,4 +216,188 @@ fn invalid_retention_and_late_failure_preserve_confirmed_root() {
         .commit_retaining_entities(&loaded, None, &sessions, &retained)
         .unwrap();
     assert_eq!(request(&journal, &journal.entity_view().unwrap()), original);
+}
+
+fn seed_run_payloads(path: &std::path::Path) -> EntityView {
+    let (mut journal, _) = EntityJournal::open(path).unwrap();
+    seed(&mut journal);
+    journal.entity_view().unwrap()
+}
+
+fn run_payload_bytes(
+    journal: &EntityJournal,
+    view: &EntityView,
+    request_count: usize,
+) -> Vec<Vec<u8>> {
+    let prompt = EntityKey {
+        namespace: "run".into(),
+        owner: "12".into(),
+        key: "prompt".into(),
+    };
+    let requests = (0..request_count).map(|ordinal| EntityKey {
+        key: format!("{ordinal:020}"),
+        ..request_key()
+    });
+    std::iter::once(prompt)
+        .chain(requests)
+        .map(|key| {
+            let page = journal.entity_read(view, &key, None, BUDGET).unwrap();
+            assert!(page.next.is_none());
+            page.bytes
+        })
+        .collect()
+}
+
+fn assert_run_payloads_load(journal: &EntityJournal, run: &crate::Run) {
+    assert_eq!(journal.load_run_prompt(run.id).unwrap(), run.prompt);
+    for (ordinal, expected) in run.requests.iter().enumerate() {
+        let actual = journal.load_run_request(run.id, ordinal).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&actual).unwrap(),
+            serde_json::to_vec(expected).unwrap(),
+            "request {ordinal}"
+        );
+    }
+    let ordinal = run.requests.len();
+    let result = journal.load_run_request(run.id, ordinal);
+    assert!(matches!(result, Err(Error::Unknown(message))
+        if message == format!("Run {} request {ordinal}", run.id)));
+}
+
+#[test]
+fn run_payloads_preserve_terminal_header_count_and_entity_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cold-payloads.sqlite");
+    let frozen = seed_run_payloads(&path);
+    let (mut journal, mut loaded, residency) =
+        EntityJournal::open_with_cold_run_payloads(
+            &path,
+            &BTreeSet::from([12]),
+        )
+        .unwrap();
+    let original = journal.load_run(12).unwrap();
+    let count = original.requests.len();
+    assert_eq!(count, 3);
+    assert_eq!(residency.request_count(12), Some(count));
+    assert_eq!(residency.request_count(11), None);
+    assert_eq!(loaded.runs[&11].requests.len(), count);
+    let mut header = original.clone();
+    header.prompt.clear();
+    header.requests.clear();
+    assert_eq!(
+        serde_json::to_vec(&loaded.runs[&12]).unwrap(),
+        serde_json::to_vec(&header).unwrap()
+    );
+    assert_run_payloads_load(&journal, &original);
+    let bytes = run_payload_bytes(&journal, &frozen, count);
+
+    loaded.sequence += 1;
+    loaded.runs.get_mut(&12).unwrap().text.push('!');
+    journal
+        .commit_retaining_run_payloads(&loaded, None, &residency)
+        .unwrap();
+    let committed = journal.entity_view().unwrap();
+    assert_eq!(committed.sequence, loaded.sequence);
+    assert_eq!(run_payload_bytes(&journal, &committed, count), bytes);
+    assert_eq!(run_payload_bytes(&journal, &frozen, count), bytes);
+    assert_run_payloads_load(&journal, &original);
+    drop(journal);
+
+    let (journal, restored) = EntityJournal::open(&path).unwrap();
+    assert_eq!(journal.entity_view().unwrap(), committed);
+    assert_eq!(run_payload_bytes(&journal, &committed, count), bytes);
+    let mut expected = original;
+    expected.text.push('!');
+    assert_eq!(
+        serde_json::to_vec(&restored.runs[&12]).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
+    );
+}
+
+#[test]
+fn run_payloads_reject_active_and_pinned_runs_without_advancing_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cold-ineligible.sqlite");
+    let frozen = seed_run_payloads(&path);
+    let active = EntityJournal::open_with_cold_run_payloads(
+        &path,
+        &BTreeSet::from([11]),
+    );
+    assert!(matches!(active, Err(Error::Io(message))
+        if message.contains("Run 11 is active")));
+
+    let cold = BTreeSet::from([12]);
+    let (mut journal, mut loaded, residency) =
+        EntityJournal::open_with_cold_run_payloads(&path, &cold).unwrap();
+    assert_eq!(journal.entity_view().unwrap(), frozen);
+    let original = journal.restore().unwrap();
+    loaded.sequence += 1;
+    loaded.runs.get_mut(&12).unwrap().state = RunState::Generating;
+    let active =
+        journal.commit_retaining_run_payloads(&loaded, None, &residency);
+    assert!(matches!(active, Err(Error::Io(message))
+        if message.contains("Run 12 is active")));
+    assert_eq!(journal.entity_view().unwrap(), frozen);
+
+    loaded.runs.get_mut(&12).unwrap().state = RunState::Completed;
+    journal
+        .connection()
+        .execute_batch(
+            "INSERT INTO entity_active
+             VALUES('pin','runs','','12','ancestor_run');",
+        )
+        .unwrap();
+    let pinned = EntityJournal::open_with_cold_run_payloads(&path, &cold);
+    assert!(matches!(pinned, Err(Error::Io(message))
+        if message.contains("Run 12 is pinned")));
+    let pinned =
+        journal.commit_retaining_run_payloads(&loaded, None, &residency);
+    assert!(matches!(pinned, Err(Error::Io(message))
+        if message.contains("Run 12 is pinned")));
+    assert_eq!(journal.entity_view().unwrap(), frozen);
+    drop(journal);
+
+    let (journal, restored) = EntityJournal::open(&path).unwrap();
+    assert_eq!(journal.entity_view().unwrap(), frozen);
+    super::equivalent(&original, &restored);
+}
+
+#[test]
+fn run_payloads_reject_prompt_and_request_overwrites_without_advancing_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cold-overwrite.sqlite");
+    let frozen = seed_run_payloads(&path);
+    let (mut journal, mut loaded, residency) =
+        EntityJournal::open_with_cold_run_payloads(
+            &path,
+            &BTreeSet::from([12]),
+        )
+        .unwrap();
+    let original = journal.restore().unwrap();
+    let run = &original.runs[&12];
+    let count = run.requests.len();
+    let bytes = run_payload_bytes(&journal, &frozen, count);
+    loaded.sequence += 1;
+    loaded.runs.get_mut(&11).unwrap().text.push('!');
+
+    for (prompt, requests) in [
+        ("replacement prompt".into(), Vec::new()),
+        (String::new(), vec![run.requests[1].clone()]),
+    ] {
+        let candidate = loaded.runs.get_mut(&12).unwrap();
+        candidate.prompt = prompt;
+        candidate.requests = requests;
+        let result =
+            journal.commit_retaining_run_payloads(&loaded, None, &residency);
+        assert!(matches!(result, Err(Error::Io(message))
+            if message.contains("Run 12 conflicts with retained payload")));
+        assert_eq!(journal.entity_view().unwrap(), frozen);
+        assert_eq!(run_payload_bytes(&journal, &frozen, count), bytes);
+    }
+    drop(journal);
+
+    let (journal, restored) = EntityJournal::open(&path).unwrap();
+    assert_eq!(journal.entity_view().unwrap(), frozen);
+    assert_eq!(run_payload_bytes(&journal, &frozen, count), bytes);
+    super::equivalent(&original, &restored);
 }

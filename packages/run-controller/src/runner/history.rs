@@ -1,7 +1,7 @@
 //! 历史读取只恢复原文，来源授权和墓碑检查在每页执行；call_id只定位审计记录。
 use super::Authorization;
 use crate::coordinator::Engine;
-use crate::*;
+use crate::{journal::RunMetadata, *};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -98,6 +98,23 @@ impl Engine {
             return Err(Error::PermissionDenied("history run".into()));
         }
         Ok(source)
+    }
+
+    pub(super) fn check_archived_history_run(
+        &self,
+        agent: &Agent,
+        task: &Execution,
+        run: Id,
+        archived: RunMetadata,
+    ) -> Result<()> {
+        let live = self.history_run(agent, task, run)?;
+        if archived.id != live.id
+            || archived.agent != live.agent
+            || archived.task != live.task
+        {
+            return Err(Error::Recovery(RecoveryError::SourceChanged));
+        }
+        Ok(())
     }
 
     pub(super) fn history_session_id(

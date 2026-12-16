@@ -194,6 +194,12 @@ async fn check_cold_history_read() {
             requests: vec![],
         },
     );
+    let mut foreign = snapshot.runs[&11].clone();
+    foreign.id = 13;
+    foreign.agent = 14;
+    foreign.task = 15;
+    foreign.subject = ExecutionSubject::Task(15);
+    snapshot.runs.insert(foreign.id, foreign);
     crate::journal::register_appended_sources(&mut snapshot).unwrap();
     journal.append(&snapshot).unwrap();
     drop(journal);
@@ -215,6 +221,14 @@ async fn check_cold_history_read() {
                     id: "read-unattributed".into(),
                     name: "history.read".into(),
                     arguments: json!({"run": 11, "message_start": 1}),
+                }),
+                ModelEvent::Finished,
+            ]),
+            Ok(vec![
+                ModelEvent::Call(ToolCall {
+                    id: "read-foreign-run".into(),
+                    name: "history.read".into(),
+                    arguments: json!({"run": 13}),
                 }),
                 ModelEvent::Finished,
             ]),
@@ -268,6 +282,16 @@ async fn check_cold_history_read() {
         .unwrap();
     assert!(matches!(denied.error, Some(Error::PermissionDenied(_))));
     assert!(denied.output.is_none());
+    let foreign = observed
+        .tools
+        .iter()
+        .find(|tool| tool.id == "read-foreign-run")
+        .unwrap();
+    assert!(matches!(
+        &foreign.error,
+        Some(Error::PermissionDenied(message)) if message == "history run"
+    ));
+    assert!(foreign.output.is_none());
     assert!(
         Journal::read_latest(&path)
             .unwrap()

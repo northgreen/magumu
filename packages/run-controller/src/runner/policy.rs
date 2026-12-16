@@ -769,6 +769,18 @@ impl Engine {
                 (state.run, &call.id),
             );
         }
+        let archived = client
+            .run_metadata(run)
+            .await
+            .map_err(history_storage_error)??;
+        self.check_live_authority(state.run, spec, call)?;
+        let (confirmation, allowed) =
+            self.settle_approval(state.run, spec, call, approved)?;
+        if confirmation && !allowed {
+            return self.defer_approval(state, spec, call);
+        }
+        let (agent, task, _) = self.current_authority(state.run)?;
+        self.check_archived_history_run(&agent, &task, run, archived)?;
         let body = client
             .load(session)
             .await
@@ -780,6 +792,7 @@ impl Engine {
             return self.defer_approval(state, spec, call);
         }
         let (agent, task, _) = self.current_authority(state.run)?;
+        self.check_archived_history_run(&agent, &task, run, archived)?;
         self.cold_history(
             &agent,
             &task,

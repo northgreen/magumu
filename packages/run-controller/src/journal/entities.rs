@@ -14,7 +14,7 @@ mod store;
 mod tests;
 mod version;
 
-use super::history::HistoryStore;
+use super::{RunMetadata, history::HistoryStore};
 use crate::{Id, Result, Run, Session, Snapshot};
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::BTreeSet, path::Path};
@@ -84,6 +84,10 @@ impl EntityJournal {
     #[allow(dead_code, reason = "cold Run loading awaits runtime consumers")]
     pub(super) fn load_run(&self, id: Id) -> Result<Run> {
         fields::load_run(self.connection(), id)
+    }
+
+    pub(super) fn load_run_metadata(&self, id: Id) -> Result<RunMetadata> {
+        fields::load_run_metadata(self.connection(), id)
     }
 
     /// 在当前 owner 的连接上按会话成员键加载正文。

@@ -1,7 +1,9 @@
 //! append 与恢复共用显式的强类型 Snapshot 字段映射。
 mod nested;
+#[path = "run_payloads.rs"]
+pub(super) mod run_payloads;
 mod runs;
-pub(super) use runs::{load_run, restore_selected_runs};
+pub(super) use runs::{load_run, load_run_metadata, restore_selected_runs};
 pub(super) mod startup;
 use super::{
     io,
@@ -70,6 +72,18 @@ pub(super) fn write_with_message_bases(
     snapshot: &Snapshot,
     message_bases: Option<&BTreeMap<Id, usize>>,
 ) -> Result<()> {
+    write_with_runs(writer, snapshot, message_bases, |writer, _, owner, run| {
+        writer.put("runs", "", owner, &run.id)?;
+        nested::write_run(writer, owner, run)
+    })
+}
+
+fn write_with_runs(
+    writer: &mut Writer<'_>,
+    snapshot: &Snapshot,
+    message_bases: Option<&BTreeMap<Id, usize>>,
+    mut write_run: impl FnMut(&mut Writer<'_>, Id, &str, &crate::Run) -> Result<()>,
+) -> Result<()> {
     macro_rules! field {
         (map, $name:ident) => {
             writer.map(stringify!($name), &snapshot.$name)?;
@@ -101,8 +115,7 @@ pub(super) fn write_with_message_bases(
     }
     for (key, run) in &snapshot.runs {
         let owner = key.to_string();
-        writer.put("runs", "", &owner, &run.id)?;
-        nested::write_run(writer, &owner, run)?;
+        write_run(writer, *key, &owner, run)?;
     }
     writer.index(snapshot)
 }

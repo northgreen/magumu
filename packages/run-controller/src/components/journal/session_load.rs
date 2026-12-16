@@ -1,5 +1,5 @@
 use super::{Storage, bridge, read::execute_with_error};
-use crate::{Error, Id, Result, Session};
+use crate::{Error, Id, Result, Session, journal::RunMetadata};
 use composition_compat::{
     Contract, ExportObject, GuestContext, LocalExecutor, Object,
     component_interface,
@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(crate) const INTERFACE: &str = "app.journal_session_load/v3";
+pub(crate) const INTERFACE: &str = "app.journal_session_load/v4";
 
 struct SessionLoad {
     owner: Arc<Mutex<Storage>>,
@@ -18,9 +18,22 @@ struct SessionLoad {
 #[component_interface(
     namespace = "app",
     name = "journal_session_load",
-    version = 3
+    version = 4
 )]
 impl SessionLoad {
+    /// Read the confirmed owner and task of an exact Run.
+    pub async fn run_metadata(
+        &self,
+        run: Id,
+    ) -> composition_compat::Result<Result<RunMetadata>> {
+        Ok(execute_with_error(
+            self.owner.clone(),
+            || Error::Io("Journal Run 元数据读取失败".into()),
+            move |journal| journal.load_run_metadata(run),
+        )
+        .await)
+    }
+
     /// Resolve the legacy fallback in the persisted root before loading text.
     pub async fn locate_legacy_run(
         &self,
