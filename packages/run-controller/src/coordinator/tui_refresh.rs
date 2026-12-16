@@ -22,11 +22,19 @@ pub(super) fn project(
     // The Actor does not yield; only the detached display copy changes.
     let original = std::mem::take(&mut snapshot.sessions);
     let original_tools = std::mem::take(&mut snapshot.tools);
+    let original_interactions = std::mem::take(&mut snapshot.interactions);
     let mut display = snapshot.clone();
     snapshot.sessions = original;
     snapshot.tools = original_tools;
+    snapshot.interactions = original_interactions;
     display.sessions = sessions;
     display.tools = tools;
+    display.interactions = snapshot
+        .interactions
+        .iter()
+        .filter(|(_, item)| !item.expired && item.answer.is_none())
+        .map(|(&id, item)| (id, item.clone()))
+        .collect();
     display
 }
 
@@ -433,7 +441,55 @@ fn check_message_budget(page: &[Message], mut remaining: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RecoveryState, ToolCall};
+    use crate::{Interaction, InteractionKind, RecoveryState, ToolCall};
+
+    fn approval(id: Id, run: Id) -> Interaction {
+        Interaction {
+            id,
+            agent: 1,
+            task: 2,
+            run,
+            lease: 4,
+            kind: InteractionKind::Approval {
+                tool: "read".into(),
+                arguments: serde_json::json!({"path": "fixture"}),
+            },
+            answer: None,
+            expired: false,
+        }
+    }
+
+    #[test]
+    fn display_keeps_pending_interactions_in_id_order_and_preserves_actor() {
+        let mut answered = approval(11, 3);
+        answered.answer = Some("true".into());
+        let mut expired = approval(13, 3);
+        expired.expired = true;
+        let mut snapshot = Snapshot {
+            interactions: BTreeMap::from([
+                (14, approval(14, 3)),
+                (11, answered),
+                (13, expired),
+                (10, approval(10, 3)),
+            ]),
+            ..Snapshot::default()
+        };
+        let original = serde_json::to_value(&snapshot.interactions).unwrap();
+
+        let display = project(&mut snapshot, &BTreeMap::new());
+
+        assert!(display.interactions.keys().copied().eq([10, 14]));
+        for id in [10, 14] {
+            assert_eq!(
+                serde_json::to_value(&display.interactions[&id]).unwrap(),
+                original[id.to_string().as_str()],
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(&snapshot.interactions).unwrap(),
+            original,
+        );
+    }
 
     #[tokio::test]
     async fn refresh_skips_large_confirmed_tool_and_keeps_exact_f5_record() {
@@ -565,6 +621,19 @@ mod tests {
                         .content
                         .is_empty()
                 );
+
+                for (answer, expired) in
+                    [(Some("true".into()), false), (None, true)]
+                {
+                    let mut interaction = approval(42, archived.run);
+                    interaction.answer = answer;
+                    interaction.expired = expired;
+                    snapshot.interactions.insert(interaction.id, interaction);
+                    let display = project(snapshot, &head);
+                    assert!(!display.interactions.contains_key(&42));
+                    assert_eq!(display.tools, snapshot.tools);
+                    snapshot.interactions.remove(&42).unwrap();
+                }
 
                 let grant = engine
                     .history_read_grant(&HistoryReadCheck {
