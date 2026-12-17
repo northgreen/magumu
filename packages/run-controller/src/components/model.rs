@@ -260,7 +260,17 @@ pub(crate) fn observer_contract() -> Contract {
     ModelObserver::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
-    Error::Protocol(format!("组件调用失败：{error}"))
+    match error {
+        composition_compat::Error::PayloadTooLarge => {
+            Error::Compute(crate::ComputeError::PayloadTooLarge)
+        }
+        composition_compat::Error::Core(
+            composition_core::Error::ActivationFailed(ref detail),
+        ) if detail == "PayloadTooLarge" => {
+            Error::Compute(crate::ComputeError::PayloadTooLarge)
+        }
+        error => Error::Protocol(format!("组件调用失败：{error}")),
+    }
 }
 fn foreign(error: Error) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())

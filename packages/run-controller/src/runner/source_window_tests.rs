@@ -675,11 +675,10 @@ async fn confirmed_summary_slots_preserve_originals_and_reject_stale_grants() {
                 panic!("expected only the covered assistant slot")
             };
             assert_eq!(slot.entry().ordinal, 0);
-            slot.check_body(&originals[0]).unwrap();
-            assert!(matches!(
-                slot.check_body(&originals[1]),
-                Err(Error::Recovery(RecoveryError::SourceChanged))
-            ));
+            assert_eq!(
+                slot.entry().reference.digest,
+                magumu_context::digest(&originals[..1]),
+            );
             let agent = engine.snapshot.runs[&3].agent;
             let grant = engine
                 .history_read_grant(&HistoryReadCheck {

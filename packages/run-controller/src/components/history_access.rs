@@ -16,6 +16,18 @@ struct Access {
     client: ActorClient,
 }
 impl Backend for Access {
+    fn check_range(
+        &self,
+        grant: HistoryReadGrant,
+        start: usize,
+        count: usize,
+    ) -> LocalFuture<Result<Vec<SourceEntry>>> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            client.raw_history_read_range(grant, start, count).await
+        })
+    }
+
     fn check(
         &self,
         request: HistoryReadCheck,

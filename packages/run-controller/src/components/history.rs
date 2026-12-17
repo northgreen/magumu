@@ -2,10 +2,12 @@
 use super::journal::{Storage, execute_read};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object};
 use magumu_session_api::LocalFuture;
+use magumu_session_api::SourceEntry;
 use magumu_session_api::components::history::{
     HistoryService as ContractService, HistoryServiceBackend,
 };
 use magumu_session_api::history::*;
+use magumu_session_api::source_work::OwnedSourceSegment;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +31,23 @@ pub(super) fn export(
 }
 
 impl HistoryServiceBackend for HistoryService {
+    fn read_messages(
+        &self,
+        view: FrozenView,
+        sources: Vec<SourceEntry>,
+        max_bytes: usize,
+    ) -> LocalFuture<
+        composition_compat::Result<HistoryResult<OwnedSourceSegment>>,
+    > {
+        let owner = self.owner.clone();
+        Box::pin(async move {
+            Ok(execute_read(owner, move |journal| {
+                journal.history()?.read_messages(&view, sources, max_bytes)
+            })
+            .await)
+        })
+    }
+
     fn window(
         &self,
         view: FrozenView,

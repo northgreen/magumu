@@ -1051,3 +1051,82 @@ fn message_size_backfills_version_two_and_rejects_invalid_tail() {
         Err(HistoryError::StorageCorrupt)
     );
 }
+
+#[test]
+fn frozen_bulk_read_bounds_pages_and_rejects_gaps_and_tombstones() {
+    use magumu_session_api::SourceEntry;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut history = store(&directory.path().join("bulk.sqlite"));
+    let message = Message::text("user", "原始正文🦀".repeat(20));
+    let size = serde_json::to_vec(&message).unwrap().len();
+    let mut sources = Vec::new();
+    let mut views = Vec::new();
+    for ordinal in 0..3 {
+        let mut reference = source(ordinal + 1);
+        reference.digest =
+            magumu_context::digest(std::slice::from_ref(&message));
+        let receipt = history
+            .append(
+                &format!("bulk-{ordinal}"),
+                &reference,
+                ordinal,
+                1,
+                &message,
+            )
+            .unwrap();
+        views.push(history.freeze(&receipt).unwrap());
+        sources.push(SourceEntry {
+            reference,
+            ordinal: ordinal as usize,
+        });
+    }
+    let frozen = &views[1];
+    let read = |history: &HistoryStore, view, sources, bytes| {
+        history.read_messages(view, sources, bytes)
+    };
+    let page = read(&history, frozen, sources[..2].to_vec(), size * 2).unwrap();
+    assert_eq!(page.start, 0);
+    assert_eq!(page.sources, sources[..2]);
+    assert_eq!(page.messages, vec![message.clone(), message]);
+    let short =
+        read(&history, frozen, sources[..2].to_vec(), size * 2 - 1).unwrap();
+    assert_eq!(short.sources, sources[..1]);
+    assert!(matches!(
+        read(&history, frozen, sources[..2].to_vec(), size - 1),
+        Err(HistoryError::BudgetExceeded)
+    ));
+    assert!(matches!(
+        read(&history, frozen, sources.clone(), size * 3),
+        Err(HistoryError::MissingSource)
+    ));
+    assert!(matches!(
+        read(
+            &history,
+            &views[2],
+            vec![sources[0].clone(), sources[2].clone()],
+            size * 3
+        ),
+        Err(HistoryError::InvalidCursor)
+    ));
+    let mut forged = sources[0].clone();
+    forged.reference.digest ^= 1;
+    assert!(matches!(
+        read(&history, frozen, vec![forged], size),
+        Err(HistoryError::InvalidCursor)
+    ));
+    let receipt = history
+        .tombstone("bulk-delete", &sources[1].reference, 1)
+        .unwrap();
+    let deleted = history.freeze(&receipt).unwrap();
+    assert!(matches!(
+        read(&history, &deleted, sources[..2].to_vec(), size * 2),
+        Err(HistoryError::SourceDeleted)
+    ));
+    assert_eq!(
+        read(&history, frozen, sources[..2].to_vec(), size * 2)
+            .unwrap()
+            .sources,
+        sources[..2]
+    );
+}

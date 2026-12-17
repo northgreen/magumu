@@ -10,7 +10,11 @@ use crate::{
     SummaryEvent, TokenInput, compress_frozen,
 };
 use proptest::prelude::*;
-use std::{cell::RefCell, ops::Range, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    time::Duration,
+};
 use tokio::sync::mpsc;
 
 const LENGTH: &str = "length：达到输出长度上限";
@@ -44,6 +48,7 @@ struct Probe {
     reads: Reads,
     failures: Vec<Option<Error>>,
     requests: RefCell<Vec<Request>>,
+    estimates: Cell<usize>,
 }
 
 impl Probe {
@@ -52,6 +57,7 @@ impl Probe {
             reads: reads.clone(),
             failures,
             requests: RefCell::default(),
+            estimates: Cell::default(),
         })
     }
 }
@@ -62,6 +68,7 @@ impl ContextModel for Probe {
             panic!("冻结摘要只计数完整请求");
         };
         assert!(tools.is_empty());
+        self.estimates.set(self.estimates.get() + 1);
         let count = messages.iter().map(|message| message.content.len()).sum();
         Box::pin(async move { Ok(count) })
     }
@@ -211,6 +218,31 @@ proptest! {
         assert_eq!(accepted, expected);
         assert!(accepted.contains("[derived interrupted result] tool"));
     }
+}
+
+#[test]
+fn frozen_summary_estimates_the_complete_byte_bounded_candidate_once() {
+    let range = 0..64;
+    let reads = Reads::default();
+    let source = Source {
+        read: |start| group(start, vec![Message::text("assistant", "text")]),
+        reads: reads.clone(),
+    };
+    let model = Probe::new(&reads, vec![]);
+    let builder = builder();
+    let mut config = input(&builder, range.clone());
+    config.limits.input_bytes = 64 * 1024;
+    local(compress_frozen(
+        config,
+        &source,
+        model.clone(),
+        CancellationToken::new(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(reads.borrow().len(), range.len());
+    assert_eq!(model.requests.borrow().len(), 1);
+    assert_eq!(model.estimates.get(), 1);
 }
 
 #[test]

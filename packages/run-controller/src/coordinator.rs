@@ -31,6 +31,12 @@ pub(crate) enum Input {
             Result<magumu_session_api::history_access::HistoryReadGrant>,
         >,
     },
+    HistoryReadRange {
+        grant: magumu_session_api::history_access::HistoryReadGrant,
+        start: usize,
+        count: usize,
+        reply: oneshot::Sender<Result<Vec<SourceEntry>>>,
+    },
     HistoryPresentations {
         request: magumu_session_api::history_access::HistoryReadCheck,
         reply: oneshot::Sender<
@@ -1982,6 +1988,14 @@ async fn dispatch_input(
         Input::AcpDurableBarrier(reply) => engine.confirm(reply, Ok(())),
         Input::HistoryRead { request, reply } => {
             let _ = reply.send(engine.history_read_grant(&request));
+        }
+        Input::HistoryReadRange {
+            grant,
+            start,
+            count,
+            reply,
+        } => {
+            let _ = reply.send(engine.history_read_range(grant, start, count));
         }
         Input::HistoryPresentations { request, reply } => {
             let _ = reply.send(engine.history_presentations(&request));

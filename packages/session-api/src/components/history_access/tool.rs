@@ -201,6 +201,15 @@ mod tests {
     }
 
     impl super::super::Backend for RevokeAfterLookup {
+        fn check_range(
+            &self,
+            _: HistoryReadGrant,
+            _: usize,
+            _: usize,
+        ) -> LocalFuture<Result<Vec<SourceEntry>>> {
+            unreachable!("tool lookup checks exact sources")
+        }
+
         fn check(
             &self,
             request: HistoryReadCheck,

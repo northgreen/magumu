@@ -1,6 +1,7 @@
 //! 历史消费者先取得实时读取凭据，每个正文页交付前再次核验。
 use crate::history::*;
 use crate::history_access::{HistoryReadCheck, HistoryReadGrant};
+use crate::source_work::OwnedSourceSegment;
 use crate::{Application, Error, LocalFuture, Result, SourceEntry};
 use composition_compat::component_interface;
 use std::rc::Rc;
@@ -9,10 +10,18 @@ pub mod presentation;
 pub mod tool;
 
 /// 可信宿主读取历史的实时核验接口。
-pub const INTERFACE: &str = "agent.history_access/v1";
+pub const INTERFACE: &str = "agent.history_access/v2";
 
 /// 原单写者提供的实时来源核验能力。
 pub trait Backend {
+    /// Authorize a contiguous range and return its exact live source entries.
+    fn check_range(
+        &self,
+        grant: HistoryReadGrant,
+        start: usize,
+        count: usize,
+    ) -> LocalFuture<Result<Vec<SourceEntry>>>;
+
     /// 验证当前会话、修订及来源可见性。
     fn check(
         &self,
@@ -34,9 +43,19 @@ impl Service {
 #[component_interface(
     namespace = "agent",
     name = "history_access",
-    version = 1
+    version = 2
 )]
 impl Service {
+    /// Resolve and authorize each live source in the given ordinal range.
+    pub async fn check_range(
+        &self,
+        grant: HistoryReadGrant,
+        start: usize,
+        count: usize,
+    ) -> composition_compat::Result<Result<Vec<SourceEntry>>> {
+        Ok(self.backend.check_range(grant, start, count).await)
+    }
+
     /// 校验结果保持明确的业务错误。
     pub async fn check(
         &self,
@@ -70,6 +89,51 @@ pub struct Client {
     storage: super::history::Client,
 }
 impl Client {
+    /// Resolve live sources, read a frozen prefix, and reauthorize delivery.
+    pub async fn read_messages(
+        &self,
+        view: &ReadView,
+        start: usize,
+        budget: PageBudget,
+    ) -> Result<HistoryResult<OwnedSourceSegment>> {
+        if !view.matches_grant() {
+            return Ok(Err(HistoryError::InvalidCursor));
+        }
+        if budget.items == 0
+            || budget.items > MAX_MESSAGE_BATCH_ITEMS
+            || budget.bytes == 0
+            || budget.bytes > MAX_MESSAGE_BATCH_BYTES
+            || start.checked_add(budget.items).is_none()
+        {
+            return Ok(Err(HistoryError::InvalidBudget));
+        }
+        let grant = view.grant.clone();
+        let sources = self
+            .query(move |client| async move {
+                client.check_range(grant, start, budget.items).await
+            })
+            .await?;
+        let result = self
+            .storage
+            .read_messages(view.history.clone(), sources.clone(), budget.bytes)
+            .await;
+        let delivered = match &result {
+            Ok(Ok(page)) => {
+                if page.start != start
+                    || page.messages.len() != page.sources.len()
+                    || page.sources.is_empty()
+                    || !sources.starts_with(&page.sources)
+                {
+                    return Ok(Err(HistoryError::InvalidCursor));
+                }
+                page.sources.clone()
+            }
+            _ => sources,
+        };
+        self.recheck(&view.grant, delivered).await?;
+        result
+    }
+
     /// 绑定已装配的原应用。
     pub fn new(application: Application) -> Self {
         Self {
@@ -236,6 +300,16 @@ impl Client {
         &self,
         request: HistoryReadCheck,
     ) -> Result<HistoryReadGrant> {
+        self.query(move |client| async move { client.check(request).await })
+            .await
+    }
+
+    async fn query<T, F, Fut>(&self, operation: F) -> Result<T>
+    where
+        F: FnOnce(ServiceClient) -> Fut,
+        Fut:
+            std::future::Future<Output = composition_compat::Result<Result<T>>>,
+    {
         let scope = self
             .application
             .scope("history.authorized.read", vec![INTERFACE.into()])
@@ -244,7 +318,7 @@ impl Client {
         let result = async {
             let context = scope.context();
             let object = context.require_object(INTERFACE).await?;
-            ServiceClient::new(object, context)?.check(request).await
+            operation(ServiceClient::new(object, context)?).await
         }
         .await
         .map_err(bridge);

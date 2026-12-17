@@ -23,7 +23,7 @@ magumu --journal /path/to/journal.jsonl
 ** 读取目录和正文
 
 可信宿主通过原 Application 的 core 作用域调用只读
-=agent.history_storage/v4=。一个典型读取流程如下：
+=agent.history_storage/v5=。一个典型读取流程如下：
 
 1. 调用 =latest(HistoryScope)=，取得当前已确认水位的 =FrozenView=。
 2. 使用该视图调用 =directory=，按 =ordinal= 顺序取得来源目录页。
@@ -40,11 +40,17 @@ magumu --journal /path/to/journal.jsonl
 | =read_content_before= | =FrozenView=、消息身份、可选排他分块编号、=PageBudget= | =ContentPage= |
 | =version= | =FrozenView=、消息身份 | =u64= 实体版本 |
 | =message_size= | =FrozenView=、消息身份 | =u64= 完整消息 JSON 的字节数 |
+| =read_messages= | =FrozenView=、连续来源、字节额度 | 带绝对序号的完整消息批 |
 
 各方法返回 =Result<值, HistoryError>=，外层沿用组件调用结果。此只读导出与
 Journal 写入共享唯一 owner 和 SQLite 连接，后台任务执行实际 I/O。
-存储接口供可信宿主使用。对话窗口经 =agent.history_access/v1= 核对当前
-会话、策略修订和来源可见性。正文读取前后均核对，缓存页交付时也重新核对。
+存储接口供可信宿主使用。=agent.history_access/v2= 核对当前会话、策略修订和
+来源可见性。正文读取与缓存页交付沿用实时核验。冷投影按绝对序号请求连续消息，
+每批最多 128 条及 4 MiB 编码正文。Actor 先核验所请求的范围，Journal 再按固定
+水位逐条核对来源身份与指纹，交付前复核实际返回的来源。字节额度只够一部分时，
+返回完整前缀，调用方从下一个绝对序号继续。首条消息单独超额时返回容量错误。
+冷摘要按连续的闭合组交付正文。普通独立消息组成最多 128 组、1 MiB 的紧凑页，
+整页在交付前核验全部来源。工具组先核验回执、闭合证据及整组预算，再读正文。
 在对话中选择历史工具卡并按 =F5=，界面通过 =agent.history_tool_lookup/v1=
 查询该结果对应的原始执行记录。查询同时核对结果来源和声明工具调用的来源，
 保留原工具代次、实际参数、结果及类型化错误。显示前沿用同一会话授权，

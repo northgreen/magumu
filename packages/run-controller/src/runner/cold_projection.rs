@@ -1,18 +1,20 @@
 //! Measure the initial cold projection in the selected model's Run scope.
-use super::super::frozen_summary_source::HistorySummarySource;
 use crate::model_bridge::paged_count::{
-    MAX_PAGE_BYTES, PagedCountOutcome, publish_source,
+    MAX_PAGE_BYTES, MAX_PAGED_COUNT_MESSAGES, PagedCountOutcome, publish_source,
 };
 use crate::{
     Application, ComputeError, Error, Message, RecoveryError, RecoveryState,
-    Result, Session, SourceEntry,
+    Result, Session,
 };
 use composition_compat::portable::CallContext;
 use magumu_context::window::SourceSegment;
 use magumu_context::{FrozenProjectionScan, ProjectionDegradation};
 use magumu_session_api::components::history_access::{Client, ReadView};
-use magumu_session_api::history::HistoryError;
-use magumu_session_api::source_work::OwnedSourceCover;
+use magumu_session_api::history::{
+    HistoryError, MAX_MESSAGE_BATCH_BYTES, MAX_MESSAGE_BATCH_ITEMS, PageBudget,
+};
+use magumu_session_api::source_work::{OwnedSourceCover, OwnedSourceSegment};
+use std::collections::VecDeque;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -169,8 +171,6 @@ impl Probe<'_> {
         let client = Client::new(self.application.clone());
         let view = client.latest(self.agent).await?.map_err(history_error)?;
         self.check_view(&view)?;
-        let source =
-            HistorySummarySource::new(client.clone(), view.clone(), None);
         let recovery = RecoveryState {
             project: crate::ProjectIdentity {
                 id: cover.project.clone(),
@@ -179,8 +179,8 @@ impl Probe<'_> {
             materialization_epoch: cover.epoch,
             ..RecoveryState::default()
         };
-        let max_bytes =
-            MAX_PAGE_BYTES.min(self.application.compute().max_payload_bytes());
+        let max_bytes = MAX_MESSAGE_BATCH_BYTES
+            .min(self.application.compute().max_payload_bytes());
         let mut scan = FrozenProjectionScan::new(
             cover.session,
             &recovery,
@@ -188,10 +188,11 @@ impl Probe<'_> {
             cover.end,
             tools,
         )?;
-        for ordinal in 0..cover.end {
-            let (entry, message) =
-                self.read(&source, ordinal, max_bytes).await?;
-            scan.push_page(segment(ordinal, &entry, &message))?;
+        let mut ordinal = 0;
+        while ordinal < cover.end {
+            let page = self.read(&client, &view, ordinal, max_bytes).await?;
+            scan.push_page(segment(&page))?;
+            ordinal += page.messages.len();
         }
         let plan = scan.finish()?;
         let scanned = plan.source();
@@ -207,44 +208,55 @@ impl Probe<'_> {
             return Ok(false);
         }
         let mut pass = Some(plan.pass(ProjectionDegradation::default()));
-        let mut ordinal = 0;
-        let mut pending = std::collections::VecDeque::new();
+        ordinal = 0;
+        let mut pending = VecDeque::new();
+        let mut sources = Vec::new();
+        let mut call_owner = None;
         while let Some(reply) = next_pull(pulls, completion).await {
             *current = Some(reply);
             self.check_cancel()?;
-            if pending.is_empty() {
+            while pending.is_empty() {
+                sources.clear();
+                sources.extend(call_owner.iter().cloned());
                 let projected = if ordinal < cover.end {
-                    let (entry, message) =
-                        self.read(&source, ordinal, max_bytes).await?;
-                    let projected = pass
-                        .as_mut()
-                        .unwrap()
-                        .push_page(segment(ordinal, &entry, &message))?;
-                    ordinal += 1;
+                    let page =
+                        self.read(&client, &view, ordinal, max_bytes).await?;
+                    let projected =
+                        pass.as_mut().unwrap().push_page(segment(&page))?;
+                    ordinal += page.messages.len();
+                    for (source, message) in
+                        page.sources.iter().zip(&page.messages)
+                    {
+                        if message.role != "tool" {
+                            call_owner = (!message.calls.is_empty())
+                                .then(|| source.clone());
+                        }
+                    }
+                    sources.extend(page.sources);
                     projected
                 } else if let Some(pass) = pass.take() {
                     pass.finish()?
                 } else {
-                    Vec::new()
+                    break;
                 };
-                pending
-                    .extend(projected.into_iter().map(|entry| entry.message));
+                pending.extend(projected.into_iter().map(|entry| {
+                    let mut message = entry.message;
+                    if let Some(domain) = self.prepared.replay_domain.as_deref() {
+                        crate::model_selection::failover::discard_foreign_replay(
+                            std::slice::from_mut(&mut message), domain,
+                        );
+                    }
+                    message
+                }));
             }
-            let Some(mut message) = pending.pop_front() else {
-                client.recheck(&view.grant, Vec::new()).await?;
-                self.check_cancel()?;
+            // A buffered batch can outlive visibility of any of its sources.
+            // Derived receipts can also depend on the preceding page's owner.
+            client.recheck(&view.grant, sources.clone()).await?;
+            self.check_cancel()?;
+            if pending.is_empty() {
                 return Ok(deliver(current, None));
-            };
-            // A pull may consume a derived receipt from a previous pull.
-            // Recheck the entire grant before handing it to the counter.
-            client.recheck(&view.grant, Vec::new()).await?;
-            if let Some(domain) = self.prepared.replay_domain.as_deref() {
-                crate::model_selection::failover::discard_foreign_replay(
-                    std::slice::from_mut(&mut message),
-                    domain,
-                );
             }
-            if !deliver(current, Some(vec![message])) {
+            if !deliver(current, Some(count_page(&mut pending)?)) {
                 return Ok(false);
             }
         }
@@ -253,19 +265,25 @@ impl Probe<'_> {
 
     async fn read(
         &self,
-        source: &HistorySummarySource,
+        client: &Client,
+        view: &ReadView,
         ordinal: usize,
         max_bytes: usize,
-    ) -> Result<(SourceEntry, Message)> {
-        source
-            .projection_message(ordinal, max_bytes, self.cancel)
-            .await
-            .map_err(|error| match error {
-                magumu_context::Failure::SummaryLimit { .. } => {
-                    payload_too_large()
-                }
-                error => Error::from(error),
-            })
+    ) -> Result<OwnedSourceSegment> {
+        self.check_cancel()?;
+        let result = client
+            .read_messages(
+                view,
+                ordinal,
+                PageBudget {
+                    items: (self.cover.end - ordinal)
+                        .min(MAX_MESSAGE_BATCH_ITEMS),
+                    bytes: max_bytes,
+                },
+            )
+            .await;
+        self.check_cancel()?;
+        result?.map_err(history_error)
     }
 
     fn check_view(&self, view: &ReadView) -> Result<()> {
@@ -306,16 +324,30 @@ fn deliver(current: &mut Option<Pull>, page: Option<Vec<Message>>) -> bool {
         .is_some_and(|reply| reply.send(Ok(page)).is_ok())
 }
 
-fn segment<'a>(
-    ordinal: usize,
-    entry: &'a SourceEntry,
-    message: &'a Message,
-) -> SourceSegment<'a> {
+fn segment(page: &OwnedSourceSegment) -> SourceSegment<'_> {
     SourceSegment {
-        start: ordinal,
-        sources: std::slice::from_ref(entry),
-        messages: std::slice::from_ref(message),
+        start: page.start,
+        sources: &page.sources,
+        messages: &page.messages,
     }
+}
+
+fn count_page(pending: &mut VecDeque<Message>) -> Result<Vec<Message>> {
+    let mut bytes = std::mem::size_of::<Vec<Message>>();
+    let mut count = 0;
+    for message in pending.iter().take(MAX_PAGED_COUNT_MESSAGES) {
+        bytes = bytes.saturating_add(crate::compute_payload::capacity(message));
+        if bytes > MAX_PAGE_BYTES {
+            break;
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return Err(payload_too_large());
+    }
+    let mut page = Vec::with_capacity(count);
+    page.extend(pending.drain(..count));
+    Ok(page)
 }
 
 pub(in crate::runner) fn payload_too_large() -> Error {

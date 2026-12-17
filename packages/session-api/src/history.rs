@@ -137,7 +137,14 @@ pub struct MetadataWindow {
 
 /// 原文展示的小型头；参数、正文和附件仍由原文分页能力提供。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue,
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    PortableValue,
 )]
 #[component_value(name = "agent.history_presentation", version = 1)]
 pub struct HistoryPresentation {
@@ -288,3 +295,8 @@ impl std::error::Error for HistoryError {}
 
 /// 历史存储操作结果。
 pub type HistoryResult<T> = Result<T, HistoryError>;
+
+/// Maximum number of source entries in a frozen message batch.
+pub const MAX_MESSAGE_BATCH_ITEMS: usize = 128;
+/// Maximum serialized message bytes in a frozen message batch.
+pub const MAX_MESSAGE_BATCH_BYTES: usize = 4 * 1024 * 1024;

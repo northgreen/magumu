@@ -15,6 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 from http.server import BaseHTTPRequestHandler
+from itertools import groupby
 from typing import cast
 from uuid import uuid4
 
@@ -35,6 +36,8 @@ MODEL = "local/test"
 class HistoryFixture(Fixture):
     def __init__(self, destination):
         super().__init__(destination)
+        self.journal = None
+        self.summary_required = False
         fixture = self
         handler_class = cast(
             type[BaseHTTPRequestHandler], self.server.RequestHandlerClass
@@ -46,6 +49,55 @@ class HistoryFixture(Fixture):
                 super().send_error(code, message, explain)
 
         self.server.RequestHandlerClass = Handler
+
+    def config(self):
+        config = super().config()
+        config["summary"] = {"model": "local/summary"}
+        config["providers"][0]["models"].append(
+            dict(name="summary", model="summary", context_length=262144)
+        )
+        return config
+
+    def respond(self, handler, body):
+        if body.get("model") != "summary":
+            if self.summary_required:
+                self.check_persisted_summary()
+            return super().respond(handler, body)
+        self.event(phase="summary_request")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        self.emit(handler, {"content": "Archived synthetic assistant history."})
+        handler.wfile.write(b"data: [DONE]\n\n")
+        handler.wfile.flush()
+        self.event(phase="summary_done")
+
+    def check_persisted_summary(self):
+        database = self.journal.with_suffix(".sqlite")
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            summaries = db.execute(
+                "SELECT owner, k, body FROM entity_chunks "
+                "WHERE namespace='session.summaries' ORDER BY owner, k, ordinal"
+            )
+            for _, chunks in groupby(summaries, key=lambda row: row[:2]):
+                summary = json.loads(b"".join(row[2] for row in chunks))
+                # Automatic compression retains the latest four messages.
+                oldest_retained = COLD_MESSAGES + 3 - 4
+                if (
+                    summary["active"]
+                    and summary["start"] == 0
+                    and summary["end"] == oldest_retained
+                ):
+                    self.event(phase="summary_durable", coverage=summary["end"])
+                    return
+        self.event(phase="summary_missing_at_foreground")
+
+    def request_phases_since(self, offset):
+        with self.lock:
+            return [
+                (event["phase"], event.get("status"), event.get("token"))
+                for event in self.events[offset:]
+            ]
 
     def requests_since(self, offset, process):
         with self.lock:
@@ -73,9 +125,11 @@ class HistoryFixture(Fixture):
 class HistoryCapture(Capture):
     """Stage input before Capture's launch clock without a child wrapper."""
 
-    def __init__(self, binary, root, config, seed=None):
+    def __init__(self, binary, root, config, seed=None, *, debug=False):
         self.seed = seed
-        super().__init__(binary, root, config, observe_metrics=False)
+        super().__init__(
+            binary, root, config, debug=debug, perf=debug, observe_metrics=False
+        )
 
     def set_size(self, columns, rows):
         super().set_size(columns, rows)
@@ -110,11 +164,28 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def source_digest(message_json):
+def fingerprint(parts):
     digest = 0xCBF29CE484222325
-    for byte in ("[" + message_json + "]").encode("utf-8"):
-        digest = ((digest ^ byte) * 0x100000001B3) & ((1 << 64) - 1)
+    for part in parts:
+        for byte in part.encode("utf-8"):
+            digest = ((digest ^ byte) * 0x100000001B3) & ((1 << 64) - 1)
     return digest
+
+
+def source_digest(message_json):
+    return fingerprint(("[", message_json, "]"))
+
+
+def summary_digest(message_json):
+    def parts():
+        yield "["
+        yield message_json
+        for _ in range(COLD_MESSAGES - 1):
+            yield ","
+            yield message_json
+        yield "]"
+
+    return fingerprint(parts())
 
 
 def cold_session(active, owner):
@@ -139,8 +210,10 @@ def cold_session(active, owner):
     return session
 
 
-def write_legacy_seed(path, snapshot, owner, size_mib, referenced=False):
+def write_legacy_seed(path, snapshot, owner, size_mib, args):
     """Stream synthetic bodies into the production SQLite importer."""
+    referenced = args.referenced
+    summarized = args.summarized
     active = next(iter(snapshot["sessions"].values()))
     session = deepcopy(active) if referenced else cold_session(active, owner)
     recovery = session["recovery"]
@@ -177,7 +250,19 @@ def write_legacy_seed(path, snapshot, owner, size_mib, referenced=False):
     reference = dict(project=project, session=owner, part="Message", call=None)
     content = "cold " * (size_mib * MIB // COLD_MESSAGES // 5)
     content = content.ljust(size_mib * MIB // COLD_MESSAGES, "x")
-    message = encode(dict(role="user", content=content, calls=[], call_id=None))
+    role = "assistant" if summarized or args.compressible else "user"
+    message = encode(dict(role=role, content=content, calls=[], call_id=None))
+    if summarized:
+        session["summaries"] = [
+            dict(
+                start=0,
+                end=COLD_MESSAGES,
+                source_digest=summary_digest(message),
+                text="Archived assistant notes for the history acceptance probe.",
+                generator=MODEL,
+                active=True,
+            )
+        ]
     reference["digest"] = source_digest(message)
     recovery["sources"] = [
         dict(reference={**reference, "message": i + 1}, ordinal=i)
@@ -264,6 +349,7 @@ def verify_source_fingerprints(database, expected):
 
 
 def generate_after_restore(terminal, fixture, offset, label, prompt):
+    fixture.journal = terminal.journal
     wait_for_tail(terminal)
     reply = "DONE_" + prompt
     if reply in terminal.visible() or fixture.requests_since(offset, label):
@@ -277,22 +363,31 @@ def generate_after_restore(terminal, fixture, offset, label, prompt):
         accepted = fixture.requests_since(offset, label)
         if accepted and accepted != [prompt]:
             raise RuntimeError(f"{label}: unexpected accepted requests {accepted!r}")
+        screen = terminal.visible()
+        if "执行未完成" in screen and "FAILED" in screen:
+            phases = fixture.request_phases_since(offset)
+            raise RuntimeError(f"{label}: restored turn failed, phases={phases!r}")
         return (
             accepted == [prompt]
             and fixture.has(prompt, "done")
-            and reply in terminal.visible()
+            and reply in screen
             and terminal.editor_ready()
         )
 
-    end = terminal.until(finished, f"{label}: fresh loopback reply {reply}", 120)
+    try:
+        end = terminal.until(finished, f"{label}: fresh loopback reply {reply}", 120)
+    except TimeoutError as error:
+        phases = fixture.request_phases_since(offset)
+        raise TimeoutError(f"{error}, loopback phases={phases!r}") from error
     return dict(prompt=prompt, reply=reply, reply_visible_ms=(end - start) / 1e6)
 
 
-def generation_sample(binary, fixture, root, config, database, size_mib):
+def generation_sample(binary, fixture, root, config, database, size_mib, args):
     label = f"{size_mib} MiB generate-after-restore"
     prompt = f"PERF_idle_restore_{size_mib}_{uuid4().hex}"
     expected = source_fingerprints(database)
     print(f"Waiting for {label} loopback reply…", file=sys.stderr, flush=True)
+    fixture.summary_required = args.compressible
     with fixture.expect_requests(label, prompt) as offset:
         datum = run_sample(
             binary,
@@ -303,10 +398,22 @@ def generation_sample(binary, fixture, root, config, database, size_mib):
                 terminal, fixture, offset, label, prompt
             ),
             after_exit=lambda journal: verify_source_fingerprints(journal, expected),
+            debug=True,
         )
+    fixture.summary_required = False
+    phases = fixture.request_phases_since(offset)
+    summary_requests = sum(phase == "summary_request" for phase, _, _ in phases)
+    summary_done = sum(phase == "summary_done" for phase, _, _ in phases)
+    if args.compressible and (not summary_requests or summary_done != summary_requests):
+        raise RuntimeError(f"{label}: incomplete summary stream: {phases!r}")
+    if args.compressible and ("summary_durable", None, None) not in phases:
+        raise RuntimeError(f"{label}: foreground request preceded durable summary")
+    if args.summarized and summary_requests:
+        raise RuntimeError(f"{label}: covered history was summarized again")
     emit(
         event="generation",
         size_mib=size_mib,
+        summary_requests=summary_requests,
         accepted_requests=1,
         clean_process_exit=True,
         **datum,
@@ -394,11 +501,12 @@ def archive_evidence(database, project, owner, expected_bytes, sources, tail):
     )
 
 
-def prepare_database(binary, config, root, scenario, snapshot, size_mib, referenced):
+def prepare_database(binary, config, root, scenario, snapshot, size_mib, args):
+    referenced = args.referenced
     active = next(iter(snapshot["sessions"].values()))
     owner = active["id"] if referenced else snapshot["next_id"] + 1
     source = scenario / "history.jsonl"
-    project, sources = write_legacy_seed(source, snapshot, owner, size_mib, referenced)
+    project, sources = write_legacy_seed(source, snapshot, owner, size_mib, args)
     try:
         terminal = HistoryCapture(binary, root, config, seed=source)
         try:
@@ -466,13 +574,28 @@ def emit(**data):
     print(encode(data), flush=True)
 
 
-def run_sample(binary, root, config, database, operation, *, after_exit=None):
-    terminal = HistoryCapture(binary, root, config, seed=database)
+def run_sample(
+    binary, root, config, database, operation, *, after_exit=None, debug=False
+):
+    terminal = HistoryCapture(binary, root, config, seed=database, debug=debug)
     try:
         try:
             datum = operation(terminal)
         except Exception:
             print(terminal.visible(), file=sys.stderr)
+            if debug and terminal.log.exists():
+                events = (
+                    "checkpoint_timing",
+                    "checkpoint_gate",
+                    "model_request_prepared",
+                    "context_full_rebuild_input",
+                )
+                lines = (
+                    line
+                    for line in terminal.log.read_text().splitlines()
+                    if any(event in line for event in events)
+                )
+                print("\n".join(list(lines)[-40:]), file=sys.stderr)
             raise
         finally:
             require_clean_exit(terminal.finish())
@@ -501,7 +624,7 @@ def measure_size(args, fixture, root, scenario, snapshot, size_mib):
     config = fixture.config()
     with fixture.expect_requests(f"{size_mib} MiB seed import"):
         database, archive = prepare_database(
-            args.binary, config, root, scenario, snapshot, size_mib, args.referenced
+            args.binary, config, root, scenario, snapshot, size_mib, args
         )
     emit(event="archive", size_mib=size_mib, **archive)
     warmups, runs, echoes = (0, 1, 5) if args.quick else (2, 8, 30)
@@ -544,7 +667,7 @@ def measure_size(args, fixture, root, scenario, snapshot, size_mib):
         bounded_runtime="unverified",
     )
     if args.generate_after_restore:
-        generation_sample(args.binary, fixture, root, config, database, size_mib)
+        generation_sample(args.binary, fixture, root, config, database, size_mib, args)
     return p95 <= 50
 
 
@@ -571,7 +694,21 @@ def main():
         action="store_true",
         help="check a fresh loopback reply in a separate launch at each selected size",
     )
+    parser.add_argument(
+        "--summarized",
+        action="store_true",
+        help="cover the live session's synthetic assistant history with a summary",
+    )
+    parser.add_argument(
+        "--compressible",
+        action="store_true",
+        help="seed uncovered assistant history for automatic compression",
+    )
     args = parser.parse_args()
+    if args.compressible and (not args.referenced or args.summarized):
+        parser.error("--compressible requires --referenced without --summarized")
+    if args.summarized and not args.referenced:
+        parser.error("--summarized requires --referenced")
     if not sys.platform.startswith("linux"):
         parser.error("Linux /proc is required")
     if not (args.binary.parent / "release-manifest.json").is_file():
@@ -585,6 +722,7 @@ def main():
         sizes_mib=args.sizes,
         quick=args.quick,
         **({"history_mode": "referenced"} if args.referenced else {}),
+        **({"summarized": True} if args.summarized else {}),
         **({"generate_after_restore": True} if args.generate_after_restore else {}),
         viewport=[120, 35],
         cpu_affinity=sorted(os.sched_getaffinity(0)),

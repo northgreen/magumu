@@ -1,11 +1,12 @@
 //! 可信宿主的只读历史合同；页面沿原应用的受管作用域读取。
 use crate::history::*;
-use crate::{Application, Error, LocalFuture, Result};
+use crate::source_work::OwnedSourceSegment;
+use crate::{Application, Error, LocalFuture, Result, SourceEntry};
 use composition_compat::{Contract, ExportObject, component_interface};
 use std::{future::Future, rc::Rc};
 
 /// 由宿主显式授予的只读历史接口。
-pub const INTERFACE: &str = "agent.history_storage/v4";
+pub const INTERFACE: &str = "agent.history_storage/v5";
 
 /// 返回只读历史的唯一公共合同。
 pub fn contract() -> Contract {
@@ -14,6 +15,15 @@ pub fn contract() -> Contract {
 
 /// Journal owner 提供的只读操作；存储失败保留明确错误类型。
 pub trait HistoryServiceBackend {
+    /// Read the bounded prefix of exact, contiguous message sources.
+    fn read_messages(
+        &self,
+        view: FrozenView,
+        sources: Vec<SourceEntry>,
+        max_bytes: usize,
+    ) -> LocalFuture<
+        composition_compat::Result<HistoryResult<OwnedSourceSegment>>,
+    >;
     /// 直接定位首尾或指定顺序位置附近的来源页。
     fn window(
         &self,
@@ -85,9 +95,18 @@ impl HistoryService {
 #[component_interface(
     namespace = "agent",
     name = "history_storage",
-    version = 4
+    version = 5
 )]
 impl HistoryService {
+    /// Read the bounded prefix of exact messages at the frozen waterline.
+    pub async fn read_messages(
+        &self,
+        view: FrozenView,
+        sources: Vec<SourceEntry>,
+        max_bytes: usize,
+    ) -> composition_compat::Result<HistoryResult<OwnedSourceSegment>> {
+        self.backend.read_messages(view, sources, max_bytes).await
+    }
     /// anchor排他；None定位首部或尾部，返回条目保持原文顺序。
     pub async fn window(
         &self,
@@ -172,6 +191,19 @@ pub struct Client {
 }
 
 impl Client {
+    /// Read exact, contiguous frozen messages via the Journal owner.
+    pub(crate) async fn read_messages(
+        &self,
+        view: FrozenView,
+        sources: Vec<SourceEntry>,
+        max_bytes: usize,
+    ) -> Result<HistoryResult<OwnedSourceSegment>> {
+        self.query(move |client| async move {
+            client.read_messages(view, sources, max_bytes).await
+        })
+        .await
+    }
+
     /// 按可视区域需要从前后续读，避免为了定位尾部遍历全部目录。
     pub async fn window(
         &self,

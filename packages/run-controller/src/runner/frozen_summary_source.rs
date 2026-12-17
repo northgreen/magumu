@@ -12,6 +12,8 @@ use magumu_session_api::{Id, Message, RecoveryError, SourceEntry, SourcePart};
 use std::{collections::HashSet, future::Future, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
+mod batch;
+
 const DIRECTORY_PAGE: PageBudget = PageBudget {
     items: 1,
     bytes: 16 * 1024,
@@ -34,58 +36,6 @@ impl HistorySummarySource {
             interrupted_end,
         }))
     }
-    /// Read one exact source and charge the serialized body before loading it.
-    pub(in crate::runner) async fn projection_message(
-        &self,
-        ordinal: usize,
-        max_bytes: usize,
-        cancel: &CancellationToken,
-    ) -> Result<(SourceEntry, Message)> {
-        check_cancel(cancel)?;
-        let entry = metadata_at(&*self.0, ordinal, cancel).await?;
-        let slot = super::archived_slot::ArchivedMessageSlot::checked(
-            entry.source.clone(),
-            self.0.view.grant.session,
-            &self.0.view.grant.project,
-            ordinal,
-        )
-        .map_err(slot_failure)?;
-        self.hydrate_slot(slot, entry, max_bytes, cancel).await
-    }
-
-    async fn hydrate_slot(
-        &self,
-        slot: super::archived_slot::ArchivedMessageSlot,
-        entry: Entry,
-        max_bytes: usize,
-        cancel: &CancellationToken,
-    ) -> Result<(SourceEntry, Message)> {
-        slot.bind(&self.0.view).map_err(slot_failure)?;
-        if slot.entry() != &entry.source {
-            return Err(RecoveryError::SourceChanged.into());
-        }
-        let ordinal = slot.entry().ordinal;
-        let mut bytes = 2;
-        let request = SummaryGroupRequest {
-            start: ordinal,
-            end: ordinal.checked_add(1).ok_or(RecoveryError::SourceChanged)?,
-            max_bytes,
-        };
-        let member =
-            size_member(&*self.0, entry, &mut bytes, request, cancel).await?;
-        let message = read_message(&*self.0, &member, cancel).await?;
-        member.check_presentation(&message)?;
-        slot.check_body(&message).map_err(slot_failure)?;
-        check_cancel(cancel)?;
-        Ok((member.entry.source, message))
-    }
-}
-
-fn slot_failure(error: crate::Error) -> Failure {
-    match error {
-        crate::Error::Recovery(error) => error.into(),
-        error => Failure::Host(Box::new(error)),
-    }
 }
 
 impl FrozenSummarySource for HistorySummarySource {
@@ -95,9 +45,21 @@ impl FrozenSummarySource for HistorySummarySource {
         cancel: CancellationToken,
     ) -> LocalFuture<Result<FrozenSummaryGroup>> {
         let history = self.0.clone();
+        Box::pin(async move { history.read_preflight(request, &cancel).await })
+    }
+
+    fn read_group_page(
+        &self,
+        request: SummaryGroupRequest,
+        cancel: CancellationToken,
+    ) -> LocalFuture<Result<Vec<FrozenSummaryGroup>>> {
+        let history = self.0.clone();
         Box::pin(async move {
-            let interrupted = history.interrupted_end == Some(request.end);
-            read_group(&*history, request, interrupted, &cancel).await
+            let groups = history.read_standalone_page(request, &cancel).await?;
+            if !groups.is_empty() {
+                return Ok(groups);
+            }
+            Ok(vec![history.read_preflight(request, &cancel).await?])
         })
     }
 }
@@ -106,6 +68,17 @@ struct AuthorizedHistory {
     client: Client,
     view: ReadView,
     interrupted_end: Option<usize>,
+}
+
+impl AuthorizedHistory {
+    async fn read_preflight(
+        &self,
+        request: SummaryGroupRequest,
+        cancel: &CancellationToken,
+    ) -> Result<FrozenSummaryGroup> {
+        let interrupted = self.interrupted_end == Some(request.end);
+        read_group(self, request, interrupted, cancel).await
+    }
 }
 
 trait History {

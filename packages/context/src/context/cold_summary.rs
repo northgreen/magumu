@@ -5,6 +5,9 @@ use super::summary_execution::{Attempt, compression_key};
 use super::{
     AlgorithmBuilder, render_group, summary_candidate, summary_header,
 };
+use crate::frozen_summary::{
+    MAX_SUMMARY_GROUP_PAGE_BYTES, MAX_SUMMARY_GROUP_PAGE_ITEMS,
+};
 use crate::{
     ContextModel, Error, FrozenSummaryGroup, FrozenSummaryInput,
     FrozenSummarySource, Result, Summary, SummaryGroupEnd, SummaryGroupRequest,
@@ -89,6 +92,7 @@ struct Groups<'a> {
     input_bytes: usize,
     interrupted: bool,
     digest: MessageDigest,
+    page: std::vec::IntoIter<FrozenSummaryGroup>,
     // 未成功的请求片段与至多一个未能放入该片段的组。
     pending: VecDeque<RenderedGroup>,
 }
@@ -121,17 +125,22 @@ impl<'a> Groups<'a> {
             input_bytes: input.limits.input_bytes,
             interrupted: false,
             digest: MessageDigest::new(),
+            page: Vec::new().into_iter(),
             pending: VecDeque::new(),
         }
     }
 
     fn has_next(&self) -> bool {
-        !self.pending.is_empty() || self.request.start < self.request.end
+        !self.pending.is_empty() || self.has_unrendered()
+    }
+
+    fn has_unrendered(&self) -> bool {
+        !self.page.as_slice().is_empty()
+            || self.request.start < self.request.end
     }
 
     async fn group(&mut self, index: usize) -> Result<Option<&RenderedGroup>> {
-        if index == self.pending.len() && self.request.start < self.request.end
-        {
+        if index == self.pending.len() && self.has_unrendered() {
             self.load().await?;
         }
         Ok(self.pending.get(index))
@@ -139,13 +148,50 @@ impl<'a> Groups<'a> {
 
     async fn load(&mut self) -> Result<()> {
         check_cancel(self.cancel)?;
+        if self.page.as_slice().is_empty() {
+            self.load_page().await?;
+        }
+        let group = self.page.next().expect("validated nonempty group page");
+        self.pending
+            .push_back(RenderedGroup::new(group, self.input_bytes)?);
+        Ok(())
+    }
+
+    async fn load_page(&mut self) -> Result<()> {
         let result = self
             .source
-            .read_group(self.request, self.cancel.clone())
+            .read_group_page(self.request, self.cancel.clone())
             .await;
         check_cancel(self.cancel)?;
-        let group = result?;
-        let (end, interrupted) = self.validate(&group)?;
+        let page = result?;
+        if page.is_empty() || page.len() > MAX_SUMMARY_GROUP_PAGE_ITEMS {
+            return Err(Error::Protocol(format!(
+                "冻结摘要原文组页无效（ordinal={}, groups={}）",
+                self.request.start,
+                page.len(),
+            )));
+        }
+        let page_start = self.request.start;
+        let mut page_bytes = 0usize;
+        for group in &page {
+            check_cancel(self.cancel)?;
+            page_bytes = page_bytes.saturating_add(self.accept(group)?);
+            if page.len() > 1 && page_bytes > MAX_SUMMARY_GROUP_PAGE_BYTES {
+                return Err(exceeded(
+                    SummaryLimitStage::ReadBytes,
+                    page_start,
+                    page_bytes,
+                    MAX_SUMMARY_GROUP_PAGE_BYTES,
+                ));
+            }
+        }
+        check_cancel(self.cancel)?;
+        self.page = page.into_iter();
+        Ok(())
+    }
+
+    fn accept(&mut self, group: &FrozenSummaryGroup) -> Result<usize> {
+        let (end, interrupted) = self.validate(group)?;
         let raw_bytes = self.digest.append(&group.messages)?;
         if raw_bytes > self.request.max_bytes {
             return Err(exceeded(
@@ -155,11 +201,9 @@ impl<'a> Groups<'a> {
                 self.request.max_bytes,
             ));
         }
-        self.pending
-            .push_back(RenderedGroup::new(group, self.input_bytes)?);
         self.interrupted = interrupted;
         self.request.start = end;
-        Ok(())
+        Ok(raw_bytes)
     }
 
     fn validate(&self, group: &FrozenSummaryGroup) -> Result<(usize, bool)> {
@@ -184,11 +228,12 @@ impl<'a> Groups<'a> {
         let start = self
             .pending
             .front()
-            .map_or(self.request.start, |group| group.start);
+            .map(|group| group.start)
+            .or_else(|| self.page.as_slice().first().map(|group| group.start))
+            .unwrap_or(self.request.start);
         let limit = self.input_bytes;
         let mut text = String::new();
         let mut ends = Vec::new();
-        let mut actual = 0;
         for index in 0..attempt.next_groups {
             let Some(group) = self.group(index).await? else {
                 break;
@@ -197,24 +242,27 @@ impl<'a> Groups<'a> {
                 break;
             }
             text.push_str(&group.text);
-            actual = attempt.estimate(&text).await?;
-            if actual > attempt.budget {
-                break;
-            }
             ends.push(text.len());
         }
-        // 共享校准可能在逐组计数期间变化，发送前复核完整分片。
+        // Estimate complete candidates. Shrink on group boundaries and
+        // recheck each candidate against the current model calibration.
+        let mut actual = 0;
         while let Some(end) = ends.last() {
             text.truncate(*end);
-            actual = attempt.estimate(&text).await?;
-            if actual <= attempt.budget {
-                return Ok(Chunk {
-                    start,
-                    text,
-                    count: ends.len(),
-                });
+            match attempt.estimate(&text).await {
+                Ok(tokens) if tokens <= attempt.budget => {
+                    return Ok(Chunk {
+                        start,
+                        text,
+                        count: ends.len(),
+                    });
+                }
+                Ok(tokens) => actual = tokens,
+                Err(error)
+                    if ends.len() > 1 && count_payload_exceeded(&error) => {}
+                Err(error) => return Err(error),
             }
-            ends.pop();
+            ends.truncate(ends.len() / 2);
         }
         Err(attempt.rejection().unwrap_or_else(|| {
             exceeded(
@@ -225,6 +273,12 @@ impl<'a> Groups<'a> {
             )
         }))
     }
+}
+
+fn count_payload_exceeded(error: &Error) -> bool {
+    use magumu_session_api::{ComputeError, Error as HostError};
+    matches!(error, Error::Host(error)
+        if matches!(error.as_ref(), HostError::Compute(ComputeError::PayloadTooLarge)))
 }
 
 impl RenderedGroup {

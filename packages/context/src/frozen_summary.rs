@@ -68,12 +68,18 @@ pub struct FrozenSummaryGroup {
     pub end: SummaryGroupEnd,
 }
 
-/// 绑定同一受管视图的读取能力；一次调用只交付一个组。
+/// Maximum number of groups in a compact delivery page.
+pub const MAX_SUMMARY_GROUP_PAGE_ITEMS: usize = 128;
+
+/// Maximum combined JSON array bytes of a compact delivery page.
+pub const MAX_SUMMARY_GROUP_PAGE_BYTES: usize = 1024 * 1024;
+
+/// 绑定同一受管视图的读取能力。
 ///
 /// 实现应从目录或有限分页判定组边界、可见性及字节准入，在整组反序列化
 /// 前拒绝超额，返回 [`crate::Failure::SummaryLimit`] 的 ReadBytes 阶段。
 /// 分页循环响应 `cancel`，返回前排空这次读取；失效视图以明确失败结束。
-/// 宿主保留覆盖证明与发布时的版本复核，算法只保留正在处理的组。
+/// 宿主保留覆盖证明与发布时的版本复核。
 pub trait FrozenSummarySource {
     /// 按冻结位置读取；缺口、墓碑、开放工具组或跨视图读取均应报错。
     fn read_group(
@@ -81,6 +87,21 @@ pub trait FrozenSummarySource {
         request: SummaryGroupRequest,
         cancel: CancellationToken,
     ) -> LocalFuture<Result<FrozenSummaryGroup>>;
+
+    /// Return a nonempty prefix of complete groups beginning at `request.start`.
+    ///
+    /// Groups must be consecutive and individually satisfy `request.max_bytes`.
+    /// Pages with multiple groups also satisfy both compact page limits. A
+    /// single group may use the full per-group budget. Authorize all delivered
+    /// sources before returning and drain any in-flight read before cancelling.
+    fn read_group_page(
+        &self,
+        request: SummaryGroupRequest,
+        cancel: CancellationToken,
+    ) -> LocalFuture<Result<Vec<FrozenSummaryGroup>>> {
+        let read = self.read_group(request, cancel);
+        Box::pin(async move { Ok(vec![read.await?]) })
+    }
 }
 
 /// 冷摘要字节或 token 准入的失败位置。
