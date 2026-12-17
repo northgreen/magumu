@@ -86,6 +86,20 @@ SQLite 使用 WAL 和 FULL 同步，禁用 mmap 并限制页缓存。提交记�
 共同提交后才确认持久化。Unix 上数据库及其 sidecar 使用 =0600= 权限。
 普通检查点确认继续经过原 Journal 屏障，结果未知时的生产事务身份确认仍待接入。
 
+** 离线修复单个归档缺口
+
+普通启动检测到历史序号中间缺失会报错。关闭使用该日志的进程后，使用原始
+=SourceRef= JSON 和它的零基绝对序号执行：
+
+#+begin_src sh
+magumu repair-archive /path/to/journal.jsonl 42 /path/to/source.json
+#+end_src
+
+命令持有 Journal 独占锁，并在同一 SQLite 事务中核对已确认的实体、原始
+归档提交和删除记录。成功时输出 JSON 回执，正文从回执中的新历史水位起
+可见。先前签发的冻结视图保持原来的读取结果。已删除的消息、多个缺口和
+来源不匹配均会拒绝修复。
+
 ** 实体目录和变更页
 
 可信宿主通过 =agent.entity_storage/v2= 查询消息以外的实体。该接口与原文
