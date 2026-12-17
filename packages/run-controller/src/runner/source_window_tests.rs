@@ -613,3 +613,104 @@ fn extend_candidate_archive(source: &mut Session) -> Summary {
         active: true,
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn confirmed_summary_slots_preserve_originals_and_reject_stale_grants() {
+    use magumu_session_api::history_access::HistoryReadCheck;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) =
+                crate::approval::regressions::fixture(root.path());
+            engine.models.insert("test".into(), Rc::new(DemoModel));
+            engine.available_models = vec!["test".into()];
+            engine.durable_history = true;
+            let mut history = session(vec![
+                Message::text("assistant", "covered original"),
+                Message::text("user", "covered user"),
+                Message::text("user", "tail one"),
+                Message::text("user", "tail two"),
+                Message::text("user", "tail three"),
+                Message::text("user", "tail four"),
+            ]);
+            history.summaries.push(Summary {
+                start: 0,
+                end: 2,
+                source_digest: digest(&history.messages[..2]),
+                text: "summary".into(),
+                generator: "test".into(),
+                active: true,
+            });
+            let originals = history.messages.clone();
+            engine.snapshot.sessions.insert(4, history);
+            let unconfirmed = engine
+                .prepare(3, engine.tools.snapshot(), None, None)
+                .unwrap();
+            assert!(
+                unconfirmed
+                    .frozen
+                    .unwrap()
+                    .confirmed_summary_slots
+                    .is_empty()
+            );
+            engine.confirmed_source_heads.insert(4, 2);
+            let prepared = engine
+                .prepare(3, engine.tools.snapshot(), None, None)
+                .unwrap();
+            let window = prepared.window.as_ref().unwrap();
+            assert_eq!(window.absolute_total, originals.len());
+            assert_eq!(
+                window
+                    .publication()
+                    .sources
+                    .iter()
+                    .map(|source| source.ordinal)
+                    .collect::<Vec<_>>(),
+                [1, 2, 3, 4, 5]
+            );
+            let archived =
+                &prepared.frozen.as_ref().unwrap().confirmed_summary_slots;
+            let [slot] = archived.as_slice() else {
+                panic!("expected only the covered assistant slot")
+            };
+            assert_eq!(slot.entry().ordinal, 0);
+            slot.check_body(&originals[0]).unwrap();
+            assert!(matches!(
+                slot.check_body(&originals[1]),
+                Err(Error::Recovery(RecoveryError::SourceChanged))
+            ));
+            let agent = engine.snapshot.runs[&3].agent;
+            let grant = engine
+                .history_read_grant(&HistoryReadCheck {
+                    agent,
+                    expected: None,
+                    sources: vec![],
+                })
+                .unwrap();
+            let check = HistoryReadCheck {
+                agent,
+                expected: Some(grant),
+                sources: vec![slot.entry().clone()],
+            };
+            engine.history_read_grant(&check).unwrap();
+            engine.snapshot.approval.revision += 1;
+            assert!(matches!(
+                engine.history_read_grant(&check),
+                Err(Error::Conflict { .. })
+            ));
+            engine.snapshot.approval.revision -= 1;
+            let source = engine.snapshot.sessions.get_mut(&4).unwrap();
+            source
+                .messages
+                .push(Message::text("user", "concurrent append"));
+            source.context_revision += 1;
+            assert_eq!(&source.messages[..originals.len()], &originals);
+            assert!(matches!(
+                engine.history_read_grant(&check),
+                Err(Error::Conflict { .. })
+            ));
+            engine.client.application().shutdown().await.unwrap();
+        })
+        .await;
+}

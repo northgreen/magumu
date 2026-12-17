@@ -1,4 +1,5 @@
 //! Run 执行与单写者提交分离；policy 维护实时执行权，worker 等待外部能力
+mod archived_slot;
 mod capabilities;
 mod context_selection;
 mod context_tools;

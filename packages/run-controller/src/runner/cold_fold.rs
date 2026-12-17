@@ -1,3 +1,4 @@
+use super::super::archived_slot::ArchivedMessageSlot;
 use super::*;
 use crate::components::context::ColdFold;
 use magumu_context::{FrozenFoldSource, SummarizedProjection};
@@ -9,7 +10,8 @@ pub(super) fn freeze(
     tools: &[ToolSpec],
     model: &str,
     replay_domain: Option<&str>,
-) -> Result<Option<(OwnedSourceWindow, ColdFold)>> {
+    confirmed_head: usize,
+) -> Result<Option<(OwnedSourceWindow, ColdFold, Vec<ArchivedMessageSlot>)>> {
     let tools = magumu_tools_provider::object::project(tools);
     let mut system = system.clone();
     if let Some(runtime) = system.runtime.as_mut() {
@@ -45,6 +47,7 @@ pub(super) fn freeze(
     Ok(Some((
         freeze_selected_window(session, cover, selected, None),
         fold,
+        confirmed_summary_slots(session, confirmed_head)?,
     )))
 }
 
@@ -176,4 +179,80 @@ fn tool_key(message: &Message) -> Option<(Id, &str)> {
         return None;
     }
     Some((message.run?, message.call_id.as_deref()?))
+}
+
+fn confirmed_summary_slots(
+    session: &Session,
+    confirmed_head: usize,
+) -> Result<Vec<ArchivedMessageSlot>> {
+    let Some(summary) = session.summaries.iter().rev().find(|s| s.active)
+    else {
+        return Ok(Vec::new());
+    };
+    if summary.end > confirmed_head
+        || summary.start >= summary.end
+        || summary.end > session.recovery.sources.len()
+        || summary.end > session.messages.len().saturating_sub(4)
+        || !session.recovery.operations.is_empty()
+        || !session.recovery.restored.is_empty()
+        || !session.recovery.compartments.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let mut slots = Vec::new();
+    let mut ordinal = summary.start;
+    while ordinal < summary.end {
+        let owner = &session.messages[ordinal];
+        let source = &session.recovery.sources[ordinal];
+        if owner.role == "user" && owner.calls.is_empty() {
+            ordinal += 1;
+            continue;
+        }
+        if owner.role != "assistant"
+            || owner.replay.is_some()
+            || source.reference.call.is_some()
+        {
+            return Ok(Vec::new());
+        }
+        let Some(end) = ordinal
+            .checked_add(1)
+            .and_then(|start| start.checked_add(owner.calls.len()))
+        else {
+            return Ok(Vec::new());
+        };
+        if end > summary.end {
+            return Ok(Vec::new());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for result in ordinal + 1..end {
+            let message = &session.messages[result];
+            let entry = &session.recovery.sources[result];
+            let Some(anchor) = &entry.reference.call else {
+                return Ok(Vec::new());
+            };
+            if message.role != "tool"
+                || message.run != owner.run
+                || message.replay.is_some()
+                || !message.calls.is_empty()
+                || anchor.owner != source.reference.message
+                || message.call_id.as_deref()
+                    != Some(anchor.provider_id.as_str())
+                || owner.calls.get(anchor.slot).map(|call| call.id.as_str())
+                    != message.call_id.as_deref()
+                || !seen.insert(anchor.slot)
+            {
+                return Ok(Vec::new());
+            }
+        }
+        for index in ordinal..end {
+            slots.push(ArchivedMessageSlot::checked(
+                session.recovery.sources[index].clone(),
+                session.id,
+                &session.recovery.project.id,
+                index,
+            )?);
+        }
+        ordinal = end;
+    }
+    Ok(slots)
 }

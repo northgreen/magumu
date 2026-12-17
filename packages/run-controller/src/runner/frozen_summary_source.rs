@@ -43,6 +43,28 @@ impl HistorySummarySource {
     ) -> Result<(SourceEntry, Message)> {
         check_cancel(cancel)?;
         let entry = metadata_at(&*self.0, ordinal, cancel).await?;
+        let slot = super::archived_slot::ArchivedMessageSlot::checked(
+            entry.source.clone(),
+            self.0.view.grant.session,
+            &self.0.view.grant.project,
+            ordinal,
+        )
+        .map_err(slot_failure)?;
+        self.hydrate_slot(slot, entry, max_bytes, cancel).await
+    }
+
+    async fn hydrate_slot(
+        &self,
+        slot: super::archived_slot::ArchivedMessageSlot,
+        entry: Entry,
+        max_bytes: usize,
+        cancel: &CancellationToken,
+    ) -> Result<(SourceEntry, Message)> {
+        slot.bind(&self.0.view).map_err(slot_failure)?;
+        if slot.entry() != &entry.source {
+            return Err(RecoveryError::SourceChanged.into());
+        }
+        let ordinal = slot.entry().ordinal;
         let mut bytes = 2;
         let request = SummaryGroupRequest {
             start: ordinal,
@@ -52,9 +74,17 @@ impl HistorySummarySource {
         let member =
             size_member(&*self.0, entry, &mut bytes, request, cancel).await?;
         let message = read_message(&*self.0, &member, cancel).await?;
-        member.check_identity(&message)?;
+        member.check_presentation(&message)?;
+        slot.check_body(&message).map_err(slot_failure)?;
         check_cancel(cancel)?;
         Ok((member.entry.source, message))
+    }
+}
+
+fn slot_failure(error: crate::Error) -> Failure {
+    match error {
+        crate::Error::Recovery(error) => error.into(),
+        error => Failure::Host(Box::new(error)),
     }
 }
 
@@ -349,14 +379,21 @@ impl Member {
     }
 
     fn check_identity(&self, message: &Message) -> Result<()> {
+        self.check_presentation(message)?;
+        if magumu_context::digest(std::slice::from_ref(message))
+            != self.entry.source.reference.digest
+        {
+            return Err(RecoveryError::SourceChanged.into());
+        }
+        Ok(())
+    }
+
+    fn check_presentation(&self, message: &Message) -> Result<()> {
         let head = &self.entry.head;
-        let reference = &self.entry.source.reference;
         if message.role != head.role
             || message.run != head.run
             || message.call_id != head.call_id
             || message.calls.len() != head.call_count
-            || magumu_context::digest(std::slice::from_ref(message))
-                != reference.digest
         {
             return Err(RecoveryError::SourceChanged.into());
         }

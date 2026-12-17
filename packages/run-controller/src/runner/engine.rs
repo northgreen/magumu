@@ -300,6 +300,8 @@ pub(crate) struct FrozenSummaryView {
     pub(super) absolute_total: usize,
     pub(super) rejected_projection_bytes: Option<usize>,
     pub(super) cold_projection: Option<Box<OwnedSourceCover>>,
+    pub(super) confirmed_summary_slots:
+        Vec<super::archived_slot::ArchivedMessageSlot>,
     historian_generation: u64,
 }
 
@@ -2110,20 +2112,26 @@ impl Engine {
             None
         };
         let mut cold_fold = None;
+        let mut confirmed_summary_slots = Vec::new();
         if window.is_none()
             && durable
             && all_visible()
-            && let Some((selected, fold)) = cold_fold::freeze(
+            && let Some((selected, fold, archived)) = cold_fold::freeze(
                 source,
                 &builder,
                 &system,
                 &tools,
                 model_name,
                 replay_domain.as_deref(),
+                self.confirmed_source_heads
+                    .get(&source.id)
+                    .copied()
+                    .unwrap_or(0),
             )?
         {
             window = Some(selected);
             cold_fold = Some(fold);
+            confirmed_summary_slots = archived;
         }
         let session_id = source.id;
         let context_revision = source.context_revision;
@@ -2158,6 +2166,7 @@ impl Engine {
                 )
                 .map_err(Error::Recovery)?;
             Some(FrozenSummaryView {
+                confirmed_summary_slots,
                 project: source.recovery.project.id.clone(),
                 range,
                 final_interrupted,

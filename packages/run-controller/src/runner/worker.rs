@@ -211,13 +211,14 @@ impl Worker {
             reply: tx,
         })
         .await?;
-        let prepared = rx.await.map_err(|_| Error::Interrupted)??;
+        let mut prepared = rx.await.map_err(|_| Error::Interrupted)??;
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         if prepared.cold_view().is_some() {
             return self.prepare_cold_projection(prepared).await;
         }
+        self.recheck_archived_summary(&mut prepared).await?;
         let (mut prepared, input) = projection_input::prepare(
             self.client.application().compute(),
             prepared,
@@ -332,6 +333,43 @@ impl Worker {
             .await?;
         Ok(prepared)
     }
+    async fn recheck_archived_summary(
+        &self,
+        prepared: &mut Prepared,
+    ) -> Result<()> {
+        use magumu_session_api::components::history_access::Client;
+        use magumu_session_api::history_access::HistoryReadGrant;
+
+        let Some(frozen) = &mut prepared.frozen else {
+            return Ok(());
+        };
+        let slots = std::mem::take(&mut frozen.confirmed_summary_slots);
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let project = frozen.project.clone();
+        let history = Client::new(self.client.application());
+        let grant = HistoryReadGrant {
+            agent: self.agent.id,
+            session: prepared.session_id()?,
+            project,
+            context_revision: prepared.context_revision()?,
+            policy_revision: prepared.policy_revision,
+        };
+        for batch in slots.chunks(256) {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            history
+                .recheck(
+                    &grant,
+                    batch.iter().map(|slot| slot.entry().clone()).collect(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn prepare_cold_projection(
         &self,
         mut prepared: Prepared,
