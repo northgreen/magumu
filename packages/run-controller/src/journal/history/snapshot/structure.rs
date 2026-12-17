@@ -70,7 +70,48 @@ pub(super) fn encode(
     }
 }
 
+/// A source and its structural facts from one frozen archive view.
+#[derive(Debug, Serialize)]
+pub(in crate::journal) struct StructuredSource {
+    pub metadata: MessageMetadata,
+    pub structure: Option<MessageStructure>,
+}
+
 impl HistoryStore {
+    /// Read a forward page without opening any archived body.
+    /// A legacy entry has no facts. Oversized facts fail with BudgetExceeded.
+    #[allow(dead_code, reason = "archived-slot selection is staged separately")]
+    pub(in crate::journal) fn structure_page(
+        &self,
+        view: &FrozenView,
+        cursor: Option<&MetadataCursor>,
+        budget: PageBudget,
+    ) -> HistoryResult<(Vec<StructuredSource>, Option<MetadataCursor>)> {
+        let page = self.directory(view, cursor, budget)?;
+        let mut items: Vec<StructuredSource> = Vec::new();
+        let mut remaining = budget.bytes;
+        for metadata in page.items {
+            let structure = self.lookup_structure(view, &metadata.source)?;
+            let item = StructuredSource {
+                metadata,
+                structure,
+            };
+            match chunks::bounded_json(&item, remaining) {
+                Ok(encoded) => remaining -= encoded.len(),
+                Err(HistoryError::BudgetExceeded) if !items.is_empty() => {
+                    let next = items.last().map(|item| MetadataCursor {
+                        view: view.clone(),
+                        after_ordinal: item.metadata.ordinal,
+                    });
+                    return Ok((items, next));
+                }
+                Err(error) => return Err(error),
+            }
+            items.push(item);
+        }
+        Ok((items, page.next))
+    }
+
     /// Read one exact source at the frozen waterline without opening its body.
     /// `None` marks a legacy row; the caller must retain compatibility for it.
     /// The managed owner must check live authorization before invoking this.

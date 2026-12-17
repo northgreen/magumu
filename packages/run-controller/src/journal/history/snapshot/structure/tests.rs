@@ -147,3 +147,46 @@ fn v3_upgrade_distinguishes_legacy_and_over_budget_from_empty_facts() {
         history.message_size(&view(&history), over.message).unwrap() > 4096
     );
 }
+
+#[test]
+fn structure_pages_preserve_frozen_ordinal_and_budget_without_bodies() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pages.sqlite");
+    let mut history = HistoryStore::open(&path, 4096, 2048, 128).unwrap();
+    let first = archive_source(&mut history, 1, &Message::text("user", "one"));
+    let second =
+        archive_source(&mut history, 2, &Message::text("assistant", "two"));
+    let frozen = view(&history);
+    archive_source(&mut history, 3, &Message::text("assistant", "new"));
+    history.tombstone("delete", &first, 1).unwrap();
+    history
+        .connection
+        .execute_batch("DROP TABLE chunks")
+        .unwrap();
+    let budget = PageBudget {
+        items: 1,
+        bytes: 4096,
+    };
+    let (items, next) = history.structure_page(&frozen, None, budget).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].metadata.source, first);
+    assert_eq!(
+        items[0].structure.as_ref().unwrap().projection_facts().role,
+        "user"
+    );
+    let (items, end) = history
+        .structure_page(&frozen, next.as_ref(), budget)
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].metadata.source, second);
+    assert!(end.is_none());
+    assert!(matches!(
+        history.structure_page(&view(&history), next.as_ref(), budget),
+        Err(HistoryError::InvalidCursor)
+    ));
+    let tiny = PageBudget { items: 1, bytes: 1 };
+    assert!(matches!(
+        history.structure_page(&frozen, None, tiny),
+        Err(HistoryError::BudgetExceeded)
+    ));
+}
