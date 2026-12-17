@@ -5,13 +5,14 @@ use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::journal::{
-    entities::{EntityJournal, fields, io},
+    entities::{EntityJournal, RunPayloadResidency, fields::run_payloads, io},
     history::snapshot,
 };
 
 impl EntityJournal {
     /// Commit full metadata and message tails at confirmed absolute offsets.
     /// Omitted bases mean zero; source ledger ordinals stay absolute.
+    #[cfg(test)]
     pub(in crate::journal) fn commit_incremental(
         &mut self,
         snapshot: &Snapshot,
@@ -27,6 +28,7 @@ impl EntityJournal {
     /// Retain these durable, inactive sessions without loading their payloads.
     /// The set applies to this checkpoint only: omitted sessions outside it
     /// are deleted from the current entity root.
+    #[cfg(test)]
     pub(in crate::journal) fn commit_incremental_retaining(
         &mut self,
         snapshot: &Snapshot,
@@ -37,6 +39,7 @@ impl EntityJournal {
     }
 
     /// Retain unloaded sessions even when a loaded session needs backfill.
+    #[cfg(test)]
     pub(in crate::journal) fn commit_retaining(
         &mut self,
         snapshot: &Snapshot,
@@ -56,12 +59,31 @@ impl EntityJournal {
     /// Retained Runs apply to this checkpoint only. Callers keep active and
     /// authorization-pinned Runs loaded when computing the new root.
     /// `run_sessions` remains an independently written root map.
+    #[cfg(test)]
     pub(in crate::journal) fn commit_retaining_entities(
         &mut self,
         snapshot: &Snapshot,
         message_bases: Option<&BTreeMap<Id, usize>>,
         retained_sessions: &BTreeSet<Id>,
         retained_runs: &BTreeSet<Id>,
+    ) -> Result<()> {
+        self.commit_checkpoint(
+            snapshot,
+            message_bases,
+            retained_sessions,
+            retained_runs,
+            &RunPayloadResidency::default(),
+        )
+    }
+
+    /// Commit message tails or bodies together with the retained entities.
+    pub(in crate::journal) fn commit_checkpoint(
+        &mut self,
+        snapshot: &Snapshot,
+        message_bases: Option<&BTreeMap<Id, usize>>,
+        retained_sessions: &BTreeSet<Id>,
+        retained_runs: &BTreeSet<Id>,
+        run_payloads: &RunPayloadResidency,
     ) -> Result<()> {
         let chunk_bytes = self.history.chunk_bytes;
         let metadata_bytes = self.history.metadata_bytes;
@@ -83,7 +105,13 @@ impl EntityJournal {
             }
             writer.retain_run(*id)?;
         }
-        fields::write_with_message_bases(&mut writer, snapshot, message_bases)?;
+        run_payloads::write(
+            &transaction,
+            &mut writer,
+            snapshot,
+            message_bases,
+            run_payloads,
+        )?;
         match message_bases {
             Some(bases) => snapshot::synchronize_incremental(
                 &transaction,

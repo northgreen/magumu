@@ -5,7 +5,6 @@ use super::{Reader, Writer, io, nested, restore_sessions, restore_with};
 use crate::journal::entities::{
     EntityJournal, schema, store::active::run_active,
 };
-use crate::journal::history::snapshot;
 use crate::{Error, Id, RequestRecord, Result, Run, RunState, Snapshot};
 use rusqlite::{Connection, params};
 use std::{
@@ -22,6 +21,9 @@ pub(in crate::journal) struct RunPayloadResidency {
 }
 
 impl RunPayloadResidency {
+    pub(in crate::journal) fn is_empty(&self) -> bool {
+        self.request_counts.is_empty()
+    }
     pub(in crate::journal) fn request_count(&self, id: Id) -> Option<usize> {
         self.request_counts.get(&id).copied()
     }
@@ -83,42 +85,20 @@ impl EntityJournal {
     }
 
     /// Commit a header-only snapshot with its confirmed prompt and requests.
-    /// `message_bases` carries absolute offsets when writing message tails.
+    #[cfg(test)]
     pub(in crate::journal) fn commit_retaining_run_payloads(
         &mut self,
         snapshot: &Snapshot,
         message_bases: Option<&BTreeMap<Id, usize>>,
         residency: &RunPayloadResidency,
     ) -> Result<()> {
-        let chunk_bytes = self.history.chunk_bytes;
-        let metadata_bytes = self.history.metadata_bytes;
-        let transaction = self.history.connection.transaction().map_err(io)?;
-        let mut writer = Writer::new(&transaction)?;
-        write(
-            &transaction,
-            &mut writer,
+        self.commit_checkpoint(
             snapshot,
             message_bases,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
             residency,
-        )?;
-        match message_bases {
-            Some(bases) => snapshot::synchronize_incremental(
-                &transaction,
-                snapshot,
-                bases,
-                chunk_bytes,
-                metadata_bytes,
-            ),
-            None => snapshot::synchronize(
-                &transaction,
-                snapshot,
-                chunk_bytes,
-                metadata_bytes,
-            ),
-        }
-        .map_err(io)?;
-        writer.finish(snapshot.sequence, snapshot.next_id)?;
-        transaction.commit().map_err(io)
+        )
     }
 }
 
@@ -188,13 +168,20 @@ fn read_header(
     Ok((run, count))
 }
 
-fn write(
+pub(in crate::journal::entities) fn write(
     connection: &Connection,
     writer: &mut Writer<'_>,
     snapshot: &Snapshot,
     message_bases: Option<&BTreeMap<Id, usize>>,
     residency: &RunPayloadResidency,
 ) -> Result<()> {
+    if residency.is_empty() {
+        return super::write_with_message_bases(
+            writer,
+            snapshot,
+            message_bases,
+        );
+    }
     if let Some(id) = residency
         .request_counts
         .keys()

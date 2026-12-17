@@ -401,3 +401,114 @@ fn run_payloads_reject_prompt_and_request_overwrites_without_advancing_root() {
     assert_eq!(run_payload_bytes(&journal, &frozen, count), bytes);
     super::equivalent(&original, &restored);
 }
+
+#[test]
+fn journal_append_preserves_cold_session_and_run_payloads_through_rollback() {
+    use crate::journal::{Journal, backend};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("journal.jsonl");
+    let (mut journal, _) = Journal::open(&path).unwrap();
+    let mut runs = fixture("request payload", 1).runs;
+    for (id, run) in &mut runs {
+        run.id = *id;
+        run.state = RunState::Completed;
+    }
+    let original = Snapshot {
+        runs,
+        sessions: BTreeMap::from([
+            (7, archived_session(7, "confirmed prefix")),
+            (8, archived_session(8, "cold source")),
+        ]),
+        sequence: 1,
+        next_id: 20,
+        ..Snapshot::default()
+    };
+    journal.append(&original).unwrap();
+    drop(journal);
+
+    let (mut journal, mut loaded) = Journal::open_with(&path, |path| {
+        let (database, mut snapshot, payloads) =
+            EntityJournal::open_with_cold_run_payloads(
+                path,
+                &BTreeSet::from([12]),
+            )?;
+        assert!(snapshot.sessions.remove(&8).is_some());
+        Ok((database, snapshot, BTreeSet::from([8]), payloads))
+    })
+    .unwrap();
+    assert_eq!(journal.retained_sessions(), &BTreeSet::from([8]));
+    assert!(!loaded.sessions.contains_key(&8));
+    assert!(loaded.runs[&12].prompt.is_empty());
+    assert!(loaded.runs[&12].requests.is_empty());
+    let run = &original.runs[&12];
+    assert_eq!(
+        journal.run_payloads.request_count(12),
+        Some(run.requests.len())
+    );
+
+    loaded.sequence += 1;
+    loaded.runs.get_mut(&12).unwrap().text.push('!');
+    journal.append(&loaded).unwrap();
+    loaded.sequence += 1;
+    let session = loaded.sessions.get_mut(&7).unwrap();
+    session
+        .messages
+        .push(Message::text("assistant", "committed tail"));
+    magumu_context::synchronize(session).unwrap();
+    let mut tail = loaded.clone();
+    tail.sessions.get_mut(&7).unwrap().messages.remove(0);
+    journal
+        .append_incremental(&tail, &BTreeMap::from([(7, 1)]))
+        .unwrap();
+
+    let database = journal.database.as_ref().unwrap();
+    let committed = database.entity_view().unwrap();
+    let scope = HistoryScope {
+        project: "isolated".into(),
+        session: 7,
+    };
+    let history = database.history().latest(&scope).unwrap();
+    assert_run_payloads_load(database, run);
+    database
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_retaining_checkpoint
+         BEFORE UPDATE ON main.entity_head
+         WHEN (SELECT count(*) FROM main.messages)=4
+         BEGIN SELECT RAISE(ABORT,'retaining checkpoint rollback'); END;",
+        )
+        .unwrap();
+
+    let mut failed = loaded.clone();
+    failed.sequence += 1;
+    let session = failed.sessions.get_mut(&7).unwrap();
+    session
+        .messages
+        .push(Message::text("assistant", "rolled back tail"));
+    magumu_context::synchronize(session).unwrap();
+    let pending = session.recovery.sources[2].reference.message;
+    session.messages.drain(..2);
+    let error = journal.append_incremental(&failed, &BTreeMap::from([(7, 2)]));
+    assert!(matches!(error, Err(Error::Io(message))
+        if message.contains("retaining checkpoint rollback")));
+    assert_eq!(journal.retained_sessions(), &BTreeSet::from([8]));
+    let database = journal.database.as_ref().unwrap();
+    assert_eq!(database.entity_view().unwrap(), committed);
+    assert_eq!(database.history().latest(&scope).unwrap(), history);
+    assert_eq!(
+        database.history().version(&history, pending),
+        Err(HistoryError::MissingSource)
+    );
+    drop(journal);
+
+    loaded.sessions.insert(8, original.sessions[&8].clone());
+    let expected = loaded.runs.get_mut(&12).unwrap();
+    expected.prompt.clone_from(&run.prompt);
+    expected.requests.clone_from(&run.requests);
+    let (database, reopened) =
+        EntityJournal::open(&backend::database_path(&path).unwrap()).unwrap();
+    assert_eq!(database.entity_view().unwrap(), committed);
+    assert_eq!(database.history().latest(&scope).unwrap(), history);
+    super::equivalent(&loaded, &reopened);
+}

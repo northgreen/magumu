@@ -830,6 +830,7 @@ fn schema_validation_accepts_equivalent_sql_and_index_names() {
            \"version\" blob not null check(length(version)=8),
            \"created\" integer not null references commits(seq),
            \"source\" blob not null,
+           \"structure\" blob,
            unique(project,session,ordinal),
            primary key(project,session,message));",
         )

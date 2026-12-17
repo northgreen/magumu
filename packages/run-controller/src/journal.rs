@@ -11,10 +11,10 @@ mod query;
 mod recovery;
 
 use crate::{Result, Snapshot};
-use entities::EntityJournal;
+use entities::{EntityJournal, RunPayloadResidency};
 use rusqlite::params;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     path::{Path, PathBuf},
 };
@@ -24,6 +24,7 @@ pub struct Journal {
     path: Option<PathBuf>,
     database: Option<EntityJournal>,
     retained_sessions: BTreeSet<crate::Id>,
+    run_payloads: RunPayloadResidency,
     _lock: Option<File>,
 }
 
@@ -71,6 +72,7 @@ impl Journal {
             path: None,
             database: None,
             retained_sessions: BTreeSet::new(),
+            run_payloads: RunPayloadResidency::default(),
             _lock: None,
         }
     }
@@ -81,13 +83,22 @@ impl Journal {
     pub fn open(path: &Path) -> Result<(Self, Snapshot)> {
         Self::open_with(path, |path| {
             let (database, snapshot) = EntityJournal::open_for_startup(path)?;
-            Ok((database, snapshot, BTreeSet::new()))
+            Ok((
+                database,
+                snapshot,
+                BTreeSet::new(),
+                RunPayloadResidency::default(),
+            ))
         })
     }
 
     /// 恢复当前根引用的会话，其余会话由 Journal 保存并按需读取。
     pub fn open_referenced(path: &Path) -> Result<(Self, Snapshot)> {
-        Self::open_with(path, EntityJournal::open_referenced)
+        Self::open_with(path, |path| {
+            let (database, snapshot, retained) =
+                EntityJournal::open_referenced(path)?;
+            Ok((database, snapshot, retained, RunPayloadResidency::default()))
+        })
     }
 
     fn open_with(
@@ -98,6 +109,7 @@ impl Journal {
             EntityJournal,
             Snapshot,
             BTreeSet<crate::Id>,
+            RunPayloadResidency,
         )>,
     ) -> Result<(Self, Snapshot)> {
         let database_path = backend::database_path(path)?;
@@ -105,7 +117,7 @@ impl Journal {
         if !backend::exists(&database_path)? {
             migration::create(path, &database_path)?;
         }
-        let (database, mut snapshot, retained_sessions) =
+        let (database, mut snapshot, retained_sessions, run_payloads) =
             backend::open_existing(&database_path, restore)?;
         recovery::recover(&mut snapshot);
         let registered_tails = register_appended_sources(&mut snapshot)?;
@@ -115,6 +127,7 @@ impl Journal {
             path: Some(path.into()),
             database: Some(database),
             retained_sessions,
+            run_payloads,
             _lock: Some(lock),
         };
         if reuse_messages {
@@ -132,42 +145,52 @@ impl Journal {
     ///
     /// BTW 与组件进程态沿用原有持久投影；外部副作用由调用方确认。
     pub fn append(&mut self, snapshot: &Snapshot) -> Result<()> {
-        let retained = self.retention_after(snapshot);
-        let Some(database) = self.database.as_mut() else {
+        if self.database.is_none() {
             return Ok(());
-        };
-        let persisted = crate::btw_persistence::persistent(snapshot);
-        measure(snapshot.sequence, "entity_commit", || {
-            if self.retained_sessions.is_empty() {
-                database.commit(&persisted)
-            } else {
-                database.commit_retaining(&persisted, None, &retained)
-            }
-        })?;
-        self.retained_sessions = retained;
-        Ok(())
+        }
+        self.commit_checkpoint(
+            &crate::btw_persistence::persistent(snapshot),
+            None,
+            self.retention_after(snapshot),
+        )
     }
 
     /// 提交已过滤的检查点元数据及新消息尾段；基线使用绝对序数。
     pub(crate) fn append_incremental(
         &mut self,
         snapshot: &Snapshot,
-        message_bases: &std::collections::BTreeMap<crate::Id, usize>,
+        message_bases: &BTreeMap<crate::Id, usize>,
     ) -> Result<()> {
-        let retained = self.retention_after(snapshot);
+        self.commit_checkpoint(
+            snapshot,
+            Some(message_bases),
+            self.retention_after(snapshot),
+        )
+    }
+
+    fn commit_checkpoint(
+        &mut self,
+        snapshot: &Snapshot,
+        message_bases: Option<&BTreeMap<crate::Id, usize>>,
+        retained: BTreeSet<crate::Id>,
+    ) -> Result<()> {
         let Some(database) = self.database.as_mut() else {
             return Ok(());
         };
         measure(snapshot.sequence, "entity_commit", || {
-            if self.retained_sessions.is_empty() {
-                database.commit_incremental(snapshot, message_bases)
-            } else {
-                database.commit_incremental_retaining(
-                    snapshot,
-                    message_bases,
-                    &retained,
-                )
+            if message_bases.is_none()
+                && self.retained_sessions.is_empty()
+                && self.run_payloads.is_empty()
+            {
+                return database.commit(snapshot);
             }
+            database.commit_checkpoint(
+                snapshot,
+                message_bases,
+                &retained,
+                &BTreeSet::new(),
+                &self.run_payloads,
+            )
         })?;
         self.retained_sessions = retained;
         Ok(())

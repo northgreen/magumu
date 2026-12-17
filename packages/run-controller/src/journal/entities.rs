@@ -16,6 +16,7 @@ mod version;
 
 use super::{RunMetadata, history::HistoryStore};
 use crate::{Id, Result, Run, Session, Snapshot};
+pub(super) use fields::run_payloads::RunPayloadResidency;
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::BTreeSet, path::Path};
 pub(super) use store::EntitySink;
