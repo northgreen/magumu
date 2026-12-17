@@ -29,7 +29,7 @@ pub(super) fn project(
     snapshot.tools = original_tools;
     snapshot.interactions = original_interactions;
     snapshot.runs = original_runs;
-    display.runs = super::tui_run::display_runs(&snapshot.runs);
+    display.runs = super::tui_run::display_runs(snapshot);
     display.sessions = sessions;
     display.tools = tools;
     display.interactions = snapshot
@@ -492,6 +492,47 @@ mod tests {
             serde_json::to_value(&snapshot.interactions).unwrap(),
             original,
         );
+    }
+
+    #[tokio::test]
+    async fn display_keeps_only_the_requests_used_for_status() {
+        tokio::task::LocalSet::new().run_until(verify_request_facts()).await;
+    }
+
+    async fn verify_request_facts() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut engine, _, _registrations) =
+            crate::approval::regressions::fixture(root.path());
+        let snapshot = &mut engine.snapshot;
+        let model = snapshot.agents[&1].model.clone();
+        let run = snapshot.runs.get_mut(&3).unwrap();
+        let records = [(model.as_str(), 1), (model.as_str(), 2), ("other", 3)];
+        run.requests.extend(records.map(|(model, revision)| {
+            crate::RequestRecord {
+                thinking: None,
+                parent_request: None,
+                failure: None,
+                selection: Default::default(),
+                context_usage: None,
+                usage: None,
+                instructions: None,
+                finish: None,
+                model: model.into(),
+                system_prompt: "frozen prompt".repeat(128),
+                tools: Default::default(),
+                context_revision: revision,
+                runtime_context: "frozen runtime".into(),
+            }
+        }));
+
+        let display = project(snapshot, &BTreeMap::new());
+        let requests = &display.runs[&3].requests;
+        assert!(requests.iter().map(|r| r.context_revision).eq([2, 3]));
+        assert!(requests.iter().all(|request| {
+            request.system_prompt.is_empty() && request.runtime_context.is_empty()
+        }));
+        assert_eq!(snapshot.runs[&3].requests.len(), 3);
+        assert!(!snapshot.runs[&3].requests[0].system_prompt.is_empty());
     }
 
     #[tokio::test]

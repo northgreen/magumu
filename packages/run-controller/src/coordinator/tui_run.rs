@@ -11,7 +11,7 @@ use super::snapshot_export::{RetainedRuns, hydrate_run};
 use crate::components::journal::session_load::{
     EXPORT, RetainedSessions, export_bridge,
 };
-use crate::{Error, Id, Result, Run, RunState, Snapshot};
+use crate::{Error, Id, RequestRecord, Result, Run, RunState, Snapshot};
 
 pub(crate) struct RunCapture {
     run: Run,
@@ -143,10 +143,67 @@ fn source_changed() -> Error {
     Error::Recovery(RecoveryError::SourceChanged)
 }
 
-pub(super) fn display_runs(runs: &BTreeMap<Id, Run>) -> BTreeMap<Id, Run> {
-    runs.iter()
+/// Keep only the request facts used by the routine status surfaces.
+pub(super) fn display_runs(snapshot: &Snapshot) -> BTreeMap<Id, Run> {
+    let mut display: BTreeMap<_, _> = snapshot
+        .runs
+        .iter()
         .map(|(&id, run)| (id, display_run(run)))
-        .collect()
+        .collect();
+    for agent in snapshot.agents.values() {
+        let mut runs = snapshot
+            .runs
+            .iter()
+            .rev()
+            .filter(|(_, run)| run.agent == agent.id);
+        let Some((latest_id, latest)) = runs.next() else {
+            continue;
+        };
+        let last = latest.requests.last();
+        let current = std::iter::once((latest_id, latest))
+            .chain(runs)
+            .find_map(|(id, run)| {
+                run.requests
+                    .iter()
+                    .rfind(|request| request.model == agent.model)
+                    .map(|request| (id, request))
+            });
+        if let Some((id, request)) = current
+            && !last.is_some_and(|last| std::ptr::eq(last, request))
+        {
+            display
+                .get_mut(id)
+                .expect("display Run")
+                .requests
+                .push(facts(request));
+        }
+        if let Some(request) = last {
+            display
+                .get_mut(latest_id)
+                .expect("display Run")
+                .requests
+                .push(facts(request));
+        }
+    }
+    display
+}
+
+fn facts(request: &RequestRecord) -> RequestRecord {
+    RequestRecord {
+        model: request.model.clone(),
+        context_revision: request.context_revision,
+        context_usage: request.context_usage.clone(),
+        usage: request.usage.clone(),
+        thinking: None,
+        parent_request: None,
+        failure: None,
+        selection: Default::default(),
+        instructions: None,
+        finish: None,
+        system_prompt: String::new(),
+        tools: Default::default(),
+        runtime_context: String::new(),
+    }
 }
 
 fn display_run(run: &Run) -> Run {
@@ -164,7 +221,7 @@ fn display_run(run: &Run) -> Run {
         steps,
         input_tokens,
         output_tokens,
-        requests,
+        requests: _,
     } = run;
     Run {
         id: *id,
@@ -180,6 +237,6 @@ fn display_run(run: &Run) -> Run {
         steps: *steps,
         input_tokens: *input_tokens,
         output_tokens: *output_tokens,
-        requests: requests.clone(),
+        requests: Vec::new(),
     }
 }

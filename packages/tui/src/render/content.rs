@@ -15,6 +15,35 @@ pub(crate) mod mail;
 pub(super) mod tool_details;
 mod tool_preview;
 
+/// Preserve the role preamble for both built-in prompt readers.
+pub(crate) fn prompt_role(
+    snapshot: &magumu_session_api::Snapshot,
+    agent: &magumu_session_api::Agent,
+) -> String {
+    let role = snapshot.roles.get(&agent.role);
+    format!(
+        "Role: {}\n{}\n\n实际请求快照：\n{}",
+        agent.role,
+        role.map(|r| r.system_prompt.as_str())
+            .unwrap_or("角色不可用"),
+        ""
+    )
+}
+
+/// Render the exact request records obtained by an explicit inspection.
+pub(crate) fn prompt_projection(
+    mut role: String,
+    run: Option<&magumu_session_api::Run>,
+) -> Projection {
+    let requests = run
+        .map(|run| {
+            serde_json::to_string_pretty(&run.requests).unwrap_or_default()
+        })
+        .unwrap_or_else(|| "No run yet".into());
+    role.push_str(&requests);
+    Projection::text(role)
+}
+
 /// 显式摘要详情同时展示物化代次与回收状态，不把Applied字节误称净省token。
 fn context_summary(session: &magumu_session_api::Session) -> String {
     let stats = &session.recovery.stats;
@@ -544,30 +573,18 @@ pub(crate) fn build(
                 .map(context_summary)
                 .unwrap_or_default(),
         ),
-        BufferKind::Prompt => Projection::text(
-            agent
-                .and_then(|id| ui.snapshot.agents.get(&id))
-                .map(|a| {
-                    let role = ui.snapshot.roles.get(&a.role);
-                    let actual = ui
-                        .snapshot
-                        .runs
-                        .values()
-                        .filter(|r| r.agent == a.id)
-                        .next_back();
-                    format!(
-                        "Role: {}\n{}\n\n实际请求快照：\n{}",
-                        a.role,
-                        role.map(|r| r.system_prompt.as_str())
-                            .unwrap_or("角色不可用"),
-                        actual
-                            .map(|r| serde_json::to_string_pretty(&r.requests)
-                                .unwrap_or_default())
-                            .unwrap_or_else(|| "No run yet".into())
-                    )
-                })
-                .unwrap_or_default(),
-        ),
+        BufferKind::Prompt => agent
+            .and_then(|id| ui.snapshot.agents.get(&id))
+            .map(|agent| {
+                let actual = ui
+                    .snapshot
+                    .runs
+                    .values()
+                    .rev()
+                    .find(|run| run.agent == agent.id);
+                prompt_projection(prompt_role(&ui.snapshot, agent), actual)
+            })
+            .unwrap_or_else(|| Projection::text(String::new())),
         BufferKind::Buffers => crate::workspace::buffers::project(ui, _query),
         _ => Projection::text(String::new()),
     }

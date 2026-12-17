@@ -296,6 +296,23 @@ def exercise(binary, directory, configuration):
             return 0 <= earlier < latest and "fixture-list" not in frame
 
         until(tail_visible, "tail shows the preceding tool result and latest reply")
+        send("\x1b[19~")
+
+        def exact_request_visible():
+            # Routine refresh omits selection; only the exact read can show a
+            # nonempty tool-selection array inside the actual request JSON.
+            _, label, body = visible().partition("实际请求快照：")
+            return bool(
+                label
+                and re.search(
+                    r'"selection":\s*\{[^\n]*\n[^\n]*"tools":\s*\[\s*(?:│\s*\n[^\n]*│\s*)?\{',
+                    body,
+                )
+            )
+
+        until(exact_request_visible, "F8 reads the exact tool selection")
+        send("\x1b")
+        until(tail_visible, "conversation restored after closing F8")
         send("\x1b[<0;60;10M\x1b[<0;60;10m")
         send("\x1b[<64;60;10M" * 2)
         until(
@@ -383,7 +400,7 @@ def exercise(binary, directory, configuration):
         assert not errors, "history wheel seam:\n" + "\n".join(errors)
         print(
             "PTY PASS: continuous Unicode history, Home/End, recent tool result, "
-            "resize, window retirement and terminal restoration"
+            "exact request details, resize, window retirement and terminal restoration"
         )
     finally:
         if process.poll() is None:

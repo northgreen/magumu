@@ -133,6 +133,11 @@ impl ContentProvider {
         request: ContentRequest,
         source: ObjectRef<ContentSource>,
     ) -> composition_compat::Result<Option<Document>> {
+        let prompt = if self.kind == BufferKind::Prompt {
+            self.prompt_projection(&request, &source).await?
+        } else {
+            None
+        };
         let (projection, slot) = {
             let state = self.state.borrow();
             let buffer = state
@@ -153,7 +158,9 @@ impl ContentProvider {
             {
                 return Err(foreign("内容准备批次已过期"));
             }
-            let projection = crate::render::project_buffer(&state, buffer.id);
+            let projection = prompt.unwrap_or_else(|| {
+                crate::render::project_buffer(&state, buffer.id)
+            });
             let slot =
                 slot.map(|slot| (slot.document.clone(), slot.cancel.clone()));
             (projection, slot)
@@ -229,6 +236,62 @@ impl ContentProvider {
         Ok(Some(output))
     }
 }
+impl ContentProvider {
+    async fn prompt_projection(
+        &self,
+        request: &ContentRequest,
+        source: &ObjectRef<ContentSource>,
+    ) -> composition_compat::Result<Option<crate::render::content::Projection>>
+    {
+        let Some(context) = composition_compat::active_context() else {
+            return Ok(None);
+        };
+        let (run, role) = {
+            let state = self.state.borrow();
+            let Some(agent) =
+                request.agent.and_then(|id| state.snapshot.agents.get(&id))
+            else {
+                return Ok(None);
+            };
+            let run = state
+                .snapshot
+                .runs
+                .iter()
+                .rev()
+                .find(|(_, run)| run.agent == agent.id)
+                .map(|(&id, _)| id);
+            let role =
+                crate::render::content::prompt_role(&state.snapshot, agent);
+            (run, role)
+        };
+        let reader = ContentSourceClient::new(source.object.clone(), context)?;
+        let observed = match run {
+            Some(id) => {
+                match reader
+                    .read(Read {
+                        section: Section::Run,
+                        id: Some(id),
+                        offset: 0,
+                        limit: 1,
+                    })
+                    .await?
+                    .map_err(foreign)?
+                {
+                    ReadReply::Run(record) => Some(record),
+                    _ => return Err(foreign("Run详情返回了不同的内容类型")),
+                }
+            }
+            None => None,
+        };
+        let projection = tokio::task::spawn_blocking(move || {
+            crate::render::content::prompt_projection(role, observed.as_deref())
+        })
+        .await
+        .map_err(foreign)?;
+        Ok(Some(projection))
+    }
+}
+
 // 同进程内置提供者仍经core调用，以一次性请求槽交付；插件直接返回严格Document DTO
 struct NativeDelivery {
     state: Rc<RefCell<Ui>>,
