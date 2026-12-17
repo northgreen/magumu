@@ -30,7 +30,7 @@ impl Engine {
         name: &str,
         args: &Value,
     ) -> Option<Id> {
-        if !self.client.uses_cold_export() {
+        if !self.client.uses_cold_sessions() {
             return None;
         }
         if self.is_knowledge_expand(name, args) {

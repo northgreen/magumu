@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 pub(in crate::journal) mod structure;
 
-#[allow(dead_code, reason = "explicit archive repair awaits an owner entry")]
 pub(in crate::journal) mod repair;
 
 /// 与实体检查点共用事务，只渲染尚未归档的原文。

@@ -212,6 +212,7 @@ pub struct ActorClient {
     execution_cursor: std::rc::Rc<std::cell::Cell<usize>>,
     pub(crate) snapshot_reader: std::rc::Rc<SnapshotReader>,
     cold_export: std::rc::Rc<std::cell::Cell<bool>>,
+    cold_sessions: std::rc::Rc<std::cell::Cell<bool>>,
     capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
@@ -516,6 +517,10 @@ impl ActorClient {
         self.cold_export.get()
     }
 
+    pub(crate) fn uses_cold_sessions(&self) -> bool {
+        self.cold_sessions.get()
+    }
+
     async fn export_snapshot(
         &self,
         capture: impl AsyncFnMut() -> Result<snapshot_export::ExportCapture>,
@@ -743,6 +748,7 @@ pub(crate) struct Engine {
     pub(crate) mail_trigger_active: bool,
     /// Whether confirmed source bodies are available through the Journal.
     pub(crate) durable_history: bool,
+    pub(crate) retained_runs: Option<snapshot_export::RetainedRuns>,
     /// Absolute message counts after the last write admitted to the FIFO.
     pub(crate) queued_message_bases: Option<BTreeMap<Id, usize>>,
     /// Source counts after the last accepted write, including legacy gaps.
@@ -946,7 +952,7 @@ fn start_host_with_knowledge(
         config,
         models,
         tools,
-        snapshot,
+        snapshot.into(),
         knowledge,
     )?;
     let client = host.client.clone();
@@ -997,10 +1003,17 @@ fn prepare_snapshot(
     tools: &Tools,
     snapshot: &mut Snapshot,
     knowledge: Option<&crate::knowledge::KnowledgeRuntime>,
+    retained_runs: Option<&snapshot_export::RetainedRuns>,
 ) -> Result<crate::capability::Directory> {
     config.validate()?;
     snapshot.validate_domains()?;
-    crate::mailbox::validate_mail(snapshot)?;
+    if let Some(runs) = retained_runs {
+        crate::mailbox::validate_mail_with_request_counts(snapshot, |id| {
+            runs.request_counts.get(&id).copied()
+        })?;
+    } else {
+        crate::mailbox::validate_mail(snapshot)?;
+    }
     tools.attach(application.clone())?;
     let capabilities = match &tools.capabilities {
         Some(directory) => directory.clone(),
@@ -1149,6 +1162,7 @@ fn create_client(
         execution_cursor: Default::default(),
         snapshot_reader: Default::default(),
         cold_export: Default::default(),
+        cold_sessions: Default::default(),
         capabilities: capabilities.clone(),
         owns_host,
         ready: readiness,
@@ -1203,6 +1217,7 @@ fn assemble_engine(input: EngineInput) -> Result<Engine> {
     let engine = Engine {
         mail_trigger_active: false,
         durable_history: false,
+        retained_runs: None,
         queued_message_bases: None,
         queued_source_heads: BTreeMap::new(),
         confirmed_source_heads: BTreeMap::new(),
@@ -1274,15 +1289,20 @@ fn prepare_host(
     config: AgentSettings,
     models: Models,
     tools: Tools,
-    mut snapshot: Snapshot,
+    capture: snapshot_export::ExportCapture,
     knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<PreparedHost> {
+    let snapshot_export::ExportCapture {
+        mut snapshot,
+        retained_runs,
+    } = capture;
     let capabilities = prepare_snapshot(
         &application,
         &config,
         &tools,
         &mut snapshot,
         knowledge.as_ref(),
+        retained_runs.as_ref(),
     )?;
     let ClientChannels {
         client,
@@ -1296,7 +1316,7 @@ fn prepare_host(
     let registrations = BTreeMap::new();
     let resource_registrations = crate::resources::register(&tools, &client)?;
     merge_snapshot_config(&mut snapshot, &config);
-    let engine = assemble_engine(EngineInput {
+    let mut engine = assemble_engine(EngineInput {
         application,
         config,
         snapshot,
@@ -1310,6 +1330,7 @@ fn prepare_host(
         registrations,
         resource_registrations,
     })?;
+    engine.retained_runs = retained_runs;
     Ok(PreparedHost {
         client,
         rx,
@@ -1641,10 +1662,12 @@ async fn start_components(
     completion: watch::Receiver<Option<ActorCompletion>>,
 ) -> Result<()> {
     engine.durable_history = journal.path().is_some();
+    let cold_sessions = !journal.retained_sessions().is_empty();
+    engine.client.cold_sessions.set(cold_sessions);
     engine
         .client
         .cold_export
-        .set(!journal.retained_sessions().is_empty());
+        .set(cold_sessions || engine.retained_runs.is_some());
     let (journal, retained) =
         prepare_retained_sources(engine, journal, application.cancellation())
             .await?;
@@ -1902,7 +1925,8 @@ async fn dispatch_input(
             let _ = reply.send(read_snapshot(engine, false).await);
         }
         Input::ExportSnapshot(reply) => {
-            let _ = reply.send(read_snapshot(engine, false).await.into());
+            let snapshot = read_snapshot(engine, false).await;
+            let _ = reply.send(engine.capture_export(snapshot));
         }
         Input::TuiRefresh(reply) => {
             let _ = reply.send(read_snapshot(engine, true).await);
@@ -2026,7 +2050,7 @@ async fn dispatch_input(
         Input::DurableExportSnapshot(reply) => {
             let result = engine
                 .synchronize_sources()
-                .map(|()| engine.snapshot.clone().into());
+                .map(|()| engine.capture_export(engine.snapshot.clone()));
             engine.confirm(reply, result);
         }
         Input::HistorianPrefix { ticket, reply } => {

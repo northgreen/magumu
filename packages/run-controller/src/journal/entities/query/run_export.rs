@@ -1,7 +1,8 @@
 use super::{EntityJournal, Query, sql};
 use crate::RunState;
 use crate::components::journal::session_load::{
-    ExactRunPayload, RunPayload, RunPayloadIdentity, RunPayloadPart,
+    ExactRunPayload, RUN_EXPORT_PAYLOAD_BYTES, RunPayload, RunPayloadIdentity,
+    RunPayloadPart,
 };
 use crate::journal::entities::codec::CHUNK_BYTES;
 use magumu_session_api::{entity_query::EntityView, history::*};
@@ -9,8 +10,6 @@ use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-// Export ABI v2 bounds the encoded size of each complete prompt or request.
-const PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 const SCALAR_BYTES: usize = 32;
 
 impl EntityJournal {
@@ -94,7 +93,7 @@ impl RunVersion<'_> {
                 "run",
                 owner,
                 "prompt",
-                PAYLOAD_BYTES,
+                RUN_EXPORT_PAYLOAD_BYTES,
             )?),
             RunPayloadPart::Request(ordinal) => RunPayload::Request(
                 ordinal,
@@ -102,7 +101,7 @@ impl RunVersion<'_> {
                     "run.requests",
                     owner,
                     &format!("{ordinal:020}"),
-                    PAYLOAD_BYTES,
+                    RUN_EXPORT_PAYLOAD_BYTES,
                 )?,
             ),
         })

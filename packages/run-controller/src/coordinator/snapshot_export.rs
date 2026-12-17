@@ -14,9 +14,19 @@ pub(crate) struct ExportCapture {
     pub(crate) retained_runs: Option<RetainedRuns>,
 }
 
+#[derive(Clone)]
 pub(crate) struct RetainedRuns {
     pub(crate) root: EntityView,
     pub(crate) request_counts: BTreeMap<Id, usize>,
+}
+
+impl crate::coordinator::Engine {
+    pub(crate) fn capture_export(&self, snapshot: Snapshot) -> ExportCapture {
+        ExportCapture {
+            snapshot,
+            retained_runs: self.retained_runs.clone(),
+        }
+    }
 }
 
 impl From<Snapshot> for ExportCapture {

@@ -1,16 +1,19 @@
-//! Opt-in residency for confirmed terminal Run prompt and request entities.
-#![allow(dead_code, reason = "cold Run payloads await snapshot consumers")]
+//! Residency for confirmed terminal Run prompt and request entities.
 
-use super::{Reader, Writer, io, nested, restore_sessions, restore_with};
-use crate::journal::entities::{
-    EntityJournal, schema, store::active::run_active,
-};
-use crate::{Error, Id, RequestRecord, Result, Run, RunState, Snapshot};
+use super::{Reader, Writer, io, nested};
+#[cfg(test)]
+use super::{restore_sessions, restore_with};
+#[cfg(test)]
+use crate::RequestRecord;
+use crate::components::journal::session_load::RUN_EXPORT_PAYLOAD_BYTES;
+use crate::journal::entities::store::active::run_active;
+#[cfg(test)]
+use crate::journal::entities::{EntityJournal, schema};
+use crate::{Error, Id, Result, Run, RunState, Snapshot};
 use rusqlite::{Connection, params};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::{collections::BTreeSet, path::Path};
 
 const REQUESTS: &str = "run.requests";
 
@@ -24,6 +27,10 @@ impl RunPayloadResidency {
     pub(in crate::journal) fn is_empty(&self) -> bool {
         self.request_counts.is_empty()
     }
+    pub(in crate::journal) fn request_counts(&self) -> &BTreeMap<Id, usize> {
+        &self.request_counts
+    }
+
     pub(in crate::journal) fn request_count(&self, id: Id) -> Option<usize> {
         self.request_counts.get(&id).copied()
     }
@@ -48,6 +55,7 @@ macro_rules! run_header {
     };
 }
 
+#[cfg(test)]
 impl EntityJournal {
     /// Restore all Run headers, leaving the selected terminal payloads on disk.
     /// The returned residency must accompany checkpoints of this snapshot.
@@ -102,6 +110,48 @@ impl EntityJournal {
     }
 }
 
+pub(super) fn restore_retired_runs(
+    reader: &Reader<'_>,
+    snapshot: &mut Snapshot,
+    residency: &mut RunPayloadResidency,
+) -> Result<()> {
+    reader.each("runs", "", |owner| {
+        let id: Id = serde_json::from_str(owner).map_err(io)?;
+        let agent: Id = reader.value("run", owner, "agent")?;
+        let run = if snapshot.retired_agents.contains_key(&agent)
+            && !snapshot.agents.contains_key(&agent)
+            && can_retain(reader, owner)?
+        {
+            let (header, count) = read_header(reader, owner, id)?;
+            residency.request_counts.insert(id, count);
+            header
+        } else {
+            nested::read_run(reader, owner)?
+        };
+        snapshot.runs.insert(id, run);
+        Ok(())
+    })
+}
+
+fn can_retain(reader: &Reader<'_>, owner: &str) -> Result<bool> {
+    let state: RunState = reader.value("run", owner, "state")?;
+    if run_active(&state) || is_pinned(reader.0, owner)? {
+        return Ok(false);
+    }
+    reader
+        .0
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM entities WHERE namespace='run'
+            AND owner=?1 AND k='prompt' AND bytes>?2)
+         AND NOT EXISTS(SELECT 1 FROM entities WHERE namespace=?3
+            AND owner=?1 AND bytes>?2)",
+            params![owner, RUN_EXPORT_PAYLOAD_BYTES, REQUESTS],
+            |row| row.get(0),
+        )
+        .map_err(io)
+}
+
+#[cfg(test)]
 fn restore(
     connection: &Connection,
     cold: &BTreeSet<Id>,
@@ -265,6 +315,7 @@ fn retain_entities(
     Ok(())
 }
 
+#[cfg(test)]
 fn read_exact<T>(
     connection: &Connection,
     id: Id,
@@ -299,18 +350,21 @@ fn check_terminal(id: Id, state: &RunState) -> Result<()> {
 }
 
 fn check_unpinned(connection: &Connection, id: Id, owner: &str) -> Result<()> {
-    let pinned: bool = connection
+    if is_pinned(connection, owner)? {
+        return Err(io(format_args!("Run {id} is pinned")));
+    }
+    Ok(())
+}
+
+fn is_pinned(connection: &Connection, owner: &str) -> Result<bool> {
+    connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM entity_active
          WHERE kind='pin' AND namespace='runs' AND owner='' AND k=?1)",
             [owner],
             |row| row.get(0),
         )
-        .map_err(io)?;
-    if pinned {
-        return Err(io(format_args!("Run {id} is pinned")));
-    }
-    Ok(())
+        .map_err(io)
 }
 
 fn exists(

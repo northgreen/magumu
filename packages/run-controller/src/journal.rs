@@ -10,7 +10,7 @@ mod migration;
 mod query;
 mod recovery;
 
-use crate::{Result, Snapshot};
+use crate::{Result, Snapshot, coordinator::snapshot_export::RetainedRuns};
 use entities::{EntityJournal, RunPayloadResidency};
 use rusqlite::params;
 use std::{
@@ -43,13 +43,22 @@ pub(crate) struct RunMetadata {
 pub struct JournalStartup {
     journal: Journal,
     snapshot: Snapshot,
+    retained_runs: Option<RetainedRuns>,
 }
 
 impl JournalStartup {
-    /// 打开 Journal 并携带其已提交的引用会话快照。
+    /// 打开引用会话和 Run 头部，绑定冷载荷计数与已提交的签名根。
     pub fn open_referenced(path: &Path) -> Result<Self> {
-        let (journal, snapshot) = Journal::open_referenced(path)?;
-        Ok(Self { journal, snapshot })
+        let (journal, snapshot) = Journal::open_with(
+            path,
+            EntityJournal::open_referenced_with_retired_runs,
+        )?;
+        let retained_runs = journal.capture_retained_runs()?;
+        Ok(Self {
+            journal,
+            snapshot,
+            retained_runs,
+        })
     }
 
     /// 创建不含持久历史的启动输入。
@@ -57,11 +66,14 @@ impl JournalStartup {
         Self {
             journal: Journal::memory(),
             snapshot: Snapshot::default(),
+            retained_runs: None,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Journal, Snapshot) {
-        (self.journal, self.snapshot)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (Journal, Snapshot, Option<RetainedRuns>) {
+        (self.journal, self.snapshot, self.retained_runs)
     }
 }
 

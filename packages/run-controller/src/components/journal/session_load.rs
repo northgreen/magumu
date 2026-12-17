@@ -111,6 +111,8 @@ pub(crate) async fn load_session(
 }
 
 pub(crate) const EXPORT: &str = "app.journal_session_export/v2";
+// The v2 reader transfers one complete encoded payload per call.
+pub(crate) const RUN_EXPORT_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 /// One address within a Run selected by the host export capture.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ComponentValue)]

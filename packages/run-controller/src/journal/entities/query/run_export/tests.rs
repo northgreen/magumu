@@ -147,7 +147,7 @@ fn export_rejects_unavailable_roots_corruption_and_oversize_payloads() {
         .execute(
             "UPDATE entity_versions SET bytes=?1
          WHERE namespace='run' AND owner=?2 AND k='prompt'",
-            params![PAYLOAD_BYTES + 1, OWNER.run.to_string()],
+            params![RUN_EXPORT_PAYLOAD_BYTES + 1, OWNER.run.to_string()],
         )
         .unwrap();
     assert!(matches!(

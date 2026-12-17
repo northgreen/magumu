@@ -8,6 +8,9 @@ use history_schema::validate_tables;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
+pub(super) const HISTORY_CHUNK_BYTES: usize = 64 * 1024;
+pub(super) const HISTORY_METADATA_BYTES: usize = 16 * 1024;
+
 const LEGACY_TABLES: &[&str] = &[
     "entity_schema",
     "entity_head",
@@ -53,6 +56,24 @@ pub(super) fn open_referenced(
     Ok((history, snapshot, retained))
 }
 
+pub(super) fn open_referenced_with_retired_runs(
+    path: &Path,
+) -> Result<(
+    HistoryStore,
+    Snapshot,
+    std::collections::BTreeSet<crate::Id>,
+    super::RunPayloadResidency,
+)> {
+    let (history, restored) = open_database(path, upgrade)?;
+    let (snapshot, sessions, runs) = match restored {
+        Some(snapshot) => (snapshot, Default::default(), Default::default()),
+        None => {
+            fields::restore_referenced_with_retired_runs(&history.connection)?
+        }
+    };
+    Ok((history, snapshot, sessions, runs))
+}
+
 pub(super) fn open_current(path: &Path) -> Result<HistoryStore> {
     open_database(path, |_, _| {
         Err(io("selected startup requires a current entity schema"))
@@ -77,8 +98,13 @@ fn open_database(
         _ => None,
     };
     secure_file(path)?;
-    let history =
-        HistoryStore::open(path, 64 * 1024, 16 * 1024, 4096).map_err(io)?;
+    let history = HistoryStore::open(
+        path,
+        HISTORY_CHUNK_BYTES,
+        HISTORY_METADATA_BYTES,
+        4096,
+    )
+    .map_err(io)?;
     #[cfg(unix)]
     private_sidecars(path)?;
     initialize(&history.connection)?;
@@ -178,6 +204,32 @@ pub(super) fn validate_readable(connection: &Connection) -> Result<()> {
     existing_schema(connection)?
         .map(|_| ())
         .ok_or_else(|| corruption("missing entity_schema"))
+}
+
+pub(super) fn validate_repair_root(connection: &Connection) -> Result<()> {
+    let history_version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(io)?;
+    if history_version != history_schema::VERSION
+        || existing_schema(connection)? != Some(Version::RunLocator)
+    {
+        return Err(corruption("archive repair requires current schemas"));
+    }
+    history_schema::validate_schema(connection).map_err(corruption)?;
+    let rooted: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM entity_head h JOIN root_versions r
+             USING(generation,seq,next_id) WHERE h.singleton=1
+                AND h.generation>0 AND typeof(h.seq)='blob' AND length(h.seq)=8
+                AND typeof(h.next_id)='blob' AND length(h.next_id)=8)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(io)?;
+    if !rooted {
+        return Err(corruption("missing durable entity root"));
+    }
+    Ok(())
 }
 
 fn validate_history_version(connection: &Connection) -> Result<()> {

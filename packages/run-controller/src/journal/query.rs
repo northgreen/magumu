@@ -7,6 +7,22 @@ use magumu_session_api::entity_query::*;
 use magumu_session_api::history::{HistoryError, HistoryResult, PageBudget};
 
 impl Journal {
+    pub(crate) fn capture_retained_runs(
+        &self,
+    ) -> crate::Result<Option<crate::coordinator::snapshot_export::RetainedRuns>>
+    {
+        if self.run_payloads.is_empty() {
+            return Ok(None);
+        }
+        let root = self.entity_view().map_err(|error| {
+            crate::Error::Io(format!("Journal 冷 Run 根读取失败：{error}"))
+        })?;
+        Ok(Some(crate::coordinator::snapshot_export::RetainedRuns {
+            root,
+            request_counts: self.run_payloads.request_counts().clone(),
+        }))
+    }
+
     /// Read one exact Run payload through the host export service.
     pub(crate) fn export_run_payload(
         &self,
@@ -14,6 +30,14 @@ impl Journal {
         expected: RunPayloadIdentity,
         part: RunPayloadPart,
     ) -> HistoryResult<ExactRunPayload> {
+        let count = self
+            .run_payloads
+            .request_count(expected.run)
+            .ok_or(HistoryError::MissingSource)?;
+        if matches!(part, RunPayloadPart::Request(ordinal) if ordinal >= count)
+        {
+            return Err(HistoryError::MissingSource);
+        }
         self.entity_database()?
             .export_run_payload(view, expected, part)
     }

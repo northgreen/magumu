@@ -1,7 +1,48 @@
 //! Restore one interior archive row from independently verified evidence.
 use super::*;
 use magumu_session_api::{SourceEntry, SourcePart};
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::{OpenFlags, Transaction, TransactionBehavior};
+
+impl HistoryStore {
+    pub(in crate::journal) fn open_for_repair(
+        path: &Path,
+        chunk_bytes: usize,
+        metadata_bytes: usize,
+    ) -> HistoryResult<Self> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(sql_error)?;
+        connection
+            .execute_batch(
+                "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+                 PRAGMA mmap_size=0; PRAGMA cache_size=-4096; PRAGMA temp_store=FILE;",
+            )
+            .map_err(sql_error)?;
+        let mode: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .map_err(sql_error)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(HistoryError::StorageCorrupt);
+        }
+        let identity = connection
+            .query_row(
+                "SELECT identity FROM history_identity
+                 WHERE typeof(identity)='blob' AND length(identity)=32
+                   AND (SELECT count(*) FROM history_identity)=1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        Ok(Self {
+            connection,
+            chunk_bytes,
+            metadata_bytes,
+            identity,
+        })
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::journal) enum RepairError {

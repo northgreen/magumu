@@ -12,6 +12,7 @@ use magumu::sources::{
 use magumu_context::InstructionSnapshotExt;
 use magumu_run_controller::*;
 use magumu_session_api::Client;
+mod archive_repair;
 mod components;
 mod headless;
 mod logging;
@@ -55,7 +56,7 @@ async fn main() {
 fn runtime_lease() -> Result<Option<magumu::distribution::RuntimeLease>> {
     if matches!(
         std::env::args().nth(1).as_deref(),
-        Some("config" | "modules" | "migrate")
+        Some("config" | "modules" | "migrate" | "repair-archive")
     ) {
         return Ok(None);
     }
@@ -111,6 +112,10 @@ impl Cli {
     async fn parse() -> Result<Entry> {
         let first = std::env::args().nth(1);
         match first.as_deref() {
+            Some("repair-archive") => {
+                archive_repair::command(std::env::args().skip(2))?;
+                return Ok(Entry::Handled);
+            }
             Some("migrate") => {
                 sources::migration::command(std::env::args().skip(2))?;
                 return Ok(Entry::Handled);
@@ -360,7 +365,7 @@ fn option_value(
         .ok_or_else(|| Error::Configuration(usage.into()))
 }
 
-/// 打印 `--help` 文本；内容逐字节保持旧入口
+/// 打印 `--help` 文本
 fn print_help() {
     println!(concat!(
         "magumu [--config FILE] [--workspace PATH]\n",
@@ -370,6 +375,7 @@ fn print_help() {
         "模型目录：magumu config models import-pi|list|show\n",
         "旧数据：magumu migrate [--dry-run | --apply] ",
         "[--project PATH]\n",
+        "离线修复：magumu repair-archive JOURNAL.jsonl ORDINAL SOURCE.json\n",
         "模型候选：models list|discover --provider NAME ",
         "[--config FILE]\n",
         "[--journal PATH | --memory] [--keys FILE] [--headless]\n",

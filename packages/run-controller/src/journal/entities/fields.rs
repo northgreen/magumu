@@ -141,6 +141,23 @@ pub(super) fn restore_referenced_sessions(
     })
 }
 
+pub(super) fn restore_referenced_with_retired_runs(
+    connection: &Connection,
+) -> Result<(Snapshot, BTreeSet<Id>, run_payloads::RunPayloadResidency)> {
+    let transaction = connection.unchecked_transaction().map_err(io)?;
+    let mut residency = run_payloads::RunPayloadResidency::default();
+    let mut retained = BTreeSet::new();
+    let snapshot = restore_with(&transaction, |reader, snapshot| {
+        run_payloads::restore_retired_runs(reader, snapshot, &mut residency)?;
+        let selected = startup::explicit_references(snapshot);
+        retained =
+            startup::restore_sessions(reader, snapshot, Some(&selected))?;
+        Ok(())
+    })?;
+    transaction.commit().map_err(io)?;
+    Ok((snapshot, retained, residency))
+}
+
 pub(super) fn restore_startup_with_selection(
     connection: &Connection,
     select: impl FnOnce(&Snapshot) -> Option<BTreeSet<Id>>,

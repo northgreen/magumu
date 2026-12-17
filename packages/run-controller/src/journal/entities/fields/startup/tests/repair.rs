@@ -131,7 +131,7 @@ fn read_entity(
 
 #[test]
 fn repair_publishes_a_fresh_history_waterline_and_preserves_tombstones() {
-    let mut fixture = Fixture::new(2);
+    let fixture = Fixture::new(2);
     let old = fixture.view();
     fixture.remove_archive_row(GAP, false);
     for open in [Journal::open_referenced, Journal::open] {
@@ -142,8 +142,7 @@ fn repair_publishes_a_fresh_history_waterline_and_preserves_tombstones() {
     let source = &fixture.sources[GAP];
     let before = fixture.counts();
     let receipt =
-        restore_interior_gap(&mut fixture.history, GAP, source, read_entity)
-            .unwrap();
+        Journal::repair_archive_gap(&fixture.path, GAP, source).unwrap();
     let new = fixture.history.freeze(&receipt).unwrap();
     assert_eq!(new, fixture.view());
     assert!(new.durable_waterline > old.durable_waterline);
@@ -352,4 +351,47 @@ fn repair_rejects_deleted_source_with_or_without_the_tombstone_row() {
         );
         assert_eq!(fixture.counts(), before);
     }
+}
+
+#[test]
+fn offline_repair_reads_only_the_target_message_and_holds_the_writer_lock() {
+    let fixture = Fixture::new(2);
+    fixture.remove_archive_row(GAP, false);
+    let source = &fixture.sources[GAP];
+    let before = fixture.counts();
+    let lock = backend::acquire_lock(&fixture.path).unwrap();
+    assert!(
+        matches!(Journal::repair_archive_gap(&fixture.path, GAP, source),
+        Err(crate::Error::Io(message)) if message.contains("already in use"))
+    );
+    drop(lock);
+    let mut wrong = source.clone();
+    wrong.digest ^= 1;
+    assert!(
+        matches!(Journal::repair_archive_gap(&fixture.path, GAP, &wrong),
+        Err(crate::Error::Io(message)) if message.contains("SourceMismatch"))
+    );
+    assert_eq!(fixture.counts(), before);
+
+    let db = &fixture.history.connection;
+    db.execute(
+        "UPDATE entity_chunks SET body=x'00' WHERE namespace='session.messages'
+         AND owner='9' AND k=?1 AND ordinal=0",
+        [format!("{:020}", GAP - 1)],
+    )
+    .unwrap();
+    let receipt =
+        Journal::repair_archive_gap(&fixture.path, GAP, source).unwrap();
+    assert_eq!(receipt.durable_waterline, fixture.view().durable_waterline);
+}
+
+#[test]
+fn offline_repair_does_not_create_a_missing_checkpoint() {
+    let fixture = Fixture::new(2);
+    let path = fixture.path.with_file_name("absent.jsonl");
+    assert!(
+        Journal::repair_archive_gap(&path, GAP, &fixture.sources[GAP]).is_err()
+    );
+    assert!(!path.with_extension("sqlite").exists());
+    assert!(!path.with_extension("lock").exists());
 }

@@ -112,6 +112,7 @@ pub(crate) fn fixture(
     let engine = Engine {
         mail_trigger_active: false,
         durable_history: false,
+        retained_runs: None,
         queued_message_bases: None,
         queued_source_heads: BTreeMap::new(),
         confirmed_source_heads: BTreeMap::new(),

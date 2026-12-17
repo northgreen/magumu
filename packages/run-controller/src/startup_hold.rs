@@ -53,7 +53,7 @@ pub fn start_for_initialization(
         config,
         models,
         tools,
-        snapshot,
+        snapshot.into(),
         knowledge,
     )?;
     Ok(spawn_held_host(application, host, journal))
@@ -68,7 +68,7 @@ pub fn start_recovered_for_initialization(
     startup: JournalStartup,
     knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<(StartedSession, StartupHold)> {
-    let (journal, snapshot) = startup.into_parts();
+    let (journal, snapshot, retained_runs) = startup.into_parts();
     let durable_heads = journal.path().map(|_| {
         let messages = crate::btw_persistence::message_heads(&snapshot, None);
         let sources = messages
@@ -83,7 +83,10 @@ pub fn start_recovered_for_initialization(
         config,
         models,
         tools,
-        snapshot,
+        snapshot_export::ExportCapture {
+            snapshot,
+            retained_runs,
+        },
         knowledge,
     )?;
     if let Some((messages, sources)) = durable_heads {

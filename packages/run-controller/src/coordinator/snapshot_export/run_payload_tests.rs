@@ -204,25 +204,34 @@ fn request(ordinal: usize) -> Box<RequestRecord> {
 #[tokio::test]
 async fn managed_export_reads_payloads_from_captured_root() {
     tokio::task::LocalSet::new()
-        .run_until(check_managed_payload_export())
+        .run_until(async {
+            for workers in [0, 1] {
+                check_managed_payload_export(workers).await;
+            }
+        })
         .await;
 }
 
-async fn check_managed_payload_export() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("journal.jsonl");
-    let (mut journal, _) = crate::Journal::open(&path).unwrap();
-    let mut captured = capture();
+const PINNED: Id = ID + 1;
+const ACTIVE: Id = ID + 2;
+
+fn seed_retired_runs(path: &std::path::Path) -> Snapshot {
+    use magumu_session_api::{
+        Execution, Mail, MailDelivery, Task, TaskMetadata, TaskState,
+    };
+    let (mut journal, _) = crate::Journal::open(path).unwrap();
+    let mut snapshot = capture();
+    snapshot.next_id = ACTIVE + 2;
     let session = super::tests::session(4, Vec::new());
-    captured.retired_agents.insert(
+    snapshot.retired_agents.insert(
         OWNER.agent,
         crate::Agent {
             backend: None,
             id: OWNER.agent,
             name: "retired".into(),
-            role: "demo".into(),
+            role: crate::AgentSettings::demo().roles[0].name.clone(),
             model: "demo".into(),
-            workspace: temp.path().to_path_buf(),
+            workspace: path.parent().unwrap().to_path_buf(),
             session: session.id,
             current: None,
             queue: Vec::new(),
@@ -230,79 +239,145 @@ async fn check_managed_payload_export() {
             enabled: false,
         },
     );
-    captured.sessions.insert(session.id, session);
-    let run = captured.runs.get_mut(&ID).unwrap();
-    run.prompt = "retired agent prompt".into();
+    snapshot.sessions.insert(session.id, session);
+    let run = snapshot.runs.get_mut(&ID).unwrap();
+    run.prompt = "退役 Agent prompt\n\0".into();
     run.requests = vec![*request(0), *request(1)];
-    journal.append(&captured).unwrap();
-    drop(journal);
+    let active = Run {
+        id: ACTIVE,
+        state: RunState::Generating,
+        prompt: "active prompt".into(),
+        ..run.clone()
+    };
+    snapshot.runs.insert(ACTIVE, active);
+    snapshot.runs.get_mut(&PINNED).unwrap().requests = vec![*request(0)];
+    let task = ACTIVE + 1;
+    snapshot.tasks.insert(
+        task,
+        Task {
+            budget: Default::default(),
+            usage: Default::default(),
+            completion: None,
+            execution: Execution {
+                blocks: vec![],
+                id: task,
+                title: "authority pin".into(),
+                assigned: None,
+                state: TaskState::Paused,
+                revision: 0,
+                lease: 0,
+                attempts: vec![],
+                result: None,
+                error: None,
+                authority: None,
+                ceiling: None,
+                handoff_ceilings: BTreeMap::new(),
+            },
+            acceptance: String::new(),
+            parent: None,
+            dependencies: vec![],
+        },
+    );
+    let mut source_task = snapshot.tasks[&task].clone();
+    source_task.execution.id = OWNER.task;
+    source_task.execution.title = "source execution".into();
+    snapshot.tasks.insert(OWNER.task, source_task);
+    snapshot.task_metadata.insert(
+        task,
+        TaskMetadata {
+            delegated_from: Some(PINNED),
+            ..Default::default()
+        },
+    );
+    snapshot.mail.push(Mail {
+        id: 5,
+        from: OWNER.agent,
+        to: OWNER.agent,
+        task: None,
+        reply_to: None,
+        text: "delivered".into(),
+        delivery: MailDelivery::Delivered {
+            run: ID,
+            request_index: Some(1),
+        },
+    });
+    journal.append(&snapshot).unwrap();
+    snapshot
+}
 
-    let (mut journal, mut restored) = crate::Journal::open(&path).unwrap();
-    let root = journal.entity_view().unwrap();
-    assert!(restored.retired_agents.contains_key(&OWNER.agent));
-    let expected = restored.runs[&ID].clone();
-    let mut captured = restored.clone();
-    let run = restored.runs.get_mut(&ID).unwrap();
-    run.prompt = "later prompt".into();
-    run.requests.clear();
-    restored.sequence += 1;
-    journal.append(&restored).unwrap();
+async fn check_managed_payload_export(workers: usize) {
+    use crate::{
+        AgentSettings, Application, DemoModel, Journal, JournalStartup, Model,
+        Tools,
+    };
+    use magumu_session_api::components::tui_refresh::{
+        INTERFACE, TuiRefreshClient,
+    };
+    use std::rc::Rc;
 
-    let app = crate::Application::new();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("journal.jsonl");
+    let original = seed_retired_runs(&path);
+    let startup = JournalStartup::open_referenced(&path).unwrap();
+    let startup_generation = Journal::durable_generation(&path).unwrap();
+    let app = Application::new();
     app.start().await.unwrap();
-    let _writer = crate::components::journal::install(&app, journal)
+    if workers > 0 {
+        app.configure_execution(composition_host::ExecutionSettings {
+            workers,
+            ..Default::default()
+        })
         .await
         .unwrap();
-    let host = app.execution_handle().unwrap().local(app.executor());
-    let run = captured.runs.get_mut(&ID).unwrap();
-    run.prompt.clear();
-    run.requests.clear();
-    let exported = read(&host, None, async || {
-        Ok(ExportCapture {
-            snapshot: captured.clone(),
-            retained_runs: Some(RetainedRuns {
-                root: root.clone(),
-                request_counts: BTreeMap::from([(ID, 2)]),
-            }),
-        })
-    })
-    .await
+    }
+    let (started, hold) = crate::start_recovered_for_initialization(
+        app.clone(),
+        AgentSettings::demo(),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+        Tools::in_application(app.clone()),
+        startup,
+        None,
+    )
     .unwrap();
-    let actual = &exported.runs[&ID];
-    assert_eq!(actual.prompt, expected.prompt);
-    assert_eq!(
-        serde_json::to_vec(&actual.requests).unwrap(),
-        serde_json::to_vec(&expected.requests).unwrap(),
+    hold.release().await.unwrap();
+    let scope = app
+        .scope_root("cold-run-display.test", vec![INTERFACE.into()])
+        .await
+        .unwrap();
+    let display = TuiRefreshClient::new(
+        scope.require(INTERFACE).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap()
+    .refresh()
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(display.runs[&ID].prompt.is_empty());
+    assert!(display.runs[&ID].requests.is_empty());
+    assert_eq!(display.runs[&ACTIVE].state, RunState::Interrupted);
+    for id in [ACTIVE, PINNED] {
+        assert_payload_bytes(&display.runs[&id], &original.runs[&id]);
+    }
+    assert_payload_bytes(
+        &started.client.snapshot().await.unwrap().runs[&ID],
+        &original.runs[&ID],
     );
-
-    let mut invalid_root = root;
-    invalid_root.binding[0] ^= 1;
-    let failed = read(&host, None, async || {
-        Ok(ExportCapture {
-            snapshot: captured.clone(),
-            retained_runs: Some(RetainedRuns {
-                root: invalid_root.clone(),
-                request_counts: BTreeMap::from([(ID, 2)]),
-            }),
-        })
-    })
-    .await;
-    assert!(matches!(
-        failed,
-        Err(Error::Recovery(crate::RecoveryError::SourceChanged))
-    ));
-    let without_cold_runs = read(&host, None, async || {
-        Ok(ExportCapture {
-            snapshot: restored.clone(),
-            retained_runs: Some(RetainedRuns {
-                root: invalid_root.clone(),
-                request_counts: BTreeMap::new(),
-            }),
-        })
-    })
-    .await
-    .unwrap();
-    assert_eq!(without_cold_runs.runs[&ID].prompt, "later prompt");
+    let confirmed = started.runtime.durable_snapshot().await.unwrap();
+    let durable = Journal::read_latest(&path).unwrap();
+    assert_eq!(confirmed.sequence, durable.sequence);
+    assert!(Journal::durable_generation(&path).unwrap() > startup_generation);
+    assert_payload_bytes(&confirmed.runs[&ID], &original.runs[&ID]);
+    assert_payload_bytes(&durable.runs[&ID], &original.runs[&ID]);
+    scope.close().await.unwrap();
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+fn assert_payload_bytes(actual: &Run, expected: &Run) {
+    assert_eq!(actual.prompt.as_bytes(), expected.prompt.as_bytes());
+    assert_eq!(
+        serde_json::to_vec(&actual.requests).unwrap(),
+        serde_json::to_vec(&expected.requests).unwrap()
+    );
 }

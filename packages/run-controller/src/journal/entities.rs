@@ -4,6 +4,7 @@
 //! `btw_persistence::persistent` 投影的借用快照。本库同时略过调度等待、
 //! 工具选择及组件诊断。open 当前仍恢复完整 Snapshot；后续分页消费者
 //! 接替这层全集适配。原文与实体共享一个 HistoryStore 连接。
+mod archive_repair;
 mod codec;
 mod fields;
 mod query;
@@ -45,6 +46,14 @@ impl EntityJournal {
     ) -> Result<(Self, Snapshot, BTreeSet<Id>)> {
         let (history, snapshot, retained) = schema::open_referenced(path)?;
         Ok((Self { history }, snapshot, retained))
+    }
+
+    pub(super) fn open_referenced_with_retired_runs(
+        path: &Path,
+    ) -> Result<(Self, Snapshot, BTreeSet<Id>, RunPayloadResidency)> {
+        let (history, snapshot, sessions, runs) =
+            schema::open_referenced_with_retired_runs(path)?;
+        Ok((Self { history }, snapshot, sessions, runs))
     }
 
     /// 从当前格式恢复明确选中的持久会话，返回其余持久会话的保留集合。

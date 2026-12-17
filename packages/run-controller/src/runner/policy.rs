@@ -242,7 +242,7 @@ impl Engine {
         args: &serde_json::Value,
     ) -> bool {
         matches!(name, "subagent" | "agent.create" | "group.read")
-            || (name == "history.read" && self.client.uses_cold_export())
+            || (name == "history.read" && self.client.uses_cold_sessions())
             || self.cold_context_selector(name, args).is_some()
     }
 
