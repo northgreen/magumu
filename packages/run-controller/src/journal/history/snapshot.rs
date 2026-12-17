@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 pub(in crate::journal) mod structure;
 
+#[allow(dead_code, reason = "explicit archive repair awaits an owner entry")]
+pub(in crate::journal) mod repair;
+
 /// 与实体检查点共用事务，只渲染尚未归档的原文。
 pub(in crate::journal) fn synchronize(
     connection: &Connection,
@@ -119,6 +122,7 @@ fn archive_new_sources(
             message,
             chunk_bytes,
             metadata_bytes,
+            b"append",
         )?;
     }
     Ok(())
@@ -171,13 +175,14 @@ fn archive(
     message: &Message,
     chunk_bytes: usize,
     metadata_bytes: usize,
-) -> HistoryResult<()> {
+    operation: &[u8],
+) -> HistoryResult<CommitReceipt> {
     if source.digest != magumu_context::digest(std::slice::from_ref(message)) {
         return Err(HistoryError::Conflict);
     }
     let encoded = presentation::encode(source, message, metadata_bytes)?;
     let structure = structure::encode(source, message, metadata_bytes)?;
-    let receipt = register(connection, b"append", source, Some(message))?;
+    let receipt = register(connection, operation, source, Some(message))?;
     chunks::bounded_json(
         &MessageMetadata {
             presentation: Some(
@@ -192,7 +197,7 @@ fn archive(
         },
         metadata_bytes,
     )?;
-    connection
+    let inserted = connection
         .execute(
             "INSERT INTO messages
                 (project,session,message,ordinal,version,created,source,
@@ -210,15 +215,18 @@ fn archive(
             ],
         )
         .map_err(sql_error)?;
-    chunks::persist(connection, source, message, chunk_bytes)
+    if inserted != 1 {
+        return Err(HistoryError::Conflict);
+    }
+    chunks::persist(connection, source, message, chunk_bytes)?;
+    Ok(receipt)
 }
 
-fn register(
-    connection: &Connection,
+fn checkpoint_identity(
     operation: &[u8],
     source: &SourceRef,
     message: Option<&Message>,
-) -> HistoryResult<CommitReceipt> {
+) -> HistoryResult<(String, Vec<u8>)> {
     let mut hash = chunks::HashWriter(Sha256::new());
     hash.0.update(operation);
     serde_json::to_writer(&mut hash, source)
@@ -235,13 +243,26 @@ fn register(
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     );
-    connection
+    Ok((txid, fingerprint))
+}
+
+fn register(
+    connection: &Connection,
+    operation: &[u8],
+    source: &SourceRef,
+    message: Option<&Message>,
+) -> HistoryResult<CommitReceipt> {
+    let (txid, fingerprint) = checkpoint_identity(operation, source, message)?;
+    let inserted = connection
         .execute(
             "INSERT INTO commits(txid,fingerprint,project,session)
          VALUES(?1,?2,?3,?4)",
             params![txid, fingerprint, source.project.id, key(source.session)],
         )
         .map_err(sql_error)?;
+    if inserted != 1 {
+        return Err(HistoryError::Conflict);
+    }
     Ok(CommitReceipt {
         txid,
         scope: HistoryScope {

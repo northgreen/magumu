@@ -15,7 +15,8 @@ fn archive_source(
         digest: magumu_context::digest(std::slice::from_ref(message)),
     };
     let tx = history.connection.transaction().unwrap();
-    super::super::archive(&tx, &source, id, message, 4096, 2048).unwrap();
+    super::super::archive(&tx, &source, id, message, 4096, 2048, b"append")
+        .unwrap();
     tx.commit().unwrap();
     source
 }

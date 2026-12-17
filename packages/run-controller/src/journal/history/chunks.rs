@@ -63,7 +63,8 @@ impl ChunkWriter<'_> {
             .byte_offset
             .checked_add(self.buffer.len() as i64)
             .ok_or(HistoryError::StorageFull)?;
-        self.connection
+        let inserted = self
+            .connection
             .execute(
                 "INSERT INTO chunks VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
@@ -78,6 +79,9 @@ impl ChunkWriter<'_> {
                 ],
             )
             .map_err(sql_error)?;
+        if inserted != 1 {
+            return Err(HistoryError::Conflict);
+        }
         self.chunk =
             self.chunk.checked_add(1).ok_or(HistoryError::StorageFull)?;
         self.byte_offset = next_offset;

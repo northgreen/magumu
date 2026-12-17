@@ -420,3 +420,5 @@ fn referenced_startup_rejects_archive_gap_even_with_matching_last_ordinal() {
                 && message.contains("another-project")));
     }
 }
+
+mod repair;
