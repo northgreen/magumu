@@ -338,6 +338,52 @@ pub(super) async fn refresh_client(
     TuiRefreshClient::new(refresh, context).map(Some)
 }
 
+pub(super) async fn read_run(
+    application: &Application,
+    root: &GuestContext,
+    sequence: u64,
+    id: magumu_session_api::Id,
+) -> Result<magumu_session_api::Run> {
+    declare_refresh(application).map_err(run_read_error)?;
+    let scope = application
+        .scope_in_with_requirements(
+            root,
+            "ui.content.run",
+            refresh_requirements(),
+        )
+        .await
+        .map_err(run_read_error)?;
+    let result = async {
+        let coordinator = scope
+            .require(SNAPSHOT_INTERFACE)
+            .await
+            .map_err(run_read_error)?;
+        let refresh = refresh_client(scope.context(), &coordinator)
+            .await
+            .map_err(run_read_error)?
+            .ok_or(Error::Recovery(
+                magumu_session_api::RecoveryError::SourceChanged,
+            ))?;
+        refresh.run(sequence, id).await.map_err(run_read_error)?
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(run_read_error);
+    result.and_then(|run| cleanup.map(|_| run))
+}
+
+fn run_read_error(error: composition_compat::Error) -> Error {
+    match error {
+        composition_compat::Error::CapabilityRevoked => {
+            Error::PermissionDenied("Run读取授权已撤销".into())
+        }
+        composition_compat::Error::Closed => Error::Interrupted,
+        error if stale_session(&error) => {
+            Error::Recovery(magumu_session_api::RecoveryError::SourceChanged)
+        }
+        error => bridge(error),
+    }
+}
+
 fn stale_session(error: &composition_compat::Error) -> bool {
     matches!(
         error,

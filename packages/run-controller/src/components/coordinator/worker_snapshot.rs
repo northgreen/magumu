@@ -14,6 +14,11 @@ enum ReadRequest {
     Snapshot(oneshot::Sender<Snapshot>),
     Export(oneshot::Sender<ExportCapture>),
     Refresh(oneshot::Sender<Snapshot>),
+    Run {
+        sequence: u64,
+        id: Id,
+        reply: oneshot::Sender<Result<tui_run::RunCapture>>,
+    },
     Messages {
         sequence: u64,
         agent: Id,
@@ -29,6 +34,15 @@ impl From<ReadRequest> for Input {
             ReadRequest::Snapshot(reply) => Self::Snapshot(reply),
             ReadRequest::Export(reply) => Self::ExportSnapshot(reply),
             ReadRequest::Refresh(reply) => Self::TuiRefresh(reply),
+            ReadRequest::Run {
+                sequence,
+                id,
+                reply,
+            } => Self::TuiRun {
+                sequence,
+                id,
+                reply,
+            },
             ReadRequest::Messages {
                 sequence,
                 agent,
@@ -144,6 +158,29 @@ impl tui_refresh::Backend for WorkerCoordinator {
                 return Ok(Err(error));
             }
             Ok(self.read(ReadRequest::Refresh).await)
+        })
+    }
+
+    fn run(
+        &self,
+        caller: GuestContext,
+        sequence: u64,
+        id: Id,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Run>>> {
+        Box::pin(async move {
+            tui_run::read(&self.host, &self.owner, &caller, async || {
+                let (reply, receive) = oneshot::channel();
+                self.relay
+                    .send(ReadRequest::Run {
+                        sequence,
+                        id,
+                        reply,
+                    })
+                    .await
+                    .map_err(|_| Error::Interrupted)?;
+                receive.await.map_err(|_| Error::Interrupted)?
+            })
+            .await
         })
     }
 
@@ -303,6 +340,7 @@ pub(super) async fn source(
         Rc::new(CoordinatorService::new(Rc::new(RuntimeCoordinator {
             client: client.clone(),
             executor: executor.clone(),
+            owner: owner.clone(),
         })))
         .export_owned(
             &executor,

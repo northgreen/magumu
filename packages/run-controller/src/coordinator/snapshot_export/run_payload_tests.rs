@@ -341,28 +341,55 @@ async fn check_managed_payload_export(workers: usize) {
     .unwrap();
     hold.release().await.unwrap();
     let scope = app
-        .scope_root("cold-run-display.test", vec![INTERFACE.into()])
+        .scope_root(
+            "cold-run-display.test",
+            vec![
+                INTERFACE.into(),
+                magumu_session_api::control::INTERFACE.into(),
+            ],
+        )
         .await
         .unwrap();
-    let display = TuiRefreshClient::new(
-        scope.require(INTERFACE).await.unwrap(),
-        scope.context(),
-    )
-    .unwrap()
-    .refresh()
-    .await
-    .unwrap()
-    .unwrap();
+    let refresh_object = scope.require(INTERFACE).await.unwrap();
+    let refresh =
+        TuiRefreshClient::new(refresh_object.clone(), scope.context()).unwrap();
+    let display = refresh.refresh().await.unwrap().unwrap();
     assert!(display.runs[&ID].prompt.is_empty());
     assert!(display.runs[&ID].requests.is_empty());
     assert_eq!(display.runs[&ACTIVE].state, RunState::Interrupted);
-    for id in [ACTIVE, PINNED] {
-        assert_payload_bytes(&display.runs[&id], &original.runs[&id]);
+    let exported = started.client.snapshot().await.unwrap();
+    for id in [ID, ACTIVE, PINNED] {
+        assert!(display.runs[&id].prompt.is_empty());
+        if id != ID {
+            assert_eq!(
+                serde_json::to_vec(&display.runs[&id].requests).unwrap(),
+                serde_json::to_vec(&original.runs[&id].requests).unwrap(),
+            );
+        }
+        let exact = refresh.run(display.sequence, id).await.unwrap().unwrap();
+        assert_payload_bytes(&exact, &original.runs[&id]);
+        assert_eq!(
+            serde_json::to_vec(&exact).unwrap(),
+            serde_json::to_vec(&exported.runs[&id]).unwrap(),
+        );
     }
-    assert_payload_bytes(
-        &started.client.snapshot().await.unwrap().runs[&ID],
-        &original.runs[&ID],
-    );
+    assert!(matches!(
+        refresh.run(display.sequence.wrapping_add(1), ID).await.unwrap(),
+        Err(Error::Conflict { actual, .. }) if actual == display.sequence
+    ));
+    let grant = composition_compat::CapabilityGrant::default();
+    let caller = scope.context();
+    let guarded = caller.interfaces().guarded(grant.clone()).unwrap();
+    let guarded_refresh =
+        TuiRefreshClient::new(refresh_object, caller.with_interfaces(guarded))
+            .unwrap();
+    grant.revoke();
+    assert!(matches!(
+        guarded_refresh.run(display.sequence, ID).await,
+        Err(composition_compat::Error::CapabilityRevoked)
+    ));
+    drop(guarded_refresh);
+    drop(refresh);
     let confirmed = started.runtime.durable_snapshot().await.unwrap();
     let durable = Journal::read_latest(&path).unwrap();
     assert_eq!(confirmed.sequence, durable.sequence);

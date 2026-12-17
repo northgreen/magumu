@@ -1,5 +1,5 @@
 //! 业务状态仍由单写者处理；此服务只提供受管的命令、快照和事件能力
-use crate::coordinator::{ActorClient, Input};
+use crate::coordinator::{ActorClient, Input, tui_run};
 use crate::*;
 use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object,
@@ -39,6 +39,7 @@ fn engine_contract() -> Contract {
 struct RuntimeCoordinator {
     client: ActorClient,
     executor: LocalExecutor,
+    owner: GuestContext,
 }
 impl CoordinatorBackend for RuntimeCoordinator {
     /// 为受管只读快照刷新能力目录，保留原协调器调用授权。
@@ -113,6 +114,32 @@ impl tui_refresh::Backend for RuntimeCoordinator {
                 Ok(snapshot)
             }
             .await)
+        })
+    }
+
+    fn run(
+        &self,
+        caller: GuestContext,
+        sequence: u64,
+        id: Id,
+    ) -> LocalBoxFuture<'_, composition_compat::Result<Result<Run>>> {
+        Box::pin(async move {
+            let app = self.client.application();
+            let host = app.execution_handle()?.local(self.executor.clone());
+            tui_run::read(&host, &self.owner, &caller, async || {
+                let (reply, receive) = tokio::sync::oneshot::channel();
+                self.client
+                    .tx
+                    .send(Input::TuiRun {
+                        sequence,
+                        id,
+                        reply,
+                    })
+                    .await
+                    .map_err(|_| Error::Interrupted)?;
+                receive.await.map_err(|_| Error::Interrupted)?
+            })
+            .await
         })
     }
 
@@ -261,6 +288,7 @@ fn export_assembly(
         Rc::new(CoordinatorService::new(Rc::new(RuntimeCoordinator {
             client: instance.client.clone(),
             executor: executor.clone(),
+            owner: owner.clone(),
         })))
         .export_owned(
             &executor,
@@ -364,6 +392,7 @@ fn export_local_sources(
     let backend = Rc::new(RuntimeCoordinator {
         client,
         executor: executor.clone(),
+        owner: owner.clone(),
     });
     let coordinator = Rc::new(CoordinatorService::new(backend.clone()))
         .export(executor, owner.clone())?;

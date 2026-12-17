@@ -22,11 +22,14 @@ pub(super) fn project(
     // The Actor does not yield; only the detached display copy changes.
     let original = std::mem::take(&mut snapshot.sessions);
     let original_tools = std::mem::take(&mut snapshot.tools);
+    let original_runs = std::mem::take(&mut snapshot.runs);
     let original_interactions = std::mem::take(&mut snapshot.interactions);
     let mut display = snapshot.clone();
     snapshot.sessions = original;
     snapshot.tools = original_tools;
     snapshot.interactions = original_interactions;
+    snapshot.runs = original_runs;
+    display.runs = super::tui_run::display_runs(&snapshot.runs);
     display.sessions = sessions;
     display.tools = tools;
     display.interactions = snapshot

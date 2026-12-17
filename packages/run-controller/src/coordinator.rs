@@ -20,6 +20,7 @@ mod history_access;
 pub(crate) mod snapshot_export;
 #[path = "startup_hold.rs"]
 mod startup_hold;
+pub(crate) mod tui_run;
 pub use startup_hold::{
     StartupHold, start_for_initialization, start_recovered_for_initialization,
 };
@@ -92,6 +93,11 @@ pub(crate) enum Input {
     Snapshot(oneshot::Sender<Snapshot>),
     ExportSnapshot(oneshot::Sender<snapshot_export::ExportCapture>),
     TuiRefresh(oneshot::Sender<Snapshot>),
+    TuiRun {
+        sequence: u64,
+        id: Id,
+        reply: oneshot::Sender<Result<tui_run::RunCapture>>,
+    },
     TuiMessages {
         sequence: u64,
         agent: Id,
@@ -1936,6 +1942,18 @@ async fn dispatch_input(
         }
         Input::TuiRefresh(reply) => {
             let _ = reply.send(read_snapshot(engine, true).await);
+        }
+        Input::TuiRun {
+            sequence,
+            id,
+            reply,
+        } => {
+            let _ = reply.send(tui_run::capture(
+                &engine.snapshot,
+                engine.retained_runs.as_ref(),
+                sequence,
+                id,
+            ));
         }
         Input::TuiMessages {
             sequence,

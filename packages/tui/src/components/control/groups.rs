@@ -138,13 +138,10 @@ async fn run(
         {
             submission.accepted(&mut state.borrow_mut());
         }
-        let refreshed =
-            match refresh_client(scope.context(), &coordinator).await {
-                Ok(Some(refresh)) => refresh.refresh().await,
-                Ok(None) => client.snapshot().await,
-                Err(error) => Err(error),
-            };
-        if let Ok(Ok(snapshot)) = refreshed {
+        if let Ok(Some(refresh)) =
+            refresh_client(scope.context(), &coordinator).await
+            && let Ok(Ok(snapshot)) = refresh.refresh().await
+        {
             state.borrow_mut().update(snapshot);
         }
         outcome?;

@@ -145,29 +145,43 @@ pub(crate) async fn hydrate_run_payloads(
     check_run_capture(&snapshot, root, request_counts)?;
     for (&id, &count) in request_counts {
         let run = snapshot.runs.get_mut(&id).expect("validated Run header");
-        let owner = RunPayloadIdentity {
-            run: id,
-            agent: run.agent,
-            task: run.task,
-            lease: run.lease,
-        };
-        let prompt = read(root, owner, RunPayloadPart::Prompt).await?;
-        match prompt.check(root, owner)? {
-            RunPayload::Prompt(text) => run.prompt = text,
-            _ => return Err(wrong_payload()),
-        }
-        for ordinal in 0..count {
-            let request =
-                read(root, owner, RunPayloadPart::Request(ordinal)).await?;
-            match request.check(root, owner)? {
-                RunPayload::Request(found, record) if found == ordinal => {
-                    run.requests.push(*record);
-                }
-                _ => return Err(wrong_payload()),
-            }
-        }
+        hydrate_run(run, root, count, &mut read).await?;
     }
     Ok(snapshot)
+}
+
+pub(super) async fn hydrate_run(
+    run: &mut crate::Run,
+    root: &EntityView,
+    count: usize,
+    mut read: impl AsyncFnMut(
+        &EntityView,
+        RunPayloadIdentity,
+        RunPayloadPart,
+    ) -> Result<ExactRunPayload>,
+) -> Result<()> {
+    let owner = RunPayloadIdentity {
+        run: run.id,
+        agent: run.agent,
+        task: run.task,
+        lease: run.lease,
+    };
+    let prompt = read(root, owner, RunPayloadPart::Prompt).await?;
+    match prompt.check(root, owner)? {
+        RunPayload::Prompt(text) => run.prompt = text,
+        _ => return Err(wrong_payload()),
+    }
+    for ordinal in 0..count {
+        let request =
+            read(root, owner, RunPayloadPart::Request(ordinal)).await?;
+        match request.check(root, owner)? {
+            RunPayload::Request(found, record) if found == ordinal => {
+                run.requests.push(*record);
+            }
+            _ => return Err(wrong_payload()),
+        }
+    }
+    Ok(())
 }
 
 fn check_run_capture(

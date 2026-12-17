@@ -39,6 +39,13 @@ impl ContentSource {
             self.check_revision()?;
             return Ok(result);
         }
+        if let Some((application, root)) = &self.authority
+            && matches!(query.section, Section::Run)
+        {
+            let result = self.read_run(application, root, query).await;
+            self.check_revision()?;
+            return Ok(result);
+        }
         Ok(read(&self.state.borrow(), query))
     }
 }
@@ -52,15 +59,27 @@ impl ContentSource {
         Ok(())
     }
 
+    async fn read_run(
+        &self,
+        application: &Application,
+        root: &GuestContext,
+        query: Read,
+    ) -> Result<ReadReply> {
+        check_limit(query.limit)?;
+        let id = run_id(query.id)?;
+        let sequence = self.state.borrow().snapshot.sequence;
+        super::bridge::read_run(application, root, sequence, id)
+            .await
+            .map(|run| ReadReply::Run(Box::new(run)))
+    }
+
     async fn read_messages(
         &self,
         application: &Application,
         root: &GuestContext,
         query: Read,
     ) -> Result<ReadReply> {
-        use magumu_session_api::control::{
-            CoordinatorServiceClient, INTERFACE,
-        };
+        use magumu_session_api::control::INTERFACE;
         check_limit(query.limit)?;
         let (agent, sequence) = {
             let state = self.state.borrow();
@@ -84,25 +103,15 @@ impl ContentSource {
             let refresh =
                 super::bridge::refresh_client(scope.context(), &coordinator)
                     .await
-                    .map_err(bridge)?;
-            if let Some(refresh) = refresh {
-                return refresh
-                    .messages(sequence, agent, query.offset, query.limit)
-                    .await
                     .map_err(bridge)?
-                    .map(ReadReply::Messages);
-            }
-            let service =
-                CoordinatorServiceClient::new(coordinator, scope.context())
-                    .map_err(bridge)?;
-            let snapshot = service.snapshot().await.map_err(bridge)??;
-            if snapshot.sequence != sequence {
-                return Err(Error::Conflict {
-                    expected: sequence,
-                    actual: snapshot.sequence,
-                });
-            }
-            read_session_messages(&snapshot, agent, query.offset, query.limit)
+                    .ok_or(Error::Recovery(
+                        magumu_session_api::RecoveryError::SourceChanged,
+                    ))?;
+            refresh
+                .messages(sequence, agent, query.offset, query.limit)
+                .await
+                .map_err(bridge)?
+                .map(ReadReply::Messages)
         }
         .await;
         let cleanup = scope.close().await.map_err(bridge);
@@ -632,6 +641,12 @@ fn read_session_messages(
     ))
 }
 
+fn run_id(
+    id: Option<magumu_session_api::Id>,
+) -> Result<magumu_session_api::Id> {
+    id.ok_or_else(|| Error::InvalidArguments("run需要id".into()))
+}
+
 fn read(state: &Ui, request: Read) -> Result<ReadReply> {
     check_limit(request.limit)?;
     match request.section {
@@ -684,9 +699,7 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
             let run = state
                 .snapshot
                 .runs
-                .get(&request.id.ok_or_else(|| {
-                    Error::InvalidArguments("run需要id".into())
-                })?)
+                .get(&run_id(request.id)?)
                 .ok_or_else(|| Error::Unknown("run".into()))?;
             Ok(ReadReply::Run(Box::new(run.clone())))
         }
