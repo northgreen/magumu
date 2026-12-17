@@ -103,3 +103,167 @@ proptest! {
         }
     }
 }
+
+fn structure<'a>(
+    session: &'a Session,
+    domain: Option<&str>,
+) -> Result<Option<SummaryProjectionSelection<'a>>> {
+    SummarizedProjection::select_structure(
+        session.summaries.last().unwrap(),
+        session.messages.len(),
+        domain,
+        session
+            .messages
+            .iter()
+            .map(ProjectionMessageFacts::from)
+            .enumerate(),
+    )
+}
+
+proptest! {
+    #[test]
+    fn structural_selection_matches_dense_projection(
+        size in 1..1000usize,
+        page_size in 1..7usize,
+        closing_user in any::<bool>(),
+        requested_domain in prop::sample::select(vec![None, Some("home"), Some("away")]),
+    ) {
+        let mut session = session(size);
+        session.messages[3].replay = Some(magumu_session_api::ModelReplay {
+            domain: "home".into(),
+            items: vec![],
+            summary: vec![],
+        });
+        if closing_user {
+            session.messages.push(Message::text("user", "follow-up"));
+        }
+        session.summaries[0].source_digest = digest(&session.messages[3..8]);
+        crate::synchronize(&mut session).unwrap();
+
+        let dense = SummarizedProjection::select(&session, requested_domain);
+        let sparse = structure(&session, requested_domain).unwrap();
+        if requested_domain == Some("away") {
+            prop_assert!(dense.is_none());
+            prop_assert!(sparse.is_none());
+            return Ok(());
+        }
+
+        let (dense, dense_ordinals) = dense.unwrap();
+        let selection = sparse.unwrap();
+        prop_assert_eq!(selection.ordinals(), dense_ordinals.as_slice());
+        prop_assert!(selection.ordinals().contains(&6));
+        prop_assert!(!selection.ordinals().contains(&3));
+        let mut original_check = selection.verify_originals(&session.recovery).unwrap();
+        for (page, originals) in session.messages[3..8].chunks(page_size).enumerate() {
+            original_check.push_page(3 + page * page_size, originals).unwrap();
+        }
+        let (sparse, ordinals) = original_check.finish().unwrap();
+        prop_assert_eq!(&sparse.note, &dense.note);
+        prop_assert_eq!(&ordinals, &dense_ordinals);
+
+        let projected = sparse.project(
+            session.id, &session.recovery, "system", "live", &[],
+            sparse_sources(&session, &ordinals),
+        );
+        let full = FrozenProjectionInput::from_session(&session, "system", "live", &[]);
+        prop_assert_eq!(projected.first_fresh_tool, full.first_fresh_tool);
+        prop_assert_eq!(projected.messages, full.messages);
+        prop_assert_eq!(projected.source_indices, full.source_indices);
+    }
+}
+
+fn sparse_sources<'a>(
+    session: &'a Session,
+    ordinals: &'a [usize],
+) -> impl Iterator<Item = (&'a crate::SourceEntry, &'a Message)> {
+    ordinals.iter().map(|&index| {
+        (&session.recovery.sources[index], &session.messages[index])
+    })
+}
+
+#[test]
+fn metadata_selects_with_covered_bodies_absent() {
+    let mut session = session(1);
+    crate::synchronize(&mut session).unwrap();
+    let metadata: Vec<_> =
+        session.messages.iter().map(|m| m.role.clone()).collect();
+    session.messages.drain(3..6);
+    session.messages.remove(4);
+    let facts = metadata.iter().enumerate().map(|(ordinal, role)| {
+        (
+            ordinal,
+            ProjectionMessageFacts {
+                role,
+                replay_domain: None,
+                has_calls: matches!(ordinal, 0 | 2 | 9),
+                run: None,
+                result_call_id: None,
+            },
+        )
+    });
+    let selection = SummarizedProjection::select_structure(
+        &session.summaries[0],
+        metadata.len(),
+        None,
+        facts,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(selection.ordinals(), &[0, 1, 2, 6, 8, 9, 10]);
+    assert_eq!(session.messages.len(), selection.ordinals().len());
+    let verification = selection.verify_originals(&session.recovery).unwrap();
+    assert!(matches!(
+        verification.finish(),
+        Err(Error::Recovery(crate::RecoveryError::MissingSource))
+    ));
+}
+
+#[test]
+fn structural_selection_cannot_bypass_digest_or_deletion() {
+    let mut session = session(1);
+    crate::synchronize(&mut session).unwrap();
+    session.messages[3].content.push('!');
+    assert!(SummarizedProjection::select(&session, None).is_none());
+    let mut verification = structure(&session, None)
+        .unwrap()
+        .unwrap()
+        .verify_originals(&session.recovery)
+        .unwrap();
+    verification.push_page(3, &session.messages[3..8]).unwrap();
+    assert!(matches!(
+        verification.finish(),
+        Err(Error::Recovery(crate::RecoveryError::SourceChanged))
+    ));
+
+    session.summaries[0].source_digest = digest(&session.messages[3..8]);
+    session
+        .recovery
+        .deleted_sources
+        .push(session.recovery.sources[3].reference.message);
+    assert!(SummarizedProjection::select(&session, None).is_none());
+    let selection = structure(&session, None).unwrap().unwrap();
+    assert!(matches!(
+        selection.verify_originals(&session.recovery),
+        Err(Error::Recovery(crate::RecoveryError::SourceDeleted))
+    ));
+}
+
+#[test]
+fn selected_tool_result_is_ambiguous_only_for_same_run_and_call() {
+    let mut session = session(1);
+    session.messages[4] = receipt("fresh", 1);
+    session.messages[5] = receipt("fresh", 1);
+    for (runs, ambiguous) in
+        [([1, 1, 1], true), ([2, 2, 1], false), ([2, 1, 1], true)]
+    {
+        for (ordinal, run) in [4, 5, 10].into_iter().zip(runs) {
+            session.messages[ordinal].run = Some(run);
+        }
+        session.summaries[0].source_digest = digest(&session.messages[3..8]);
+        let (_, dense_ordinals) =
+            SummarizedProjection::select(&session, None).unwrap();
+        let sparse = structure(&session, None).unwrap().unwrap();
+        assert_eq!(sparse.ordinals(), dense_ordinals.as_slice());
+        assert_eq!(sparse.has_ambiguous_tool_annotations(), ambiguous);
+    }
+}

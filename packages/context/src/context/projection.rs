@@ -4,8 +4,13 @@ use crate::{
 };
 use std::ops::RangeBounds;
 
+mod selection;
 mod session;
 mod streaming;
+pub use selection::{
+    ProjectionMessageFacts, SummaryProjectionSelection,
+    SummaryProjectionVerification,
+};
 pub(super) use session::ProjectionHistory;
 pub use session::SummarizedProjection;
 pub use streaming::{

@@ -1,6 +1,9 @@
 use super::FrozenProjectionInput;
+use super::selection::{
+    ProjectionMessageFacts, SummaryProjectionSelection, select_ordinals,
+};
 use crate::{
-    Compartment, Id, Message, RecoveryState, RecoveryStateExt, Session,
+    Compartment, Id, Message, RecoveryState, RecoveryStateExt, Result, Session,
     SourceEntry, SourceRef, Summary, ToolSpec,
 };
 use std::ops::Range;
@@ -46,8 +49,8 @@ impl<'a> ProjectionHistory<'a> {
 pub struct SummarizedProjection {
     /// Summary note and stable recovery hints from the complete directory.
     pub note: Message,
-    end: usize,
-    first_fresh_tool: usize,
+    pub(super) end: usize,
+    pub(super) first_fresh_tool: usize,
 }
 
 impl SummarizedProjection {
@@ -75,30 +78,39 @@ impl SummarizedProjection {
         Self::select_history(history, None)
     }
 
+    /// Plan a sparse projection from complete ordered facts on one frozen view.
+    /// Use the last active summary, or an active candidate for raw preflight.
+    /// Verify original bodies before using the resulting summary in a request.
+    /// An unsuitable summary returns `None`. Missing or out-of-order facts
+    /// return a recovery error.
+    pub fn select_structure<'a, 'm>(
+        summary: &'a Summary,
+        source_count: usize,
+        replay_domain: Option<&str>,
+        facts: impl IntoIterator<Item = (usize, ProjectionMessageFacts<'m>)>,
+    ) -> Result<Option<SummaryProjectionSelection<'a>>> {
+        select_ordinals(summary, source_count, replay_domain, facts, true)
+    }
+
     fn select_history(
         history: ProjectionHistory<'_>,
         replay_domain: Option<&str>,
     ) -> Option<(Self, Vec<usize>)> {
         let summary = active_summary(&history)?;
-        let covered = &history.messages[summary.start..summary.end];
-        if !covered.iter().any(|message| message.role != "user")
-            || replay_domain.is_some_and(|domain| {
-                covered.iter().any(|message| {
-                    message.replay.as_ref().is_some_and(|s| s.domain != domain)
-                })
-            })
-        {
-            return None;
-        }
-        let ordinals = selected_ordinals(&history, summary);
-        Some((
-            Self {
-                note: summary_message(&history, summary),
-                end: summary.end,
-                first_fresh_tool: latest_tool_batch(history.messages),
-            },
-            ordinals,
-        ))
+        let facts = history.messages.iter().map(ProjectionMessageFacts::from);
+        let selection = select_ordinals(
+            summary,
+            history.messages.len(),
+            replay_domain,
+            facts.enumerate(),
+            false,
+        )
+        .ok()??;
+        let note = summary_message(
+            summary,
+            history.sources(summary.start..summary.end),
+        );
+        Some(selection.into_projection(note))
     }
 
     /// Apply the same source visibility and summary placement as full history.
@@ -143,19 +155,6 @@ impl SummarizedProjection {
         }
         input
     }
-}
-
-fn selected_ordinals(
-    history: &ProjectionHistory<'_>,
-    summary: &Summary,
-) -> Vec<usize> {
-    (0..summary.start)
-        .chain(
-            (summary.start..summary.end)
-                .filter(|&index| history.messages[index].role == "user"),
-        )
-        .chain(summary.end..history.messages.len())
-        .collect()
 }
 
 pub(super) fn expose_sources(tools: &[ToolSpec]) -> bool {
@@ -225,7 +224,10 @@ impl FrozenProjectionInput {
                     input.push_source(index, project(index, message));
                 }
             }
-            input.push_derived(summary_message(&history, summary));
+            input.push_derived(summary_message(
+                summary,
+                history.sources(summary.start..summary.end),
+            ));
         } else if let Some(message) =
             compartment_message(history.recovery, history.compartment)
         {
@@ -252,13 +254,10 @@ fn active_summary<'a>(history: &ProjectionHistory<'a>) -> Option<&'a Summary> {
     })
 }
 
-fn summary_message(
-    history: &ProjectionHistory<'_>,
+pub(super) fn summary_message<'a>(
     summary: &Summary,
+    sources: impl Iterator<Item = &'a SourceEntry>,
 ) -> Message {
-    let sources = history
-        .sources(summary.start..summary.end)
-        .map(|entry| &entry.reference);
     Message::text(
         "assistant",
         format!(
@@ -266,7 +265,7 @@ fn summary_message(
             summary.start,
             summary.end,
             summary.text,
-            recovery_hint(sources),
+            recovery_hint(sources.map(|entry| &entry.reference)),
         ),
     )
 }

@@ -1,5 +1,6 @@
 //! Storage-only facts for selecting archived messages before loading bodies.
 use super::*;
+use magumu_context::ProjectionMessageFacts;
 use magumu_session_api::ToolCall;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -17,6 +18,22 @@ pub(in crate::journal) struct MessageStructure<T = String, Calls = Vec<String>>
     pub call_ids: Calls,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub replay_domain: Option<T>,
+}
+
+impl MessageStructure {
+    /// Borrow the facts needed by the context selector without decoding bodies.
+    #[allow(dead_code, reason = "archived-slot selection is staged separately")]
+    pub(in crate::journal) fn projection_facts(
+        &self,
+    ) -> ProjectionMessageFacts<'_> {
+        ProjectionMessageFacts {
+            role: &self.role,
+            replay_domain: self.replay_domain.as_deref(),
+            has_calls: !self.call_ids.is_empty(),
+            run: self.run,
+            result_call_id: self.result_call_id.as_deref(),
+        }
+    }
 }
 
 struct CallIds<'a>(&'a [ToolCall]);

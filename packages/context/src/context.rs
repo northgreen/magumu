@@ -15,7 +15,8 @@ mod projection;
 pub use projection::{
     FrozenProjectionInput, FrozenProjectionPass, FrozenProjectionPlan,
     FrozenProjectionScan, IndexedProjection, ProjectedHistoryMessage,
-    ProjectionDegradation, SummarizedProjection,
+    ProjectionDegradation, ProjectionMessageFacts, SummarizedProjection,
+    SummaryProjectionSelection, SummaryProjectionVerification,
 };
 mod runtime_rules;
 pub use runtime_rules::RUNTIME_RULES;
