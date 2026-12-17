@@ -505,12 +505,7 @@ fn freeze_source_window(
         .filter(|entry| entry.projected.is_none())
         .map(|entry| entry.ordinal)
         .chain(cached.source_count..session.messages.len());
-    Ok(Some(freeze_selected_window(
-        session,
-        cover,
-        ordinals,
-        Some(cached),
-    )))
+    freeze_selected_window(session, cover, ordinals, Some(cached)).map(Some)
 }
 
 fn freeze_selected_window(
@@ -518,7 +513,32 @@ fn freeze_selected_window(
     cover: OwnedSourceCover,
     ordinals: impl IntoIterator<Item = usize>,
     cached: Option<&ContextMaterialization>,
-) -> OwnedSourceWindow {
+) -> Result<OwnedSourceWindow> {
+    assemble_source_window(
+        &session.recovery,
+        session.messages.len(),
+        cover,
+        ordinals,
+        cached,
+        |range| {
+            session
+                .messages
+                .get(range)
+                .map(<[Message]>::to_vec)
+                .ok_or(Error::Recovery(RecoveryError::MissingSource))
+        },
+    )
+}
+
+/// Read only the contiguous ranges selected for the model projection.
+fn assemble_source_window(
+    state: &RecoveryState,
+    absolute_total: usize,
+    cover: OwnedSourceCover,
+    ordinals: impl IntoIterator<Item = usize>,
+    cached: Option<&ContextMaterialization>,
+    mut read: impl FnMut(std::ops::Range<usize>) -> Result<Vec<Message>>,
+) -> Result<OwnedSourceWindow> {
     let mut ordinals = ordinals.into_iter().peekable();
     let mut segments = Vec::new();
     while let Some(start) = ordinals.next() {
@@ -527,10 +547,18 @@ fn freeze_selected_window(
             ordinals.next();
             end += 1;
         }
+        let sources = state
+            .sources
+            .get(start..end)
+            .ok_or(Error::Recovery(RecoveryError::MissingSource))?;
+        let messages = read(start..end)?;
+        if messages.len() != sources.len() {
+            return Err(Error::Recovery(RecoveryError::MissingSource));
+        }
         segments.push(OwnedSourceSegment {
             start,
-            messages: session.messages[start..end].to_vec(),
-            sources: session.recovery.sources[start..end].to_vec(),
+            messages,
+            sources: sources.to_vec(),
         });
     }
     let sources: Vec<_> = segments
@@ -541,7 +569,6 @@ fn freeze_selected_window(
         .iter()
         .map(|source| source.reference.message)
         .collect();
-    let state = &session.recovery;
     let recovery = RecoveryState {
         project: state.project.clone(),
         sources,
@@ -572,13 +599,13 @@ fn freeze_selected_window(
         // 摘要已冻结在 m0/m1，恢复源目录只登记本片段。
         ..RecoveryState::default()
     };
-    OwnedSourceWindow {
-        session: session.id,
+    Ok(OwnedSourceWindow {
+        session: cover.session,
         project: state.project.id.clone(),
-        context_revision: session.context_revision,
+        context_revision: cover.context_revision,
         recovery_revision: state.revision,
         epoch: state.materialization_epoch,
-        absolute_total: session.messages.len(),
+        absolute_total,
         segments,
         summaries: Vec::new(),
         recovery,
@@ -586,7 +613,7 @@ fn freeze_selected_window(
         valid_covers: vec![cover],
         view: None,
         entities: Vec::new(),
-    }
+    })
 }
 
 #[path = "cold_fold.rs"]

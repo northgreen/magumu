@@ -45,7 +45,7 @@ pub(super) fn freeze(
         compartments_count: session.recovery.compartments.len(),
     };
     Ok(Some((
-        freeze_selected_window(session, cover, selected, None),
+        freeze_selected_window(session, cover, selected, None)?,
         fold,
         confirmed_summary_slots(session, confirmed_head)?,
     )))
@@ -99,7 +99,7 @@ pub(super) fn freeze_candidate(
             },
         ) && !has_ambiguous_tool_annotations(session, &selected)
     });
-    let mut window = freeze_selected_window(session, cover, selected, None);
+    let mut window = freeze_selected_window(session, cover, selected, None)?;
     if let Some(domain) = filter_domain {
         for segment in &mut window.segments {
             crate::model_selection::failover::discard_foreign_replay(

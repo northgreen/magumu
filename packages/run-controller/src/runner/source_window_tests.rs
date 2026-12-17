@@ -713,3 +713,38 @@ async fn confirmed_summary_slots_preserve_originals_and_reject_stale_grants() {
         })
         .await;
 }
+
+#[test]
+fn source_window_reads_only_selected_absolute_ranges() {
+    let mut session = session(
+        (0..5)
+            .map(|n| Message::text("assistant", n.to_string()))
+            .collect(),
+    );
+    session.recovery.project.id = "source-window".into();
+    magumu_context::register_appended_sources([&mut session]).unwrap();
+    let cover = cold_fold::complete_cover(&session).unwrap().unwrap();
+    let mut reads = Vec::new();
+    let window = assemble_source_window(
+        &session.recovery,
+        session.messages.len(),
+        cover.clone(),
+        [0, 1, 4],
+        None,
+        |range| {
+            reads.push(range.clone());
+            Ok(session.messages[range].to_vec())
+        },
+    )
+    .unwrap();
+    assert_eq!(reads, [0..2, 4..5]);
+    assert_eq!(window.absolute_total, 5);
+    assert_eq!(window.segments[1].sources[0].ordinal, 4);
+    assert_eq!(window.segments[1].messages, session.messages[4..]);
+    assert!(matches!(
+        assemble_source_window(&session.recovery, 5, cover, [1], None, |_| {
+            Ok(Vec::new())
+        }),
+        Err(Error::Recovery(RecoveryError::MissingSource))
+    ));
+}
