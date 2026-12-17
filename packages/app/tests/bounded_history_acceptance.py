@@ -4,10 +4,12 @@
 import argparse
 from contextlib import closing, contextmanager
 from copy import deepcopy
+import errno
 import json
 import math
 import os
 from pathlib import Path
+import select
 import shutil
 import sqlite3
 from statistics import median
@@ -137,6 +139,27 @@ class HistoryCapture(Capture):
         if self.seed is not None:
             shutil.copyfile(self.seed, self.journal.with_suffix(self.seed.suffix))
             self.seed = None
+
+    def finish(self):
+        master = os.dup(self.master)
+        try:
+            result = super().finish()
+            if result["exitcode"] != 0:
+                # Drain the child's last write after Capture closes its files.
+                with (self.root / "terminal.raw").open("ab") as transcript:
+                    while select.select([master], [], [], 0)[0]:
+                        try:
+                            tail = os.read(master, 4096)
+                        except OSError as error:
+                            if error.errno != errno.EIO:
+                                raise
+                            break
+                        if not tail:
+                            break
+                        transcript.write(tail)
+            return result
+        finally:
+            os.close(master)
 
     def editor_ready(self):
         screen = self.visible()
@@ -284,14 +307,11 @@ def write_legacy_seed(path, snapshot, owner, size_mib, args):
 
 
 def prepare_active(binary, fixture, root):
-    terminal = HistoryCapture(binary, root, fixture.config())
-    try:
+    with captured_terminal(binary, root, fixture.config()) as terminal:
         terminal.until(terminal.editor_ready, "configured Builder editor", 30)
         terminal.echo("x")
         terminal.submit(PROMPT)
         terminal.until(lambda: TAIL in terminal.visible(), "local model tail", 30)
-    finally:
-        require_clean_exit(terminal.finish())
     snapshot = read_snapshot(terminal.journal)
     if len(snapshot["agents"]) != 1 or len(snapshot["sessions"]) != 1:
         raise ValueError("expected one active agent and one active session")
@@ -304,7 +324,22 @@ def prepare_active(binary, fixture, root):
     return snapshot
 
 
-def require_clean_exit(result):
+@contextmanager
+def captured_terminal(*args, **kwargs):
+    terminal = HistoryCapture(*args, **kwargs)
+    try:
+        yield terminal
+    except BaseException as error:
+        try:
+            require_clean_exit(terminal.finish(), terminal.root)
+        except Exception as cleanup:
+            error.add_note(f"PTY cleanup: {cleanup}")
+        raise
+    else:
+        require_clean_exit(terminal.finish(), terminal.root)
+
+
+def require_clean_exit(result, root):
     groups = result["group_cleanup"]["session_groups"].values()
     if (
         result["exitcode"] != 0
@@ -312,6 +347,12 @@ def require_clean_exit(result):
         or any(group["signals"] or group["remaining"] for group in groups)
         or result["group_cleanup"]["signals"]
     ):
+        transcript = root / "terminal.raw"
+        if transcript.is_file():
+            with transcript.open("rb") as stream:
+                stream.seek(max(0, transcript.stat().st_size - 4096))
+                tail = stream.read().decode("utf-8", errors="replace")
+            print(f"PTY transcript tail: {tail!r}", file=sys.stderr)
         raise RuntimeError(f"unclean PTY shutdown: {result}")
 
 
@@ -508,17 +549,15 @@ def prepare_database(binary, config, root, scenario, snapshot, size_mib, args):
     source = scenario / "history.jsonl"
     project, sources = write_legacy_seed(source, snapshot, owner, size_mib, args)
     try:
-        terminal = HistoryCapture(binary, root, config, seed=source)
-        try:
-            wait_for_tail(terminal)
-        except Exception:
-            print(terminal.visible(), file=sys.stderr)
-            if terminal.log.exists():
-                lines = terminal.log.read_text().splitlines()
-                print("\n".join(lines[-12:]), file=sys.stderr)
-            raise
-        finally:
-            require_clean_exit(terminal.finish())
+        with captured_terminal(binary, root, config, seed=source) as terminal:
+            try:
+                wait_for_tail(terminal)
+            except Exception:
+                print(terminal.visible(), file=sys.stderr)
+                if terminal.log.exists():
+                    lines = terminal.log.read_text().splitlines()
+                    print("\n".join(lines[-12:]), file=sys.stderr)
+                raise
     finally:
         source.unlink()
     database = terminal.journal.with_suffix(".sqlite").rename(scenario / "seed.sqlite")
@@ -577,28 +616,28 @@ def emit(**data):
 def run_sample(
     binary, root, config, database, operation, *, after_exit=None, debug=False
 ):
-    terminal = HistoryCapture(binary, root, config, seed=database, debug=debug)
     try:
-        try:
-            datum = operation(terminal)
-        except Exception:
-            print(terminal.visible(), file=sys.stderr)
-            if debug and terminal.log.exists():
-                events = (
-                    "checkpoint_timing",
-                    "checkpoint_gate",
-                    "model_request_prepared",
-                    "context_full_rebuild_input",
-                )
-                lines = (
-                    line
-                    for line in terminal.log.read_text().splitlines()
-                    if any(event in line for event in events)
-                )
-                print("\n".join(list(lines)[-40:]), file=sys.stderr)
-            raise
-        finally:
-            require_clean_exit(terminal.finish())
+        with captured_terminal(
+            binary, root, config, seed=database, debug=debug
+        ) as terminal:
+            try:
+                datum = operation(terminal)
+            except Exception:
+                print(terminal.visible(), file=sys.stderr)
+                if debug and terminal.log.exists():
+                    events = (
+                        "checkpoint_timing",
+                        "checkpoint_gate",
+                        "model_request_prepared",
+                        "context_full_rebuild_input",
+                    )
+                    lines = (
+                        line
+                        for line in terminal.log.read_text().splitlines()
+                        if any(event in line for event in events)
+                    )
+                    print("\n".join(list(lines)[-40:]), file=sys.stderr)
+                raise
         if after_exit is not None:
             datum["preserved_sources"] = after_exit(
                 terminal.journal.with_suffix(".sqlite")
