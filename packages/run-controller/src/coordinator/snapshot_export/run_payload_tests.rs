@@ -31,11 +31,13 @@ async fn export_hydrates_retained_runs_with_no_retained_sessions() {
                     },
                 )
                 .await
+                .map(Into::into)
             },
             |_| std::future::ready(panic_on_read()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .snapshot;
         assert!(exported.sessions.is_empty());
         assert_eq!(exported.sequence, root.sequence + 1);
         let run = &exported.runs[&ID];
@@ -197,4 +199,110 @@ fn request(ordinal: usize) -> Box<RequestRecord> {
         context_revision: ordinal as u64,
         runtime_context: String::new(),
     })
+}
+
+#[tokio::test]
+async fn managed_export_reads_payloads_from_captured_root() {
+    tokio::task::LocalSet::new()
+        .run_until(check_managed_payload_export())
+        .await;
+}
+
+async fn check_managed_payload_export() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("journal.jsonl");
+    let (mut journal, _) = crate::Journal::open(&path).unwrap();
+    let mut captured = capture();
+    let session = super::tests::session(4, Vec::new());
+    captured.retired_agents.insert(
+        OWNER.agent,
+        crate::Agent {
+            backend: None,
+            id: OWNER.agent,
+            name: "retired".into(),
+            role: "demo".into(),
+            model: "demo".into(),
+            workspace: temp.path().to_path_buf(),
+            session: session.id,
+            current: None,
+            queue: Vec::new(),
+            revision: 1,
+            enabled: false,
+        },
+    );
+    captured.sessions.insert(session.id, session);
+    let run = captured.runs.get_mut(&ID).unwrap();
+    run.prompt = "retired agent prompt".into();
+    run.requests = vec![*request(0), *request(1)];
+    journal.append(&captured).unwrap();
+    drop(journal);
+
+    let (mut journal, mut restored) = crate::Journal::open(&path).unwrap();
+    let root = journal.entity_view().unwrap();
+    assert!(restored.retired_agents.contains_key(&OWNER.agent));
+    let expected = restored.runs[&ID].clone();
+    let mut captured = restored.clone();
+    let run = restored.runs.get_mut(&ID).unwrap();
+    run.prompt = "later prompt".into();
+    run.requests.clear();
+    restored.sequence += 1;
+    journal.append(&restored).unwrap();
+
+    let app = crate::Application::new();
+    app.start().await.unwrap();
+    let _writer = crate::components::journal::install(&app, journal)
+        .await
+        .unwrap();
+    let host = app.execution_handle().unwrap().local(app.executor());
+    let run = captured.runs.get_mut(&ID).unwrap();
+    run.prompt.clear();
+    run.requests.clear();
+    let exported = read(&host, None, async || {
+        Ok(ExportCapture {
+            snapshot: captured.clone(),
+            retained_runs: Some(RetainedRuns {
+                root: root.clone(),
+                request_counts: BTreeMap::from([(ID, 2)]),
+            }),
+        })
+    })
+    .await
+    .unwrap();
+    let actual = &exported.runs[&ID];
+    assert_eq!(actual.prompt, expected.prompt);
+    assert_eq!(
+        serde_json::to_vec(&actual.requests).unwrap(),
+        serde_json::to_vec(&expected.requests).unwrap(),
+    );
+
+    let mut invalid_root = root;
+    invalid_root.binding[0] ^= 1;
+    let failed = read(&host, None, async || {
+        Ok(ExportCapture {
+            snapshot: captured.clone(),
+            retained_runs: Some(RetainedRuns {
+                root: invalid_root.clone(),
+                request_counts: BTreeMap::from([(ID, 2)]),
+            }),
+        })
+    })
+    .await;
+    assert!(matches!(
+        failed,
+        Err(Error::Recovery(crate::RecoveryError::SourceChanged))
+    ));
+    let without_cold_runs = read(&host, None, async || {
+        Ok(ExportCapture {
+            snapshot: restored.clone(),
+            retained_runs: Some(RetainedRuns {
+                root: invalid_root.clone(),
+                request_counts: BTreeMap::new(),
+            }),
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(without_cold_runs.runs[&ID].prompt, "later prompt");
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
 }

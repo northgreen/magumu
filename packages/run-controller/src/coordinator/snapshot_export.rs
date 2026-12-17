@@ -1,6 +1,6 @@
 use crate::components::journal::session_load::{
     EXPORT, ExactRunPayload, RetainedSessions, RunPayload, RunPayloadIdentity,
-    RunPayloadPart,
+    RunPayloadPart, export_bridge,
 };
 use crate::{Error, Id, Result, Snapshot};
 use composition_compat::GuestContext;
@@ -9,10 +9,29 @@ use magumu_session_api::entity_query::EntityView;
 use std::collections::BTreeMap;
 use std::future::Future;
 
+pub(crate) struct ExportCapture {
+    pub(crate) snapshot: Snapshot,
+    pub(crate) retained_runs: Option<RetainedRuns>,
+}
+
+pub(crate) struct RetainedRuns {
+    pub(crate) root: EntityView,
+    pub(crate) request_counts: BTreeMap<Id, usize>,
+}
+
+impl From<Snapshot> for ExportCapture {
+    fn from(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
+            retained_runs: None,
+        }
+    }
+}
+
 pub(crate) async fn read(
     host: &LocalHost,
     owner: Option<&GuestContext>,
-    capture: impl AsyncFnMut() -> Result<Snapshot>,
+    capture: impl AsyncFnMut() -> Result<ExportCapture>,
 ) -> Result<Snapshot> {
     let name = "coordinator.snapshot.export";
     let dependencies = vec![EXPORT.into()];
@@ -20,21 +39,52 @@ pub(crate) async fn read(
         Some(owner) => host.scope_in(owner, name, dependencies).await,
         None => host.scope(name, dependencies).await,
     }
-    .map_err(bridge)?;
+    .map_err(export_bridge)?;
     let result = async {
         let retained = RetainedSessions::bind(scope.context()).await?;
-        assemble(|| retained.ids(), capture, |id| retained.load(id)).await
+        let capture =
+            assemble(|| retained.ids(), capture, |id| retained.load(id))
+                .await?;
+        let snapshot = if let Some(runs) = capture.retained_runs {
+            hydrate_run_payloads(
+                capture.snapshot,
+                &runs.root,
+                &runs.request_counts,
+                async |view, identity, part| {
+                    retained.load_run_payload(view, identity, part).await
+                },
+            )
+            .await?
+        } else {
+            capture.snapshot
+        };
+        scope
+            .context()
+            .interfaces()
+            .check_grants()
+            .map_err(export_bridge)?;
+        Ok(snapshot)
     }
     .await;
-    let cleanup = scope.close().await.map_err(bridge);
-    result.and_then(|snapshot| cleanup.map(|_| snapshot))
+    let cleanup = scope.close().await.map_err(export_bridge);
+    let snapshot = result.and_then(|snapshot| cleanup.map(|_| snapshot))?;
+    let caller = owner.cloned().or_else(composition_compat::active_context);
+    if let Some(caller) = caller {
+        check_caller(&caller).await?;
+    }
+    Ok(snapshot)
+}
+
+pub(crate) async fn check_caller(caller: &GuestContext) -> Result<()> {
+    caller.validate_installed().await.map_err(export_bridge)?;
+    caller.interfaces().check_grants().map_err(export_bridge)
 }
 
 async fn assemble<L>(
     mut retained_ids: impl AsyncFnMut() -> Result<Vec<crate::Id>>,
-    mut capture: impl AsyncFnMut() -> Result<Snapshot>,
+    mut capture: impl AsyncFnMut() -> Result<ExportCapture>,
     mut load: impl FnMut(crate::Id) -> L,
-) -> Result<Snapshot>
+) -> Result<ExportCapture>
 where
     L: Future<Output = Result<Option<crate::Session>>>,
 {
@@ -42,25 +92,21 @@ where
     // until promotion; a vanished row must never be replaced by its new body.
     'capture: for _ in 0..3 {
         let ids = retained_ids().await?;
-        let mut snapshot = capture().await?;
+        let mut capture = capture().await?;
         for id in ids {
-            if snapshot.sessions.contains_key(&id) {
+            if capture.snapshot.sessions.contains_key(&id) {
                 continue;
             }
             let Some(session) = load(id).await? else {
                 continue 'capture;
             };
-            snapshot.sessions.insert(id, session);
+            capture.snapshot.sessions.insert(id, session);
         }
-        return Ok(snapshot);
+        return Ok(capture);
     }
     Err(Error::InvalidTransition(
         "导出快照期间冷会话持续晋升，请重试".into(),
     ))
-}
-
-fn bridge(error: composition_compat::Error) -> Error {
-    Error::Protocol(format!("冷会话导出调用失败：{error}"))
 }
 
 #[cfg(test)]
@@ -73,10 +119,6 @@ mod tests;
 /// read from the requested root, and return the observed binding and identity.
 /// Reads are sequential and limited to one prompt and the captured ordinals
 /// per retained Run. The caller rechecks authorization before release.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "awaits managed export wiring")
-)]
 pub(crate) async fn hydrate_run_payloads(
     mut snapshot: Snapshot,
     root: &EntityView,

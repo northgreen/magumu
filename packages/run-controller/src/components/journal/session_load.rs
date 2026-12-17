@@ -2,12 +2,18 @@ use super::{
     Storage, bridge,
     read::{execute, execute_with_error},
 };
-use crate::{Error, Id, RequestRecord, Result, Session, journal::RunMetadata};
+use crate::{
+    Error, Id, RecoveryError, RequestRecord, Result, Session,
+    journal::RunMetadata,
+};
 use composition_compat::{
     ComponentValue, Contract, ExportObject, GuestContext, LocalExecutor,
     Object, component_interface,
 };
-use magumu_session_api::{entity_query::EntityView, history::HistoryResult};
+use magumu_session_api::{
+    entity_query::EntityView,
+    history::{HistoryError, HistoryResult},
+};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},
@@ -217,29 +223,58 @@ pub(crate) struct RetainedSessions(SessionExportClient);
 
 impl RetainedSessions {
     pub(crate) async fn bind(caller: GuestContext) -> Result<Self> {
-        let object = caller.require_object(EXPORT).await.map_err(bridge)?;
+        let object =
+            caller.require_object(EXPORT).await.map_err(export_bridge)?;
         SessionExportClient::new(object, caller)
             .map(Self)
-            .map_err(bridge)
+            .map_err(export_bridge)
     }
 
     pub(crate) async fn ids(&self) -> Result<Vec<Id>> {
-        self.0.retained_ids().await.map_err(bridge)?
+        self.0.retained_ids().await.map_err(export_bridge)?
     }
 
     pub(crate) async fn load(&self, id: Id) -> Result<Option<Session>> {
-        self.0.load_retained(id).await.map_err(bridge)?
+        self.0.load_retained(id).await.map_err(export_bridge)?
     }
 
-    #[allow(dead_code, reason = "awaits coordinator Run residency wiring")]
     pub(crate) async fn load_run_payload(
         &self,
         view: &EntityView,
         expected: RunPayloadIdentity,
         part: RunPayloadPart,
-    ) -> composition_compat::Result<HistoryResult<ExactRunPayload>> {
-        self.0.run_payload(view.clone(), expected, part).await
+    ) -> Result<ExactRunPayload> {
+        self.0
+            .run_payload(view.clone(), expected, part)
+            .await
+            .map_err(export_bridge)?
+            .map_err(run_payload_error)
     }
+}
+
+pub(crate) fn export_bridge(error: composition_compat::Error) -> Error {
+    match error {
+        composition_compat::Error::CapabilityRevoked => {
+            Error::PermissionDenied("Journal 导出授权已撤销".into())
+        }
+        composition_compat::Error::Closed => Error::Interrupted,
+        error => Error::Protocol(format!("Journal 导出调用失败：{error}")),
+    }
+}
+
+fn run_payload_error(error: HistoryError) -> Error {
+    let recovery = match error {
+        HistoryError::Closed => return Error::Interrupted,
+        HistoryError::InvalidCursor | HistoryError::Conflict => {
+            RecoveryError::SourceChanged
+        }
+        HistoryError::NotDurable => RecoveryError::NotDurable,
+        HistoryError::MissingSource => RecoveryError::MissingSource,
+        HistoryError::SourceDeleted => RecoveryError::SourceDeleted,
+        HistoryError::BudgetExceeded => RecoveryError::BudgetExceeded,
+        error => return Error::Io(format!("Journal 冷 Run 读取失败：{error}")),
+    };
+    Error::Recovery(recovery)
 }
 
 #[cfg(test)]

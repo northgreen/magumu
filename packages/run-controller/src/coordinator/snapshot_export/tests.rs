@@ -63,6 +63,9 @@ async fn check_exports(workers: usize) {
     assert_eq!(confirmed.sequence, live.sequence);
     assert_eq!(live.sessions[&cold].messages, messages);
     assert_eq!(confirmed.sessions[&cold].messages, messages);
+    let maintenance = client.durable_actor_snapshot().await.unwrap();
+    assert_eq!(maintenance.sequence, confirmed.sequence);
+    assert!(!maintenance.sessions.contains_key(&cold));
 
     let scope = app
         .scope_root("cold-display.test", vec![INTERFACE.into()])
@@ -114,7 +117,7 @@ async fn promotion_during_export_discards_the_stale_capture() {
                     .sessions
                     .insert(7, session(7, vec![Message::text("user", "live")]));
             }
-            Ok(snapshot)
+            Ok(snapshot.into())
         },
         |id| {
             loaded.set(loaded.get() + 1);
@@ -123,7 +126,8 @@ async fn promotion_during_export_discards_the_stale_capture() {
         },
     )
     .await
-    .unwrap();
+    .unwrap()
+    .snapshot;
     assert_eq!(exported.sequence, 2);
     assert_eq!(loaded.get(), 2);
     assert_eq!(exported.sessions.len(), 1);
@@ -133,7 +137,7 @@ async fn promotion_during_export_discards_the_stale_capture() {
     );
 }
 
-fn session(id: crate::Id, messages: Vec<Message>) -> Session {
+pub(super) fn session(id: crate::Id, messages: Vec<Message>) -> Session {
     Session {
         id,
         messages,

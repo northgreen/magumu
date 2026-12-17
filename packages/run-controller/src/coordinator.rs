@@ -84,6 +84,7 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    ExportSnapshot(oneshot::Sender<snapshot_export::ExportCapture>),
     TuiRefresh(oneshot::Sender<Snapshot>),
     TuiMessages {
         sequence: u64,
@@ -150,6 +151,7 @@ pub(crate) enum Input {
     },
     ConfirmSources(oneshot::Sender<Result<()>>),
     DurableSnapshot(oneshot::Sender<Result<Snapshot>>),
+    DurableExportSnapshot(oneshot::Sender<Result<snapshot_export::ExportCapture>>),
     HistorianPrefix {
         ticket: crate::knowledge::HistorianTicket,
         reply: oneshot::Sender<Result<crate::knowledge::HistorianPrefix>>,
@@ -503,7 +505,10 @@ impl ActorClient {
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         crate::capability::service::snapshot(&self.application).await?;
-        self.export_snapshot(|| self.capture_snapshot(Input::Snapshot))
+        if !self.uses_cold_export() {
+            return self.capture_snapshot(Input::Snapshot).await;
+        }
+        self.export_snapshot(|| self.capture_snapshot(Input::ExportSnapshot))
             .await
     }
 
@@ -513,11 +518,8 @@ impl ActorClient {
 
     async fn export_snapshot(
         &self,
-        mut capture: impl AsyncFnMut() -> Result<Snapshot>,
+        capture: impl AsyncFnMut() -> Result<snapshot_export::ExportCapture>,
     ) -> Result<Snapshot> {
-        if !self.uses_cold_export() {
-            return capture().await;
-        }
         let host = self
             .application
             .execution_handle()
@@ -526,10 +528,10 @@ impl ActorClient {
         snapshot_export::read(&host, None, capture).await
     }
 
-    pub(crate) async fn capture_snapshot(
+    pub(crate) async fn capture_snapshot<T>(
         &self,
-        request: fn(oneshot::Sender<Snapshot>) -> Input,
-    ) -> Result<Snapshot> {
+        request: fn(oneshot::Sender<T>) -> Input,
+    ) -> Result<T> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(request(tx))
@@ -541,8 +543,13 @@ impl ActorClient {
     pub async fn durable_snapshot(&self) -> Result<Snapshot> {
         self.wait_ready().await?;
         crate::capability::service::snapshot(&self.application).await?;
-        self.export_snapshot(|| self.capture_durable_snapshot())
-            .await
+        if !self.uses_cold_export() {
+            return self.capture_snapshot(Input::DurableSnapshot).await?;
+        }
+        self.export_snapshot(async || {
+            self.capture_snapshot(Input::DurableExportSnapshot).await?
+        })
+        .await
     }
 
     /// Capture confirmed Actor state for consumers that only use live owners.
@@ -550,7 +557,7 @@ impl ActorClient {
     pub(crate) async fn durable_actor_snapshot(&self) -> Result<Snapshot> {
         self.wait_ready().await?;
         crate::capability::service::snapshot(&self.application).await?;
-        self.capture_durable_snapshot().await
+        self.capture_snapshot(Input::DurableSnapshot).await?
     }
 
     pub(crate) async fn durable_historian_prefix(
@@ -567,14 +574,6 @@ impl ActorClient {
         response.await.map_err(|_| Error::Interrupted)?
     }
 
-    async fn capture_durable_snapshot(&self) -> Result<Snapshot> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(Input::DurableSnapshot(tx))
-            .await
-            .map_err(|_| Error::Interrupted)?;
-        rx.await.map_err(|_| Error::Interrupted)?
-    }
     /// 先订阅再读取快照，丢弃 sequence 不大于快照的事件
     /// 有界接收器落后时必须重新取快照，不能忽略缺口而丢失业务事实
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -1792,11 +1791,7 @@ fn handle_overview(engine: &Engine, reply: oneshot::Sender<RuntimeOverview>) {
 }
 
 /// 刷新工具选择和 Lua 组件状态后返回内存快照。
-async fn handle_snapshot(
-    engine: &mut Engine,
-    display_only: bool,
-    reply: oneshot::Sender<Snapshot>,
-) {
+async fn read_snapshot(engine: &mut Engine, display_only: bool) -> Snapshot {
     engine.snapshot.tool_selections = engine
         .snapshot
         .roles
@@ -1811,15 +1806,14 @@ async fn handle_snapshot(
     if let Ok(components) = engine.lua.status().await {
         engine.snapshot.components = components;
     }
-    let snapshot = if display_only {
+    if display_only {
         tui_refresh::project(
             &mut engine.snapshot,
             &engine.confirmed_source_heads,
         )
     } else {
         engine.snapshot.clone()
-    };
-    let _ = reply.send(snapshot);
+    }
 }
 
 #[path = "coordinator/tui_refresh.rs"]
@@ -1905,10 +1899,13 @@ async fn dispatch_input(
             engine.release_startup(reply);
         }
         Input::Snapshot(reply) => {
-            handle_snapshot(engine, false, reply).await;
+            let _ = reply.send(read_snapshot(engine, false).await);
+        }
+        Input::ExportSnapshot(reply) => {
+            let _ = reply.send(read_snapshot(engine, false).await.into());
         }
         Input::TuiRefresh(reply) => {
-            handle_snapshot(engine, true, reply).await;
+            let _ = reply.send(read_snapshot(engine, true).await);
         }
         Input::TuiMessages {
             sequence,
@@ -2024,6 +2021,12 @@ async fn dispatch_input(
         Input::DurableSnapshot(reply) => {
             let result = engine.synchronize_sources();
             let result = result.map(|()| engine.snapshot.clone());
+            engine.confirm(reply, result);
+        }
+        Input::DurableExportSnapshot(reply) => {
+            let result = engine
+                .synchronize_sources()
+                .map(|()| engine.snapshot.clone().into());
             engine.confirm(reply, result);
         }
         Input::HistorianPrefix { ticket, reply } => {

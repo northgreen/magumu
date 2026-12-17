@@ -4,11 +4,15 @@ use composition_compat::component_interface;
 use composition_host::LocalHost;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::coordinator::Input;
+use crate::coordinator::{
+    Input,
+    snapshot_export::{self, ExportCapture},
+};
 use magumu_session_api::Message;
 
 enum ReadRequest {
     Snapshot(oneshot::Sender<Snapshot>),
+    Export(oneshot::Sender<ExportCapture>),
     Refresh(oneshot::Sender<Snapshot>),
     Messages {
         sequence: u64,
@@ -23,6 +27,7 @@ impl From<ReadRequest> for Input {
     fn from(request: ReadRequest) -> Self {
         match request {
             ReadRequest::Snapshot(reply) => Self::Snapshot(reply),
+            ReadRequest::Export(reply) => Self::ExportSnapshot(reply),
             ReadRequest::Refresh(reply) => Self::TuiRefresh(reply),
             ReadRequest::Messages {
                 sequence,
@@ -94,18 +99,24 @@ impl WorkerCoordinator {
     ) -> composition_compat::Result<Result<Snapshot>> {
         #[cfg(test)]
         assert_eq!(std::thread::current().id(), self.owner_thread);
-        if let Err(error) = self.prepare_snapshot_read(caller).await? {
+        if let Err(error) = self.prepare_snapshot_read(caller.clone()).await? {
             return Ok(Err(error));
         }
         if !self.cold_export {
             return Ok(self.read(ReadRequest::Snapshot).await);
         }
-        Ok(crate::coordinator::snapshot_export::read(
-            &self.host,
-            Some(&self.owner),
-            || self.read(ReadRequest::Snapshot),
-        )
-        .await)
+        let result = async {
+            let mut snapshot =
+                snapshot_export::read(&self.host, Some(&self.owner), || {
+                    self.capture(ReadRequest::Export)
+                })
+                .await?;
+            snapshot.catalog = self.catalog().await?;
+            snapshot_export::check_caller(&caller).await?;
+            Ok(snapshot)
+        }
+        .await;
+        Ok(result)
     }
 
     pub async fn overview(
@@ -165,14 +176,21 @@ impl WorkerCoordinator {
         &self,
         request: fn(oneshot::Sender<Snapshot>) -> ReadRequest,
     ) -> Result<Snapshot> {
+        let mut snapshot = self.capture(request).await?;
+        snapshot.catalog = self.catalog().await?;
+        Ok(snapshot)
+    }
+
+    async fn capture<T>(
+        &self,
+        request: fn(oneshot::Sender<T>) -> ReadRequest,
+    ) -> Result<T> {
         let (send, receive) = oneshot::channel();
         self.relay
             .send(request(send))
             .await
             .map_err(|_| Error::Interrupted)?;
-        let mut snapshot = receive.await.map_err(|_| Error::Interrupted)?;
-        snapshot.catalog = self.catalog().await?;
-        Ok(snapshot)
+        receive.await.map_err(|_| Error::Interrupted)
     }
 
     async fn catalog(&self) -> Result<Vec<ToolSpec>> {
