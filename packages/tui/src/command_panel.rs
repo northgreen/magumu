@@ -347,6 +347,47 @@ mod tests {
     }
 
     #[test]
+    fn repeated_panel_shortcuts_keep_one_window_and_restore_focus() {
+        let mut ui = Ui::new(Default::default());
+        ui.focus_editor().unwrap();
+        let original = ui.desktop.focused();
+        let initial_count = ui.desktop.windows().count();
+        let open = |ui: &mut Ui, key| {
+            crate::key_action(ui, crate::keymap::parse_key(key).unwrap())
+                .unwrap();
+        };
+        open(&mut ui, "Alt+x");
+        let panel = ui.desktop.focused().unwrap();
+        let buffer = ui.desktop.window(panel).unwrap().buffer;
+        let query = "ui";
+        ui.desktop.buffer_mut(buffer).unwrap().content.query = query.into();
+        ui.desktop.viewport_mut(panel).unwrap().selection = 1;
+
+        for key in ["Alt+x", "F9"].into_iter().cycle().take(300) {
+            open(&mut ui, key);
+        }
+
+        assert_eq!(ui.desktop.windows().count(), initial_count + 1);
+        assert_eq!(ui.desktop.focused(), Some(panel));
+        assert_eq!(ui.desktop.buffer(buffer).unwrap().content.query, query);
+        assert_eq!(ui.desktop.window(panel).unwrap().viewport.selection, 1);
+        open(&mut ui, "Esc");
+        assert_eq!(ui.desktop.windows().count(), initial_count);
+        assert_eq!(ui.desktop.focused(), original);
+    }
+
+    #[test]
+    fn panel_open_respects_another_modal() {
+        let mut ui = Ui::new(Default::default());
+        let modal = ui.open_detail(BufferKind::Inbox, true).unwrap();
+        let count = ui.desktop.windows().count();
+
+        assert!(ui.open_detail(BufferKind::Palette, true).is_err());
+        assert_eq!(ui.desktop.focused(), Some(modal));
+        assert_eq!(ui.desktop.windows().count(), count);
+    }
+
+    #[test]
     fn g4_window_command_panel_matches_chinese_and_displays_stable_id() {
         let ui = Ui::new(Default::default());
         let found = candidates(&ui, "关窗");

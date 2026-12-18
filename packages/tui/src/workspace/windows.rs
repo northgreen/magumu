@@ -107,6 +107,28 @@ impl Ui {
             .desktop
             .active_tab()
             .ok_or_else(|| Error::InvalidTransition("没有活动 Tab".into()))?;
+        if kind == BufferKind::Palette {
+            let panel = self
+                .desktop
+                .windows()
+                .find(|window| {
+                    self.desktop.member(tab, window.id).is_some()
+                        && self.desktop.buffer(window.buffer).is_some_and(
+                            |buffer| buffer.content.kind == BufferKind::Palette,
+                        )
+                })
+                .map(|window| window.id);
+            // 重复打开沿用窗口身份、查询及关闭后的返回焦点。
+            if let Some(panel) = panel {
+                if self.desktop.focused() != Some(panel) {
+                    self.focus_window(panel)?;
+                }
+                return Ok(panel);
+            }
+            if self.desktop.modal().is_some() {
+                return Err(framework_error(FrameworkError::ModalBlocked));
+            }
+        }
         let agent = if matches!(
             kind,
             BufferKind::Agents
