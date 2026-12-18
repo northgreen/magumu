@@ -173,6 +173,11 @@ proptest! {
             &ui.desktop, ui.desktop.window(window).unwrap(), area,
         );
         let first = &labels[0];
+        prop_assert_eq!(first.area.y, area.y);
+        let theme = crate::render::theme(&ui);
+        let screen = terminal.backend().buffer();
+        prop_assert_eq!(Some(screen[(area.right() - 1, area.y)].bg),
+            theme.style("buffer_tab.inactive").bg);
         prop_assert_eq!(terminal.backend().buffer()[
             (first.area.x, first.area.y)
         ].symbol(), " ");

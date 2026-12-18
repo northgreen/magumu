@@ -197,16 +197,15 @@ impl Window {
     pub fn has_tab_bar(&self) -> bool {
         self.options.tab_bar && self.buffer_tabs.is_some()
     }
+    /// 标题和边框的绘制区域，位于内容页签下方。
+    pub(crate) fn decoration_rect(&self, area: Rect) -> Rect {
+        let tabs = u16::from(self.has_tab_bar()).min(area.height);
+        Rect::new(area.x, area.y + tabs, area.width, area.height - tabs)
+    }
+
     /// 所有排版、命中和光标共用的正文矩形，单位为终端单元格。
     pub fn content_rect(&self, area: Rect) -> Rect {
-        let content = self.options.content_rect(area);
-        let tabs = u16::from(self.has_tab_bar()).min(content.height);
-        Rect::new(
-            content.x,
-            content.y + tabs,
-            content.width,
-            content.height - tabs,
-        )
+        self.options.content_rect(self.decoration_rect(area))
     }
 }
 impl WindowOptions {

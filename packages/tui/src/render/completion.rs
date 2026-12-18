@@ -24,6 +24,7 @@ pub(super) fn render_completion(
     // 绘制可能先于 Prepare：使用与这份候选一起重新定位后的选择，
     // 不能把新列表与上一帧 pane 中的索引混用。
     let selected = completion.selected;
+    let rect = window.decoration_rect(rect);
     frame.render_widget(Clear, rect);
     let title = if options.title {
         ui.translation.fields(

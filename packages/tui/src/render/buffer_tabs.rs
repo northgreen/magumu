@@ -1,7 +1,7 @@
 //! 内容页签的单行纯布局；绘制和鼠标使用相同的可见字素矩形。
 use crate::framework::*;
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -18,6 +18,9 @@ pub(crate) fn draw(
     area: Rect,
 ) {
     let theme = super::theme(ui);
+    frame
+        .buffer_mut()
+        .set_style(row(window, area), theme.style("buffer_tab.inactive"));
     for label in layout(&ui.desktop, window, area) {
         let area = label.area;
         frame.render_widget(label.line(&theme), area);
@@ -38,26 +41,19 @@ impl Label {
         self,
         theme: &crate::scene::highlight::ResolvedTheme,
     ) -> Line<'static> {
-        let inactive = theme.style("buffer_tab.inactive");
-        if self.active {
-            let active = theme.style("buffer_tab.active");
-            let marker = active.bg.map_or(inactive, |blue| inactive.fg(blue));
-            let title = self.text["│".len()..].to_owned();
-            Line::from(vec![
-                Span::styled("│", marker),
-                Span::styled(title, active),
-            ])
+        let group = if self.active {
+            "buffer_tab.active"
         } else {
-            Line::styled(self.text, inactive)
-        }
+            "buffer_tab.inactive"
+        };
+        Line::styled(self.text, theme.style(group))
     }
 }
 
-/// 页签行固定在装饰之后，与正文滚动位置独立。
+/// 页签行固定在窗口顶部，与正文滚动位置独立。
 pub(crate) fn row(window: &Window, area: Rect) -> Rect {
-    let content = window.options.content_rect(area);
-    let height = u16::from(visible(window)).min(content.height);
-    Rect::new(content.x, content.y, content.width, height)
+    let height = window.decoration_rect(area).y - area.y;
+    Rect::new(area.x, area.y, area.width, height)
 }
 
 /// 按终端显示列裁剪字素；裁剪后的空余列保持空白且没有命中。
@@ -77,13 +73,12 @@ pub(crate) fn layout<T>(
             continue;
         };
         let active = *id == window.buffer;
-        let marker = if active { "│ " } else { "  " };
         let title = buffer
             .title
             .chars()
             .map(|ch| if ch.is_control() { ' ' } else { ch })
             .collect::<String>();
-        let label = format!("{marker}{title} ");
+        let label = format!(" {title} ");
         let remaining = usize::from(row.right().saturating_sub(x));
         let (text, width) = clip(&label, remaining);
         if width > 0 {

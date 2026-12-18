@@ -27,14 +27,16 @@ proptest! {
             };
             desktop.set_window_options(id, options).unwrap();
             let window = desktop.window(id).unwrap();
-            let plain = options.content_rect(area);
-            let reserved = u16::from(tab_bar && configured).min(plain.height);
+            let reserved = u16::from(tab_bar && configured).min(area.height);
             prop_assert_eq!(visible(window), tab_bar && configured);
-            prop_assert_eq!(window.content_rect(area), Rect::new(
-                plain.x, plain.y + reserved, plain.width,
-                plain.height - reserved,
+            let decorated = Rect::new(
+                area.x, area.y + reserved, area.width, area.height - reserved,
+            );
+            prop_assert_eq!(window.decoration_rect(area), decorated);
+            prop_assert_eq!(window.content_rect(area), options.content_rect(decorated));
+            prop_assert_eq!(row(window, area), Rect::new(
+                area.x, area.y, area.width, reserved,
             ));
-            prop_assert_eq!(row(window, area).height, reserved);
             if !tab_bar || !configured {
                 prop_assert!(row(window, area).is_empty());
                 prop_assert!(layout(&desktop, window, area).is_empty());
@@ -89,15 +91,11 @@ proptest! {
                     }).unwrap();
                     prop_assert_eq!(hit.index, index);
                 }
-                let marker = &rendered[(area.x, row.y)];
-                prop_assert_eq!(marker.symbol(), if active { "│" } else { " " });
-                if active {
-                    prop_assert_eq!(Some(marker.fg), theme.style("buffer_tab.active").bg);
-                }
-                if area.width > 1 {
-                    let group = if active { "buffer_tab.active" } else { "buffer_tab.inactive" };
-                    prop_assert_eq!(Some(rendered[(area.x + 1, row.y)].bg), theme.style(group).bg);
-                }
+                let first = &rendered[(area.x, row.y)];
+                prop_assert_eq!(first.symbol(), " ");
+                let group = if active { "buffer_tab.active" } else { "buffer_tab.inactive" };
+                prop_assert_eq!(Some(first.bg), theme.style(group).bg);
+                prop_assert_eq!(Some(first.fg), theme.style(group).fg);
                 end = area.right();
             }
             for x in end..row.right() {

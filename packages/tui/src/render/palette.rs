@@ -18,7 +18,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     let query = &ui.desktop.buffer(window.buffer).unwrap().content.query;
     frame.render_widget(
         Block::default().style(theme(ui).style("command.surface")),
-        area,
+        window.decoration_rect(area),
     );
     let content = if window.has_tab_bar() {
         window.content_rect(area)

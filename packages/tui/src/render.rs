@@ -761,8 +761,9 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         Block::default().style(theme(ui).style("ui.surface"))
     };
     let inner = window.content_rect(area);
-    frame.render_widget(block.clone(), area);
     buffer_tabs::draw(frame, ui, &window, area);
+    let area = window.decoration_rect(area);
+    frame.render_widget(block.clone(), area);
     if kind == BufferKind::Terminal {
         crate::embedded_terminal::draw(frame, ui, id, inner);
         return;
@@ -780,10 +781,11 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         );
     }
     if buffer.content.pane.is_some() {
-        if let Some(label) = buffer
-            .content
-            .agent
-            .and_then(|agent| crate::feedback::label(ui, agent))
+        if !area.is_empty()
+            && let Some(label) = buffer
+                .content
+                .agent
+                .and_then(|agent| crate::feedback::label(ui, agent))
         {
             let caption =
                 Rect::new(area.x + 1, area.y, area.width.saturating_sub(2), 1);
