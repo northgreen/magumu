@@ -70,7 +70,7 @@ def selection(options, distribution):
 
 
 def build(options, selected, target):
-    """由已持锁的装配子进程构建，避免重复申请同一锁。"""
+    """由装配子进程在选定目录构建。"""
     if options.no_build:
         return
     command = [
@@ -165,24 +165,13 @@ def run(stage, application_args):
             signal.signal(number, handler)
 
 
-def shared_target():
-    """工作区仅消费仓库唯一共享target。"""
-    if (ROOT / ".jj").is_dir():
-        command = ["jj", "--ignore-working-copy", "git", "root"]
-    else:
-        command = [
-            "git", "rev-parse", "--path-format=absolute", "--git-common-dir",
-        ]
-    common = subprocess.check_output(command, cwd=ROOT, text=True).strip()
-    target = Path(common).parent / "target"
-    configured = Path(os.environ.get("CARGO_TARGET_DIR", str(target)))
-    if configured.resolve() != target.resolve():
-        raise ValueError("CARGO_TARGET_DIR 必须使用唯一共享 target")
-    return target
+def build_target():
+    """相对构建目录以当前工作区为基准。"""
+    return (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
 
 
 def check_artifacts(selected, artifact):
-    """在持锁期间核对全部输入，缺件时终止装配。"""
+    """核对全部装配输入，缺件时终止装配。"""
     required = [
         inventory.artifact_path(selected, artifact, name, ("bin",))
         for name in selected["binaries"]
@@ -230,7 +219,7 @@ def main():
             print(f"{module['role']}\t{module['name']}")
         return 0
     selected = selection(options, distribution)
-    target = shared_target()
+    target = build_target()
     if options.assemble_to is not None:
         assemble_stage(
             options, distribution, selected, target, options.assemble_to

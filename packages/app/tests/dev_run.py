@@ -52,10 +52,10 @@ def main():
         check=False,
     )
     assert mismatch.returncode != 0
-    assert "唯一共享 target" in mismatch.stderr
+    assert "缺少构件" in mismatch.stderr
     print(
         "PASS: list / minimal / selected / all / argv forwarding / "
-        "invalid component / shared target / temporary cleanup"
+        "invalid component / custom target / temporary cleanup"
     )
 
 

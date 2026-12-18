@@ -1,4 +1,4 @@
-"""Verify that independent JJ checkouts share the original Cargo target."""
+"""Verify that independent JJ checkouts use their own Cargo target."""
 
 from pathlib import Path
 import os
@@ -10,13 +10,13 @@ import unittest
 from unittest.mock import patch
 
 
-class SharedTargetTests(unittest.TestCase):
+class BuildTargetTests(unittest.TestCase):
     @unittest.skipUnless(
         shutil.which("jj") and shutil.which("git"), "JJ and Git required"
     )
-    def test_independent_jj_workspace_resolves_colocated_target(self):
+    def test_independent_jj_workspace_uses_local_target(self):
         script = Path(__file__).with_name("dev-run")
-        shared_target = runpy.run_path(str(script))["shared_target"]
+        build_target = runpy.run_path(str(script))["build_target"]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "root"
             root.mkdir()
@@ -28,15 +28,12 @@ class SharedTargetTests(unittest.TestCase):
                 check=True,
             )
             self.assertFalse((workspace / ".git").exists())
-            target = root / "target"
-            with patch.dict(shared_target.__globals__, {"ROOT": workspace}):
+            with patch.dict(build_target.__globals__, {"ROOT": workspace}):
+                with patch.dict(os.environ):
+                    os.environ.pop("CARGO_TARGET_DIR", None)
+                    self.assertEqual(build_target(), workspace / "target")
+                with patch.dict(os.environ, {"CARGO_TARGET_DIR": "isolated"}):
+                    self.assertEqual(build_target(), workspace / "isolated")
+                target = root / "explicit"
                 with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target)}):
-                    self.assertEqual(shared_target(), target)
-                with patch.dict(
-                    os.environ,
-                    {
-                        "CARGO_TARGET_DIR": str(workspace / "target"),
-                    },
-                ):
-                    with self.assertRaisesRegex(ValueError, "唯一共享 target"):
-                        shared_target()
+                    self.assertEqual(build_target(), target)

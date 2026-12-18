@@ -50,7 +50,7 @@ worktree、保持受限。项目来源获批后才装配；保持受限或关闭
 提交前至少运行 =make check=。测试数据优先使用属性测试或临时目录；
 固定数据仅在复现真实事故时使用。
 
-构建缓存维护统一遵循[[file:doc/dev/CONTRIBUTING.org][doc/dev/CONTRIBUTING.org]]第6节：普通工作区共用根target，
+构建缓存维护统一遵循[[file:doc/dev/CONTRIBUTING.org][doc/dev/CONTRIBUTING.org]]第6节：构建脚本默认使用当前工作区的target，
 固定编译参数，定向测试显式选择--lib/--test；共享target由主工作区维护者在
 使用者退出后统一执行时间戳、保留目标热身、预览、回收及复验。临时测量target
 由创建者回收；暂停任务的产物先纳入保留清单，冻结映像及固定宿主须保存在共享
@@ -222,7 +222,7 @@ Model预算；样例与测试同步迁移。模型测试只用本地回环服务
 日志默认位于项目之外的用户状态目录。
 
 项目来源装配前经三选择信任审查，记忆批准绑定worktree身份及来源摘要；
-变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
+变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和当前构建目录
 选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
 交互、角色和工具不变量见doc/dev/app/WORKFLOW.org、doc/dev/app/CONFIGURATION.org、
 packages/run-controller/AGENTS.md及packages/tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。

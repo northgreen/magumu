@@ -1,13 +1,10 @@
-"""共享target的内容身份与产物状态；调用方在整个操作期间持有构建锁。"""
+"""共享target的内容身份与产物状态。"""
 
 import hashlib
-import errno
 import json
 import os
 import re
 import tempfile
-import time
-from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -62,7 +59,6 @@ class BuildFreshness:
 
     def __init__(self, root, profile, metadata):
         self.root = Path(root).resolve()
-        self.lock_held = False
         self.target = Path(
             metadata.get("target_directory", self.root / "target")
         )
@@ -121,48 +117,6 @@ class BuildFreshness:
         if resolved.startswith(self.input_prefixes):
             return True
         return not resolved.startswith(self.cache_prefixes)
-
-    @contextmanager
-    def lock(self):
-        """共享target/profile串行执行脚本构建，锁文件保留以稳定身份。"""
-        if self.lock_held:
-            raise RuntimeError("构建锁已持有，请复用已持锁构建路径")
-        self.target.mkdir(parents=True, exist_ok=True)
-        path = self.marker.with_suffix(".lock")
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags, 0o600)
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                if os.fstat(descriptor).st_size == 0:
-                    os.write(descriptor, b"\0")
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                waiting = False
-                while True:
-                    try:
-                        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError as error:
-                        if error.errno not in (errno.EACCES, errno.EAGAIN):
-                            raise
-                        if not waiting:
-                            print("等待共享构建锁……", flush=True)
-                            waiting = True
-                        time.sleep(0.05)
-            else:
-                import fcntl
-
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    print("等待共享构建锁……", flush=True)
-                    fcntl.flock(descriptor, fcntl.LOCK_EX)
-            self.lock_held = True
-            yield
-        finally:
-            self.lock_held = False
-            os.close(descriptor)
 
     def snapshot(self):
         # 增量中间对象由Cargo管理；对外产物与指纹stat识别外部构建。

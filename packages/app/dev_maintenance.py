@@ -117,37 +117,24 @@ def protect_artifacts(debug, artifacts, metadata):
 
 
 def maintain(root, dry_run=False):
-    """任一前置步骤失败即停止；构建锁覆盖时间戳至最终复验。"""
-    tool = check_tools()
-    configured = os.environ.get("CARGO_TARGET_DIR")
-    if configured is None:
-        common = subprocess.check_output([
-            "git", "-C", str(root), "rev-parse",
-            "--path-format=absolute", "--git-common-dir",
-        ], text=True).strip()
-        os.environ["CARGO_TARGET_DIR"] = str(Path(common).parent / "target")
-    try:
-        maintain_target(root, tool, dry_run)
-    finally:
-        if configured is None:
-            os.environ.pop("CARGO_TARGET_DIR", None)
+    """任一前置步骤失败即停止。"""
+    maintain_target(root, check_tools(), dry_run)
 
 
 def maintain_target(root, tool, dry_run):
-    """显式target可覆盖默认共享目录；子构建继承相同绝对路径。"""
+    """维护 Cargo 元数据指定的构建目录。"""
     metadata = cargo_metadata(root)
     freshness = BuildFreshness(root, "debug", metadata)
-    with freshness.lock():
-        check_cargo_processes()
-        with tempfile.TemporaryDirectory(prefix="magumu-sweep-") as temporary:
-            view = Path(temporary)
-            (view / "Cargo.toml").write_text(
-                '[package]\nname="magumu-sweep-view"\nversion="0.0.0"\n'
-                '[workspace]\n', encoding="utf-8",
-            )
-            (view / "src").mkdir()
-            (view / "src/lib.rs").write_text("", encoding="utf-8")
-            maintenance_batch(root, freshness, tool, view, dry_run)
+    check_cargo_processes()
+    with tempfile.TemporaryDirectory(prefix="magumu-sweep-") as temporary:
+        view = Path(temporary)
+        (view / "Cargo.toml").write_text(
+            '[package]\nname="magumu-sweep-view"\nversion="0.0.0"\n'
+            '[workspace]\n', encoding="utf-8",
+        )
+        (view / "src").mkdir()
+        (view / "src/lib.rs").write_text("", encoding="utf-8")
+        maintenance_batch(root, freshness, tool, view, dry_run)
 
 
 def maintenance_batch(root, freshness, tool, view, dry_run):
@@ -158,7 +145,8 @@ def maintenance_batch(root, freshness, tool, view, dry_run):
     sweep_command(tool, view, debug, ["--stamp"])
     print("正在构建完整开发发行组合……", flush=True)
     artifacts = build_distribution(
-        root, "dev", locked=freshness, unified=True, collect_artifacts=True,
+        root, "dev", freshness_state=freshness, unified=True,
+        collect_artifacts=True,
     )
     protect_artifacts(debug, artifacts, freshness.metadata)
     freshness.save()
@@ -172,7 +160,7 @@ def maintenance_batch(root, freshness, tool, view, dry_run):
     # 自己的回收和atime保护已完成，后续源码身份仍由Cargo逐项核验。
     freshness.save()
     print("正在复验完整开发发行组合……", flush=True)
-    build_distribution(root, "dev", locked=freshness, unified=True)
+    build_distribution(root, "dev", freshness_state=freshness, unified=True)
     check_artifacts(root, debug)
 
 

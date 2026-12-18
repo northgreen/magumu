@@ -16,10 +16,7 @@ $Destination = $ExecutionContext.SessionState.Path.
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 Push-Location -LiteralPath $Root
 try {
-    $Common = & git rev-parse --path-format=absolute --git-common-dir
-    if ($LASTEXITCODE -ne 0) { throw '无法解析共享仓库目录' }
-    $Shared = [IO.Path]::GetFullPath((Join-Path (Split-Path $Common) 'target'))
-    $Target = $Shared
+    $Target = Join-Path $Root 'target'
     if ($env:CARGO_TARGET_DIR) {
         $Target = $env:CARGO_TARGET_DIR
         if (-not [IO.Path]::IsPathRooted($Target)) {
@@ -27,7 +24,6 @@ try {
         }
         $Target = [IO.Path]::GetFullPath($Target)
     }
-    if ($Target -ne $Shared) { throw 'CARGO_TARGET_DIR必须使用唯一根target' }
     $Volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))
     if ($Volume.AvailableFreeSpace -lt 10GB) {
         throw '构建需要至少10 GiB可用空间'

@@ -7,7 +7,6 @@ import random
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -659,44 +658,6 @@ class FreshnessContract(unittest.TestCase):
                     [entry[0] for entries in snapshot["artifacts"].values()
                      for entry in entries],
                 )
-
-    def test_shared_profile_lock_excludes_another_process(self):
-        program = """
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from distribution_freshness import BuildFreshness
-root = Path(sys.argv[2])
-state = BuildFreshness(root, 'debug', {'packages': []})
-print('attempting', flush=True)
-with state.lock():
-    (root / 'acquired').write_text((root / 'committed').read_text())
-"""
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            state = BuildFreshness(root, "debug", {"packages": []})
-            process = None
-            try:
-                with state.lock():
-                    process = subprocess.Popen(
-                        [sys.executable, "-c", program, str(APP), str(root)],
-                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        text=True,
-                    )
-                    self.assertEqual(process.stdout.readline(), "attempting\n")
-                    time.sleep(0.2)
-                    self.assertFalse((root / "acquired").exists())
-                    self.assertIsNone(process.poll())
-                    release = BuildFreshness(root, "release", {"packages": []})
-                    with release.lock():
-                        (root / "committed").write_text("complete")
-                _, error = process.communicate(timeout=10)
-                self.assertEqual(process.returncode, 0, error)
-                self.assertEqual((root / "acquired").read_text(), "complete")
-            finally:
-                if process is not None and process.poll() is None:
-                    process.kill()
-                    process.communicate()
 
     def test_content_artifacts_worktree_and_external_inputs(self):
         rng = random.Random(20261207)

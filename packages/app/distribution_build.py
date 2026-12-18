@@ -4,7 +4,6 @@ import json
 import os
 import re
 import subprocess
-from contextlib import nullcontext
 from pathlib import Path
 
 from distribution_freshness import BuildFreshness
@@ -285,12 +284,12 @@ def artifact_path(specification, artifacts, name, kinds):
     return base / library_name(name)
 
 
-def run_build(command, root, locked, collect_artifacts):
+def run_build(command, root, freshness_state, collect_artifacts):
     """构建诊断始终可见；成功后返回本轮完整产物链。"""
     if collect_artifacts:
         command = [*command, "--message-format=json"]
-    options = {} if locked is None else {
-        "env": {**os.environ, "CARGO_TARGET_DIR": str(locked.target)},
+    options = {} if freshness_state is None else {
+        "env": {**os.environ, "CARGO_TARGET_DIR": str(freshness_state.target)},
     }
     result = subprocess.run(
         command, cwd=root, check=not collect_artifacts,
@@ -310,12 +309,13 @@ def run_build(command, root, locked, collect_artifacts):
     return artifacts
 
 
-def build(root, profile, module_names=None, *, locked=None, unified=False,
-          collect_artifacts=False):
-    """调用方持有共享构建锁；缓存身份变化时纠正入口时间戳。"""
+def build(root, profile, module_names=None, *, freshness_state=None,
+          unified=False, collect_artifacts=False):
+    """按当前工作区构建，缓存身份变化时纠正入口时间戳。"""
     profile_directory(profile)
     specification = load_specification(root)
-    metadata = locked.metadata if locked is not None else cargo_metadata(root)
+    metadata = (freshness_state.metadata if freshness_state is not None
+                else cargo_metadata(root))
     validate_metadata(specification, metadata)
     if module_names is not None:
         known = {m["name"] for m in specification["modules"]}
@@ -335,21 +335,19 @@ def build(root, profile, module_names=None, *, locked=None, unified=False,
         else build_commands(specification, profile, metadata)
     )
     freshness = BuildFreshness(root, profile_directory(profile), metadata)
-    if locked is not None:
+    if freshness_state is not None:
         if (
-            not locked.lock_held
-            or locked.root != freshness.root
-            or locked.marker != freshness.marker
+            freshness_state.root != freshness.root
+            or freshness_state.marker != freshness.marker
         ):
-            raise DistributionError("已持构建锁与当前工作区或profile不匹配")
-        freshness = locked
-    with nullcontext() if locked is not None else freshness.lock():
-        for source in freshness.refresh_roots():
-            source.touch()
-        artifacts = []
-        for command in commands:
-            artifacts.extend(
-                run_build(command, root, locked, collect_artifacts)
-            )
-        freshness.save()
-        return artifacts
+            raise DistributionError("构建状态与当前工作区或profile不匹配")
+        freshness = freshness_state
+    for source in freshness.refresh_roots():
+        source.touch()
+    artifacts = []
+    for command in commands:
+        artifacts.extend(
+            run_build(command, root, freshness_state, collect_artifacts)
+        )
+    freshness.save()
+    return artifacts

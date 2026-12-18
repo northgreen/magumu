@@ -5,14 +5,8 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 PROFILE=${MAGUMU_PROFILE:-release}
 DEST=${1:?请指定尚未存在的发布目录}
 case "$DEST" in /*) ;; *) DEST="$(pwd)/$DEST" ;; esac
-COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)
-SHARED=$(dirname -- "$COMMON")/target
-TARGET=${CARGO_TARGET_DIR:-"$SHARED"}
+TARGET=${CARGO_TARGET_DIR:-"$ROOT/target"}
 case "$TARGET" in /*) ;; *) TARGET="$ROOT/$TARGET" ;; esac
-if [ "$TARGET" != "$SHARED" ]; then
-    printf '%s\n' 'CARGO_TARGET_DIR 必须使用唯一根 target' >&2
-    exit 2
-fi
 ARTIFACT=$(python3 "$ROOT/packages/app/release_inventory.py" \
     profile-directory "$PROFILE")
 export CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=1
@@ -30,7 +24,6 @@ print(int(sys.stdin.readlines()[-1].split()[3]))
     STAGE=$(mktemp -d)
     trap '\''rm -rf "$STAGE"'\'' EXIT
     trap '\''exit 130'\'' HUP INT TERM
-    # 同包入口刷新使共享 target 按当前工作区重建，保持源码内容原样。
     python3 packages/app/release_inventory.py build --root "$4" --profile "$1"
     "$2/magumu" config schema --out "$STAGE/schema/application.schema.json"
     for SECTION in agent theme knowledge keymap startup skills documents; do

@@ -106,14 +106,14 @@ cargo run -p core --example lua
 :PROPERTIES:
 :CUSTOM_ID: 构建缓存与产物回收
 :END:
-仓库通过主仓库根 =target/= 在多个工作区之间共享增量构建缓存，并采用根 =Cargo.toml= 的 dev/test 配置（=debug = 0=、=incremental = true=）。
+各工作区默认在本地 =target/= 保存增量构建缓存，并采用根 =Cargo.toml= 的 dev/test 配置（=debug = 0=、=incremental = true=）。
 
 *** 日常构建原则
 :PROPERTIES:
 :CUSTOM_ID: 日常构建原则
 :END:
 - 保持同一任务的工具链、profile、features 与 =RUSTFLAGS= 稳定；需要缩小测试构建范围时，显式传入 =--lib= 或 =--test 目标名=。
-- =scripts/dev-run= 按发行清单临时装配并启动应用，与共享 =target/profile= 互斥；装配期间直接执行的 Cargo 命令应串行安排。
+- =scripts/dev-run= 按发行清单临时装配并启动应用，使用当前工作区的构建目录。可通过 =CARGO_TARGET_DIR= 指定其他目录。
 - 特殊编译参数或隔离测量使用项目外的专用临时 target，由创建者在任务完成后回收。
 
 *** 缓存清理与维护命令

@@ -16,7 +16,7 @@ TUI 的前台仍在专用 UI 线程；ACP 在关闭连接后退役入口与协�
 项目组件的可执行来源须纳入同一来源审批。headless及显式信任参数沿用原语义，
 持久批准变化在下一次启动读取。用户语义见doc/dev/app/CONFIGURATION.org。
 scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
-透传参数位于--后，使用共享target，退出回收装配目录。
+透传参数位于--后，默认使用当前工作区的target，退出回收装配目录。
 
 Startup通过`app_startup_stage`记录启动阶段；`elapsed_ms`为累计值，
 `duration_ms`为相邻检查点差值。诊断前只缓存阶段名和数值，日志仍在严格配置
@@ -35,23 +35,22 @@ Windows入口`package.ps1`及Unix入口`package.sh`直接执行发布装配，
 缺失、歧义和种类错配；二进制唯一绑定bin，模块唯一绑定lib或example。
 完整发行目标一次Cargo调用统一求解features；部分模块选择按同种类目标核对
 精确选择集合后合批构建，避免交叉选择额外目标。
-共享target按profile记录源码内容摘要和按本地包归属的产物状态。
+构建目录按profile记录源码内容摘要和按本地包归属的产物状态。
 同工作区、共享输入及包集合一致时，仅刷新源码或本包产物变化的入口；
 外部依赖的产物变体交给Cargo核验。工作区切换或共享身份变化刷新全部入口。
 外部Cargo编译后同路径恢复旧源码时，仍由本包产物变化触发纠正。
-脚本构建按共享target/profile互斥；装配期间的直接Cargo调用须串行安排。
+Cargo负责构建目录内的编译协调。
 真实缓存回归：`python3 packages/app/tests/build_cache_runtime.py`，覆盖旧mtime回切、
 回拨时间戳修改、外部Cargo单包纠正、同路径源码恢复及热构建入口mtime保持。
 
-`make dev`与`make sweep`均调用`dev_maintenance.py`：持BuildFreshness锁构建
+`make dev`与`make sweep`均调用`dev_maintenance.py`：构建
 完整dev binaries和全部官方模块，保护当前产物链的指纹atime，再预览、回收并
 重建复验。扫描通过临时metadata视图限定到debug，release位于扫描根之外；
 examples和incremental全部保留，旧测试可回收。`DRY_RUN=1`仍执行热身构建、
 保护atime及构建状态更新，旧产物保持原样。要求cargo-sweep 0.8.x；截至
 2026-12-08该系列已停止维护，项目接受此选择。
-默认CARGO_TARGET_DIR从Git common-dir定位主仓库根target，显式配置可覆盖。
-外层锁仅约束遵守脚本入口的操作，裸cargo clean/build/check/test须与整轮维护
-串行协调；起步前进程列表检查仅作辅助。维护失败以DevMaintenanceError报告。
+默认使用当前工作区的target，显式CARGO_TARGET_DIR可覆盖。
+回收期间须协调对同一构建目录的其他操作。维护失败以DevMaintenanceError报告。
 定向回归：`python3 packages/app/tests/dev_sweep.py`与
 `python3 packages/app/tests/dev_sweep_runtime.py`；后者使用隔离真实夹具验证保留与fresh。
 维护步骤见`doc/dev/CONTRIBUTING.org`第6节。
@@ -65,7 +64,7 @@ example库从产物根examples/读取，普通lib与bin从产物根读取。
 模块记录仅投影name/role/interface/path，构建字段留在源码规格。
 
 规格回归：`python3 packages/app/tests/distribution_build_contract.py`，覆盖严格解析、
-Cargo绑定、跨平台产物路径、profile映射与发布投影；发布清单和共享锁回归：
+Cargo绑定、跨平台产物路径、profile映射与发布投影；发布清单回归：
 `python3 packages/app/tests/distribution_inventory.py`。固定宿主fixture继续使用独立临时
 cdylib，在宿主固定后单独编译，并保留宿主摘要检查。
 
@@ -87,7 +86,7 @@ ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录
 包提供。package.sh按发行规格装配完整发布物，构建阶段核对当前工作区缓存身份，
 必要时刷新本地target根mtime，使共享target选择本工作区同包产物；源码内容与
 共享依赖缓存保持原样。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer
-见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际
+见tests/pty_presentation.py；packaged_presentation.sh实际
 运行安装后的宿主与worker。
 
 包名和二进制名 `magumu`。main.rs 的后台 LocalSet 持有应用所有者、Actor、

@@ -1,7 +1,6 @@
 """开发维护的临时fixture；所有Cargo与删除调用均由替身处理。"""
 
 import json
-import multiprocessing
 import os
 import random
 import subprocess
@@ -16,13 +15,6 @@ from distribution_build import DistributionError, build, unified_command
 from distribution_freshness import BuildFreshness
 from distribution_build_contract import generated
 import dev_maintenance as maintenance
-
-
-def contend(root, metadata, started, acquired):
-    """独立进程观察共享profile锁。"""
-    started.set()
-    with BuildFreshness(root, "debug", metadata).lock():
-        acquired.set()
 
 
 class DevelopmentBuild(unittest.TestCase):
@@ -59,32 +51,12 @@ class DevelopmentBuild(unittest.TestCase):
             self.assertNotIn("--workspace", command)
             self.assertNotIn("--all-targets", command)
 
-    def test_locked_build_reuses_owner_and_rejects_unheld_owner(self):
+    def test_failed_build_keeps_marker(self):
         root, _, metadata = self.fixture()
         owner = BuildFreshness(root, "debug", metadata)
-        with patch("distribution_build.cargo_metadata", return_value=metadata):
-            with self.assertRaises(DistributionError):
-                build(root, "dev", locked=owner, unified=True)
-            with owner.lock(), patch.object(owner, "refresh_roots",
-                                           return_value=[]), \
-                    patch.object(owner, "save") as save, \
-                    patch("distribution_build.subprocess.run") as run:
-                build(root, "dev", locked=owner, unified=True)
-                self.assertEqual(run.call_count, 1)
-                save.assert_called_once()
-                with self.assertRaises(DistributionError):
-                    build(root, "release", locked=owner, unified=True)
-                with self.assertRaises(RuntimeError):
-                    with owner.lock():
-                        self.fail("嵌套锁须快速失败")
-        self.assertFalse(owner.lock_held)
-
-    def test_failed_build_releases_lock_and_keeps_marker(self):
-        root, _, metadata = self.fixture()
-        owner = BuildFreshness(root, "debug", metadata)
-        with owner.lock():
-            owner.marker.write_bytes(os.urandom(20))
-            original = owner.marker.read_bytes()
+        owner.target.mkdir()
+        owner.marker.write_bytes(os.urandom(20))
+        original = owner.marker.read_bytes()
         with patch("distribution_build.cargo_metadata",
                    return_value=metadata), \
                 patch.object(BuildFreshness, "refresh_roots",
@@ -94,30 +66,6 @@ class DevelopmentBuild(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 build(root, "dev", unified=True)
         self.assertEqual(owner.marker.read_bytes(), original)
-        with owner.lock():
-            self.assertTrue(owner.lock_held)
-
-    def test_profile_lock_serializes_processes(self):
-        root, _, metadata = self.fixture()
-        context = multiprocessing.get_context("spawn")
-        started, acquired = context.Event(), context.Event()
-        process = context.Process(target=contend, args=(
-            root, metadata, started, acquired,
-        ))
-        try:
-            with BuildFreshness(root, "debug", metadata).lock():
-                process.start()
-                self.assertTrue(started.wait(10))
-                self.assertFalse(acquired.wait(0.2))
-            self.assertTrue(acquired.wait(10))
-            process.join(10)
-            self.assertEqual(process.exitcode, 0)
-        finally:
-            if process.is_alive():
-                process.terminate()
-                process.join()
-
-
 class Maintenance(unittest.TestCase):
     fixture = DevelopmentBuild.fixture
 
@@ -145,13 +93,11 @@ class Maintenance(unittest.TestCase):
         events = []
 
         def sweep(tool, view, debug, options):
-            self.assertTrue(owner.lock_held)
             self.assertEqual(debug, owner.target / "debug")
             events.append(tuple(options))
 
         def compile(*args, **kwargs):
-            self.assertTrue(owner.lock_held)
-            self.assertIs(kwargs["locked"], owner)
+            self.assertIs(kwargs["freshness_state"], owner)
             self.assertTrue(kwargs["unified"])
             events.append("build")
             if failure:
@@ -162,8 +108,7 @@ class Maintenance(unittest.TestCase):
         release.parent.mkdir(parents=True)
         release.write_bytes(os.urandom(37))
         original = release.read_bytes()
-        with owner.lock(), \
-                patch.object(maintenance, "check_debug_paths"), \
+        with patch.object(maintenance, "check_debug_paths"), \
                 patch.object(maintenance, "sweep_command", side_effect=sweep), \
                 patch.object(maintenance, "build_distribution",
                              side_effect=compile), \

@@ -76,9 +76,8 @@ class Runtime(unittest.TestCase):
                                cwd=root, check=True)
                 metadata = cargo_metadata(root)
                 owner = BuildFreshness(root, "debug", metadata)
-                with owner.lock():
-                    first = build(root, "dev", locked=owner, unified=True,
-                                  collect_artifacts=True)
+                first = build(root, "dev", freshness_state=owner, unified=True,
+                              collect_artifacts=True)
                 artifacts = {Path(f) for a in first for f in a["filenames"]}
                 release = target / "release" / "retained"
                 release.parent.mkdir()
@@ -109,9 +108,8 @@ class Runtime(unittest.TestCase):
                     self.assertTrue(all(p.exists() for p in incremental))
                 after = set((target / "debug/.fingerprint").iterdir())
                 self.assertTrue(before - after, "旧测试指纹应已回收")
-                with owner.lock():
-                    hot = build(root, "dev", locked=owner, unified=True,
-                                collect_artifacts=True)
+                hot = build(root, "dev", freshness_state=owner, unified=True,
+                            collect_artifacts=True)
                 self.assertTrue(hot)
                 self.assertTrue(all(a["fresh"] for a in hot))
                 support = [a for a in hot if a["target"]["name"] == dependency]
