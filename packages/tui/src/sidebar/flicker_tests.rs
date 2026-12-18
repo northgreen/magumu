@@ -68,14 +68,35 @@ proptest! {
             prop_assert_eq!(ui.desktop.buffer(buffer).unwrap().revision,
                 revision);
         }
-        for state in [RunState::Completed, RunState::Failed] {
-            snapshot.agents.get_mut(&id).unwrap().current = None;
-            snapshot.runs.get_mut(&id).unwrap().state = state.clone();
+        let theme = crate::render::theme(&ui);
+        let selected_bg = theme.style("sidebar.selected").bg.unwrap();
+        let surface_bg = theme.style("ui.surface").bg.unwrap();
+        prop_assert_ne!(selected_bg, surface_bg);
+        for (state, current, label, highlight) in [
+            (RunState::AwaitingInput, Some(id), "WAIT", "diagnostic.info"),
+            (RunState::ExecutingTools, Some(id), "RUN", "diagnostic.warning"),
+            (RunState::Completed, None, "IDLE", "diagnostic.success"),
+            (RunState::Failed, None, "FAILED", "diagnostic.error"),
+        ] {
+            let previous = ui.sidebar_generation();
+            snapshot.agents.get_mut(&id).unwrap().current = current;
+            snapshot.runs.get_mut(&id).unwrap().state = state;
+            snapshot.sequence += 1;
             ui.update(snapshot.clone());
+            prop_assert_ne!(ui.sidebar_generation(), previous);
             crate::render::prepare(&mut ui, area);
             let items = &ui.desktop.buffer(buffer).unwrap().content.items;
-            let label = if state == RunState::Failed { "FAILED" } else { "IDLE" };
             prop_assert!(items[0].text.contains(label));
+            let rendered = draw(&ui, rect);
+            for y in [rect.y + 1, rect.y + 2] {
+                let marker = &rendered[(rect.x, y)];
+                let tail = &rendered[(rect.right() - 1, y)];
+                prop_assert_eq!(marker.symbol(), "│");
+                prop_assert_eq!(marker.fg, theme.style(highlight).fg.unwrap());
+                prop_assert_eq!(marker.bg, selected_bg);
+                prop_assert_eq!(tail.bg, selected_bg);
+            }
+            prop_assert_eq!(rendered[(rect.x, rect.y + 3)].bg, surface_bg);
         }
         // 焦点变化立即走旧layout绘制，与下一次成功帧逐格一致。
         let next_focus = if focused { original_focus } else { window };

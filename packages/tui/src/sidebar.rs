@@ -1,6 +1,6 @@
 //! 左侧会话与 Agent 目录；搜索与选择以业务身份保存。
 use crate::{BufferKind, Ui};
-use magumu_session_api::{Id, Result, Snapshot};
+use magumu_session_api::{Agent, Id, Result, RunState, Snapshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -29,11 +29,41 @@ struct AgentInput {
     id: Id,
     name: String,
     role: String,
-    enabled: bool,
-    workspace_unavailable: bool,
-    running: bool,
-    failed: bool,
+    status: Status,
     unread: usize,
+}
+/// 侧栏行和投影缓存共用的会话状态。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Idle,
+    Running,
+    Waiting,
+    Failed,
+    Unavailable,
+    Disabled,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "IDLE",
+            Self::Running => "RUN",
+            Self::Waiting => "WAIT",
+            Self::Failed => "FAILED",
+            Self::Unavailable => "工作区不可用",
+            Self::Disabled => "OFF",
+        }
+    }
+
+    pub fn highlight(self) -> &'static str {
+        match self {
+            Self::Idle => "sidebar.idle",
+            Self::Running => "diagnostic.warning",
+            Self::Waiting => "sidebar.waiting",
+            Self::Failed | Self::Unavailable => "diagnostic.error",
+            Self::Disabled => "ui.muted",
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Sidebar {
@@ -129,13 +159,7 @@ impl Ui {
                     id: agent.id,
                     name: agent.name.clone(),
                     role: agent.role.clone(),
-                    enabled: agent.enabled,
-                    workspace_unavailable: self
-                        .snapshot
-                        .workspace_failures
-                        .contains_key(&agent.id),
-                    running: agent.current.is_some(),
-                    failed: self.sidebar_failed(agent.id),
+                    status: self.sidebar_status(agent),
                     unread: self.unread(agent.id),
                 })
                 .collect(),
@@ -153,15 +177,29 @@ impl Ui {
         }
         self.sidebar.generation
     }
-    pub(crate) fn sidebar_failed(&self, agent: Id) -> bool {
-        self.snapshot
-            .runs
-            .values()
-            .rev()
-            .find(|run| run.agent == agent)
-            .is_some_and(|run| {
-                run.state == magumu_session_api::RunState::Failed
-            })
+    pub(crate) fn sidebar_status(&self, agent: &Agent) -> Status {
+        if self.snapshot.workspace_failures.contains_key(&agent.id) {
+            return Status::Unavailable;
+        }
+        let current = agent.current;
+        let latest = self.snapshot.runs.values().rev().find(|run| {
+            run.agent == agent.id
+                && current.is_none_or(|task| run.task == task)
+                && self
+                    .snapshot
+                    .run_sessions
+                    .get(&run.id)
+                    .is_none_or(|session| *session == agent.session)
+        });
+        match (current, latest.map(|run| &run.state)) {
+            (Some(_), Some(RunState::AwaitingInput)) => Status::Waiting,
+            (Some(_), _) => Status::Running,
+            (None, _) if !agent.enabled => Status::Disabled,
+            (None, Some(RunState::Failed | RunState::Interrupted)) => {
+                Status::Failed
+            }
+            (None, _) => Status::Idle,
+        }
     }
     pub(crate) fn sidebar_refresh(&mut self) {
         self.sidebar.reconcile(&self.snapshot);

@@ -81,6 +81,7 @@ fn assign_colors(theme: &mut Theme) {
 fn assign_surfaces(theme: &mut Theme) {
     for (name, fg, bg, effects) in [
         ("ui.surface", "text", Some("base"), vec![]),
+        ("sidebar.selected", "text", Some("crust"), vec![]),
         ("command.surface", "text", Some("crust"), vec![]),
         ("command.input", "lavender", Some("mantle"), vec![]),
         ("execution.feedback", "blue", Some("base"), vec![]),
@@ -130,6 +131,8 @@ fn aliases(theme: &mut Theme) {
         ("command.surface", "ui.surface"),
         ("command.input", "ui.accent"),
         ("execution.feedback", "ui.accent"),
+        ("sidebar.idle", "diagnostic.success"),
+        ("sidebar.waiting", "diagnostic.info"),
     ] {
         theme
             .groups

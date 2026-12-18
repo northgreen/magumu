@@ -24,6 +24,8 @@ pub(super) fn theme() -> Theme {
         ("ui.muted", "muted"),
         ("diagnostic.error", "error"),
         ("diagnostic.warning", "warning"),
+        ("sidebar.idle", "lightgreen"),
+        ("sidebar.waiting", "#7bbfda"),
         ("ui.accent", "accent"),
         ("diff.header", "cyan"),
         ("diff.add", "lightgreen"),
@@ -61,6 +63,7 @@ pub(super) fn theme() -> Theme {
 fn surfaces(theme: &mut Theme) {
     for (name, foreground, background, effects) in [
         ("ui.surface", "text", Some("background"), vec![]),
+        ("sidebar.selected", "text", Some("#0b1113"), vec![]),
         ("ui.backdrop", "text", Some("background"), vec![]),
         ("user.surface", "text", Some("user"), vec![]),
         ("tool.surface", "text", Some("tool"), vec![]),

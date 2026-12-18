@@ -4,7 +4,6 @@
 use super::*;
 use crate::scene::text::{Line, Style};
 use ratatui::style::Modifier;
-const INK: &str = "ui.text";
 const ACCENT: &str = "ui.accent";
 const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
@@ -327,6 +326,27 @@ impl Projection {
         }
     }
 }
+/// 状态线随条目文本按行裁剪，绘制与鼠标命中共用行数。
+fn sidebar_item(text: String, status: Option<&str>) -> ContentItem {
+    use crate::scene::{Overflow, text::Span};
+
+    let text = safe(&text);
+    let lines = text
+        .split('\n')
+        .map(|text| {
+            let marker = status.map_or_else(
+                || Span::raw("  "),
+                |group| Span::styled("│ ", Style::group(group)),
+            );
+            let mut line = Line::from(vec![marker, Span::raw(text.to_owned())]);
+            line.overflow = Overflow::Clip;
+            line
+        })
+        .collect();
+    let mut item = ContentItem::new(text);
+    item.styled_lines = Some(lines);
+    item
+}
 pub(crate) fn build(
     ui: &Ui,
     kind: BufferKind,
@@ -372,47 +392,29 @@ pub(crate) fn build(
                             .iter()
                             .find(|group| group.id == *id)
                             .unwrap();
-                        return ContentItem::new(safe(&format!(
-                            "群 {} · {}",
-                            group.id, group.name,
-                        )))
-                        .style(Style::group(INK));
+                        return sidebar_item(
+                            format!("群 {} · {}", group.id, group.name),
+                            None,
+                        );
                     };
                     let a = &ui.snapshot.agents[id];
-                    let failed = ui.sidebar_failed(a.id);
-                    let unavailable =
-                        ui.snapshot.workspace_failures.contains_key(id);
-                    let state = if unavailable {
-                        "工作区不可用"
-                    } else if !a.enabled {
-                        "OFF"
-                    } else if a.current.is_some() {
-                        "RUN"
-                    } else if failed {
-                        "FAILED"
-                    } else {
-                        "IDLE"
-                    };
+                    let status = ui.sidebar_status(a);
                     let unread = ui.unread(a.id);
-                    ContentItem::new(safe(&format!(
-                        "{} {}\n{} · {}{}",
-                        a.id,
-                        a.name,
-                        a.role,
-                        state,
-                        if unread > 0 {
-                            format!(" +{unread}")
-                        } else {
-                            String::new()
-                        }
-                    )))
-                    .style(Style::group(
-                        if failed || unavailable {
-                            "diagnostic.error"
-                        } else {
-                            INK
-                        },
-                    ))
+                    let badge = if unread > 0 {
+                        format!(" +{unread}")
+                    } else {
+                        String::new()
+                    };
+                    sidebar_item(
+                        format!(
+                            "{} {}\n{}{badge} · {}",
+                            a.id,
+                            a.name,
+                            status.label(),
+                            a.role,
+                        ),
+                        Some(status.highlight()),
+                    )
                 })
                 .collect();
             Projection {

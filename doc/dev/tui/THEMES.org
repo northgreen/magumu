@@ -119,6 +119,7 @@ TUI 主题系统通过统一的 =Appearance= 权威中心，将语义高亮组�
 
 - *界面与内容语义组*：
   - 顶栏（=ui.topbar=）、底栏（=ui.statusbar=）与模式块（=ui.mode=）整块填充对应语义色；命令面板使用 =command.surface= 与 =command.input=（默认采用更深背景区分主内容），运行反馈使用 =execution.feedback=。
+  - 会话列表以 =sidebar.selected= 填充选中条目。状态线的空闲与等待色分别来自 =sidebar.idle= 和 =sidebar.waiting=，运行与错误色沿用 =diagnostic.warning= 和 =diagnostic.error=。
   - 平铺面板默认以共享分割线（=ui.border.unfocused=）分隔，详情浮窗可按需配置边框、标题与遮罩（=ui.backdrop=）。当存在启用背景暗化的浮窗时，底层画面在真彩色模式下向主题暗化目标柔化混色并撤销粗体，256/16 色与单色模式下保留原前景色并撤销粗体；最顶层遮罩仅暗化一次，候选浮窗保持无遮罩。
   - 通用组包括 =ui.text/surface/muted/accent/title=、=ui.border.focused/unfocused=、=ui.selected.focused/unfocused=、=diagnostic.*=、=diff.*=、Markdown/Tree-sitter 捕获组、工具状态组及图表预声明组 =diagram.text/border/edge/label/surface/source/error=。
 - *上下文用量条展示口径*：

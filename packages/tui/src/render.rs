@@ -964,12 +964,26 @@ pub(crate) fn document_lines(
         }
         return std::borrow::Cow::Owned(lines);
     }
+    if content.kind == BufferKind::Agents {
+        let mut lines = content.lines.clone();
+        for (index, item) in content.items.iter().enumerate() {
+            if let Some(rows) = &item.styled_lines {
+                lines.extend(rows.iter().cloned().map(|mut line| {
+                    if index == selection {
+                        line.style = crate::scene::text::Style::group(
+                            "sidebar.selected",
+                        );
+                    }
+                    line
+                }));
+            } else {
+                lines.extend(item.display_lines(index == selection));
+            }
+        }
+        return std::borrow::Cow::Owned(lines);
+    }
     if !content.items.is_empty() {
-        let mut lines = if content.kind == BufferKind::Agents {
-            content.lines.clone()
-        } else {
-            Vec::new()
-        };
+        let mut lines = Vec::new();
         for (index, item) in content.items.iter().enumerate() {
             lines.extend(item.display_lines(index == selection));
         }
