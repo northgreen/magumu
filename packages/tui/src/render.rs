@@ -967,18 +967,7 @@ pub(crate) fn document_lines(
     if content.kind == BufferKind::Agents {
         let mut lines = content.lines.clone();
         for (index, item) in content.items.iter().enumerate() {
-            if let Some(rows) = &item.styled_lines {
-                lines.extend(rows.iter().cloned().map(|mut line| {
-                    if index == selection {
-                        line.style = crate::scene::text::Style::group(
-                            "sidebar.selected",
-                        );
-                    }
-                    line
-                }));
-            } else {
-                lines.extend(item.display_lines(index == selection));
-            }
+            lines.extend(content::sidebar_lines(item, index == selection));
         }
         return std::borrow::Cow::Owned(lines);
     }

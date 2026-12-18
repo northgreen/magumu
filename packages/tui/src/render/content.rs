@@ -326,26 +326,29 @@ impl Projection {
         }
     }
 }
-/// 状态线随条目文本按行裁剪，绘制与鼠标命中共用行数。
-fn sidebar_item(text: String, status: Option<&str>) -> ContentItem {
+/// 条目样式经内容服务传递，侧栏绘制时将它用于状态线。
+pub(super) fn sidebar_lines(
+    item: &ContentItem,
+    selected: bool,
+) -> impl Iterator<Item = Line<'static>> + '_ {
     use crate::scene::{Overflow, text::Span};
 
-    let text = safe(&text);
-    let lines = text
-        .split('\n')
-        .map(|text| {
-            let marker = status.map_or_else(
-                || Span::raw("  "),
-                |group| Span::styled("│ ", Style::group(group)),
-            );
-            let mut line = Line::from(vec![marker, Span::raw(text.to_owned())]);
-            line.overflow = Overflow::Clip;
-            line
-        })
-        .collect();
-    let mut item = ContentItem::new(text);
-    item.styled_lines = Some(lines);
-    item
+    let row_style = if selected {
+        Style::group("sidebar.selected")
+    } else {
+        Style::default()
+    };
+    item.text.split('\n').map(move |text| {
+        let marker = if item.style.groups.is_empty() {
+            Span::raw("  ")
+        } else {
+            Span::styled("│ ", item.style.clone())
+        };
+        let mut line = Line::from(vec![marker, Span::raw(text.to_owned())]);
+        line.style = row_style.clone();
+        line.overflow = Overflow::Clip;
+        line
+    })
 }
 pub(crate) fn build(
     ui: &Ui,
@@ -392,10 +395,10 @@ pub(crate) fn build(
                             .iter()
                             .find(|group| group.id == *id)
                             .unwrap();
-                        return sidebar_item(
-                            format!("群 {} · {}", group.id, group.name),
-                            None,
-                        );
+                        return ContentItem::new(safe(&format!(
+                            "群 {} · {}",
+                            group.id, group.name,
+                        )));
                     };
                     let a = &ui.snapshot.agents[id];
                     let status = ui.sidebar_status(a);
@@ -405,16 +408,14 @@ pub(crate) fn build(
                     } else {
                         String::new()
                     };
-                    sidebar_item(
-                        format!(
-                            "{} {}\n{}{badge} · {}",
-                            a.id,
-                            a.name,
-                            status.label(),
-                            a.role,
-                        ),
-                        Some(status.highlight()),
-                    )
+                    ContentItem::new(safe(&format!(
+                        "{} {}\n{}{badge} · {}",
+                        a.id,
+                        a.name,
+                        status.label(),
+                        a.role,
+                    )))
+                    .style(Style::group(status.highlight()))
                 })
                 .collect();
             Projection {

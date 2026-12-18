@@ -162,6 +162,23 @@ async fn verify(id: Id, name: String) {
             let buffer = ui.desktop.buffer(sidebar).unwrap();
             assert!(buffer.revision > revision);
             assert!(buffer.content.items[0].text.contains(&format!("{name}x")));
+            let rows = crate::render::document_lines(&buffer.content, 0);
+            let first = &rows[buffer.content.lines.len()];
+            assert_eq!(first.spans[0].content, "│ ");
+            let theme = crate::render::theme(&ui);
+            let status = if finished {
+                "diagnostic.success"
+            } else {
+                "diagnostic.warning"
+            };
+            assert_eq!(
+                first.spans[0].style.resolve(&theme).fg,
+                theme.style(status).fg,
+            );
+            assert_eq!(
+                first.style.resolve(&theme).bg,
+                theme.style("sidebar.selected").bg,
+            );
             if finished {
                 assert!(buffer.content.items[0].text.contains("IDLE"));
             }
