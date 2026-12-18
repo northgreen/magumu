@@ -1,6 +1,7 @@
 //! 内容页签的单行纯布局；绘制和鼠标使用相同的可见字素矩形。
 use crate::framework::*;
 use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -16,21 +17,40 @@ pub(crate) fn draw(
     window: &Window,
     area: Rect,
 ) {
+    let theme = super::theme(ui);
     for label in layout(&ui.desktop, window, area) {
-        frame.render_widget(
-            ratatui::widgets::Paragraph::new(label.text)
-                .style(super::theme(ui).style("ui.surface")),
-            label.area,
-        );
+        let area = label.area;
+        frame.render_widget(label.line(&theme), area);
     }
 }
 
 /// 一个实际显示的页签，序号对应窗口原引用列表。
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Label {
     pub index: usize,
     pub area: Rect,
     pub text: String,
+    active: bool,
+}
+
+impl Label {
+    fn line(
+        self,
+        theme: &crate::scene::highlight::ResolvedTheme,
+    ) -> Line<'static> {
+        let inactive = theme.style("buffer_tab.inactive");
+        if self.active {
+            let active = theme.style("buffer_tab.active");
+            let marker = active.bg.map_or(inactive, |blue| inactive.fg(blue));
+            let title = self.text["│".len()..].to_owned();
+            Line::from(vec![
+                Span::styled("│", marker),
+                Span::styled(title, active),
+            ])
+        } else {
+            Line::styled(self.text, inactive)
+        }
+    }
 }
 
 /// 页签行固定在装饰之后，与正文滚动位置独立。
@@ -56,7 +76,8 @@ pub(crate) fn layout<T>(
         let Some(buffer) = desktop.buffer(*id) else {
             continue;
         };
-        let marker = if *id == window.buffer { "● " } else { "○ " };
+        let active = *id == window.buffer;
+        let marker = if active { "│ " } else { "  " };
         let title = buffer
             .title
             .chars()
@@ -70,6 +91,7 @@ pub(crate) fn layout<T>(
                 index,
                 area: Rect::new(x, row.y, width as u16, 1),
                 text,
+                active,
             });
             x += width as u16;
         }

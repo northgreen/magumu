@@ -1029,7 +1029,6 @@ mod tests {
             .collect::<String>();
         assert!(text.contains("HTTP 400"));
         assert!(text.contains("Unsupported model name"));
-        assert!(text.contains("FAILED"));
         assert!(text.contains("partial reply"));
     }
     fn press(ui: &mut Ui, code: KeyCode) -> Option<Command> {

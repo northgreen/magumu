@@ -1,10 +1,7 @@
 //! Unicode字素、裁剪和尺寸变化的绘制/命中属性。
 use super::*;
 use proptest::prelude::*;
-use ratatui::{
-    buffer::Buffer,
-    widgets::{Paragraph, Widget},
-};
+use ratatui::{buffer::Buffer, widgets::Widget};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
@@ -68,6 +65,7 @@ proptest! {
         desktop.set_buffer_tabs(window, Some(ids.clone())).unwrap();
         desktop.bind(window, ids[selected % ids.len()]).unwrap();
         desktop.viewport_mut(window).unwrap().scroll = scroll;
+        let theme = crate::render::theme(&crate::Ui::new(Default::default()));
         for width in widths {
             let area = Rect::new(0, 0, width, 8);
             let view = desktop.window(window).unwrap();
@@ -75,7 +73,7 @@ proptest! {
             let labels = layout(&desktop, view, area);
             let mut rendered = Buffer::empty(area);
             let mut end = row.x;
-            for label in &labels {
+            for label in labels.iter().cloned() {
                 prop_assert_eq!(label.area.x, end);
                 prop_assert_eq!(label.area.width as usize,
                     label.text.width());
@@ -83,19 +81,24 @@ proptest! {
                 prop_assert!(label.text.graphemes(true).all(|g| {
                     g != "👩" && g != "\u{200d}" && g != "💻"
                 }), "裁剪应保留完整字素");
-                Paragraph::new(label.text.clone()).render(
-                    label.area, &mut rendered,
-                );
-                for x in label.area.x..label.area.right() {
+                let (index, area, active) = (label.index, label.area, label.active);
+                label.line(&theme).render(area, &mut rendered);
+                for x in area.x..area.right() {
                     let hit = labels.iter().find(|candidate| {
                         candidate.area.contains((x, row.y).into())
                     }).unwrap();
-                    prop_assert_eq!(hit.index, label.index);
+                    prop_assert_eq!(hit.index, index);
                 }
-                prop_assert!(rendered[(label.area.x, row.y)]
-                    .symbol() == "●" || rendered[(label.area.x, row.y)]
-                    .symbol() == "○");
-                end = label.area.right();
+                let marker = &rendered[(area.x, row.y)];
+                prop_assert_eq!(marker.symbol(), if active { "│" } else { " " });
+                if active {
+                    prop_assert_eq!(Some(marker.fg), theme.style("buffer_tab.active").bg);
+                }
+                if area.width > 1 {
+                    let group = if active { "buffer_tab.active" } else { "buffer_tab.inactive" };
+                    prop_assert_eq!(Some(rendered[(area.x + 1, row.y)].bg), theme.style(group).bg);
+                }
+                end = area.right();
             }
             for x in end..row.right() {
                 prop_assert!(labels.iter().all(|label| {

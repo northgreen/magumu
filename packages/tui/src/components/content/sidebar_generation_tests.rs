@@ -105,17 +105,6 @@ async fn verify(id: Id, name: String) {
         .find(|buffer| buffer.content.kind == BufferKind::Agents)
         .unwrap()
         .id;
-    assert!(
-        state
-            .borrow()
-            .desktop
-            .buffer(sidebar)
-            .unwrap()
-            .content
-            .items[0]
-            .text
-            .contains("RUN")
-    );
     for finished in [false, true] {
         let revision = state.borrow().desktop.buffer(sidebar).unwrap().revision;
         let stamp = state.borrow().projection_cache[&sidebar].0;
@@ -179,9 +168,6 @@ async fn verify(id: Id, name: String) {
                 first.style.resolve(&theme).bg,
                 theme.style("sidebar.selected").bg,
             );
-            if finished {
-                assert!(buffer.content.items[0].text.contains("IDLE"));
-            }
         }
         service.calls.borrow_mut().clear();
         let revision = state.borrow().desktop.buffer(sidebar).unwrap().revision;

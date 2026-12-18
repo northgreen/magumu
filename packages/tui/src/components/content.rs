@@ -628,6 +628,8 @@ async fn declare_content_groups(
         "ui.mode",
         "ui.selected",
         "sidebar.selected",
+        "buffer_tab.active",
+        "buffer_tab.inactive",
         "sidebar.idle",
         "sidebar.waiting",
         "user.surface",

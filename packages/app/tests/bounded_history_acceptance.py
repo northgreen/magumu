@@ -405,7 +405,7 @@ def generate_after_restore(terminal, fixture, offset, label, prompt):
         if accepted and accepted != [prompt]:
             raise RuntimeError(f"{label}: unexpected accepted requests {accepted!r}")
         screen = terminal.visible()
-        if "执行未完成" in screen and "FAILED" in screen:
+        if "执行未完成" in screen:
             phases = fixture.request_phases_since(offset)
             raise RuntimeError(f"{label}: restored turn failed, phases={phases!r}")
         return (

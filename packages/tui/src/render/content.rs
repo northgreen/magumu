@@ -431,18 +431,9 @@ pub(crate) fn build(
                     };
                     let a = &ui.snapshot.agents[id];
                     let status = ui.sidebar_status(a);
-                    let unread = ui.unread(a.id);
-                    let badge = if unread > 0 {
-                        format!(" +{unread}")
-                    } else {
-                        String::new()
-                    };
                     ContentItem::new(safe(&format!(
-                        "{} {}\n{}{badge} · {}",
-                        a.id,
-                        a.name,
-                        status.label(),
-                        a.role,
+                        "{} {}\n{}",
+                        a.id, a.name, a.role,
                     )))
                     .style(Style::group(status.highlight()))
                 })

@@ -163,7 +163,7 @@ impl ResolvedTheme {
         for (group, style) in Arc::make_mut(&mut self.styles) {
             *style = capability::quantize(*style, mode);
             if mode == ColorMode::Mono {
-                if group.contains("selected") {
+                if group.contains("selected") || group == "buffer_tab.active" {
                     *style = style.add_modifier(Modifier::REVERSED);
                 } else if group.starts_with("diagnostic.")
                     || group.ends_with(".focused")

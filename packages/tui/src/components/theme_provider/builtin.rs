@@ -82,6 +82,8 @@ fn assign_surfaces(theme: &mut Theme) {
     for (name, fg, bg, effects) in [
         ("ui.surface", "text", Some("base"), vec![]),
         ("sidebar.selected", "text", Some("crust"), vec![]),
+        ("buffer_tab.active", "crust", Some("blue"), vec![]),
+        ("buffer_tab.inactive", "text", Some("crust"), vec![]),
         ("command.surface", "text", Some("crust"), vec![]),
         ("command.input", "lavender", Some("mantle"), vec![]),
         ("execution.feedback", "blue", Some("base"), vec![]),

@@ -30,7 +30,6 @@ struct AgentInput {
     name: String,
     role: String,
     status: Status,
-    unread: usize,
 }
 /// 侧栏行和投影缓存共用的会话状态。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,17 +43,6 @@ pub(crate) enum Status {
 }
 
 impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "IDLE",
-            Self::Running => "RUN",
-            Self::Waiting => "WAIT",
-            Self::Failed => "FAILED",
-            Self::Unavailable => "工作区不可用",
-            Self::Disabled => "OFF",
-        }
-    }
-
     pub fn highlight(self) -> &'static str {
         match self {
             Self::Idle => "sidebar.idle",
@@ -160,7 +148,6 @@ impl Ui {
                     name: agent.name.clone(),
                     role: agent.role.clone(),
                     status: self.sidebar_status(agent),
-                    unread: self.unread(agent.id),
                 })
                 .collect(),
             groups: self

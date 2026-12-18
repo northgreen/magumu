@@ -64,6 +64,8 @@ fn surfaces(theme: &mut Theme) {
     for (name, foreground, background, effects) in [
         ("ui.surface", "text", Some("background"), vec![]),
         ("sidebar.selected", "text", Some("#0b1113"), vec![]),
+        ("buffer_tab.active", "#0b1113", Some("#7bbfda"), vec![]),
+        ("buffer_tab.inactive", "text", Some("#0b1113"), vec![]),
         ("ui.backdrop", "text", Some("background"), vec![]),
         ("user.surface", "text", Some("user"), vec![]),
         ("tool.surface", "text", Some("tool"), vec![]),

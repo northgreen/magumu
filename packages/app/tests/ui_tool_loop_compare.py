@@ -45,6 +45,13 @@ class Terminal(Capture):
             self.first_frame_ns = stamp
         return stamp
 
+    def sidebar_idle(self):
+        """读取默认 Frappe 主题下的绿色会话状态线。"""
+        return any(
+            cell.data == "│" and cell.fg == "a6d189"
+            for cell in (self.screen.buffer[row][0] for row in range(7))
+        )
+
     def draft(self):
         """读取固定测试终端布局中的独立输入行。"""
         return self.visible().splitlines()[-6].rstrip()
@@ -300,9 +307,7 @@ def run(binary, root, load, memory):
             terminal.pump()
             if provider.failure:
                 raise RuntimeError(provider.failure)
-            if provider.done and "IDLE" in "\n".join(
-                terminal.visible().splitlines()[:7]
-            ):
+            if provider.done and terminal.sidebar_idle():
                 break
             if time.monotonic() < due:
                 continue
@@ -399,7 +404,7 @@ def run(binary, root, load, memory):
             tool_receipts=len(provider.receipts),
             real_executions=len(executions),
             final_completed=provider.done,
-            final_idle="IDLE" in "\n".join(terminal.visible().splitlines()[:7]),
+            final_idle=terminal.sidebar_idle(),
             duration_s=time.monotonic() - began,
         )
         assert result["tool_calls"] == result["tool_receipts"] == 12

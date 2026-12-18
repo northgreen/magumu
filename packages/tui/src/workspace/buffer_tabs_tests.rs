@@ -148,7 +148,7 @@ proptest! {
         let glyphs = (area.x..area.right()).map(|x| {
             screen[(x, point.1)].symbol()
         }).collect::<String>();
-        prop_assert!(!glyphs.contains('●') && !glyphs.contains('○'));
+        prop_assert!(!glyphs.contains("隐藏标签"));
         click(&mut ui, point.0, point.1);
         let view = ui.desktop.window(window).unwrap();
         prop_assert_eq!(ui.desktop.focused(), Some(window));
@@ -175,7 +175,7 @@ proptest! {
         let first = &labels[0];
         prop_assert_eq!(terminal.backend().buffer()[
             (first.area.x, first.area.y)
-        ].symbol(), "○");
+        ].symbol(), " ");
         prop_assert_eq!(&ui.desktop.window(window).unwrap().buffer_tabs,
             &references);
     }

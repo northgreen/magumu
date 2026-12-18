@@ -237,7 +237,6 @@ def main(truncated=False):
                                 and b"Unsupported model name" in visible()
                             )
                         )
-                        and b"FAILED" in visible()
                     )
                 )
                 failure = next(iter(snapshot()["runs"].values()))["error"]

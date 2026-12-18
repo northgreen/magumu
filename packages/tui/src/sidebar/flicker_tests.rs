@@ -72,11 +72,11 @@ proptest! {
         let selected_bg = theme.style("sidebar.selected").bg.unwrap();
         let surface_bg = theme.style("ui.surface").bg.unwrap();
         prop_assert_ne!(selected_bg, surface_bg);
-        for (state, current, label, highlight) in [
-            (RunState::AwaitingInput, Some(id), "WAIT", "diagnostic.info"),
-            (RunState::ExecutingTools, Some(id), "RUN", "diagnostic.warning"),
-            (RunState::Completed, None, "IDLE", "diagnostic.success"),
-            (RunState::Failed, None, "FAILED", "diagnostic.error"),
+        for (state, current, highlight) in [
+            (RunState::AwaitingInput, Some(id), "diagnostic.info"),
+            (RunState::ExecutingTools, Some(id), "diagnostic.warning"),
+            (RunState::Completed, None, "diagnostic.success"),
+            (RunState::Failed, None, "diagnostic.error"),
         ] {
             let previous = ui.sidebar_generation();
             snapshot.agents.get_mut(&id).unwrap().current = current;
@@ -86,7 +86,7 @@ proptest! {
             prop_assert_ne!(ui.sidebar_generation(), previous);
             crate::render::prepare(&mut ui, area);
             let items = &ui.desktop.buffer(buffer).unwrap().content.items;
-            prop_assert!(items[0].text.contains(label));
+            prop_assert_eq!(&items[0].text, &format!("{id} 会话{name}\n"));
             let rendered = draw(&ui, rect);
             for y in [rect.y + 1, rect.y + 2] {
                 let marker = &rendered[(rect.x, y)];
